@@ -9,7 +9,7 @@ scripts/measure/dev-loop/bound.py writes report.json. Rows per loop: end_to_end 
 critical path of the floors), ratio; per stage: its time over its floor. worst_ratio is the goal's number, written only
 when all four loops measured.
 
-  --arg rounds=N   edit rounds per loop (default 5); --arg loops=web_swap,...   a subset
+  --arg rounds=N   edit rounds per loop (default 5); --arg loops=daemon_restart,...   a subset
   --import PATH    ingest a report.json (or a directory holding one) from an earlier step
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ from benchlib.bench import Bench, BenchError, Context
 HARNESS = "scripts/measure/dev-loop-ceiling.sh"
 OUT = ".build/dev-loop-ceiling"
 ARTIFACT = f"{OUT}/report.json"  # cmux-ci run --artifact takes one file
-LOOPS = "web_swap,daemon_restart,swift_inject,startup_loop"
+LOOPS = "daemon_restart,swift_inject,startup_loop"
 
 
 def find_report(path: Path) -> Path:

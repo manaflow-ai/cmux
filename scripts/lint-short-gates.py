@@ -32,23 +32,13 @@ SCANNED = (
     "cmux-tui/crates/cmux-tui/src/cli/app.rs",
     "cmux-tui/crates/cmux-tui/src/cli/app/",
     "cmux-tui/crates/cmux-tui/src/cli/cloud_",
-    "cmux-tui/crates/cmux-tui/src/cli/vm.rs",
-    "cmux-tui/crates/cmux-tui/src/carrier/",
-    "cmux-tui/crates/cmux-cloud-api/src/",
     "cmux-tui/crates/cmux-cloud-client/src/",
-    "cmux-tui/crates/cmux-cloud-start-core/src/",
     "cmux-tui/crates/cmux-daemon-conn-core/src/",
     "cmux-tui/crates/cmux-relay/src/",
-    "cmux-tui/crates/acpmux/src/daemon/cloud_",
-    "cmux-tui/crates/acpmux/src/cli/cloud_join",
-    "cmux-tui/crates/acpmux/src/hand/link.rs",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/",
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/",
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/Cloud",
     "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Connection/",
     "Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/",
-    "webviews/src/pages/cloud/",
-    "webviews/src/pages/cloud-progress/",
 )
 SUFFIXES = (".rs", ".swift", ".ts", ".tsx")
 

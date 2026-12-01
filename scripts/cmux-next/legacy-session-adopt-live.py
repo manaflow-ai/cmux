@@ -182,7 +182,8 @@ class Home:
                 failed.append(session)
         self.started = []
         acpmux = os.path.join(self.stage.app, "Contents/Resources/bin/acpmux")
-        for acpmux_home in glob.glob(os.path.join(self.home, ".acpmux/builds/*")) + glob.glob(os.path.join(self.home, ".acpmux")):
+        # A bundle from before the acpmux cut still has one; this tree's has none.
+        for acpmux_home in [] if not os.path.exists(acpmux) else glob.glob(os.path.join(self.home, ".acpmux/builds/*")) + glob.glob(os.path.join(self.home, ".acpmux")):
             env = self.env()
             env["ACPMUX_HOME"] = acpmux_home
             out = subprocess.run([acpmux, "daemon", "shutdown"], env=env, capture_output=True, text=True, timeout=20)

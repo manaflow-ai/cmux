@@ -33,7 +33,6 @@ TAG, APP = opts.tag, opts.app
 macos = os.path.join(APP, "Contents/MacOS")
 BINARY = next((os.path.join(macos, n) for n in sorted(os.listdir(macos)) if n.startswith("cmux")), os.path.join(macos, "cmux DEV"))
 CLI = os.path.join(APP, "Contents/Resources/bin/cmux")
-ACPMUX = os.path.join(APP, "Contents/Resources/bin/acpmux")
 SOCK = f"/tmp/cmux-debug-{TAG}.sock"
 # Short: the brains' sockets (optchat/tools.sock) must fit sun_path; a job's TMPDIR is too deep.
 SCRATCH = tempfile.mkdtemp(prefix="chf-", dir="/tmp")
@@ -249,19 +248,6 @@ def end(app):
         app.wait(timeout=60)
     except subprocess.TimeoutExpired:
         say(f"app {app.pid} did not quit within 60 s; NX_APP_STOP ends it at job end")
-    acpmux_home = os.path.join(HOME_DIR, "acpmux")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("ACPMUX_")}
-    env.update(ACPMUX_HOME=acpmux_home, ACPMUX_SOCKET=os.path.join(acpmux_home, "acpmux.sock"))
-    subprocess.run([ACPMUX, "daemon", "shutdown", "--end-agents"], env=env, capture_output=True, timeout=30)
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(5)
-        conn.connect(os.path.join(acpmux_home, "router", "router.sock"))
-        conn.sendall(b'{"op":"shutdown"}\n')
-        conn.recv(4096)
-        conn.close()
-    except OSError:
-        pass
     session = (home().get("chief_owner") or {}).get("session") if os.path.exists(SOCK) else None
     cli("chief", "shutdown", "--chief-home", HOME_DIR, timeout=150)
     if session:

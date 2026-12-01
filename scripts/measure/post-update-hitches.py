@@ -9,8 +9,7 @@ try to iron out all the lag spikes". This measures them:
      CFFIXED_USER_HOME, TMPDIR, release control socket, launch marks) and the bundle's defaults set aside for the
      whole run (DefaultsAside; put back at the end);
   2. seeds a home while FROM runs: WORKSPACES terminal workspaces (half print in a loop, each with a second tab),
-     one long agent chat on the app's own acpmux (chat_open_agent.py's realistic turns, CHAT_TURNS of them, opened
-     as its own workspace), a couple of New Tabs and a typing workspace with scrollback; lets it settle 30 s;
+     a couple of New Tabs and a typing workspace with scrollback; lets it settle 30 s;
   3. stages the update (downloadAutomatically on in the home's cmux-next.json, palette.checkForUpdates until updates.status is "installing"), quits (action quit: Sparkle
      installs on quit), waits until the bundle's CFBundleVersion is TO, and never lets Sparkle relaunch it;
   4. measures launch A (the first of TO, from the same home) and launch B (TO again after a normal quit) for
@@ -53,7 +52,6 @@ import os
 import plistlib
 import re
 import select
-import shlex
 import shutil
 import signal
 import socket
@@ -96,7 +94,6 @@ def feed_bundle_id(feed):
     """The bundle id of the app FEED publishes."""
     return BUNDLE_ID if "/nightly-next/next/" in feed else NIGHTLY_BUNDLE_ID
 RECORDER_SRC = REPO / "scripts/measure/tab-switch-frames/recorder.swift"
-TURNS_AGENT = ("puh-turns", REPO / "scripts/cmux-next/chat_open_agent.py")
 PROBE_METHOD = "notifications.status"
 PROBE_EVERY_S, STALL_MS = 0.020, 50.0
 PROBE_DIAG_S = 2.0  # a probe unanswered this long takes the diagnostics (Diagnostics) while the stall lasts
@@ -904,29 +901,6 @@ def new_workspace(app: App, known):
     return current
 
 
-def bench_memory():
-    """scripts/cmux-next/bench_memory.py, imported on use (it loads macOS's libraries at import)."""
-    folder = str(REPO / "scripts" / "cmux-next")
-    if folder not in sys.path:
-        sys.path.insert(0, folder)
-    import bench_memory as bm  # noqa: PLC0415
-    return bm
-
-
-def acpmux_socket(app: App, seconds=90):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        for pid, _pp, _u, _cpu, _r, command in ps_rows():
-            if under(command, app.root) and "/bin/acpmux daemon run" in command:
-                listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"], capture_output=True, text=True,
-                                        timeout=30).stdout
-                paths = bench_memory().daemon_socket_paths(listed)  # one rule: staged binds, never .mcp.sock
-                if paths:
-                    return paths[0]
-        time.sleep(1)  # harness: waiting for the app's acpmux to listen
-    return None
-
-
 def seed(app: App, opts, report):
     ids, roles = [], {}
     for index in range(opts.workspaces):
@@ -950,55 +924,10 @@ def seed(app: App, opts, report):
         for _ in range(2):
             app.action("newTab")
             time.sleep(0.5)  # harness: the page opens
-    chat = seed_chat(app, opts)
+    chat = {"skipped": "no agent chat: acpmux and its scripted agent were removed"}
     report["seed"] = {"workspaces": ids, "roles": roles, "typing": typing, "chat": chat}
     say(f"SEED {len(ids)} workspaces, typing {typing}, chat {json.dumps(chat)}")
     return report["seed"]
-
-
-def seed_chat(app: App, opts):
-    """A long chat on the app's own acpmux: chat_open_agent.py's answered turns, opened as its own workspace."""
-    cli = app.path / "Contents/Resources/bin/acpmux"
-    started = time.monotonic()
-    for _ in range(6):
-        added = app.action("agent.harness.add", focus=False, id=TURNS_AGENT[0], name=TURNS_AGENT[0],
-                           command=sys.executable, args=shlex.quote(str(TURNS_AGENT[1])), protocol="acp",
-                           replace=True)
-        if "timeout" not in json.dumps(added):
-            break
-        time.sleep(5)  # harness: the app is still starting; the add goes on, try again
-    sock = acpmux_socket(app)
-    if not sock or not os.access(cli, os.X_OK):
-        return {"error": f"no acpmux socket ({sock}) or CLI"}
-    env = dict(os.environ, ACPMUX_SOCKET=sock, HOME=str(app.root / "h"))
-    # The socket counts only beside its daemon's ACPMUX_HOME (a build other than NIGHTLY keeps it under
-    # ~/.acpmux/builds/<key>, not HOME's ~/.acpmux): read it from the daemon, as bench_memory.acpmux_cli_env does.
-    home = bench_memory().acpmux_daemon_home(sock)
-    if home:
-        env["ACPMUX_HOME"] = home
-    made = subprocess.run([str(cli), "new", "--json", "-d", "-m", TURNS_AGENT[0], "turn: 0"],
-                          capture_output=True, text=True, timeout=180, env=env)
-    try:
-        session = json.loads(made.stdout)["sessionId"]
-    except (ValueError, KeyError):
-        return {"error": f"acp new: {(made.stdout + made.stderr).strip()[-400:]}"}
-    failed = 0
-    for i in range(1, opts.chat_turns):
-        sent = subprocess.run([str(cli), "send", session, f"turn: {i}"], capture_output=True, text=True, timeout=180,
-                              env=env)
-        failed += sent.returncode != 0
-        if failed > 5:
-            break
-    before = set(app.workspace_ids())
-    opened = app.action("agent.openSessionWorkspace", focus=False, session=session)
-    appeared = []
-    deadline = time.monotonic() + 20  # the workspace opens as a task (AgentSessionWorkspace.open)
-    while not appeared and time.monotonic() < deadline:
-        time.sleep(0.5)  # harness: wait for the new workspace to reach the snapshot
-        appeared = [w for w in app.workspace_ids() if w and w not in before]
-    return {"session": session, "workspace": appeared[0] if appeared else None, "turns": opts.chat_turns, "failed_sends": failed,
-            "seconds": round(time.monotonic() - started, 1), "open": "error" if opened.get("error") else "ok",
-            "open_error": opened.get("error")}
 
 
 # ---- one measured launch --------------------------------------------------------------------------------------
@@ -1460,7 +1389,6 @@ def main(argv=None):
     parser.add_argument("--from", dest="from_build")
     parser.add_argument("--to", dest="to_build")
     parser.add_argument("--workspaces", type=int, default=8)
-    parser.add_argument("--chat-turns", type=int, default=120, help="answered turns in the long chat (2 messages each)")
     parser.add_argument("--seconds", type=float, default=180.0)
     parser.add_argument("--settle", type=float, default=30.0)
     parser.add_argument("--out", default=str(REPO / ".build/post-update-hitches"))

@@ -12,5 +12,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["*.ts", "test/**/*.ts", "../../../workers/cmux-vm/src/db/schema-requirements.ts", "../../../images/cmux-vm/promote.ts"]
+  "include": ["*.ts", "test/**/*.ts", "../../../workers/cmux-vm/src/db/schema-requirements.ts"]
 }

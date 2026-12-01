@@ -210,7 +210,6 @@ settings_inputs_same() { # <made-at> <tip>
 # (cmux#70325). Fails closed: a diff that can't be read counts as moved.
 phoneapi_inputs=(
   cmux-tui/spec/sdk-schema.json
-  cmux-tui/crates/acpmux/spec/acpmux-protocol.json
   cmux-tui/crates/cmux-api-compat
   cmux-next-ios/rust/crates/cmux-mobile-host
   cmux-next-ios/rust/crates/cmux-mobile-api

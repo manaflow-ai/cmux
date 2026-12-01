@@ -33,7 +33,6 @@ require_no_person_mac("chief-create-click-proof")
 
 APP, TAG, OUT = os.environ["NX_APP"], os.environ["NX_APP_TAG"], os.environ["NX_ARTIFACTS"]
 CAPTURE, STOP, CLI = os.environ["NX_CAPTURE"], os.environ["NX_APP_STOP"], os.environ["NX_APP_CLI"]
-ACPMUX = os.path.join(APP, "Contents/Resources/bin/acpmux")
 SOCK = "/tmp/cmux-debug-%s.sock" % TAG
 REPLY_WAIT = float(os.environ.get("S7_REPLY_WAIT", "300"))
 os.makedirs(OUT, exist_ok=True)
@@ -364,15 +363,6 @@ def shutdown_all(app):
         say("app pid %d did not quit within 60 s" % app.pid)
     R["end_agents"] = rpc("action.run", {"id": "endAgents"}, 10)
     env = {k: v for k, v in env_base().items()}
-    for acp in (os.path.join(CHIEF, "acpmux"), os.path.join(HOME, ".acpmux")):
-        if os.path.isdir(acp):
-            R.setdefault("acpmux_shutdown", []).append(subprocess.run(
-                [ACPMUX, "daemon", "shutdown", "--end-agents"], env={**env, "ACPMUX_HOME": acp}, capture_output=True, text=True, timeout=30).returncode)
-            try:
-                c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(5)
-                c.connect(os.path.join(acp, "router", "router.sock")); c.sendall(b'{"op":"shutdown"}\n'); c.recv(4096); c.close()
-            except OSError:
-                pass
     R["chief_shutdown"] = subprocess.run([CLI, "chief", "shutdown", "--chief-home", CHIEF], env=env,
                                          capture_output=True, text=True, timeout=90).returncode
     R["stop"] = subprocess.run([STOP], capture_output=True, text=True, timeout=180).returncode

@@ -29,7 +29,7 @@ assert spec.loader is not None
 spec.loader.exec_module(sc)
 
 TABLES = [
-    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+    "webviews/src/chat/transcript/Localizable.xcstrings.d",
     "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d",
     "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d",
 ]

@@ -3,12 +3,12 @@
 # "i also want us to keep pursuing the ability to have infinite fucking tabs and workspaces and shit
 # without getting starved of cpu/ram. having ultra awesome hibernation"): builds a tagged cmux-next
 # DEV app at this checkout, then runs scripts/cmux-next/bench_infinite_tabs.py: the app empty, then
-# with 500 Chromium tabs, 200 workspaces and 100 agent chats, all but the front workspace hibernated
+# with 500 Chromium tabs and 200 workspaces (no agent chats: their stand-in agent went with acpmux), all but the front workspace hibernated
 # (total RSS, footprint, idle CPU and wakeups over the empty app's, renderer memory per hibernated
 # tab), then 20 hibernated tabs switched to and timed.
 # Runs alone on the worker because it launches an app:
 #   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/infinite-tabs.sh --ref <sha> \
-#     [--arg=--tabs=500] [--arg=--workspaces=200] [--arg=--chats=100] [--arg=--config=bench]
+#     [--arg=--tabs=500] [--arg=--workspaces=200] [--arg=--config=bench]
 # To measure an older commit, cherry-pick the harness commits onto it (the script blobs must match the reviewed ones).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -49,4 +49,4 @@ fi
 echo "infinite-tabs: ref $(git rev-parse HEAD)"
 # A fleet step has no LaunchServices session: run the app binary itself (bench_memory.launch).
 CMUX_BENCH_LAUNCH=direct python3 scripts/cmux-next/bench_infinite_tabs.py --app "$app" \
-  --fake-agent "$PWD/cmux-tui/crates/acpmux/tests/fake_agent.py" --out "$PWD/infinite-tabs.json" "$@"
+  --chats 0 --out "$PWD/infinite-tabs.json" "$@"

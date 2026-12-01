@@ -18,7 +18,7 @@ Rules:
                    real glass instead of the card veil, a surface that builds both, a kind
                    that allows no glass.
   native-stale     a manifest entry whose file is gone or no longer builds glass.
-  web-floating     a floating web surface in the agent pane's code (webviews/src/ui, webviews/src/agent-session):
+  web-floating     a floating web surface in the agent pane's code (webviews/src/ui, webviews/src/chat):
                    a JSX element whose own className carries both `ui-popup` and `ui-glass` (a string, a
                    multiline cx(...)) and no `data-host-glass=` attribute of its own. In a see-through
                    Chromium pane it reads as a flat box beside the menus on the App's glass. A

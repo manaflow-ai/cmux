@@ -70,53 +70,6 @@ from windowserver_metrics import parse_process_time
 from windowserver_gpu import GPUSampler  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FAKE_AGENT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "cmux-tui/crates/acpmux/tests/fake_agent.py")
-
-
-def run_agent():
-    """ACP harness used by --chat-agent real; stream turns exercise the app transport."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("fake_agent", FAKE_AGENT)
-    fake = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(fake)
-    inner = fake.handle_prompt
-    words = ("the chief streams a reply into the transcript while you type in the composer token by token and a "
-             "tool runs beside it printing its test lines").split()
-
-    def handle_prompt(rid, params):
-        text = fake.prompt_text(params)
-        if "stream:" not in text:
-            return inner(rid, params)
-        sid = params["sessionId"]
-        seconds, chunk_ms, chars = (text[text.index("stream:") + 7:].split() + ["6", "10", "24"])[:3]
-        end, i, block = time.monotonic() + float(seconds), 0, 0
-        next_tool = time.monotonic()
-        while time.monotonic() < end:
-            piece = ""
-            while len(piece) < int(chars):
-                piece += words[i % len(words)] + " "
-                i += 1
-            fake.update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": piece}})
-            if time.monotonic() >= next_tool:
-                out = "".join(f"test hub::case_{block}_{n} ... ok\n" for n in range(8))
-                fake.update(sid, {"sessionUpdate": "tool_call", "toolCallId": f"t{block}", "title": f"cargo test {block}",
-                                  "kind": "execute", "status": "completed", "rawInput": {"command": "cargo test"},
-                                  "content": [{"type": "content", "content": {"type": "text", "text": out}}]})
-                block += 1
-                next_tool += 0.5
-            time.sleep(float(chunk_ms) / 1000)
-        fake.update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "\n\n"}})
-        fake.send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-
-    fake.handle_prompt = handle_prompt
-    fake.main()
-
-
-if __name__ == "__main__" and "--agent" in sys.argv[1:]:
-    sys.argv = [a for a in sys.argv if a != "--agent"]
-    run_agent()
-    sys.exit(0)
-
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
 parser.add_argument("--tag", required=True)
@@ -156,8 +109,8 @@ parser.add_argument("--gate-p95-ms", type=float)
 parser.add_argument("--cef-switches", default="",
                     help="extra Chromium switches, colon-separated (CMUX_NEXT_CEF_EXTRA_SWITCHES; DEBUG and bench "
                          "builds), e.g. disable-component-update: a fresh home's updater runs in the first minutes")
-parser.add_argument("--chat-agent", choices=("mock", "real"), default="mock",
-                    help="mock: in-page debug stream; real: ACP fake agent through AgentPaneTransport")
+parser.add_argument("--chat-agent", choices=("mock",), default="mock",
+                    help="mock: in-page debug stream (the ACP fake agent of `real` went with acpmux)")
 parser.add_argument("--stream", default="6 10 24", help="real agent stream: SECONDS CHUNK_MS CHARS")
 parser.add_argument("--ab", help="a tunable key (debug.tunables) to measure off against on: every round runs its surfaces twice, once with the key false and once true, the order alternating per round so drift does not land on one arm. Each run row carries `ab`, and an agent chat row carries the frames the engine drew for its keys (`draw_on_input`), so an arm that reads on but changes nothing is visible as an inert toggle instead of a win")
 parser.add_argument("--backdrops", default="default",
@@ -1483,12 +1436,6 @@ def run_session(session, phases=None, backdrop="default"):
             results.setdefault("launch_failures", []).append({"session": session, "reason": "screen_locked",
                                                                "detail": initial_focus})
             return
-        if opts.chat_agent == "real":
-            added = action("agent.harness.add", {"id": "fake", "name": "Fake", "command": sys.executable,
-                                                 "args": f"{shlex.quote(os.path.abspath(__file__))} --agent",
-                                                 "protocol": "acp", "replace": "true"}, timeout=30)
-            results["harness_add"] = added
-            note(f"harness add: {json.dumps(added)[:300]}")
         if session == "stress":
             LOAD["terminal_ws"] = build_stress()
             # The grid settles: the topology and the shown layout stop changing.

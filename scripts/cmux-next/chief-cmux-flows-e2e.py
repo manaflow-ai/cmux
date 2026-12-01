@@ -43,11 +43,9 @@ TAG = opts.tag
 APP = opts.app
 BINARY = os.path.join(APP, "Contents/MacOS/cmux DEV")
 CLI = os.path.join(APP, "Contents/Resources/bin/cmux")
-ACPMUX = os.path.join(APP, "Contents/Resources/bin/acpmux")
 SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
 # A no-activate launch is an isolated Chief home (ChiefHome.swift).
 MUX_HOME = os.path.expanduser(f"~/.cmux/chief/isolated/{TAG}")
-ACPMUX_HOME = os.path.join(MUX_HOME, "acpmux")
 SCRATCH = tempfile.mkdtemp(prefix=f"chief-flows-{TAG}-")
 CONFIG = os.path.join(SCRATCH, "cmux.json")
 open(CONFIG, "w").write("{}")
@@ -276,9 +274,6 @@ def cleanup():
             app.wait(timeout=20)
         except subprocess.TimeoutExpired:
             os.kill(app.pid, signal.SIGKILL)
-    subprocess.run([ACPMUX, "daemon", "shutdown", "--end-agents"], env={**os.environ, "ACPMUX_HOME": ACPMUX_HOME,
-                                                        "ACPMUX_SOCKET": os.path.join(ACPMUX_HOME, "acpmux.sock")},
-                   capture_output=True, timeout=30)
     subprocess.run([CLI, "server", "stop", "--session", f"cmux-app-{TAG}", "--end-terminals"],
                    env={k: v for k, v in os.environ.items() if not k.startswith("CMUX_")}, capture_output=True, timeout=30)
     # Every process left from this tag's bundle (its own path), by exact pid;

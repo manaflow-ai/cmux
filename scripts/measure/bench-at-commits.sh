@@ -3,7 +3,7 @@
 # merged change's before and after (CMUX-571). Each commit is checked out whole (the pane source imports schemas,
 # icons, fixtures and crate specs from outside webviews/) into a scratch worktree with its own packages; this
 # checkout's bench file (and its bench/ helpers when the commit lacks them) is copied in.
-#   cmux-ci test --setup webviews -- bash -c 'scripts/measure/bench-at-commits.sh bench/million-event-chat.bench.ts SHA1 SHA2 -- ARGS; echo rc=$?'
+#   cmux-ci test --setup webviews -- bash -c 'scripts/measure/bench-at-commits.sh bench/anchor-scroll.bench.ts SHA1 SHA2 -- ARGS; echo rc=$?'
 # Prints "BENCH-AT <sha>" before each run's output; ENV=VAR=VALUE,... sets the bench's environment.
 set -uo pipefail
 bench="${1:?usage: bench-at-commits.sh BENCH SHA... [-- ARGS]}"

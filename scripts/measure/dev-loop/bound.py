@@ -12,7 +12,7 @@ bound draws every stage's floor from its samples DRAWS times and takes the media
 pipeline overlaps count once. ratio = p50(end to end) / simulated bound p50. worst_ratio is the goal's number; it is
 null unless every loop measured (an unmeasured loop is never a pass).
 
-  scripts/measure/dev-loop/bound.py OUT [--loops web_swap,daemon_restart,...]
+  scripts/measure/dev-loop/bound.py OUT [--loops daemon_restart,swift_inject,...]
 """
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ import statistics
 import sys
 from pathlib import Path
 
-LOOPS = ("web_swap", "daemon_restart", "swift_inject", "startup_loop")
+# web_swap (the agent pane ComposerFoot.tsx save) went with the acpmux agent pane.
+LOOPS = ("daemon_restart", "swift_inject", "startup_loop")
 DRAWS = 10_000
 SEED = 20261121  # fixed: the same samples give the same bound
 UNATTRIBUTED = "unattributed"

@@ -47,9 +47,7 @@ main() {
   [[ -z "$base" || ( "$dmg" == build && "$base" =~ ^[0-9a-f]{40}$ ) ]] || { echo "base= takes a 40-hex commit, with dmg=build" >&2; exit 2; }
   echo "NFL host $(hostname -s) chip=\"$(sysctl -n machdep.cpu.brand_string)\" macOS $(sw_vers -productVersion) session $(launchctl managername)"
   if [[ "$dmg" == build ]]; then
-    # build_dmg resolves each side's acpmux with this copy: a base commit may predate resolve-acpmux.sh. Each side's
-    # Screen Sharing helper phase runs this copy too (NFL_SCREEN_HELPER_PHASE).
-    cp scripts/cmux-next/resolve-acpmux.sh "$out/resolve-acpmux.sh" && export NFL_RESOLVE_ACPMUX="$out/resolve-acpmux.sh"
+    # Each side's Screen Sharing helper phase runs this copy (NFL_SCREEN_HELPER_PHASE).
     cp scripts/cmux-next/bundle-screen-sharing-helper.sh "$out/bundle-screen-sharing-helper.sh" \
       && export NFL_SCREEN_HELPER_PHASE="$out/bundle-screen-sharing-helper.sh"
     build_ab "$out" "$rounds" "$arms" "$base" "$config"
@@ -98,9 +96,9 @@ build_dmg() {
     measure_quiet "NFL GhosttyKit $name" "$out/build-$name.log" ./scripts/download-prebuilt-ghosttykit.sh \
       || { echo "NFL GhosttyKit download failed" >&2; return 3; }
   fi
-  # acpmux before reload.sh, for this commit's tree: a fleet measurement Mac never runs Cargo, and an older commit's
-  # reload.sh stops on a cache miss ("no cached acpmux for this checkout"). The copy taken before any checkout
-  # (NFL_RESOLVE_ACPMUX) also resolves a base commit that predates resolve-acpmux.sh; reload.sh takes the path as given.
+  # acpmux before reload.sh, only for an older commit that still has it (scripts/cmux-next/resolve-acpmux.sh): a
+  # fleet measurement Mac never runs Cargo, and such a commit's reload.sh stops on a cache miss ("no cached acpmux for
+  # this checkout"). A commit without acpmux skips this; NFL_RESOLVE_ACPMUX still names another resolver.
   # One Mac's launch: the app and its acpmux for this Mac's architecture, as a fleet measurement step's reload.sh
   # already builds it, also when this runs outside one (the published acpmux is arm64 only).
   export CMUX_RELOAD_NATIVE_ARCH="${CMUX_RELOAD_NATIVE_ARCH:-1}"

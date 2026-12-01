@@ -24,7 +24,6 @@ import json, os, shutil, socket, subprocess, sys, tempfile, time
 APP, TAG = os.environ["NX_APP"], os.environ["NX_APP_TAG"]
 OUT, STOP = os.environ.get("NX_ARTIFACTS", "/tmp/home-inbox-parity"), os.environ.get("NX_APP_STOP", "")
 SOCK = "/tmp/cmux-debug-%s.sock" % TAG
-ACPMUX = os.path.join(APP, "Contents/Resources/bin/acpmux")
 os.makedirs(OUT, exist_ok=True)
 SCRATCH = tempfile.mkdtemp(prefix="h6di-", dir="/tmp")
 HOME, CHIEF = os.path.join(SCRATCH, "home"), os.path.join(SCRATCH, "chief")
@@ -340,9 +339,6 @@ try:
 finally:
     quit_app(app)
     rpc("action.run", {"id": "endAgents"}, timeout=10)
-    for acp in (os.path.join(CHIEF, "acpmux"), os.path.join(HOME, ".acpmux")):
-        if os.path.isdir(acp):
-            subprocess.run([ACPMUX, "daemon", "shutdown"], env=dict(env, ACPMUX_HOME=acp), capture_output=True, timeout=30)
     if STOP:
         subprocess.run([STOP], capture_output=True, timeout=180)
     shutil.rmtree(SCRATCH, ignore_errors=True)

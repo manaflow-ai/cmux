@@ -139,7 +139,6 @@ br_get_dmg() {
     sed '/^main "\$@"; exit \$?$/d' scripts/measure/nightly-fresh-launch.sh >"$out/nightly-fresh-launch-lib.sh"
     source "$out/nightly-fresh-launch-lib.sh"
     declare -F build_dmg >/dev/null || { echo "BR build_dmg missing from nightly-fresh-launch.sh"; return 3; }
-    cp scripts/cmux-next/resolve-acpmux.sh "$out/resolve-acpmux.sh" && export NFL_RESOLVE_ACPMUX="$out/resolve-acpmux.sh"
     here="$(git rev-parse HEAD)"
     head="${headsha:-$here}"
     git cat-file -e "$head^{commit}" 2>/dev/null \

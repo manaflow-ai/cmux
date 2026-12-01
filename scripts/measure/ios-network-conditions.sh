@@ -230,7 +230,6 @@ harness_files=(
   cmux-tui/crates/cmux-fault/Cargo.toml
   cmux-tui/crates/cmux-fault/link-profiles.json
   cmux-tui/crates/cmux-tui/tests/mobile_link_conditions.rs
-  cmux-tui/crates/acpmux/tests/mobile_link_conditions.rs
   cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TranscriptReadFirstR1Bench.swift
   cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TerminalReadFirstR1Bench.swift
 )
@@ -241,8 +240,10 @@ overlay() {  # overlay TREE: the yardstick of this ref laid over TREE.
     mkdir -p "$(dirname "$tree/$file")"
     cp "$root/$file" "$tree/$file"
   done
+  # acpmux only at a ref that still has it (removed from cmux-tui later).
   for crate in cmux-tui acpmux; do
     local manifest="$tree/cmux-tui/crates/$crate/Cargo.toml"
+    [[ -f "$manifest" ]] || continue
     grep -q '^cmux-fault' "$manifest" && continue
     python3 - "$manifest" <<'PY'
 import sys

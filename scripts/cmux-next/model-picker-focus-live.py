@@ -3,7 +3,7 @@
 search field (Lawrence 2026-10-09: "after cmd ctrl m we need to be focused in the 'type to search
 models' area"). GUI host only (cmux-lawrence-2), under nx-remote; never on a laptop.
 
-It downloads the fleet build of `--job`, starts it with its own tag and ACPMUX_HOME, opens an agent
+It downloads the fleet build of `--job`, starts it with its own tag, opens an agent
 chat, and for each opener (Cmd-Ctrl-M through debug.key, the palette action agentPane.switchModel, automation open_menu "Model") reads the
 page's focused element (chat_state.focus) after the menu opens. On exit the tag's daemons stop
 (tag_teardown.py); only this job's own app copy is stopped, by exact PID.
@@ -44,8 +44,6 @@ from state_wait import wait_stable  # noqa: E402
 
 TAG = opts.tag
 SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
-HOME_ACP = os.path.join(OUT, "acpmux-home")
-ACP_SOCKET = os.path.join(tempfile.mkdtemp(prefix="mpf-", dir="/tmp"), "acp.sock")  # a mkdtemp dir: a guessable /tmp name could be planted by another account
 
 
 def rpc(method, params=None, timeout=60):
@@ -106,13 +104,12 @@ for state_dir in (os.path.expanduser(f"~/Library/Application Support/cmux-next/t
         os.rename(state_dir, state_dir + ".old-" + str(int(time.time())))
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
-os.makedirs(HOME_ACP, exist_ok=True)
 config = os.path.join(OUT, "cmux.json")
 with open(config, "w") as f:
     f.write("{}\n")
 env = dict(os.environ, CMUX_NEXT_NO_ACTIVATE="1", CMUX_NEXT_SOCKET_MODE="automation", CMUX_NEXT_TEST_WINDOW_SCREEN="last",
-           CMUX_NEXT_CONFIG_FILE=config, CMUX_NEXT_TEST_WINDOW_FRAME="40,40,1200,800", ACPMUX_HOME=HOME_ACP, ACPMUX_SOCKET=ACP_SOCKET)
-teardown = TagTeardown(APP, acpmux_home=HOME_ACP, acpmux_socket=ACP_SOCKET, log=say)
+           CMUX_NEXT_CONFIG_FILE=config, CMUX_NEXT_TEST_WINDOW_FRAME="40,40,1200,800")
+teardown = TagTeardown(APP, log=say)
 teardown.install()
 app = subprocess.Popen([BINARY], env=env, stdout=open(os.path.join(OUT, "app.log"), "a"), stderr=subprocess.STDOUT,
                        stdin=subprocess.DEVNULL)

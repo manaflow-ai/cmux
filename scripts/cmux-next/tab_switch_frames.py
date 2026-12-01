@@ -66,7 +66,6 @@ import json
 import os
 import pwd
 import re
-import shlex
 import shutil
 import signal
 import socket
@@ -88,15 +87,12 @@ from state_wait import wait_until  # noqa: E402
 
 
 def mac_helpers():
-    """bench_memory and idle_cost_load, imported on use: bench_memory loads macOS's libproc at import, and this module
+    """bench_memory, imported on use: bench_memory loads macOS's libproc at import, and this module
     imports on any host (its tests run on Linux)."""
     import bench_memory
-    import idle_cost_load
-    return bench_memory, idle_cost_load
+    return bench_memory
 
 
-TURNS_AGENT = ("tab-switch-turns", os.path.join(HERE, "chat_open_agent.py"))
-STREAM_AGENT = ("tab-switch-stream", os.path.join(HERE, "idle_cost_agent.py"))
 SPIN_C = r"""#include <pthread.h>
 static void*t(void*a){volatile unsigned long x=0;for(;;)x++;return 0;}
 int main(){pthread_t th;for(int i=0;i<3;i++)pthread_create(&th,0,t,0);t(0);return 0;}
@@ -251,7 +247,7 @@ class App:
                 self.process.wait(timeout=20)
             except subprocess.TimeoutExpired:
                 pass
-            mac_helpers()[0].end_bundle(self.bundle)  # this run's copy: every process of it is this run's
+            mac_helpers().end_bundle(self.bundle)  # this run's copy: every process of it is this run's
         if self.aside is not None:
             self.aside.__exit__(None, None, None)
 
@@ -332,230 +328,6 @@ def order_loads(loads):
     """`loads` in the order asked, those that build STRESS last (it is never taken down)."""
     return [x for x in loads if not parse_load(x).get("stress")] + [x for x in loads if parse_load(x).get("stress")]
 
-
-def new_session_argvs(help_text):
-    """The acpmux argv prefixes that create a session, best first, from `acpmux --help`: `new` (feat-cmux-next since
-    acpmux dropped `acp new`; the NIGHTLY of 2026-11-16 answered "unrecognized subcommand 'acp'"), then `acp new` for an
-    older build. Each with --json before the subcommand (a top-level flag)."""
-    commands = set(re.findall(r"^\s{2,}([a-z][a-z0-9-]*)\b", help_text or "", re.M))
-    out = []
-    if "new" in commands or not commands:
-        out.append(["--json", "new"])
-    if "acp" in commands or not commands:
-        out.append(["--json", "acp", "new"])
-    return out or [["--json", "new"], ["--json", "acp", "new"]]
-
-
-def session_id(stdout):
-    """The new session's id from a creation command's output: a JSON object's sessionId (or id / session), searched at
-    any depth, else the first UUID in the text; None when there is none."""
-    text = (stdout or "").strip()
-    for line in [text] + text.splitlines()[::-1]:
-        try:
-            value = json.loads(line)
-        except ValueError:
-            continue
-        stack = [value]
-        while stack:
-            node = stack.pop()
-            if isinstance(node, dict):
-                for key in ("sessionId", "session_id", "id", "session"):
-                    if isinstance(node.get(key), str) and node[key]:
-                        return node[key]
-                stack.extend(node.values())
-            elif isinstance(node, list):
-                stack.extend(node)
-    found = re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text)
-    return found.group(0) if found else None
-
-
-def acpmux_socket_for(home, uid=None):
-    """The socket a daemon whose ACPMUX_HOME is `home` listens on (AcpmuxEnvironment.defaultSocketPath):
-    `<home>/acpmux.sock` under 96 bytes, else `/tmp/acpmux-<uid>/<fnv1a64(home)>.sock`."""
-    preferred = os.path.join(home, "acpmux.sock")
-    if len(preferred.encode()) < 96:
-        return preferred
-    return f"/tmp/acpmux-{os.getuid() if uid is None else uid}/{fnv1a64(home):016x}.sock"
-
-
-def fnv1a64(text):
-    """cmux-agent-pane-policy `environment::fnv1a64` over the text's UTF-8 bytes."""
-    digest = 0xcbf29ce484222325
-    for byte in text.encode():
-        digest = ((digest ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
-    return digest
-
-
-def daemon_home_for(socket_path, user_home, uid=None):
-    """The acpmux home of the app's daemon that listens on `socket_path`, among the homes a build under `user_home` picks
-    (NIGHTLY `~/.acpmux`, any other build `~/.acpmux/builds/<key>`), each as given and resolved (/tmp is /private/tmp);
-    None when none matches."""
-    if not socket_path:
-        return None
-    roots = []
-    for base in (user_home, os.path.realpath(user_home)):
-        root = os.path.join(base, ".acpmux")
-        if root in roots:
-            continue
-        roots.append(root)
-    for root in roots:
-        candidates = [root]
-        try:
-            candidates += [os.path.join(root, "builds", name) for name in sorted(os.listdir(os.path.join(root, "builds")))]
-        except OSError:
-            pass
-        for home in candidates:
-            if acpmux_socket_for(home, uid) == socket_path:
-                return home
-    return None
-
-
-def daemon_home_from_lock(socket_path, rows, open_files=None):
-    """The home of the acpmux daemon listening on `socket_path`, from the files it holds open: a daemon keeps its
-    `<home>/daemon.lock` open (and flocked) for its whole life (acpmux daemon/lock.rs), whatever its environment shows.
-    None when no daemon process has both. `rows` is bench_memory.process_table(); `open_files(pid) -> [path]` stands
-    in for lsof in tests."""
-    if not socket_path:
-        return None
-    want = {socket_path, os.path.realpath(socket_path)}
-    if open_files is None:
-        def open_files(pid):
-            listed = subprocess.run(["lsof", "-p", str(pid), "-Fn"], capture_output=True, text=True, timeout=30).stdout
-            return [line[1:] for line in listed.splitlines() if line.startswith("n/")]
-    for pid, _ppid, cmd in rows:
-        if " daemon run" not in cmd:
-            continue
-        try:
-            names = open_files(pid)
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if not any(name in want or os.path.realpath(name) in want for name in names):
-            continue
-        for name in names:
-            if os.path.basename(name) == "daemon.lock":
-                return os.path.dirname(name)
-    return None
-
-
-class Agents:
-    """Chats on the app's own acpmux (the test agents registered as harnesses of the app)."""
-
-    def __init__(self, app, bundle):
-        self.app, self.bundle = app, bundle
-        bm, icl = mac_helpers()
-        self.cli = icl.bundled_acpmux(bundle)
-        for agent_id, script in (TURNS_AGENT, STREAM_AGENT):
-            for _ in range(6):
-                added = app.control.action("agent.harness.add", focus=False, id=agent_id, name=agent_id,
-                                           command=sys.executable, args=shlex.quote(script), protocol="acp",
-                                           replace="true")
-                if "timeout" not in json.dumps(added):
-                    break
-                time.sleep(5)  # test script: the app is still starting; the add goes on, try again
-        socket_path = bm.FakeChats.acpmux_socket(bundle)
-        self.env = dict(os.environ, ACPMUX_SOCKET=socket_path)
-        # ACPMUX_SOCKET counts only beside the ACPMUX_HOME it belongs to (acpmux config.rs autostart_refusal): with the
-        # step's own home inherited, `acpmux new` refused the app's socket ("acpmux starts a daemon only where its lock
-        # and socket share one home") and the chat rows were unmeasurable on cmux9s and cmux19, 2026-11-28.
-        # The daemon's own environment first (bench_memory.acpmux_daemon_home), then the daemon.lock it holds open, then
-        # the homes a build picks. Step 74766dab (cmux10, 2026-11-29) had the first and last both None, so acpmux refused
-        # with a bare home mismatch; a refusal now names the socket and each lookup (self.home_lookup, in new()).
-        read_home = getattr(bm, "acpmux_daemon_home", None)
-        tried = {"daemon env": read_home(socket_path) if read_home else None}
-        home = tried["daemon env"]
-        if not home and hasattr(bm, "process_table"):
-            tried["daemon.lock"] = home = daemon_home_from_lock(socket_path, bm.process_table())
-        if not home and getattr(app, "root", None):
-            tried["build homes"] = home = daemon_home_for(socket_path, os.path.join(app.root, "h"))
-        self.home_lookup = f"socket {socket_path}, home {home} ({', '.join(f'{k}: {v}' for k, v in tried.items())})"
-        say(f"acpmux {self.home_lookup}")
-        if home:
-            self.env["ACPMUX_HOME"] = home
-        self.streaming = []
-        self.new_argvs = new_session_argvs(self.help_text())
-
-    def help_text(self):
-        try:
-            shown = subprocess.run([self.cli, "--help"], capture_output=True, text=True, timeout=60, env=self.env)
-        except (OSError, subprocess.TimeoutExpired):
-            return ""  # no help: every creation command is tried in turn
-        return shown.stdout + shown.stderr
-
-    def new(self, agent_id, text):
-        """A detached session on `agent_id` with `text` as its first prompt, by whichever creation command this build's
-        acpmux has (new_session_argvs), each tried in turn."""
-        tried = []
-        for argv in self.new_argvs:
-            made = subprocess.run([self.cli, *argv, "-d", "-m", agent_id, text], capture_output=True, text=True,
-                                  timeout=180, env=self.env)
-            session = session_id(made.stdout)
-            if made.returncode == 0 and session:
-                return session
-            tried.append(f"`acpmux {' '.join(argv)}`: {(made.stdout + made.stderr).strip()[-300:]}")
-        raise Unmeasurable(f"new session on {agent_id} ({getattr(self, 'home_lookup', 'no home lookup')}): "
-                           + " | ".join(tried))
-
-    def long_chat(self, turns):
-        started = time.monotonic()
-        session = self.new(TURNS_AGENT[0], "turn: 0")
-        for i in range(1, turns):
-            sent = subprocess.run([self.cli, "send", session, f"turn: {i}"], capture_output=True, text=True,
-                                  timeout=180, env=self.env)
-            if sent.returncode != 0:
-                raise Unmeasurable(f"send turn {i}: {(sent.stdout + sent.stderr).strip()[-600:]}")
-        return session, round(time.monotonic() - started, 1)
-
-    def stream_chats(self, count):
-        self.ensure_background(count)
-        return self.background[:count]
-
-    def make_stream_sessions(self, count):
-        return [self.new(STREAM_AGENT[0], f"hello {i}") for i in range(count)]
-
-    def ensure_background(self, count):
-        """At least `count` stream chats, each open in a background workspace."""
-        self.background = getattr(self, "background", [])
-        for session in self.make_stream_sessions(max(0, count - len(self.background))):
-            self.app.control.action("agent.openSessionWorkspace", focus=False, session=session)
-            self.background.append(session)
-
-    def hundred_k_chat(self, rows):
-        """A chat of `rows` transcript rows (chat_open_agent.py `rows:`, 10,000 a turn), made once."""
-        if getattr(self, "big", None):
-            return self.big
-        started = time.monotonic()
-        per = 10000
-        session = self.new(TURNS_AGENT[0], f"rows: {min(per, rows)}")
-        for _ in range(max(0, (rows - 1) // per)):
-            sent = subprocess.run([self.cli, "send", session, f"rows: {per}"], capture_output=True, text=True,
-                                  timeout=600, env=self.env)
-            if sent.returncode != 0:
-                raise Unmeasurable(f"send rows: {(sent.stdout + sent.stderr).strip()[-600:]}")
-        say(f"100k-row chat {session}: {rows} rows in {round(time.monotonic() - started, 1)} s")
-        self.big = session
-        return session
-
-    def start(self, sessions, seconds, rate):
-        for session in sessions:
-            mac_helpers()[1].stream([self.cli], self.env, session, seconds, rate)
-        self.streaming = list(getattr(self, "streaming", [])) + list(sessions)
-
-    def live(self, session, seconds, chunks, lines):
-        """The focused chat streaming (chat_open_agent.py `live:`), without waiting for it."""
-        sent = subprocess.run([self.cli, "send", "--no-wait", session, f"live: {int(seconds)} {chunks} {lines}"],
-                              capture_output=True, text=True, timeout=60, env=self.env)
-        if sent.returncode != 0:
-            say(f"live {session}: {(sent.stdout + sent.stderr).strip()[:400]}")
-        self.streaming = list(getattr(self, "streaming", [])) + [session]
-
-    def stop(self):
-        for session in getattr(self, "streaming", []):
-            subprocess.run([self.cli, "cancel", session], capture_output=True, timeout=30, env=self.env)
-        self.streaming = []
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# The harness.
 
 def page_html():
     return ("<!doctype html><title>tab switch page</title><body style='margin:0;background:#2a6fdb;color:#fff;"
@@ -1441,7 +1213,6 @@ def main(argv=None):
     parser.add_argument("--scale", default="none",
                         help="the settle matrix's scale (tab_switch_matrix.py): leo (10,789 sessions, 206 workspaces), "
                              "SESSIONSxWORKSPACES, or none")
-    parser.add_argument("--seeder", help="the built cmux-tui acpmux example scale_home (needed with --scale)")
     parser.add_argument("--launch-record", type=float, default=8.0, help="seconds recorded after each relaunch")
     parser.add_argument("--chat-perf", action="store_true",
                         help="the settle matrix also runs the measured chat page's own capture (agent.chat.perf) over "
@@ -1458,8 +1229,8 @@ def main(argv=None):
         scale = matrix.parse_scale(args.scale)
     except ValueError as error:
         parser.error(str(error))
-    if scale and not args.seeder:
-        parser.error("--scale needs --seeder (cargo build --release -p acpmux --example scale_home)")
+    if scale:
+        parser.error("--scale is unavailable: its seeder (the acpmux example scale_home) went with acpmux")
     for load in loads:
         try:
             parse_load(load)
@@ -1490,26 +1261,13 @@ def main(argv=None):
                                                  capture_output=True, text=True).stdout.strip()
         app = App(bundle, root, smoke)
         scale_ids = []
-        if scale:
-            # The NIGHTLY's daemon home is ~/.acpmux of the app's HOME (fresh_env: ROOT/h), written before its first exec.
-            scale_ids = matrix.seed_home(args.seeder, os.path.join(root, "h", ".acpmux"), scale[0], say)
-            extra["scale"] = {"sessions": len(scale_ids), "workspaces": scale[1]}
         app.launch()
         # The chat and the chat loads are optional: a setup fault in either leaves the terminal and page scenarios
         # measured, and names the fault on the rows it cost.
         agents, session, second, sessions, setup = None, None, None, [], {}
-        try:
-            agents = Agents(app, bundle)
-            session, seed_s = agents.long_chat(args.chat_turns)
-            say(f"long chat {session}: {args.chat_turns} turns in {seed_s} s")
-            extra["seed_s"] = seed_s
-            if "chat-chat-return" in scenarios:
-                second_turns = max(2, min(40, args.chat_turns // 5))
-                second, second_s = agents.long_chat(second_turns)
-                say(f"second chat {second}: {second_turns} turns in {second_s} s")
-        except Exception as error:  # noqa: BLE001 - reported on the chat's rows
-            setup["chat"] = f"chat setup: {type(error).__name__}: {error}"[:600]
-            say(setup["chat"])
+        # The acpmux test-agent chats went with acpmux: chat scenarios and chat loads report this on their rows.
+        setup["chat"] = "chat setup: no test-agent chats (acpmux was removed with the old agent pane)"
+        say(setup["chat"])
         load_notes = {}
         for load in loads:
             spec = parse_load(load)
@@ -1536,12 +1294,6 @@ def main(argv=None):
             made = matrix.open_scale_workspaces(harness, scale_ids, scale[1], say)
             extra["scale"]["workspaces_shown"] = len(harness.workspace_ids())
             extra["scale"]["opened"] = len(made)
-        if agents is not None and any(s in scenarios for s in ("chat-10k-open", "chat-10k-return")):
-            try:
-                matrix.prepare_10k(harness, agents, say)
-            except Exception as error:  # noqa: BLE001 - the chat-10k rows say why
-                harness.chat_10k_note = f"10k-row chat: {type(error).__name__}: {error}"[:300]
-                say(harness.chat_10k_note)
         extra["content_rect_px"], extra["strip_rect_px"] = harness.content, harness.strip
         extra["sidebar_rect_px"] = harness.sidebar
         extra["tabs_at_build"] = harness.tabs_at_build

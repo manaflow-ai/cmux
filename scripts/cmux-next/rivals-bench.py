@@ -66,7 +66,7 @@ RIVAL_REASONS = {
 CHAT_METRICS = ["chat_open_long_transcript_ms", "keystroke_to_glyph_ms", "stream_high_rate_dropped_frames",
                 "scroll_5000_messages_dropped_frames", "eight_agents_streaming_dropped_frames"]
 CMUX_CHAT_POINTERS = {
-    "chat_open_long_transcript_ms": "scripts/measure/chat-open.sh (chat-open-bench.py, case big)",
+    "chat_open_long_transcript_ms": "no cmux bench yet (chat-open-bench.py left with the acpmux agent pane)",
     "keystroke_to_glyph_ms": "scripts/cmux-next/typing-frame-bench.py",
     "stream_high_rate_dropped_frames": "webviews scripts/chat-sim.ts --long N with scripts/measure/stress.sh",
     "scroll_5000_messages_dropped_frames": "webviews scripts/chat-sim.ts --long 5000, scripts/cmux-next/stress-bench.py",

@@ -11,9 +11,9 @@
 # full-screen app streaming 20 lines/s); default scroll+chat. caps= (comma list) adds capabilities
 # the pan bench's phone declares (NETCOND_PAN_CAPS), the same on every tree. Pairs: tree=BEFORE:chat tree=AFTER:chat.
 #
-# Each tree gets this checkout's yardstick laid over it (the shaper, the profiles and the two bench
-# files with their counters: cmux-tui `terminal_scroll_steps`, acpmux `chat_bytes_per_minute`'s
-# `bytes_per_session_changed`), so only the code under test differs. The exit is the benches' own:
+# Each tree gets this checkout's yardstick laid over it (the shaper, the profiles and the cmux-tui bench
+# file with its counter `terminal_scroll_steps`; the chat bench is the tree's own acpmux one, where it has one),
+# so only the code under test differs. The exit is the benches' own:
 # set -o pipefail, and a failing cargo test fails the run.
 set -euo pipefail
 
@@ -60,7 +60,6 @@ yardstick=(
   cmux-tui/crates/cmux-fault/Cargo.toml
   cmux-tui/crates/cmux-fault/link-profiles.json
   cmux-tui/crates/cmux-tui/tests/mobile_link_conditions.rs
-  cmux-tui/crates/acpmux/tests/mobile_link_conditions.rs
 )
 cleanup() { for t in ${trees[@]+"${trees[@]}"}; do git -C "$root" worktree remove --force "$work/${t%%:*}" 2>/dev/null || true; done; }
 trap cleanup EXIT
@@ -105,6 +104,9 @@ for spec in ${trees[@]+"${trees[@]}"}; do
   (( code == 0 )) || { tail -n 60 "$log"; echo "STEPS-FAIL $tree terminal exit=$code"; exit "$code"; }
   fi
   [[ "+$benches+" == *+chat+* ]] || continue
+  # The chat bench is acpmux's, at a tree that still has it (acpmux was removed from cmux-tui later).
+  [[ -f "$src/cmux-tui/crates/acpmux/tests/mobile_link_conditions.rs" ]] \
+    || { echo "STEPS-SKIP $tree chat: no cmux-tui/crates/acpmux at this tree"; continue; }
   IFS=, read -r -a plist <<<"$profiles"
   for p in "${plist[@]}"; do
     log="$work/$tree-chat-$p.log"

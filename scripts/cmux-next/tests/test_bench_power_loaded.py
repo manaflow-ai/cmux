@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """bench_power.py `loaded` (the shared idle-cost bench): renderer roles come from `debug.cef_pages`
 by renderer client id, the per-role numbers sum their processes (p95 over the summed 1 s steps),
-the peer's processes stay out, and the Performance-table rows carry before, after and delta.
-idle_cost_load.seed_store copies the template chats under new ids, folders owner-only."""
+the peer's processes stay out, and the Performance-table rows carry before, after and delta."""
 
 from __future__ import annotations
 
 import json
 import os
 import shutil
-import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +19,6 @@ MAC = sys.platform == "darwin"
 NOT_A_MAC = "bench_power loads macOS /usr/lib/libproc.dylib; this test runs on a Mac"
 if MAC:
     import bench_power as bp  # noqa: E402
-    import idle_cost_load as load  # noqa: E402
 
 
 def setUpModule():
@@ -149,31 +146,6 @@ class LoadedTests(unittest.TestCase):
         self.assertIn("| total: footprint MB | 2000 | 2100 | +100 (+5%) | h |", rows)
         self.assertFalse(any("main thread" in row for row in rows))
         self.assertIn("| total: CPU % (avg) | 70 |  |  | h |", bp.perf_rows(before, None, "h"))
-
-    def test_seed_store(self):
-        home = tempfile.mkdtemp()
-        try:
-            def template(sid, status):
-                meta = json.dumps({"schema": "acpmux.session.v1", "id": sid, "name": "t", "status": status, "turnCount": 1})
-                log = json.dumps({"seq": 1, "kind": "turn_started", "msg": {"session": sid}}) + "\n"
-                return {"id": sid, "meta": meta.encode(), "events": {"000000.ndjson": log.encode()}}
-            seeded = load.seed_store(os.path.join(home, "acpmux"), 10, 0.6, template("tmpl-a", "ready"), template("tmpl-c", "closed"))
-            self.assertEqual(seeded, {"sessions": 10, "closed": 6, "idle": 4})
-            root = Path(home, "acpmux", "sessions")
-            metas = [json.loads(p.read_text()) for p in sorted(root.glob("*/session.json"))]
-            self.assertEqual(sorted(m["status"] for m in metas), ["closed"] * 6 + ["idle"] * 4)
-            self.assertEqual(len({m["id"] for m in metas}), 10)
-            for folder in root.iterdir():
-                meta = json.loads((folder / "session.json").read_text())
-                self.assertEqual(meta["id"], folder.name)
-                log = (folder / "events" / "000000.ndjson").read_text()
-                self.assertIn(folder.name, log)
-                self.assertNotIn("tmpl-", log)
-                self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
-                self.assertEqual(stat.S_IMODE((folder / "session.json").stat().st_mode), 0o600)
-        finally:
-            shutil.rmtree(home)
-
 
 class IdleChatsTests(unittest.TestCase):
     """`idle-chats`: the idle-CPU stop condition's preset, its per-process table and its verdict."""
@@ -303,18 +275,10 @@ class ManyChatsTests(unittest.TestCase):
         self.assertEqual(bp.live_pages("sock", lambda *a, **k: listed), {"cmux.agent": 2, "cmux.newtab": 1})
         self.assertEqual(bp.live_pages("sock", lambda *a, **k: None), {})
 
-    def test_heavy_preset_and_stream_prompt(self):
+    def test_heavy_preset(self):
         args = bp.apply_preset(argparse_namespace(), "many-chats-heavy")
         self.assertEqual((args.load_pin, args.load_split, args.retitle_bytes, args.retitle_rate, args.load_seeded_open),
                          (30, 3, 80000, 0.5, 190))
-        self.assertEqual(load.stream_prompt(960, 10, 400, 80000, 0.5), "stream: 960 10 400 80000 0.5")
-        self.assertEqual(load.stream_prompt(960, 10, 400), "stream: 960 10 400")
-        self.assertEqual(load.stream_prompt(960, 10), "stream: 960 10")
-
-    def test_seeded_idle_ids_are_open_chats_not_closed(self):
-        ids = load.seeded_idle_ids(10, 0.6, 3)
-        self.assertEqual(ids, [load.seeded_id(9), load.seeded_id(8), load.seeded_id(7)])
-        self.assertEqual(len(load.seeded_idle_ids(10, 0.6, 50)), 4)
 
     def test_preset_and_rows(self):
         args = bp.apply_preset(argparse_namespace(), "many-chats")

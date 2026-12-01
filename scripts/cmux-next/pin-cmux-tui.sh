@@ -108,14 +108,12 @@
 #
 # No mode needs GitHub credentials: downloads are public and sha256-checked.
 #
-# Usage: pin-cmux-tui.sh fetch [--tree|--pin] | fetch-acpmux | path [--tree|--pin] | key [--version v1|v2|v2-legacy] [--rev <rev>]
+# Usage: pin-cmux-tui.sh fetch [--tree|--pin] | path [--tree|--pin] | key [--version v1|v2|v2-legacy] [--rev <rev>]
 #        | app-host-path [--tree|--pin] (where fetch puts the app host)
 #        | cloud-server-path [--tree|--pin] (where fetch puts cmux-cloud-plugin)
 #        | browser-host-path [--tree|--pin] (where fetch puts cmux-browser-host)
 #        | agent-screen-detection-path [--tree|--pin] (where fetch puts cmux-agent-screen-detection)
 #        | launch-preread-path [--tree|--pin] (where fetch puts cmux-launch-preread)
-#        | acpmux-path (where a tree fetch puts acpmux; CMUX_TUI_TREE_TARGET=x86_64-apple-darwin:
-#          its x86_64 slice, which fetch-acpmux brings when CMUX_NEXT_ACPMUX_ARCHS asks for x86_64)
 #        | resolve-commit (the commit that published this tree; waits for it)
 #        | resolve-exact (release and RC builds: resolve-commit for HEAD itself, printed
 #          as commit=, key=, source_commit= (HEAD), tip_key=, behind=0 and behind_hours=0
@@ -1260,16 +1258,10 @@ fetch_tree_windows_host() {
 }
 
 fetch_tree_companions() {
-  local companions="${3:-all}"
   # Windows has one companion, the terminal host; the Windows daemon has no
   # app, cloud or browser host.
   if [[ -n "$(exe_suffix)" ]]; then
-    [[ "$companions" == all ]] || { echo "error: acpmux-only fetch is only supported on macOS" >&2; exit 2; }
     fetch_tree_windows_host "$1" "$2"
-    return 0
-  fi
-  if [[ "$companions" == acpmux ]]; then
-    fetch_tree_companion "$1" "$2" acpmux acpmux
     return 0
   fi
   fetch_tree_companion "$1" "$2" app-host cmux-app-host
@@ -1279,9 +1271,6 @@ fetch_tree_companions() {
   fetch_tree_companion "$1" "$2" holder cmux-holder
   fetch_tree_companion "$1" "$2" agent-screen-detection cmux-agent-screen-detection
   fetch_tree_companion "$1" "$2" launch-preread cmux-launch-preread
-  # The app bundles acpmux too; a tree published before its build carried
-  # acpmux has none, and the app build compiles it (build-acpmux.sh).
-  fetch_tree_companion "$1" "$2" acpmux acpmux
 }
 
 fetch_tree() {
@@ -1342,77 +1331,6 @@ fetch_tree() {
   echo "fetched cmux-tui tree $(tree_source_label "$published_key" "$key")"
   fetch_tree_companions "$key" "$dir"
 }
-
-# Fetch only the attested acpmux companion for the resolved macOS tree. The
-# app build calls this before build-acpmux.sh and does not need the daemon or
-# the app/cloud/browser/plugin companions, which are fetched later by the
-# bundle job. Keep the tree publication and source manifest checks from the
-# full fetch so a companion can never be accepted from an unverified owner.
-fetch_tree_acpmux() {
-  local key dir temp_dir owner manifest_sha published_sha source_file
-  key="$(checkout_tree_key)"
-  TARGET="$GATE_TARGET"
-  refuse_dirty_source
-  dir="$(tree_dir "$key")"
-  mkdir -p "$dir"
-  temp_dir="$(mktemp -d "$dir/.acpmux-fetch.XXXXXX")"
-  # shellcheck disable=SC2064 # expand now: the trap must remove this temp dir
-  trap "rm -rf '$temp_dir'" EXIT
-  refuse_unpushed_source
-  require_target_in_tree "$key" "$(checkout_legacy_tree_key)"
-  wait_for_tree "$key" "$temp_dir/sha256" "$(checkout_legacy_tree_key)"
-  published_sha="$published"
-  source_file="$dir/source.json"
-  download "$BASE/tree/$published_key/source.json" "$temp_dir/source.json" 2>/dev/null || {
-    echo "error: could not download $BASE/tree/$published_key/source.json" >&2
-    exit 1
-  }
-  owner="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commit") or "")' "$temp_dir/source.json" 2>/dev/null || true)"
-  [[ "$owner" =~ ^[0-9a-f]{40}$ ]] || {
-    echo "error: tree $key has no valid source commit in its attested source.json" >&2
-    exit 1
-  }
-  download "$BASE/$owner/manifest.json" "$temp_dir/manifest.json" 2>/dev/null || {
-    echo "error: could not download $BASE/$owner/manifest.json" >&2
-    exit 1
-  }
-  manifest_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2]) or "")' "$temp_dir/manifest.json" "cmux-tui-$TARGET" 2>/dev/null || true)"
-  [[ "$manifest_sha" == "$published_sha" ]] || {
-    echo "error: $BASE/$owner/manifest.json does not attest cmux-tui-$TARGET for tree $key" >&2
-    exit 1
-  }
-  mv -f "$temp_dir/source.json" "$source_file"
-  fetch_tree_companions "$key" "$dir" acpmux
-  [[ -x "$dir/acpmux" && -f "$dir/acpmux.sha256" && "$(cat "$dir/acpmux.sha256")" != none ]] || {
-    echo "error: tree $key has no verified acpmux companion" >&2
-    exit 1
-  }
-  echo "using attested same-tree acpmux companion: $dir/acpmux"
-  # The arm64 companion above is thin. A universal build (a Release reload:
-  # CMUX_NEXT_ACPMUX_ARCHS="arm64 x86_64") also needs the owner's x86_64 slice,
-  # attested by the same manifest; build-acpmux.sh joins the two. Only main and
-  # rc/** publish it, so elsewhere it is recorded as none and build-acpmux.sh
-  # names the missing architecture instead of a failed fetch (a developer Mac's
-  # RAM bench at 7802ece0, 2026-11-22: the fetch succeeded, reload.sh then said
-  # "no published acpmux of its cmux-tui tree could be fetched").
-  if acpmux_wants_x86_64; then
-    local x86_dir
-    TARGET=x86_64-apple-darwin
-    x86_dir="$(tree_dir "$key")"
-    mkdir -p "$x86_dir"
-    cp -f "$source_file" "$x86_dir/source.json"
-    fetch_tree_companion "$key" "$x86_dir" acpmux acpmux
-    TARGET="$GATE_TARGET"
-    if [[ -x "$x86_dir/acpmux" && "$(cat "$x86_dir/acpmux.sha256")" != none ]]; then
-      echo "using attested same-tree x86_64 acpmux companion: $x86_dir/acpmux"
-    else
-      echo "note: tree $key has no x86_64 acpmux (published on main and rc/** only)"
-    fi
-  fi
-}
-
-# Whether the acpmux build asks for an x86_64 slice (build-acpmux.sh reads the same variables).
-acpmux_wants_x86_64() { [[ "${CMUX_NEXT_ACPMUX_ARCHS:-${ARCHS:-}}" =~ x86_64|amd64 ]]; }
 
 # The cmux-next gate: waits for this checkout's tree like fetch, without
 # downloading the binary. A commit superseded by a newer branch head (its
@@ -2271,10 +2189,6 @@ PY
     [[ "$mode" == tree ]] && TARGET="$(host_tree_target)"
     if [[ "$mode" == tree ]]; then fetch_tree; else fetch_pin; fi
     ;;
-  fetch-acpmux)
-    [[ $# -eq 0 ]] || { echo "error: fetch-acpmux does not accept pin mode" >&2; exit 2; }
-    fetch_tree_acpmux
-    ;;
   path)
     mode_from_args "$@"
     [[ "$mode" == tree ]] && TARGET="$(host_tree_target)"
@@ -2304,11 +2218,6 @@ PY
       read_pin
       echo "$repo_root/cmux-tui/target/hosted/$pin_commit/cmux-cloud-plugin"
     fi
-    ;;
-  acpmux-path)
-    # Tree mode only: a pin fetch brings no acpmux.
-    TARGET="$(host_tree_target)"
-    echo "$(tree_dir "$(checkout_tree_key)")/acpmux"
     ;;
   browser-host-path)
     mode_from_args "$@"

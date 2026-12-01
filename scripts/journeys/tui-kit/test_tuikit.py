@@ -135,7 +135,7 @@ def run_frames(args, count, cols=90, rows=30, timeout=30):
 class Grammar(unittest.TestCase):
     def test_python_3_9(self):
         """The minis run /usr/bin/python3 3.9.6: no newer syntax."""
-        for name in ("tuikit.py", "heavy_profile.py", "agent_stream_acp.py", "pace_probe.py", "load_profiles.py",
+        for name in ("tuikit.py", "heavy_profile.py", "pace_probe.py", "load_profiles.py",
                      "test_tuikit.py", "test_load_profiles.py"):
             with open(os.path.join(HERE, name), encoding="utf-8") as f:
                 ast.parse(f.read(), filename=name, feature_version=(3, 9))
@@ -927,59 +927,6 @@ class HeavyBuild(unittest.TestCase):
 
     def test_teardown_spares_a_reused_pid(self):
         self.assertTrue(heavy_profile.stop_page_server(os.getpid(), "/nowhere").startswith("not running"))
-
-
-# ---- the ACP stand-in --------------------------------------------------------------------------------
-
-FAKE_AGENT = os.path.join(HERE, "..", "..", "..", "cmux-tui", "crates", "acpmux", "tests", "fake_agent.py")
-
-
-@unittest.skipUnless(os.path.exists(FAKE_AGENT), "no fake_agent.py in this checkout")
-class AcpStream(unittest.TestCase):
-    def converse(self, seed):
-        proc = subprocess.Popen([PY, os.path.join(HERE, "agent_stream_acp.py")], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, text=True, env=dict(os.environ, CMUX_TUIKIT_FAKE_AGENT=FAKE_AGENT))
-        try:
-            def send(obj):
-                proc.stdin.write(json.dumps(obj) + "\n")
-                proc.stdin.flush()
-
-            def until(rid):
-                seen = []
-                while True:
-                    line = proc.stdout.readline()
-                    self.assertTrue(line, "the agent ended")
-                    msg = json.loads(line)
-                    seen.append(msg)
-                    if msg.get("id") == rid and ("result" in msg or "error" in msg):
-                        return msg, seen
-            send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}})
-            until(1)
-            send({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp", "mcpServers": []}})
-            sid = until(2)[0]["result"]["sessionId"]
-            start = time.monotonic()
-            send({"jsonrpc": "2.0", "id": 3, "method": "session/prompt",
-                  "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "stream: %d 0.6 2000" % seed}]}})
-            done, seen = until(3)
-            took = time.monotonic() - start
-        finally:
-            proc.stdin.close()
-            proc.terminate()
-            proc.wait(10)
-            proc.stdout.close()
-        chunks = "".join(m["params"]["update"]["content"]["text"] for m in seen
-                         if m.get("method") == "session/update" and m["params"]["update"]["sessionUpdate"] == "agent_message_chunk")
-        return done["result"]["stopReason"], chunks, took
-
-    def test_streams_seeded_text_for_its_time(self):
-        reason, a, took = self.converse(4)
-        self.assertEqual(reason, "end_turn")
-        self.assertGreater(took, 0.5)
-        self.assertIn("## Step 1 [p0001]", a)
-        _, b, _ = self.converse(4)
-        n = min(len(a), len(b), 600)
-        self.assertGreater(n, 300)
-        self.assertEqual(a[:n], b[:n])
 
 
 class CargoPath(unittest.TestCase):

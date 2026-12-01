@@ -9,7 +9,7 @@
 #     window, crash reports, cloud and the update UI all read it.
 #   - Contents/Resources/bin/cmux and bin/cmux-tui `--version`
 #     (`cmux <V> (<commit>; ghostty <commit>)`); bin/cmux is required.
-#   - bin/acpmux and bin/cmux-browser-host `--version`, when bundled.
+#   - bin/cmux-browser-host `--version`, when bundled.
 #
 # scripts/reload.sh runs it on every built app (so every fleet build checks
 # it) and nightly.yml runs it on the signed nightly-next app.

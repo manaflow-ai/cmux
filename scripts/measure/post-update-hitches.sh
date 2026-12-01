@@ -19,7 +19,6 @@ for arg in "$@"; do
     to=*) extra+=(--to "${arg#to=}") ;;
     workspaces=*) extra+=(--workspaces "${arg#workspaces=}") ;;
     seconds=*) extra+=(--seconds "${arg#seconds=}") ;;
-    chat_turns=*) extra+=(--chat-turns "${arg#chat_turns=}") ;;
     frames=0) extra+=(--no-frames) ;;
     frames=1) ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;

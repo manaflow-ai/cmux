@@ -102,23 +102,6 @@ config="$CMUX_SIDE_ROOT/$name/config/cmux-next.json"
 if [[ ",${rows:-mcp_tools}," == *,mcp_tools,* ]]; then
   echo '{"agents":{"cmuxMcp":"on"}}' > "$config" || exit 3
 fi
-if [[ ",${rows:-chat_widget}," == *,chat_widget,* ]]; then
-  # Read only: the user-only experiment must already be enabled. The live row
-  # records a failed prerequisite in its artifact if it is unavailable.
-  python3 - "$config" <<'PY' || exit 3
-import importlib.util
-import json
-import sys
-from pathlib import Path
-
-spec = importlib.util.spec_from_file_location("ext_rows_chat_widget", "scripts/measure/ext-rows-chat-widget.py")
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-receipt = module.prepare_test_copy_config(Path(sys.argv[1]))
-print("ERW chat widget config " + json.dumps(receipt), flush=True)
-# Effective settings are checked after launch; preserve the failed-row artifact.
-PY
-fi
 eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 "$side" launch "$name" -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/ext-rows-nightly.py --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \

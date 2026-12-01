@@ -32,10 +32,8 @@ from safe_log import safe_print  # noqa: E402  (a line before a kill never skips
 TAG, APP, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 BINARY = os.path.join(APP, "Contents/MacOS/cmux DEV")
 CLI = os.path.join(APP, "Contents/Resources/bin/cmux")
-ACPMUX = os.path.join(APP, "Contents/Resources/bin/acpmux")
 SOCKET = "/tmp/cmux-debug-%s.sock" % TAG
 ACCOUNT_HOME = pwd.getpwuid(os.getuid()).pw_dir
-ACPMUX_HOME = os.path.join(ACCOUNT_HOME, ".cmux/chief/isolated", TAG, "acpmux")
 RESIZE_STEPS = 50
 # Panes: SPLITS actions cycle newColumn, splitRight, splitDown (columns,
 # splits and rows); LAYOUT_STRESS_SPLITS raises it for a many-pane run.
@@ -307,8 +305,6 @@ finally:
         app.wait(timeout=30)
     except subprocess.TimeoutExpired:
         os.kill(app.pid, signal.SIGKILL)
-    subprocess.run([ACPMUX, "daemon", "shutdown", "--end-agents"], env={**os.environ, "ACPMUX_HOME": ACPMUX_HOME,
-                   "ACPMUX_SOCKET": os.path.join(ACPMUX_HOME, "acpmux.sock")}, capture_output=True, timeout=30)
     subprocess.run([CLI, "server", "stop", "--session", "cmux-app-%s" % TAG, "--end-terminals"],
                    env={k: v for k, v in os.environ.items() if not k.startswith("CMUX_")}, capture_output=True, timeout=30)
 

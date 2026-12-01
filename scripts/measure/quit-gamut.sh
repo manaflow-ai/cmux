@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Quit gamut of a published cmux NEXT nightly on a fleet Mac with a console session (CMUX-630;
 # scripts/ci/quit_gamut_check.py does the driving): each quit path (the Dock's quit Apple event, Cmd-Q, the scripted
-# quit, an update relaunch, SIGKILL, SIGTERM) crossed with what the agents are doing (idle, mid-turn, a queued
-# message, a running tool, a long chat, 30+ workspaces); per round, does in-flight work survive, and the ms from
+# quit, an update relaunch, SIGKILL, SIGTERM) with 30+ workspaces open (the check's one state, many; the agent-chat
+# states went with the fake agent); per round, does in-flight work survive, and the ms from
 # the reopened process's start to its first window and to a settled UI.
 #   cmux-ci run --class exclusive --measurement --label measure --display \
-#     --script scripts/measure/quit-gamut.sh --ref <sha> [--arg=paths=dock,kill] [--arg=states=midturn,tool] \
-#     [--arg=build=N] [--arg=video=midturn,tool] [--arg=sample=idle] --artifact .build/quit-gamut/report.tgz --timeout 3600
+#     --script scripts/measure/quit-gamut.sh --ref <sha> [--arg=paths=dock,kill] [--arg=states=many] \
+#     [--arg=build=N] [--arg=video=many] [--arg=sample=many] --artifact .build/quit-gamut/report.tgz --timeout 3600
 #   build=N      the nightly build to measure (default: the newest the NIGHTLY feed offers); the update rounds
 #                start on the feed's build before it
 #   head=SHA     instead of a nightly, an A/B of two commits built as launch-ready.sh's dmg=build builds them (a
@@ -14,12 +14,12 @@
 #                The controller runs this script only at a feat-cmux-next commit, so a PR's head is named here.
 #   rounds=N     with head=: gamut runs per side (1 to 10, default 3), interleaved base, head, base, ...
 #                Each run's update path reports not run (no older build). Prints QG-AB <side> <path>-<state> {medians}.
-#   paths=, states=, many=, long_turns=, video=, fresh_rounds=   passed to the check (--paths, --states, --many,
-#                --long-turns, --video, --fresh-rounds); the startup paths: paths=fresh-install,cold-cache,loaded,after-run
+#   paths=, states=, many=, video=, fresh_rounds=   passed to the check (--paths, --states, --many,
+#                --video, --fresh-rounds); the startup paths: paths=fresh-install,cold-cache,loaded,after-run
 #   paths=sparkle-update   the update as a person gets it (CMUX-119): the feed's previous build stages the update with
 #                its own Sparkle and pre-warm, installs it on quit, and is reopened; then a second launch of the same
 #                build. Sparkle installs the feed's newest, so leave build= unset. Prints GAMUT-RATIO lines
-#                (first/second for first window, settled, prior chat front and prior chat live)
+#                (first/second for first window and settled)
 # Prints GAMUT-ROUND lines, one GAMUT {json} and the table; keeps gamut.json, gamut.md, app.log and videos in report.tgz.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
@@ -35,7 +35,6 @@ for arg in "$@"; do
     paths=*) extra+=(--paths "${arg#paths=}") ;;
     states=*) extra+=(--states "${arg#states=}") ;;
     many=*) extra+=(--many "${arg#many=}") ;;
-    long_turns=*) extra+=(--long-turns "${arg#long_turns=}") ;;
     video=*) extra+=(--video "${arg#video=}") ;;
     sample=*) extra+=(--sample "${arg#sample=}") ;;
     fresh_rounds=*) extra+=(--fresh-rounds "${arg#fresh_rounds=}") ;;
@@ -72,7 +71,6 @@ ab() {
   sed '/^main "\$@"; exit \$?$/d' scripts/measure/nightly-fresh-launch.sh >"$out/nightly-fresh-launch-lib.sh"
   source "$out/nightly-fresh-launch-lib.sh"
   declare -F build_dmg >/dev/null || { echo "GAMUT build_dmg missing from nightly-fresh-launch.sh"; exit 3; }
-  cp scripts/cmux-next/resolve-acpmux.sh "$out/resolve-acpmux.sh" && export NFL_RESOLVE_ACPMUX="$out/resolve-acpmux.sh"
   cp scripts/cmux-next/bundle-screen-sharing-helper.sh "$out/bundle-screen-sharing-helper.sh" \
     && export NFL_SCREEN_HELPER_PHASE="$out/bundle-screen-sharing-helper.sh"
   here="$(git rev-parse HEAD)"
@@ -111,8 +109,7 @@ ab() {
   python3 -I - "$out" <<'PY'
 import json, statistics, sys
 from pathlib import Path
-FIELDS = ("first_window_ms", "settled_ms", "prior_chat_front_ms", "prior_chat_live_ms", "warm_switch_ms",
-          "live_over_warm_switch", "stream_words_in_2s")
+FIELDS = ("first_window_ms", "settled_ms")
 rows = {}
 for path in sorted(Path(sys.argv[1]).glob("run-*-*/gamut.json")):
     side = path.parent.name.split("-")[1]

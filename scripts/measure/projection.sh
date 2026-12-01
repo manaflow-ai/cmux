@@ -23,7 +23,7 @@ for arg in "$@"; do
 done
 echo "L10 host chip=\"$(sysctl -n machdep.cpu.brand_string)\" macOS $(sw_vers -productVersion) session $(launchctl managername)"
 if [[ "$app" == build ]]; then
-  # This commit as a tagged DEV app built in the step (as scripts/measure/chat-open.sh does), for a commit no
+  # This commit as a tagged DEV app built in the step, for a commit no
   # NIGHTLY carries yet. A step's checkout has empty submodules: reload.sh needs Ghostty's headers.
   git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
   # cmux-tui's libghostty-vt builds with ghostty-next's Zig (`ZIG`, ghostty-vt-sys); a worker whose own Zig is

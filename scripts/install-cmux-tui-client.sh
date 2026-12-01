@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # Installs the cmux-tui binary into an app bundle as Contents/Resources/bin/cmux, the
-# cmux CLI, with bin/cmux-tui and bin/acpmux as relative symlinks to it (the binary
+# cmux CLI, with bin/cmux-tui as a relative symlink to it (the binary
 # picks its program from argv[0]; plans/cmux-next/cli.md). When the manifest publishes
 # cmux-tui-app-host-<target>, the app host goes to Contents/Resources/bin/cmux-app-host,
-# where the daemon looks for it; cmux-tui-cloud-server-<target> (the first-party Cloud
-# app server, cmux/cloud) goes beside it as bin/cmux-cloud-plugin (never bin/cmux-cloud: that is the
-# cmux Cloud CLI people type, and bin/ is first on PATH in cmux terminals; CMUX-938). The app carries the exact client that talks to cmux
-# Cloud machines, so the Machines panel needs no separate install.
+# where the daemon looks for it.
 # cmux-tui-browser-host-<target> goes beside bin/cmux as bin/cmux-browser-host, where
 # the daemon looks for it (the sibling of its own executable), but only once
 # scripts/cmux-next/notices/bundle-map.json maps that path: release and nightly
@@ -28,8 +25,8 @@
 # none installs none.
 #
 # When the installed cmux runs a companion by argv[0] (link-folded-hosts.sh
-# --list: the app host, the browser host, the screen-detection plugin, the
-# Cloud server), its bin/ name is a relative link to cmux instead, and its
+# --list: the app host, the browser host, the screen-detection plugin),
+# its bin/ name is a relative link to cmux instead, and its
 # artifact is not fetched.
 # The build comes from the artifacts manifest the cmux-tui-artifacts workflow publishes
 # (rolling `latest` by default; a commit-addressed manifest pins one build). Both
@@ -38,7 +35,7 @@
 # Downloads are cached per commit under CMUX_TUI_CLIENT_CACHE.
 #
 #   scripts/install-cmux-tui-client.sh <app-path> [--manifest-url <url>] [--cache-dir <dir>]
-#     [--expected-commit <sha>] [--require-capability <name>]... [--require-acpmux]
+#     [--expected-commit <sha>] [--require-capability <name>]...
 #     [--require-companions] [--arch <native|arm64|x86_64|universal>]
 #     [--attest-signer-workflow <owner/repo/.github/workflows/name.yml>] [--allow-unattested]
 #
@@ -51,10 +48,6 @@
 # substitute a build. Only --allow-unattested skips this, for local development on a
 # machine without an authenticated gh; CI never passes it. A CMUX_TUI_CLIENT_LOCAL
 # binary is not downloaded and is not subject to it.
-#
-# acpmux is linked into the same binary, so bin/acpmux needs no separate download.
-# Builds from before that lack it: `bin/acpmux --version` then does not identify as
-# acpmux, which is a warning, or an error with --require-acpmux.
 #
 # Env: CMUX_TUI_CLIENT_MANIFEST_URL overrides the manifest, CMUX_TUI_CLIENT_LOCAL points at
 # a prebuilt binary to install instead of downloading (offline/dev builds).
@@ -82,7 +75,6 @@ EXPECTED_COMMIT=""
 ARCH="universal"
 ATTEST_SIGNER_WORKFLOW="manaflow-ai/cmux/.github/workflows/cmux-tui-artifacts.yml"
 ALLOW_UNATTESTED=0
-REQUIRE_ACPMUX=0
 REQUIRE_COMPANIONS=0
 REQUIRED_CAPABILITIES=()
 while (( $# )); do
@@ -93,7 +85,6 @@ while (( $# )); do
     --expected-commit) shift; EXPECTED_COMMIT="${1:?--expected-commit needs a value}" ;;
     --attest-signer-workflow) shift; ATTEST_SIGNER_WORKFLOW="${1:?--attest-signer-workflow needs a value}" ;;
     --allow-unattested) ALLOW_UNATTESTED=1 ;;
-    --require-acpmux) REQUIRE_ACPMUX=1 ;;
     --require-companions) REQUIRE_COMPANIONS=1 ;;
     --require-capability) shift; REQUIRED_CAPABILITIES+=("${1:?--require-capability needs a value}") ;;
     -h|--help) usage; exit 0 ;;
@@ -126,7 +117,7 @@ esac
 }
 DEST_DIR="$APP_PATH/Contents/Resources/bin"
 DEST="$DEST_DIR/cmux"
-ALIASES=(cmux-tui acpmux)
+ALIASES=(cmux-tui)
 mkdir -p "$DEST_DIR"
 
 sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
@@ -239,26 +230,15 @@ install_binary() {
     rm -rf "${DEST_DIR:?}/$name"
     ln -s cmux "$DEST_DIR/$name"
   done
-  # The Cloud server's name before CMUX-938, a link or a copy: never leave it on PATH.
-  rm -f "$DEST_DIR/cmux-cloud"
-}
-
-# acpmux is linked into the binary; bin/acpmux runs it through argv[0].
-check_acpmux() {
-  local version
-  version="$("$DEST_DIR/acpmux" --version 2>/dev/null || true)"
-  [[ "$version" == acpmux\ * ]] && return 0
-  if (( REQUIRE_ACPMUX )); then
-    echo "error: installed binary does not run acpmux through bin/acpmux: $version" >&2
-    exit 1
-  fi
-  echo "warning: installed binary does not run acpmux through bin/acpmux ($version); the agent chat pane falls back to acpmux on PATH" >&2
+  # bin/acpmux (a link to cmux until the acpmux daemon was removed), the Cloud server's
+  # names (bin/cmux-cloud before CMUX-938, then bin/cmux-cloud-plugin): never leave them.
+  rm -f "$DEST_DIR/acpmux" "$DEST_DIR/cmux-cloud" "$DEST_DIR/cmux-cloud-plugin"
 }
 
 # The companions this bundle may carry: the browser host and the agent
 # screen-detection plugin only while their license notices are mapped (see the
 # header).
-COMPANIONS=(cmux-app-host cmux-cloud-plugin cmux-tui-host cmux-holder cmux-launch-preread)
+COMPANIONS=(cmux-app-host cmux-tui-host cmux-holder cmux-launch-preread)
 BUNDLE_MAP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cmux-next/notices/bundle-map.json"
 bundle_map_has() { # <installed name>
   python3 -c 'import json,sys; sys.exit(0 if any(e.get("path") == "Contents/Resources/bin/" + sys.argv[2] for e in json.load(open(sys.argv[1]))["entries"]) else 1)' "$BUNDLE_MAP" "$1" 2>/dev/null
@@ -280,8 +260,8 @@ fi
 
 # The companions bin/cmux runs by argv[0] when the installed client carries
 # them (link-folded-hosts.sh --list, CMUX-570: the browser host, the app host,
-# the screen-detection plugin, the Cloud server) become links to cmux, like
-# cmux-tui and acpmux, and no copy is fetched. folded_hosts names them after
+# the screen-detection plugin) become links to cmux, like
+# cmux-tui, and no copy is fetched. folded_hosts names them after
 # fold_hosts; a client from before a fold folds none of that program.
 folded_hosts=()
 fold_hosts() {
@@ -307,14 +287,9 @@ if [[ -n "${CMUX_TUI_CLIENT_LOCAL:-}" ]]; then
     rm -f "$DEST_DIR/$companion"
     if [[ -f "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/$companion" ]]; then
       install -m 755 "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/$companion" "$DEST_DIR/$companion"
-    elif [[ "$companion" == cmux-cloud-plugin && -f "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" && ! -L "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" ]]; then
-      # A client set whose producer stages the Cloud server by its Cargo name (the fleet
-      # recipes). Not a link: a bundle's bin/cmux-cloud from before CMUX-938 links to its cmux.
-      install -m 755 "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" "$DEST_DIR/$companion"
     fi
   done
   verify_probe
-  check_acpmux
   "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cmux-next/write-daemon-capabilities.sh" "$DEST_DIR"
   echo "Installed local cmux-tui client at $DEST"
   exit 0
@@ -511,7 +486,6 @@ install_companion() {
   for arch in "${VERIFY_ARCHS[@]}"; do lipo "$dest" -verify_arch "$arch"; done
 }
 is_folded cmux-app-host || install_companion cmux-tui-app-host cmux-app-host
-is_folded cmux-cloud-plugin || install_companion cmux-tui-cloud-server cmux-cloud-plugin
 install_companion cmux-tui-host cmux-tui-host
 install_companion cmux-tui-holder cmux-holder
 install_companion cmux-tui-launch-preread cmux-launch-preread 1
@@ -530,7 +504,6 @@ fi
 # with "requires exactly one input file".
 for arch in "${VERIFY_ARCHS[@]}"; do lipo "$DEST" -verify_arch "$arch"; done
 verify_probe
-check_acpmux
 # bin/daemon-capabilities.json from the client just installed (a build from
 # before `capabilities` leaves none, with a warning).
 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cmux-next/write-daemon-capabilities.sh" "$DEST_DIR"

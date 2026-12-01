@@ -2,17 +2,14 @@
 
 A real update replaces the app and, when the bundled daemon is another build, hands the running
 daemons off: the app asks the old cmux-tui daemon to exit without ending its terminals (their
-hosts stay), and the old acpmux to exit without ending its agents (their agent hosts stay); the
-new daemons adopt them. Two copies of one build would skip the handoff ("same build"), so
-`patch_build_stamp` gives v2's cmux-tui and acpmux another build commit (the same bytes
+hosts stay); the new daemon adopts them. Two copies of one build would skip the handoff ("same
+build"), so `patch_build_stamp` gives v2's cmux-tui another build commit (the same bytes
 otherwise), which makes the app take the real handoff path.
 
 `Terminal` starts a counter in a terminal before the click and checks after the relaunch that
-the same terminal and the same process kept counting through the swap. `Agent` starts an agent
-turn that waits on a FIFO (acpmux's own test agent), and checks after the relaunch that the same
-agent process was adopted and its turn completes once released.
+the same terminal and the same process kept counting through the swap.
 """
-import json, os, re, select, signal, socket, stat, subprocess, threading, time
+import json, os, re, select, signal, stat, subprocess, time
 
 HEX = "0123456789abcdef"
 
@@ -355,107 +352,3 @@ def unplaced_survived(r):
         return bool(r["pid_alive"] and r["same_process_counting"] and r["listed"] and r["replacement_daemon_pid"])
     return not r["pid_alive"]
 
-
-class Agent:
-    """One agent turn on acpmux's test agent that waits on a FIFO across the update."""
-
-    def __init__(self, acp_home, fake_agent, work, log, configure=True):
-        self.home = acp_home
-        self.socket = os.path.join(acp_home, "acpmux.sock")
-        self.gate = os.path.join(work, "agent-gate")
-        self.log = log
-        self.session = None
-        self.harness_pid = None
-        self.conn = None
-        os.makedirs(acp_home, exist_ok=True)
-        if not configure:
-            return
-        config = os.path.join(acp_home, "config.json")
-        if os.path.exists(config):
-            raise SystemExit(f"{config} exists: use a fresh tag")
-        with open(config, "w") as f:
-            json.dump({"harnesses": {"fake": {"argv": ["python3", fake_agent]}}, "defaultHarness": "fake",
-                       "permissionPolicy": "approve-all"}, f)
-
-    def call(self, conn, method, params, reply=True):
-        conn.sendall((json.dumps({"jsonrpc": "2.0", "id": method, "method": method, "params": params}) + "\n").encode())
-        if not reply:
-            return None
-        reader = conn.makefile("r")
-        for line in reader:
-            message = json.loads(line)
-            if message.get("id") == method:
-                if "error" in message:
-                    raise SystemExit(f"acpmux {method}: {message['error']}")
-                return message["result"]
-        raise SystemExit(f"acpmux closed the socket during {method}")
-
-    def events(self):
-        directory = os.path.join(self.home, "sessions", self.session, "events")
-        rows = []
-        for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
-            with open(os.path.join(directory, name)) as f:
-                rows += [json.loads(line) for line in f if line.strip()]
-        return rows
-
-    def wait_event(self, predicate, timeout):
-        return wait_path(os.path.join(self.home, "sessions", self.session, "events"),
-                         lambda _: next((e for e in self.events() if predicate(e)), None), timeout)
-
-    def host_record(self):
-        with open(os.path.join(self.home, "hosts", f"{self.session}.json")) as f:
-            return json.load(f)
-
-    def start(self, timeout=60):
-        if not wait_path(self.socket, lambda p: os.path.exists(p), timeout):
-            raise SystemExit("the tag's acpmux did not start")
-        conn = socket.socket(socket.AF_UNIX)
-        conn.settimeout(30)
-        conn.connect(self.socket)
-        self.session = self.call(conn, "session/new", {"cwd": os.path.dirname(self.gate), "mcpServers": []})["sessionId"]
-        os.mkfifo(self.gate, 0o600)
-        # The prompt's reply comes only when the turn ends: send it and keep the connection.
-        self.call(conn, "session/prompt",
-                  {"sessionId": self.session, "prompt": [{"type": "text", "text": f"gate: {self.gate}"}]}, reply=False)
-        self.conn = conn
-        if not self.wait_event(lambda e: "before-gate" in json.dumps(e) and e.get("kind") != "prompt", 30):
-            raise SystemExit("the agent turn did not start")
-        self.host_before = self.identity()
-        self.events_before = self.events()
-        self.harness_pid = self.host_before.get("harness_pid")
-        with open(os.path.join(self.home, "daemon.pid")) as f:
-            self.daemon_pid = int(f.read().strip())
-        self.log("agent session", self.session, "harness pid", self.harness_pid)
-
-    def identity(self):
-        # The host record also contains controller credentials: never publish those.
-        record = self.host_record()
-        return {key: record.get(key) for key in ("session_id", "incarnation", "start_nonce", "host_pid", "harness_pid")}
-
-    def check(self, timeout=90, handoff=True):
-        """After the relaunch: the same agent was adopted; released, its turn completes once."""
-        alive_after = bool(self.harness_pid and alive(self.harness_pid))
-        adopted = self.wait_event(lambda e: e.get("kind") == "host_adopted", timeout) if handoff else None
-        host_after = self.identity()
-        with open(os.path.join(self.home, "daemon.pid")) as f:
-            daemon_after = int(f.read().strip())
-        # The FIFO open blocks until the agent reads it: write from a thread with a deadline.
-        writer = threading.Thread(target=lambda: open(self.gate, "w").write("go"), daemon=True)
-        writer.start()
-        writer.join(timeout)
-        result = self.wait_event(lambda e: e.get("kind") == "turn_result", timeout)
-        events = self.events()
-        if self.conn:
-            self.conn.close()
-        return {
-            "session": self.session, "harness_pid": self.harness_pid, "harness_alive_after_swap": alive_after,
-            "host_before": self.host_before, "host_after": host_after, "same_host": self.host_before == host_after,
-            "daemon_before": self.daemon_pid, "daemon_after": daemon_after,
-            "transcript_prefix_preserved": events[:len(self.events_before)] == self.events_before,
-            "turn_results": sum(e.get("kind") == "turn_result" for e in events),
-            "host_adopted": bool(adopted), "gate_released": not writer.is_alive(),
-            "turn_status": (result or {}).get("msg", {}).get("status"),
-            "before_gate_chunks": sum(1 for e in events if "before-gate" in json.dumps(e) and e.get("kind") != "prompt"),
-            "after_gate_chunks": sum(1 for e in events if "after-gate" in json.dumps(e) and e.get("kind") != "prompt"),
-            "outcome_unknown": any("outcome_unknown" in json.dumps(e) for e in events),
-        }

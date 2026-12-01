@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 CHECK="$ROOT_DIR/scripts/cmux-next/check-session-info-names.py"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/cmux-check-session-info-names.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-DIR=webviews/src/agent-session/acpmux/session-info
+DIR=webviews/src/chat/transcript/session-info
 
 # Runs the guard on a repo root whose only source is $2 at path $1: 0 clean, 1 a finding naming it.
 check() {
@@ -35,7 +35,7 @@ pass "$DIR/sessionInfoState.ts" "a saved localStorage key" 'const OPEN_KEY = "cm
 pass "$DIR/SessionInfo.gallery.tsx" "a gallery entry id" 'id: "agent-pane.chat-inspector",'
 pass "$DIR/Motion.gallery.ts" "the header state wire name" 'const native = { "pane.tabState": { inspector: true } };'
 pass "webviews/test/session-info-name.test.ts" "the exempt naming test" 'const INSPECTOR = /inspector/i;'
-pass "webviews/src/agent-session/acpmux/Inspector.tsx" "the event Inspector outside the panel" 'export function Inspector() {}'
+pass "webviews/src/chat/transcript/Inspector.tsx" "the event Inspector outside the panel" 'export function Inspector() {}'
 
 python3 -I "$CHECK" --self-test >/dev/null
 # The real tree is clean; a hit prints its file and line (a CI log that says only "1 hit(s)"

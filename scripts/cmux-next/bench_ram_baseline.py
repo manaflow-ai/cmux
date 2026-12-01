@@ -10,7 +10,7 @@ responsible for, and its daemons.
 Workloads (cmux, built over the app socket by bench_memory.py, one fresh launch each):
   idle     just launched, one window with its first workspace
   light    2 workspaces: the first one's terminal, then a chat and one browser tab
-  medium   6 workspaces: 4 chats with history, a terminal in each, 3 browser tabs
+  medium   6 workspaces: 4 chats, a terminal in each, 3 browser tabs
   extreme  30 workspaces: chats, browser tabs and several terminals in each
 
 Other apps (--peer BUNDLE, repeatable) are launched with a scratch HOME and their own
@@ -21,8 +21,7 @@ measured for them; --attach NAME=PID records a running, signed-in app as it is, 
 
 Usage:
   bench_ram_baseline.py --app CMUX_BUNDLE [--peer BUNDLE]... [--attach NAME=PID]...
-      [--workloads idle,light,medium,extreme] [--settle 60] [--samples 3]
-      [--fake-agent cmux-tui/crates/acpmux/tests/fake_agent.py] [--out DIR]
+      [--workloads idle,light,medium,extreme] [--settle 60] [--samples 3] [--out DIR]
 
 macOS only. It launches GUI apps: run it on an idle Mac with a login session.
 """
@@ -44,17 +43,13 @@ sys.path.insert(0, HERE)
 import bench_memory  # noqa: E402  (usage, process_table, _responsible, MB)
 
 # workspaces, mix for bench_memory.py (the launch workspace counts as the first one and keeps its
-# terminal; every chat workspace opens on its chat with a terminal first under --fake-agent).
+# terminal; a chat is a New Tab chat whose prompt waits in the composer: its answering test agent went with acpmux).
 WORKLOADS = {
     "idle": (1, "none"),
     "light": (2, "chat+browser"),
     "medium": (6, "chat+browser,chat+browser,chat+browser,chat,terminal"),
     "extreme": (30, "chat+browser+terminal,chat+terminal,terminal+browser+browser,terminal+terminal+chat"),
 }
-# A chat with history: its first prompt is long, and the fake agent echoes it back.
-HISTORY_PROMPT = " ".join(
-    f"Paragraph {n}: the build failed on step {n} because the cache key changed; retry with the "
-    f"old key, then compare the two logs line by line and list every difference." for n in range(120))
 
 
 def tree(root: int, webkit_before: set[int] | None = None) -> list[dict]:
@@ -147,15 +142,11 @@ def peer_idle(bundle: str, settle: float, samples: int) -> dict:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def cmux_workload(app: str, workload: str, settle: float, fake_agent: str | None, out_dir: str) -> dict:
+def cmux_workload(app: str, workload: str, settle: float, out_dir: str) -> dict:
     count, mix = WORKLOADS[workload]
     out = os.path.join(out_dir, f"cmux-{workload}.json")
     argv = [sys.executable, os.path.join(HERE, "bench_memory.py"), "--app", app, "--workspaces", str(count),
             "--mix", mix, "--settle", str(settle), "--top", "20", "--out", out]
-    if fake_agent and "chat" in mix:
-        argv += ["--fake-agent", fake_agent]
-        if workload != "light":
-            argv += ["--chat-prompt", HISTORY_PROMPT]
     done = subprocess.run(argv)
     if done.returncode != 0 or not os.path.exists(out):
         return {"error": f"bench_memory.py exited {done.returncode}"}
@@ -182,7 +173,6 @@ def main():
     parser.add_argument("--workloads", default="idle,light,medium,extreme")
     parser.add_argument("--settle", type=float, default=60)
     parser.add_argument("--samples", type=int, default=3)
-    parser.add_argument("--fake-agent", help="the ACP test agent whose chats answer (bench_memory --fake-agent)")
     parser.add_argument("--out", default=".")
     args = parser.parse_args()
     if sys.platform != "darwin":
@@ -195,7 +185,7 @@ def main():
     results: dict[str, dict[str, dict]] = {}
     if args.app:
         app = os.path.realpath(args.app)
-        results["cmux"] = {w: cmux_workload(app, w, args.settle, args.fake_agent, args.out) for w in workloads}
+        results["cmux"] = {w: cmux_workload(app, w, args.settle, args.out) for w in workloads}
     for bundle in args.peer:
         bundle = os.path.realpath(bundle)
         name = os.path.basename(bundle).removesuffix(".app")

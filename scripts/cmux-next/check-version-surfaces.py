@@ -25,7 +25,6 @@ bin_dir = os.path.join(app, "Contents", "Resources", "bin")
 surfaces = [
     ("cmux", "cmux", True),
     ("cmux-tui", "cmux", False),
-    ("acpmux", "acpmux", False),
     ("cmux-browser-host", "cmux-browser-host", False),
 ]
 for name, program, required in surfaces:

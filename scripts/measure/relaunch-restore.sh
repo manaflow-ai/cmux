@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Relaunch restore of a cmux NEXT build on a fleet Mac with a console session (cmuxterm-hq#7149 row L5;
-# scripts/ci/relaunch_restore_check.py does the driving): seed workspaces, a terminal process with scrollback and an
-# agent chat, Quit and Keep Sessions, relaunch, and time quit to usable with every probe equal.
+# scripts/ci/relaunch_restore_check.py does the driving): seed workspaces and a terminal process with
+# scrollback, Quit and Keep Sessions, relaunch, and time quit to usable with every probe equal.
 #   cmux-ci run --class exclusive --measurement --label measure --display \
 #     --script scripts/measure/relaunch-restore.sh --ref <sha> [--arg=dmg=nightly|URL|build] [--arg=rounds=3] \
-#     [--arg=fronts=chat] [--arg=config=bench] --artifact .build/relaunch-restore/report.tgz --timeout 1800
+#     [--arg=fronts=terminal,home] [--arg=config=bench] --artifact .build/relaunch-restore/report.tgz --timeout 1800
 #   dmg=nightly  the newest build the NIGHTLY feed offers (default); dmg=https://... one DMG
 #   dmg=build    a tagged app built from this checkout (scripts/reload.sh, config=bench by default: Release
 #                optimization with the debug.* commands; config=Release or config=Debug), so a PR's base and head
@@ -18,7 +18,7 @@
 #                own seed), and reads the 1-minute load just before each. Prints L5-PAIR {json} per relaunch (side,
 #                round, load_1m, quit_to_usable_ms, launch_to_usable_ms, relaunch_ms) and L5-PAIRS {json}, per side
 #                medians and how many pairs head was faster (relaunch-restore-pairs.py). rounds= is the pair count.
-#   fronts=LIST  what each round leaves in front at the quit (the check's --fronts; default terminal,chat)
+#   fronts=LIST  what each round leaves in front at the quit (the check's --fronts: terminal, home, first-run; default terminal)
 #   film=1       film the relaunched sidebar per display frame and report its shifts and settle time per round
 #                (sidebar_film in l5.json; a bench-hooks build); shift_gate=1 also fails a round on any shift
 # Prints L5-ROUND lines per relaunch and one L5 {json} verdict; keeps l5.json, report.json and app.log in report.tgz.

@@ -19,7 +19,7 @@ cd "$(git rev-parse --show-toplevel)"
 # The measurements this wrapper may run: each is on the controller's measure list (hq build-fleet ci_step.go). The hq
 # controller admits this wrapper only with a listed inner measurement, and the hq worker pins the inner script's bytes
 # to the reviewed branches exactly as it pins this wrapper's (cmd/worker step_reviewed.go checkWrappedScripts).
-INNER=(instant-new-surfaces.sh split-spring.sh perf-bench.sh perf-idle-power.sh tab-switch.sh palette-open.sh chat-open.sh)
+INNER=(instant-new-surfaces.sh split-spring.sh perf-bench.sh perf-idle-power.sh tab-switch.sh palette-open.sh)
 
 if [ "$#" -lt 1 ]; then
   echo "usage: quiet-host.sh MEASUREMENT.sh [ARG...] (MEASUREMENT one of: ${INNER[*]})" >&2; exit 2

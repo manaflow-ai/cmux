@@ -46,7 +46,6 @@ EXCLUDED: dict[str, str] = {
     "scripts/cmux-next/tests/test_motion_inventory.py": f"{CHECKS_JOB}: the motion inventory step",
     "scripts/cmux-next/tests/test_settings_export_keys.py": f"{CHECKS_JOB}: the settings export step",
     # Run by the workflow that owns what they test.
-    "scripts/cmux-next/degenerate-lab/test_lab.py": "cmux-next-degenerate-lab.yml",
     "scripts/cmux-next/notices/test_check_bundle_notices.py": "cmux-next-notices.yml and cmux-next-guards.yml",
     "scripts/cmux-next/notices/test_check_first_party_licenses.py": "cmux-next-notices.yml",
     "scripts/cmux-next/notices/test_check_ghostty_vt_notices.py": "cmux-next-notices.yml and cmux-next-guards.yml",

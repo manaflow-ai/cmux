@@ -6,7 +6,7 @@ like we click around the menus and have the things go."
 
 **ON1** passes when, on a fresh macOS VM, a NIGHTLY installed from its DMG gets Computer Use and Screen
 Sharing turned on only through cmux's own cards, palette, Settings and the System Settings prompts it
-opens, and an agent then clicks, types and drags in a background app. No terminal command and no
+opens. No terminal command and no
 relaunch are allowed. **ON2** passes when an iPhone pairs with that Mac and shows its screen within 10 s of
 the tap, with no setting touched.
 
@@ -18,11 +18,9 @@ scripts/cmux-next/os-matrix.sh --nightly newest --os 26 --suite onboarding
 
 `onboarding.py` plays the person over VNC only, as real keyboard and pointer events, and sees only VNC
 frames read with OCR (`vmeye.swift`, Apple Vision, compiled on the Tart host and never copied into the
-guest). SSH is for the harness's own part: it puts the DMG in Downloads with a browser's quarantine,
-registers the scripted agent's harness, starts the agent's turn and reads the results. It never turns
-anything on. `agent.swift` is the agent, compiled on the host and copied into the guest as a binary (the images have no python3). It is an ACP agent with no model, so a run passes or fails on cmux
-and not on a model. It reaches the cmux Computer Use helper through the `cmux-cua` MCP server that acpmux
-gives every agent session.
+guest). SSH is for the harness's own part: it puts the DMG in Downloads with a browser's quarantine
+and reads the results. It never turns anything on. (A scripted ACP agent step, `agent.swift` started
+through acpmux, was removed with acpmux.)
 
 Each run writes `result.json` with each step's verdict, the person's actions, its seconds and the
 findings, plus a still per step (`shot-<step>.png`) and `onboarding.mp4` of the whole run.

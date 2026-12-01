@@ -280,7 +280,7 @@ RATCHETED_RULE_PREFIX = "visible-only-"
 SURFACE_MATERIALS_CHECK = "Each surface's material is one its kind allows (design/surface-materials.md)"
 # The check reads its manifest and every file it judges, not only the changed ones: it gets each side's whole set.
 SURFACE_MATERIALS_DATA = "schemas/surface-materials/"
-SURFACE_MATERIALS_SOURCES = (PKG + "/Sources/", "webviews/src/ui/", "webviews/src/agent-session/")
+SURFACE_MATERIALS_SOURCES = (PKG + "/Sources/", "webviews/src/ui/", "webviews/src/chat/")
 # Its finding that a baseline import is gone, and the hint line it prints under any finding.
 STALE_PAIR = re.compile(r": IMPORT_BASELINE lists (.+?), which is declared or gone now")
 DEPS_HINT = "One dependency per line"
@@ -306,7 +306,7 @@ SCANNERS = (
     ("Motion tokens", ["/bin/bash", "{s}/check-motion.sh", "{pkg}"], (PKG + "/",)),
     ("Motion and colour tokens", ["python3", "-I", "{s}/check-motion-tokens.py", "--root", "{root}"],
      # Only paths the gate diffs (SCOPES); CI's step reads the whole tree, the first-party apps and the Rust tokens.
-     (PKG + "/", "webviews/src/", "cmux-tui/crates/acpmux/web/")),
+     (PKG + "/", "webviews/src/")),
     ("Overlays are glass, never solid", ["python3", "-I", "{s}/check-overlay-glass.py", "{root}"], (PKG + "/",)),
     (SURFACE_MATERIALS_CHECK,
      ["python3", "-I", "{s}/check-surface-materials.py", "{root}"],
@@ -437,7 +437,6 @@ PORT_DRIFT_TIP = "refs/remotes/origin/feat-cmux-next"  # drift already here is n
 # classic's nightly.yml beside NEXT's) has no twin to open: only its crons are held (cmux#44131).
 # NO_MAIN_TWIN lists the scheduled files that stay here on purpose, each with why.
 MAIN_TWIN_CHECK = "Scheduled workflows match main's (a schedule runs main's copy)"
-MAIN_TWIN_FILE = ".github/workflows/cloud-journey-prod.yml"  # compared whether or not it has a schedule
 MAIN_TWIN_DIR = ".github/workflows/"
 MAIN_TWIN_REF = "refs/remotes/origin/main"
 MAIN_TWIN_SCHEDULE = re.compile(r"^  schedule:[ \t]*(#.*)?$", re.MULTILINE)
@@ -2457,7 +2456,7 @@ def main_twin_drift(repo: Path, base: str, head: str, main_ref: str = MAIN_TWIN_
     A schedule registers from main, so main's definition is what runs; only scripts come from feat-cmux-next.
     cmux#43781 changed feat-cmux-next's copy of the production journey (--preclaim-login) and production never ran it
     until cmux#43866 brought main's copy along; thirteen scheduled files never fired at all (boneheaded-designs
-    section 10). For each workflow the push changes that has a `schedule:` (here or on main; MAIN_TWIN_FILE always):
+    section 10). For each workflow the push changes that has a `schedule:` (here or on main):
     a file main has no copy of is refused unless NO_MAIN_TWIN lists it; a file whose jobs or crons differ from main's
     is refused, unless the push left them as base had them (a warning: the drift is base's) or a pushed commit that changes the file names the main
     twin PR in a `Main-Twin:` trailer. A file whose main copy was already another workflow before the push (other
@@ -2488,14 +2487,14 @@ def main_twin_drift(repo: Path, base: str, head: str, main_ref: str = MAIN_TWIN_
         if ours is None:
             continue  # deleted here: nothing of this branch's is left to fire
         scheduled = bool(MAIN_TWIN_SCHEDULE.search(ours) or (main and MAIN_TWIN_SCHEDULE.search(main)))
-        if name != MAIN_TWIN_FILE and not scheduled:
+        if not scheduled:
             continue
         messages = git(repo, "log", "--format=%B%x1e", f"{base}..{head}", "--", name,
                        check=False).decode(errors="replace")
         if MAIN_TWIN_TRAILER.search(messages):
             continue
         if main is None:
-            if name == MAIN_TWIN_FILE or Path(name).name in NO_MAIN_TWIN or not MAIN_TWIN_SCHEDULE.search(ours):
+            if Path(name).name in NO_MAIN_TWIN or not MAIN_TWIN_SCHEDULE.search(ours):
                 continue
             if (HOOK_RUN and before is not None and MAIN_TWIN_SCHEDULE.search(before)
                     and _twin_shape(before)[1] == _twin_shape(ours)[1]):

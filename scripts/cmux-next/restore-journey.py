@@ -9,7 +9,7 @@ same environment, waits for restore to settle, snapshots again and prints a PASS
 item.
 
   scripts/cmux-next/restore-journey.py --socket /tmp/cmux-debug-<tag>-capslot<N>.sock \\
-      [--variants quit,update] [--out DIR] [--fake-agent PATH] [--src STAGED_APP] [--update-to STAGED_APP_B]
+      [--variants quit,update] [--out DIR] [--src STAGED_APP] [--update-to STAGED_APP_B]
 
 Run it on the GUI host where the app already runs: a capture slot started by `capture-host
 launch` (scripts/cmux-next/restore-journey-slot.sh does the whole slot run), or another tagged DEV
@@ -31,13 +31,12 @@ Variants:
           as an update installs it (rj_update.py), so the state seeded on build A must come back
           on B (restore-journey-slot.sh JOB_A --update-to JOB_B OUT -- --variants update);
   crash   the app's exact pid is killed (SIGKILL), so none of its quit path runs;
-  daemon  the app keeps running and its cmux-tui daemon is killed (SIGKILL) while an agent chat
-          turn is in flight, as a daemon crash: the app must start a new one, reconnect and
+  daemon  the app keeps running and its cmux-tui daemon is killed (SIGKILL), as a daemon crash: the app must start a new one, reconnect and
           re-attach every view by itself, no input. Rows give the seconds from the kill to a new
           daemon, to the app connected to it and to restore settled; the UI, sampled every
           250 ms meanwhile, must show the designed recovery state (`debug.daemon`,
           `debug.surfaces`: each window its workspace or the connecting view, no blank pane, every
-          shown terminal connected, restoring or reconnecting), and the turn must finish;
+          shown terminal connected, restoring or reconnecting);
   daemon-stop  the daemon is frozen (SIGSTOP) instead, as a wedged owner: the app must notice
           (its heartbeat), offer Restart cmux-tui, and Restart (`debug.daemon {action: restart}`,
           the button's path) must bring a new daemon and every view back. The
@@ -68,16 +67,12 @@ The seeded state, all named `rj-*` (earlier rj-* workspaces are closed first):
             tabs from a local server: a page loaded from its address, then two link clicks
             (a -> b -> c), whose history length and Cmd-[ / Cmd-] walk are checked after
             seeding and after each reopen; and a tall page that scrolls itself the first
-            time), rj-agent (an
-            agent chat with the acpmux test agent: three turns and a draft); the window at a set
-            frame;
+            time); the window at a set frame;
   window 2: rj-w2 (a terminal with a marker line and a browser tab zoomed in three Cmd-+ steps
             from 100%), at another frame;
   window 3: rj-w3 (the new workspace Open Space in New Window opens on a new space rj-room-<run>,
             renamed, a terminal with a marker line), at a third frame;
-  agents:   rj-chats (agent chats with the test agent as a Claude Code harness, a non-default
-            model picked, and as a Codex harness: two turns and an unsent draft each) and
-            rj-tagents (terminal tabs running `claude` and `codex` stand-ins,
+  agents:   rj-tagents (terminal tabs running `claude` and `codex` stand-ins,
             rj_fake_cli_agent.py, with launch flags and their account folder in
             CLAUDE_CONFIG_DIR / CODEX_HOME, one turn each), --agents-per-kind of each; every
             one must be back in its tab, with its transcript, model, draft and flags, signed in,
@@ -94,19 +89,17 @@ workspace's panes, tabs (kind, order, selection), split tree with ratios (daemon
 export`), terminal ids, cwds and scrollback (rows, hash, the numbered lines), the view's text of
 the scrollback terminal, the counter (same pid, alive, still counting in the daemon and in the
 view), each page's own report of its path and scroll after the reload (no script reads a page),
-the agent chat (tab bound to its session, the session's prompts, draft and what the chat
-page shows), the Move to Cloud state (`debug.cloud.move_state`: each record's ids, kind and
+the Move to Cloud state (`debug.cloud.move_state`: each record's ids, kind and
 digest, against what was seeded), the focused pane, `top` still drawing (daemon and view), and each terminal pane's
 size and grid as the app lays it out (rj-split's ratios are uneven, so evened-out splits fail). Output: a table on stdout, `report.json`, raw dumps and window stills in --out.
 Exit 0 only when every row passes.
 
 Nothing outside the app's own tag state is changed: no settings.set (the shared config of a
-capture mini); the acpmux config gets harness `fake` for the run and is put back; the local
-web server, pid file and chat folder live in --out (the fake chats themselves stay in the
-tag's acpmux home). The app is left running after the last
+capture mini); the local
+web server, pid file and agent folder live in --out. The app is left running after the last
 relaunch (the caller quits it and releases the slot).
 """
-import argparse, atexit, glob, hashlib, http.server, json, os, plistlib, pwd, re, shlex, shutil, signal, socket, subprocess, sys, threading, time
+import argparse, atexit, glob, hashlib, http.server, json, os, plistlib, re, shlex, shutil, signal, socket, subprocess, sys, threading, time
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -133,15 +126,14 @@ parser.add_argument("--continuity", action="store_true",
                          "given) with only the agent parts "
                          "(--skip web,w2,cloud,split) and one session per kind, so it fits one capture-slot lease")
 parser.add_argument("--out", default="/tmp/restore-journey")
-parser.add_argument("--fake-agent", default=os.path.join(HERE, "../../cmux-tui/crates/acpmux/tests/fake_agent.py"))
 parser.add_argument("--src", help="staged app to re-clone from when the slot's app copy is gone after a quit")
 parser.add_argument("--update-to", metavar="STAGED_APP_B",
                     help="the update variant installs this build in place of the app's copy before it relaunches "
                          "(build A's state, restored by build B); needs --src (build A, staged)")
 parser.add_argument("--settle", type=float, default=90, help="seconds restore may take to settle")
-parser.add_argument("--skip", default="", help="comma list of seed parts to skip: term,split,web,agent,w2,w3,cloud,agents")
+parser.add_argument("--skip", default="", help="comma list of seed parts to skip: term,split,web,w2,w3,cloud,agents")
 parser.add_argument("--agents-per-kind", type=int, default=2,
-                    help="the agents part: chats per harness (Claude, Codex) and terminal agents per CLI (claude, codex)")
+                    help="the agents part: terminal agents per CLI (claude, codex)")
 parser.add_argument("--break-cloud", choices=["moved_chat", "move_retry", "bring_back_retry", "grant", "dismissed"],
                     help="proof the cloud rows check something: after the first relaunch, forget one seeded record of this "
                          "kind (`debug.cloud.move_seed {drop}`), so its row must FAIL")
@@ -266,7 +258,7 @@ class App:
 
     def check_target(self):
         """Only a tagged DEV build, never a person's cmux: the journey closes rj-* workspaces,
-        quits and relaunches the app and edits its tag's acpmux config."""
+        quits and relaunches the app."""
         bundle_id, bundle = self.bundle_id or "", self.bundle or ""
         problems = []
         if not self.tag:
@@ -462,8 +454,6 @@ class App:
         ok = wait(gone, 20, 0.25)
         RESULTS.append(("reboot: every process of the app's bundle ends", bool(roots) and bool(ok),
                         f"{len(doomed)} killed, {len(roots)} from the bundle", "app quit"))
-        # acpmux went with it: the run's connection is dead; the next use reconnects.
-        ACPMUX.pop("client", None)
         return bool(ok)
 
     def ensure_bundle(self):
@@ -586,214 +576,10 @@ def value(answer):
     return answer.get("value", {}) if isinstance(answer, dict) else {}
 
 
-ACPMUX_SOCKETS = {}  # home -> socket, as the app's running daemon reported them (running_daemon)
-
-
-def running_daemon():
-    """(ACPMUX_HOME, ACPMUX_SOCKET) of the acpmux daemon this app started (its bundled binary, `daemon run`), read from
-    the process's environment (`ps eww`, same user); None when none runs or it names neither."""
-    if not APP.bundle:
-        return None
-    binary = os.path.join(APP.bundle, "Contents", "Resources", "bin", "acpmux")
-    try:
-        listing = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    for line in listing.splitlines():
-        pid, _, command = line.strip().partition(" ")
-        if command.startswith(binary + " daemon run"):
-            env = App.environment(int(pid), ("ACPMUX_HOME", "ACPMUX_SOCKET"))
-            home = env.get("ACPMUX_HOME")
-            if home:
-                return home, env.get("ACPMUX_SOCKET") or acpmux_socket_of(home, derived=True)
-    return None
-
-
-def acpmux_socket_of(home, derived=False):
-    """acpmux `config::socket_path()`: `<home>/acpmux.sock`, or `/tmp/acpmux-<uid>/<fnv1a64>.sock`
-    when that is too long for sun_path. A home the app's daemon reported keeps the socket it reported."""
-    if not derived and home in ACPMUX_SOCKETS:
-        return ACPMUX_SOCKETS[home]
-    preferred = os.path.join(home, "acpmux.sock")
-    if len(preferred.encode()) < 96:
-        return preferred
-    h = 0xcbf29ce484222325
-    for byte in home.encode():
-        h = ((h ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
-    return f"/tmp/acpmux-{os.getuid()}/{h:016x}.sock"
-
-
-def acpmux_missing():
-    """Why no acpmux home answered (once): the homes looked at, every build home with a socket, and the acpmux
-    processes running, so a seed that found none says where the app's daemon went."""
-    if ACPMUX_MISSING:
-        return
-    ACPMUX_MISSING.append(True)
-    say(f"  acpmux: none of these homes has a socket: {acpmux_home.tried}")
-    for base in {os.path.expanduser("~"), APP.env.get("HOME", ""), pwd.getpwuid(os.getuid()).pw_dir} - {""}:
-        builds = os.path.join(base, ".acpmux", "builds")
-        found = sorted(name for name in (os.listdir(builds) if os.path.isdir(builds) else [])
-                       if os.path.exists(acpmux_socket_of(os.path.join(builds, name))))
-        say(f"  acpmux: build homes with a socket under {builds}: {found}; app env ACPMUX_HOME={APP.env.get('ACPMUX_HOME')!r}")
-    try:
-        procs = subprocess.run(["pgrep", "-fl", "acpmux"], capture_output=True, text=True, timeout=10).stdout.splitlines()
-    except (OSError, subprocess.SubprocessError) as error:
-        procs = [repr(error)]
-    say(f"  acpmux: processes: {[line[:200] for line in procs[:8]]}")
-
-
-ACPMUX_MISSING = []
-
-
-def acpmux_home():
-    """The app's acpmux home: <the app's HOME>/.acpmux/builds/<build key> (a slot's home on a capture
-    slot), else <account home>/.acpmux/builds/<build key> (build_names.py has the app's rule), or, for a build from before per-build
-    isolation, builds/com.cmuxterm.app.debug.<tag slug>. Never /tmp/acpmux-<uid> as such: other
-    apps' daemons live there."""
-    slug = re.sub(r"[^a-z0-9]+", "-", (APP.tag or "").lower()).strip("-")
-    # First, the app's own running daemon says where it lives (its ACPMUX_HOME and ACPMUX_SOCKET), so the lookup
-    # cannot drift from the app's rule; the derived homes below are the fallback.
-    running = running_daemon()
-    if running and os.path.exists(running[1]):
-        ACPMUX_SOCKETS[running[0]] = running[1]
-        return running[0]
-    homes = []
-    # A capture slot launches the app with the slot's home as HOME (capture-host since hq#4961): its
-    # acpmux home is under that home, by the same build key.
-    if APP.bundle and APP.env.get("HOME"):
-        try:
-            homes.append(build_names.of_app(APP.bundle, APP.env["HOME"])["acpmux_home"])
-        except ValueError:
-            pass
-    homes += [APP.names()["acpmux_home"]] if APP.names() else []
-    # The app's own rule: `FileManager.homeDirectoryForCurrentUser`, the password database's home, not $HOME (a fleet
-    # step sets HOME to a home of its own under the step's folder; the app's acpmux stays under the account's).
-    account = pwd.getpwuid(os.getuid()).pw_dir
-    if APP.bundle:
-        try:
-            homes.append(build_names.of_app(APP.bundle, account)["acpmux_home"])
-        except ValueError:
-            pass
-    for base in {os.path.expanduser("~"), APP.env.get("HOME", ""), account}:
-        if base:
-            homes.append(os.path.join(base, ".acpmux", "builds", "com.cmuxterm.app.debug." + re.sub(r"[^a-z0-9]+", ".", slug).strip(".")))
-    acpmux_home.tried = [(home, acpmux_socket_of(home)) for home in homes]
-    return next((home for home in homes if os.path.exists(acpmux_socket_of(home))), None)
-
-
-class Acpmux:
-    """One request/answer connection to acpmux (JSON-RPC lines); notifications are dropped."""
-
-    def __init__(self, path):
-        self.path, self.reconnects = path, 0
-        self.connect()
-
-    def connect(self):
-        if getattr(self, "conn", None):
-            self.conn.close()
-        self.conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.conn.settimeout(60)
-        self.conn.connect(self.path)
-        self.next, self.buf = 0, b""
-        self.send("initialize", {"protocolVersion": 1, "clientInfo": {"name": "restore-journey"}})
-
-    def request(self, method, params, timeout=60):
-        """One request; when acpmux restarted under the connection (an app quit or reboot can end
-        it), connect again once and resend."""
-        try:
-            answer = self.send(method, params, timeout)
-        except socket.timeout:
-            # A slow answer is not a closed connection: never send it again.
-            return {"error": {"message": f"no answer to {method} within {timeout} s"}}
-        except OSError:
-            answer = {"error": {"message": "closed"}}
-        if answer.get("error", {}).get("message") != "closed":
-            return answer
-        self.reconnects += 1
-        say(f"  acpmux connection closed; reconnecting ({self.reconnects})")
-
-        def connected():
-            # A killed acpmux leaves its socket file: retry the connect itself until one answers.
-            try:
-                self.connect()
-                return True
-            except OSError:
-                return False
-        if not wait(connected, 60, 0.5):
-            return {"error": {"message": "reconnect failed: acpmux did not answer within 60 s"}}
-        try:
-            return self.send(method, params, timeout)
-        except OSError as error:
-            return {"error": {"message": f"after reconnecting: {error}"}}
-
-    def send(self, method, params, timeout=60):
-        self.next += 1
-        rid = self.next
-        self.conn.settimeout(timeout)
-        self.conn.sendall((json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) + "\n").encode())
-        while True:
-            while b"\n" in self.buf:
-                line, self.buf = self.buf.split(b"\n", 1)
-                try:
-                    message = json.loads(line)
-                except ValueError:
-                    continue
-                if message.get("id") == rid and ("result" in message or "error" in message):
-                    return message
-            chunk = self.conn.recv(1 << 20)
-            if not chunk:
-                return {"error": {"message": "closed"}}
-            self.buf += chunk
-
-
-ACPMUX_RESTORE = []
-atexit.register(lambda: restore_acpmux_config())
 for _sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
     signal.signal(_sig, lambda *_: sys.exit(1))  # runs finally blocks and atexit
 if opts.max_seconds:
     signal.alarm(opts.max_seconds)
-
-
-def configure_fake(home):
-    path = os.path.join(home, "config.json")
-    try:
-        with open(path) as f:
-            original = f.read()
-    except FileNotFoundError:
-        original = None
-    config = json.loads(original) if original else {}
-    harnesses = config.setdefault("harnesses", {})
-    harnesses["fake"] = {"argv": ["python3", os.path.abspath(opts.fake_agent)]}
-    # The chats of the agents part: the test agent as a Claude Code and a Codex harness (their
-    # family, so the app treats them as Claude and Codex chats: picker, chips, resume path).
-    for name, profile in CHAT_PROFILES.items():
-        harnesses[name] = {"argv": ["python3", os.path.abspath(opts.fake_agent)], **profile}
-    ACPMUX_RESTORE.append((path, original))  # first, so an exit at any point after puts it back
-    with open(path + ".rj", "w") as f:
-        f.write(json.dumps(config, indent=2))
-    os.replace(path + ".rj", path)
-    client = Acpmux(acpmux_socket_of(home))
-    say(f"  acpmux reload_config -> {json.dumps(client.request('_acpmux/reload_config', {}))[:160]}")
-    return client
-
-
-def restore_acpmux_config():
-    for path, original in ACPMUX_RESTORE:
-        try:
-            if original is None:
-                os.remove(path)
-            else:
-                with open(path + ".rj", "w") as f:
-                    f.write(original)
-                os.replace(path + ".rj", path)
-        except OSError as error:
-            print("could not restore", path, error, file=sys.stderr)
-            continue
-        try:
-            Acpmux(acpmux_socket_of(os.path.dirname(path))).request("_acpmux/reload_config", {}, timeout=10)
-        except Exception as error:  # restored on disk; acpmux reads it at its next start
-            print("could not reload acpmux config", path, error, file=sys.stderr)
-    ACPMUX_RESTORE.clear()
 
 
 # ---- the local web server: pages that report their own path and scroll ---------------------
@@ -801,7 +587,6 @@ def restore_acpmux_config():
 REPORTS = {}  # page name -> latest {path, scrollY, at}
 LIVE_READ = {}  # the seeded history page's outside-folder read probe, before the first quit
 SINCE = 0.0  # when the last quit ended: reports older than this are stale
-CHAT_CONNECT_BOUND = 10  # seconds a shown chat page may take to connect after a relaunch
 SERVED = set()
 REPORT_LOG = []  # (page name, time) of every report: when each page first reported after a relaunch
 PAGE_LOADS = []  # (page name, time) of every page the server sent: a reopened page loads once
@@ -1064,7 +849,6 @@ def person_click(ws, here, there):
     return f"script: {json.dumps(answer)[:100]}"
 
 
-AGENT = None
 TOP = {}  # the terminal running `top`: {"terminal": its id}
 W2 = {}  # the w2 page's zoom seed: {"steps": Cmd-+ steps that zoomed it in, from 100%}
 HIST = {}  # the history tab: {"tab": its id}
@@ -1073,72 +857,16 @@ SEEDED = {}  # values from the first before-snapshot that later variants must ke
 CLICK_NEXT = "document.readyState === 'complete' ? (document.getElementById('next').click(), true) : false"
 
 
-def seed_agent():
-    global AGENT
-    ws = new_workspace("rj-agent")
-    if not ws.get("workspace_id"):
-        return
-    cli("workspace", ws["workspace_id"], "focus")
-    client = acpmux_client()
-    if not client:
-        say("  no acpmux home for this tag; the agent chat is not seeded")
-        return
-    home = ACPMUX["home"]
-    created = client.request("session/new", {"cwd": opts.out, "mcpServers": [], "_meta": {"acpmux": {"harness": "fake"}}})
-    sid = (created.get("result") or {}).get("sessionId")
-    say(f"  fake chat {sid}: {json.dumps(created)[:160]}")
-    if not sid:
-        return
-    for i, text in enumerate(["rj hello one", "rj hello two", "rj hello three"]):
-        client.request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": f"{text} {RUN}"}],
-                                          "_meta": {"acpmux": {"promptId": f"rj-{RUN}-{i}"}}}, timeout=60)
-    client.request("_acpmux/draft_set", {"sessionId": sid, "text": f"rj unsent draft {RUN}"})
-    bound = open_session_tab("rj-agent", sid, "rj-agent") is not None
-    pane = next((p.get("id") for s_ in (workspace_named("rj-agent") or {}).get("screens", []) for p in s_.get("panes", [])
-                 if any(t.get("kind") == "conversation" for t in p.get("tabs", []))), None)
-    for attempt in range(4):
-        if bound:
-            break
-        # The pane, then the focused agent pane (the new chat tab may not be the shown one yet).
-        target = pane if attempt % 2 == 0 else None
-        params = {"action": "select_session", "session": sid, **({"pane": target} if target else {})}
-        say(f"  select_session -> {json.dumps(rpc('debug.agent_pane', params, timeout=60))[:160]}")
-        if wait(lambda: any(t.get("agent_session") == sid for t in tabs_of(workspace_named("rj-agent"))), 30, 1):
-            break
-    else:
-        say("  the chat tab's record never named the session (the page has it selected)")
-        # Evidence for the gap: the app's own log about the bind and the page's session report.
-        log = subprocess.run(["log", "show", "--last", "4m", "--style", "compact", "--predicate",
-                              f"processID == {APP.pid} AND (eventMessage CONTAINS[c] 'conversation-tab' "
-                              "OR eventMessage CONTAINS[c] 'session' OR eventMessage CONTAINS[c] 'bind' "
-                              "OR eventMessage CONTAINS[c] 'refused' OR eventMessage CONTAINS[c] 'agent pane')"],
-                             capture_output=True, text=True, timeout=120).stdout
-        with open(os.path.join(opts.out, "agent-bind-log.txt"), "w") as f:
-            f.write(log)
-        state = rpc("debug.agent_pane", {"action": "chat_state", **({"pane": pane} if pane else {})}, timeout=30)
-        dump("agent-bind-chat-state.json", state)
-        say(f"  bind log: {len(log.splitlines())} lines in agent-bind-log.txt")
-    AGENT = {"session": sid, "home": home, "pane": pane}
-
-
 # ---- the agents part: several Claude and Codex sessions of each kind --------------------------
 #
 # Leo's continuity bar (classic cmux's): after a quit, crash or reboot every agent session is back
 # in its workspace and tab, with its transcript, harness, model and draft, and is live (it
-# answers a new turn; it is not "Not logged in"). Two kinds, AGENTS_N of each per harness:
-#   rj-chats    agent chats (acpmux), as a Claude Code harness (`rj-claude`: Claude's model
-#               picker; a non-default model is picked) and a Codex harness (`rj-codex`; a
-#               non-default effort is picked), two turns and an unsent draft each;
+# answers a new turn; it is not "Not logged in"). AGENTS_N per CLI:
 #   rj-tagents  terminal tabs running the `claude` and `codex` CLIs (rj_fake_cli_agent.py: its
 #               account is CLAUDE_CONFIG_DIR / CODEX_HOME, given inline on its command line as
 #               a person's alias does, with launch flags; it reports SessionStart through the
 #               terminal's hook helper as the real hooks do), one turn each.
 
-CHAT_PROFILES = {
-    "rj-claude": {"family": "claude", "env": {"FAKE_PICKER": "1", "FAKE_PICKER_MODES": "claude"}},
-    "rj-codex": {"family": "codex", "env": {"FAKE_PICKER": "1"}},
-}
-CHAT_PICKS = {"rj-claude": {"model": "claude-sonnet-5-5"}, "rj-codex": {}}  # the test agent keeps picks only as Claude
 CLI_AGENTS = {
     # After a reboot a respawned terminal resumes its agent with its flags and account ("Resume
     # Agents After Restart" is on by default). Claude's runs with its approvals off, so its resume
@@ -1149,41 +877,7 @@ CLI_AGENTS = {
                "resume_waits": True},
     "codex": {"account": "CODEX_HOME", "flags": "-m gpt-5.5 --search"},
 }
-CHATS = []  # {"label", "harness", "session", "tab"}
-CHAT_AT_QUIT = {}  # --record-launch: the shown chat page's size and copy writes just before each quit, by variant
-LONG_CHAT = {}  # --record-launch: the chat shown at each quit, with a long transcript (show_long_chat)
 TAGENTS = []  # {"label", "provider", "terminal", "tab", "session", "flags", "account"}
-ACPMUX = {}  # {"home", "client"}: the tag's acpmux, configured once for the run
-
-
-def acpmux_client():
-    """The tag's acpmux with the run's harnesses configured (once per run); None when it has none."""
-    if not ACPMUX:
-        home = wait(acpmux_home, 60)
-        if not home:
-            acpmux_missing()
-            return None
-        ACPMUX.update(home=home, client=configure_fake(home))
-    elif "client" not in ACPMUX:
-        # After a reboot: the relaunched app starts acpmux again with the run's config still in
-        # place. Its old socket file may still be there: retry the connect itself.
-        def connect():
-            try:
-                return Acpmux(acpmux_socket_of(ACPMUX["home"]))
-            except OSError:
-                return None
-        client = wait(connect, 60, 0.5)
-        if not client:
-            say("  acpmux did not answer within 60 s after the reboot")
-            return None
-        ACPMUX["client"] = client
-    return ACPMUX["client"]
-
-
-def page(pane, act, **params):
-    return rpc("debug.agent_pane", {"action": act, **({"pane": pane} if pane else {}), **params}, timeout=60)
-
-
 def place_of(tab_id, topo=None):
     """`ws[name].s0.paneP.tabT` of a tab, or None."""
     for ws in rj_workspaces(topo or topology()):
@@ -1193,88 +887,6 @@ def place_of(tab_id, topo=None):
                     if tab.get("id") == tab_id:
                         return f"ws[{ws.get('name')}].s{s_index}.pane{p_index}.tab{t_index}", pane.get("id")
     return None, None
-
-
-def seed_chats():
-    ws = new_workspace("rj-chats")
-    if not ws.get("workspace_id"):
-        return
-    cli("workspace", ws["workspace_id"], "focus")
-    client = acpmux_client()
-    if not client:
-        say("  no acpmux home for this tag; the chats are not seeded")
-        return
-    for harness in CHAT_PROFILES:
-        for i in range(AGENTS_N):
-            label = f"{harness}-{i}"
-            chat = make_chat(client, label, harness)
-            if not chat:
-                continue
-            sid = chat["session"]
-            for turn in range(2):
-                client.request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": f"rj chat turn {turn} {label} {RUN}"}],
-                                                  "_meta": {"acpmux": {"promptId": f"rj-{RUN}-{label}-{turn}"}}}, timeout=60)
-            client.request("_acpmux/draft_set", {"sessionId": sid, "text": f"rj draft {label} {RUN}"})
-            CHATS.append(chat)
-
-
-def seed_long_chat():
-    """--record-launch: its own chat, not a seeded one (its long transcript would push a seeded chat's turns out of the
-    page's last rows, show_long_chat). Not in CHATS, so it adds no chat rows; it is the tab shown at the quit. Its own
-    seed part, so a failure in the seeded chats does not skip it."""
-    if not opts.record_launch:
-        return
-    client = acpmux_client()
-    made = make_chat(client, "long", next(iter(CHAT_PROFILES))) if client and workspace_named("rj-chats") else None
-    LONG_CHAT.update(made or {})
-    # Loud: without it the relaunch measures no chat, and nothing else would say so.
-    RESULTS.append(("seed agents: the long chat (--record-launch) is made", bool(made),
-                    made["session"] if made else ("no acpmux client" if not client else "no rj-chats workspace" if not workspace_named("rj-chats")
-                                                  else "make_chat failed (see the seed log)"), "seed"))
-
-
-def open_session_tab(ws_name, sid, label):
-    """Opens acpmux session `sid`'s chat as a tab of workspace `ws_name`'s first pane
-    (`agent.openSessionTab`, `cmux agent open-tab`) and shows it: the tab is bound to the session
-    from the start. The palette's New Agent Chat opens no conversation tab in a scripted run any
-    more (2026-11-14: every seeded chat said "no new chat tab", so the relaunch measured no chat).
-    Returns the tab, or None."""
-    ws = workspace_named(ws_name) or {}
-    pane = next((p.get("id") for s_ in ws.get("screens", []) for p in s_.get("panes", [])), None)
-    answer = action("agent.openSessionTab", args={"session": sid}, **({"target": f"pane:{pane}"} if pane else {}),
-                    focus=True)
-    tab = wait(lambda: next((t for t in tabs_of(workspace_named(ws_name)) if t.get("agent_session") == sid), None), 30, 0.5)
-    if not tab:
-        say(f"  {label}: agent.openSessionTab made no tab bound to {sid}: {json.dumps(answer)[:200]}")
-    return tab
-
-
-def make_chat(client, label, harness):
-    """A new agent chat tab in rj-chats bound to a new acpmux session, with the harness's picks:
-    {"label", "harness", "session", "tab"}, or None when a step failed."""
-    created = client.request("session/new", {"cwd": opts.out, "mcpServers": [], "_meta": {"acpmux": {"harness": harness}}})
-    sid = (created.get("result") or {}).get("sessionId")
-    if not sid:
-        say(f"  {label}: session/new -> {json.dumps(created)[:200]}")
-        return None
-    fresh = open_session_tab("rj-chats", sid, label)
-    if not fresh:
-        return None
-    _, pane = place_of(fresh["id"])
-    pick = CHAT_PICKS[harness]
-    if pick:
-        # The pick a person makes in the composer's menus; through acpmux when the page refuses.
-        for target in (pane, None):
-            picked = page(target, "set_model", **pick)
-            say(f"  {label}: set_model {pick} -> {json.dumps(picked)[:200]}")
-            if isinstance(picked, dict) and "error" not in picked:
-                break
-        if not isinstance(picked, dict) or "error" in picked:
-            if pick.get("model"):
-                client.request("session/set_model", {"sessionId": sid, "modelId": pick["model"]})
-            if pick.get("effort"):
-                client.request("session/set_config_option", {"sessionId": sid, "configId": "effort", "value": pick["effort"]})
-    return {"label": label, "harness": harness, "session": sid, "tab": fresh["id"]}
 
 
 def screen_text(term):
@@ -1364,69 +976,6 @@ def seed_tagents():
                             "session": start["session"], "flags": start.get("flags"), "hook": start.get("hook"), "pid": start.get("pid")})
     if ws.get("tab_id"):
         cli("tab", ws["tab_id"], "focus")
-
-
-def chat_items(label, items, raw):
-    """Rows for each seeded chat: where its tab is, what its acpmux record keeps, what its page
-    shows, and a new turn it answers (live)."""
-    topo = topology()
-    client = acpmux_client()
-    with visiting("rj-chats"):
-        # Each chat's tab is shown to read its page; the tab each pane showed comes back after (as finish_turn_in_flight
-        # does), so the next snapshot and the quit see the selection as it was.
-        shown_tabs = {}
-        try:
-            for chat in CHATS:
-                c = f"chat[{chat['label']}]"
-                tab = next((t for ws in rj_workspaces(topo) for t in tabs_of(ws) if t.get("agent_session") == chat["session"]), None)
-                items[f"{c}.place"], pane = place_of(tab.get("id"), topo) if tab else (None, None)
-                if client:
-                    events = ((client.request("_acpmux/events", {"sessionId": chat["session"], "afterSeq": 0, "limit": 5000}).get("result") or {}).get("events")) or []
-                    items[f"{c}.prompts"] = [e.get("msg", {}).get("text") for e in events if e.get("kind") == "user_message"
-                                             and "rj chat turn" in str(e.get("msg", {}).get("text"))]
-                    items[f"{c}.draft"] = (client.request("_acpmux/draft_get", {"sessionId": chat["session"]}).get("result") or {}).get("draft")
-                if not tab:
-                    continue
-                if pane and pane not in shown_tabs:
-                    shown_tabs[pane] = pane_active_tab(pane)
-                cli("tab", tab["id"], "focus", quiet=True)
-                prompts = items.get(f"{c}.prompts") or []
-                state = wait(lambda: (lambda r: r if isinstance(r, dict) and "error" not in r and r.get("connection") != "connecting"
-                                      and r.get("sessionId") == chat["session"] else None)(page(pane, "chat_state")), 45, 1) or page(pane, "chat_state")
-                # The page reports its session when it attaches, before its rows load: wait for the seeded turns too.
-                if isinstance(state, dict) and "error" not in state and not rj_seed.transcript_loaded(state, prompts):
-                    state = wait(lambda: (lambda r: r if isinstance(r, dict) and rj_seed.transcript_loaded(r, prompts) else None)(
-                        page(pane, "chat_state")), 20, 0.5) or page(pane, "chat_state")
-                raw[f"{c}.chat_state"] = state
-                if not isinstance(state, dict) or "error" in state:
-                    items[f"{c}.page"] = f"chat_state: {json.dumps(state)[:120]}"
-                    continue
-                items[f"{c}.page.session"] = state.get("sessionId")
-                items[f"{c}.page.harness"] = state.get("harness")
-                items[f"{c}.page.missing_session"] = state.get("missingSession")
-                chips = state.get("composer") or {}
-                # The composer's chips as drawn show the model and effort picked.
-                # (The model chip may draw only its icon, so the model is read from the page's own state.)
-                pick = CHAT_PICKS.get(chat["harness"], {})
-                shown = page(pane, "models")
-                current = shown.get("current") if isinstance(shown, dict) else None
-                ok = not pick.get("model") or current == pick["model"]
-                items[f"{c}.page.picked"] = True if ok else f"chips {json.dumps(chips)[:100]}, model {current!r}; picked {json.dumps(pick)}"
-                # The seeded turns, by first line (the long chat of --record-launch is its own chat, so these stay in the page's rows).
-                items[f"{c}.page.transcript"] = rj_seed.seeded_transcript(state)
-                # Live: a new turn is answered by the agent and shows on the page. Sent through acpmux, so
-                # the composer's draft stays as seeded.
-                text = f"rj live {chat['label']} {label} {RUN}"
-                if client:
-                    client.request("session/prompt", {"sessionId": chat["session"], "prompt": [{"type": "text", "text": text}],
-                                                      "_meta": {"acpmux": {"promptId": f"rj-{RUN}-{chat['label']}-{label}"}}}, timeout=60)
-                answered = wait(lambda: (lambda r: isinstance(r, dict) and (r.get("lastAssistant") or {}).get("text") == f"echo: {text}"
-                                         and not (r.get("lastAssistant") or {}).get("streaming"))(page(pane, "chat_state")), 30, 1)
-                items[f"{c}.live"] = bool(answered) or f"no answer: {json.dumps((page(pane, 'chat_state') or {}).get('lastAssistant'))[:120]}"
-        finally:
-            for tab_id in shown_tabs.values():
-                if tab_id:
-                    cli("tab", tab_id, "focus", quiet=True)
 
 
 def tagent_items(label, items, raw):
@@ -1596,8 +1145,8 @@ def seed(base):
     say("seeding")
     cleanup_earlier()
     for part, run in (("term", seed_term), ("split", seed_split), ("web", lambda: seed_web(base)),
-                      ("agent", seed_agent), ("w2", lambda: seed_w2(base)), ("w3", seed_w3), ("cloud", seed_cloud),
-                      ("agents", seed_chats), ("agents", seed_long_chat), ("agents", seed_tagents)):
+                      ("w2", lambda: seed_w2(base)), ("w3", seed_w3), ("cloud", seed_cloud),
+                      ("agents", seed_tagents)):
         if part not in SKIP:
             try:
                 run()
@@ -1655,28 +1204,6 @@ def terminal_items(term):
     return {"history_rows": len(rows) if rows is not None else None, "history_sha": sha("\n".join(rows or [])),
             "numbered_lines": len(set(numbered)), "numbered_max": max(numbered) if numbered else 0,
             "ticks": [int(t) for t in re.findall(r"rj-tick-(\d+)", text)]}
-
-
-def pane_active_tab(pane_id):
-    """The tab pane `pane_id` shows, from its screen's layout export (`active_tab_id` of its leaf), or None."""
-    topo = topology() or {}
-    screen = next((s_.get("id") for ws in rj_workspaces(topo) for s_ in ws.get("screens", [])
-                   if any(p.get("id") == pane_id for p in s_.get("panes", []))), None)
-    if not screen:
-        return None
-    exported = cli("screen", screen, "layout", "export", quiet=True)
-    found = []
-    def walk(node):
-        if isinstance(node, dict):
-            if node.get("pane_id") == pane_id and node.get("active_tab_id"):
-                found.append(node["active_tab_id"])
-            for item in node.values():
-                walk(item)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item)
-    walk(exported.get("value", exported) if isinstance(exported, dict) else exported)
-    return found[0] if found else None
 
 
 def layout_shape(screen_id, pane_index):
@@ -1916,51 +1443,6 @@ def snapshot(label):
         # Whether this page itself ran the seed's scroll (1 only on the seeded load): a reopened
         # page that ran it again (a cached copy of the seeded page) proves nothing about restore.
         items["page[tall].self_scrolled"] = fresh["tall"].get("self_scrolled")
-    # The agent chat: its acpmux record, its tab, and what its page shows.
-    if AGENT:
-        sid = AGENT["session"]
-        try:
-            client = Acpmux(acpmux_socket_of(AGENT["home"]))
-            page = client.request("_acpmux/events", {"sessionId": sid, "afterSeq": 0, "limit": 5000})
-            events = ((page.get("result") or {}).get("events")) or []
-            items["agent.prompts"] = [e.get("msg", {}).get("text") for e in events if e.get("kind") == "user_message"]
-            items["agent.draft"] = (client.request("_acpmux/draft_get", {"sessionId": sid}).get("result") or {}).get("draft")
-            items["agent.status"] = (client.request("_acpmux/info", {"sessionId": sid}).get("result") or {}).get("status")
-        except OSError as error:
-            items["agent.acpmux"] = f"unreachable: {error}"
-        items["agent.tabs_bound"] = sum(1 for ws in rj_workspaces(topo) for t in tabs_of(ws) if t.get("agent_session") == sid)
-        pane = next((p.get("id") for ws in rj_workspaces(topo) for s_ in ws.get("screens", []) for p in s_.get("panes", [])
-                     if any(t.get("agent_session") == sid or t.get("kind") == "conversation" for t in p.get("tabs", []))), AGENT.get("pane"))
-        # The chat's page shows only while its workspace is shown: visit it.
-        with visiting("rj-agent"):
-            # A page still connecting to acpmux has no session yet: wait for it to connect.
-            # Each ask is short (5 s): one call that hangs must not count as the page's connect time.
-            shown_at, asks = time.time(), []
-            def connected():
-                answer = rpc("debug.agent_pane", {"action": "chat_state", **({"pane": pane} if pane else {})}, timeout=5)
-                asks.append([round(time.time() - shown_at, 1), (answer.get("error") or answer.get("connection")) if isinstance(answer, dict) else str(answer)])
-                return answer if isinstance(answer, dict) and "error" not in answer and answer.get("connection") != "connecting" else None
-            state = wait(connected, 90, 0.25)
-            connect_seconds = round(time.time() - shown_at, 1)
-            state = state or rpc("debug.agent_pane", {"action": "chat_state", **({"pane": pane} if pane else {})}, timeout=10)
-        raw["agent_pane.chat_state"] = state
-        raw["agent_pane.connect_seconds"] = connect_seconds
-        raw["agent_pane.connect_asks"] = asks[-40:]
-        say(f"  chat page {state.get('connection') if isinstance(state, dict) else state} {raw['agent_pane.connect_seconds']} s after it was shown")
-        if label.endswith("-after"):
-            # A person who opens the chat after a relaunch waits this long for it (before: 61 s, one
-            # 60 s debug call that hung, not the page).
-            RESULTS.append((f"{label[:-len('-after')]}: the chat page connects within {CHAT_CONNECT_BOUND} s after it is shown",
-                            isinstance(state, dict) and "error" not in state and state.get("connection") not in (None, "connecting", "disconnected")
-                            and connect_seconds <= CHAT_CONNECT_BOUND,
-                            f"{state.get('connection') if isinstance(state, dict) else state} after {connect_seconds} s; asks {json.dumps(asks[:6])[:200]}",
-                            "agent chat"))
-        if isinstance(state, dict) and "error" not in state:
-            items["agent.page.session"] = state.get("sessionId")
-            items["agent.page.last_assistant"] = state.get("lastAssistant")
-            items["agent.page.missing_session"] = state.get("missingSession")
-        else:
-            items["agent.page"] = f"chat_state: {json.dumps(state)[:120]}"
     # `top` (a full-screen program) keeps running and drawing: its screen changes in the daemon
     # and the view shows it.
     if TOP.get("terminal"):
@@ -2032,12 +1514,6 @@ def snapshot(label):
     if "cloud" not in SKIP:
         items.update(cloud_items())
     if "agents" not in SKIP:
-        # Evidence only (the rows are each chat's own: bound, answering): acpmux's processes.
-        out = subprocess.run(["ps", "axo", "pid=,args="], capture_output=True, text=True).stdout
-        raw["acpmux.processes"] = sorted(int(line.split(None, 1)[0]) for line in out.splitlines()
-                                             if len(line.split(None, 1)) == 2 and line.split(None, 1)[1].startswith(APP.bundle + "/")
-                                             and "acpmux" in line)
-        chat_items(label, items, raw)
         tagent_items(label, items, raw)
     dump(f"{label}-raw.json", raw)
     dump(f"{label}-items.json", items)
@@ -2126,8 +1602,7 @@ def seeded(before):
         "term": [("3000 numbered lines", has(lambda k, v: k.endswith(".scrollback.numbered_lines") and v == SCROLLBACK_LINES)),
                  ("counter running", before.get("counter.alive") is True and isinstance(before.get("counter.tick_in_daemon"), int)),
                  ("top drawing", before.get("top.running") is True and before.get("top.in_view") is True),
-                 # --record-launch shows the long chat at the quit instead (show_long_chat), so focus is elsewhere.
-                 *([] if opts.record_launch else [("the counter's pane focused", before.get("focus.pane") == "ws[rj-term].s0.pane1")]),
+                 ("the counter's pane focused", before.get("focus.pane") == "ws[rj-term].s0.pane1"),
                  (f"the counter's terminal zoomed in by {FONT_STEPS} Cmd-+ steps",
                   (before.get("ws[rj-term].s0.pane1.tab0.view.font_scale") or 0) > 1.05),
                  (f"the first window's sidebar at {SIDEBAR_WIDTH} points",
@@ -2140,17 +1615,9 @@ def seeded(before):
                   if engine() == "chromium" else []),
                 ("history page has three entries", before.get("page[hist].history_length") == 3),
                 ("tall page scrolled", (before.get("page[tall].scrollY") or 0) >= SCROLL - 5)],
-        "agent": [("three turns", len(before.get("agent.prompts") or []) == 3),
-                  ("chat tab bound to the session", (before.get("agent.tabs_bound") or 0) >= 1
-                   and bool(AGENT) and before.get("agent.page.session") == AGENT["session"])],
-        "agents": [*[(f"chat {c['label']} bound, picked and answering", before.get(f"chat[{c['label']}].page.session") == c["session"]
-                       and before.get(f"chat[{c['label']}].live") is True and len(before.get(f"chat[{c['label']}].prompts") or []) == 2
-                       and len(before.get(f"chat[{c['label']}].page.transcript") or []) >= 4)
-                      for c in CHATS],
-                   *[(f"terminal agent {t['label']} reports to its hook and answers", t["hook"] == "yes"
+        "agents": [*[(f"terminal agent {t['label']} reports to its hook and answers", t["hook"] == "yes"
                       and before.get(f"tagent[{t['label']}].live") is True and before.get(f"tagent[{t['label']}].signed_in") is True)
                      for t in TAGENTS],
-                   (f"{AGENTS_N} chats per harness", len(CHATS) == AGENTS_N * len(CHAT_PROFILES)),
                    (f"{AGENTS_N} terminal agents per CLI", len(TAGENTS) == AGENTS_N * len(CLI_AGENTS))],
         "w2": [("second window", before.get("windows.count") == (2 if "w3" in SKIP else 3)), ("w2 page", before.get("page[w2page].path") == "/w2page"),
                ("w2 page zoomed in by three Cmd-+ steps from 100%", W2.get("steps") == 3 and (before.get("page[w2page].zoom") or 0) > 1.15)],
@@ -2408,7 +1875,7 @@ def reconnected(old):
     return int(pid) if state.get("connection") == "connected" and pid and int(pid) not in old else None
 
 
-def daemon_recovery(variant, started, sampler, turn):
+def daemon_recovery(variant, started, sampler):
     """After the kill or stop: the seconds to a new daemon and to the app connected to it; for
     daemon-stop, the seconds until the app offers Restart, then Restart through `debug.daemon`."""
     old = set(APP.killed_daemons)
@@ -2550,78 +2017,6 @@ class RecoverySampler:
         RESULTS.append((f"{variant}: the UI shows the designed recovery state meanwhile (no blank pane)", ok, detail, "layout"))
 
 
-def start_turn_in_flight(variant):
-    """An agent chat turn in flight at the kill: the first seeded chat's `gate:` turn (the test
-    agent streams before-gate, then waits on a FIFO the journey writes after the reconnect)."""
-    client = acpmux_client() if CHATS else None
-    if not client:
-        RESULTS.append((f"{variant}: an agent chat turn is in flight at the {'stop' if variant == 'daemon-stop' else 'kill'}",
-                        False, "no seeded agent chat or acpmux client to start one", "agents"))
-        return None
-    chat = CHATS[0]
-    fifo = os.path.join(opts.out, f"rj-gate-{variant}-{RUN}")
-    try:
-        os.mkfifo(fifo)
-    except FileExistsError:
-        pass
-    box = {}
-
-    def run():
-        try:
-            box["answer"] = Acpmux(acpmux_socket_of(ACPMUX["home"])).request(
-                "session/prompt", {"sessionId": chat["session"], "prompt": [{"type": "text", "text": f"gate: {fifo}"}],
-                                   "_meta": {"acpmux": {"promptId": f"rj-{RUN}-gate-{variant}"}}}, timeout=400)
-        except Exception as error:
-            box["answer"] = {"error": {"message": str(error)}}
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-
-    def streaming():
-        events = ((client.request("_acpmux/events", {"sessionId": chat["session"], "afterSeq": 0, "limit": 5000}).get("result") or {})
-                  .get("events")) or []
-        return any("before-gate" in json.dumps(event) for event in events[-50:])
-    began = wait(streaming, 20, 0.25)
-    RESULTS.append((f"{variant}: an agent chat turn is in flight at the {'stop' if variant == 'daemon-stop' else 'kill'}",
-                    bool(began), "streamed before-gate, waiting on its gate" if began else "the turn never started", "agents"))
-    return {"chat": chat, "fifo": fifo, "thread": thread, "box": box}
-
-
-def finish_turn_in_flight(variant, turn):
-    """Opens the turn's gate; it must end (end_turn) and its answer show on the chat's page."""
-    try:
-        fd = os.open(turn["fifo"], os.O_WRONLY | os.O_NONBLOCK)
-        os.write(fd, b"go")
-        os.close(fd)
-    except OSError as error:
-        say(f"  the gate turn is not waiting: {error}")
-    turn["thread"].join(60)
-    answer = turn["box"].get("answer") or {}
-    stop = (answer.get("result") or {}).get("stopReason")
-    topo = topology()
-    tab = next((t for ws in rj_workspaces(topo) for t in tabs_of(ws) if t.get("agent_session") == turn["chat"]["session"]), None)
-    shown = None
-    if tab:
-        with visiting("rj-chats"):
-            pane = place_of(tab.get("id"), topo)[1]
-            # Its pane holds another chat too: show this chat's tab, and read only its own page.
-            # The tab the pane showed comes back after, so the layout rows see the seeded state.
-            shown_tab = pane_active_tab(pane)
-            cli("tab", tab["id"], "focus", quiet=True)
-            def own_page_shows():
-                state = page(pane, "chat_state") or {}
-                return state.get("sessionId") == turn["chat"]["session"] and "after-gate" in str((state.get("lastAssistant") or {}).get("text"))
-            shown = wait(own_page_shows, 20, 0.5)
-            if shown_tab and shown_tab != tab["id"]:
-                cli("tab", shown_tab, "focus", quiet=True)
-    RESULTS.append((f"{variant}: the turn in flight finishes and its page shows it", stop == "end_turn" and bool(shown),
-                    f"stopReason {stop}, page {'shows' if shown else 'does not show'} after-gate"
-                    + (f"; {json.dumps(answer)[:200]}" if stop != "end_turn" else ""), "agents"))
-    try:
-        os.remove(turn["fifo"])
-    except OSError:
-        pass
-
-
 def owner_spellings(bundle_id, bundle):
     """The `--owner <part>:` prefixes a terminal host of this build may carry (host_session.rs `host_owner_args`): the
     daemon's CMUX_BUNDLE_ID, else the name of the `.app` its executable runs from, each sanitized as `owner_part`
@@ -2736,10 +2131,6 @@ def survived_exit(variant, before):
 def journey(base):
     global SINCE
     seed(base)
-    if opts.record_launch:
-        shown = show_long_chat()
-        RESULTS.append(("seed agents: the long chat has its long transcript and is the shown tab", bool(shown),
-                        "shown" if shown else "no long chat page drew", "seed"))
     back_walk("seed")  # before any reopen: tells the live Back bug apart from a restore loss
     for n, variant in enumerate(v.strip() for v in opts.variants.split(",") if v.strip()):
         before = snapshot(f"{variant}-before")
@@ -2760,22 +2151,11 @@ def journey(base):
                             f"read {LIVE_READ['hist']} (1 read, 0 refused, -1 no probe)", "seed"))
             RESULTS.append(("seed web: the file page loaded fresh shows nothing outside its folder", LIVE_READ["hist_ext"] == 0,
                             f"probe {LIVE_READ['hist_ext']} (1 shown, 0 refused, -1 no probe)", "seed"))
-        turn = start_turn_in_flight(variant) if variant in DAEMON_VARIANTS else None
         sampler = RecoverySampler() if variant in DAEMON_VARIANTS else None
         if opts.record_launch and variant == "update" and not opts.update_to:
             # A real update relaunch opens a newer build, which shows the "cmux Updated!" card: the same build
             # relaunched shows it only when its last seen version is older (WhatsNewCenter.debugPretendUpdated).
             say(f"  update: last seen version 0.0.1 -> {json.dumps(rpc('debug.updater', {'action': 'updated', 'previous': '0.0.1'}))}")
-        if opts.record_launch:
-            at_quit = long_chat_shown()
-            RESULTS.append((f"{variant}: the long chat is the tab shown at the quit", at_quit is True, str(at_quit), "launch frames"))
-            # The shown chat page's size and its copy writes so far, just before the quit: a copy refused on size at
-            # the relaunch ("size A, drawn at B") is told apart as written by the quit itself (its write on hide, at a
-            # size the page had only then) or left by an earlier write (`snapshot.served_cause` names that one).
-            watched = page(None, "layout_watch", ms=100) or {}
-            CHAT_AT_QUIT[variant] = {"view": (watched.get("snapshot") or {}).get("view"),
-                                     "writes": (watched.get("snapshot") or {}).get("writes")}
-            say(f"  {variant}: chat at the quit {json.dumps(CHAT_AT_QUIT[variant])}")
         helpers = helper_pids() if variant not in DAEMON_VARIANTS else None
         started = SINCE = time.time()
         if sampler:
@@ -2784,11 +2164,6 @@ def journey(base):
             RESULTS.append((f"{variant}: app ends ({'killed' if variant == 'crash' else 'its quit path'})", False, "still running", "app quit"))
             if sampler:
                 sampler.halt()
-            if turn:
-                try:
-                    os.remove(turn["fifo"])
-                except OSError:
-                    pass
             return
         if sampler:
             sampler.killed = time.time() - started
@@ -2809,11 +2184,10 @@ def journey(base):
             app_args = ["--record-launch", record, "--record-launch-seconds", str(opts.record_launch)]
         if variant in DAEMON_VARIANTS:
             # No relaunch: the running app must bring a new daemon and every view back.
-            daemon_recovery(variant, started, sampler, turn)
+            daemon_recovery(variant, started, sampler)
         elif not APP.relaunch({"CMUX_NEXT_DEBUG_SLOW_ATTACH": SLOW_ATTACH} if variant == "slow" else None, app_args):
             RESULTS.append((f"{variant}: app relaunches", False, "no socket", "app quit"))
             return
-        chat_watch = start_chat_watch() if record else None
         if variant == "update" and UPDATED and "relaunched" not in UPDATED:
             UPDATED["relaunched"] = True
             updated_rows()
@@ -2836,130 +2210,23 @@ def journey(base):
         RESULTS.append((f"{variant}: restore settles", bool(ok), f"{took:.1f} s after the quit", "layout"))
         if sampler:
             sampler.finish(variant)
-        if turn:
-            finish_turn_in_flight(variant, turn)
         # The counter's next tick, in the view (it must keep counting after the reopen).
         if isinstance(before.get("counter.tick_in_view"), int):
             wait(lambda: view_tick() > before["counter.tick_in_view"], 10, 0.5)
         if opts.break_cloud and n == 0:
             say(f"  --break-cloud: forgetting one {opts.break_cloud} -> {json.dumps(rpc('debug.cloud.move_seed', {'drop': opts.break_cloud}))}")
         if record:
-            launch_shift_rows(f"{n + 1}-{variant}", record, launched, chat_watch)
+            launch_shift_rows(f"{n + 1}-{variant}", record, launched)
         compare(variant, before, snapshot(f"{variant}-after"))
         load_rows(variant, launched)
         back_walk(f"{variant} after the reopen")
 
 
-def show_long_chat(turns=24):
-    """--record-launch: the first seeded chat gets a long transcript (`turns` more turns, each a multi-line prompt the
-    fake agent echoes) and is the shown tab of the front window at the quit, so each relaunch restores a chat with
-    more rows than fit (Leo, 2026-11-04: the chats restoring are what shift). Stops at the first prompt that fails.
-    False when there is no chat or it is not shown."""
-    chat = LONG_CHAT or None
-    client = acpmux_client()
-    if not chat or not client:
-        say("  long chat: none (the agents part skipped or failed); the relaunch shows no chat")
-        return False
-    body = "\n".join(f"rj long line {k}: the quick brown fox jumps over the lazy dog, again and again" for k in range(10))
-    sent = 0
-    try:
-        for turn in range(turns):
-            reply = client.request("session/prompt", {"sessionId": chat["session"], "prompt": [{"type": "text", "text": f"rj long turn {turn} {RUN}\n{body}"}],
-                                                      "_meta": {"acpmux": {"promptId": f"rj-{RUN}-long-{turn}"}}}, timeout=60)
-            if not isinstance(reply, dict) or reply.get("error"):
-                say(f"  long chat: turn {turn} failed: {json.dumps(reply)[:160]}")
-                break
-            sent += 1
-    except Exception as error:  # like seed()'s parts: the journey goes on, the chat rows say what is missing
-        say(f"  long chat: prompts failed after {sent}: {error!r}")
-    shown = focus_long_chat()
-    say(f"  long chat: {sent} of {turns} turns in {chat['label']}, shown {shown}")
-    return shown
-
-
-def long_chat_tab(topo=None):
-    """The long chat's tab id now, found by its session: a chat tab opened by session starts as a provisional tab that
-    the daemon's own tab replaces (TabContent `confirm`), so the id make_chat saw may be gone by the quit."""
-    if not LONG_CHAT:
-        return None
-    for ws in (topo or topology() or {}).get("workspaces", []):
-        for tab in tabs_of(ws):
-            if tab.get("agent_session") == LONG_CHAT.get("session"):
-                return tab.get("id")
-    return LONG_CHAT.get("tab")
-
-
-def focus_long_chat():
-    """The long chat's tab selected in the front window, its page drawn (chat_items puts back each pane's shown tab, so
-    it stays selected through every round's snapshots)."""
-    chat = LONG_CHAT or None
-    if not chat:
-        return False
-    ws = workspace_named("rj-chats")
-    if ws:
-        cli("workspace", ws["id"], "focus")
-    cli("tab", long_chat_tab(), "focus")
-    return bool(wait(lambda: "first_content_ms" in (page(None, "layout_watch", ms=300) or {}), 20, 0.5))
-
-
-def long_chat_shown():
-    """True when the long chat's tab is its pane's selected tab and its workspace is its window's shown one; else why not."""
-    if not LONG_CHAT:
-        return "no long chat"
-    topo = topology() or {}
-    tab_id = long_chat_tab(topo)
-    for window in topo.get("windows", []):
-        for ws in topo.get("workspaces", []):
-            if ws.get("id") not in window.get("workspaces", []):
-                continue
-            for screen in ws.get("screens", []):
-                for pane in screen.get("panes", []):
-                    if any(t.get("id") == tab_id for t in pane.get("tabs", [])):
-                        if pane.get("selected_tab") != tab_id:
-                            return f"its pane shows tab {pane.get('selected_tab')}"
-                        if window.get("workspace") != ws.get("id"):
-                            return f"its window shows workspace {ws_name(topo, window.get('workspace'))}"
-                        return True
-    return "its tab is gone"
-
-
-def ws_name(topo, ws_id):
-    return next((w.get("name") for w in topo.get("workspaces", []) if w.get("id") == ws_id), ws_id)
-
-
-def start_chat_watch():
-    """From as soon as the relaunched app answers: the shown chat page's `layout_watch` (what moved on the page after
-    it first drew its transcript and composer), asked again until a page answers or 15 s pass. A thread; its result
-    is read by launch_shift_rows."""
-    out = {}
-
-    def run():
-        started = time.time()
-        while time.time() - started < 15:
-            reply = rpc("debug.agent_pane", {"action": "layout_watch", "ms": 4000}, timeout=20)
-            if isinstance(reply, dict) and "frames" in reply and not reply.get("error"):
-                out.update(reply, asked_s=round(time.time() - SINCE, 2))
-                return
-            out["error"] = reply
-            time.sleep(0.1)  # test script: no chat page answers yet
-
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-    out["thread"] = thread
-    return out
-
-
-def launch_shift_rows(variant, record, launched, chat_watch):
+def launch_shift_rows(variant, record, launched):
     """The launch recording's numbers (launch_shift.py) as rows, LAUNCH-SHIFT lines and launch-shift-VARIANT.json."""
     wait(lambda: launch_shift.recorded(record), opts.record_launch + 40, 0.5)
     summary = launch_shift.summarize(record)
     total = summary["total"]
-    if chat_watch:
-        chat_watch.pop("thread").join(20)
-        summary["chat"] = {k: chat_watch.get(k) for k in ("first_content_ms", "first_rows", "elements", "shifts", "appeared",
-                                                          "scroll_jumps", "asked_s", "error", "snapshot", "first_from_copy", "swap_ms", "first_parts", "swap_parts",
-                                                          "grew") if k in chat_watch}
-        summary["chat"]["at_quit"] = CHAT_AT_QUIT.get(variant.split("-", 1)[-1])
     dump(f"launch-shift-{variant}.json", summary)
     say(f"  LAUNCH-SHIFT {variant} {json.dumps(total)}")
     say(launch_shift.table(summary))
@@ -2976,15 +2243,6 @@ def launch_shift_rows(variant, record, launched, chat_watch):
     RESULTS.append((f"{variant}: the picture does not change after the first frame", total["pixel_frames"] == 0 and total["blank_frames"] == 0,
                     f"{total['pixel_frames']} changed frames, {total['blank_frames']} flashes, last change {total['last_change_ms']} ms",
                     "launch frames"))
-    chat = summary.get("chat") or {}
-    if chat and "first_content_ms" in chat:
-        moved = len(chat.get("shifts") or []) + len(chat.get("scroll_jumps") or [])
-        RESULTS.append((f"{variant}: the shown chat's first paint has its transcript", (chat.get("first_rows") or 0) > 0,
-                        f"first rows {chat.get('first_rows')} at {chat.get('first_content_ms')} ms after the watch began "
-                        f"({chat.get('asked_s')} s after the relaunch)", "launch frames"))
-        RESULTS.append((f"{variant}: the shown chat does not move after its first paint", moved == 0,
-                        f"{len(chat.get('shifts') or [])} shifts, {len(chat.get('appeared') or [])} appeared, "
-                        f"{len(chat.get('scroll_jumps') or [])} scroll jumps; first rows {chat.get('first_rows')}", "launch frames"))
 
 
 def engine():
@@ -3047,7 +2305,6 @@ def main():
     except SystemExit as stop:  # --max-seconds, a signal, or the parent gone: keep the rows so far
         RESULTS.append(("journey finished", False, f"stopped early: {stop.code}", "harness"))
     finally:
-        restore_acpmux_config()
         restore_engine_config()
         server.shutdown()
     width = max((len(r[0]) for r in RESULTS), default=10)

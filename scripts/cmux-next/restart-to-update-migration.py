@@ -16,8 +16,6 @@ the app by itself. The check then reads, from the updated app, what the person h
   - every setting changed before the update reads the same value after it;
   - --tabless terminals with no tab, each held by an attach stream (an agent's terminal), more than the reap
     cap of 16: every process still alive more than one reap grace after the new owner took them over;
-  - --agents acpmux agents at work (the test agent's "steps" turn, a tool call every 150 ms): the same agent
-    process after the update, its turn still stepping, no take-over SIGTERM.
   - the updated build pauses the automatic updater (its log says so, Sparkle's automatic check is off).
 
 report.json has relaunch_s (click to the new build's socket answering) and windows_back_s (click to every
@@ -52,7 +50,6 @@ parser.add_argument("--feed", default=FEED)
 parser.add_argument("--out", default=os.path.join(os.getcwd(), ".build", "restart-to-update"))
 parser.add_argument("--film-seconds", type=int, default=420, help="longest film (it stops early when the check ends)")
 parser.add_argument("--tabless", type=int, default=20, help="tab-less terminals held by an attach stream (0: none)")
-parser.add_argument("--agents", type=int, default=3, help="acpmux test agents at work across the update (0: none)")
 parser.add_argument("--keep", action="store_true", help="keep the scratch folder and leave the app running")
 opts = parser.parse_args()
 
@@ -323,11 +320,6 @@ def seed(app, work):
     return made
 
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-FAKE_AGENT = os.path.join(REPO, "cmux-tui/crates/acpmux/tests/fake_agent.py")
-HARNESS = "rtufake"
-# NEXT's own folder (`cmux-next` on macOS since #56195), and `cmux` for builds before it.
-HARNESS_FILES = [os.path.join(HOME, ".config", name, "harnesses", f"{HARNESS}.toml") for name in ("cmux-next", "cmux")]
 attachers = []  # the `terminal attach` CLIs this run started; only these are ended at the end
 
 
@@ -381,52 +373,6 @@ def seed_tabless(app, work, count):
     return rows
 
 
-def write_harness(work):
-    """The files this run wrote (only these are removed at the end); one already there is not ours: left."""
-    written = []
-    for path in HARNESS_FILES:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        if os.path.exists(path):
-            continue
-        with open(path, "w") as f:
-            f.write(f'schema = 1\nid = "{HARNESS}"\nname = "Restart to Update test agent"\nprotocol = "acp"\n'
-                    f'command = "/usr/bin/python3"\nargs = [{json.dumps(FAKE_AGENT)}]\n'
-                    f'[env]\nFAKE_STEP_LOG = {json.dumps(os.path.join(work, "steps.log"))}\n'
-                    f'FAKE_CLASS_LOG = {json.dumps(os.path.join(work, "agents.jsonl"))}\n')
-        os.chmod(path, 0o600)
-        written.append(path)
-    return written
-
-
-def agent_pids(work):
-    try:
-        return [json.loads(line)["pid"] for line in open(os.path.join(work, "agents.jsonl")) if line.strip()]
-    except (OSError, ValueError, KeyError):
-        return []
-
-
-def steps(work):
-    try:
-        return sum(1 for _ in open(os.path.join(work, "steps.log")))
-    except OSError:
-        return 0
-
-
-def seed_agents(app, work, count):
-    """`count` test agents in a "steps" turn: a finished tool call every 150 ms until cancelled."""
-    out = {"profile_written": write_harness(work), "chats": []}
-    cli(app, "harness", "reload")
-    cli(app, "setup", "trust", work)
-    ws = cli(app, "workspace", "create", "--name", "rtu-agents")
-    for n in range(count):
-        chat = cli(app, "agents", "chat", "new", "--workspace", (ws or {}).get("workspace_id", ""), "--harness", HARNESS,
-                   "--cwd", work, "--name", f"rtu-agent-{n}", "--", "steps", timeout=90)
-        out["chats"].append(chat.get("chat") if isinstance(chat, dict) and chat.get("chat") else {"error": chat})
-    wait(lambda: len(agent_pids(work)) >= count and steps(work) >= 5 * count, 60, 0.5)
-    out["pids"] = agent_pids(work)
-    return out
-
-
 def terminal_state(app, made):
     pid = None
     try:
@@ -472,11 +418,6 @@ def main():
             held = [r for r in tabless if r["closed"] and alive(r["pid"])]
             record(f"seeded {opts.tabless} tab-less terminals held by an attach stream", len(held) == opts.tabless,
                    f"{len(held)} placed nowhere and alive")
-        agents = seed_agents(app, work, opts.agents) if opts.agents else {}
-        report["agents"] = agents
-        if opts.agents:
-            record(f"seeded {opts.agents} agents at work", len(agents["pids"]) >= opts.agents and steps(work) > 0,
-                   f"pids {agents['pids']}, {steps(work)} steps")
         before = {"topology_windows": windows_seen(topology()), "workspaces": workspace_names(topology()),
                   "terminal": terminal_state(app, made),
                   "settings": {p: setting(p) for p in made["settings"]}}
@@ -502,7 +443,6 @@ def main():
                and bool(pids) and pids == launch_pids,
                f"bundle {bundle_build(app)}, app pids {launch_pids} at launch -> {pids} at the click")
         print("at the click:", json.dumps(report["processes_at_click"]), flush=True)
-        steps_before = steps(work)
         clicked = time.time()
         report["clicked"] = clicked
         report["apply"] = rpc("action.run", {"id": "palette.applyUpdateIfAvailable"})
@@ -543,14 +483,6 @@ def main():
                f"{before['terminal']} -> {after['terminal']}")
         record("terminal output kept", after["terminal"]["token_on_screen"], "")
         record("settings kept", after["settings"] == before["settings"] and bool(before["settings"]), f"{before['settings']} -> {after['settings']}")
-        if opts.agents:
-            pids_now = [p for p in agents["pids"] if alive(p)]
-            mark = steps(work)
-            stepping = wait(lambda: steps(work) > mark + 5, 30, 0.5)
-            record("agents at work: the same processes after the update", pids_now == agents["pids"] and bool(pids_now),
-                   f"{agents['pids']} -> alive {pids_now}; agents started since: {agent_pids(work)[len(agents['pids']):]}")
-            record("agents at work: their turns kept stepping across the update", bool(stepping) and mark > steps_before,
-                   f"{steps_before} steps at the click, {mark} after the relaunch, {steps(work)} now")
         if opts.tabless:
             # The app attaches again as it would (its CLI stand-ins quit with the old app's socket), then the check
             # waits out more than one reap grace from the new owner's start.
@@ -572,10 +504,6 @@ def main():
         for proc in attachers:
             if proc.poll() is None:
                 proc.terminate()
-        if opts.agents:
-            for path in (report.get("agents") or {}).get("profile_written") or []:
-                if path in HARNESS_FILES and os.path.exists(path):
-                    os.unlink(path)
         failed = [r for r in results if r["state"] == "FAIL"]
         report["processes_end"] = processes(app) if app else []
         report["crash_reports"] = keep_crash_reports(report.get("film_started", time.time() - 3600) - 60, opts.out)

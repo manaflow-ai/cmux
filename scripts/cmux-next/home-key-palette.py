@@ -318,9 +318,6 @@ finally:
             os.killpg(process.pid, signal.SIGKILL)  # the `open -W` this script started, and its group
         except (ProcessLookupError, PermissionError):
             pass
-    acp = "%s/.acpmux/builds/com.cmuxterm.app.debug.%s" % (home, re.sub(r"[^a-z0-9]+", ".", opts.tag.lower()).strip("."))
-    subprocess.run([f"{app}/Contents/Resources/bin/acpmux", "daemon", "shutdown", "--end-agents"], capture_output=True,
-                   env=dict(os.environ, ACPMUX_HOME=acp, ACPMUX_SOCKET=f"{acp}/acpmux.sock"))
     if vd is not None:
         subprocess.run(["kill", str(vd)], capture_output=True)  # the virtual display this script started (its pid=)
 

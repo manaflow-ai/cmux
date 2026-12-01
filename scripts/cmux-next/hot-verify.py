@@ -1526,10 +1526,10 @@ def load_steps(path: str | None, kit) -> list:
     if not path:
         return [dict(step) for step in DEFAULT_WALK]
     data = json.loads(Path(path).read_text())
+    if isinstance(data, dict) and data.get("fakeHarness"):
+        raise Usage("fakeHarness: agent chats are not available in this build")
     if kit is not None:
         return kit.validate(data)
-    if isinstance(data, dict) and data.get("fakeHarness"):
-        raise Usage("fakeHarness needs the capture kit (--kit)")
     steps = data.get("steps") if isinstance(data, dict) else None
     if not isinstance(steps, list) or not 0 < len(steps) <= MAX_STEPS:
         raise Usage(f"--state {path}: a steps file is {{\"steps\": [...]}} with 1 to {MAX_STEPS} steps")
@@ -1675,17 +1675,8 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     kit_path = Path(kit.__file__).parent
     files = root / "kit"
     files.mkdir(exist_ok=True)
-    fake = kit._load("hot_verify_fake_harness", kit_path / "fake_harness.py")
-    spec = fake.normalize(data.get("fakeHarness"))
-    if spec is not None:
-        # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
-        # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
-        (files / "fake_harness.json").write_text(json.dumps(spec))
-        (files / "fake_agent.py").write_text(git(repo, "show", f"{head}:{fake.AGENT_PATH}") + "\n")
-        folder = fake.AGENT_PATH.rsplit("/", 1)[0]
-        for name in fake.SIBLINGS:
-            if git(repo, "cat-file", "-t", f"{head}:{folder}/{name}", check=False) == "blob":
-                (files / name).write_text(git(repo, "show", f"{head}:{folder}/{name}") + "\n")
+    if isinstance(data, dict) and data.get("fakeHarness"):
+        raise LookError("fakeHarness: agent chats are not available in this build")
     env = {**os.environ, **side.env(), "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
     # An inherited daemon/socket/config must never point this isolated copy at the caller's session.
     for key in ("ACPMUX_HOME", "ACPMUX_SOCKET", "XDG_CONFIG_HOME"):
@@ -1693,14 +1684,10 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     prepared = kit.prepare_home(env, "", root, account_home=str(home), kit=kit_path,
                                 engine=engine, fake_dir=files)
     try:
-        if spec is not None and not isinstance(prepared.notes.get("fake_harness"), dict):
-            raise LookError(f"fakeHarness: {prepared.notes.get('fake_harness', 'preparation failed')}")
         # Keep the side copy's config path: web-overlay and the app must continue to edit/read one file.
         config = side.env()["CMUX_NEXT_CONFIG_FILE"]
         shutil.copyfile(env["CMUX_NEXT_CONFIG_FILE"], config)
         env["CMUX_NEXT_CONFIG_FILE"] = config
-        env["ACPMUX_HOME"] = kit.acpmux_home(env, side.app())[0]
-        env["ACPMUX_SOCKET"] = kit.acpmux_socket(env, side.app())
         env["XDG_CONFIG_HOME"] = str(home / ".config")
     except BaseException:
         prepared.finish()
@@ -1710,8 +1697,8 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
 
 def kit_launch_args(env: dict) -> list[str]:
     """Only the isolated runtime's explicit settings cross Launch Services, never arbitrary worker variables."""
-    return [part for key in ("HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME",
-                              "ACPMUX_SOCKET", "XDG_CONFIG_HOME") for part in ("--env", f"{key}={env[key]}")]
+    return [part for key in ("HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "XDG_CONFIG_HOME")
+            for part in ("--env", f"{key}={env[key]}")]
 
 
 def finish_kit_home(side: Side, kit_path: str) -> None:
@@ -2138,13 +2125,6 @@ def cargo_build_daemon(src_tree: Path, run=None) -> tuple[Path, float | None]:
     return src_tree / "cmux-tui/target/release/cmux-tui", zig_s
 
 
-# The copy's acpmux daemons take the change too. bin/acpmux is the same file as bin/cmux, but a running daemon keeps
-# the build it mapped until it restarts: without this, a look at an acpmux change showed the old daemon (the
-# hot-swap end to end test, 2026-11-21). hot-apply restarts only a daemon whose chats resume and whose launch
-# environment it can read, and names every other one in its receipt (acpmux_left_on_old_build).
-RESTART_ACPMUX = ("--restart-acpmux",)
-
-
 def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
                given: Path | None = None, head_binary: Path | None = None) -> dict:
     """The change's daemon into the copy (hot-apply.py apply --branch --parts rust): the published build of the
@@ -2156,7 +2136,7 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
     onto = planned.get("daemon_from")
     if onto:
         argv = [sys.executable, str(rules / "scripts/cmux-next/hot-apply.py"), "apply", onto, "--branch",
-                "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *RESTART_ACPMUX]
+                "--parts", "rust", "--app", str(side.app()), "--repo", str(rules)]
         if given is None and not hot().published(planned["tree_key"]):
             raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
                             "published: build that commit's cmux-tui and pass it as --rust-binary")
@@ -2166,7 +2146,7 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
                else "published tree build of the change applied onto the app's commit")
         return run_hot_apply_rust(argv, side, how)
     argv = [sys.executable, str(rules / "scripts/cmux-next/hot-apply.py"), "apply", planned["head"], "--branch",
-            "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *RESTART_ACPMUX]
+            "--parts", "rust", "--app", str(side.app()), "--repo", str(rules)]
     if given is not None:
         # The look's own plan has no daemon_from, so a binary built for one (the worker's plan) is not this change's
         # daemon: swapping it in would label another daemon as the head's.
@@ -2212,12 +2192,7 @@ def run_hot_apply_rust(argv: list[str], side: Side, how: str) -> dict:
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])
-    steps = receipt.get("steps") if isinstance(receipt.get("steps"), dict) else {}
-    rust = steps.get("rust") if isinstance(steps.get("rust"), dict) else {}
-    # What the look's receipt says about the copy's acpmux: each daemon restarted onto the change, and each left on
-    # the build it had, with why (hot-apply's own receipt, which the look used to drop).
-    return {"how": how, "phases": receipt.get("phases"), "acpmux": steps.get("acpmux"),
-            "acpmux_left_on_old_build": rust.get("acpmux_left_on_old_build") or []}
+    return {"how": how, "phases": receipt.get("phases")}
 
 
 # ---------------------------------------------------------------- look

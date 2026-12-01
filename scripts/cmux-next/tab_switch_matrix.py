@@ -68,18 +68,6 @@ def parse_scale(text):
 # ---------------------------------------------------------------------------------------------------------------
 # Scale.
 
-def seed_home(seeder, home, sessions, log):
-    """`sessions` chats written into the acpmux home `home` by the scale_home example; their ids."""
-    os.makedirs(home, exist_ok=True)
-    started = time.monotonic()
-    done = subprocess.run([seeder, home, str(sessions), "1", "4"], capture_output=True, text=True, timeout=1800)
-    if done.returncode != 0:
-        raise RuntimeError(f"scale_home: {(done.stdout + done.stderr).strip()[-600:]}")
-    made = json.loads(done.stdout.strip().splitlines()[-1])
-    log(f"scale: {made['chats']} sessions in {home} in {round(time.monotonic() - started, 1)} s")
-    return made["ids"]
-
-
 def open_scale_workspaces(h, ids, workspaces, log):
     """workspaces - 1 of the seeded chats opened as workspaces in the background, the measured one shown again; their
     workspace ids, oldest first, kept on the harness for the cold switches."""
@@ -241,22 +229,6 @@ def new_chat(h, load, r, pane0):
     for tab in h.new_tabs(before, 1, limit=3.0):
         h.c.action("closeTab", focus=False, target=f"tab:{tab}")
     return out
-
-
-def prepare_10k(h, agents, log):
-    """The 10,000-row chat, made once before any recording (its rows take minutes on a loaded Mac): a short first
-    turn, then the rows (chat_open_agent.py `rows:`) with the long send timeout."""
-    if getattr(h, "chat_10k_session", None):
-        return h.chat_10k_session
-    started = time.monotonic()
-    session = agents.new("tab-switch-turns", "turn: 0")
-    sent = subprocess.run([agents.cli, "send", session, f"rows: {CHAT_10K_ROWS}"], capture_output=True, text=True,
-                          timeout=1200, env=agents.env)
-    if sent.returncode != 0:
-        raise RuntimeError(f"send rows: {(sent.stdout + sent.stderr).strip()[-300:]}")
-    log(f"10k-row chat {session} in {round(time.monotonic() - started, 1)} s")
-    h.chat_10k_session = session
-    return session
 
 
 def workspace_switches(h, load, r, scenarios):

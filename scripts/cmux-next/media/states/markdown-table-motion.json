@@ -3,10 +3,6 @@
  "launch_args": [
   "--skip-onboarding"
  ],
- "fakeHarness": {
-  "id": "fake",
-  "name": "Fake"
- },
  "steps": [
   {
    "title": "Launch",
@@ -78,7 +74,7 @@
     "current",
     "write",
     "--text",
-    "printf 'Retried rows by area, last 24 hours:\\n\\n| Area | File | Owner | State | Opened | Rows | p50 | p99 | Retries | Why |\\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\\n| Sidebar | webviews/src/agent-session/acpmux/sidebar/SidebarRowSnapshotList.tsx | Leo | open | Nov 3 | 4,120 | 12 ms | 88 ms | 3 | rows re-render on every typed key in the composer |\\n| Markdown | webviews/src/pages/markdown/tables.ts | Ana | fixed | Nov 5 | 980 | 8 ms | 41 ms | 0 | a wide table was cut hard at the right edge |\\n| Terminal | cmux-tui/crates/acpmux/src/scrollback/restore_journal.rs | Sam | review | Nov 6 | 15,300 | 3 ms | 19 ms | 1 | scrollback restore drops the last prompt line |\\n| Chat | webviews/src/agent-session/acpmux/conversation/RevealedMarkdown.tsx | Kim | open | Nov 7 | 2,240 | 21 ms | 130 ms | 5 | streamed replies reflow the row under them |\\n' > /tmp/cmux-table-motion.md && echo cmux-table-$((1+1))-written\r"
+    "printf 'Retried rows by area, last 24 hours:\\n\\n| Area | File | Owner | State | Opened | Rows | p50 | p99 | Retries | Why |\\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\\n| Sidebar | webviews/src/agent-session/acpmux/sidebar/SidebarRowSnapshotList.tsx | Leo | open | Nov 3 | 4,120 | 12 ms | 88 ms | 3 | rows re-render on every typed key in the composer |\\n| Markdown | webviews/src/pages/markdown/tables.ts | Ana | fixed | Nov 5 | 980 | 8 ms | 41 ms | 0 | a wide table was cut hard at the right edge |\\n| Terminal | cmux-tui/crates/acpmux/src/scrollback/restore_journal.rs | Sam | review | Nov 6 | 15,300 | 3 ms | 19 ms | 1 | scrollback restore drops the last prompt line |\\n| Chat | webviews/src/chat/transcript/conversation/RevealedMarkdown.tsx | Kim | open | Nov 7 | 2,240 | 21 ms | 130 ms | 5 | streamed replies reflow the row under them |\\n' > /tmp/cmux-table-motion.md && echo cmux-table-$((1+1))-written\r"
    ],
    "wait": 0.2,
    "shot": false
@@ -129,39 +125,6 @@
    },
    "record": true,
    "wait": 0.5,
-   "shot": false
-  },
-  {
-   "title": "A workspace for the chat",
-   "cmux": [
-    "workspace",
-    "new",
-    "--name",
-    "Chat"
-   ],
-   "wait": 1.5,
-   "shot": false
-  },
-  {
-   "title": "Show it",
-   "cmux": [
-    "workspace",
-    "name:Chat",
-    "focus"
-   ],
-   "wait": 1,
-   "shot": false
-  },
-  {
-   "title": "A new agent chat",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "action": "palette.newAgentChat",
-     "focus": true
-    }
-   },
-   "wait": 3,
    "shot": false
   },
   {
@@ -233,89 +196,6 @@
    "displayRecord": true
   },
   {
-   "title": "light: the chat",
-   "cmux": [
-    "workspace",
-    "name:Chat",
-    "focus"
-   ],
-   "wait": 1.5,
-   "shot": false
-  },
-  {
-   "title": "light: a fresh chat on the fake harness",
-   "rpc": {
-    "method": "debug.agent_pane",
-    "params": {
-     "action": "new_chat",
-     "harness": "fake"
-    }
-   },
-   "wait": 3,
-   "shot": false
-  },
-  {
-   "title": "light chat: a reply with a wide table arrives (the fake agent echoes the prompt)",
-   "rpc": {
-    "method": "debug.agent_pane",
-    "params": {
-     "action": "send_prompt",
-     "text": "Retried rows by area, last 24 hours:\n\n| Area | File | Owner | State | Opened | Rows | p50 | p99 | Retries | Why |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| Sidebar | webviews/src/agent-session/acpmux/sidebar/SidebarRowSnapshotList.tsx | Leo | open | Nov 3 | 4,120 | 12 ms | 88 ms | 3 | rows re-render on every typed key in the composer |\n| Markdown | webviews/src/pages/markdown/tables.ts | Ana | fixed | Nov 5 | 980 | 8 ms | 41 ms | 0 | a wide table was cut hard at the right edge |\n| Terminal | cmux-tui/crates/acpmux/src/scrollback/restore_journal.rs | Sam | review | Nov 6 | 15,300 | 3 ms | 19 ms | 1 | scrollback restore drops the last prompt line |\n| Chat | webviews/src/agent-session/acpmux/conversation/RevealedMarkdown.tsx | Kim | open | Nov 7 | 2,240 | 21 ms | 130 ms | 5 | streamed replies reflow the row under them |"
-    }
-   },
-   "wait": 3.5,
-   "shot": false,
-   "displayRecord": true,
-   "record": true
-  },
-  {
-   "title": "The reply's table is drawn (not the prompt's)",
-   "rpc": {
-    "method": "debug.page",
-    "params": {
-     "page": "cmux.agent",
-     "action": "wait",
-     "selector": ".cv-table-block:not(.cv-user .cv-table-block) .cv-table-wrap tr:first-child > :last-child",
-     "timeout_ms": 20000
-    }
-   },
-   "record": true,
-   "wait": 0.3,
-   "shot": false
-  },
-  {
-   "title": "light chat: scroll the reply's table to its last column (thumb fades in and out, edge fades swap)",
-   "rpc": {
-    "method": "debug.page",
-    "params": {
-     "page": "cmux.agent",
-     "action": "scroll",
-     "selector": ".cv-table-block:not(.cv-user .cv-table-block) .cv-table-wrap tr:first-child > :last-child",
-     "block": "nearest"
-    }
-   },
-   "record": true,
-   "wait": 3.2,
-   "shot": false,
-   "displayRecord": true
-  },
-  {
-   "title": "light chat: scroll back to the start",
-   "rpc": {
-    "method": "debug.page",
-    "params": {
-     "page": "cmux.agent",
-     "action": "scroll",
-     "selector": ".cv-table-block:not(.cv-user .cv-table-block) .cv-table-wrap tr:first-child > :first-child",
-     "block": "nearest"
-    }
-   },
-   "record": true,
-   "wait": 3.2,
-   "shot": false,
-   "displayRecord": true
-  },
-  {
    "title": "dark: appearance",
    "rpc": {
     "method": "debug.appearance",
@@ -380,89 +260,6 @@
    },
    "record": true,
    "wait": 2.7,
-   "shot": false,
-   "displayRecord": true
-  },
-  {
-   "title": "dark: the chat",
-   "cmux": [
-    "workspace",
-    "name:Chat",
-    "focus"
-   ],
-   "wait": 1.5,
-   "shot": false
-  },
-  {
-   "title": "dark: a fresh chat on the fake harness",
-   "rpc": {
-    "method": "debug.agent_pane",
-    "params": {
-     "action": "new_chat",
-     "harness": "fake"
-    }
-   },
-   "wait": 3,
-   "shot": false
-  },
-  {
-   "title": "dark chat: a reply with a wide table arrives (the fake agent echoes the prompt)",
-   "rpc": {
-    "method": "debug.agent_pane",
-    "params": {
-     "action": "send_prompt",
-     "text": "Retried rows by area, last 24 hours:\n\n| Area | File | Owner | State | Opened | Rows | p50 | p99 | Retries | Why |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| Sidebar | webviews/src/agent-session/acpmux/sidebar/SidebarRowSnapshotList.tsx | Leo | open | Nov 3 | 4,120 | 12 ms | 88 ms | 3 | rows re-render on every typed key in the composer |\n| Markdown | webviews/src/pages/markdown/tables.ts | Ana | fixed | Nov 5 | 980 | 8 ms | 41 ms | 0 | a wide table was cut hard at the right edge |\n| Terminal | cmux-tui/crates/acpmux/src/scrollback/restore_journal.rs | Sam | review | Nov 6 | 15,300 | 3 ms | 19 ms | 1 | scrollback restore drops the last prompt line |\n| Chat | webviews/src/agent-session/acpmux/conversation/RevealedMarkdown.tsx | Kim | open | Nov 7 | 2,240 | 21 ms | 130 ms | 5 | streamed replies reflow the row under them |"
-    }
-   },
-   "wait": 3.5,
-   "shot": false,
-   "displayRecord": true,
-   "record": true
-  },
-  {
-   "title": "The reply's table is drawn (not the prompt's)",
-   "rpc": {
-    "method": "debug.page",
-    "params": {
-     "page": "cmux.agent",
-     "action": "wait",
-     "selector": ".cv-table-block:not(.cv-user .cv-table-block) .cv-table-wrap tr:first-child > :last-child",
-     "timeout_ms": 20000
-    }
-   },
-   "record": true,
-   "wait": 0.3,
-   "shot": false
-  },
-  {
-   "title": "dark chat: scroll the reply's table to its last column (thumb fades in and out, edge fades swap)",
-   "rpc": {
-    "method": "debug.page",
-    "params": {
-     "page": "cmux.agent",
-     "action": "scroll",
-     "selector": ".cv-table-block:not(.cv-user .cv-table-block) .cv-table-wrap tr:first-child > :last-child",
-     "block": "nearest"
-    }
-   },
-   "record": true,
-   "wait": 3.2,
-   "shot": false,
-   "displayRecord": true
-  },
-  {
-   "title": "dark chat: scroll back to the start",
-   "rpc": {
-    "method": "debug.page",
-    "params": {
-     "page": "cmux.agent",
-     "action": "scroll",
-     "selector": ".cv-table-block:not(.cv-user .cv-table-block) .cv-table-wrap tr:first-child > :first-child",
-     "block": "nearest"
-    }
-   },
-   "record": true,
-   "wait": 3.2,
    "shot": false,
    "displayRecord": true
   }

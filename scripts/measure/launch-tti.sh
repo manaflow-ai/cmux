@@ -6,8 +6,8 @@
 # agent_pane.input_echoed).
 #   cmux-ci run --class exclusive --measurement --label measure --display \
 #     --script scripts/measure/launch-tti.sh --ref <landed sha> [--arg=dmg=nightly|URL|build] [--arg=build=SHA] \
-#     [--arg=config=bench|Release|Debug] [--arg=input=auto|posted|in_app] [--arg=plan=warm:terminal,warm:browser,warm:chat] \
-#     [--arg=repeat=N] [--arg=load=none|busy|X] [--arg=min_quiet=N] [--arg=chats=6] [--arg=workspaces=120] \
+#     [--arg=config=bench|Release|Debug] [--arg=input=auto|posted|in_app] [--arg=plan=warm:terminal,warm:browser] \
+#     [--arg=repeat=N] [--arg=load=none|busy|X] [--arg=min_quiet=N] [--arg=workspaces=120] \
 #     [--arg=launch=open|exec] [--arg=control=500] [--arg=session=auto|own] \
 #     --artifact .build/launch-tti/report.tgz --timeout 2400
 #   plan=        KIND:FRONT rounds; repeat=N runs each item N times in a row (plan=cold_install:terminal repeat=20: the
@@ -26,7 +26,6 @@
 #                otherwise has the app type its own key: a terminal round's at its first frame (CMUX_NEXT_LAUNCH_TYPE_PROBE=1),
 #                a chat round's when the live chat page first drew (CMUX_NEXT_LAUNCH_TYPE_PROBE_CHAT=1)
 #   load=busy    one `yes > /dev/null` per core through each measured launch (the check stops them, on any exit too)
-#   chats=N      chats in the session list (the l5 one and N - 1 more)
 #   launch=      open (default): LaunchServices, activated, as a Dock click; exec: the harness execs the app
 # Prints TTI-HOST (the Mac, its load), TTI-ROUND per round, RESTART-FIRST-PAINT per front and kind,
 # RESTART-FIRST-PAINT-RATIO per kind and one TTI {json}; keeps tti.json and run.log in report.tgz.
@@ -59,7 +58,6 @@ for arg in "$@"; do
     repeat=*) repeat="${arg#repeat=}"
       [[ "$repeat" =~ ^[1-9][0-9]?$ ]] || { echo "repeat=N takes 1-99" >&2; exit 2; } ;;
     workspaces=*) extra+=(--workspaces "${arg#workspaces=}") ;;
-    chats=*) extra+=(--chats "${arg#chats=}") ;;
     session=auto|session=own) export CONSOLE_SESSION="${arg#session=}" ;;
     control=*) control="${arg#control=}"
       [[ "$control" =~ ^[1-9][0-9]{0,3}$ ]] && (( control <= 5000 )) || { echo "control=MS takes 1-5000 ms" >&2; exit 2; } ;;

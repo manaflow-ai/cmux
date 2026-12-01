@@ -279,9 +279,7 @@ main() {
     sed '/^main "\$@"; exit \$?$/d' scripts/measure/nightly-fresh-launch.sh >"$out/nightly-fresh-launch-lib.sh"
     source "$out/nightly-fresh-launch-lib.sh"
     declare -F build_dmg >/dev/null || { echo "LR build_dmg missing from nightly-fresh-launch.sh"; exit 3; }
-    # build_dmg resolves each side's acpmux with this copy: a base commit may predate resolve-acpmux.sh. Each side's
-    # Screen Sharing helper phase runs this copy too (NFL_SCREEN_HELPER_PHASE).
-    cp scripts/cmux-next/resolve-acpmux.sh "$out/resolve-acpmux.sh" && export NFL_RESOLVE_ACPMUX="$out/resolve-acpmux.sh"
+    # Each side's Screen Sharing helper phase runs this copy (NFL_SCREEN_HELPER_PHASE).
     cp scripts/cmux-next/bundle-screen-sharing-helper.sh "$out/bundle-screen-sharing-helper.sh" \
       && export NFL_SCREEN_HELPER_PHASE="$out/bundle-screen-sharing-helper.sh"
     # The fetch is bounded (LR_FETCH_TIMEOUT_S, 300 s, 0 for none): an unbounded fetch here ran until the controller

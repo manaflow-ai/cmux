@@ -88,25 +88,10 @@ if "--suite=motion-frames" in sys.argv:
 # `--suite=relaunch`: quit and reopen with the session restored, to the window, the chats live again and the terminals
 # live; `--suite=wake`: the app after every process of it was frozen and resumed, a wake proxy. Both as perf-cron rows
 # (scripts/cmux-next/relaunch-wake-cron.py, which keeps the --suite argument).
-for _suite in ("relaunch", "wake"):
+for _suite in ("wake",):
     if f"--suite={_suite}" in sys.argv:
         suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "relaunch-wake-cron.py")
         os.execv(sys.executable, [sys.executable, suite] + sys.argv[1:])
-# `--suite=chat-size`: one chat at 1 MB to 4 GB, five axes, each over the 1 MB chat's (scripts/cmux-next/chat-size-ratio.py;
-# the perf cron's chat-size part).
-if "--suite=chat-size" in sys.argv:
-    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat-size-ratio.py")
-    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=chat-size"])
-# `--suite=chat-snappy`: Enter to the sent row's frame, the reserved turn in that frame, layout shifts per send, first
-# token and chat switch, plain and under duress (scripts/measure/snappy-bench.py; the perf cron's chat-snappy part).
-if "--suite=chat-snappy" in sys.argv:
-    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "measure", "snappy-bench.py")
-    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=chat-snappy"])
-# `--suite=graceful-swap`: a webview .tsx save to the first changed frame of the focused pane, the unfocused pane and a
-# hidden tab, drafts kept (scripts/measure/graceful-swap-cron.py; the perf cron's hot-swap part, goal hot-swap-fast).
-if "--suite=graceful-swap" in sys.argv:
-    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "measure", "graceful-swap-cron.py")
-    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=graceful-swap"])
 # `--suite=infinite-tabs`: 500 browser tabs, 200 workspaces and 100 chats hibernated, over the empty app (scripts/measure/
 # infinite-tabs-cron.py; the perf cron's infinite-tabs part, goal infinite-tabs-flat).
 if "--suite=infinite-tabs" in sys.argv:

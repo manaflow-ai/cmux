@@ -1,6 +1,5 @@
 """Text inputs on Liquid Glass: capture states for every text field of the app (user 2026-11-21: "show me more, like how
-text input will look with liquid glass"): the Chief composer, Home's sidebar search, the agent chat's composer and find
-bar, the New Tab composer (web and native), the omnibar, the browser's and the terminal's find bars, the sidebar's
+text input will look with liquid glass"): the Chief composer, Home's sidebar search, the New Tab composer (web and native), the omnibar, the browser's and the terminal's find bars, the sidebar's
 rename field and Settings' search field, each in light and dark over art and over a plain backdrop, at 2x, in four
 states: idle and empty, focused and empty (placeholder and caret), typed (caret at the end) and a selection.
 
@@ -58,8 +57,6 @@ def web_states(label, page, selector, tag, focus=None, opt=None, pick=None):
     ]
     return out
 
-# The chat page's web view takes the window's keyboard (Home's composer has it otherwise), as a click in the chat.
-WEB_KEY = lambda: step("The chat page has the keyboard", rpc("debug.text_field", {"focus": "AgentPaneView"}), shot=False, wait=0.5)
 KEY = lambda: step("Key window, app active (caret and focus rings draw)", rpc("debug.text_field", {"key": True}), shot=False, wait=0.6)
 
 def g_chief(tag):
@@ -73,24 +70,6 @@ def g_home_search(tag):
             step("Three more chats", rpc("debug.home.sidebar_fixture", {"count": 3, "pinned": 0}), shot=False, wait=0.5),
             step("Chats shows the list", rpc("debug.home.sidebar_fixture", {"chatList": True}), shot=False, wait=1), KEY()] \
         + native_states("Home sidebar search (native)", rpc("debug.text_field", {"focus": "CmuxSidebarSearchField"}), tag)
-
-def chat_setup(tag):
-    return [step("A chat workspace", cmux("action", "run", "newTab", "--name", f"Chat {tag}", "--focus", "--cwd", "/tmp"), shot=False, wait=1.5),
-            step("Open a chat", cmux("agent", "new-chat", "--cwd", "/tmp"), shot=False, wait=5), KEY(), WEB_KEY()]
-
-def g_chat(tag):
-    return chat_setup(tag) + web_states("Agent chat composer (web)", "cmux.agent", ".acpmux-composer .ProseMirror", tag)
-
-def g_chat_find(tag):
-    # Find works over a transcript: one prompt first (the showcase daemon answers it).
-    send = [step("A prompt", rpc("debug.page", {"page": "cmux.agent", "action": "type", "selector": ".acpmux-composer .ProseMirror", "text": "Show me Liquid Glass inputs"}), shot=False, wait=0.5),
-            step("Send it", rpc("debug.page", {"page": "cmux.agent", "action": "click", "selector": ".acpmux-composer .acpmux-send.acpmux-send-ready"}), shot=False, wait=5)]
-    # A click in the transcript gives the chat page the window's keyboard (Home's composer has it), as a person's would.
-    # The app's Find (Cmd-F) on the chat tab, as a person opens it: the page's command stream has no Find listener.
-    # A trusted click in the transcript gives the chat pane the keyboard, so Find goes to it and not to the terminal beside it.
-    return chat_setup(tag)[:-2] + send + [step("A click in the transcript", rpc("debug.page", {"page": "cmux.agent", "action": "press", "x": 240, "y": 160, "native": True}), shot=False, wait=0.6),
-                                          KEY(), step("Chat find bar opens", cmux("action", "run", "find"), shot=False, wait=1)] \
-        + web_states("Chat find bar (web)", "cmux.agent", ".acpmux-find__bar input", tag)
 
 def g_newtab_web(tag):
     # The New Tab's field is .nt-field (.acpmux-newtab-field is the classic New Tab page's). The app's
@@ -167,7 +146,7 @@ def g_palette(tag):
             step(f"{tag} Palette search (native): empty, placeholder", None, shot="empty"),
             step("Palette: close", rpc("debug.key", {"key": "escape"}), shot=False, wait=0.8)]
 
-GROUPS = {"chief": g_chief, "home-search": g_home_search, "chat": g_chat, "chat-find": g_chat_find,
+GROUPS = {"chief": g_chief, "home-search": g_home_search,
           "newtab-web": g_newtab_web, "newtab-native": g_newtab_native, "omnibar": g_omnibar,
           "browser-find": g_browser_find, "terminal-find": g_term_find, "rename": g_rename, "settings": g_settings,
           "dialog": g_dialog, "palette": g_palette}

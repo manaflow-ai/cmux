@@ -343,20 +343,10 @@ def chat_row(row: dict) -> dict:
 
 
 def acpmux_states() -> Optional[Dict[str, dict]]:
-    """Session id to state for this Mac's agent chats (`chat_row`), or None when acpmux cannot be asked."""
-    binary = os.environ.get("ACPMUX_BIN") or "acpmux"
-    try:
-        result = subprocess.run([binary, "ls", "--json", "--machine", "local"], stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if result.returncode != 0:
-        return None
-    try:
-        rows = json.loads(result.stdout).get("sessions", [])
-    except (ValueError, AttributeError):
-        return None
-    return {row.get("sessionId"): chat_row(row) for row in rows if isinstance(row, dict) and row.get("sessionId")}
+    """Session id to state for this Mac's agent chats (`chat_row`), or None when no daemon can be asked.
+    The acpmux daemon that listed them (`acpmux ls --json`) was removed, so this is always None: a
+    running app some chat owns is kept, and a tag whose app is gone is still idle."""
+    return None
 
 
 def app_age_hours(tag: str, processes: List[Process], system: Optional["System"]) -> Optional[float]:
@@ -380,7 +370,7 @@ def verdict(tag: str, processes: List[Process], states: Optional[Dict[str, objec
         return "keep: app running, no chat owns it"
     session = chat["session"]
     if states is None:
-        return "keep: app running, acpmux not reachable"
+        return "keep: app running, its chat's state is unknown"
     row = states.get(session)
     if row is None:
         # A chat this daemon does not list may live on another daemon or have moved machines:

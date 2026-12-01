@@ -40,13 +40,10 @@ if os.environ.get("ACPMUX_AGENT_LAUNCH", "").strip().lower() == "deny" or os.env
 TAG = opts.tag
 APP = opts.app
 BINARY = os.path.join(APP, "Contents/MacOS/cmux DEV")
-ACPMUX = os.path.join(APP, "Contents/Resources/bin/acpmux")
 CLI = os.path.join(APP, "Contents/Resources/bin/cmux")
 SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
 MUX_HOME = os.path.expanduser(f"~/.cmux/chief/isolated/{TAG}")
 OPTCHAT = os.path.join(MUX_HOME, "optchat")
-ACPMUX_HOME = os.path.join(MUX_HOME, "acpmux")
-TAG_ACPMUX_HOME = os.path.expanduser("~/.acpmux/builds/com.cmuxterm.app.debug." + re.sub(r"[^a-z0-9]+", ".", TAG.lower()).strip("."))
 SCRATCH = tempfile.mkdtemp(prefix=f"chief-cache-{TAG}-")
 USAGE = re.compile(r"turn (\S+) cache: first request read (\d+) written (\d+) uncached (\d+)")
 os.makedirs(opts.out, exist_ok=True)
@@ -128,21 +125,6 @@ def end_run(app):
         safe_print(f"app {app.pid} did not quit; SIGKILL", flush=True)
         os.kill(app.pid, signal.SIGKILL)
         app.wait(timeout=10)
-    env = {**os.environ, "ACPMUX_HOME": ACPMUX_HOME, "ACPMUX_SOCKET": os.path.join(ACPMUX_HOME, "acpmux.sock")}
-    subprocess.run([ACPMUX, "daemon", "shutdown", "--end-agents"], env=env, capture_output=True, timeout=30)
-    tag_env = {k: v for k, v in os.environ.items() if not k.startswith("ACPMUX_")}
-    tag_env["ACPMUX_HOME"] = TAG_ACPMUX_HOME
-    subprocess.run([ACPMUX, "daemon", "shutdown", "--end-agents"], env=tag_env, capture_output=True, timeout=30)
-    for home in (TAG_ACPMUX_HOME, ACPMUX_HOME):
-        try:
-            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            conn.settimeout(5)
-            conn.connect(os.path.join(home, "router", "router.sock"))
-            conn.sendall(b'{"op":"shutdown"}\n')
-            conn.recv(4096)
-            conn.close()
-        except OSError:
-            pass
     subprocess.run([CLI, "server", "stop", "--session", f"cmux-app-{TAG}", "--end-terminals"],
                    env={k: v for k, v in os.environ.items() if not k.startswith("CMUX_")}, capture_output=True, timeout=30)
 

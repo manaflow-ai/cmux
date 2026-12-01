@@ -39,11 +39,9 @@ COMPLETE = {
 
 
 class TypingNativeTest(unittest.TestCase):
-    def test_registered_beside_the_web_bench(self):
-        benches = load_all()
-        self.assertIs(benches["typing-native"], BENCH)
-        self.assertIn("typing", benches)
-        self.assertIsNot(benches["typing"], BENCH)
+    def test_registered(self):
+        # The web composer bench `typing` went with the acpmux agent pane; the native one stays.
+        self.assertIs(load_all()["typing-native"], BENCH)
 
     def test_complete_run_rows(self):
         ctx = ingest({"host": "aws-m4pro-1", "macos": "26.1", "runs": [COMPLETE]})

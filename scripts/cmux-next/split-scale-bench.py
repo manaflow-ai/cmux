@@ -9,7 +9,6 @@ MANY WORKSPACES/PROCESSES THERE ARE." So the same gestures run in every cell of
                 empty       a fresh terminal
                 scrollback  a terminal with --scrollback lines that keeps streaming output (about 2,000 lines/s)
                 browser     a Chromium page that holds still: 2,500 laid-out cards with tables and text (HeavyPages)
-                chat        an agent chat with a --chat-turns turn transcript (seeded once, a copy per pane)
   workspaces  --workspaces 1,10,30  workspaces in the window, the measured one included (checked before each
                                     cell); every other one runs a terminal that prints a line every 20 ms
 
@@ -92,7 +91,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bench_memory as bm  # noqa: E402
 import frame_timing  # noqa: E402
-import idle_cost_load as icl  # noqa: E402
 import split_move_metrics as smm  # noqa: E402
 import split_scale_metrics as ssm  # noqa: E402
 from bench_power import wipe_state  # noqa: E402
@@ -100,12 +98,12 @@ from state_wait import wait_stable, wait_until  # noqa: E402
 
 TRANSITIONS = ("split_right", "close_right", "split_down", "close_down", "bottom_open", "bottom_close",
                "divider_drag", "side_open", "side_close")
-CONTENTS = ("empty", "scrollback", "browser", "chat", "newtab")
+CONTENTS = ("empty", "scrollback", "browser", "newtab")
 MOVES = ("move_to_pane", "move_to_split_down", "move_to_split_right", "swap", "pane_drag")
 MOVE_SHAPES = {"half": 2, "third": 3, "quarter": 4}
-MOVE_CONTENTS = "newtab,chat,empty,browser"
+MOVE_CONTENTS = "newtab,empty,browser"
 # Content whose pixels hold still between inputs: its composited settle is judged too (split_scale_metrics.transition).
-STATIC_CONTENTS = ("empty", "browser", "chat", "newtab")
+STATIC_CONTENTS = ("empty", "browser", "newtab")
 CMD_D = {"key": "d", "modifiers": ["command"]}
 CMD_SHIFT_D = {"key": "d", "modifiers": ["command", "shift"]}
 CMD_W = {"key": "w", "modifiers": ["command"]}
@@ -270,45 +268,6 @@ def load_stress():
 
 
 STRESS = load_stress()
-
-
-# ---------------------------------------------------------------------------------------------
-# The chat content: one transcript written by acpmux on a seeding daemon, a copy per pane in the app's store.
-
-def seed_chats(root, copies):
-    """`copies` chat ids in a fresh acpmux home, each a copy of one --chat-turns turn chat. Returns (home, ids)."""
-    agent = os.path.join(HERE, "chat_open_agent.py")
-    peer = icl.PeerDaemon(APP, root, agent)
-    peer.start()
-    try:
-        session = peer.new_chat("turn: 0")
-        if not session:
-            raise SystemExit("split-scale: the seeding daemon made no chat")
-        for i in range(1, opts.chat_turns):
-            sent = peer.acpmux("send", session, f"turn: {i}", timeout=180)
-            if sent.returncode != 0:
-                raise SystemExit(f"split-scale: seed turn {i}: {(sent.stdout + sent.stderr).strip()[-1000:]}")
-        template = peer.read_chat(session)  # before the stop: a stopped daemon writes no session.json
-    finally:
-        peer.stop()
-    home = os.path.join(root, "acpmux")
-    icl.private_dir(home)
-    icl.private_dir(os.path.join(home, "sessions"))
-    ids = []
-    for index in range(copies):
-        chat = str(uuid.uuid4())
-        swap = lambda data, c=chat: data.replace(template["id"].encode(), c.encode())  # noqa: E731
-        meta = json.loads(swap(template["meta"]))
-        meta.update({"id": chat, "name": f"Split scale {index}", "title": f"Split scale {index}",
-                     "updatedAt": int(time.time() * 1000), "status": "idle"})
-        folder = os.path.join(home, "sessions", chat)
-        icl.private_dir(folder)
-        icl.private_dir(os.path.join(folder, "events"))
-        icl.private_write(os.path.join(folder, "session.json"), json.dumps(meta, indent=2).encode())
-        for name, data in template["events"].items():
-            icl.private_write(os.path.join(folder, "events", name), swap(data))
-        ids.append(chat)
-    return home, ids
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1226,13 +1185,6 @@ def main():
         env, chats = dict(APP_ENV), []
         if APP_ENV:
             results["app_env"] = dict(APP_ENV)
-        if "chat" in WANTED_CONTENTS:
-            say(f"split-scale: seeding a {opts.chat_turns}-turn chat")
-            copies = sum(SPLITS) * len(WORKSPACES) + 2  # every chat cell's panes, each a fresh copy
-            if WANTED_MOVES:
-                copies = sum(MOVE_SHAPES[shape] for shape in WANTED_SHAPES) + 2
-            home, chats = seed_chats(root, copies)
-            env["ACPMUX_HOME"] = home
         wipe_state(APP)
         run = Run(env)
         start_app(run, results)

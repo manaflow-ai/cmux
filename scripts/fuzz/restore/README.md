@@ -9,7 +9,7 @@ A measurer, not a gate: the fuzz owner runs it on the perf minis; it is no CI jo
 CAPTURE_HOST_POOL=perf-lead CAPTURE_HOST_SLOT_HOSTS="cmux19 cmux21 cmux22 cmux23 cmux24" \
 CAPTURE_HOST_EXCLUDE="cmux16 cmux17" \
 RJ_DRIVER=scripts/fuzz/restore/restore_fuzz.py RJ_DRIVER_FILES=scripts/cmux-next/austins-day/hog.py \
-  scripts/cmux-next/restore-journey-slot.sh JOB OUT -- --seed S [--chaos none|hog|cpu|fd|fdsoft|slowdisk] [--targets app,daemon,acpmux]
+  scripts/cmux-next/restore-journey-slot.sh JOB OUT -- --seed S [--chaos none|hog|cpu|fd|fdsoft|slowdisk] [--targets app,daemon]
 
 # The verdict, only from the oracle's own lines:
 python3 scripts/fuzz/restore/verdict.py < OUT/journey.txt
@@ -28,7 +28,7 @@ python3 scripts/fuzz/restore/verdict.py < OUT/journey.txt
    close workspace, rename, write. After each answer the daemon topology is read: the last confirmed topology.
    An ok answer without its effect is a silent loss.
 3. SIGKILL of one process of this slot's build, between actions or with an action in flight (0-250 ms):
-   the app (the pid its socket names), its cmux-tui daemon or its acpmux. Nothing else.
+   the app (the pid its socket names) or its cmux-tui daemon. Nothing else.
 4. Relaunch (the app as a person does, with its own launch variables) and wait for restore to settle.
 5. Oracle: the restored topology equals the last confirmed one (an in-flight action may land or not, but an
    ok answer before the kill must land); each confirmed terminal still shows its marker; no workspace, tab or

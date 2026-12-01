@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Warm build trees (scripts/ci/warm-tree.sh) against today's paths, on one fleet Mac, for a one-line
 # edit: a Swift edit in CmuxNextDesign (`swift build` of Packages/macOS/CmuxNext) and a Rust edit in
-# acpmux (`cargo build -p cmux-tui -p acpmux --bins` in cmux-tui, as rust-dev-loop's acpmux_leaf).
+# cmux-tui-core (`cargo build -p cmux-tui --bins` in cmux-tui, as rust-dev-loop's tui_core).
 #
 #   cmux-ci run --class exclusive --label measure --measurement --script scripts/measure/warm-tree.sh \
 #     --ref SHA --target-worker W --pin-strict --timeout 14400 [--arg=k=40] [--arg=langs=swift,rust]
@@ -86,7 +86,7 @@ in_place() {
 }
 
 swift_file="Packages/macOS/CmuxNext/Sources/CmuxNextDesign/AgentPresenceColor.swift"
-rust_file="cmux-tui/crates/acpmux/src/harness_icon_set.rs"
+rust_file="cmux-tui/crates/cmux-tui-core/src/mux/resource_effects.rs"
 edit() {
   case "$1" in
     swift) printf '\nprivate let warmTreeMeasureEdit = %s\n' "$2" >> "$seat/$swift_file" ;;
@@ -101,7 +101,7 @@ build() {
   started=$(now_ms)
   case "$1" in
     swift) (cd "$seat/Packages/macOS/CmuxNext" && swift build $swift_args) > "$2" 2>&1 < /dev/null || status=$? ;;
-    rust) (cd "$seat/cmux-tui" && cargo build --locked -p cmux-tui -p acpmux --bins) > "$2" 2>&1 < /dev/null || status=$? ;;
+    rust) (cd "$seat/cmux-tui" && cargo build --locked -p cmux-tui --bins) > "$2" 2>&1 < /dev/null || status=$? ;;
   esac
   ms=$(( $(now_ms) - started ))
   case "$1" in

@@ -108,7 +108,6 @@ if plist(b_info, f"Set :LSEnvironment:CMUX_TAG {TAG_B}").returncode != 0:
 signed = subprocess.run(["codesign", "--force", "--deep", "--sign", "-", dst], capture_output=True, text=True)
 say("B signed:", signed.returncode, signed.stderr.strip()[-200:])
 cli = os.path.join(dst, "Contents/Resources/bin/cmux")
-acpmux = os.path.join(dst, "Contents/Resources/bin/acpmux")
 clean_env = {k: v for k, v in os.environ.items() if not k.startswith(("ACPMUX_", "CMUX_", "XDG_RUNTIME"))}
 
 failed = 0
@@ -158,8 +157,6 @@ finally:
             proc.wait(timeout=60)
         except subprocess.TimeoutExpired:
             say(f"B pid {proc.pid} still runs after quit")
-    subprocess.run([acpmux, "daemon", "shutdown", "--end-agents"], env={**clean_env, "ACPMUX_HOME": os.path.join(SCRATCH, "acpmux", "builds", KEY)},
-                   capture_output=True, timeout=30)
     subprocess.run([cli, "daemon", "stop", "--session", B_SESSION, "--end-terminals"], env=clean_env,
                    capture_output=True, timeout=60)
     # Only what this run made: both folders were absent before it.

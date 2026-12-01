@@ -49,7 +49,7 @@ stage=/Users/Shared/cmux-capture/restore-journey/$job
 run=$stage/run-$(date +%H%M%S)
 
 # RJ_DRIVER: another driver in this checkout that takes restore-journey.py's slot arguments (--max-seconds,
-# --socket, --out, --fake-agent, --src), such as scripts/fuzz/restore/restore_fuzz.py; RJ_DRIVER_FILES: files it
+# --socket, --out, --src), such as scripts/fuzz/restore/restore_fuzz.py; RJ_DRIVER_FILES: files it
 # needs beside it (space-separated, in this checkout).
 driver=${RJ_DRIVER:-$here/restore-journey.py}
 root=$(cd "$here/../.." && pwd -P)
@@ -122,7 +122,7 @@ if [ -n "$update_job" ]; then
   update_args="--update-to $(printf '%q' "$update_app")"
   echo "update: $commit -> $update_commit ($update_app)"
 fi
-scp -q "$driver" ${RJ_DRIVER_FILES:-} "$here/restore-journey.py" "$here/build_names.py" "$here/rj_rows.py" "$here/rj_update.py" "$here/rj_seed.py" "$here/launch_shift.py" "$here/rj_fake_cli_agent.py" "$here/../../cmux-tui/crates/acpmux/tests/fake_agent.py" "$host:$run/"
+scp -q "$driver" ${RJ_DRIVER_FILES:-} "$here/restore-journey.py" "$here/build_names.py" "$here/rj_rows.py" "$here/rj_update.py" "$here/rj_seed.py" "$here/launch_shift.py" "$here/rj_fake_cli_agent.py" "$host:$run/"
 app=$(ssh -o BatchMode=yes "$host" "ls -d '$stage'/*.app | head -1")
 name=$(basename "$app" .app)
 build_tag=${name#cmux DEV }
@@ -155,7 +155,7 @@ set +e
 left=$((600 - ($(date +%s) - acquired) - 40))
 [ "$left" -gt 120 ] || { echo "only ${left}s left on the lease; not starting the journey" >&2; exit 1; }
 ssh -o BatchMode=yes "$host" "cd '$run' && python3 $(printf '%q' "$(basename "$driver")") --max-seconds $left --socket '$sock' --out '$run/out' \
-  --fake-agent '$run/fake_agent.py' --src '$app' $update_args $args" 2>&1 | tee "$out/journey.txt"
+  --src '$app' $update_args $args" 2>&1 | tee "$out/journey.txt"
 status=${PIPESTATUS[0]}
 set -e
 scp -q -r "$host:$run/out/." "$out/" || true

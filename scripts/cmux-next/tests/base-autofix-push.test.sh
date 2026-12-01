@@ -689,11 +689,11 @@ setup_phone_api() {
   (cd "$tmp/bot" && echo "made from ir-v2" > "$phone" && git commit -q -am "chore(next): base autofix at ${base:0:12}")
 }
 setup_phone_api
-lane_push cmux-tui/crates/acpmux/src/server/requests.rs '// an acpmux change the IR does not see'
-run > "$tmp/out" 2>&1 || fail "the phone contract did not land past an acpmux source move: $(cat "$tmp/out")"
-[[ "$(remote_show "$phone")" == "made from ir-v2" ]] || fail "the phone contract was held by an acpmux move outside its inputs"
+lane_push cmux-tui/bindings/codegen/emit.py '# a codegen change the contract does not read'
+run > "$tmp/out" 2>&1 || fail "the phone contract did not land past a phoneapi-area move: $(cat "$tmp/out")"
+[[ "$(remote_show "$phone")" == "made from ir-v2" ]] || fail "the phone contract was held by a move outside its inputs"
 grep -q "phone API contract's inputs are the same" "$tmp/out" || fail "the run does not say why the contract landed"
-for input in "$ir" cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/policy.rs; do
+for input in cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/policy.rs; do
   setup_phone_api
   lane_push "$input" changed
   if run > "$tmp/out" 2>&1; then fail "the phone contract landed after its input $input changed"; fi

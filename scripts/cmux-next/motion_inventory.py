@@ -20,7 +20,7 @@ Surfaces (SURFACES):
              `animation-duration` item, a Tailwind `duration-N` class, or a Web Animations `.animate()` duration.
              Tokened: it resolves to `--cmux-motion-<step>`, a `--cmux-*-period` loop, or a script's `MOTION_*`
              constant, directly or through a page alias (`--agent-motion-in: var(--cmux-motion-micro)`).
-  apps       first-party-apps/*/web-src and the acpmux web page (cmux-tui/crates/acpmux/web), read like webviews.
+  apps       first-party-apps/*/web-src, read like webviews.
   rust       the spec's design-tokens.json `motion` (cmux-motion reads it at build time): token definitions only.
 
 A duration is slow when it is a state change (not a loop, a spinner, a breath, a progress fill or a hover-intent
@@ -45,11 +45,10 @@ NATIVE_SOURCES = "Packages/macOS/CmuxNext/Sources"
 NATIVE_TOKEN_DIRS = (f"{NATIVE_SOURCES}/CmuxNextDesign/Motion/", f"{NATIVE_SOURCES}/CmuxNextDesignTokens/Motion/")
 WEB_TREES = {
     "webviews": ("webviews/src",),
-    "apps": ("first-party-apps", "cmux-tui/crates/acpmux/web"),
+    "apps": ("first-party-apps",),
 }
 WEB_SKIP_DIRS = {"gallery", "generated", "node_modules", "dist", "web", "test", "tests", "preview", "fixtures"}
-# acpmux/web is a page root, not a build output.
-WEB_KEEP_ROOTS = {"cmux-tui/crates/acpmux/web"}
+WEB_KEEP_ROOTS: set[str] = set()
 WEB_SUFFIXES = (".css", ".ts", ".tsx", ".html")
 WEB_SKIP_FILE = re.compile(r"\.(test|spec|gallery|experiment|stories)\.[^.]+$|\.d\.ts$|\.generated\.[^.]+$")
 DESIGN_TOKENS = "plans/cmux-next/spec-proposals/visuals/design-tokens.json"
@@ -679,9 +678,8 @@ COLOUR_TREES = ("webviews/src", NATIVE_SOURCES)
 COLOUR_TOKEN_PATHS = (
     "webviews/src/theme/", "webviews/src/syntax-colors.ts", "webviews/src/appearance.ts", "webviews/src/pierre-options.ts",
     "webviews/src/find/", "webviews/src/gallery/", "webviews/src/pages/shared/desktop.css", "webviews/src/styles.css",
-    "webviews/src/agent-session/shared/styles.css", "webviews/src/agent-session/shared/agentBrands.generated.ts",
-    "webviews/src/agent-session/acpmux/diffTheme.ts", "webviews/src/agent-session/acpmux/projectGlyphs.tsx",
-    "webviews/src/agent-session/acpmux-preview/",
+    "webviews/src/chat/shared/styles.css", "webviews/src/chat/shared/agentBrands.generated.ts",
+    "webviews/src/chat/transcript/diffTheme.ts",
     "webviews/src/pages/settings/mockThemes.ts", "webviews/src/prototypes/",
     f"{NATIVE_SOURCES}/CmuxNextDesignTokens/", f"{NATIVE_SOURCES}/CmuxNextDesign/GroupColor",
     f"{NATIVE_SOURCES}/CmuxNextDesign/ThemeRGB", f"{NATIVE_SOURCES}/CmuxNextSettings/Schema/SettingsSchema+Samples.generated.swift",

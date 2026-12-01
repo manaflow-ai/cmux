@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Writes Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/ComputerUseIcon.icns from Computer Use's tile,
-# webviews/src/agent-session/acpmux/icons/computerUseTile.png (Lucas's midnight cursor, the one the composer's
+# webviews/src/chat/transcript/icons/computerUseTile.png (Lucas's midnight cursor, the one the composer's
 # @computer-use and the Computer Use setup window's head draw). The icns is what the setup's drag row, its drag
 # image, the agent permission card and the bundled helper (System Settings' Privacy & Security rows) show
 # (CmuxNextDesign's ComputerUseAppIcon, bundle-screen-sharing-helper.sh), so every place shows the same tile.
@@ -13,7 +13,7 @@
 # Run it on a Mac (sips, iconutil) after the tile changes; ComputerUseAppIconTests fails when the two differ.
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-tile="$repo_root/webviews/src/agent-session/acpmux/icons/computerUseTile.png"
+tile="$repo_root/webviews/src/chat/transcript/icons/computerUseTile.png"
 out="${1:-$repo_root/Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/ComputerUseIcon.icns}"
 [[ -f "$tile" ]] || { echo "error: no tile at $tile" >&2; exit 1; }
 

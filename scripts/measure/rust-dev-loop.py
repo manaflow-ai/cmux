@@ -3,7 +3,7 @@
 
 Run from scripts/measure/rust-dev-loop.sh (which sets up the checkout). For each variant it
 keeps its own target directory, builds it once from nothing (the clean build), then loops n
-times over an acpmux leaf body edit, a shared Formula struct edit, and an acpmux test-only
+times over a cmux-tui-core body edit, a shared Formula struct edit, and a cmux-tui-core test-only
 edit. Check, build, and test-run commands are timed separately. Variants run interleaved inside
 each round, so drift on the worker lands on every variant alike. Output: DEVLOOP lines (p50/p95
 per variant and scenario) and a JSON file with every sample.
@@ -24,20 +24,19 @@ import time
 from pathlib import Path
 
 # A nightly from the 1.95 cycle (the pinned stable, cmux-tui/rust-toolchain.toml), so a nightly
-# variant changes only the flags it names; nightly-2026-11-01 (1.101) no longer compiles acpmux.
+# variant changes only the flags it names; nightly-2026-11-01 (1.101) no longer compiled the tree (then with acpmux).
 NIGHTLY = "nightly-2026-02-20"
 EDITS = {
-    "acpmux_leaf": "crates/acpmux/src/harness_icon_set.rs",
     "shared_struct": "crates/cmux-host-budget/src/lib.rs",
-    "test_only": "crates/acpmux/src/harness_icon_set.rs",
+    "test_only": "crates/cmux-tui-core/src/conversation_spill.rs",
     # The daemon's server code: a field in `identify` (rust-live.py's own edit).
     "tui_server": "crates/cmux-tui/src/bin/cmux-tui/identify.rs",
     # cmux-tui-core outside the server: a statement in a Mux method body.
     "tui_core": "crates/cmux-tui-core/src/mux/resource_effects.rs",
 }
-BUILD = ["build", "--locked", "-p", "cmux-tui", "-p", "acpmux", "--bins"]
-CHECK = ["check", "--locked", "-p", "cmux-tui", "-p", "acpmux"]
-TEST = ["test", "--locked", "-p", "acpmux", "--lib", "--no-fail-fast"]
+BUILD = ["build", "--locked", "-p", "cmux-tui", "--bins"]
+CHECK = ["check", "--locked", "-p", "cmux-tui"]
+TEST = ["test", "--locked", "-p", "cmux-tui-core", "--lib", "--no-fail-fast"]
 MARK_BEGIN = "// cmux dev-loop measurement edit begin\n"
 MARK_END = "// cmux dev-loop measurement edit end\n"
 
@@ -304,10 +303,7 @@ def cargo(spec: dict, target: Path, args: list[str], log_path: Path) -> tuple[fl
 def edit(path: Path, n: int, scenario: str) -> None:
     restore(path)
     text = path.read_text()
-    if scenario == "acpmux_leaf":
-        needle = "fn is_own_copy(id: &str, name: &str) -> bool {\n"
-        insert = MARK_BEGIN + f"    let _measurement_marker = {n}u32;\n    let _ = _measurement_marker;\n" + MARK_END
-    elif scenario == "shared_struct":
+    if scenario == "shared_struct":
         needle = "pub struct Formula {\n"
         insert = MARK_BEGIN + f"    #[serde(skip)]\n    pub measurement_marker: [u8; {n}],\n" + MARK_END
         text = text.replace(
@@ -351,7 +347,7 @@ def main() -> int:
     ap.add_argument("--variants", default="base")
     ap.add_argument("--n", type=int, default=8)
     ap.add_argument("--clean-n", type=int, default=1, help="clean builds per variant (the first warms it)")
-    ap.add_argument("--scenarios", default="acpmux_leaf,shared_struct,test_only")
+    ap.add_argument("--scenarios", default="tui_core,shared_struct,test_only")
     ap.add_argument("--tests", default="", help="packages to time cargo test vs cargo nextest on (base variant)")
     ap.add_argument("--custom", action="append", default=[],
                     help="NAME:CONFIG[;CONFIG...] a variant of cargo --config entries (repeatable)")
@@ -430,7 +426,7 @@ def main() -> int:
         # untimed build takes that download out of the timed clean build.
         warm_env = blaze_env(Path(a.target_root or out / "target").resolve() / "blaze-warmup")
         blaze_start(log, warm_env)
-        r = subprocess.run(["blaze", "build", "-p", "acpmux-build-id"], capture_output=True, text=True, env=warm_env)
+        r = subprocess.run(["blaze", "build", "-p", "cmux-build-identity"], capture_output=True, text=True, env=warm_env)
         log(f"DEVLOOP-BLAZE-WARMUP exit {r.returncode}")
         if r.returncode != 0:
             for line in r.stderr.strip().splitlines()[-25:]:
@@ -461,7 +457,7 @@ def main() -> int:
                 spec["skip"] = "clean build failed"
         chosen = {k: s for k, s in chosen.items() if not s.get("skip")}
 
-    # The baseline test run only serves the test_only scenario; others skip it (an acpmux test
+    # The baseline test run only serves the test_only scenario; others skip it (a test
     # that hangs would otherwise eat the whole budget before the first timed edit).
     if "test_only" in scen:
         for k, spec in chosen.items():
@@ -493,7 +489,7 @@ def main() -> int:
                     elif s == "switch" and i == 0 and not spec.get("blaze"):
                         # Feature unification: build one package alone after the pair. Any
                         # dependency recompiled here is what a workspace-hack crate would save.
-                        for pk, extra in (("acpmux", ["--bin", "acpmux"]), ("cmux-tui", ["--bins"])):
+                        for pk, extra in (("cmux-tui", ["--bins"]),):
                             dt, rc, comp = cargo(spec, targets[k], ["build", "--locked", "-p", pk, *extra], lp)
                             rec(k, f"switch-{pk}", dt, rc, comp, i)
                         dt, rc, comp = cargo(spec, targets[k], BUILD, lp)

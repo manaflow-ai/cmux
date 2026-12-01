@@ -67,8 +67,6 @@ from bench_idle import Client, process_table, usage  # noqa: E402
 from daemon_teardown import daemon_status, request, terminal_hosts  # noqa: E402
 from tag_teardown import TagTeardown  # noqa: E402
 
-FAKE_AGENT = os.path.join(HERE, "../../cmux-tui/crates/acpmux/tests/fake_agent.py")
-FAKE_HARNESS = "readiness-soak-agent"
 CRASH_NAMES = ("cmux", "acpmux")
 STUCK_TURN_S = 300
 # Each terminal prints until the quiet phase creates {stop}, then waits on its input (an idle shell).
@@ -322,10 +320,6 @@ class Soak:
 
     def launch(self):
         os.makedirs(self.acpmux_home)
-        agent = os.path.join(self.work, "fake_agent.py")
-        shutil.copy(FAKE_AGENT, agent)
-        with open(os.path.join(self.acpmux_home, "config.json"), "w") as handle:
-            json.dump({"harnesses": {FAKE_HARNESS: {"argv": [sys.executable, agent]}}}, handle)
         self.config = os.path.join(self.work, "cmux.json")
         with open(self.config, "w") as handle:
             json.dump({"app": {"quitBehavior": "keep"}}, handle)
@@ -393,21 +387,8 @@ class Soak:
         self.setup["browsers"] = made
 
     def start_agents(self):
-        if not wait(lambda: "error" not in (self.acp.call("_acpmux/status", timeout=3) or {"error": 1}), 120, 2):
-            self.setup["agents"] = "acpmux did not answer"
-            return
-        self.acp.call("_acpmux/reload_config")
-        for index in range(self.args.agents):
-            cwd = os.path.join(self.work, f"agent-{index + 1}")
-            os.makedirs(cwd)
-            self.acp.call("acp.trust.set", {"cwd": cwd, "level": "trusted"})
-            created = self.acp.call("session/new", {"cwd": cwd, "mcpServers": [],
-                                                    "_meta": {"acpmux": {"harness": FAKE_HARNESS}}}) or {}
-            if created.get("sessionId"):
-                self.agents[created["sessionId"]] = {"started": None, "turns": 0, "done": 0, "cwd": cwd}
-            else:
-                self.setup.setdefault("agent_errors", []).append(str(created)[:200])
-        self.setup["agents"] = len(self.agents)
+        # acpmux and its test agent (fake_agent.py) were removed with the old agent pane: no agent sessions to start.
+        self.setup["agents"] = "no test agent: acpmux was removed" if self.args.agents else 0
 
     def prompt(self, session):
         entry = self.agents[session]
@@ -570,7 +551,7 @@ class Soak:
                 self.event("crash", f"crash report {os.path.basename(path)}")
             seen_reports = reports
             ping_ms, snapshot_ms = self.check_control()
-            statuses = self.acp.sessions()
+            statuses = self.acp.sessions() if self.agents else {}
             for session, entry in self.agents.items():
                 running = statuses.get(session) == "running"
                 if entry["started"] is not None and not running:
@@ -748,7 +729,7 @@ def main():
     parser.add_argument("--same-tag", action="store_true",
                         help="run --app as it is instead of a copy with its own bundle id and tag")
     parser.add_argument("--hours", type=float, default=24)
-    parser.add_argument("--agents", type=int, default=10)
+    parser.add_argument("--agents", type=int, default=0, help="agent sessions: none since acpmux's test agent was removed")
     parser.add_argument("--terminals", type=int, default=10)
     parser.add_argument("--browsers", type=int, default=4)
     parser.add_argument("--sample", type=float, default=60)

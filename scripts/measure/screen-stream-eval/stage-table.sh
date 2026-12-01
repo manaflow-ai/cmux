@@ -12,8 +12,8 @@
 # with the fleet login in the viewer's login keychain (manaflow-fleet-login, as fleet-sudo --login-keychain stores it;
 # never the fleet sudo item).
 # cmux's Present and Total cells (Leo, 2026-11-16: "we should be able to like pin down at each step like what is
-# actually bottlenecking us") come from a DEV cmux NEXT app built at this commit on each Mac (reload.sh --tag, as
-# chat-open.sh builds one): the viewer's is --app-viewer, the host's (the sharing app that approves the hub session)
+# actually bottlenecking us") come from a DEV cmux NEXT app built at this commit on each Mac (reload.sh --tag):
+# the viewer's is --app-viewer, the host's (the sharing app that approves the hub session)
 # is --app-host-app. The host app is started as a child of this step, so it inherits the launcher's Screen Recording;
 # it publishes its path through the peer server under ~/.cache/cmux-stage-table/<token hash>.host-app. Both apps sign in
 # to the device hub with CMUX_STAGE_TABLE_AUTH_FILE, else the Mac's ~/rd-hub-rig/private/creds.env (the Mac Screen

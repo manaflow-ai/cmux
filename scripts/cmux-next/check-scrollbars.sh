@@ -54,12 +54,11 @@ ALLOWED_RULES = {
     # scrollbar never draws (design/session-rail.md "Height and overflow": never a second visible
     # scrollbar beside the transcript's). `scrollbar-width: none` and `::-webkit-scrollbar
     # { display: none }` hide it in both engines; no thumb, track or colour is styled.
-    "webviews/src/agent-session/acpmux/threadMinimap/threadMinimap.css": {"custom": "rail list scrollbar hidden"},
+    "webviews/src/chat/transcript/threadMinimap/threadMinimap.css": {"custom": "rail list scrollbar hidden"},
     # Session Info's body scrolls with no scrollbar at all, as Claude Code's panel (Leo, 2026-11-03:
     # "there's literally no scrollbar in claude code it's just scrollable"); its edge fades show
     # overflow. Hidden the same way as the rail list; the gallery's comparison frame draws the old thumb.
-    "webviews/src/agent-session/acpmux/session-info/sessionInfo.css": {"custom": "Session Info body scrollbar hidden"},
-    "webviews/src/agent-session/acpmux/session-info/SessionInfo.gallery.tsx": {"custom": "gallery comparison frame with the old thumb"},
+    "webviews/src/chat/transcript/session-info/sessionInfo.css": {"custom": "Session Info body scrollbar hidden"},
     # The updated card's preview list shows the card scroller's thumb while more rows than fit,
     # in place of the edge fade that dimmed its last row; it colours the thumb only, with the
     # shared `--cmux-scroller-thumb` token.
@@ -68,19 +67,8 @@ ALLOWED_RULES = {
     # rows' scroller follows the host through PIERRE_DIFFS_SCROLLER_CSS.
     # EditDiffHunks and HighlightedCode load after the first frame (#19974); EditDiff and CodeBlock
     # no longer set the option.
-    # The model picker's Model column is a card scroller (CARD_SCROLLER_CSS: a custom scroller on
-    # no track, its thumb drawn only while it scrolls). Under `auto` WebKit adds that scroller's
-    # lane over rows laid out without it, so a row's trailing 8 px took no press (cmuxterm-hq#7707);
-    # `scroll` keeps the lane, as MINIMAL_SCROLLER_CSS does, and draws nothing at rest.
-    # Its harness rail scrolls with no scrollbar (Lucas 2026-11-22): the system scroller drew a wide
-    # track over the tiles on hover. Hidden the same way as the session rail's list.
-    "webviews/src/agent-session/acpmux/quickModelColumns.css": {
-        "overflow": "card scroller keeps its lane",
-        "custom": "harness rail scrollbar hidden",
-    },
-    "webviews/src/agent-session/acpmux/conversation/EditDiffHunks.tsx": {"overflow-style": "@pierre/diffs option"},
-    "webviews/src/agent-session/acpmux/conversation/usePierreCode.ts": {"overflow-style": "@pierre/diffs option"},
-    "webviews/src/agent-session/acpmux/conversation/CodeToolbarButtons.gallery.tsx": {"overflow-style": "@pierre/diffs option"},
+    "webviews/src/chat/transcript/conversation/EditDiffHunks.tsx": {"overflow-style": "@pierre/diffs option"},
+    "webviews/src/chat/transcript/conversation/usePierreCode.ts": {"overflow-style": "@pierre/diffs option"},
     "webviews/src/pages/github/GitHubFileDiff.tsx": {"overflow-style": "@pierre/diffs option"},
     # The thumbnail grid links system frameworks only, so it pins overlay with its own twin of
     # OverlayScrollView (FileGridScrollView).

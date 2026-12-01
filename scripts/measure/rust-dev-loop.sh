@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Edit-to-runnable time of cmux's Rust dev build (cmux-tui and acpmux binaries) per
+# Edit-to-runnable time of cmux's Rust dev build (cmux-tui binaries) per
 # build-setting variant, as p50/p95. Run alone on a worker:
 #   cmux-ci run --class exclusive --script scripts/measure/rust-dev-loop.sh --ref SHA \
 #     [--arg=variants=base,lld,nodebug] [--arg=n=8] [--arg=clean_n=1] \
-#     [--arg=scenarios=acpmux_leaf,shared_struct,test_only,tui_server,tui_core] [--arg=tests=acpmux] [--arg=load=N] \
+#     [--arg=scenarios=tui_core,shared_struct,test_only,tui_server] [--arg=tests=cmux-tui-core] [--arg=load=N] \
 #     --artifact .build/rust-dev-loop/samples.json --timeout 10800
 # Each variant gets its own target directory and a clean build (clean_n of them), then n
-# interleaved rounds of an acpmux leaf edit, a shared Formula layout edit, and an acpmux
+# interleaved rounds of a cmux-tui-core body edit, a shared Formula layout edit, and a cmux-tui-core
 # test-only edit. Check, build, and test-run commands are timed separately. tests=PKGS times
 # `cargo test` against `cargo nextest run`.
 # Variants (scripts/measure/rust-dev-loop.py `variants`): base, lld (macOS) or mold/split
@@ -21,7 +21,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 # blaze_home_path: a BLAZE_HOME whose daemon socket fits a Unix socket address (macOS: 104 bytes).
 source "$root/scripts/measure/blaze-home.sh"
-variants=base n=8 clean_n=1 scenarios=acpmux_leaf,shared_struct,test_only tests="" out="" timings=0 load=0 custom=()
+variants=base n=8 clean_n=1 scenarios=tui_core,shared_struct,test_only tests="" out="" timings=0 load=0 custom=()
 for kv in "$@"; do
   case "$kv" in
     variants=*) variants="${kv#*=}" ;;

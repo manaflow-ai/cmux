@@ -24,9 +24,7 @@ cmux-tui/crates/cmux-tui-image-paste/src/image_paste_file.rs	1	c-agenthost lock 
 cmux-tui/crates/cmux-tui-platform/src/host_exe/macos.rs	3	c-agenthost lock audit: explicit unlock: remove_if_unused unlocks at line 460; line 409 is a process-life LOCK_SH (mem::forget, O_CLOEXEC).
 cmux-tui/crates/cmux-tui/src/cli/chief/launch.rs	1	c-agenthost lock audit: audit OK no spawn: close-only probe in a CLI that starts no child at that point
 cmux-tui/crates/cmux-tui/src/cli/cloud_secret.rs	1	c-agenthost lock audit: audit OK no spawn while the index lock is held
-cmux-tui/crates/cmux-tui/src/cli/setup/cloud_machine/state.rs	1	c-agenthost lock audit: OK no spawn (lane check 2026-11-13; no audit row): held for one setup run, the module starts no child
 cmux-tui/crates/cmux-tui/src/link/ensure.rs	1	c-agenthost lock audit: audit OK no spawn while the ensure lock is held
-cmux-tui/crates/cmux-tui/src/link/machine_update/apply.rs	1	c-agenthost lock audit: held for the process life: Update and claim locks held while the update process lives (doc comments); 445 is helper lock_at.
 cmux-tui/crates/cmux-tui/src/link/mod.rs	1	c-agenthost lock audit: held for the process life: serve_lock: link.lock held by the running serve process for its life.
 cmux-tui/crates/cmux-tui/src/machine_agent/identity.rs	2	c-agenthost lock audit: unlocking Drop: RegistrationLock, Drop at line 248 does flock LOCK_UN.
 cmux-tui/crates/cmux-tui/src/plugin_manager.rs	1	c-agenthost lock audit: unlocking Drop: PluginUpdateLock, Drop at line 245 calls fs4 unlock.

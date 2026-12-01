@@ -38,9 +38,9 @@
 #                   new workspace and chat, split, resize, tab move, unsplit, window resize, pane to a new window, a
 #                   10k-row chat and a relaunch that restores (SETTLE lines, matrix.md). The settle matrix at Leo's
 #                   scale, one command:
-#                     ... --arg=build=nightly --arg=scenarios=matrix --arg=scale=leo --arg=load=idle --arg=record=3 \
+#                     ... --arg=build=nightly --arg=scenarios=matrix --arg=load=idle --arg=record=3 \
 #                       --arg=gate=0
-#    scale=NAME     leo (10,789 daemon sessions written into the app's fresh ~/.acpmux before its first launch by
+#    scale=NAME     refused unless none: the seeder (acpmux examples/scale_home.rs) was removed. Was: leo (10,789 daemon sessions written into the app's fresh ~/.acpmux before its first launch by
 #                   cmux-tui acpmux `examples/scale_home.rs`, built here; 205 of them opened as workspaces, 206 in
 #                   all), SESSIONSxWORKSPACES, or none (default)
 #    launch_record=S  seconds recorded after each launch-restore relaunch (default 8)
@@ -412,6 +412,8 @@ frames_main() {
   [[ -z "$record" || "$record" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "tab-switch: record= takes seconds" >&2; exit 2; }
   [[ -z "$rows" || "$rows" =~ ^[0-9]+$ ]] || { echo "tab-switch: rows= takes a number" >&2; exit 2; }
   [[ "$scale" =~ ^(none|leo|[0-9]+x[0-9]+)$ ]] || { echo "tab-switch: scale= is none, leo or SESSIONSxWORKSPACES" >&2; exit 2; }
+  # The scale seeder was acpmux's examples/scale_home.rs; acpmux was removed, so only scale=none is left.
+  [[ "$scale" == none ]] || { echo "tab-switch: scale= needs acpmux's scale_home seeder, which was removed" >&2; exit 2; }
   [[ -z "$launch_record" || "$launch_record" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "tab-switch: launch_record= takes seconds" >&2; exit 2; }
   [[ "$load" =~ ^[A-Za-z0-9+,-]+$ && "$scenarios" =~ ^[a-z0-9,-]*$ ]] || { echo "tab-switch: load= and scenarios= take names" >&2; exit 2; }
   [[ "$build" == nightly || "$build" == head || "$build" =~ ^[0-9a-f]{40}$ ]] || { echo "tab-switch: build= is nightly, head or a 40-hex commit" >&2; exit 2; }

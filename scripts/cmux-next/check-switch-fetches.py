@@ -6,7 +6,7 @@ A tab's agent page stays alive and hidden while another tab or workspace shows, 
 data again on either, or that reads it again each time it mounts, makes every switch or remount
 reload: rows empty and refill, entrances replay. Views read a shared projection instead and ask
 their source only when it pushed a change. In the agent page (every .ts/.tsx file under
-webviews/src/agent-session/acpmux, galleries and tests excluded) this refuses:
+webviews/src/chat/transcript, galleries and tests excluded) this refuses:
 
   listener  a `visibilitychange` or `pageshow` listener, or a `focus` listener on the window or
             document (`window`, `document`, `globalThis`, `doc`, `view`, `defaultView`), in a file
@@ -32,7 +32,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-ACPMUX = "webviews/src/agent-session/acpmux"
+ACPMUX = "webviews/src/chat/transcript"
 
 # (file, event): why this file listens. Each is a review decision; the exit plan is in
 # shared-projections.md section 6.

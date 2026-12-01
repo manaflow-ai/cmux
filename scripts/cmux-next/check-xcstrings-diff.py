@@ -4,7 +4,7 @@
 A string catalog is one JSON object of entries. A change should touch only the entries it means to: add a key,
 remove one, edit one's value. A tool or a merge that re-renders the file moves or reformats every other entry, and
 the diff no longer shows the change: cmux#51769 added 3 keys and showed +147,735 -133,744 in
-webviews/src/agent-session/acpmux/Localizable.xcstrings, because its merges of feat-cmux-next ran an older trusted
+webviews/src/chat/transcript/Localizable.xcstrings, because its merges of feat-cmux-next ran an older trusted
 merge driver (main's copy, installed in the clone's git dir) that kept the branch's text and order over the base's
 (cmux#55547).
 

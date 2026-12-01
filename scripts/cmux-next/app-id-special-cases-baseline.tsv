@@ -1,12 +1,10 @@
 # path	app id literals	(check-app-id-special-cases.py; the count only goes down)
-Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/RemoteMachinesSidebar.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/PaneController.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/SidebarBridge+Sections.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/SidebarRows.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/TopPages/TopPageRoute.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/AgentMemorySearchHandler.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApps/Store/AppStoreListing.swift	2
-Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Link/CloudLinkKey.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextCompat/FirstPartyPages.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Apps/CloudCredentialRelay.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift	2

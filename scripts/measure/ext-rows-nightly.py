@@ -327,14 +327,9 @@ def row_composer(ctx: Ctx) -> dict:
 
 
 def composer_chip_drawn(ctx: Ctx, label: str) -> dict:
-    """Opens an agent chat in the NIGHTLY copy (the chat-widget fixture's scripted ACP agent, so no model or key)
-    and reads the chip's label off a same-window capture of its composer."""
-    fixture = load("ext_rows_chat_widget", ROOT / "scripts/measure/ext-rows-chat-widget.py")
-    chat = fixture._start_transcript(ctx)
-    if not chat.get("workspace"):
-        return {"drawn": False, "error": "no agent chat opened", "chat": chat}
-    capture = capture_marker(ctx, "composer-chip", label)
-    return {"drawn": capture.get("drawn"), "skipped": capture.get("skipped"), "chat": chat, "capture": capture}
+    """The chip's label drawn in an open agent chat's composer. The scripted ACP agent that opened that chat went
+    with acpmux, so the drawing is unproven (skipped), never passed or failed."""
+    return {"drawn": None, "skipped": "no scripted agent chat to open (the fake ACP agent was removed with acpmux)"}
 
 
 def row_chat_widget_routes(ctx: Ctx) -> dict:
@@ -361,16 +356,12 @@ def row_chat_widget_routes(ctx: Ctx) -> dict:
 
 
 def row_chat_widget(ctx: Ctx) -> dict:
-    """Require both routing and a completed tool's widget drawn in the NIGHTLY copy."""
+    """Routing only: the drawing leg opened a chat on the fake ACP agent, which was removed with acpmux, so the
+    drawing is unproven (skipped), never passed or failed."""
     routing = row_chat_widget_routes(ctx)
-    fixture = load("ext_rows_chat_widget", ROOT / "scripts/measure/ext-rows-chat-widget.py")
-    drawing = fixture.row_chat_widget_drawn(ctx, sys.modules[__name__])
-    # The drawing is unproven (not missing) only when its fixture says so: a gesture it cannot make unattended.
-    unproven = drawing.get("unproven")
-    return {"checks": {**{f"route_{key}": value for key, value in routing["checks"].items()},
-                       **drawing["checks"], **({} if unproven else {"drawing_checks_present": bool(drawing["checks"])})},
-            "routing": routing, "drawing": drawing,
-            **({"unproven": unproven, "skipped_checks": drawing.get("skipped_checks") or {}} if unproven else {})}
+    return {"checks": {f"route_{key}": value for key, value in routing["checks"].items()},
+            "routing": routing, "unproven": "widget drawing needs a scripted agent chat",
+            "skipped_checks": {"widget_drawn": "no scripted agent chat (the fake ACP agent was removed with acpmux)"}}
 
 
 row_chat_widget.needs_app = True

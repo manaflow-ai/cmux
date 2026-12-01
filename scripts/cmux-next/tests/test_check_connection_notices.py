@@ -224,7 +224,7 @@ DROP_SET = """\
       return { words: raw.words };
     }
 """
-WEB = "webviews/src/agent-session/acpmux"
+WEB = "webviews/src/chat/transcript"
 PAGE = "webviews/src/pages/editor"
 MAC = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote"
 IOS = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal"

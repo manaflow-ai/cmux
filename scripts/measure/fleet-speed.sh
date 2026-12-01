@@ -9,10 +9,10 @@
 # Units, each run `runs` times (default 3):
 #   st        cold `cargo build --release -j 1 -p regex-automata` (with regex-syntax), one rustc at a
 #             time: the single-thread time of a fixed compile unit
-#   c8-cold   cold `cargo build --release -j 8 -p acpmux` (about 650 crates): the 8-core compile
+#   c8-cold   cold `cargo build --release -j 8 -p cmux-tui`: the 8-core compile
 #             most Mac jobs are (Leo: "99% of our mac related jobs take <8 cores")
-#   c8-warm   after c8-cold, touch acpmux's crate root and rebuild at -j 8: the edit-compile loop
-#   all-cold  cold `cargo build --release -j NCPU -p acpmux`: the full-machine compile
+#   c8-warm   after c8-cold, touch cmux-tui's crate root and rebuild at -j 8: the edit-compile loop
+#   all-cold  cold `cargo build --release -j NCPU -p cmux-tui`: the full-machine compile
 #   membw-1   STREAM-style triad, one process, GB/s (best pass)
 #   membw-all the triad in NCPU processes at once over the same window, GB/s summed
 # No compiler cache, no incremental state; dependencies are fetched first, untimed.
@@ -88,10 +88,10 @@ main() {
   for run in $(seq 1 "$runs"); do
     has st && compile st 1 "$run" -p regex-automata@0.4.18
     if has c8-cold || has c8-warm; then
-      compile c8-cold 8 "$run" -p acpmux
+      compile c8-cold 8 "$run" -p cmux-tui
       has c8-warm && warm "$run"
     fi
-    has all-cold && compile all-cold "$ncpu" "$run" -p acpmux
+    has all-cold && compile all-cold "$ncpu" "$run" -p cmux-tui
   done
   if has membw-1 || has membw-all; then
     build_triad
@@ -155,15 +155,15 @@ compile() {
   note "FLEET-SPEED unit=$unit run=$run jobs=$jobs wall_s=$wall user_s=$user sys_s=$sys load1=$load1"
 }
 
-# The edit loop on top of the c8-cold target: touch acpmux's crate root, rebuild at -j 8.
+# The edit loop on top of the c8-cold target: touch cmux-tui's crate root, rebuild at -j 8.
 warm() {
   local run=$1 times src load1
   load1="$(load | cut -d' ' -f1)"
-  for src in crates/acpmux/src/main.rs crates/acpmux/src/lib.rs; do
+  for src in crates/cmux-tui/src/main.rs; do
     [[ -f "$src" ]] && touch "$src"
   done
   local TIMEFORMAT='%R %U %S'
-  times="$( { time cargo build --release --offline -j 8 -p acpmux >/dev/null 2>"$work/build.log"; } 2>&1 )" || {
+  times="$( { time cargo build --release --offline -j 8 -p cmux-tui >/dev/null 2>"$work/build.log"; } 2>&1 )" || {
     tail -n 40 "$work/build.log" >&2
     echo "fleet-speed.sh: warm rebuild failed" >&2
     exit 1

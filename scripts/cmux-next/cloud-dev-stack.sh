@@ -5,12 +5,11 @@
 # (cmux-next-ios/backend) and the device hub (workers/device-hub), on three consecutive ports of one host.
 #
 #   scripts/cmux-next/cloud-dev-stack.sh up --tag T [--platform-checkout DIR] [--db auto|shared|branch]
-#                                           [--idle-min N] [--journey [-- JOURNEY ARGS]]
+#                                           [--idle-min N]
 #   scripts/cmux-next/cloud-dev-stack.sh status [--tag T]
 #   scripts/cmux-next/cloud-dev-stack.sh url --tag T [--service api|mobile|hub] [--public]
 #                                           # print the stack's https origin, tailnet or public (exit 3: none)
 #   scripts/cmux-next/cloud-dev-stack.sh public-setup [--slots N]   # operator, once: the public origins (below)
-#   scripts/cmux-next/cloud-dev-stack.sh journey --tag T [-- JOURNEY ARGS]
 #   scripts/cmux-next/cloud-dev-stack.sh logs --tag T [-n LINES]
 #   scripts/cmux-next/cloud-dev-stack.sh touch --tag T        # count as activity (keeps an idle stack up)
 #   scripts/cmux-next/cloud-dev-stack.sh stop --tag T         # stop its workerd now; its next request wakes it
@@ -26,7 +25,6 @@
 # them from it (the next two ports). Run it again after an edit: same tag, same ports and Durable Object state,
 # new code. --platform-checkout DIR runs that cmux-platform worktree in the same workerd session, as the API's
 # PLATFORM service and CLOUD_DO.
-# --journey runs scripts/cmux-next/cloud-journey.ts against the stack afterwards.
 #
 # Data: Durable Objects, R2 and workflows are local to the stack (the mobile Worker's team hubs and the device
 # hub's users and sessions too). Postgres and Vitess are PlanetScale (the mobile Worker's mobile_* tables are
@@ -94,8 +92,7 @@ SYNC_PATHS=(backend libs clients/ts workers/cmux-vm/sdk cmux-next-ios/backend wo
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 die() { echo "cloud-dev-stack: $*" >&2; exit 1; }
 cmd="${1:-}"; [ $# -gt 0 ] && shift
-tag="" platform="" db_mode=auto idle_min=0 journey=0 lines=80 creds="" service=api public=0 slots=24
-journey_args=()
+tag="" platform="" db_mode=auto idle_min=0 lines=80 service=api public=0 slots=24
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag) tag="$2"; shift 2 ;;
@@ -103,18 +100,15 @@ while [ $# -gt 0 ]; do
     --platform-checkout) platform="$(cd "$2" && pwd)"; shift 2 ;;
     --db) db_mode="$2"; shift 2 ;;
     --idle-min) idle_min="$2"; shift 2 ;;
-    --journey) journey=1; shift ;;
-    --credentials) creds="$2"; shift 2 ;;
     --service) service="$2"; shift 2 ;;
     --public) public=1; shift ;;
     --slots) slots="$2"; shift 2 ;;
     -n) lines="$2"; shift 2 ;;
-    --) shift; journey_args=("$@"); break ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown argument $1 (journey arguments go after --)" ;;
+    *) die "unknown argument $1" ;;
   esac
 done
-case "$cmd" in up|down|journey|logs|touch|url|stop) [ -n "$tag" ] || die "--tag NAME is required" ;; esac
+case "$cmd" in up|down|logs|touch|url|stop) [ -n "$tag" ] || die "--tag NAME is required" ;; esac
 case "$tag" in *[!a-z0-9-]*|-*) die "--tag NAME: lowercase letters, digits and -" ;; esac
 case "$lines" in ""|*[!0-9]*) die "-n LINES: a number" ;; esac
 case "$idle_min" in ""|*[!0-9]*) die "--idle-min N: minutes" ;; esac
@@ -317,13 +311,6 @@ do_gc() {  # do_gc [TAG TO SPARE]: up spares its own tag, whose branch and crede
   done
 }
 
-stack_url() { stack_entry | json "print(d.get('url') or '')"; }
-
-run_journey() {
-  local url="$1"; shift
-  echo "== journey on $url"
-  bun "$root/scripts/cmux-next/cloud-journey.ts" --api "$url" --stack dev ${creds:+--credentials "$creds"} "$@"
-}
 
 case "$cmd" in
   up)
@@ -373,10 +360,8 @@ case "$cmd" in
     else echo "ICE:     STUN only (no TURN key on the VM): a phone on another network than its Mac may not link"; fi
     if [ "$has_teams" = yes ]; then echo "Teams:   the API reads a person's teams from Stack (the VM's development Stack server key)"
     else echo "Teams:   no Stack server key on the VM: team-scoped tokens are refused (403) until the team is known"; fi
-    echo "Journey: scripts/cmux-next/cloud-dev-stack.sh journey --tag $tag"
     echo "Lifetime: idle $(( idle_min > 0 ? idle_min : 120 )) min stops it, its next request wakes it; released $(json "print(d.get('retain_days') or 7)" <<<"$out") d after this up"
     echo "Delete:  scripts/cmux-next/cloud-dev-stack.sh down --tag $tag"
-    if [ "$journey" = 1 ]; then run_journey "$url" "${journey_args[@]+"${journey_args[@]}"}"; fi
     ;;
   status)
     ensure_helper
@@ -387,11 +372,6 @@ print(f\"host: MemAvailable {c['mem_available_gib']} GiB (floor {c['min_mem_gib'
 for s in d['stacks']:
     db=', '.join(f\"{k}:{v['mode']}:{v['database']}/{v['branch']}\" for k,v in s['db'].items())
     print(f\"{s['tag']:<24} {s['state']:<8} {s['url'] or '-':<52} idle {s['idle_min']}/{s['idle_limit_min']} min  mem {s['mem_mib'] or '-'} MiB  {s['commit'] or ''}{' dirty' if s['dirty'] else ''}  {db}  {s['reason'] or ''}\")"
-    ;;
-  journey)
-    url="$(stack_url)"; [ -n "$url" ] || die "no stack $tag (up first)"
-    vm touch --tag "$tag" >/dev/null
-    run_journey "$url" "${journey_args[@]+"${journey_args[@]}"}"
     ;;
   url)
     # A stopped stack counts: its next request wakes it.

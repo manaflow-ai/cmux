@@ -19,7 +19,7 @@ check() {
   if [[ $code -eq 1 ]] && ! grep -q "$1" "$tmp/out"; then code=3; fi
   return "$code"
 }
-ACPMUX=webviews/src/agent-session/acpmux
+ACPMUX=webviews/src/chat/transcript
 VIEW=$ACPMUX/newtab/Fixture.tsx
 pass() { check "$1" "$3" || { echo "FAIL: must pass: $2" >&2; cat "$tmp/out" >&2; exit 1; }; }
 fail() {

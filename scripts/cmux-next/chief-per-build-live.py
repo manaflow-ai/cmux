@@ -16,17 +16,10 @@ a temp Chief root (CMUX_NEXT_CHIEF_ROOT), never ~/.cmux/chief.
      cmux NEXT's NIGHTLY identity
      (CMUX_NEXT_CHIEF_BUILD_ID=com.cmuxterm.app.nightly.cmux-next) at the same
      time as A: two NIGHTLY identities never share one Chief, so its home is
-     ROOT/com.cmuxterm.app.nightly.cmux-next, empty (no M0), with its own brain,
-     tools socket and acpmux socket.
+     ROOT/com.cmuxterm.app.nightly.cmux-next, empty (no M0), with its own brain
+     and tools socket.
   3. B quits with quitEndSessions: A's brain is the same process, still alive,
      and A answers a new message.
-
-The app's own (pane) acpmux, per build (S2, cx-is1kf.3): ACPMUX_ROOT stands
-for ~/.acpmux (CMUX_NEXT_ACPMUX_ROOT, a DEBUG override). A as NIGHTLY keeps
-the shared root itself; B has ACPMUX_ROOT/builds/com.cmuxterm.app.nightly.cmux-next.
-Steps 1 to 3 also check: each app's daemon runs in its own home (pid, socket
-inode), B's daemon is another process, and B's quit leaves A's daemon (same
-pid, same socket inode) running.
 
 The app daemon and control socket, per build (S3, cx-is1kf.4): A (a reload.sh
 DEV build) keeps cmux-app-<tag> and /tmp/cmux-debug-<tag>.sock; B, the untagged
@@ -75,9 +68,6 @@ B_STATE = os.path.expanduser("~/Library/Application Support/cmux-next/builds/com
 B_STATE_OLD = os.path.expanduser("~/Library/Application Support/cmux/builds/com.cmuxterm.app.debug")
 NEXT_NIGHTLY = "com.cmuxterm.app.nightly.cmux-next"
 B_HOME = os.path.join(ROOT, NEXT_NIGHTLY)
-ACPMUX_ROOT = os.path.join(SCRATCH, "acpmux")
-A_ACPMUX = ACPMUX_ROOT
-B_ACPMUX = os.path.join(ACPMUX_ROOT, "builds", NEXT_NIGHTLY)
 os.makedirs(opts.out, exist_ok=True)
 
 
@@ -90,7 +80,6 @@ class App:
         self.name, self.app, self.tag = name, app, tag
         self.binary = os.path.join(app, "Contents/MacOS/cmux DEV")
         self.cli = os.path.join(app, "Contents/Resources/bin/cmux")
-        self.acpmux = os.path.join(app, "Contents/Resources/bin/acpmux")
         self.socket = f"/tmp/cmux-debug-{tag}.sock"
         self.proc = None
         self.owner_said = ""
@@ -280,53 +269,9 @@ def chief_texts(home):
             for m in messages]
 
 
-def acpmux_daemon(app, home):
-    """(pid, socket inode) of the acpmux daemon in `home`, else None. Never starts one."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ACPMUX_", "CMUX_"))}
-    try:
-        out = subprocess.run([app.acpmux, "daemon", "status", "--json"], env={**env, "ACPMUX_HOME": home},
-                             capture_output=True, text=True, timeout=30).stdout
-        status = json.loads(out)
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return None
-    pid, sock = status.get("pid"), status.get("socket")
-    if not pid or not sock or os.path.realpath(status.get("home") or "") != os.path.realpath(home):
-        return None
-    try:
-        return (pid, os.stat(sock).st_ino)
-    except OSError:
-        return None
-
-
-def pane_daemon(app, home):
-    """The app's own acpmux daemon in `home`: started at launch (the agent pane prewarm),
-    else by a new agent chat."""
-    found = wait(lambda: acpmux_daemon(app, home), 60)
-    if not found:
-        say(app.name, "new agent chat", json.dumps(app.rpc("action.run", {"action": "palette.newAgentChat", "focus": True}))[:200])
-        found = wait(lambda: acpmux_daemon(app, home), 90)
-    return found
-
-
-def acpmux_shutdown(app, home):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ACPMUX_", "CMUX_"))}
-    subprocess.run([app.acpmux, "daemon", "shutdown", "--end-agents"], env={**env, "ACPMUX_HOME": home}, capture_output=True, timeout=30)
-
-
 def cleanup(app, home):
-    """The Chief of `home`: its acpmux daemon and router, then brain and owner (documented stop)."""
-    acpmux_home = os.path.join(home, "acpmux")
+    """The Chief of `home`: brain and owner (documented stop)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ACPMUX_", "CMUX_"))}
-    subprocess.run([app.acpmux, "daemon", "shutdown", "--end-agents"], env={**env, "ACPMUX_HOME": acpmux_home}, capture_output=True, timeout=30)
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(5)
-        conn.connect(os.path.join(acpmux_home, "router", "router.sock"))
-        conn.sendall(b'{"op":"shutdown"}\n')
-        conn.recv(4096)
-        conn.close()
-    except OSError:
-        pass
     subprocess.run([app.cli, "chief", "shutdown", "--chief-home", home], env=env, capture_output=True, timeout=90)
 
 
@@ -371,27 +316,23 @@ for home in (NIGHTLY_HOME, B_HOME):
 open(os.path.join(NIGHTLY_HOME, "migration.json"), "w").write('{"status": "test home: nothing to import"}\n')
 try:
     # 0. the shared home of older builds
-    a.launch({"CMUX_NEXT_CHIEF_HOME": NIGHTLY_HOME, "CMUX_NEXT_ACPMUX_ROOT": ACPMUX_ROOT})
+    a.launch({"CMUX_NEXT_CHIEF_HOME": NIGHTLY_HOME})
     ok0 = wait(lambda: brain_pid(NIGHTLY_HOME), 180) and a.send(NIGHTLY_HOME, m0)
     say(f"step 0: shared home {NIGHTLY_HOME}: brain and reply {'ok' if ok0 else 'FAILED'}")
     a.quit(NIGHTLY_HOME)
-    acpmux_shutdown(a, os.path.join(ACPMUX_ROOT, "builds", "com.cmuxterm.app.debug." + re.sub(r"[^a-z0-9]+", ".", TAG.lower()).strip(".")))
     if not ok0:
         failed = failed or 10
         raise SystemExit
     # 1. A as NIGHTLY under the temp root keeps that home
-    a.launch({"CMUX_NEXT_CHIEF_ROOT": ROOT, "CMUX_NEXT_CHIEF_BUILD_ID": "com.cmuxterm.app.nightly",
-              "CMUX_NEXT_ACPMUX_ROOT": ACPMUX_ROOT})
+    a.launch({"CMUX_NEXT_CHIEF_ROOT": ROOT, "CMUX_NEXT_CHIEF_BUILD_ID": "com.cmuxterm.app.nightly"})
     a_brain = wait(lambda: brain_pid(NIGHTLY_HOME), 180)
-    a_acpmux = pane_daemon(a, A_ACPMUX)
-    say(f"step 1: NIGHTLY acpmux (pid, socket inode) {a_acpmux} in {A_ACPMUX}")
     shown_m0 = wait(lambda: any(t == m0 for _, t in chief_texts(NIGHTLY_HOME)), 60)
     count = memory_count(NIGHTLY_HOME, m0)
     others = sorted(n for n in os.listdir(ROOT) if n not in ("default", NEXT_NIGHTLY) and not n.startswith("."))
     a_owner = wait(a.owner, 60)
     say(f"step 1: NIGHTLY brain {a_brain} on default; the owner's Chief DM holds M0: {bool(shown_m0)}; memory has M0 {count}x; other homes {others}")
     say(f"step 1: A owner daemon (session, pid) {a_owner}; control socket {a.socket}; daemon status said {a.owner_said}")
-    if not (a_brain and shown_m0 and count == 1 and not others and a_acpmux
+    if not (a_brain and shown_m0 and count == 1 and not others
             and a_owner and a_owner[0] == f"cmux-app-{TAG}" and a_owner[1]):
         failed = failed or 1
     probe = App("probe", opts.app, TAG_B)
@@ -417,12 +358,8 @@ try:
         raise SystemExit
     b_owned = True
     b_state_new = not os.path.lexists(B_STATE) and not os.path.lexists(B_STATE_OLD)
-    b.launch({"CMUX_NEXT_CHIEF_ROOT": ROOT, "CMUX_NEXT_CHIEF_BUILD_ID": NEXT_NIGHTLY,
-              "CMUX_NEXT_ACPMUX_ROOT": ACPMUX_ROOT})
+    b.launch({"CMUX_NEXT_CHIEF_ROOT": ROOT, "CMUX_NEXT_CHIEF_BUILD_ID": NEXT_NIGHTLY})
     b_brain = wait(lambda: brain_pid(B_HOME), 180)
-    b_acpmux = pane_daemon(b, B_ACPMUX)
-    a_acpmux_2 = acpmux_daemon(a, A_ACPMUX)
-    say(f"step 2: B acpmux {b_acpmux} in {B_ACPMUX}; A acpmux now {a_acpmux_2} (was {a_acpmux})")
     b_dm = wait(lambda: chief_conversation(B_HOME), 60)
     b_shown = chief_texts(B_HOME)
     # A brain opens its tools socket after it connects; give B's a bounded wait.
@@ -439,21 +376,18 @@ try:
         f" A owner now {a_owner_2} (was {a_owner})")
     if not (b_brain and b_brain != a_brain and b_dm and not any(t == m0 for _, t in b_shown) and all(sockets.values())
             and memory_count(B_HOME, m0) <= 0
-            and b_acpmux and a_acpmux_2 == a_acpmux and b_acpmux[0] != (a_acpmux or (0,))[0]
             and b_owner and b_owner[0] == B_SESSION and b_owner[1] and b_owner[1] != (a_owner or (0, 0))[1]
             and a_owner_2 == a_owner and b.answers() and a.answers() and os.path.isdir(b_state)):
         failed = failed or 2
     # 3. B quits; A's brain is untouched and answers
     b.quit(B_HOME)
-    acpmux_shutdown(b, B_ACPMUX)
     after = brain_pid(NIGHTLY_HOME)
-    a_acpmux_3 = acpmux_daemon(a, A_ACPMUX)
     replied = a.send(NIGHTLY_HOME, m1)
     a_owner_3 = a.owner()
     say(f"step 3: after B quit, A brain {after} (was {a_brain}, alive {bool(a_brain) and alive(a_brain)}); A replied {replied};"
-        f" A acpmux {a_acpmux_3} (was {a_acpmux}); A owner {a_owner_3} (was {a_owner});"
+        f" A owner {a_owner_3} (was {a_owner});"
         f" A control socket answers {a.answers()}")
-    if not (after == a_brain and alive(a_brain) and replied and a_acpmux_3 == a_acpmux
+    if not (after == a_brain and alive(a_brain) and replied
             and a_owner_3 == a_owner and a.answers()):
         failed = failed or 3
 except SystemExit:
@@ -463,10 +397,6 @@ finally:
         a.quit(NIGHTLY_HOME)
     if b and b.proc and b.proc.poll() is None:
         b.quit(B_HOME)
-    # The apps' own acpmux daemons (quitEndSessions ends them; this is the backstop).
-    acpmux_shutdown(a, A_ACPMUX)
-    if b:
-        acpmux_shutdown(b, B_ACPMUX)
     if b and b_owned:
         # B's own owner daemon (its per-key session, absent before B started), if
         # quitEndSessions left it, and the state it wrote under its key.

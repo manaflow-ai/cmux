@@ -36,7 +36,7 @@ for line in open(o.credentials).read().splitlines():
     if "=" in line and not line.lstrip().startswith("#"):
         k, v = line.split("=", 1)
         vals[k.replace("export ", "").strip()] = v.strip().strip('"').strip("'")
-conf = open(os.path.join(ROOT, "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Config/CloudConfiguration.swift")).read()
+conf = open(os.path.join(ROOT, "Packages/macOS/CmuxNext/Sources/CmuxNextAccount/Config/CloudConfiguration.swift")).read()
 project = re.search(r'developmentProjectID = "([^"]+)"', conf).group(1)
 client_key = re.search(r'developmentClientKey = "([^"]+)"', conf).group(1)
 

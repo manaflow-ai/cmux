@@ -1245,14 +1245,9 @@ class ApplyRustTest(unittest.TestCase):
         (argv,) = self.calls
         self.assertIn(self.HEAD, argv)
 
-    def test_the_copy_s_acpmux_daemons_take_the_change_and_the_receipt_says_which(self):
-        # 2026-11-21 hot-swap end to end: an acpmux change's look left the copy's acpmux daemon on the old build,
-        # and the look's receipt kept only hot-apply's phases, so nothing said so.
+    def test_the_look_keeps_hot_apply_s_phases(self):
         self.published = True
-        left = [{"home": "/h/old", "pid": 7, "why": "its launch environment is unreadable"}]
-        stdout = json.dumps({"phases": {"swap": 1.0}, "steps": {
-            "rust": {"to": "x", "acpmux_left_on_old_build": left},
-            "acpmux": [{"home": "/h/new", "from_pid": 5, "pid": 6}]}}) + "\n"
+        stdout = json.dumps({"phases": {"swap": 1.0}, "steps": {"rust": {"to": "x"}}}) + "\n"
 
         def run(argv, **kw):
             self.calls.append([str(a) for a in argv])
@@ -1260,15 +1255,7 @@ class ApplyRustTest(unittest.TestCase):
         with unittest.mock.patch.object(hv.subprocess, "run", run):
             applied = hv.apply_rust(self.root, {"head": self.HEAD, "tree_key": "k"}, None,
                                     self.StubSide(self.root), self.root)
-        for planned in ({"head": self.HEAD, "tree_key": "k"}, {"head": self.HEAD, "daemon_from": self.ONTO,
-                                                               "tree_key": "k"}):
-            self.calls.clear()
-            self.apply(planned)
-            (argv,) = self.calls
-            self.assertIn("--restart-acpmux", argv)
-        self.assertEqual(applied["acpmux"], [{"home": "/h/new", "from_pid": 5, "pid": 6}])
-        self.assertEqual(applied["acpmux_left_on_old_build"], left)
-        self.assertEqual(applied["phases"], {"swap": 1.0})
+        self.assertEqual(applied, {"how": "published tree build", "phases": {"swap": 1.0}})
 
 
 class PublishedPullRequestWebTest(unittest.TestCase):
@@ -2323,12 +2310,14 @@ class IsolatedHarnessTest(unittest.TestCase):
             self.assertEqual(seen["env"], env)
             self.assertIs(seen["prepared"], prepared)
 
-    def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
+    def test_fake_harness_is_refused_instead_of_silently_using_a_real_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "steps.json"
             state.write_text(json.dumps({"fakeHarness": True, "steps": [{"shot": "chat"}]}))
-            with self.assertRaisesRegex(hv.Usage, "fakeHarness.*kit"):
-                hv.load_steps(str(state), None)
+            from types import SimpleNamespace
+            for kit in (None, SimpleNamespace(validate=lambda data: data["steps"])):
+                with self.assertRaisesRegex(hv.Usage, "fakeHarness.*not available"):
+                    hv.load_steps(str(state), kit)
 
 
     def test_preparation_keeps_profiles_and_trust_inside_the_copy(self):
@@ -2336,12 +2325,10 @@ class IsolatedHarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             state = root / "steps.json"
-            state.write_text(json.dumps({"fakeHarness": {"id": "claude"}, "steps": []}))
+            state.write_text(json.dumps({"steps": []}))
             side = SimpleNamespace(dir=lambda: root, app=lambda: root / "copy.app",
                                    env=lambda: {"CMUX_NEXT_CONFIG_FILE": str(root / "config.json")})
-            spec = {"id": "claude"}
-            fake = SimpleNamespace(normalize=lambda value: spec, AGENT_PATH="tests/fake_agent.py", SIBLINGS=("data.json",))
-            prepared = SimpleNamespace(notes={"fake_harness": {"id": "claude"}}, finish=unittest.mock.Mock())
+            prepared = SimpleNamespace(notes={}, finish=unittest.mock.Mock())
             def prepare(env, bundle, capture, **kw):
                 self.assertEqual(kw["account_home"], env["HOME"])
                 self.assertEqual(env["CFFIXED_USER_HOME"], env["HOME"])
@@ -2349,33 +2336,22 @@ class IsolatedHarnessTest(unittest.TestCase):
                 self.assertNotIn("ACPMUX_SOCKET", env)
                 self.assertNotIn("XDG_CONFIG_HOME", env)
                 self.assertTrue(Path(env["HOME"]).is_relative_to(capture))
-                files = kw["fake_dir"]
-                self.assertEqual((files / "fake_agent.py").read_text(), "agent at head\n")
-                self.assertEqual((files / "data.json").read_text(), "data at head\n")
-                self.assertEqual(json.loads((files / "fake_harness.json").read_text()), spec)
                 config = capture / "settings.json"
                 config.write_text('{"agents": {"trust": {"autoTrust": true}}}')
                 env["CMUX_NEXT_CONFIG_FILE"] = str(config)
                 return prepared
-            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"), _load=lambda *a: fake,
-                                  prepare_home=prepare, acpmux_home=lambda env, app: (env["HOME"] + "/.acpmux", False),
-                                  acpmux_socket=lambda env, app: env["ACPMUX_HOME"] + "/socket")
-            def git(repo, *args, **kw):
-                self.assertTrue(args[-1].startswith("exact-head:"))
-                return "blob" if args[0] == "cat-file" else ("data at head" if args[-1].endswith("data.json") else "agent at head")
-            with unittest.mock.patch.object(hv, "git", side_effect=git), unittest.mock.patch.dict(os.environ, {
+            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"), prepare_home=prepare)
+            with unittest.mock.patch.dict(os.environ, {
                     "ACPMUX_HOME": "/account/daemon", "ACPMUX_SOCKET": "/account/socket", "XDG_CONFIG_HOME": "/account/config"}):
                 env, actual = hv.prepare_kit_home(kit, str(state), root, "exact-head", side, "webkit")
             self.assertIs(actual, prepared)
             self.assertEqual(json.loads((root / "config.json").read_text())["agents"]["trust"]["autoTrust"], True)
-            self.assertEqual(env["ACPMUX_SOCKET"], env["HOME"] + "/.acpmux/socket")
             args = hv.kit_launch_args(env)
             self.assertIn("HOME=" + env["HOME"], args)
             self.assertIn("CFFIXED_USER_HOME=" + env["HOME"], args)
-            self.assertIn("ACPMUX_SOCKET=" + env["ACPMUX_SOCKET"], args)
+            self.assertFalse(any(arg.startswith("ACPMUX_") for arg in args))
             prepared.finish.assert_not_called()
-            with unittest.mock.patch.object(hv, "git", side_effect=git), \
-                    unittest.mock.patch.object(hv.shutil, "copyfile", side_effect=OSError("config unavailable")):
+            with unittest.mock.patch.object(hv.shutil, "copyfile", side_effect=OSError("config unavailable")):
                 with self.assertRaisesRegex(OSError, "config unavailable"):
                     hv.prepare_kit_home(kit, str(state), root, "exact-head", side, "webkit")
             prepared.finish.assert_called_once()

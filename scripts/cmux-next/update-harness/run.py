@@ -43,7 +43,7 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from sessions import (Agent, Owned, Terminal, UnplacedTerminal, bundle_commit, patch_build_stamp,  # noqa: E402
+from sessions import (Owned, Terminal, UnplacedTerminal, bundle_commit, patch_build_stamp,  # noqa: E402
                       unplaced_survived, wait_path)
 from tag_teardown import TagTeardown  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
@@ -585,10 +585,11 @@ def main():
     ap.add_argument("--stage-timeout", type=float, default=240)
     ap.add_argument("--relaunch-timeout", type=float, default=120)
     ap.add_argument("--handoff", action="store_true",
-                    help="give v2's cmux-tui and acpmux another build commit, so the update takes the daemon handoff")
+                    help="give v2's cmux-tui another build commit, so the update takes the daemon handoff")
     ap.add_argument("--sessions", action="store_true",
-                    help="run a terminal counter and an agent turn across the update and check they survive")
-    ap.add_argument("--agent-count", type=int, default=1, help="active FIFO-gated turns with --sessions (default: 1)")
+                    help="run a terminal counter across the update and check it survives")
+    # Accepted and ignored: the FIFO-gated agent turns went with acpmux (an older caller still passes it).
+    ap.add_argument("--agent-count", type=int, default=1, help=argparse.SUPPRESS)
     ap.add_argument("--terminal-count", type=int, default=1, help="running counters with --sessions (default: 1)")
     ap.add_argument("--v2-app", help="update to this build instead of a copy of --app (an old build to a new one); "
                                      "the two builds' daemons differ, so the update takes the real daemon handoff")
@@ -669,9 +670,9 @@ def main():
                          "download-error (the archive is missing) -> the check failed card and the failure sheet "
                          "content with Download Manually")
     a = ap.parse_args()
-    if not 1 <= a.agent_count <= 32 or not 1 <= a.terminal_count <= 32:
+    if not 1 <= a.terminal_count <= 32:
         ap.error("session counts must be between 1 and 32")
-    if not a.sessions and (a.agent_count != 1 or a.terminal_count != 1 or a.unplaced_count):
+    if not a.sessions and (a.terminal_count != 1 or a.unplaced_count):
         ap.error("session counts need --sessions")
     if not 0 <= a.unplaced_count <= 32:
         ap.error("--unplaced-count takes 0 to 32")
@@ -723,10 +724,8 @@ def main():
                 teardown.remember()
     result = {"tag": a.tag, "app": name}
     slug = "-".join(filter(None, "".join(c if c.isalnum() else " " for c in a.tag.lower()).split()))
-    acp_home = os.path.join(os.environ["HOME"], ".acpmux/builds", "com.cmuxterm.app.debug." + re.sub(r"[^a-z0-9]+", ".", slug.lower()).strip("."))
-    terminals, agents, unplaced = [], [], []
-    teardowns = [TagTeardown(copy, acpmux_home=acp_home, acpmux_socket=os.path.join(acp_home, "acpmux.sock"), log=log)
-                 for copy in (v1, v2)]
+    terminals, unplaced = [], []
+    teardowns = [TagTeardown(copy, log=log) for copy in (v1, v2)]
     try:
         # A CI timeout or cancellation must enter the same ownership-scoped teardown (the finally below, with these
         # same instances).
@@ -742,14 +741,9 @@ def main():
         if stamp_handoff:
             commit = bundle_commit(v2)
             bin2 = os.path.join(v2, "Contents/Resources/bin")
-            result["handoff_patch"] = {name: patch_build_stamp(os.path.join(bin2, name), commit) for name in ("cmux-tui", "acpmux")}
+            result["handoff_patch"] = {name: patch_build_stamp(os.path.join(bin2, name), commit) for name in ("cmux-tui",)}
             log("v2 daemons stamped", json.dumps(result["handoff_patch"]))
         if a.sessions:
-            fake = os.path.abspath(os.path.join(HERE, "../../../cmux-tui/crates/acpmux/tests/fake_agent.py"))
-            for i in range(a.agent_count):
-                directory = os.path.join(work, f"agent-{i + 1}")
-                os.makedirs(directory)
-                agents.append(Agent(acp_home, fake, directory, log, configure=i == 0))
             for i in range(a.terminal_count):
                 directory = os.path.join(work, f"terminal-{i + 1}")
                 os.makedirs(directory)
@@ -1040,21 +1034,9 @@ def main():
                 terminal.start(v1)
                 owned.add(terminal.pid)
             remember_tag()  # the tag's cmux-tui daemon runs the counters' terminals
-            for agent in agents:
-                agent.start()
-                owned.add(agent.harness_pid)
-                owned.add(agent.host_before.get("host_pid"))
-            remember_tag()
             result["busy_before_install"] = {
-                "agents": [{"session": agent.session, "host": agent.identity(), "daemon": agent.daemon_pid,
-                            "turn_results": sum(e.get("kind") == "turn_result" for e in agent.events())}
-                           for agent in agents],
                 "commands": [{"terminal": terminal.term, "pid": terminal.pid} for terminal in terminals],
             }
-            if any(row["turn_results"] or not row["host"]["harness_pid"]
-                   or not sessions_alive(row["host"]["harness_pid"])
-                   for row in result["busy_before_install"]["agents"]):
-                raise SystemExit("an agent turn is not running before the install")
             if any(not terminal.pid or not sessions_alive(terminal.pid) for terminal in terminals):
                 raise SystemExit("a terminal counter is not running before the install")
             if unplaced:
@@ -1166,10 +1148,8 @@ def main():
             result["terminal_survivals"] = [terminal.check(v1, click / 1000, relaunched, handoff=a.handoff)
                                             for terminal in terminals]
             remember_tag()  # the relaunched daemons run now
-            result["agent_survivals"] = [agent.check(handoff=a.handoff) for agent in agents]
-            # Keep the original single-session keys for existing receipt consumers.
+            # Keep the original single-session key for existing receipt consumers.
             result["terminal_survival"] = result["terminal_survivals"][0]
-            result["agent_survival"] = result["agent_survivals"][0]
             terminal_ok = all(terminal_survived(r, a.handoff) for r in result["terminal_survivals"])
             if unplaced:
                 rows_unplaced = [terminal.check_unplaced(a.unplaced_settle) for terminal in unplaced]
@@ -1186,17 +1166,9 @@ def main():
                 # One line a fleet step's log keeps, whatever the run's status.
                 print("UNPLACED " + json.dumps(result["unplaced_summary"]), flush=True)
                 terminal_ok = terminal_ok and all(unplaced_survived(r) for r in rows_unplaced)
-            agent_ok = all(r["harness_alive_after_swap"] and r["same_host"] and r["transcript_prefix_preserved"]
-                           and r["gate_released"] and r["turn_results"] == 1 and r["turn_status"] == "completed"
-                           and not r["outcome_unknown"]
-                           and r["before_gate_chunks"] == 1 and r["after_gate_chunks"] == 1
-                           # Since #40826 the update's quit hands acpmux to the new build (AcpmuxUpdateHandoff):
-                           # the daemon may change; the agent's host and harness are what must survive.
-                           and (r["host_adopted"] if a.handoff else (r["daemon_before"] == r["daemon_after"] or r["same_host"]))
-                           for r in result["agent_survivals"])
-            result["session_survival_passed"] = terminal_ok and agent_ok
+            result["session_survival_passed"] = terminal_ok
             log("session survival", json.dumps({k: result[k] for k in
-                ("terminal_survivals", "agent_survivals", "session_survival_passed")}))
+                ("terminal_survivals", "session_survival_passed")}))
             if not result["session_survival_passed"]:
                 raise SystemExit("sessions did not survive the update; inspect timeline.json")
 
@@ -1293,9 +1265,9 @@ def main():
                     wait_exit(pid, 20)
                 except ProcessLookupError:
                     pass
-        # End the tag's sessions: acpmux (its agents with it), the cmux-tui session (its terminals
-        # with it), then any process left inside the bundle copies, by exact pid.
-        result["session_processes_left"] = end_tag(teardowns, owned, acp_home, a.sessions, log)
+        # End the tag's sessions: the cmux-tui session (its terminals with it), then any process left
+        # inside the bundle copies, by exact pid.
+        result["session_processes_left"] = end_tag(teardowns, owned, None, False, log)
         if server:
             server.terminate()
             server.wait(10)

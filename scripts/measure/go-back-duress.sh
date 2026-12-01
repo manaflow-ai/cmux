@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Go back to the previous build under duress (#41013): the update harness (scripts/cmux-next/update-harness/run.py
 # --sessions --rollback) updates a bench app to a newer copy of itself, then goes back through updates.rollback, with
-# live agent turns and running terminals, on a quiet Mac and on a Mac loaded with busy loops. Rounds interleave:
+# running terminals, on a quiet Mac and on a Mac loaded with busy loops. Rounds interleave:
 # quiet 1, loaded 1, quiet 2, ...
 #   cmux-ci run --class exclusive --measurement --label measure --display \
 #     --script scripts/measure/go-back-duress.sh --ref <sha with this file> \
-#     [--arg=rounds=3] [--arg=stress=12] [--arg=agents=4] [--arg=terminals=4] \
+#     [--arg=rounds=3] [--arg=stress=12] [--arg=terminals=4] \
 #     --artifact .build/go-back-duress/report.tgz --timeout 7200
 #   rounds=N   1 to 5 (default 3)    stress=K  busy loops per core in the loaded rounds (default 12)
-#   agents=N   active agent turns (default 4)    terminals=N  running counters (default 4)
+#   terminals=N  running counters (default 4)
 # Prints GBD <mode> <round> {...} per go-back and GBD-MEDIAN <mode> {...}, in ms from the click (revert.clicked):
 # click_to_window (the kept build's first window), click_to_old_exit, and whether sessions came back.
 set -uo pipefail
@@ -16,19 +16,18 @@ set -uo pipefail
 main() {
   cd "$(dirname "$0")/../.." || exit 3
   source scripts/measure/build-progress.sh
-  local out="$PWD/.build/go-back-duress" rounds=3 stress=12 agents=4 terminals=4 arg rc=0 i mode
+  local out="$PWD/.build/go-back-duress" rounds=3 stress=12 terminals=4 arg rc=0 i mode
   for arg in "$@"; do
     case "$arg" in
       rounds=*) rounds="${arg#rounds=}" ;;
       stress=*) stress="${arg#stress=}" ;;
-      agents=*) agents="${arg#agents=}" ;;
       terminals=*) terminals="${arg#terminals=}" ;;
       *) echo "unknown argument: $arg" >&2; exit 2 ;;
     esac
   done
   [[ "$rounds" =~ ^[1-5]$ ]] || { echo "rounds= must be 1 to 5" >&2; exit 2; }
   [[ "$stress" =~ ^[0-9]{1,2}$ ]] || { echo "stress= takes busy loops per core, 0 to 99" >&2; exit 2; }
-  [[ "$agents" =~ ^[1-9]$ && "$terminals" =~ ^[1-9]$ ]] || { echo "agents= and terminals= take 1 to 9" >&2; exit 2; }
+  [[ "$terminals" =~ ^[1-9]$ ]] || { echo "terminals= takes 1 to 9" >&2; exit 2; }
   rm -rf "$out" && mkdir -p "$out" && chmod 0777 "$out"
   echo "GBD host chip=\"$(sysctl -n machdep.cpu.brand_string)\" macOS $(sw_vers -productVersion) commit $(git rev-parse HEAD)"
   build_app "$out" || exit 3
@@ -38,7 +37,7 @@ main() {
       [[ "$mode" == loaded ]] && start_stress "$stress"
       GITHUB_WORKSPACE="$PWD" scripts/ci/frame-pacing/console-session.sh python3 -I scripts/cmux-next/update-harness/run.py \
         --app "$out/app/cmux DEV gbd.app" --tag gbd --out "$out/run-$mode-$i" --sessions \
-        --agent-count "$agents" --terminal-count "$terminals" --rollback \
+        --terminal-count "$terminals" --rollback \
         2>&1 | tee -a "$out/run.log" | sed "s/^/[$mode $i] /"
       [[ ${PIPESTATUS[0]} == 0 ]] || rc=1
       stop_stress
@@ -106,7 +105,10 @@ build_app() {
     fi
     ./scripts/download-prebuilt-ghosttykit.sh >>"$out/build.log" 2>&1 || { echo "GBD GhosttyKit download failed" >&2; return 3; }
   fi
-  measure_quiet "GBD acpmux build" "$out/build.log" env CMUX_FLEET_BUILD_TAG=gbd ./scripts/cmux-next/build-acpmux.sh || { echo "GBD acpmux build failed" >&2; tail -n 40 "$out/build.log" >&2; return 3; }
+  # acpmux only at a commit that still has it (removed from cmux-next later).
+  if [[ -x scripts/cmux-next/build-acpmux.sh ]]; then
+    measure_quiet "GBD acpmux build" "$out/build.log" env CMUX_FLEET_BUILD_TAG=gbd ./scripts/cmux-next/build-acpmux.sh || { echo "GBD acpmux build failed" >&2; tail -n 40 "$out/build.log" >&2; return 3; }
+  fi
   measure_quiet "GBD build" "$out/build.log" env CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag gbd --no-global-cli-links --config bench
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/build.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then

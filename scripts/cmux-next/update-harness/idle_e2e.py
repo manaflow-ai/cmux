@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Update when idle, end to end: a staged update installs by itself only once nothing would be cut off and cmux has
-been idle `updates.installWhenIdleMinutes`, and every agent host survives it.
+been idle `updates.installWhenIdleMinutes`.
 
 Leo, 2026-11-19: "when it's idle, it's able to ... update automatically ... maybe even having it as an opt-in option
 would be pretty interesting. Yeah, like update when idle".
@@ -15,118 +15,29 @@ no harness feed, and only the nightly key could sign one for it). Steps:
      127.0.0.1. v1 gets its own cmux-next.json: updates.installWhenIdle on (--install-when-idle on, the opt-in; unset leaves
      the build's default), installWhenIdleMinutes N (1), a low
      idleInstallQuietSeconds, updates.automatic "idle" (or "download" for the off run).
-  2. Before the update stages: agent session A finishes a turn; agent session B starts a turn that waits on a FIFO
-     (acpmux's fake agent, `gate:`); a new chat gets an unsent draft typed into its composer (`debug.key`, the path a
-     key press takes). The acpmux agent host census is taken (the hosts records, their live pids, `acpmux ls --json`).
-  3. Check for Updates; the update downloads and stages with no click.
-  4. Phase turn+draft: the app must not install for longer than the idle time. Then B's gate opens and its turn ends
-     (its final message must arrive). Phase draft: it must still not install. Then the draft is deleted (Delete
-     keys in the composer).
-  5. With --expect install: the install must start by itself (no install_clicked), no earlier than the idle time after
+  2. Check for Updates; the update downloads and stages with no click.
+  3. With --expect install: the install must start by itself (no install_clicked), no earlier than the idle time after
      the last input, and within a bound. The input clock is the harness's: `debug.updater {action: "input"}` marks a
      person's input now (DEBUG / CMUX_BENCH_HOOKS only), because a fleet Mac's window-server idle time is hours and
-     cannot be reset from here. It is touched when the draft is cleared and once more --input-bump-after s later, so
+     cannot be reset from here. It is touched once the update has staged and once more --input-bump-after s later, so
      the run shows the idle clock restarting. A build without that method fails the run (exit 4), naming the hook.
      With --expect none (the base build, which has no installWhenIdle): nothing installs for the same windows.
-  6. After the relaunch: the installed build is v2's, every agent host has the same host and harness pids (adopted by
-     the new acpmux with --handoff), the census counts match, B's turn completed once with no cancel or stop.
+  4. After the relaunch: the installed build is v2's.
 Writes <out>/result.json (verdicts, counts, timestamps, version before and after) and <out>/marks.ndjson; ends what it
 started by exact pid (TagTeardown, Owned), deletes the key.
 """
-import argparse, glob, json, os, plistlib, shutil, signal, socket, subprocess, sys, threading, time
+import argparse, json, os, plistlib, shutil, signal, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 from run import Marks, first, wait_exit, wait_socket, rpc, plist_set, run, log, end_tag, processes_under  # noqa: E402
-from sessions import Agent, Owned, alive, bundle_commit, patch_build_stamp  # noqa: E402
+from sessions import Owned, bundle_commit, patch_build_stamp  # noqa: E402
 from tag_teardown import TagTeardown  # noqa: E402
-from state_wait import wait_until  # noqa: E402
 import re  # noqa: E402
 
 CHECK_ACTION = "palette.checkForUpdates"
-NEW_CHAT_ACTION = "palette.newAgentChat"
-# The typed draft: ANSI virtual key codes for "idle draft".
-DRAFT_TEXT = "idle draft"
-KEY_CODES = {"i": 34, "d": 2, "l": 37, "e": 14, " ": 49, "r": 15, "a": 0, "f": 3, "t": 17}
-DELETE_KEY = 51
 INSTALL_MARKS = ("install_started", "install_handed_to_sparkle", "will_relaunch", "install_clicked")
-
-
-class FinishedAgent(Agent):
-    """A session whose one turn has ended before the update (no gate)."""
-
-    def start(self, timeout=60):
-        from sessions import wait_path
-        if not wait_path(self.socket, lambda p: os.path.exists(p), timeout):
-            raise SystemExit("the tag's acpmux did not start")
-        conn = socket.socket(socket.AF_UNIX)
-        conn.settimeout(60)
-        conn.connect(self.socket)
-        self.session = self.call(conn, "session/new", {"cwd": os.path.dirname(self.gate), "mcpServers": []})["sessionId"]
-        self.call(conn, "session/prompt", {"sessionId": self.session, "prompt": [{"type": "text", "text": "finished turn"}]})
-        conn.close()
-        if not self.wait_event(lambda e: e.get("kind") == "turn_result", 30):
-            raise SystemExit("the finished session's turn never ended")
-        self.host_before = self.identity()
-        self.events_before = self.events()
-        self.harness_pid = self.host_before.get("harness_pid")
-        with open(os.path.join(self.home, "daemon.pid")) as f:
-            self.daemon_pid = int(f.read().strip())
-        log("finished session", self.session, "harness pid", self.harness_pid)
-
-
-def census(acp_home, acpmux_bin):
-    """The tag's agent hosts: each hosts/<session>.json record with its pids and whether they run, and
-    `acpmux ls --json` from the tag's own home. Never publishes the records' credentials."""
-    hosts = []
-    for path in sorted(glob.glob(os.path.join(acp_home, "hosts", "*.json"))):
-        try:
-            with open(path) as f:
-                record = json.load(f)
-        except (OSError, ValueError):
-            continue
-        host_pid, harness_pid = record.get("host_pid"), record.get("harness_pid")
-        hosts.append({"session": record.get("session_id"), "host_pid": host_pid, "harness_pid": harness_pid,
-                      "host_alive": bool(host_pid and alive(host_pid)), "harness_alive": bool(harness_pid and alive(harness_pid))})
-    out = {"at": time.time(), "host_records": len(hosts),
-           "live_hosts": sum(1 for h in hosts if h["host_alive"] and h["harness_alive"]), "hosts": hosts}
-    env = dict(os.environ, ACPMUX_HOME=acp_home, ACPMUX_SOCKET=os.path.join(acp_home, "acpmux.sock"))
-    try:
-        done = subprocess.run([acpmux_bin, "ls", "--json"], env=env, capture_output=True, text=True, timeout=30)
-        listed = json.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else None
-        if isinstance(listed, dict):
-            listed = next((v for k, v in listed.items() if isinstance(v, list)), [])
-        out["ls_count"] = len(listed) if isinstance(listed, list) else None
-        out["ls_sessions"] = sorted(str(r.get("id") or r.get("sessionId") or r.get("session_id") or r.get("name"))
-                                    for r in listed or [] if isinstance(r, dict))
-        if done.returncode != 0:
-            out["ls_error"] = (done.stderr or done.stdout)[-600:]
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        out["ls_count"], out["ls_error"] = None, str(error)
-    return out
-
-
-def composer_length(sock):
-    return (rpc(sock, "debug.agent_pane", {"action": "readiness"}, timeout=10).get("result") or {}).get("composer_text_length")
-
-
-def type_keys(sock, codes, gap_ms=40, composer_length_after=None):
-    """Key presses into the focused pane's page (debug.key, the path a real key takes), one down and up per code.
-    The sequence plays after the reply: with `composer_length_after`, wait until the composer holds that many
-    characters (the keys landed); best effort, the readback after it records what the composer holds."""
-    steps = []
-    for code in codes:
-        steps += [{"key_code": code, "down": True, "after_ms": gap_ms}, {"key_code": code, "down": False, "after_ms": 15}]
-    reply = rpc(sock, "debug.key", {"key_window": "page", "sequence": steps}, timeout=15)
-    if composer_length_after is not None:
-        bound = max(10.0, len(codes) * (gap_ms + 15) / 1000 * 3 + 5)
-        if not wait_until(lambda: composer_length(sock) == composer_length_after,
-                          f"the composer to hold {composer_length_after} characters", timeout=bound, interval=0.05,
-                          raise_on_timeout=False):
-            log("type_keys", f"the composer never held {composer_length_after} characters in {bound:g} s "
-                f"(it holds {composer_length(sock)})")
-    return reply.get("result", reply)
 
 
 def touch_input(sock, result, label):
@@ -180,7 +91,7 @@ def main():
                     help="updates.installWhenIdle in v1's config: on (the opt-in, default) or unset (the build's default)")
     ap.add_argument("--quiet-seconds", type=int, default=5, help="updates.idleInstallQuietSeconds (default 5)")
     ap.add_argument("--input-bump-after", type=float, default=20,
-                    help="seconds after the draft is cleared to touch input once more (0: never); the install must wait "
+                    help="seconds after the update staged to touch input once more (0: never); the install must wait "
                          "the idle time from this touch")
     ap.add_argument("--install-slack", type=float, default=120,
                     help="seconds past the earliest allowed moment within which the install must start")
@@ -189,13 +100,12 @@ def main():
     ap.add_argument("--stage-timeout", type=float, default=240)
     ap.add_argument("--relaunch-timeout", type=float, default=120)
     ap.add_argument("--port", type=int, default=0)
-    ap.add_argument("--fake-agent", default=os.path.join(HERE, "../../../cmux-tui/crates/acpmux/tests/fake_agent.py"),
-                    help="acpmux's test agent (a copied harness has no checkout beside it: the measure script passes it)")
+    # Accepted and ignored: the agent sessions went with acpmux (an older measure script still passes it).
+    ap.add_argument("--fake-agent", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.idle_minutes < 1:
         ap.error("--idle-minutes is at least 1 (the setting's minimum)")
     idle_s = a.idle_minutes * 60
-    hold_s = idle_s + a.quiet_seconds + 20  # longer than any idle wait the settings allow
 
     if a.port == 0:
         probe = socket.socket()
@@ -208,7 +118,7 @@ def main():
     if os.path.lexists(work):
         raise SystemExit(f"{work} exists: use a fresh output directory")
     keys, feed = os.path.join(work, "keys"), os.path.join(work, "feed")
-    for d in (keys, feed, os.path.join(work, "v1"), os.path.join(work, "v2"), os.path.join(work, "cwd"), os.path.join(work, "draft")):
+    for d in (keys, feed, os.path.join(work, "v1"), os.path.join(work, "v2"), os.path.join(work, "cwd")):
         os.makedirs(d)
     marks_path = os.path.join(out, "marks.ndjson")
     if os.path.lexists(marks_path):
@@ -218,28 +128,19 @@ def main():
     feed_url = f"http://127.0.0.1:{a.port}/appcast.xml"
     sock = f"/tmp/cmux-debug-{a.tag}.sock"
     slug = "-".join(filter(None, "".join(c if c.isalnum() else " " for c in a.tag.lower()).split()))
-    acp_home = os.path.join(os.environ["HOME"], ".acpmux/builds",
-                            "com.cmuxterm.app.debug." + re.sub(r"[^a-z0-9]+", ".", slug).strip("."))
     with open(os.path.join(a.app, "Contents/Info.plist"), "rb") as f:
         source_identity = plistlib.load(f).get("CFBundleIdentifier")
-    if source_identity != os.path.basename(acp_home):
+    if source_identity != "com.cmuxterm.app.debug." + re.sub(r"[^a-z0-9]+", ".", slug).strip("."):
         raise SystemExit("the app must be the isolated DEV build for --tag")
     if os.path.lexists(sock):
         raise SystemExit(f"{sock} exists: use a fresh tag")
-    os.makedirs(os.path.dirname(acp_home), exist_ok=True)
-    # Exclusive creation proves that the final teardown owns this home.
-    try:
-        os.mkdir(acp_home)
-    except FileExistsError:
-        raise SystemExit(f"{acp_home} exists: use a fresh tag")
     result = {"tag": a.tag, "app": name, "expect": a.expect, "idle_minutes": a.idle_minutes, "quiet_seconds": a.quiet_seconds,
               "install_when_idle": a.install_when_idle,
               "handoff": a.handoff, "holds": {}, "passed": False}
     server = None
     owned_apps = {}
     owned = Owned(TagTeardown._table)
-    teardowns = [TagTeardown(copy, acpmux_home=acp_home, acpmux_socket=os.path.join(acp_home, "acpmux.sock"), log=log)
-                 for copy in (v1, v2)]
+    teardowns = [TagTeardown(copy, log=log) for copy in (v1, v2)]
 
     def remember_app(pid):
         row = TagTeardown._table().get(pid)
@@ -260,15 +161,7 @@ def main():
         if a.handoff:
             commit = bundle_commit(v2)
             bin2 = os.path.join(v2, "Contents/Resources/bin")
-            result["handoff_patch"] = {n: patch_build_stamp(os.path.join(bin2, n), commit) for n in ("cmux-tui", "acpmux")}
-        fake = os.path.abspath(a.fake_agent)
-        if not os.path.isfile(fake):
-            raise SystemExit(f"no fake agent at {fake}")
-        dirs = {k: os.path.join(work, k) for k in ("agent-finished", "agent-running")}
-        for d in dirs.values():
-            os.makedirs(d)
-        finished = FinishedAgent(acp_home, fake, dirs["agent-finished"], log, configure=True)
-        running = Agent(acp_home, fake, dirs["agent-running"], log, configure=False)
+            result["handoff_patch"] = {n: patch_build_stamp(os.path.join(bin2, n), commit) for n in ("cmux-tui",)}
 
         harness = {"feed": feed_url, "marks": marks_path}
         base = int(time.time())
@@ -335,26 +228,6 @@ def main():
                              "fleet Mac (its window-server idle time is hours). Add the hook (DebugUpdater.swift + "
                              "DaemonRelaunchBlockers.swift, DEBUG || CMUX_BENCH_HOOKS) and run again")
 
-        # Sessions: one finished, one mid-turn, and a new chat with an unsent draft.
-        finished.start()
-        owned.add(finished.harness_pid)
-        owned.add(finished.host_before.get("host_pid"))
-        running.start()
-        owned.add(running.harness_pid)
-        owned.add(running.host_before.get("host_pid"))
-        remember_tag()
-        result["new_chat"] = rpc(sock, "action.run", {"id": NEW_CHAT_ACTION,
-                                                      "arguments": {"harness": "fake", "cwd": os.path.join(work, "draft")}}, timeout=20)
-        # The chat page loads and its composer mounts (focus_composer below waits for the page itself too).
-        if not wait_until(lambda: (rpc(sock, "debug.agent_pane", {"action": "readiness"}, timeout=10).get("result") or {})
-                          .get("composer_visible"), "the new chat's composer", timeout=30, raise_on_timeout=False):
-            log("new chat", "its composer was not visible after 30 s; focus_composer waits for the page")
-        result["draft_focus"] = rpc(sock, "debug.agent_pane", {"action": "focus_composer"}, timeout=60).get("result")
-        result["draft_typed"] = type_keys(sock, [KEY_CODES[c] for c in DRAFT_TEXT], composer_length_after=len(DRAFT_TEXT))
-        result["draft_readback"] = rpc(sock, "debug.agent_pane", {"action": "readiness"}, timeout=60).get("result")
-        result["census_setup"] = census(acp_home, os.path.join(v1, "Contents/Resources/bin/acpmux"))
-        log("census at setup", json.dumps({k: result["census_setup"][k] for k in ("host_records", "live_hosts", "ls_count")}))
-
         # The update stages with no click.
         result["check"] = rpc(sock, "action.run", {"id": CHECK_ACTION})
         ends = ("phase.ready", "phase.available")
@@ -366,27 +239,9 @@ def main():
         if not staged or staged["name"] != "phase.ready":
             raise SystemExit(f"nothing staged: {json.dumps(status(sock))[:1500]}")
         result["staged_at"] = staged["unix_ms"] / 1000
-        log("staged; holding", hold_s, "s with the turn running and the draft unsent")
+        log("staged")
 
-        hold(a, sock, marks, v1_pid, result, "turn_and_draft", hold_s)
-
-        # The turn ends: open its gate and wait for its final message.
-        writer = threading.Thread(target=lambda: open(running.gate, "w").write("go"), daemon=True)
-        writer.start()
-        writer.join(30)
-        ended = running.wait_event(lambda e: e.get("kind") == "turn_result", 60)
-        result["turn_ended_at"] = time.time()
-        if not ended:
-            raise SystemExit("the running turn did not end after its gate opened")
-        hold(a, sock, marks, v1_pid, result, "draft_only", hold_s)
-
-        # The draft goes: Delete in the composer, as a person clears it; that is input too.
-        result["draft_cleared_keys"] = type_keys(sock, [DELETE_KEY] * (len(DRAFT_TEXT) + 2), composer_length_after=0)
-        result["draft_cleared_at"] = time.time()
-        result["draft_readback_cleared"] = rpc(sock, "debug.agent_pane", {"action": "readiness"}, timeout=60).get("result")
-        last_input = touch_input(sock, result, "draft cleared") or result["draft_cleared_at"]
-        result["census_before"] = census(acp_home, os.path.join(v1, "Contents/Resources/bin/acpmux"))
-        log("census before", json.dumps({k: result["census_before"][k] for k in ("host_records", "live_hosts", "ls_count")}))
+        last_input = touch_input(sock, result, "staged") or time.time()
 
         if a.input_bump_after and result.get("input_touches"):
             # Within the idle time: an install now would ignore the restart of the idle clock.
@@ -434,44 +289,10 @@ def main():
             st = status(sock)
             result["v2_status"] = {k: st.get(k) for k in ("version", "build", "phase", "track", "bundle_id")}
 
-        # Every agent host survived: adopted (with the handoff), same pids, the turn complete once, no cancel.
-        agents = []
-        for agent in (finished, running):
-            adopted = agent.wait_event(lambda e: e.get("kind") == "host_adopted", 90) if a.handoff else None
-            after = agent.identity()
-            events = agent.events()
-            agents.append({
-                "session": agent.session, "host_before": agent.host_before, "host_after": after,
-                "same_host": after == agent.host_before, "adopted": bool(adopted),
-                "host_alive": bool(after.get("host_pid") and alive(after["host_pid"])),
-                "harness_alive": bool(after.get("harness_pid") and alive(after["harness_pid"])),
-                "transcript_prefix_preserved": events[:len(agent.events_before)] == agent.events_before,
-                "turn_results": sum(e.get("kind") == "turn_result" for e in events),
-                "turn_status": [((e.get("msg") or {}).get("status")) for e in events if e.get("kind") == "turn_result"],
-                "after_gate_chunks": sum(1 for e in events if "after-gate" in json.dumps(e) and e.get("kind") != "prompt"),
-                "cancel_events": [e.get("kind") for e in events if "cancel" in json.dumps(e).lower()],
-                "outcome_unknown": any("outcome_unknown" in json.dumps(e) for e in events),
-            })
-        result["agents"] = agents
-        result["census_after"] = census(acp_home, os.path.join(v1, "Contents/Resources/bin/acpmux"))
-        before, after = result["census_before"], result["census_after"]
-        pids = lambda c: sorted((h["session"], h["host_pid"], h["harness_pid"]) for h in c["hosts"])
-        result["counts"] = {"host_records": [before["host_records"], after["host_records"]],
-                            "live_hosts": [before["live_hosts"], after["live_hosts"]],
-                            "acpmux_ls": [before.get("ls_count"), after.get("ls_count")],
-                            "host_pids_unchanged": pids(before) == pids(after)}
-        log("counts before/after", json.dumps(result["counts"]))
         verdicts = {
             "installed_v2": result["version_after"]["build"] == i2["CFBundleVersion"],
             "automatic": not result["install_marks"].get("install_clicked"),
             "waited_idle_time": start >= earliest - 1.5,
-            "hosts_counts_equal": before["live_hosts"] == after["live_hosts"] == before["host_records"] == after["host_records"]
-                                  and before.get("ls_count") == after.get("ls_count"),
-            "host_pids_unchanged": result["counts"]["host_pids_unchanged"],
-            "agents_survived": all(r["same_host"] and r["host_alive"] and r["harness_alive"] and r["transcript_prefix_preserved"]
-                                   and (r["adopted"] or not a.handoff) for r in agents),
-            "no_turn_cut": all(r["turn_results"] == 1 and r["turn_status"] == ["completed"] and not r["cancel_events"]
-                               and not r["outcome_unknown"] for r in agents) and agents[1]["after_gate_chunks"] == 1,
         }
         result["verdicts"] = verdicts
         log("verdicts", json.dumps(verdicts))
@@ -492,7 +313,7 @@ def main():
                     wait_exit(pid, 20)
                 except ProcessLookupError:
                     pass
-        result["session_processes_left"] = end_tag(teardowns, owned, acp_home, True, log)
+        result["session_processes_left"] = end_tag(teardowns, owned, None, False, log)
         if server:
             server.terminate()
             server.wait(10)

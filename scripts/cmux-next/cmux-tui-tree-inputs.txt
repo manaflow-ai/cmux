@@ -146,11 +146,6 @@ blob schemas/settings/source/subsessions.json
 blob scripts/cmux-next/cmux-tui.pin
 # `cmux server install` over ssh sends the installer cmux.com serves (cmux-tui's cli/server_remote.rs embeds it).
 blob web/public/tui/install-static.sh
-# acpmux's v2 gate registry tests read the nightly's gate script and its lines: a
-# marked row needs a line in them. A home test runs the script through its stand-in test.
-blob scripts/cmux-next/run-v2-gates.sh
-blob scripts/cmux-next/tests/run-v2-gates.test.sh
-tree scripts/cmux-next/v2-gates.d
 blob skills/cmux-acpmux/SKILL.md
 blob skills/cmux-browser/SKILL.md
 blob skills/cmux-browser/references/authentication.md
@@ -205,10 +200,6 @@ blob examples/looks/review-desk/cmux-setup.json
 blob examples/looks/review-desk/keybindings.json
 blob examples/looks/workspace-tabs/cmux-setup.json
 blob schemas/build-identity/vectors.json
-blob webviews/src/agent-session/acpmux/rows/parity/seed-turn.changes.jsonl
-blob webviews/src/agent-session/acpmux/rows/parity/r1-reply-1.changes.jsonl
-blob webviews/src/agent-session/acpmux/rows/parity/r1-reply-2.changes.jsonl
-blob webviews/src/agent-session/acpmux/rows/parity/parity.changes.jsonl
 blob scripts/measure/screen-stream-eval/wifi-away-holds.json
 blob examples/looks/bottom-deck/cmux-setup.json
 blob examples/looks/claude-code/notification-levels/cmux-setup.json

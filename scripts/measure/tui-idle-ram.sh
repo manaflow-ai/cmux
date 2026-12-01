@@ -15,7 +15,7 @@
 #     `TUI-LATENCY <sha12> <round> PERF-DAEMON ...`;
 #   - acpmux, an agent prompt's send to first token, cold (agent start + send) and warm (send): the commit's own
 #     `cargo test --release -p acpmux --test start_under_load_bench` at no load (acpmux_samples=30; acpmux=0 skips
-#     it), each summary line printed as `TUI-ACPMUX <sha12> <round> ...`.
+#     it; skipped at a commit with no cmux-tui/crates/acpmux), each summary line printed as `TUI-ACPMUX <sha12> <round> ...`.
 set -uo pipefail
 # The whole output also goes to $FAST_CHECKS_OUT/tui-idle-ram.log, the file `cmux-bench tui-idle` reads back
 # (cmux-ci test --artifact): the run's printed log keeps only its tail.
@@ -128,7 +128,8 @@ for sha in ${shas[@]+"${shas[@]}"}; do
   echo "TUI-IDLE-BUILD ${full:0:12} $(( $(date +%s) - t0 )) s; cmux-tui $(stat -c %s "$out/cmux-tui") bytes"
   command -v size >/dev/null && size -A "$out/cmux-tui" | grep -E '^\.(text|rodata|data|data\.rel\.ro|bss|got|tbss|tdata) ' | sed "s/^/TUI-IDLE-SECTION ${full:0:12} /"
   timed+=("${full:0:12}|$tree|$CARGO_TARGET_DIR_RELEASE")
-  if [[ "$latency" == 1 && "$acpmux" == 1 ]]; then
+  # acpmux only at a commit that still has it (removed from cmux-tui later).
+  if [[ "$latency" == 1 && "$acpmux" == 1 && -d "$tree/cmux-tui/crates/acpmux" ]]; then
     (cd "$tree/cmux-tui" && CARGO_TARGET_DIR="$CARGO_TARGET_DIR_RELEASE" cargo test --locked --profile "$profile" -p acpmux \
       --test start_under_load_bench --no-run 2>&1 | tail -n 2) || { echo "TUI-ACPMUX-ERROR ${full:0:12}: the bench did not build"; status=1; }
   fi
@@ -170,7 +171,7 @@ if [[ "$latency" == 1 ]]; then
       python3 "$root/cmux-tui/scripts/bench-daemon-latency.py" --bin "$target/$profile/cmux-tui" --n "$latency_n" \
         --cli-n "$latency_cli_n" --scenarios "$latency_scenarios" --out "$scratch/latency-$sha12-$round.json" 2>>"${FAST_CHECKS_OUT:-$scratch}/latency-stderr.log" \
         | grep '^PERF-DAEMON' | sed "s/^/TUI-LATENCY $sha12 $round /" || status=1
-      if [[ "$acpmux" == 1 ]]; then
+      if [[ "$acpmux" == 1 && -d "$tree/cmux-tui/crates/acpmux" ]]; then
         (cd "$tree/cmux-tui" && CARGO_TARGET_DIR="$target" START_BENCH_LOAD=1 START_BENCH_SAMPLES="$acpmux_samples" \
           cargo test --locked --profile "$profile" -p acpmux --test start_under_load_bench -- --ignored --nocapture 2>&1) \
           | grep -E '^  (cold|warm) ' | sed "s/^ */TUI-ACPMUX $sha12 $round /" || status=1

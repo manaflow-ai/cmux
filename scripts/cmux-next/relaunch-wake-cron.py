@@ -6,24 +6,7 @@ Leo, 2026-11-19: "a lot of this is just applying things properly and having thos
 of things. I wonder if there's any other like incomplete or uninvestigated or underinvestigated areas as well." The
 cron had no row for either.
 
---suite=relaunch runs two existing benches on the cron's app and writes report.json `rows` (perf-cron.py's budgets
-kind):
-- bench_relaunch_reconnect.py, modes warm (Quit and Keep Sessions, then reopen, the daemon kept) and update (the bundle
-  swapped in place first, as an update does, so the daemon is handed off): local chats on the test agent, the shown one
-  streaming. Per mode, ms since the reopened app's process started:
-    launch.relaunch.<mode>.first_window_frame_ms  budget 1000 (LAUNCH_BUDGETS first_window_frame_committed, the launch rows);
-    launch.relaunch.<mode>.chat_painted_ms        the shown chat drawn, budget 600;
-    launch.relaunch.<mode>.chat_live_ms           the shown chat's first live event, budget 600 (cmuxterm-hq goal
-                                           restart-to-chat: "the open chat is drawn live within 600 ms");
-    launch.relaunch.<mode>.chat_missing_runs      relaunches whose chat never went live, budget 0;
-    launch.relaunch.<mode>.chat_seen_ms           the shown chat's transcript on screen (its saved picture or its rows),
-                                           from the window's first frame, budget 50: "the first frame is the final
-                                           frame" (Leo, 2026-11-04, relaunch-shift-bench.py). A pane that opens blank
-                                           waits for the page to paint (Leo, 2026-11-24: "the agent pane blanked").
-  The update mode quits through the updater's relaunch path (`debug.updater relaunch`), as Restart to Update does.
-  quit-launch-bound.py's session restore (workspaces with terminals, quit and reopened) is not in this part: on the
-  measure Macs its seeding launch never draws a terminal (step ab0db3de, 2026-11-19), so it would only leave the part
-  incomplete. Its rows come back when that launch draws.
+--suite=relaunch (bench_relaunch_reconnect.py, the relaunched chat live again) left with the acpmux agent pane.
 
 --suite=wake runs wake-proxy-bench.py (every process of the app stopped --sleep seconds, then resumed: why a proxy and
 what it leaves out is in that file):
@@ -49,11 +32,7 @@ import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MS_FLOOR = 20.0
-WINDOW_BUDGET_MS = 1000
-CHAT_BUDGET_MS = 600
-CHAT_SEEN_BUDGET_MS = 50
 WAKE_BUDGET_MS = 1000
-RECONNECT_MODES = ("warm", "update")
 
 
 def pct(values: list[float], share: float) -> float:
@@ -73,29 +52,6 @@ def count_row(name: str, value: int, unit: str) -> dict:
     return {"name": name, "p50": value, "p95": value, "unit": unit, "budget": 0, "floor": 0.5}
 
 
-def reconnect_rows(report: dict) -> list[dict]:
-    """Rows from bench_relaunch_reconnect.py's --out report (pure)."""
-    rows = []
-    rounds = [r for r in report.get("rounds") or [] if isinstance(r, dict)]
-    for mode in RECONNECT_MODES:
-        mine = [r.get("phases") or {} for r in rounds if r.get("mode") == mode]
-        if not mine:
-            continue
-        for name, column, budget in (("first_window_frame_ms", "first window frame", WINDOW_BUDGET_MS),
-                                     ("chat_painted_ms", "pane painted", CHAT_BUDGET_MS),
-                                     ("chat_live_ms", "first live event", CHAT_BUDGET_MS)):
-            row = ms_row(f"launch.relaunch.{mode}.{name}", [p.get(column) for p in mine], budget)
-            if row:
-                rows.append(row)
-        seen = ms_row(f"launch.relaunch.{mode}.chat_seen_ms",
-                      [(r.get("seen") or {}).get("(c) chat rows") for r in rounds if r.get("mode") == mode], CHAT_SEEN_BUDGET_MS)
-        if seen:
-            rows.append(seen)
-        missing = sum(1 for p in mine if not isinstance(p.get("first live event"), (int, float)))
-        rows.append(count_row(f"launch.relaunch.{mode}.chat_missing_runs", missing, "runs"))
-    return rows
-
-
 def wake_rows(report: dict) -> list[dict]:
     """Rows from wake-proxy-bench.py's report (pure)."""
     rounds = [r for r in report.get("rounds") or [] if isinstance(r, dict)]
@@ -113,7 +69,6 @@ def wake_rows(report: dict) -> list[dict]:
     return rows
 
 
-RELAUNCH_EXPECTED = [f"launch.relaunch.{m}.chat_live_ms" for m in RECONNECT_MODES]
 # The app's answer only: with no working terminal the bench still times it, and its echo rows stay empty
 # (missed_rounds counts those rounds against its budget of 0).
 WAKE_EXPECTED = ["launch.wake_proxy.app_answer_ms"]
@@ -172,7 +127,7 @@ def run(cmd: list[str], timeout: float) -> tuple[int, str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--suite", required=True, choices=("relaunch", "wake"))
+    parser.add_argument("--suite", required=True, choices=("wake",))
     parser.add_argument("--app", required=True)
     parser.add_argument("--json", required=True, help="the part's report.json")
     parser.add_argument("--out", default=None, help="split-spring's artifact folder")
@@ -183,19 +138,11 @@ def main(argv: list[str] | None = None) -> int:
     os.makedirs(out_dir, exist_ok=True)
     py = sys.executable
     status, said = {}, {}
-    if args.suite == "relaunch":
-        raw = os.path.join(out_dir, "relaunch-reconnect.json")
-        status["reconnect"], said["reconnect"] = run([py, os.path.join(HERE, "bench_relaunch_reconnect.py"), "--app", args.app,
-                                   "--modes", ",".join(RECONNECT_MODES), "--rounds", args.rounds, "--chats", "3",
-                                   "--out", raw], 900)
-        rows = reconnect_rows(read_json(raw))
-        expected = RELAUNCH_EXPECTED
-    else:
-        raw = os.path.join(out_dir, "wake-proxy.json")
-        status["wake"], said["wake"] = run([py, os.path.join(HERE, "wake-proxy-bench.py"), "--app", args.app, "--rounds", args.rounds,
-                              "--sleep", args.sleep, "--out", raw], 600)
-        rows = wake_rows(read_json(raw))
-        expected = WAKE_EXPECTED
+    raw = os.path.join(out_dir, "wake-proxy.json")
+    status["wake"], said["wake"] = run([py, os.path.join(HERE, "wake-proxy-bench.py"), "--app", args.app, "--rounds", args.rounds,
+                          "--sleep", args.sleep, "--out", raw], 600)
+    rows = wake_rows(read_json(raw))
+    expected = WAKE_EXPECTED
     out = {"rows": rows, "suite": args.suite, "bench_status": status}
     missing = missing_rows(rows, expected)
     if missing:

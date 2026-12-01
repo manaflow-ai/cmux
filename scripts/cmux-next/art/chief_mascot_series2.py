@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 RESOURCES = ROOT / "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/Resources"
-WEB = ROOT / "webviews/src/agent-session/acpmux/mascots"
+WEB = ROOT / "webviews/src/chat/transcript/mascots"
 
 # A recipe: (source character, minimum saturation, bands). A band: (hue from, hue to, in degrees,
 # wrapping past 360) -> (new hue, saturation factor, value factor). Pixels below the recipe's

@@ -3,7 +3,7 @@
 # agent's first green build (plans/cmux-next/rift-eval.md). Runs on a fleet Mac mini only:
 #   cmux-ci run --class exclusive --script scripts/measure/rift-eval.sh --ref <sha> \
 #     --artifact .build/rift-eval.md
-# Workloads: webviews (bun install + bun run build), cmux-tui acpmux (cargo build -p acpmux),
+# Workloads: webviews (bun install + bun run build), cmux-tui (cargo build -p cmux-tui),
 # CmuxNext (swift build --product CmuxNextApp). Lanes:
 #   seed  a fresh clone, cold install + build (warms the host's global caches)
 #   (a)   git worktree add + install + build, then one edit + incremental build
@@ -77,14 +77,14 @@ install_cmd() { # W DIR
 build_cmd() { # W DIR
   case "$1" in
     bun) (cd "$2/webviews" && bun run build) ;;
-    rust) (cd "$2/cmux-tui" && env -u CARGO_TARGET_DIR cargo build --locked -p acpmux) ;;
+    rust) (cd "$2/cmux-tui" && env -u CARGO_TARGET_DIR cargo build --locked -p cmux-tui) ;;
     swift) swift build --package-path "$2/Packages/macOS/CmuxNext" --product CmuxNextApp ;;
   esac
 }
 edit_cmd() { # W DIR: one source edit an agent would make
   case "$1" in
     bun) echo "export const riftEvalEdit = $RANDOM;" >> "$2/webviews/src/agent-activity/model.ts" ;;
-    rust) echo "// rift-eval $RANDOM" >> "$2/cmux-tui/crates/acpmux/src/main.rs" ;;
+    rust) echo "// rift-eval $RANDOM" >> "$2/cmux-tui/crates/cmux-tui/src/main.rs" ;;
     swift) f="$(ls "$2"/Packages/macOS/CmuxNext/Sources/CmuxNextFiles/*.swift | head -1)"; echo "// rift-eval $RANDOM" >> "$f" ;;
   esac
 }

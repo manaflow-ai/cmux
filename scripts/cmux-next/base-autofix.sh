@@ -58,13 +58,9 @@
 #   - the daemon ABI surface: cmux-tui/spec/api-compat.surface.json, refreshed with --sdk
 #     by api-compat-check --write only when breaks have rules and the fixtures pass.
 #     Frozen surfaces are skipped; a failed check keeps the incoming surface.
-#   - the acpmux protocol IR and ABI surface: cmux-tui/crates/acpmux/spec/acpmux-protocol.json and
-#     acpmux-abi.surface.json, written by acpmux's own protocol tests with ACPMUX_PROTOCOL_BLESS=1
-#     (with --acpmux-ir). The surface is written only when every ABI break has a rule in
-#     acpmux-abi.compat.json; when the tests still fail both files are put back and the run reports it.
 #   - the phone's app-level API contract: cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json and
 #     phone-api.surface.json, written by cmux-mobile-host's phone_api_contract test with CMUX_UPDATE_PHONE_API=1
-#     (with --phone-api), after the SDK schema and acpmux IR it reads. A break with no rule in
+#     (with --phone-api), after the SDK schema it reads. A break with no rule in
 #     phone-api.compat.json fails the test; both files are then put back and the run reports it.
 #   - the iPhone app's uniffi Swift bindings: rewrites
 #     cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift from
@@ -94,10 +90,10 @@
 # Prints one line per change ("fixed: ..."), skip ("skipped (frozen): ...") or
 # repair left to a person ("left: ...").
 #
-# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO
+# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO
 set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1
+generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1
 while (( $# > 1 )); do
   case "$1" in
     --generated) generated="$2"; shift 2 ;;
@@ -114,15 +110,14 @@ while (( $# > 1 )); do
     --cloud-clients) cloud_clients=1; shift ;;
     --webviews-fmt-patch) webviews_patch="$2"; shift 2 ;;
     --locks) locks=1; shift ;;
-    --acpmux-ir) acpmux_ir=1; shift ;;
     --phone-api) phone_api=1; shift ;;
     --ios-ffi) ios_ffi=1; shift ;;
     --job-inputs) job_inputs=1; shift ;;
     --no-fmt) fmt=0; shift ;;
-    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO" >&2; exit 2 ;;
+    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO" >&2; exit 2 ;;
   esac
 done
-repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO}" && pwd)"
+repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO}" && pwd)"
 frozen_list="$script_dir/base-autofix-frozen.txt"
 
 frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a path
@@ -615,52 +610,6 @@ if (( sdk )) && [[ -f "$repo/cmux-tui/crates/cmux-api-compat/Cargo.toml" ]]; the
       echo "left: $daemon_surface not refreshed (api-compat-check refused; check spec/api-compat.json and spec/api-compat-fixtures.json): $(grep -m1 -E 'api-compat-check:|^error' "$abi_log" || tail -n 1 "$abi_log")"
     fi
     rm -f "$abi_before" "$abi_log"
-  fi
-fi
-
-# 5b. The acpmux protocol IR and its ABI surface, after the locks the test builds with. Both are derived from acpmux's
-# protocol registry, and the PR tier skips the check (scripts/ci/affected-jobs.json pull_request_skip), so a change
-# that registers a method leaves them stale on feat-cmux-next until someone blesses them by hand: #56240 and #57905
-# each added a method on 11-26, and `acpmux protocol IR is current` and `api-compat` stayed red in the post-merge
-# batch for every pull request after them. The test writes the surface only when every ABI break has a rule in
-# acpmux-abi.compat.json (cmux_api_compat::json_schema::check_files), so an uncovered break is never blessed: when
-# the tests still fail, both files are put back and the break is left to a person.
-if (( acpmux_ir )) && [[ -f "$repo/cmux-tui/crates/acpmux/Cargo.toml" ]]; then
-  acpmux_spec=cmux-tui/crates/acpmux/spec
-  acpmux_ir_files=("$acpmux_spec/acpmux-protocol.json" "$acpmux_spec/acpmux-abi.surface.json")
-  if ! command -v cargo >/dev/null 2>&1; then
-    echo "left: $acpmux_spec not blessed (no cargo on PATH)"
-  else
-    ir_log="$(mktemp)"
-    if (cd "$repo/cmux-tui" && ACPMUX_PROTOCOL_BLESS=1 cargo_step test --locked -p acpmux --lib -- protocol:: >"$ir_log" 2>&1); then
-      for rel in "${acpmux_ir_files[@]}"; do
-        git -C "$repo" diff --quiet -- "$rel" 2>/dev/null && continue
-        if frozen "$rel"; then
-          git -C "$repo" checkout --quiet -- "$rel"
-          echo "skipped (frozen): $rel (stale; ACPMUX_PROTOCOL_BLESS=1 cargo test -p acpmux --lib -- protocol:: in cmux-tui)"
-        else
-          echo "fixed: blessed $rel"
-        fi
-      done
-    else
-      git -C "$repo" checkout --quiet -- "${acpmux_ir_files[@]}" 2>/dev/null || true
-      if ! grep -q 'panicked at' "$ir_log" && ! grep -q '^error: cargo .* ran past its [0-9]*s budget' "$ir_log" \
-        && grep -q '^error: could not compile' "$ir_log"; then
-        # A test library that never built is not an ABI break, and the one-line report hid why: run 46301641807
-        # (2026-11-29) said "could not compile `acpmux` (lib test)" with no rustc error, while its base built
-        # clean; the runner had lost contact with GitHub and its rustc was killed. The errors (or the signal)
-        # go to the job log, and the report says which it was.
-        awk '/^error(\[E[0-9]+\])?: /{show=1} show{print} /^$/{show=0}' "$ir_log" | head -n 200 >&2
-        if grep -qE '^error\[E[0-9]+\]' "$ir_log"; then
-          echo "left: acpmux lib test does not build, so $acpmux_spec was not blessed (see the job log): $(grep -m1 -E '^error\[E[0-9]+\]' "$ir_log")"
-        else
-          echo "left: acpmux lib test build stopped with no compile error, so $acpmux_spec was not blessed (killed or starved runner; the next run blesses it): $(grep -m1 -E 'signal: [0-9]+' "$ir_log" || grep -m1 '^error: could not compile' "$ir_log")"
-        fi
-      else
-        echo "left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 (an ABI break needs a rule in $acpmux_spec/acpmux-abi.compat.json first): $(grep -m1 -E 'panicked at|ran past its [0-9]+s budget' "$ir_log" || grep -m1 '^error' "$ir_log" || tail -n 1 "$ir_log")"
-      fi
-    fi
-    rm -f "$ir_log"
   fi
 fi
 

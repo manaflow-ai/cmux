@@ -24,7 +24,7 @@ measured blue (Packages/Shared/CmuxMessagesLab, skipped as vendored Messages dat
 style takes the theme's accent and surface; nothing outside the iMessage style may borrow that blue.
 
 Documented exception: agent chat links (`--agent-link-base` in
-webviews/src/agent-session/shared/styles.css) are blue in every theme (Leo 2026-10-19, "links are
+webviews/src/chat/shared/styles.css) are blue in every theme (Leo 2026-10-19, "links are
 blue, period", #22345); its two literals are its baseline row.
 
   python3 scripts/cmux-next/check-system-blue.py [--root DIR] [--baseline FILE] [--update-baseline]
@@ -58,11 +58,8 @@ SKIP = (
     "webviews/src/pierre-options.ts",
     "webviews/src/find/",
     "webviews/src/gallery/",
-    "webviews/src/agent-session/shared/agentBrands.generated.ts",
-    "webviews/src/agent-session/acpmux/diffTheme.ts",
-    # Language and framework brand colors for the project picker's glyphs.
-    "webviews/src/agent-session/acpmux/projectGlyphs.tsx",
-    "webviews/src/agent-session/acpmux-preview/",
+    "webviews/src/chat/shared/agentBrands.generated.ts",
+    "webviews/src/chat/transcript/diffTheme.ts",
     "webviews/src/pages/settings/mockThemes.ts",
 )
 

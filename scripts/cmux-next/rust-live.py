@@ -13,7 +13,7 @@ The loop (`start`; `cmux live start --rust` runs it):
 
 1. Watch the checkout's cmux-tui/ for a saved .rs, Cargo.toml or Cargo.lock.
 2. Build only the daemons the changed crates reach, incrementally: cmux-tui
-   (cmux-tui) and acpmux (shipped as cmux-tui-acpmux). With --build-host the
+   (cmux-tui). With --build-host the
    build runs there: the changed files go over rsync to a tree kept per
    checkout on that host, which keeps its own warm target/ and uses sccache
    when the host has it. Without it the build runs here, in the checkout's
@@ -32,8 +32,7 @@ The loop (`start`; `cmux live start --rust` runs it):
    daemon, 1.34 s back, 1.16 s forward again; same app pid and shells. `stop`
    puts the app's own file back and hands the daemon back to it. Any other
    daemon: `server restart` when the build has it (cmux#36313); otherwise
-   `server stop` then `server ensure`. acpmux: `daemon restart`, which hands
-   the agent hosts over the same way.
+   `server stop` then `server ensure`.
 
 Every swap goes to the state folder's last.json and history.jsonl, which
 `status` (and `cmux live status`) prints: when, from which save, and how long
@@ -90,7 +89,7 @@ APP_BIN = "/Contents/Resources/bin/"
 # How long a new owner may take after the SIGTERM: the app's reconnect backs off up to 30 s.
 APP_OWNER_SECS = 35
 # package -> (binary cargo builds, the name the app bundles it under)
-DAEMONS = {"cmux-tui": ("cmux-tui", "cmux-tui"), "acpmux": ("acpmux", "cmux-tui-acpmux")}
+DAEMONS = {"cmux-tui": ("cmux-tui", "cmux-tui")}
 # The measurement's one-line edit: a field in the daemon's `identify` answer,
 # which lives in the cmux-tui binary crate, a leaf (cmux-tui-core server/identify_reply.rs).
 EDIT_FILE = "cmux-tui/crates/cmux-tui/src/bin/cmux-tui/identify.rs"
@@ -1022,9 +1021,6 @@ class Swapper:
 
     def swap(self, built: dict[str, Path]) -> dict:
         steps: dict = {}
-        # A swap of one daemon runs it beside the other's older build: name the n/n-1 verdict it swaps under.
-        if len(built) == 1:
-            steps["skew"] = skew_verdict(os.environ.get("CMUX_ACPMUX_SKEW_REPORT"))
         if "cmux-tui" in built:
             new = built["cmux-tui"]
             t0 = time.monotonic()
@@ -1045,7 +1041,7 @@ class Swapper:
                 steps["cmux-tui_secs"] = round(time.monotonic() - t0, 3)
                 steps["trace"] = self.handoff_trace()
                 self.previous = new
-                return self.swap_acpmux(built, steps)
+                return steps
             restart = self.cli(new, "server", "restart")
             self.marks["restarted"] = time.monotonic()
             if restart.returncode == 0:
@@ -1072,29 +1068,7 @@ class Swapper:
             except OSError:
                 pass
             self.previous = new
-        return self.swap_acpmux(built, steps)
-
-    def swap_acpmux(self, built: dict[str, Path], steps: dict) -> dict:
-        if "acpmux" in built:
-            t0 = time.monotonic()
-            result = run([str(built["acpmux"]), "daemon", "restart"], env=self.env, timeout=60)
-            if result.returncode != 0:
-                raise RuntimeError(f"acpmux daemon restart: {(result.stderr or result.stdout).strip()}")
-            steps["acpmux"] = "daemon restart"
-            steps["acpmux_secs"] = round(time.monotonic() - t0, 3)
         return steps
-
-
-def skew_verdict(path: str | None) -> dict | None:
-    """The n/n-1 report scripts/cmux-next/acpmux-skew-matrix.py wrote (old acpmux with new cmux and the reverse,
-    one real prompt each): {"ok": 0|1, "pass": P, "total": T}, or None when there is none to read."""
-    if not path:
-        return None
-    try:
-        report = json.loads(Path(path).read_text())
-        return {"ok": int(report["ok"]), "pass": int(report["pass"]), "total": int(report["total"])}
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
 
 
 # ---------------------------------------------------------------- the loop
@@ -1165,7 +1139,7 @@ class Loop:
         rollback = self.swapper.previous.parent if self.swapper.previous else None
         for old in builds[:-KEEP_BUILDS]:
             if old == rollback:
-                continue  # the cmux-tui a failed swap goes back to, however many acpmux builds came since
+                continue  # the cmux-tui a failed swap goes back to, however many builds came since
             shutil.rmtree(old, ignore_errors=True)  # only folders this loop made
 
     def once(self, changed: list[str], removed: list[str], saved_at: float, detected_at: float) -> dict:

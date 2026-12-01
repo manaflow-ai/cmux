@@ -9,7 +9,7 @@ mkdir -p "$tmp/repo/scripts/measure" "$tmp/repo/scripts/ci" "$tmp/repo/scripts/c
 cp "$measure/quit-gamut.sh" "$tmp/repo/scripts/measure/"
 cp "$measure/../ci/timeout.sh" "$tmp/repo/scripts/ci/"
 cp "$measure/build-progress.sh" "$tmp/repo/scripts/measure/"
-touch "$tmp/repo/scripts/cmux-next/resolve-acpmux.sh" "$tmp/repo/scripts/cmux-next/bundle-screen-sharing-helper.sh"
+touch "$tmp/repo/scripts/cmux-next/bundle-screen-sharing-helper.sh"
 # Source the actual carrier library, then stub only the expensive Mac build. Historical checkout must not
 # prevent its progress helper from loading in the timeout subprocess (capture 1a2c975f23914675df34a454).
 sed '/^main "\$@"; exit \$?$/d' "$measure/nightly-fresh-launch.sh" > "$tmp/repo/scripts/measure/nightly-fresh-launch.sh"

@@ -8,7 +8,8 @@ what open chats cost against it. Until now the numbers came only from hand runs 
 (its PERF-IDLE app-agents lines), which nothing stored.
 
 This runs the same measurement perf-10x-idle.sh's agents step runs: scripts/cmux-next/bench_memory.py on the cron's
-app, one idle chat per workspace on the acpmux test agent (its first turn answered). It writes report.json's `rows`
+app, one idle chat per workspace (a New Tab chat: its prompt waits in the composer; the acpmux test agent that
+answered it was removed). It writes report.json's `rows`
 (perf-cron.py's budgets kind), each phys_footprint summed over every process of the app:
 - memory.app_agents.empty.total_footprint_mb: the launch sample (bench_memory's idle-launch, no chat open);
 - memory.app_agents.<N>.total_footprint_mb: N chats open and idle;
@@ -26,8 +27,7 @@ partial sample is not that count's cost.
 
 What the total counts (bench_memory.owned): every process whose command lies in the app bundle (the app, its Chromium
 helpers, cmux-tui daemons and terminal hosts, acpmux and its helpers) and the WebKit processes the app is responsible
-for. The chats' agent (fake_agent.py under the bench's own python, outside the bundle) is not in it, nor would a real
-Claude Code or Codex CLI be. N counts the launch workspace: N=10 is 9 chat workspaces, each a chat and a terminal.
+for. No agent runs for the chats, and a real Claude Code or Codex CLI would not be in it. N counts the launch workspace: N=10 is 9 chat workspaces, each a chat and a terminal.
 
 So every run also says where the memory is (report.json `breakdown`, and report-only rows under
 memory.app_agents.breakdown., perf-cron.py REPORT_ONLY_ROW_RE): the footprint per process kind empty and at each full
@@ -46,7 +46,6 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-FAKE_AGENT = "cmux-tui/crates/acpmux/tests/fake_agent.py"
 TOTAL_FLOOR_MB = 50.0  # the empty app's launch-to-launch spread was 849-941 MB (ram-baseline, 2026-11-08)
 
 
@@ -370,7 +369,7 @@ def bench_cmd(args: argparse.Namespace, raw: str) -> list[str]:
     --no-app-vm: the app process is the largest kind of the empty app (ram-baseline, CMUX-571), and only a stored
     vmmap says which of its regions grew."""
     cmd = [sys.executable, os.path.join(HERE, "bench_memory.py"), "--app", args.app, "--workspaces", args.agents,
-           "--mix", "terminal+chat", "--fake-agent", os.path.join(ROOT, FAKE_AGENT), "--settle", args.settle,
+           "--mix", "terminal+chat", "--settle", args.settle,
            "--measure", args.measure, "--top", "8", "--js-heap", "--gpu", "--out", raw]
     if float(args.settled_at or 0) > 0:
         cmd += ["--settled-at", args.settled_at]

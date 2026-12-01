@@ -174,9 +174,6 @@ try:
     rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "launch-3-fixture.png")})
 finally:
     quit_app(pid)
-    acp = "%s/.acpmux/builds/com.cmuxterm.app.debug.%s" % (home, re.sub(r"[^a-z0-9]+", ".", opts.tag.lower()).strip("."))
-    subprocess.run([f"{app}/Contents/Resources/bin/acpmux", "daemon", "shutdown", "--end-agents"], capture_output=True,
-                   env=dict(os.environ, ACPMUX_HOME=acp, ACPMUX_SOCKET=f"{acp}/acpmux.sock"))
 
 print(f"{len(failures)} failed: {failures}" if failures else "all checks passed", flush=True)
 sys.exit(1 if failures else 0)

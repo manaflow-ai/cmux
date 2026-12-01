@@ -1,7 +1,6 @@
 {
  "rust": {
   "exit": {
-   "acpmux": 6,
    "chatmux-relay": 12,
    "cmux-app-host": 1,
    "cmux-browser-host": 2,
@@ -9,8 +8,6 @@
    "cmux-tui": 1
   },
   "expect": {
-   "acpmux": 3,
-   "acpmux-tui": 2,
    "chatmux-relay": 81,
    "cmux-app-host": 2,
    "cmux-browser-host": 1,
@@ -25,14 +22,12 @@
    "cmux-wg": 3
   },
   "panic_macro": {
-   "acpmux": 2,
    "chatmux-relay": 1,
    "cmux-remote": 11,
    "cmux-tui": 33,
    "cmux-tui-core": 24
   },
   "unwrap": {
-   "acpmux": 104,
    "chatmux-relay": 7,
    "cmux-remote": 4,
    "cmux-terminal-client": 30,
@@ -93,14 +88,12 @@
  "waived": {
   "rust": {
    "exit": {
-    "acpmux": 9,
     "cmux-browser-host": 4,
     "cmux-rd-host": 1,
     "cmux-tui": 1,
     "cmux-tui-core": 4
    },
    "expect": {
-    "acpmux": 14,
     "cmux-config": 2,
     "cmux-layout-reducer": 4,
     "cmux-local-auth": 2,
@@ -109,16 +102,13 @@
     "cmux-unix-socket": 1
    },
    "panic_macro": {
-    "acpmux": 2,
     "cmux-pane-protocol": 1,
     "cmux-scope": 1,
     "cmux-server": 1,
     "cmux-tui": 1,
     "cmux-tui-core": 3
    },
-   "unwrap": {
-    "acpmux": 7
-   }
+   "unwrap": {}
   },
   "swift": {
    "dynamic_dispatch": {
@@ -141,11 +131,9 @@
     "CmuxEgress": 1,
     "CmuxHomeCore": 2,
     "CmuxNextAgentActivity": 1,
-    "CmuxNextAgentList": 2,
     "CmuxNextAgentPane": 5,
     "CmuxNextApp": 5,
     "CmuxNextChromiumRuntime": 1,
-    "CmuxNextCloud": 1,
     "CmuxNextCompat": 11,
     "CmuxNextCrashReporting": 11,
     "CmuxNextDaemon": 1,

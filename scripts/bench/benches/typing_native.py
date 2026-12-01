@@ -1,6 +1,6 @@
 """typing-native: native typing under load; ingests the typing-frame report into cmux-bench.
 
-The web composer bench is `typing` (benches/typing.py); this one reads the native Mac harness, which
+This one reads the native Mac harness (the web composer bench `typing` went with the acpmux pane), which
 measures what the browser clock cannot (native key admission, physical frames, L4/L5, daemon wakeups).
 
 The GUI harness remains ``scripts/cmux-next/typing-frame-bench.py`` and is run by

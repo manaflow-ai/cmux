@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by a measure script whose bench builds a tagged cmux-next app (chat-open.sh, cef-tab.sh): with
+# Sourced by a measure script whose bench builds a tagged cmux-next app (cef-tab.sh): with
 # --build-at=SHA the app is built at SHA, a pull request's head or a base, while the bench itself is this
 # checkout's. The fleet controller runs an unlisted scripts/measure script only at a commit on feat-cmux-next or
 # main, so before this a pull request's head could not be an arm of these benches (cmux#44487's first Chromium

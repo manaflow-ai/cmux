@@ -530,7 +530,7 @@ stores), copied to a 0600 file in the step's output for the run and removed afte
 ledger, its log and the printed table are `stage-table/` in evidence.tar.gz.
 
 cmux's Present and Total cells need a visible pane, so each half also builds a DEV cmux NEXT app at the
-step's commit (`scripts/reload.sh --tag stagetable`, the build `chat-open.sh` does; logs
+step's commit (`scripts/reload.sh --tag stagetable`; logs
 `app-build-host.log`, `app-build-viewer.log`). The viewer half passes its app as `--app-viewer` and the
 host half's as `--app-host-app`. The host app is started as a direct child of the step, so it shares the
 launcher's Screen Recording grant, signs in to the device hub, turns sharing on, and approves the viewer's
@@ -607,4 +607,4 @@ own checkout's code. Do not install the launcher on a Mac where that is not true
 `scripts/measure/NAME.sh --granted FILE` in place of the targets, after the same grant check and, where the
 step's processes hold no grants, inside the launcher. It is for a measure step whose own tool captures
 windows and posts keys; NAME comes from the list in `screen-stream-eval.sh` (today
-`claude-code-key-latency`), never a path, and the trust line above is unchanged.
+none: `claude-code-key-latency` was removed with acpmux), never a path, and the trust line above is unchanged.

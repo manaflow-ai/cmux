@@ -5,8 +5,7 @@
 # scripts/cmux-next/update-harness/idle_e2e.py runs a copy of it as v1 with updates.installWhenIdle on (setting=on, the
 # opt-in) or unset (setting=unset, for a build where installing when idle is the default)
 # (installWhenIdleMinutes 1) and serves a newer copy on a loopback appcast. The head must install by itself only after
-# the running agent turn ended, the unsent draft was cleared and the idle time passed, with every agent host kept
-# (counts and pids before and after); the base, without the setting, is the control: nothing installs.
+# the idle time passed since the last input; the base, without the setting, is the control: nothing installs.
 #   cmux-ci run --class exclusive --measurement --label measure --display \
 #     --script scripts/measure/update-idle-e2e.sh --ref <a commit with this file> \
 #     --arg=base=<sha> --arg=head=<sha> [--arg=rounds=1] [--arg=idle_minutes=1] [--arg=control=1] \
@@ -62,7 +61,6 @@ main() {
     fetch_checkout "$sha" || exit 3
     build_app "$out" "$side" || { git -c advice.detachedHead=false checkout --quiet --detach "$checkout"; exit 3; }
   done
-  # The fake agent the harness drives comes from this checkout (fake_agent.py beside acpmux's tests).
   git -c advice.detachedHead=false checkout --quiet --detach "$head" || exit 3
   run_side() {
     local side="$1" round="$2" expect=install
@@ -71,7 +69,7 @@ main() {
     echo "UIE-ROUND $round $side expect=$expect"
     GITHUB_WORKSPACE="$PWD" scripts/ci/frame-pacing/console-session.sh python3 -I "$tools/update-harness/idle_e2e.py" \
       --app "$out/$side/cmux DEV $tag.app" --tag "$tag" --out "$out/run-$side-$round" --expect "$expect" \
-      --idle-minutes "$idle" --install-when-idle "$setting" --fake-agent "$PWD/cmux-tui/crates/acpmux/tests/fake_agent.py" \
+      --idle-minutes "$idle" --install-when-idle "$setting" \
       2>&1 | tee -a "$out/run.log" | sed "s/^/[$side] /"
     local status=${PIPESTATUS[0]}
     python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print("UIE", sys.argv[2], sys.argv[3], json.dumps({k: r.get(k) for k in ("expect","passed","failure","counts","verdicts","version_before","version_after","install_after_last_input_s")}))' \
@@ -114,7 +112,10 @@ build_app() {
   # Build the changed rule into the test bundle; the checked-in binary pin may predate it.
   measure_quiet "UIE FFI build $side" "$out/build-$side.log" env CMUX_APP_FFI_OUT="$out/ffi-$side" ./scripts/cmux-next/build-app-ffi.sh \
     || { echo "UIE FFI build $side failed" >&2; return 3; }
-  measure_quiet "UIE acpmux build $side" "$out/build-$side.log" env CMUX_FLEET_BUILD_TAG="$tag" ./scripts/cmux-next/build-acpmux.sh || { echo "UIE acpmux build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
+  # acpmux only at a commit that still has it (removed from cmux-next later).
+  if [[ -x scripts/cmux-next/build-acpmux.sh ]]; then
+    measure_quiet "UIE acpmux build $side" "$out/build-$side.log" env CMUX_FLEET_BUILD_TAG="$tag" ./scripts/cmux-next/build-acpmux.sh || { echo "UIE acpmux build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
+  fi
   measure_quiet "UIE app build $side" "$out/build-$side.log" env CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --no-global-cli-links --config bench \
     || { echo "UIE app build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/build-$side.log" | tail -n 1)"

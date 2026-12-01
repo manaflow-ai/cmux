@@ -8,8 +8,7 @@ The person's part goes in over VNC only (real keyboard and pointer events) and i
 VNC frames read with OCR (onboarding/vmeye.swift on the host). No terminal command, no AppleScript,
 no TCC edit and no relaunch: the check plays the person, the one who answers cmux's cards and the
 System Settings prompts it opens. SSH is used for the harness's own part only, never to enable
-anything: it puts the DMG in ~/Downloads with the quarantine a browser download has, registers the
-scripted agent's harness before cmux first starts, starts the agent's turn, and reads results.
+anything: it puts the DMG in ~/Downloads with the quarantine a browser download has, and reads results.
 
 Steps (each one ok/FAIL in result.json with its person actions, seconds and a still shot-<step>.png):
   install      open the DMG from Downloads in Finder, drag cmux NEXT to Applications, open it from
@@ -23,9 +22,6 @@ Steps (each one ok/FAIL in result.json with its person actions, seconds and a st
   cu_ready     the window says "Computer Use is ready." and Done closes it
   screen_sharing  the palette's "Screen Sharing" page turns on sharing this Mac (needs a signed-in
                cmux account: without one the step fails and says so)
-  agent        a scripted agent (onboarding/agent.swift, no model) clicks Calculator to 6 x 7 = 42,
-               types into TextEdit and drag-selects that line, both apps in the background: no
-               focus steal
   no_relaunch  cmux's pid is the one that first opened (it never quit or relaunched)
 
 The person's effort is counted: every click, drag, key chord and typed string is one action, a
@@ -64,7 +60,6 @@ GUEST_WORK = "/Users/admin/onboarding"
 GUEST_DMG = "/Users/admin/Downloads/cmux-NEXT.dmg"
 TCC_LOG = f"{GUEST_WORK}/tcc-log.ndjson"
 TCC_PID = f"{GUEST_WORK}/tcc-log.pid"
-HARNESS = "onbagent"
 # The reference count of person actions per step (cmuxterm-hq#7146, "the best flow").
 REFERENCE = {"cu_open": 1, "cu_ax": 3, "cu_screen": 3, "cu_ready": 0}
 
@@ -74,7 +69,6 @@ p.add_argument("--ssh-opt", action="append", default=[])
 p.add_argument("--vnc", required=True)
 p.add_argument("--dmg", required=True)
 p.add_argument("--vmeye", required=True)
-p.add_argument("--agent", required=True, help="the agent binary (agent.swift, compiled on the host)")
 p.add_argument("--nightly-build", default="")
 p.add_argument("--out", required=True)
 opts = p.parse_args()
@@ -206,10 +200,6 @@ def grant(row: dict, line_pattern: str, done_pattern: str) -> None:
     eyes.wait(done_pattern, 30)
 
 
-def acpmux_home() -> str:
-    return f"/Users/admin/.acpmux/builds/{BUNDLE_ID}"
-
-
 def read_app_from_dmg() -> None:
     """The app's name and bundle id, read from the DMG in the guest (attached hidden, read, detached)
     before the person opens it. Keeps the module's defaults when it cannot be read."""
@@ -256,19 +246,15 @@ def collect_tcc() -> dict:
 
 def main() -> int:
     os.makedirs(opts.out, exist_ok=True)
-    # Harness part (SSH): the DMG as a browser download leaves it, and the agent's harness.
+    # Harness part (SSH): the DMG as a browser download leaves it.
     subprocess.run([*SCP, opts.dmg, f"{opts.ssh}:{GUEST_DMG}"], check=True, timeout=600)
     read_app_from_dmg()
-    guest(f"mkdir -p {GUEST_WORK} {shlex.quote(acpmux_home())}")
+    guest(f"mkdir -p {GUEST_WORK}")
     # tccd's log for the whole run, and the TCC.db rows before anything ran (tcc.py).
     tcc_before.update(read_tcc_dbs())
     guest(tcc.start_command(TCC_LOG, TCC_PID))
-    subprocess.run([*SCP, opts.agent, f"{opts.ssh}:{GUEST_WORK}/onbagent"], check=True, timeout=60)
-    config = {"harnesses": {HARNESS: {"argv": [f"{GUEST_WORK}/onbagent"],
-                                      "env": {"ONB_OUT": GUEST_WORK}, "description": "onboarding check's scripted agent"}}}
     quarantine = "0081;%08x;Safari;" % int(time.time())
-    guest(f"xattr -w com.apple.quarantine '{quarantine}' {shlex.quote(GUEST_DMG)} && "
-          f"printf %s {shlex.quote(json.dumps(config))} > {shlex.quote(acpmux_home())}/config.json")
+    guest(f"xattr -w com.apple.quarantine '{quarantine}' {shlex.quote(GUEST_DMG)}")
     first_pid = None
 
     @step("install")
@@ -372,24 +358,6 @@ def main() -> int:
         answer_macos_prompts(row, 6)
         eyes.wait(r"Allow Mac Screen", 30)
 
-    @step("agent")
-    def _(row):
-        acpmux = f"/Applications/{APP}.app/Contents/Resources/bin/acpmux"
-        res = guest(f"cd {GUEST_WORK} && ACPMUX_HOME={shlex.quote(acpmux_home())} {shlex.quote(acpmux)} exec -m {HARNESS} "
-                    f"--cwd {GUEST_WORK} --policy approve-all --timeout 240 'use Calculator and TextEdit in the background'",
-                    timeout=300)
-        row["exec_exit"] = res.returncode
-        out = guest(f"cat {GUEST_WORK}/agent-result.json").stdout
-        try:
-            result = json.loads(out)
-        except ValueError:
-            result = {}
-        with open(os.path.join(opts.out, "agent-result.json"), "w") as f:
-            json.dump(result or {"exec_stdout": res.stdout[-3000:], "exec_stderr": res.stderr[-3000:]}, f, indent=1)
-        row["checks"], row["focus_steals"] = result.get("checks"), result.get("focus_steals")
-        if not result.get("ok"):
-            raise RuntimeError("agent: %s" % json.dumps({k: result.get(k) for k in ("checks", "focus_steals", "errors", "error")})[:600])
-
     @step("no_relaunch")
     def _(row):
         row["pid"] = app_pid()
@@ -414,10 +382,10 @@ def finish() -> int:
         grants = {"error": str(error)[:300]}
     person =sum(s["actions"] for s in steps if s["step"] in REFERENCE)
     ok = {s["step"]: s["ok"] for s in steps}
-    cu = ("install", "first_run", "cu_open", "cu_ax", "cu_screen", "cu_ready", "agent", "no_relaunch")
+    cu = ("install", "first_run", "cu_open", "cu_ax", "cu_screen", "cu_ready", "no_relaunch")
     result = {
         "suite": "onboarding", "nightly_build": opts.nightly_build or None,
-        "ok": all(s["ok"] for s in steps) and len(steps) == 9,
+        "ok": all(s["ok"] for s in steps) and len(steps) == 8,
         # ON1 needs both; each part has its own verdict, so a Screen Sharing FAIL (no account yet)
         # does not hide whether Computer Use got there.
         "parts": {"computer_use": all(ok.get(n) for n in cu), "screen_sharing": bool(ok.get("screen_sharing"))},

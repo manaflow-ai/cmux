@@ -5,19 +5,6 @@
       "terminalAgentMark": false
     }
   },
-  "harnessFixture": {
-    "harnesses": {
-      "claude": {
-        "argv": [
-          "python3",
-          "-I",
-          "-c",
-          "import json,sys,uuid\nfor line in sys.stdin:\n    try: m=json.loads(line)\n    except ValueError: continue\n    rid,meth=m.get('id'),m.get('method')\n    if rid is None: continue\n    if meth=='initialize': r={'protocolVersion':1,'agentInfo':{'name':'claude','title':'Claude','version':'1.0.0'},'agentCapabilities':{'loadSession':False,'promptCapabilities':{}}}\n    elif meth=='session/new': r={'sessionId':str(uuid.uuid4())}\n    elif meth=='session/prompt':\n        sid=m['params'].get('sessionId')\n        sys.stdout.write(json.dumps({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':sid,'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Here, in the chat pane.'}}}})+'\\n')\n        r={'stopReason':'end_turn'}\n    else: r={}\n    sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':rid,'result':r})+'\\n'); sys.stdout.flush()\n"
-        ],
-        "description": "A stand-in Claude agent chat that answers each prompt once (Terminal agent marks tour)"
-      }
-    }
-  },
   "steps": [
     {
       "title": "Launch",
@@ -119,25 +106,6 @@
         "codex (terminal)"
       ],
       "wait": 0.5,
-      "shot": false
-    },
-    {
-      "title": "A Claude agent chat tab beside them",
-      "cmux": [
-        "agents",
-        "chat",
-        "new",
-        "--workspace",
-        "name:Marks",
-        "--harness",
-        "claude",
-        "--name",
-        "claude-chat",
-        "--",
-        "Say hi."
-      ],
-      "wait": 2.5,
-      "optional": "the capture Mac's acpmux daemon was not up (chat.create_failed, no socket, 2026-11-25); the marks still show on the terminal tabs",
       "shot": false
     },
     {

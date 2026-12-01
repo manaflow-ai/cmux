@@ -1,5 +1,5 @@
 {
-  "title": "Error and notice states: a real restart, a terminal link blip, an unreachable host, the Feed's toast region and a refused agent start, each read back",
+  "title": "Error and notice states: a real restart, a terminal link blip, an unreachable host and the Feed's toast region, each read back",
   "steps": [
     {"title": "Launch", "wait": 3, "shot": false},
     {"title": "Toasts right after launch (expect none: no launch noise)", "rpc": {"method": "debug.toast", "params": {}}, "wait": 0.5,
@@ -44,13 +44,6 @@
     {"title": "Dismiss recovery", "rpc": {"method": "debug.dialog", "params": {"dismiss": true}}, "wait": 0.5, "shot": false, "optional": "no recovery dialog to dismiss"},
     {"title": "Toasts after the unreachable host", "rpc": {"method": "debug.toast", "params": {}}, "wait": 0.2, "shot": false,
      "readback": {"at": "windows.*.toasts", "absent": ["route candidates", "exited 255", "nodename", "Could not resolve", "error:", "os error"]}},
-    {"title": "Open an agent chat", "cmux": ["agent", "new-chat"], "wait": 5, "optional": "agent backend unavailable on this runner"},
-    {"title": "Start a chat on an agent acpmux refuses, from the pane (the agent pick's own start)", "rpc": {"method": "debug.agent_pane", "params": {"action": "new_chat", "harness": "e1-no-such-harness"}}, "wait": 1, "shot": false, "optional": "agent backend unavailable on this runner"},
-    {"title": "The refused start's card, as the pane shows it", "rpc": {"method": "debug.agent_pane", "params": {"action": "query", "selector": ".acpmux-switch-failed, .acpmux-start-failure"}}, "wait": 0.5,
-     "readback": {"at": "elements", "count": 1, "contains": ["Retry"], "within": 20,
-                  "absent": ["chat.create_failed", "unknown harness", "families:", "profiles:", "presets:", "\"code\"", "error:", "os error", "panicked"]}},
-    {"title": "Toasts after the refused agent start", "rpc": {"method": "debug.toast", "params": {}}, "wait": 0.5,
-     "readback": {"at": "windows.*.toasts", "absent": ["chat.create_failed", "unknown harness", "families:", "profiles:", "presets:", "\"code\"", "error:"]}},
     {"title": "Toasts at the end", "rpc": {"method": "debug.toast", "params": {}}, "wait": 0.5,
      "readback": {"at": "windows.*.toasts", "absent": ["error:", "os error", "exited", "errno", "panicked", "route candidates", "nodename", "chat.create_failed"]}}
   ]

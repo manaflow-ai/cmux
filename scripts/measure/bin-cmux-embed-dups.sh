@@ -27,7 +27,7 @@ if ! command -v zig >/dev/null && [ -z "${ZIG:-}${CMUX_ZIG:-}" ]; then
   zig_line="$(grep '^CMUX_ZIG=' "$zig_env" | tail -n 1 || true)"; rm -f "$zig_env"
   [ -z "$zig_line" ] || export "${zig_line?}"
 fi
-files=(cmux-tui/crates/acpmux/skills/cmux-rich-output/templates/deck.html cmux-tui/crates/cmux-app-host/schema/v2/cmux-app.schema.json schemas/theme/slots.json cmux-tui/crates/cmux-browser-host/js/guide.md cmux-tui/crates/cmux-customize-recipes/recipes/apps/tonal/agent-pane.css skills/cmux-customization/templates/my-prs/main.js)
+files=(cmux-tui/crates/cmux-app-host/schema/v2/cmux-app.schema.json schemas/theme/slots.json cmux-tui/crates/cmux-browser-host/js/guide.md cmux-tui/crates/cmux-customize-recipes/recipes/apps/tonal/agent-pane.css skills/cmux-customization/templates/my-prs/main.js)
 for side in base head; do
   tree="$root"; [[ $side == base ]] && tree="$scratch/base"
   start=$SECONDS

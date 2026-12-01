@@ -9,27 +9,15 @@
 # Run alone on a worker (it launches an app):
 #   cmux-ci run --class exclusive --measurement --label measure \
 #     --script scripts/measure/perf-10x-idle.sh --ref SHA [--arg=counts=1,10,50] [--arg=measure=60] \
-#     [--arg=agents=20,100] [--arg=purge=1] [--arg=release=MINUTES] [--arg=attribute=1] [--arg=infinite=10,100]
-#     [--arg=chat_renderer_crash=1] [--arg=vmmap=tui-daemon,app] [--arg=app=nightly|https://...dmg] [--arg=adblock=off]
+#     [--arg=attribute=1] [--arg=vmmap=tui-daemon,app] [--arg=app=nightly|https://...dmg] [--arg=adblock=off]
 # app=nightly: measure the newest published NIGHTLY (nightly-next appcast DMG) instead of building this checkout;
 # app=URL: that DMG. Nothing is built, so a run starts in minutes and measures what people run.
-# agents: also measure that many idle agent chats (one workspace each, on the
-# acpmux test agent cmux-tui/crates/acpmux/tests/fake_agent.py, its first turn
-# answered), as PERF-IDLE app-agents lines (resource-efficiency-DESIGN.md).
-# purge=1 (with one agents= count, e.g. agents=100): after the agent count, Chromium's memory purge of every hidden chat's renderer (no
-# reload; bench_memory.py --purge-hidden), sampled again as purged-N.
-# release=MINUTES (with one agents= count): agents.hiddenChats.discard on after MINUTES; the released
-# chats sampled as released-N, then 10 of them shown again and timed (PERF-IDLE-RESTORE).
-# chat_renderer_crash=1 (with agents=): the chat renderer crash test (scripts/cmux-next/chat_renderer_crash.py):
-# every chat pinned and kept loaded, chat pages per renderer at each count, then a SIGKILL of the renderer with
-# the most chat pages; it fails when more than 8 chats reload or a chat of another renderer does.
+# The agent chat parts (agents=, purge=, release=, chat_renderer_crash=, infinite=, the chat-* axes) ran on the
+# acpmux stand-in agent (fake_agent.py) and the bundle's acpmux, both removed: those arguments are refused.
 # attribute=1 (or attribute=KIND,KIND: those process kinds, default app,cef-gpu): also name what wakes the app and the Chromium GPU process in each window
 # (bench_memory.py --attribute: thread CPU, the debug.wakeups ledger and main run loop timers, live
 # pages, a stack sample after the window), as PERF-ATTR lines.
-# infinite=COUNTS: also the infinite-items run (scripts/measure/infinite-items.py, CMUX-571) on the bundle's
-# own acpmux and cmux-tui: COUNTS workspaces, each with a terminal tab and an agent chat, through simulated
-# days (days=DAYS, default 3) of switches, tab cycles, streaming turns and a sleep/wake, as INFINITE lines.
-# soak=MINUTES (soak_every=MIN, default 10; soak_agents=N, default 3 chats): one app left alone for MINUTES (CMUX-571:
+# soak=MINUTES (soak_every=MIN, default 10; soak_agents=N, default 3 terminal workspaces): one app left alone for MINUTES (CMUX-571:
 # what grows over uptime; Leo, 2026-11-21: "we need to fix the starved threads and bullshit ram being taken up NOW"):
 # bench_memory.py --idle-minutes --soak-vm, per sample the footprint of each kind (PERF-SOAK lines) and the app's and the
 # largest Chromium renderer's vmmap --summary, footprint and heap (SOAK-VM lines; diff idle-launch against the last
@@ -44,8 +32,8 @@
 # adblock=off: browser.builtInAdBlocker false on top of settings= (merged, either order), for a controller that
 # refuses JSON in an arg. print_settings=1: print the --config JSON the app would launch with, then exit.
 # (an A/B of the built-in uBlock Origin's writes; the app's default is unchanged).
-# axes=AXIS,AXIS (chat-hidden, chat-visible, terminal-hidden, terminal-visible, page-hidden, page-visible;
-# axes=all for the first four, axes=pages for the two page axes): what one
+# axes=AXIS,AXIS (terminal-hidden, terminal-visible, page-hidden, page-visible;
+# axes=all for the first two, axes=pages for the two page axes): what one
 # more idle item costs, per process (bench_memory.py --axis, one fresh app each): idle CPU %, footprint, RSS,
 # wakeups/s, disk bytes written and read per hour (proc_pid_rusage) and the GPU's utilization (ioreg; the Mac
 # has no per-process GPU time or frame count there, so the GPU process's CPU is its own row). Hidden axes sample
@@ -67,34 +55,29 @@
 set -euo pipefail
 counts="1,10,50"
 measure=60
-agents=""
-infinite="" days=3 soak="" soak_every=10 soak_agents=3
+soak="" soak_every=10 soak_agents=3
 axes="" items="1,10,100" visible_items="1,4,10" settled=90
 settings_json="" adblock_off="" print_settings=""
-published_app="" reload_config=() purge=() release=() attribute=() crash_env=() vmmap=() settings=()
+published_app="" reload_config=() attribute=() vmmap=() settings=()
 for arg in "$@"; do
   case "$arg" in
     --config=*) reload_config=(--config "${arg#--config=}") ;;
     app=nightly|app=https://*) published_app="${arg#app=}" ;;
     counts=*) counts="${arg#counts=}" ;;
     measure=*) measure="${arg#measure=}" ;;
-    agents=*) agents="${arg#agents=}" ;;
-    infinite=*) infinite="${arg#infinite=}" ;;
+    agents=*|infinite=*|days=*|purge=*|release=*|chat_renderer_crash=*)
+      echo "perf-10x-idle.sh: $arg measured agent chats on acpmux, which was removed" >&2; exit 2 ;;
     soak=*) soak="${arg#soak=}" ;;
     soak_every=*) soak_every="${arg#soak_every=}" ;;
     soak_agents=*) soak_agents="${arg#soak_agents=}" ;;
-    days=*) days="${arg#days=}" ;;
-    purge=1) purge=(--purge-hidden) ;;
-    release=*) release=(--release-hidden-chats "${arg#release=}") ;;
     attribute=1) attribute=(--attribute) ;;
     attribute=*) attribute=(--attribute --attribute-kinds "${arg#attribute=}") ;;
-    chat_renderer_crash=1) crash_env=(CMUX_BENCH_CHAT_RENDERER_CRASH=1) ;;
     fs_usage=1) export CMUX_BENCH_FS_USAGE=1 ;;
     vmmap=*) vmmap=(--vmmap-kinds "${arg#vmmap=}") ;;
     settings=*) settings_json="${arg#settings=}" ;;
     adblock=off) adblock_off=1 ;;
     print_settings=1) print_settings=1 ;;
-    axes=all) axes="chat-hidden,chat-visible,terminal-hidden,terminal-visible" ;;
+    axes=all) axes="terminal-hidden,terminal-visible" ;;
     axes=pages) axes="page-hidden,page-visible" ;;
     axes=*) axes="${arg#axes=}" ;;
     items=*) items="${arg#items=}" ;;
@@ -103,6 +86,7 @@ for arg in "$@"; do
     *) echo "perf-10x-idle.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
+[[ ",$axes," != *,chat-* ]] || { echo "perf-10x-idle.sh: the chat axes measured agent chats on acpmux, which was removed" >&2; exit 2; }
 if [[ -n "$adblock_off" ]]; then
   settings_json="$(python3 -I -c 'import json, sys
 c = json.loads(sys.argv[1] or "{}")
@@ -216,8 +200,8 @@ PY
 fi
 if [[ -n "$soak" ]]; then
   echo "PERF-IDLE-LOAD soak $(uptime | sed 's/.*load averages*: //')"
-  logged "$work/soak.log" python3 scripts/cmux-next/bench_memory.py --app "$app" --workspaces "$soak_agents" --mix terminal+chat \
-    --fake-agent cmux-tui/crates/acpmux/tests/fake_agent.py --settle 20 --measure 30 --top 8 --js-heap \
+  logged "$work/soak.log" python3 scripts/cmux-next/bench_memory.py --app "$app" --workspaces "$soak_agents" --mix terminal \
+    --settle 20 --measure 30 --top 8 --js-heap \
     --idle-minutes "$soak" --sample-minutes "$soak_every" --soak-vm \
     --out "$work/soak.json" || { status=$?; tail -n 60 "$work/soak.log"; }
   grep -E '^SOAK-VM |^== soak|^   [a-z-]+ +[-+0-9.]+ MB|JS heap' "$work/soak.log" || true
@@ -244,9 +228,6 @@ if [[ -n "$axes" ]]; then
       *-hidden) axis_args+=(--settled-wait "$settled") ;;
       *-visible) axis_args=(--axis "$axis" --items "$visible_items") ;;
     esac
-    case "$axis" in
-      chat-*) axis_args+=(--fake-agent cmux-tui/crates/acpmux/tests/fake_agent.py) ;;
-    esac
     python3 scripts/cmux-next/bench_memory.py --app "$app" "${axis_args[@]}" --gpu \
       --settle 20 --measure "$measure" --top 8 ${settings[@]+"${settings[@]}"} \
       --out "$work/axis-$axis.json" > "$work/axis-$axis.log" 2>&1 || { status=$?; tail -n 60 "$work/axis-$axis.log"; }
@@ -262,55 +243,5 @@ if [[ -n "$axes" ]]; then
       --machine "$(git rev-parse HEAD) on $(scutil --get ComputerName 2>/dev/null || hostname), measure=${measure}s settled=${settled}s" \
       ${axis_reports[@]+"${axis_reports[@]}"} | sed 's/^/PERF-IDLE-AXES /' || status=$?
   fi
-fi
-if [[ -n "$agents" ]]; then
-  echo "PERF-IDLE-LOAD agents $(uptime | sed 's/.*load averages*: //')"
-  logged "$work/agents.log" env ${crash_env[@]+"${crash_env[@]}"} python3 scripts/cmux-next/bench_memory.py --app "$app" --workspaces "$agents" --mix terminal+chat \
-    --fake-agent cmux-tui/crates/acpmux/tests/fake_agent.py \
-    --settle 20 --measure "$measure" --top 8 --gpu ${purge[@]+"${purge[@]}"} ${release[@]+"${release[@]}"} \
-    ${attribute[@]+"${attribute[@]}"} ${settings[@]+"${settings[@]}"} --out "$work/agents.json" || { status=$?; tail -n 60 "$work/agents.log"; }
-  grep '^PERF-ATTR ' "$work/agents.log" | sed 's/^PERF-ATTR /PERF-ATTR app-agents /' || true
-  grep '^PERF-IDLE-WAKES ' "$work/agents.log" | sed 's/^PERF-IDLE-WAKES /PERF-IDLE-WAKES app-agents /' || true
-  python3 - "$work/agents.json" <<'PY' || status=$?
-import json, sys
-data = json.load(open(sys.argv[1]))
-for s in data.get("samples", []):
-    for kind, e in s["kinds"].items():
-        print(f"PERF-IDLE app-agents {s['label']} agents={s['workspaces']} kind={kind} n={e['count']} cpu_pct={e.get('cpu_pct')} "
-              f"wakeups_per_s={e.get('wakeups_per_s')} rss_mb={e['rss_mb']} footprint_mb={e['footprint_mb']} "
-              f"disk_write_mb_per_h={e.get('disk_write_mb_per_h')} logical_write_mb_per_h={e.get('logical_write_mb_per_h')}")
-    if s.get("gpu"):
-        print(f"PERF-IDLE-GPU app-agents {s['label']} {json.dumps(s['gpu'])}")
-    # Each process that wrote in the window, by pid: which of a kind's processes (two acpmux daemons and a host
-    # share kind acpmux-daemon) holds the bytes, when no file's mtime moved to name it (goal idle-gpu-disk).
-    for p in s.get("processes", []):
-        if (p.get("disk_write_mb_per_h") or 0) >= 0.1 or (p.get("logical_write_mb_per_h") or 0) >= 0.1:
-            print(f"PERF-IDLE-WRITER app-agents {s['label']} kind={p['kind']} pid={p['pid']} "
-                  f"disk_write_mb_per_h={p.get('disk_write_mb_per_h')} logical_write_mb_per_h={p.get('logical_write_mb_per_h')} "
-                  f"command={json.dumps(p.get('command', ''))}")
-    if s.get("fs_usage"):
-        print(f"PERF-IDLE-FSUSAGE app-agents {s['label']} {json.dumps(s['fs_usage'])}")
-    if s.get("files_written"):
-        print(f"PERF-IDLE-FILES app-agents {s['label']} {json.dumps(s['files_written'])}")
-    if "chat_renderers" in s:
-        print(f"CHAT-RENDERERS {s['label']} agents={s['workspaces']} {json.dumps(s['chat_renderers'])}")
-    if "cef_pages" in s:
-        print(f"PERF-IDLE-RELEASED {s['label']} cmux_pages={json.dumps(s['cef_pages'])}")
-if data.get("gpu_no_app"):
-    print(f"PERF-IDLE-GPU app-agents no-app {json.dumps(data['gpu_no_app'])}")
-if "chat_renderer_crash" in data:
-    print(f"CHAT-RENDERERS-CRASH {json.dumps(data['chat_renderer_crash'])}")
-if "restore" in data:
-    print(f"PERF-IDLE-RESTORE {json.dumps({k: v for k, v in data['restore'].items() if k != 'opens'})}")
-    # Each restored chat's trace (marks, surface changes, note): why a restore has no first-content time.
-    for o in data["restore"].get("opens", []):
-        print(f"PERF-IDLE-RESTORE-OPEN {json.dumps(o)}")
-PY
-fi
-if [[ -n "$infinite" ]]; then
-  echo "PERF-IDLE-LOAD infinite $(uptime | sed 's/.*load averages*: //')"
-  python3 scripts/measure/infinite-items.py --acpmux "$app/Contents/Resources/bin/acpmux" --tui "$tui" \
-    --counts "$infinite" --days "$days" --root-dir "$state_root" --out "$work/infinite.json" \
-    2> "$work/infinite.log" || { status=$?; tail -n 40 "$work/infinite.log"; }
 fi
 exit "$status"

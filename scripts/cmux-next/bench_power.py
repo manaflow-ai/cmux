@@ -44,66 +44,10 @@ Run it with "browser": {"freezeHiddenTabs": 5} and once each with
 the app's own switch time (debug.tab_switch) and the time until the page runs
 script again (live_ms), plus the app's cold-show and prewarm counts.
 
-`loaded` (run it alone) is the shared idle-cost bench: a heavy user's load
-(idle_cost_load.py: 3000 chats in the daemon's list, 60% closed; 20 remote and
-5 local open chats, 3 of them streaming; 10 Chromium tabs; Home and New Tab),
---settle seconds, then --measure idle seconds sampled once a second from
-outside (proc_pid_rusage and proc_pidinfo, which wake nothing). Per process
-and per role (app, each Chromium renderer by the page it hosts, from
-`debug.cef_pages` on bench and DEV builds, cef-gpu, WebKit, acpmux
-daemon): phys_footprint, CPU % average and p95 over the 1 s steps, idle and
-interrupt wakeups/s, main-thread CPU %. Prints PERF-IDLE-COST lines and
-Performance-table rows; the JSON goes to --out. Two runs side by side:
-  bench_power.py --compare BEFORE.json AFTER.json
-One command on the fleet:
-  cmux-ci run --class exclusive --measurement --label measure \\
-    --script scripts/measure/perf-idle-power.sh --ref SHA \\
-    --arg=scenarios=loaded --arg=config=bench --artifact artifacts/perf-idle-power.json
-
-`many-chats` (run it alone) is Leo's workload for the main thread (2026-11-21: 214 agent chat tabs,
-13 browsers, chats streaming, a New Tab page): 190 stored idle chats (no agent process) and 10
-live local chats, each opened in its own workspace and shown once, the 10 live ones streaming 400-byte
-chunks 10 times a second through the window, 13 Chromium tabs, then the window left on the New Tab
-page; 60 s settle, 60 s measured.
-Besides the per-process rows it reads `debug.hangs` through the window (main-thread stalls of 50 ms
-and more, the watchdog's default threshold, cleared at the window's start, read every 2 s by
-sequence so no record is lost to the log's 128 slots) and reports the app's main-thread CPU % (busy
-%), stalls over 100 ms and over 250 ms, the longest, and their total; then, after the window, a
-10 s `sample` of the app for the main thread's call tree (attribution only, never in the numbers).
-Prints `PERF-MANY-CHATS {json}` and a table between PERF-MANY-CHATS-TABLE-BEGIN and -END;
-perf-budgets.py --only many_chats maps it to budget rows. Two runs side by side: --compare.
-  cmux-ci run --class exclusive --measurement --label measure \\
-    --script scripts/measure/perf-idle-power.sh --ref SHA --arg=scenarios=many-chats \\
-    --arg=config=bench --artifact artifacts/perf-idle-power.json
-
-`relaunch-reconnect` (run it alone) quits and relaunches the app with agent chats open, one
-streaming, and times each phase from process start to the shown chat's first live event
-(bench_relaunch_reconnect.py; --load-local sets its chats, 6 by default):
-  cmux-ci run --class exclusive --measurement --display --label measure \\
-    --script scripts/measure/perf-idle-power.sh --ref SHA --arg=scenarios=relaunch-reconnect \\
-    --arg=config=bench --artifact artifacts/perf-idle-power.json
-
-`relaunch-first-paint` (run it alone) is that bench as the person sees the first launch after an
-update: an idle chat with a long transcript shown beside a terminal and a browser pane, relaunched
-warm and as the next version of itself (warm,new-version), timing from the window's first frame
-(a) the terminal's content, (b) the browser's first paint, (c) the chat's rows on screen and (d) the
-chat settled with no layout shift after it (bench_relaunch_reconnect.py --shown idle --browser):
-  cmux-ci run --class exclusive --measurement --display --label measure \\
-    --script scripts/measure/perf-idle-power.sh --ref SHA --arg=scenarios=relaunch-first-paint \\
-    --arg=config=bench --artifact artifacts/perf-idle-power.json
-
-`idle-chats` (run it alone) is the same bench at the idle-CPU stop condition (Leo, 2026-11-03:
-"im at 100% cpu rn"; done when every process idles under 5% CPU with about 40 chats open):
-40 local chats on the app's own daemon, each answered once and shown once in its own workspace,
-nothing streaming, no browser tabs, the same 3000-chat list; 60 s settle, then 120 s measured.
-Every --load-*, --settle and --measure flag still overrides it. Besides the PERF-IDLE-COST lines
-it prints one row per process (role, CPU % avg and p95, wakeups/s, main-thread CPU %, footprint,
-and whether it is over --process-budget, 5% by default) between PERF-IDLE-CHATS-TABLE-BEGIN and
--END, and a `PERF-IDLE-CHATS verdict=PASS|OVER` line naming the busiest process. The verdict
-reports; it never fails the step. The Markdown also goes into the JSON (`markdown`) and to --md.
-  cmux-ci run --class exclusive --measurement --label measure \\
-    --script scripts/measure/perf-idle-power.sh --ref SHA \\
-    --arg=scenarios=idle-chats --arg=config=bench --artifact artifacts/perf-idle-power.json
+The agent chat scenarios (`loaded`, `idle-chats`, `many-chats`, `many-chats-minimized`, `many-chats-heavy`,
+`relaunch-reconnect`, `relaunch-first-paint`) ran their chats on the acpmux test agent (idle_cost_load.py,
+bench_relaunch_reconnect.py) and the bundle's acpmux, both removed: they are refused. Their pure helpers (the
+per-process table, --compare of two older runs' JSON) remain.
 """
 from __future__ import annotations
 
@@ -894,115 +838,6 @@ def idle_profile(sock: str, pages: list[dict], seconds: float) -> list[dict]:
     return out
 
 
-def run_loaded(args):
-    """An idle-cost scenario (`loaded` or `idle-chats`, see the module): load, settle, measure, report."""
-    label = getattr(args, "scenario", "loaded")
-    import idle_cost_load as load
-    base = serve()
-    signal.signal(signal.SIGTERM, bm.interrupted)
-    wipe_state(args.app)
-    root = tempfile.mkdtemp(prefix="idle-cost-")
-    agent = os.path.join(HERE, "idle_cost_agent.py")  # fake_agent.py plus the `stream:` prompt
-    peer, results, scratch = load.PeerDaemon(args.app, root, agent), [], None
-    counts = {"remote": args.load_remote, "local": args.load_local, "streaming": args.load_streaming,
-              "tabs": args.load_tabs, "rate": args.stream_rate, "chunk": args.stream_chunk or 0,
-              "seeded": load.seeded_idle_ids(args.load_sessions, args.load_closed, args.load_seeded_open or 0),
-              "show": "newtab" if label.startswith("many-chats") else "chat",
-              "pin": args.load_pin or 0, "split": args.load_split or 0,
-              "title": args.retitle_bytes or 0, "title_rate": args.retitle_rate or 0}
-    stream_s = args.settle + args.measure + 900  # the replies stream through the whole window
-    try:
-        # The remote machine first: it writes the chats the app's store is seeded with.
-        peer.start()
-        seeded = load.seed_store(os.path.join(root, "acpmux"), args.load_sessions, args.load_closed, *peer.templates())
-        env = dict(item.split("=", 1) for item in args.env)
-        env["ACPMUX_HOME"] = os.path.join(root, "acpmux")
-        pid, sock, scratch = bm.launch(args.app, json.loads(args.config), env)
-        app = bm.App(args.app, sock)
-        reached = load.open_load(app, args.app, agent, peer,
-                                 lambda i: base.replace("127.0.0.1", f"t{i}.localhost") + f"/static.html?n={i}",
-                                 counts, stream_s)
-        reached.update(seeded)
-        print(f"PERF-IDLE-COST-LOAD {json.dumps(reached)}", flush=True)
-        # sleep-ok: benchmark protocol, the fixed --settle s of idle (hidden pages freeze, startup work decays) so runs compare
-        time.sleep(args.settle)
-        pages = (rpc(sock, "debug.cef_pages") or {}).get("pages")
-        roles = renderer_roles(pages or [], bm.owned(pid, args.app))
-        if label.startswith("many-chats"):
-            reached["live_pages"] = live_pages(sock)  # what HiddenChatPages left live after the settle
-        if label.startswith("many-chats") and args.window == "minimized":
-            # Every page hidden to its own document (the window minimized), then a settle for the change to apply.
-            reached["window"] = "minimized" if not refused(app.run("minimizeWindow")) else "minimize refused"
-            time.sleep(10)  # test script: the minimize and its page visibility changes settle
-        pushes_before = page_pushes(sock) if label.startswith("many-chats") else None
-        pushes_at = time.monotonic()
-        time.sleep(5)  # test script: the debug read's own work ends before the window
-        hangs = HangWatch(sock).start() if label.startswith("many-chats") else None
-        result = measure_processes(pid, args.app, label, args.measure, roles, peer.pids())
-        result["load"] = reached
-        if hangs:
-            result["hangs"] = hangs.finish()
-            # The page bridges' push counters across the window (and the 5 s before it); None on a build without them.
-            result["pushes"] = push_summary(pushes_before, page_pushes(sock), time.monotonic() - pushes_at)
-            print(f"PERF-MANY-CHATS-PUSHES {json.dumps(result['pushes'])}", flush=True)
-            rows = many_chats_rows(result)
-            result["many_chats"] = rows
-            print(f"PERF-MANY-CHATS {json.dumps({**rows, 'hangs': result['hangs'], 'load': reached})}", flush=True)
-            # After the window: where the main thread's time goes (attribution, not in the numbers).
-            result["main_sample"] = native_sample(pid, "app", 10)
-        if label == "idle-chats":
-            # After the window, so it costs the measurement nothing: what the shown chat's page asks
-            # for while nobody touches it, by call site (idleProbe.ts), for the idle loop's source.
-            # A 3.5 s window: a Chromium page's script call ends at 5 s (Runtime.evaluate).
-            probe = rpc(sock, "debug.agent_pane", {"action": "idle_probe", "ms": 3500}, timeout=20)
-            result["idle_probe"] = probe
-            print(f"PERF-IDLE-PROBE {json.dumps(probe)[:20000]}", flush=True)
-            pages_now = (rpc(sock, "debug.cef_pages") or {}).get("pages") or []
-            result["pages"] = pages_now
-            result["idle_profile"] = idle_profile(sock, pages_now, 10)
-            print(f"PERF-IDLE-PROFILE {json.dumps(result['idle_profile'])[:20000]}", flush=True)
-            # A page's script and tasks can read 0 while its renderer's main thread still burns: a native
-            # sample of each renderer over 1% names that work.
-            busy = [row for row in result["processes"] if row["kind"] == "cef-renderer" and row["cpu_pct"] > 1][:3]
-            result["native_samples"] = [native_sample(row["pid"], row["role"], 8) for row in busy]
-            for entry in result["native_samples"]:
-                print(f"PERF-IDLE-SAMPLE pid={entry['pid']} role={entry['role']!r}\n{entry.get('main', entry.get('error'))}", flush=True)
-        result["renderer_roles"] = "debug.cef_pages" if pages is not None else "none (a build without debug.* methods)"
-        sha = subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True).stdout.strip()
-        model = subprocess.run(["sysctl", "-n", "hw.model"], capture_output=True, text=True).stdout.strip()
-        result["harness"] = f"bench_power.py {label} @{sha or '?'} {model}, {int(args.measure)} s"
-        result["markdown"], result["budget"] = idle_cost_markdown(result, args.process_budget)
-        results.append(result)
-        print("PERF-IDLE-COST-TABLE-BEGIN")
-        print("\n".join(perf_rows(result, None, result["harness"])))
-        print("PERF-IDLE-COST-TABLE-END", flush=True)
-        if label.startswith("many-chats"):
-            print("PERF-MANY-CHATS-TABLE-BEGIN")
-            print("\n".join(row for row in perf_rows(result, None, result["harness"]) if "| app: " in row or row.startswith("| metric") or row.startswith("| ---")))
-            print("PERF-MANY-CHATS-TABLE-END", flush=True)
-            print(f"PERF-MANY-CHATS-SAMPLE\n{result['main_sample'].get('main', result['main_sample'].get('error'))}", flush=True)
-        if label == "idle-chats":
-            verdict = result["budget"]
-            print("PERF-IDLE-CHATS-TABLE-BEGIN")
-            print(result["markdown"], end="")
-            print("PERF-IDLE-CHATS-TABLE-END")
-            print(f"PERF-IDLE-CHATS verdict={verdict['verdict']} budget_pct={verdict['budget_pct']} "
-                  f"max_cpu_pct={verdict['max_cpu_pct']} max_role={verdict['max_role']!r} over={len(verdict['over'])}",
-                  flush=True)
-        if args.md:
-            with open(args.md, "w") as handle:
-                handle.write(result["markdown"])
-    finally:
-        peer.stop()
-        bm.end_bundle(args.app)
-        if scratch:
-            shutil.rmtree(scratch, ignore_errors=True)
-        shutil.rmtree(root, ignore_errors=True)
-    if args.out:
-        with open(args.out, "w") as handle:
-            json.dump({"app": args.app, "measure_s": args.measure, "results": results}, handle, indent=1)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app")
@@ -1077,30 +912,10 @@ def main():
     if not args.app:
         parser.error("--app is required")
     scenarios = args.scenarios.split(",")
-    for relaunch_scenario in ("relaunch-reconnect", "relaunch-first-paint"):
-        if relaunch_scenario in scenarios and scenarios != [relaunch_scenario]:
-            raise SystemExit(f"bench-power: the {relaunch_scenario} scenario runs alone (--scenarios {relaunch_scenario})")
-    if scenarios in (["relaunch-reconnect"], ["relaunch-first-paint"]):
-        # Relaunch to the first live chat event, or to the shown chat settled (bench_relaunch_reconnect.py),
-        # through this script's one fleet entry (perf-idle-power.sh); --load-local sets its chats.
-        import bench_relaunch_reconnect as relaunch
-        argv = ["--app", args.app, "--config", args.config]
-        if scenarios == ["relaunch-first-paint"]:
-            argv += ["--modes", "warm,new-version", "--shown", "idle", "--browser",
-                     "--retheme", "GitHub Light Default,Rose Pine Dawn"]
-        argv += ["--chats", str(args.load_local)] if args.load_local is not None else []
-        argv += ["--rounds", str(args.relaunch_rounds)] if args.relaunch_rounds is not None else []
-        argv += ["--out", args.out] if args.out else []
-        argv += ["--md", args.md] if args.md else []
-        relaunch.main(argv)
-        return
-    for scenario in IDLE_COST_LABELS:
-        if scenario in scenarios:
-            if scenarios != [scenario]:
-                raise SystemExit(f"bench-power: the {scenario} scenario runs alone (--scenarios {scenario})")
-            args.scenario = scenario
-            run_loaded(apply_preset(args, scenario))
-            return
+    removed = [s for s in scenarios if s in IDLE_COST_LABELS or s in ("relaunch-reconnect", "relaunch-first-paint")]
+    if removed:
+        raise SystemExit(f"bench-power: {', '.join(removed)}: the agent chat scenarios ran on the acpmux test agent "
+                         "and the bundle's acpmux, both removed")
     apply_preset(args, "loaded")  # the browser scenarios' settle and measure defaults (120 s, 60 s)
     base = serve()
     signal.signal(signal.SIGTERM, bm.interrupted)

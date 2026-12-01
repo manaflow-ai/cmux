@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The perf cron's infinite-tabs part (split-spring-terminal.py --suite=infinite-tabs): the app with 500 browser tabs,
-200 workspaces and 100 agent chats, all but the front workspace hibernated, against the same app empty
+200 workspaces (no agent chats: their stand-in agent went with acpmux), all but the front workspace hibernated, against the same app empty
 (scripts/cmux-next/bench_infinite_tabs.py), as perf-cron rows `infinite_tabs.mac.*` on every measured tip.
 
 Goal infinite-tabs-flat reads infinite_tabs.mac.memory_vs_empty (cmuxterm-hq NOW's infinite_tabs_memory_vs_empty_mac,
@@ -23,7 +23,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BENCH = os.path.join(ROOT, "scripts", "cmux-next", "bench_infinite_tabs.py")
-FAKE_AGENT = os.path.join(ROOT, "cmux-tui", "crates", "acpmux", "tests", "fake_agent.py")
 GOAL_ROW = "infinite_tabs.mac.memory_vs_empty"
 
 
@@ -50,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     args, _rest = parser.parse_known_args(argv)  # split-spring's own args are not this suite's
     out = os.path.join(args.out or os.path.dirname(os.path.abspath(args.json)), "infinite-tabs")
     os.makedirs(out, exist_ok=True)
-    proc = subprocess.run([sys.executable, BENCH, "--app", args.app, "--fake-agent", FAKE_AGENT,
+    proc = subprocess.run([sys.executable, BENCH, "--app", args.app, "--chats", "0",
                            "--out", os.path.join(out, "infinite-tabs.json")], cwd=ROOT, capture_output=True, text=True,
                           env={**os.environ, "CMUX_BENCH_LAUNCH": "direct"})
     log = proc.stdout + proc.stderr

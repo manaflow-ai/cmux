@@ -64,11 +64,6 @@ Fleet: cmux-ci run --class exclusive --measurement --label measure --script scri
 """
 import argparse, glob, json, os, re, signal, socket, subprocess, sys, tempfile, time
 
-# `--bench=new-pane-start-state` (scripts/measure/instant-new-surfaces.sh passes it through): the fleet entry
-# runs scripts/cmux-next/new-pane-start-state-bench.py on the same tagged app instead, with the same arguments.
-if "--bench=new-pane-start-state" in sys.argv:
-    other = os.path.join(os.path.dirname(os.path.abspath(__file__)), "new-pane-start-state-bench.py")
-    os.execv(sys.executable, [sys.executable, other, *[a for a in sys.argv[1:] if a != "--bench=new-pane-start-state"]])
 # `--bench=cmd-n-paint`: scripts/cmux-next/cmd-n-paint-e2e.py on the same tagged app (a display worker: `cmux-ci run
 # --display`), Cmd-N and Cmd-T judged from the window server's own frames, each opening's blank and intermediate frames
 # in its warm, quick and cold arms.

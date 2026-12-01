@@ -4,19 +4,16 @@
 Downloads the build of `--job`, then once per icon set (`--sets`, default `current,badges`,
 preset through CMUX_NEXT_DEBUG_TUNABLES_FILE, the file the Debug menu > Status Icons writes):
 starts the app (no-activate, automation socket, scratch cmux.json with a light theme, its own
-ACPMUX_HOME and XDG_CONFIG_HOME with a fake ACP harness), and builds:
+XDG_CONFIG_HOME), and builds:
 
   one workspace per OSC 7501 state, named for it: working, blocked with kind permission /
   question / auth, blocked with no kind, error, done (sidebar rows);
-  a workspace "tabs" with one terminal tab per state (the tab strip, focused last);
-  three ACP chats on the fake agent (cmux-tui/crates/acpmux/tests/fake_agent.py): a running
-  turn ("gate: <fifo>"), a pending permission ("ask: x"), and a turn that completes while no
-  client is watching (the chat tab is hidden behind a terminal tab; done until seen is client state).
+  a workspace "tabs" with one terminal tab per state (the tab strip, focused last).
 
 Checks: each terminal's daemon records (`cmux terminal <id> status --json`); a banner per
 blocked/error record with the daemon's title ("<title> needs approval|asks a question|needs
 sign-in|needs input|failed") and a status badge attachment when the build reports one
-(`debug.notifications` banners[].attachment, saved as PNGs); the acpmux session states.
+(`debug.notifications` banners[].attachment, saved as PNGs).
 Snapshots (`debug.window_snapshot`, no Screen Recording needed) in the light theme, then the
 dark theme (cmux.json rewritten; the app reloads it live). Done notifications are not posted
 by the daemon yet and are not checked.
@@ -33,14 +30,12 @@ parser.add_argument("--job", required=True)
 parser.add_argument("--tag", required=True)
 parser.add_argument("--sets", default="current,badges")
 parser.add_argument("--themes", default="light,dark")
-parser.add_argument("--probe", action="store_true", help="one workspace and agent chat, dump the topology, quit")
+parser.add_argument("--probe", action="store_true", help="one workspace, dump the topology, quit")
 opts = parser.parse_args()
 
 OUT = os.path.realpath(os.environ.get("NX_ARTIFACTS") or "/tmp/kxa2-live")
 os.makedirs(OUT, exist_ok=True)
 LOG = open(os.path.join(OUT, "live.log"), "a")
-TREE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-FAKE_AGENT = os.path.join(TREE, "cmux-tui/crates/acpmux/tests/fake_agent.py")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown, pty_count  # noqa: E402
 from state_wait import StateWaitTimeout, wait_stable  # noqa: E402
@@ -267,8 +262,6 @@ class Run:
         os.makedirs(self.dir, exist_ok=True)
         self.failures, self.notes, self.evidence = [], [], {"set": icon_set, "checks": {}}
         self.config = os.path.join(self.dir, "cmux.json")
-        self.acp_home = os.path.join(self.dir, "acpmux-home")
-        self.acp_socket = os.path.join(tempfile.mkdtemp(prefix="kxa2-", dir="/tmp"), f"acp-{icon_set}.sock")  # a mkdtemp dir: a guessable /tmp name could be planted by another account
         self.xdg = os.path.join(self.dir, "xdg")
         self.app = None
         self.terms = {}
@@ -287,31 +280,6 @@ class Run:
             json.dump({"appearance": {"theme": THEMES[theme]}}, f)
         os.replace(tmp, self.config)
 
-    def acp(self, method, params=None, timeout=10):
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                conn.settimeout(timeout)
-                conn.connect(self.acp_socket)
-                conn.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}) + "\n").encode())
-                buf = b""
-                while b"\n" not in buf:
-                    chunk = conn.recv(1 << 22)
-                    if not chunk:
-                        break
-                    buf += chunk
-            return json.loads(buf.split(b"\n")[0])
-        except (OSError, ValueError) as error:
-            return {"error": str(error)}
-
-    def sessions(self):
-        reply = self.acp("_acpmux/watch") or {}
-        result = reply.get("result") or {}
-        found = result.get("sessions") if isinstance(result, dict) else None
-        if found is None:
-            status_reply = (self.acp("_acpmux/status") or {}).get("result") or {}
-            found = status_reply.get("sessions") or []
-        return {s.get("sessionId"): s for s in found if isinstance(s, dict)}
-
     def launch(self):
         # NEXT's own folder and the one in classic's that a build from before it used (a new build adopts that).
         for tag_state in (os.path.expanduser(f"~/Library/Application Support/cmux-next/tags/{TAG}"),
@@ -320,13 +288,7 @@ class Run:
                 os.rename(tag_state, f"{tag_state}.old-{int(time.time())}")
         if os.path.exists(SOCKET):
             os.unlink(SOCKET)
-        os.makedirs(self.acp_home, exist_ok=True)
-        harnesses = os.path.join(self.xdg, NEXT_DIR, "harnesses")
-        os.makedirs(harnesses, exist_ok=True)
-        profile = os.path.join(harnesses, "fake.toml")
-        with open(profile, "w") as f:
-            f.write(f'id = "fake"\nname = "Fake"\ncommand = "/usr/bin/python3"\nargs = [{json.dumps(FAKE_AGENT)}]\n')
-        os.chmod(profile, 0o600)
+        os.makedirs(os.path.join(self.xdg, NEXT_DIR), exist_ok=True)
         tunables = os.path.join(self.dir, "debug-tunables.json")
         with open(tunables, "w") as f:
             json.dump({"version": 1, "values": {} if self.set == "current" else {"status.iconSet": self.set}}, f)
@@ -335,7 +297,7 @@ class Run:
         env.update({"CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
                     "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": self.config,
                     "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1200,820", "CMUX_NEXT_DEBUG_TUNABLES_FILE": tunables,
-                    "ACPMUX_HOME": self.acp_home, "ACPMUX_SOCKET": self.acp_socket, "XDG_CONFIG_HOME": self.xdg})
+                    "XDG_CONFIG_HOME": self.xdg})
         log = open(os.path.join(self.dir, "app.log"), "a")
         self.app = subprocess.Popen([BINARY], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
         say(f"[{self.set}] started app pid {self.app.pid}")
@@ -424,123 +386,6 @@ class Run:
         if done_banners:
             self.notes.append(f"done banners seen: {done_banners}")
 
-    def agent_chat(self, name, prompt):
-        """A workspace with an agent tab on the fake harness and one prompt sent; returns (pane, session)."""
-        term = self.new_workspace(name)
-        ws = focused_workspace()
-        pane_id = focused_pane()
-        opened = rpc("action.run", {"action": "palette.newAgentChat", "target": f"pane:{pane_id}", "focus": True})
-        say(f"[{self.set}] {name}: open agent chat in {pane_id} ws {ws}", json.dumps(opened)[:300])
-
-        def agent_pane():
-            for _, p, tab in tabs_of(ws):
-                if tab.get("kind") == "conversation" and p:
-                    st = rpc("debug.agent_pane", {"action": "chat_state", "pane": p}, timeout=40)
-                    if isinstance(st, dict) and "error" not in st:
-                        return p
-            st = rpc("debug.agent_pane", {"action": "chat_state"}, timeout=40)
-            return pane_id if isinstance(st, dict) and "error" not in st else None
-        p = wait(agent_pane, 60, 1)
-        # The page takes chat.new once it is ready; a chat on another harness never gets a prompt.
-        def fake_chat():
-            reply = rpc("debug.agent_pane", {"action": "new_chat", "pane": p, "harness": "fake"}, timeout=60)
-            sid = reply.get("sessionId") if isinstance(reply, dict) else None
-            return sid and self.sessions().get(sid, {}).get("harness") in ("fake", None) and reply
-        new_chat = wait(fake_chat, 60, 2)
-        say(f"[{self.set}] {name}: new_chat", json.dumps(new_chat)[:400],
-            "harness", self.sessions().get((new_chat or {}).get("sessionId"), {}).get("harness"))
-        if not new_chat:
-            self.check(f"{name}: fake chat opened", False, "chat.new refused or not the fake harness")
-            return p, ws, None
-        def chat_session():
-            st = rpc("debug.agent_pane", {"action": "chat_state", "pane": p}, timeout=40)
-            res = st.get("result") if isinstance(st, dict) else None
-            if isinstance(res, str):
-                try:
-                    res = json.loads(res)
-                except ValueError:
-                    res = None
-            res = res if isinstance(res, dict) else (st if isinstance(st, dict) else {})
-            return res.get("sessionId")
-        # The page shows the new chat.
-        if not wait(lambda: chat_session() == new_chat.get("sessionId"), 15, 0.25):
-            say(f"[{self.set}] {name}: the page never showed chat {new_chat.get('sessionId')}")
-        rpc("debug.mouse", {"pane": p, "action": "click"})
-        # The click took: the agent pane has focus.
-        if not wait(lambda: focused_pane() == p, 5, 0.1):
-            say(f"[{self.set}] {name}: the click did not focus pane {p}")
-        sent = rpc("debug.agent_pane", {"action": "send_prompt", "pane": p, "text": prompt}, timeout=60)
-        say(f"[{self.set}] {name}: send_prompt", json.dumps(sent)[:400])
-
-        sid = wait(chat_session, 30, 0.5)
-        return p, ws, sid
-
-    def acp_chats(self):
-        if not os.path.exists(FAKE_AGENT):
-            self.check("acp fake agent present", False, FAKE_AGENT)
-            return
-        fifo_run = os.path.join(self.dir, "gate-running")
-        fifo_done = os.path.join(self.dir, "gate-done")
-        for fifo in (fifo_run, fifo_done):
-            if not os.path.exists(fifo):
-                os.mkfifo(fifo)
-        self.fifos = [fifo_run, fifo_done]
-        chats = {}
-        chats["acp working"] = self.agent_chat("acp working", f"gate: {fifo_run}")
-        chats["acp waiting"] = self.agent_chat("acp waiting", "ask: may I run the tests?")
-        chats["acp done"] = self.agent_chat("acp done", f"gate: {fifo_done}")
-        self.evidence["acp"] = {k: {"pane": v[0], "workspace": v[1], "session": v[2]} for k, v in chats.items()}
-        # Detach the "acp done" chat: hide its tab behind a terminal tab and hibernate it.
-        _, ws_done, sid_done = chats["acp done"]
-        before_tabs = agent_tabs(ws_done)
-        with open(os.path.join(self.dir, "topology-acp-done.json"), "w") as f:
-            json.dump(topology(), f, indent=1)
-        # Select the workspace's terminal tab, so the agent tab is hidden in a shown pane and
-        # can hibernate (a tab of a workspace no window shows cannot).
-        terminal_tabs = [t for _, _, t in tabs_of(ws_done) if t.get("kind") == "terminal"]
-        if terminal_tabs:
-            picked = cli("tab", terminal_tabs[0]["id"], "focus")
-            say(f"[{self.set}] select terminal tab {terminal_tabs[0]['id']}:", (picked.stdout + picked.stderr).strip()[:200])
-            wait(lambda: focus().get("tab") == terminal_tabs[0]["id"], 10)
-        say(f"[{self.set}] acp done tabs:", json.dumps(before_tabs)[:600])
-        for tab in before_tabs:
-            wait(lambda: not (lambda r: isinstance(r, dict) and r.get("error"))(
-                rpc("action.run", {"action": "hibernateTab", "target": f"tab:{tab.get('id')}", "origin": "script"})), 10, 1)
-            hib = rpc("action.run", {"action": "hibernateTab", "target": f"tab:{tab.get('id')}", "origin": "script"})
-            say(f"[{self.set}] hibernate agent tab {tab.get('id')}:", json.dumps(hib)[:300])
-        # The page unloads: every agent tab is in debug.surfaces' hibernated list.
-        ids = {tab.get("id") for tab in before_tabs}
-        if ids and not wait(lambda: ids <= set(((rpc("debug.surfaces") or {}).get("hibernation") or {}).get("hibernated") or []),
-                            10, 0.25):
-            say(f"[{self.set}] acp done: agent tabs not hibernated after 10 s:", sorted(ids))
-        before = self.sessions().get(sid_done, {})
-        say(f"[{self.set}] acp done before release: attached?", json.dumps(before)[:600])
-        def release():  # the gate's reader is the fake agent; never block on a FIFO without one
-            try:
-                fd = os.open(fifo_done, os.O_WRONLY | os.O_NONBLOCK)
-            except OSError:
-                return False
-            os.write(fd, b"go\n")
-            os.close(fd)
-            return True
-        self.check("acp done: gate released", wait(release, 15, 0.5), fifo_done)
-        done = wait(lambda: (lambda s: s if s.get("unread") else None)(self.sessions().get(sid_done, {})), 20, 0.5)
-        sessions = self.sessions()
-        with open(os.path.join(self.dir, "acpmux-sessions.json"), "w") as f:
-            json.dump(sessions, f, indent=1)
-        work = sessions.get(chats["acp working"][2], {})
-        ask = sessions.get(chats["acp waiting"][2], {})
-        self.check("acp working: running", work.get("status") == "running",
-                   {k: work.get(k) for k in ("status", "pendingPermissions", "unread")})
-        self.check("acp waiting: permission pending",
-                   (ask.get("pendingPermissions") or 0) > 0 or ask.get("status") == "waiting",
-                   {k: ask.get(k) for k in ("status", "pendingPermissions", "unread")})
-        detail = {k: (done or sessions.get(sid_done, {})).get(k) for k in ("status", "unread", "lastTurn")}
-        # Done until seen is client view state (the chat tab stays attached in the background), so
-        # the turn only has to complete; the sidebar row check after the "tabs" switch proves the mark.
-        completed = (sessions.get(sid_done, {}).get("lastTurn") or {}).get("status") == "completed"
-        self.check("acp done: turn completed", completed, detail)
-
     def quit(self):
         for fifo in self.fifos:  # a gate still closed: release it so the turn ends
             try:
@@ -564,20 +409,17 @@ class Run:
                     self.app.wait()
 
     def go(self):
-        teardown = TagTeardown(APP, acpmux_home=self.acp_home, acpmux_socket=self.acp_socket, log=say)
+        teardown = TagTeardown(APP, log=say)
         try:
             self.launch()
             if opts.probe:
                 self.new_workspace("probe")
-                self.agent_chat("probe chat", "hello")
                 for name, value in (("topology", rpc("snapshot.get")), ("focus", rpc("debug.focus")),
-                                    ("workspaces", cli_json("workspace", "list")), ("tabs", cli_json("tab", "list")),
-                                    ("sessions", self.sessions())):
+                                    ("workspaces", cli_json("workspace", "list")), ("tabs", cli_json("tab", "list"))):
                     with open(os.path.join(self.dir, f"probe-{name}.json"), "w") as f:
                         json.dump(value, f, indent=1)
                 return self.evidence
             self.osc_workspaces()
-            self.acp_chats()
             # Show the "tabs" workspace: its tab strip has every state, the sidebar every row.
             tab_ws = workspace_named("tabs")
             went = cli("workspace", tab_ws or "tabs", "focus")
@@ -597,9 +439,6 @@ class Run:
             with open(os.path.join(self.dir, "sidebar-rows.json"), "w") as f:
                 json.dump(rows_report, f, indent=1)
             rows = [row for window in (rows_report or {}).get("windows", []) for row in window.get("rows", [])]
-            acp_done = next((row for row in rows if row.get("title") == "acp done"), {})
-            self.check("acp done: row shows done until seen", acp_done.get("activity") == "success",
-                       {"activity": acp_done.get("activity")})
             for theme in opts.themes.split(","):
                 if theme != "light":
                     self.write_config(theme)

@@ -257,27 +257,13 @@ PARTS = [
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "typing-latency",
      # The product code the goal's row times (goal_product_fixed): a fix there merged after the tip in flight, before
      # the part ran, hands the Mac to the newer tip (cmux#65109, 2026-11-29, below).
-     "product": ["webviews/src/agent-session"]},
+     "product": ["webviews/src/chat"]},
     # Tabs and terminals as they grow (Leo 2026-11-10: "opening/closing tabs was p important to lawrence ... we defo need
     # to encode and warn sometimes if those get slow"): tab switch at 2 and 30 tabs, 20 quick Cmd-W on terminal and chat
     # tabs, Cmd-T and Ctrl-` at 10 and 30 workspaces. Not timed yet: 25 minutes, as the other multi-bench parts.
     {"name": "tabs", "args": [*MEASURE, "--suite=budgets", "--only=tab_scale,tab_close,surfaces_scale"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "tabs", "run_seconds": 1500,
      "goal": "tabs-keep-speed"},
-    # The app's idle memory, empty and with 10 idle agent chats open (memory-agents-cron.py, bench_memory.py on the
-    # acpmux test agent): the rows behind goals ram-baseline and memory-per-chat in cmuxterm-hq's NOW (CMUX-571). Its
-    # settled samples (150 s after the launch and after the last open, memory.app_agents.settled.) add about 5 minutes.
-    # It measures the bench configuration (Release optimization, split-spring.sh --config=bench), the build people
-    # run: the goal compares it with other apps' release builds and with the 2026-11-08 Release baseline (app process
-    # 243-285 MB). Rows before this were the Debug build, whose app process read 323.3 MB at 8c515cc5, so a Debug row
-    # read as growth that was the build. The bench build is the one throughput uses: one build serves both parts.
-    # goal: NOW's chat_memory_vs_empty_ratio (memory.app_agents.ratio_vs_empty, goal memory-per-chat) and ram-baseline,
-    # so once due it goes right after the build (part_order). Without it the part kept its PARTS place behind every
-    # stale Mac part: at tips 12aa19c228 and b767035490 (2026-11-23..25) the build was stored and the tip was given up
-    # for a newer one before memory-agents ran, so the row went without a reading from 2026-11-23 19:17Z on.
-    {"name": "memory-agents", "args": [*MEASURE, "--config=bench", "--suite=memory-agents", "--agents=10"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "memory-agents", "goal": "memory-per-chat",
-     "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
     # Terminal throughput (scripts/cmux-next/terminal-throughput-bench.py): a 200 MB burst through a NEXT terminal and
     # through standalone Ghostty on the same host, MB/s each and NEXT/Ghostty. Reporting only (REPORT_ONLY_ROW_RE): the
     # CMUX-571 goal terminal-throughput reads terminal.throughput.ratio. One step runs both terminals. NEXT runs in the
@@ -318,25 +304,11 @@ PARTS = [
      # bench build took about 2100 s and the scenarios plus the comparison about 640 s. A cached build runs in about
      # 11 minutes; the cap holds the cold case with about 20 % to spare.
      "run_seconds": 3300},
-    # Quit and reopen with the chats restored (relaunch-wake-cron.py): the window and the shown chat drawn and live
-    # again, warm and after an in-place update. Budgets in that file, each with its source. Its rows
-    # (launch.relaunch.*) and the wake part's (launch.wake_proxy.*) are in the launch family, whose target is each
-    # row's own budget (target_of), and ROW_PARTS sends them to their parts before the plain launch rows.
-    # run_seconds: step ab0db3de ran 2202 s on aws-m4pro-7 with its build (2026-11-19), plus margin.
-    {"name": "relaunch", "args": [*MEASURE, "--suite=relaunch"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "relaunch", "run_seconds": 2400},
     # The app after a wake, by proxy (wake-proxy-bench.py): every process of it frozen 30 s and resumed, to the main
     # thread answering and a typed command's output drawn. A measure Mac can't sleep and wake itself in a step.
     # run_seconds: step 343b7e82 ran 2768 s with a cold build of 2522 s and its three rounds (2026-11-19), plus margin.
     {"name": "wake", "args": [*MEASURE, "--suite=wake"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "wake", "run_seconds": 3300},
-    # Typing in an agent chat's composer under load (typing-frame-bench.py --modes, the load modes every under-load
-    # harness shares in webviews/bench/load-modes.json; Leo, 2026-11-16: "but typing under load is not good enough"):
-    # 200 keys per mode, L0 idle to L5 everything at once, against the real agent. Rows typing.agentpane.<mode>.*: the
-    # native key dispatch to the page's after-frame callback p95 (16 ms) and p99 (33 ms), and keys lost or reordered
-    # (0). A mode whose run is not complete, or that the native bench cannot fully load (its mode_missing), has no
-    # row: its number would read as the whole mode. The rows behind cmuxterm-hq NOW's typing-under-load rows.
-    # run_seconds: step 3b72dd7b ran all six modes in about 3200 s with its queue and build (cmux20-bench, 2026-11-20).
     # The power-user input stress harness's native half (scripts/perf-bench/power_user_native.py; Leo, 2026-11-22:
     # "you guys also need to be testing flicks of extremely fast input for scrolling and resizing/mouse movement and
     # typing/pasting/switching workspaces around. we need to test like power users more often."): a random seed's
@@ -350,52 +322,6 @@ PARTS = [
                                            "--report-only"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "power-user-native",
      "run_seconds": 3600},
-    {"name": "typing-load", "args": [*MEASURE, "--suite=typing-frame", "--modes=all", "--surfaces=agentpane",
-                                     "--chat-agent=real", "--rounds=1", "--samples=200"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "typing_frame", "needs": "typing-load", "run_seconds": 3600},
-    # One chat at 1 MB, 100 MB, 1 GB and 4 GB (scripts/cmux-next/chat-size-ratio.py, goal infinite-chats in cmuxterm-hq's
-    # NOW): each size seeded by the app's own acpmux store, opened in the app --runs times; open to first content, fling
-    # frame p95, composer key to paint p95, renderer + GPU footprint and the daemon's footprint for the chat, each over
-    # the 1 MB chat's (chat_size.<size>.<axis>_ratio) and the worst of them (chat_size.ratio_max; missing when any size
-    # crashed, stalled or read nothing). The bench configuration, as memory-agents: one build serves both. Seeding the
-    # 4 GB chat and 12 launches are not timed on a fleet Mac yet, so it takes workspace-scaling's 60-minute cap.
-    # goal: NOW's infinite_chat_size_ratio_max (goal infinite-chats). Without it the part kept its PARTS place, 18th of
-    # 19 Mac parts: on 2026-11-28 a batch preempted at 14:21Z left its after number for cmux#65013 about 11 h out.
-    {"name": "chat-size", "args": [*MEASURE, "--vdisplay-hold=3600", "--config=bench", "--suite=chat-size"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "chat-size",
-     "goal": "infinite-chats", "goal_rows": r"chat_size\.ratio_max@", "run_seconds": 3600},
-    # Leo 2026-11-25 "when you press enter, the stuff should just start playing": the agent chat's Enter to the sent
-    # row's frame, its reserved turn in that frame, layout shifts per send, first token and chat switch, plain, in a
-    # 1000-turn chat, with 12 other chats open and offline (scripts/measure/snappy-bench.py; chat_snappy.<duress>.*).
-    # goal: NOW's chat_snappy_send_paint_p95_ms (goal snappy-enter-paint), so once due it goes right after the build
-    # (part_order). Without it the part kept its PARTS place behind every stale Mac part and the row read one run, at
-    # e7e5eceb on 2026-11-25 08:50Z, for 2 days. goal_rows: a store without the plain send_paint row stays due.
-    {"name": "chat-snappy", "args": [*MEASURE, "--config=bench", "--suite=chat-snappy"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "chat-snappy",
-     "goal": "snappy-enter-paint", "goal_rows": r"chat_snappy\.none\.send_paint@", "run_seconds": 2700},
-    # 2700 s, as memory-agents and hot-swap: step 5813fce8 (2026-11-30, cmux20-bench, 1b98b229) spent its 1800 s on a
-    # cold bench build (BUILD SUCCEEDED) and was cancelled "ran past its 30m0s cap" before one send, so the row stayed
-    # stale 2 days.
-    # Goal hot-swap-fast: a webview .tsx save to the first changed frame of the focused pane, the unfocused pane and a
-    # hidden tab's show, on the dev server, with every other region's draft kept (scripts/measure/graceful-swap-cron.py
-    # over graceful-swap-fleet.py's latency series, no films; hot_swap.mac.<surface>.p95_ms, bars 150/300/100 ms, plus
-    # drafts_lost and transient_frames). Before it, NOW's hot_swap_mac_*_p95_ms came only from a hand-run capture,
-    # import and publish (the unfocused row read null 2026-11-24 to 11-27). goal_rows: a run that stored no p95 row
-    # (an invalid swap) leaves the part due. A bench build plus 2 series of 20 saves: 45 minutes.
-    {"name": "hot-swap", "args": [*MEASURE, "--config=bench", "--suite=graceful-swap"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "graceful-swap",
-     "goal": "hot-swap-fast", "goal_rows": r"hot_swap\.mac\.[a-z_]+\.p95_ms@", "run_seconds": 2700,
-     # harness: the files behind its goal rows; a fix to them gives the tip in flight's Mac to a newer tip when the
-     # part stored no goal row there (goal_harness_fixed). It lists every local module the scripts import (a test
-     # checks it): tip 1b98b229 ran hot-swap 2026-11-30 21:10Z with bench_memory.py from before cmux#69079 ("the
-     # app's acpmux opened no socket within 90 s"), stored no row, and kept the Mac for 14 other parts.
-     "harness": ["scripts/measure/graceful-swap-cron.py", "scripts/measure/graceful-swap-fleet.py",
-                 "scripts/measure/graceful-swap-fleet.sh", "scripts/measure/graceful-swap.py",
-                 "webviews/dev-server/hotSwapTiming.ts",
-                 *[f"scripts/cmux-next/{m}" for m in (
-                     "bench_launch.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py",
-                     "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py", "tag_teardown.py",
-                     "thread_wakes.py", "vmmap_regions.py")]]},
     # Goal infinite-tabs-flat: the app with 500 browser tabs, 200 workspaces and 100 chats, all but the front workspace
     # hibernated, over the same app empty (scripts/measure/infinite-tabs-cron.py over bench_infinite_tabs.py;
     # infinite_tabs.mac.*, report-only). NOW's infinite_tabs_memory_vs_empty_mac came only from a person's
@@ -412,149 +338,20 @@ PARTS = [
     # 137 (Actions run 45457645242, 2026-11-24): no web-ui row stored. The suite now makes those builds once before the
     # benches, within its SHARED_BUILDS_CAP_MS, and the sum of its timeouts and that (SUITE_CAP_MS) sits 30 s under.
     {"name": "web-ui", "where": "linux", "kind": "webui", "needs": "web-ui", "run_seconds": 3000},
-    # The update-one bench (webviews/bench/update-one.bench.ts): one session's change at 100, 1,000 and 3,000 listed
-    # sessions, its cost and its growth. Its own part, so the suite's other benches keep their 30-minute cap.
-    {"name": "web-ui-scale", "where": "linux", "kind": "webui", "needs": "web-ui-scale"},
-    # The state-growth bench (webviews/bench/state-growth.bench.ts): what the pane's state layer keeps per operation
-    # that should keep nothing (sessions made and closed, chats reopened, reconnects mid-stream, a shell's output
-    # streaming), small and god side by side, after warm-up. Its own part (about 2 minutes).
-    {"name": "web-ui-growth", "where": "linux", "kind": "webui", "needs": "web-ui-growth"},
-    # The chat benches on the god session (webviews/bench/godFixture.ts) beside their ordinary run, on one runner at one
-    # commit: each god row, and its god_ratio row (god p95 / ordinary p95, target GOD_RATIO_MAX). Its own part: the
-    # six benches take about 20 minutes. First the paired transcript-replay rounds (GOD_PAIRED_*): the god and small
-    # chats played at once, whose median per-round ratio replaces the transcript_replay god_ratio rows.
-    # goal: the rows behind goal god-chat-ratios in cmuxterm-hq's NOW (god_chat_replay_ratio_max reads
-    # webui.god_ratio.transcript_replay.long.*), so a due run of it goes first (part_order); they went 4 days unread.
-    # goal_rows: those rows; a run that stored none of them leaves the part due (goal_rows_missing).
-    {"name": "web-ui-god", "where": "linux", "kind": "webui", "needs": "web-ui-god", "goal": "god-chat-ratios",
-     "goal_rows": r"webui\.god_ratio\.transcript_replay\.long\.(heap_mb|thought_ms|token_ms)@"},
-    # Infinite items (scripts/measure/infinite-items.py, CMUX-571): a release acpmux and headless cmux-tui with 10, 100
-    # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
-    # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
-    # build_seconds: the cap of its two build runs. The Linux job has no Rust cache, and on 2026-11-29 (run
-    # 46295522453, cmux-gcp-perf-jit-x64) the cold musl build outlasted its own 1800 s and the suite's 1800 s behind
-    # it (the suite builds what the build left), so the product arm left no rows and the part failed after 7184 s; the
-    # third run finished the build about 18 minutes in, some 78 minutes of building in all.
-    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat",
-     "build_seconds": 5400},
-    # A 1,000,000-event chat (webviews/bench/million-event-chat.bench.ts, CMUX-571, cmux#37713): the pane client's open,
-    # one older page and its heap, for long turns and for 4-record turns. Its own part (about 2 minutes).
-    {"name": "web-ui-million", "where": "linux", "kind": "webui", "needs": "web-ui-million"},
-    # What 10 open agent chats cost one shared renderer beside an empty one (webviews/bench/chat-pages-memory.bench.ts,
-    # goal memory-per-chat in cmuxterm-hq's NOW): renderer PSS empty and at 10, MB per chat and the ratio to empty
-    # (chat_pages_memory.n10.ratio_vs_empty), a Linux reading that does not wait for the one Mac measure host. Its own
-    # part: the suite's default benches already fill its 30-minute cap (about 1 minute).
-    {"name": "web-ui-memory", "where": "linux", "kind": "webui", "needs": "web-ui-memory", "feeds_goal": "memory-per-chat"},
-    # A chat at any length (webviews/bench/chat-100k-flat.bench.ts, goal chats-flat-at-any-length in cmuxterm-hq's NOW):
-    # a 100k-row chat opened and grown live, one and 20 at once, against empty chats: renderer idle CPU, streaming CPU
-    # and PSS, and the worst of those ratios (chat_100k_flat.ratio_max). Its own part, under an 80-minute run cap.
-    # run_seconds: chat-100k-flat's seven launches (each about a minute of CPU settle, then three idle and three
-    # streaming windows) were still in long_x20 when the suite's 1200 s timeout killed it, so no chat_100k_flat row was
-    # stored after 2026-11-17 (Actions run 45422305557). The suite's own timeoutMs sits 5 minutes under. The paired
-    # streaming windows of cmux#67792 (2026-11-29) then took the one-chat cases alone to about 2350 s, so the suite's
-    # 2400 s killed it in empty_x20 (Linux pool job f9503e54af39e07da36b2103): 4500 s and this cap of 4800 s.
-    # feeds_goal: the NOW goal its rows feed, for the side ask at a newer tip only (side_linux_pick); not "goal", which
-    # also moves a part that failed last time ahead of the stale ones (part_order).
-    {"name": "web-ui-flat", "where": "linux", "kind": "webui", "needs": "web-ui-flat", "run_seconds": 4800,
-     "feeds_goal": "chats-flat-at-any-length"},
-    # Scrolling up a long chat page by page (webviews/bench/transcript-scroll-up-scale.bench.ts) at 1k, 10k and 100k
-    # rows: each older page's ask to its drawn frame (target 50 ms p95), loading and blank frames, the anchor's shift
-    # and the 100k / 1k ratio (transcript_scroll_up_scale.*.older_page_drawn_scale, target 1.2). Its own part.
-    {"name": "web-ui-scroll-up", "where": "linux", "kind": "webui", "needs": "web-ui-scroll-up"},
-    # The god chat's length curve (webviews/bench/god-length-curve.bench.ts, goal god-chat-ratios): the god session
-    # opened at 1k, 10k and 100k turns and one turn streamed live; per-token, per-thought ms and heap at each and the
-    # 100k / 1k ratio (god_length_curve.ratio_max, target 1.2: it has to stay flat). Its own part.
-    {"name": "web-ui-god-curve", "where": "linux", "kind": "webui", "needs": "web-ui-god-curve", "run_seconds": 2700,
-     "feeds_goal": "god-chat-ratios"},
-    # Its 20 chats grown live to 100k rows each, about 28 minutes on its own (chat_100k_flat.grown_many.*): a 55-minute
-    # run cap (run_seconds), not the 30 minutes it timed out against on 2026-11-17 (bench cap 1770 s).
-    {"name": "web-ui-flat-grown", "where": "linux", "kind": "webui", "needs": "web-ui-flat", "run_seconds": 3300,
-     "feeds_goal": "chats-flat-at-any-length"},
-    # The sim's stress ladder (webviews/bench/sim-ladder.bench.ts, goal sim-fidelity-flat-ladder in cmuxterm-hq's NOW):
-    # chats and browser tabs at 1, 10 and 100, the cost per added item at 100 over at 10 on renderer CPU, script ms/s,
-    # PSS and the focused chat's frame p95 (sim_ladder.ratio_max). Its own part, under a 45-minute run cap (the bench's
-    # 2,400 s in web-ui-suite.ts: a noisy tabs rung reads up to 180 s of windows, sim-ladder.bench.ts CPU_WINDOWS_MAX).
-    # goal: both parts feed NOW's sim_ladder_marginal_ratio_max and sim_fidelity_divergence_max, so once due they go
-    # right after the build (part_order). Without it a part that failed in the newest tip went behind every stale
-    # part: both failed at b4a3f5019f7f (2026-11-25, "reads visible ..., not hidden", before cmux#57063), stored no
-    # row, and at tip c2b1760e0a63 sat 4th and 5th of 23 Linux parts behind one controller request a tick, so the
-    # two rows read the same values from 2026-11-25 02:20Z on.
-    {"name": "web-ui-ladder", "where": "linux", "kind": "webui", "needs": "web-ui-ladder", "run_seconds": 2700,
-     "goal": "sim-fidelity-flat-ladder"},
-    {"name": "web-ui-fidelity", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
-     "goal": "sim-fidelity-flat-ladder"},
-    # The ladder at 500 browser tabs (web-ui-suite.ts sim-ladder-500, goal sim-fidelity-flat-ladder-500-tabs): tabs at
-    # 50, 200 and 500, frozen once hidden as the NIGHTLY's are, the cost per tab from 200 to 500 over 50 to 200
-    # (webui.sim_ladder_500.ratio_max). Its own part: 500 renderers want the runner to themselves, and the 45-minute cap
-    # of web-ui-ladder (the suite's 2,400 s).
-    {"name": "web-ui-ladder-500", "where": "linux", "kind": "webui", "needs": "web-ui-ladder", "run_seconds": 2700,
-     "goal": "sim-fidelity-flat-ladder-500-tabs"},
-    # Composer typing under load (webviews/bench/composer-typing.bench.ts, CMUX-571): 500 keys in Chromium and WebKit
-    # under idle, a focused stream, ten streaming documents and a focused 100k-row stream; keydown to paint p95/p99
-    # (webui.composer_typing.*) against report-only 16/33 ms targets. Its own part, under the 30-minute run cap.
-    {"name": "web-ui-typing", "where": "linux", "kind": "webui", "needs": "web-ui-typing"},
-    # A fast fling and clicks along the prompt rail in a long chat with 200, 500 and 1,000 listed sessions
-    # (webviews/bench/chat-fast-scroll.bench.ts, Leo 2026-11-22 "lags on scrolling ... when he's scrolling really
-    # fast"): fling frame intervals and blank frames, rail click to paint and clicks that never loaded. Its own part.
+    # A fast fling of the sidebar's chats list (webviews/bench/sidebar-chats-fling.bench.ts, Leo 2026-11-22 "lags on
+    # scrolling ... when he's scrolling really fast"): fling frame intervals and blank frames. Its own part.
     {"name": "web-ui-scroll", "where": "linux", "kind": "webui", "needs": "web-ui-scroll"},
-    # One orchestrator chat with 16 sub-sessions, local and Cloud, all streaming (webviews/bench/orchestrator-16.bench.ts,
-    # RFD 0167 row 12): every frame's time with the frame limit off; webui.orchestrator.c16.frame_ms_p99 is NOW's
-    # competitive.orchestrator.p99_frame_ms_16_children. Its own part.
-    {"name": "web-ui-orchestrator", "where": "linux", "kind": "webui", "needs": "web-ui-orchestrator",
-     "feeds_goal": "competitive-orchestrator-16"},
-    # The power-user input stress harness's long seed (webviews/bench/power-user-bursts.bench.ts, Leo 2026-11-22: "we
-    # need to test like power users more often"): 150 seeded waves of overlapping input bursts in Chromium and WebKit;
-    # frame p95/p99, input to paint, caret lag, dropped keys, stray layout shift and blank frames per input class
-    # (webui.power_user.*). Its own part, under the 30-minute run cap.
-    {"name": "web-ui-power-user", "where": "linux", "kind": "webui", "needs": "web-ui-power-user"},
-    # A settled page after a chat or workspace switch (webviews/bench/settled-page.bench.ts, goal settled-page-ceiling,
-    # Leo 2026-11-21: "reach a settled page (zero layout shift after first paint, streaming included) within 2x of a
-    # derived bound"): webui.settled_page.score_max is NOW's settled_page_score_max. The suite marks it ownPart, so the
-    # web-ui part never ran it and the row read unknown. Its own part, about 3 minutes.
-    {"name": "web-ui-settled", "where": "linux", "kind": "webui", "needs": "web-ui-settled",
-     "feeds_goal": "settled-page-ceiling"},
-    # One live chat's disk growth (scripts/measure/chat-disk-growth.py, the same goal): a release acpmux streams one
-    # chat to 100k rows on simulated time against an empty chat; bytes per simulated hour and their ratio
-    # (chat_disk.growth_ratio). About 30 s after the build, which runs first under its own cap.
-    {"name": "chat-disk", "where": "linux", "kind": "webui", "needs": "chat-disk"},
-    # cmux Cloud claim-to-ready (scripts/cmux-next/cloud-claim-rows.py): p50 and p95 over the newest 24 production
-    # claims the hourly Cloud journey (cloud-journey-prod.yml) made, read from its probe.json artifacts; no machine is
-    # made here. Its rows are cloud.claim_to_ready*, report-only (REPORT_ONLY_ROW_RE): the number is the deployed
-    # Cloud's, not the measured commit's, so a bisect over cmux commits could not find its culprit. Their targets are
-    # cmuxterm-hq plans/cloud/ARCHITECTURE-2026-11.md T3 "Click to agent ready", shown and marked over target.
-    # Its command took 101 s for 24 claims (2026-11-19, a lane VM); the script stops reading at 240 s (DEADLINE_S).
-    {"name": "cloud-claim", "where": "linux", "kind": "webui", "needs": "cloud-claim", "row_prefix": "cloud.",
-     "run_seconds": 300},
     # Terminal scroll integrity (scripts/measure/terminal-scroll-stress-linux.sh, goal terminal-scroll-integrity in
     # cmuxterm-hq's NOW): blank rows, missing rows and viewport jumps while scrolled back, on a local daemon and over
     # a loopback sshd, in the byte client's own mirror and in the daemon's render viewport. Counts, target 0. Its
     # rows keep their own names (terminal.scroll.*), not webui.*.
     {"name": "terminal-scroll", "where": "linux", "kind": "webui", "needs": "terminal-scroll", "row_prefix": "",
      "feeds_goal": "terminal-scroll-integrity"},
-    # The daemon's restart to a non-empty chat attach (scripts/measure/daemon-restart-linux.sh, goal restart-to-chat's
-    # daemon half in cmuxterm-hq's NOW, row restart_chat_attach_daemon_ms, target 178 ms): god_daemon.rs's small and god
-    # homes, up to three runs in 15 minutes after the build (the job's 40-minute cap holds setup, a cold build of about
-    # 15 minutes and this), each home's median restartChatAttachMs (daemon_restart.<shape>_home.chat_attach_ms). No god
-    # home reading gives no metric, so the small home never stands in for the worst of both.
-    {"name": "daemon-restart", "where": "linux", "kind": "webui", "needs": "daemon-restart", "feeds_goal": "restart-to-chat"},
-    # Coordinator load (scripts/measure/coord-sim-linux.sh, crate cmux-tui/crates/coord-sim): 3 synthetic coordinator
-    # chats shaped like the heaviest real ones (histograms only) streamed at 10x into a release acpmux at once, with
-    # readers attached: event delivery p50/p95/p99, lost and duplicated events, attach and first paint under load, a
-    # reader paging history, prompt to ack and echo, the daemon's RSS, its slope (the leak signal) and memory and
-    # CPU per chat (`coord-sim report`, schema coord-sim-run.v1). Then the fan-in ramp at 50 and 200 sessions (goal
-    # sessions-2000-attached; 2,000 needs more than this runner and cap): attach through one controller, the fleet
-    # listing, fan-out p50/p95/max, controller CPU and RSS per session and their slope over N. Its rows are
-    # webui.coord_sim.*.
-    {"name": "coord-sim", "where": "linux", "kind": "webui", "needs": "coord-sim", "feeds_goal": "sessions-2000-attached"},
-    # Full-text chat search (cmux-tui/crates/acpmux/tests/chats_search_bench.rs, goal chat-history-search in
-    # cmuxterm-hq's NOW): phrases typed a key at a time into the Cmd-K chats page's window
-    # (`_acpmux/chats_window {query, content: true}`) on a
-    # 2,000-chat fixture sized like real stores; the p95 per keystroke (chat_search.keystroke) and, report-only, the
-    # scan through `_acpmux/chats_search` (chat_search.scan_keystroke). The release build runs first under its own cap.
-    {"name": "chat-search", "where": "linux", "kind": "webui", "needs": "chat-search", "feeds_goal": "chat-history-search"},
 ]
 PART_BY_NAME = {p["name"]: p for p in PARTS}
 # Which part measures a row (bisect re-measures only the parts of the regressed rows).
+# Rows of parts that are gone (memory-agents, relaunch, typing-load, chat-size, chat-snappy, hot-swap and the web
+# UI's chat benches: the acpmux agent pane and its benches were deleted) keep their entry, so retired_row knows them.
 ROW_PARTS = [
     (r"^panes\.[^.]+\.stress\.", "stress"), (r"^panes\.", "motion"),
     (r"^(cmd_t|ctrl_backtick)\.idle_\d+ws\.", "tabs"), (r"^tab_switch\.terminal\.(2|30)\.", "tabs"), (r"^tab_close\.", "tabs"),
@@ -794,12 +591,18 @@ def sanitize_state(state, ok):
             regs.append(r)
         else:
             dropped.append(f"regression {r.get('name') if isinstance(r, dict) else r!r}")
+    # A row of a part this file no longer has (retired_row) is never measured again: it would keep every
+    # measurement incomplete.
+    retired = [r for r in regs if retired_row(r["name"])]
+    if retired:
+        regs = [r for r in regs if not retired_row(r["name"])]
+        dropped.append(f"{len(retired)} regressions of retired parts")
     state["regressions"] = regs
     pending = state.get("pending") if isinstance(state.get("pending"), dict) else {}
     kept_pending = {}
     for name, value in pending.items():
         values = (value or {}).get("values") if isinstance(value, dict) else None
-        if isinstance(name, str) and isinstance(values, list) and values and all(
+        if isinstance(name, str) and not retired_row(name) and isinstance(values, list) and values and all(
                 isinstance(v, dict) and ok(v.get("sha")) and isinstance(v.get("p95"), (int, float)) for v in values):
             kept_pending[name] = value
     if len(kept_pending) != len(pending):
@@ -846,6 +649,12 @@ def part_for_row(name):
         if re.search(pattern, name):
             return part
     return None
+
+
+def retired_row(name):
+    """A row whose part (ROW_PARTS) is no longer in PARTS (pure): the acpmux agent pane's benches went with it."""
+    part = part_for_row(name)
+    return part is not None and part not in PART_BY_NAME
 
 
 def linux_part_classes(rows):
@@ -1430,91 +1239,11 @@ def linux_bench_runs(root, part="diff-viewer"):
     budget env. web-ui: the shared web UI perf harness, which runs the web UI benches and prints one JSON report."""
     if part == "web-ui":
         return {"suite": (["bun", "bench/web-ui-suite.ts"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-scale":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "update-one"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-growth":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "state-growth"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-god":
-        only = ",".join([b for b in GOD_BENCHES if b not in GOD_SELF_PAIRED] + [f"{b}-god" for b in GOD_BENCHES])
-        # `paired` runs in rounds (run_paired_rounds): the god and small chats at once, as god-ratio-ab.sh plays them.
-        # It runs first: behind the suite (about 20 minutes) its deadline left room for one round, under the
-        # GOD_PAIRED_MIN_ROUNDS a paired row needs, and cmuxterm-hq's god_chat_replay_ratio_max read nothing after
-        # 2026-11-21.
-        return {"paired": (["bun", "bench/transcript-replay.bench.ts", "--turns", "600", "--only", "long"],
-                           os.path.join(root, "webviews"),
-                           {"PAIRED": "1", "GOD_PAIRED_ROUNDS": f"{GOD_PAIRED_MIN_ROUNDS}-{GOD_PAIRED_MAX_ROUNDS}"}),
-                "suite": (["bun", "bench/web-ui-suite.ts", "--only", only], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-million":
-        only = "million-event-chat,million-event-chat-short"
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", only], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-memory":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "chat-pages-memory"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-flat":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "chat-100k-flat"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-god-curve":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "god-length-curve"],
-                          os.path.join(root, "webviews"), {})}
-    if part == "web-ui-scroll-up":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "transcript-scroll-up-scale"],
-                          os.path.join(root, "webviews"), {})}
-    if part == "web-ui-flat-grown":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "chat-100k-flat-grown"],
-                          os.path.join(root, "webviews"), {})}
-    if part == "web-ui-ladder":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-ladder"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-ladder-500":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-ladder-500"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-fidelity":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sim-fidelity"], os.path.join(root, "webviews"), {})}
     if part == "web-ui-scroll":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "chat-fast-scroll,sidebar-chats-fling"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-orchestrator":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "orchestrator-16"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-typing":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "composer-typing"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-power-user":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "power-user-bursts"], os.path.join(root, "webviews"), {})}
-    if part == "web-ui-settled":
-        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "settled-page"], os.path.join(root, "webviews"), {})}
-    if part == "coord-sim":
-        # The release builds first, in a run of their own (each run has its own 30-minute cap), then 300 s of load.
-        script = os.path.join(root, COORD_SIM)
-        return {"build": (["bash", script, "build-only"], root or ".", {}),
-                "suite": (["bash", script, "coordinators=3", "rate=10", "seconds=300", "fanin=50,200", "fanin_window=60"],
-                          root or ".", {})}
-    if part == "chat-disk" or part == "terminal-scroll":
-        script = os.path.join(root, CHAT_DISK if part == "chat-disk" else TERMINAL_SCROLL)
+        return {"suite": (["bun", "bench/web-ui-suite.ts", "--only", "sidebar-chats-fling"], os.path.join(root, "webviews"), {})}
+    if part == "terminal-scroll":
+        script = os.path.join(root, TERMINAL_SCROLL)
         return {"build": (["bash", script, "build-only"], root or ".", {}), "suite": (["bash", script], root or ".", {})}
-    if part == "cloud-claim":
-        return {"suite": (["python3", os.path.join(root, CLOUD_CLAIM)], root or ".", {})}
-    if part == "daemon-restart":
-        script = os.path.join(root, DAEMON_RESTART)
-        return {"build": (["bash", script, "build-only"], root or ".", {}), "suite": (["bash", script], root or ".", {})}
-    if part == "chat-search":
-        script = os.path.join(root, CHAT_SEARCH)
-        return {"build": (["bash", script, "build-only"], root or ".", {}), "suite": (["bash", script], root or ".", {})}
-    if part == "infinite-items":
-        # The release build first, in a run of its own: each run has its own cap (linux_run_seconds: 30 minutes, the
-        # builds the part's build_seconds) and the linux job's cap covers them all (linux_job_minutes). A cold build of acpmux, cmux-tui and its Zig terminal engine
-        # outlasted 38 minutes on a 4-vCPU runner (2026-11-17); its leg runs on the one cmux-linux label like the others.
-        # The suite's build is then a no-op; its rows are the part's (a webui part keeps the last run's).
-        # all-live: the same 1,000 items with lazy start off (every shell started at once), in a run of its own after
-        # the product arm, its rows named infinite_items.all_live.nN.* (--row-arm) beside the product's
-        # infinite_items.nN.*: NOW shows what lazy start saves next to what it costs (practices gap c155dd8eab85).
-        # Chat eviction off there too (the bench's default evicts at 5 s): every chat stays resident, so the arm is the
-        # everything-in-memory baseline the product's lazy start and eviction are measured against.
-        # musl=1: every arm measures the binaries Linux users run, the musl flavor cmux-tui-build-package.yml ships
-        # (acpmux-standalone on mimalloc, cmux-tui on musl's malloc), not the runner's glibc build. glibc: the glibc
-        # build the board measured before, its rows named infinite_items.glibc.nN.* (built last, in a run of its own)
-        # so the old series stays comparable.
-        script = os.path.join(root, INFINITE_ITEMS)
-        return {"build": (["bash", script, "build-only", "musl=1"], root or ".", {}),
-                "suite": (["bash", script, "pages=0", "days=1", "--window=5", "musl=1"], root or ".", {}),
-                "all-live": (["bash", script, "pages=0", "days=1", "--window=5", "counts=1000", "musl=1",
-                              "--lazy-start=off", "--evict-idle-secs=0", "--row-arm=all_live"], root or ".", {}),
-                "glibc-build": (["bash", script, "build-only"], root or ".", {}),
-                "glibc": (["bash", script, "pages=0", "days=1", "--window=5", "counts=1000", "--row-arm=glibc"],
-                          root or ".", {})}
     return {
         "sidecar": ([os.path.join(root, "scripts/run-diff-sidecar-cargo.sh"), "run", "--quiet", "--release", "--locked",
                      "--manifest-path", os.path.join(root, "Native/DiffSidecar/Cargo.toml"), "--bin", "cmux-diff-sidecar",
@@ -1598,8 +1327,16 @@ def part_args(part, run_seconds):
     return args
 
 
+# Linux parts removed with the acpmux agent pane: their stored rows (ROW_PARTS, retired_row) still carry a Linux host.
+RETIRED_LINUX_PARTS = frozenset({
+    "web-ui-scale", "web-ui-growth", "web-ui-god", "infinite-items", "web-ui-million", "web-ui-memory", "web-ui-flat",
+    "web-ui-scroll-up", "web-ui-god-curve", "web-ui-flat-grown", "web-ui-ladder", "web-ui-fidelity", "web-ui-ladder-500",
+    "web-ui-typing", "web-ui-orchestrator", "web-ui-power-user", "web-ui-settled", "chat-disk", "cloud-claim",
+    "daemon-restart", "coord-sim", "chat-search"})
+
+
 def is_linux_part(name):
-    return PART_BY_NAME[name].get("where") == "linux"
+    return PART_BY_NAME[name].get("where") == "linux" if name in PART_BY_NAME else name in RETIRED_LINUX_PARTS
 
 
 def with_build(parts):
@@ -3008,37 +2745,6 @@ def frame_pacing_due(runs, now, busy):
     return True, f"no frame pacing run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
 
 
-# The acpmux harness parity gate (cmux#65869): each harness raw and through acpmux on a quiet fleet Mac, once a day.
-# It waits in the fleet's exclusive queue itself, so no Mac check here.
-HARNESS_PARITY_WORKFLOW = "acpmux-harness-parity-nightly.yml"
-
-
-def harness_parity_due(runs, now):
-    """Whether the perf cron starts the acpmux harness parity gate now (pure): no workflow_dispatch run of it on
-    feat-cmux-next in the last 24 h and none queued or running. Returns (due, reason)."""
-    for run in runs:
-        if run.get("status") in ("queued", "in_progress", "waiting", "requested", "pending"):
-            return False, f"harness parity run {run.get('id')} is {run.get('status')}"
-        if not harness_parity_gated(run):
-            continue  # a push run (the workflow or its budgets changed), or a cancelled one, is not the day's gate
-        created = parse_iso((run.get("created_at") or "")[:19] + "Z") if run.get("created_at") else None
-        if created and hours_between(created, now) < FRAME_PACING_EVERY_HOURS:
-            return False, f"harness parity ran {round(hours_between(created, now), 1)} h ago (run {run.get('id')})"
-    return True, f"no harness parity run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
-
-
-def harness_parity_gated(run):
-    """Whether `run` was a day's gate: a dispatch that finished, not one cancelled (a budgets push
-    replaces a pending dispatch in the workflow's concurrency group)."""
-    return run.get("event") == "workflow_dispatch" and run.get("status") == "completed" and run.get("conclusion") != "cancelled"
-
-
-def harness_parity_runs(repo):
-    """The newest runs of the acpmux harness parity gate on feat-cmux-next."""
-    return gh_request(f"/repos/{repo}/actions/workflows/{HARNESS_PARITY_WORKFLOW}/runs?branch=feat-cmux-next&per_page=20"
-                      ).get("workflow_runs", [])
-
-
 def frame_pacing_runs(repo):
     """The newest runs of the frame-pacing bench on feat-cmux-next."""
     return gh_request(f"/repos/{repo}/actions/workflows/{FRAME_PACING_WORKFLOW}/runs?branch=feat-cmux-next&per_page=20"
@@ -3299,47 +3005,10 @@ def supported_parts_at(sha):
                      for path in ("Native/DiffSidecar/Cargo.toml", "webviews/bench/diff-stream.bench.ts"))
         elif need == "web-ui":
             ok = has_path(sha, f"{WEBUI_SUITE}")
-        elif need == "web-ui-scale":
-            ok = has_path(sha, f"{UPDATE_ONE_BENCH}")
-        elif need == "web-ui-god":
-            ok = has_path(sha, f"{GOD_FIXTURE}")
-        elif need == "web-ui-growth":
-            ok = has_path(sha, f"{STATE_GROWTH_BENCH}")
-        elif need == "web-ui-flat":
-            ok = has_path(sha, f"{FLAT_100K_BENCH}")
-        elif need == "web-ui-ladder":
-            # Three parts share the bench file, each its own entry of the suite, and an entry can land later than the
-            # file (suite_has_bench).
-            suite = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{WEBUI_SUITE}"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S)
-            ok = has_path(sha, f"{SIM_LADDER_BENCH}") and suite_has_bench(
-                suite.stdout if suite.returncode == 0 else None, suite_bench_of(p["name"]))
-        elif need == "web-ui-god-curve":
-            ok = has_path(sha, f"{GOD_CURVE_BENCH}")
-        elif need == "web-ui-scroll-up":
-            ok = has_path(sha, f"{SCROLL_UP_SCALE_BENCH}")
         elif need == "web-ui-scroll":
-            ok = has_path(sha, f"{CHAT_FAST_SCROLL_BENCH}")
-        elif need == "web-ui-orchestrator":
-            ok = has_path(sha, f"{ORCHESTRATOR_BENCH}")
-        elif need == "web-ui-typing":
-            ok = has_path(sha, f"{COMPOSER_TYPING_ROWS}")
+            ok = has_path(sha, f"{SIDEBAR_CHATS_FLING_BENCH}")
         elif need == "power-user-native":
             ok = has_path(sha, f"{POWER_USER_NATIVE}")
-        elif need == "web-ui-power-user":
-            ok = has_path(sha, f"{POWER_USER_BENCH}")
-        elif need == "web-ui-settled":
-            ok = has_path(sha, f"{SETTLED_PAGE_BENCH}")
-        elif need == "web-ui-million":
-            ok = has_path(sha, f"{MILLION_EVENT_BENCH}")
-        elif need == "web-ui-memory":
-            ok = has_path(sha, f"{CHAT_PAGES_MEMORY_BENCH}")
-        elif need == "infinite-items":
-            ok = has_path(sha, f"{INFINITE_ITEMS}")
-        elif need == "chat-disk":
-            ok = has_path(sha, f"{CHAT_DISK}")
-        elif need == "cloud-claim":
-            ok = has_path(sha, f"{CLOUD_CLAIM}")
         elif need == "typing":
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
@@ -3348,15 +3017,6 @@ def supported_parts_at(sha):
             ok = "--suite=typing-frame" in text and '"key_to_frame_values"' in bench
         elif need == "terminal-scroll":
             ok = has_path(sha, f"{TERMINAL_SCROLL}")
-        elif need == "daemon-restart":
-            ok = has_path(sha, f"{DAEMON_RESTART}")
-        elif need == "coord-sim":
-            # The harness, and a driver that is built (the crate landed with stub subcommands first).
-            drive = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{COORD_SIM_DRIVE}"], capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S)
-            ok = coord_sim_ready(has_path(sha, f"{COORD_SIM}"),
-                                 drive.stdout if drive.returncode == 0 else None)
-        elif need == "chat-search":
-            ok = has_path(sha, f"{CHAT_SEARCH}")
         elif need == "terminal-throughput":
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
@@ -3373,16 +3033,10 @@ def supported_parts_at(sha):
             bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
                                    capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
             ok = "--suite=launch" in text and '"--fresh-copy"' in bench and '"--ready-mark"' in bench
-        elif need in ("perf-gate", "launch", "memory-agents", "relaunch", "wake", "power", "chat-size", "cef-resize",
-                      "chat-snappy", "graceful-swap", "infinite-tabs"):
+        elif need in ("perf-gate", "launch", "wake", "power", "cef-resize", "infinite-tabs"):
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
             ok = f"--suite={need}" in text
-        elif need == "typing-load":
-            # The load modes (--modes) and the agent chat surface arrived together with load_modes.py (cmux#44479).
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/typing-frame-bench.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--modes" in text and "agentpane" in text and has_path(sha, "scripts/cmux-next/load_modes.py")
         elif need == "tabs":
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/perf-budgets.py"],
                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
@@ -3424,30 +3078,9 @@ LEGACY_MEASURE_VERSION = 2  # the version of every row stored before rows carrie
 DIFF_LEGACY_VERSION = 1
 # The web-ui part's runner; a commit without it does not run the part. Its rows are webui.<the bench's PERF_ROW name>.
 WEBUI_SUITE = "webviews/bench/web-ui-suite.ts"
-UPDATE_ONE_BENCH = "webviews/bench/update-one.bench.ts"
-STATE_GROWTH_BENCH = "webviews/bench/state-growth.bench.ts"
-MILLION_EVENT_BENCH = "webviews/bench/million-event-chat.bench.ts"
-CHAT_PAGES_MEMORY_BENCH = "webviews/bench/chat-pages-memory.bench.ts"
-FLAT_100K_BENCH = "webviews/bench/chat-100k-flat.bench.ts"
-SIM_LADDER_BENCH = "webviews/bench/sim-ladder.bench.ts"
-SCROLL_UP_SCALE_BENCH = "webviews/bench/transcript-scroll-up-scale.bench.ts"
-GOD_CURVE_BENCH = "webviews/bench/god-length-curve.bench.ts"
-# The web-ui-typing part needs the load modes (composer-load.ts) and their rows (composerTypingRows.ts).
-COMPOSER_TYPING_ROWS = "webviews/bench/composerTypingRows.ts"
-CHAT_FAST_SCROLL_BENCH = "webviews/bench/chat-fast-scroll.bench.ts"
-ORCHESTRATOR_BENCH = "webviews/bench/orchestrator-16.bench.ts"
-# The web-ui-power-user part's adapter around the power-user input stress harness.
-POWER_USER_BENCH = "webviews/bench/power-user-bursts.bench.ts"
+SIDEBAR_CHATS_FLING_BENCH = "webviews/bench/sidebar-chats-fling.bench.ts"
 POWER_USER_NATIVE = "scripts/perf-bench/power_user_native.py"
-SETTLED_PAGE_BENCH = "webviews/bench/settled-page.bench.ts"
-INFINITE_ITEMS = "scripts/measure/infinite-items-linux.sh"
-CHAT_DISK = "scripts/measure/chat-disk-growth-linux.sh"
-CLOUD_CLAIM = "scripts/cmux-next/cloud-claim-rows.py"
-CHAT_SEARCH = "scripts/measure/chat-search-linux.sh"
 TERMINAL_SCROLL = "scripts/measure/terminal-scroll-stress-linux.sh"
-DAEMON_RESTART = "scripts/measure/daemon-restart-linux.sh"
-COORD_SIM = "scripts/measure/coord-sim-linux.sh"
-COORD_SIM_DRIVE = "cmux-tui/crates/coord-sim/src/drive.rs"
 COORD_SIM_STUB = "not built yet"
 
 
@@ -4653,16 +4286,12 @@ def linux_matrix(parts):
                       separators=(",", ":"))
 
 
-# Parts that spend the repository's GITHUB_TOKEN budget themselves: a drained budget cannot run them.
-STAND_IN_SKIPPED = {"cloud-claim"}
-
-
 def stand_in_parts(tip):
     """The Linux parts a tick runs when the state could not be read: every Linux part the tip's tree can measure, in
-    PARTS order, bar those that call GitHub with the token (STAND_IN_SKIPPED)."""
+    PARTS order."""
     supported = set(supported_parts_at(tip))
     return [p["name"] for p in PARTS
-            if p.get("where") == "linux" and p["name"] in supported and p["name"] not in STAND_IN_SKIPPED]
+            if p.get("where") == "linux" and p["name"] in supported]
 
 
 def stand_in_outputs(tip, error):
@@ -4939,20 +4568,6 @@ def plan(o):
             fp_due, fp_reason = False, f"frame pacing: GitHub did not answer ({error!r})"
     out["frame_pacing"] = "true" if fp_due else "false"
     out["frame_pacing_reason"] = fp_reason
-    seen = parse_iso(state.get("harness_parity_seen")) if isinstance(state.get("harness_parity_seen"), str) else None
-    if seen and hours_between(seen, t) < FRAME_PACING_EVERY_HOURS:
-        hp_due, hp_reason = False, f"harness parity ran {round(hours_between(seen, t), 1)} h ago (from the state)"
-    else:
-        try:
-            hp_runs = harness_parity_runs(o.repo)
-            newest = max((r.get("created_at") or "" for r in hp_runs if harness_parity_gated(r)), default="")
-            if newest:
-                state["harness_parity_seen"] = newest[:19] + "Z"
-            hp_due, hp_reason = harness_parity_due(hp_runs, t)
-        except (urllib.error.URLError, TimeoutError, ValueError) as error:
-            hp_due, hp_reason = False, f"harness parity: GitHub did not answer ({error!r})"
-    out["harness_parity"] = "true" if hp_due else "false"
-    out["harness_parity_reason"] = hp_reason
     if json.dumps(state, sort_keys=True) != before:
         state["dirty"] = True  # the report job saves it even when no part ran
     json.dump(state, open(os.path.join(o.dir, "state.json"), "w"), indent=1)
@@ -6128,10 +5743,6 @@ LINUX_ANSWER_SLACK_MINUTES = 60
 # long after such an answer (linux_pool_full) the part answered so runs on the runner at once, and every other part the
 # controller would be asked for joins the runner matrix beside it; one part is still asked, to see the pool come back.
 LINUX_POOL_FULL_MINUTES = 60
-# The Linux parts the controller never runs: cloud-claim reads the production Cloud journey's artifacts with the run's
-# own token (the linux job's GH_TOKEN), which a pool worker has not. Asked of the controller, it waited two answer
-# windows (about 3 h 20 min) for an answer that never comes before it ran on the runner.
-LINUX_RUNNER_ONLY = frozenset({"cloud-claim"})
 # A Linux part whose newest stored rows (state['part_stored']) are older than this, or that has none, runs on the runner
 # job and is not asked of the controller (linux_starved, linux_picks). The controller takes one Linux request a tick,
 # the first in part_order, which puts the stalest part first; its request then waits an answer window (about 2 h) and
@@ -6288,7 +5899,7 @@ def linux_route(cur, part, t, controller, has_script):
     """Where this tick runs Linux part PART: 'request' (ask the build controller), 'wait' (a request is in its answer
     window: nothing else runs it) or 'runner' (the linux job). Keeps cur['linux_requests'][part]; record_part clears
     it. Without the controller route, or at a commit without LINUX_SCRIPT, always 'runner'."""
-    if not controller or not has_script or part in LINUX_RUNNER_ONLY:
+    if not controller or not has_script:
         return "runner"
     asks = cur.setdefault("linux_requests", {})
     ask = asks.get(part) if isinstance(asks.get(part), dict) else None
@@ -6393,7 +6004,7 @@ def side_goal(name):
 def side_servable(name):
     """Whether side_linux_pick can ask for the part at a newer tip (pure): a goal Linux part the controller runs."""
     p = PART_BY_NAME.get(name, {})
-    return p.get("where") == "linux" and bool(side_goal(name)) and name not in LINUX_RUNNER_ONLY
+    return p.get("where") == "linux" and bool(side_goal(name))
 
 
 def side_linux_pick(state, tip, t, controller, has_script, supported=None):

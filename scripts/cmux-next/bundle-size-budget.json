@@ -76,10 +76,8 @@
       {
         "lockfile": "cmux-tui/Cargo.lock",
         "roots": [
-          "acpmux",
           "cmux-tui",
           "cmux-browser-host",
-          "cmux-cloud-cli",
           "cmux-app-host",
           "cmux-holder",
           "cmux-launch-preread"

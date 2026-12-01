@@ -25,7 +25,7 @@ Rows (better = lower):
 The app is built at the commit under test (--build SHA, or a NIGHTLY's source commit), a tagged build of the
 same source rather than the signed NIGHTLY binary; the NIGHTLY's own idle numbers come from xbench's cmux-budget
 rows. Default args: counts=1,10 measure=60 (about 25 minutes with the build). Harness args pass through:
---arg counts=1,10,50 --arg agents=10 --arg attribute=1 --arg measure=150 --arg config=bench --arg vmmap=tui-daemon ...
+--arg counts=1,10,50 --arg attribute=1 --arg measure=150 --arg config=bench --arg vmmap=tui-daemon ...
 """
 from __future__ import annotations
 

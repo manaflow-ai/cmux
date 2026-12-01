@@ -130,12 +130,7 @@ else
   esac
 fi
 
-if [[ "$mode" == host ]]; then
-  # The acpmux the bundle phase copies, from this tree when it came from the checkout.
-  if [[ "${CMUX_NEXT_ACPMUX_BIN:-}" == "$workspace/"* ]]; then
-    export CMUX_NEXT_ACPMUX_BIN="$build_root/${CMUX_NEXT_ACPMUX_BIN#"$workspace/"}"
-  fi
-else
+if [[ "$mode" != host ]]; then
   derived_data="$("$here/release-derived-data-path.sh" dev-daily-release Release)"
 fi
 case "${CMUX_NEXT_SWIFT_COMPILATION_MODE:-auto}" in

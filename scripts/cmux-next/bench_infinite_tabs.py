@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Infinite tabs on the Mac app: what 500 browser tabs, 200 workspaces and 100 agent chats cost once
+"""Infinite tabs on the Mac app: what 500 browser tabs and 200 workspaces cost once
 most of them are hibernated, against the same app empty (cmuxterm-hq goals/infinite-tabs-flat.md).
 
 Leo, 2026-11-22: "i also want us to keep pursuing the ability to have infinite fucking tabs and
@@ -10,9 +10,8 @@ scripts/measure/infinite-items.py runs the two daemons headless: no app, no page
 is the app's side of the same question, one launch:
 
   empty       the launched app with its first workspace, settled, then --measure idle seconds
-  build       --workspaces workspaces, each with a terminal; the first --chats of them open on an agent
-              chat whose first turn is answered (the acpmux test agent, --fake-agent); --tabs Chromium
-              pages spread over them, each its own site (sN.localhost) with a --heap-mb stand-in heap,
+  build       --workspaces workspaces, each with a terminal (no agent chats: --chats takes 0 only, its
+              stand-in agent went with acpmux); --tabs Chromium pages spread over them, each its own site (sN.localhost) with a --heap-mb stand-in heap,
               scrolled by script. A workspace is hibernated (Hibernate Workspace, then Hibernate Tab on
               any page still awake) once the build has moved --lag workspaces past it, so the machine
               never holds more than a few awake pages.
@@ -40,8 +39,7 @@ new goes straight to PartitionAlloc and is not in it), so Tag 14 minus its total
 
 Measurement only, never a gate. macOS only, a fleet Mac, never a laptop (DEV or bench build: it reads
 debug.surfaces):
-  bench_infinite_tabs.py --app BUNDLE --fake-agent cmux-tui/crates/acpmux/tests/fake_agent.py
-      [--tabs 500] [--workspaces 200] [--chats 100] [--wake 20] [--measure 30] [--out FILE.json]
+  bench_infinite_tabs.py --app BUNDLE [--tabs 500] [--workspaces 200] [--wake 20] [--measure 30] [--out FILE.json]
 """
 
 from __future__ import annotations
@@ -257,21 +255,16 @@ def new_workspace(app: bm.App) -> str | None:
     return workspace
 
 
-def build_workspace(app: bm.App, sock: str, chats: bm.FakeChats | None, index: int, urls: list[str]) -> dict | None:
-    """One workspace, shown while it is built: a chat (the first --chats of them) or a terminal, then its pages."""
-    if chats is not None:
-        workspace = chats.open(index)
-        kind = "chat"
-    else:
-        workspace = new_workspace(app)
-        kind = "terminal"
+def build_workspace(app: bm.App, sock: str, index: int, urls: list[str]) -> dict | None:
+    """One workspace, shown while it is built: a terminal, then its pages."""
+    workspace = new_workspace(app)
+    kind = "terminal"
     if workspace is None:
         return None
     app.action("goToWorkspace", workspace=workspace)
-    if kind == "terminal":
-        made = app.run("newSurface")
-        if made.get("error"):
-            print(f"   workspace {index}: terminal: {made['error']}", file=sys.stderr)
+    made = app.run("newSurface")
+    if made.get("error"):
+        print(f"   workspace {index}: terminal: {made['error']}", file=sys.stderr)
     pages = []
     for url in urls:
         # Shown, as a person's open is: a page opened behind (the CLI's script origin) is never on screen, so it
@@ -460,8 +453,8 @@ def run(argv: list[str]) -> int:
     parser.add_argument("--app", required=True)
     parser.add_argument("--tabs", type=int, default=500, help="Chromium pages, spread over the workspaces")
     parser.add_argument("--workspaces", type=int, default=200)
-    parser.add_argument("--chats", type=int, default=100, help="workspaces that open on an answered agent chat (needs --fake-agent)")
-    parser.add_argument("--fake-agent", metavar="SCRIPT", help="cmux-tui/crates/acpmux/tests/fake_agent.py")
+    parser.add_argument("--chats", type=int, default=0,
+                        help="0 only: workspaces that opened on an answered agent chat ran on the removed acpmux test agent")
     parser.add_argument("--heap-mb", type=int, default=20, help="each page's stand-in heap while it is awake")
     parser.add_argument("--lag", type=int, default=2, help="a workspace is hibernated once the build is this many past it")
     parser.add_argument("--wake", type=int, default=20, help="hibernated pages shown again and timed")
@@ -477,10 +470,8 @@ def run(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if sys.platform != "darwin":
         raise SystemExit("bench-infinite-tabs: macOS only (a fleet Mac)")
-    if args.chats and not args.fake_agent:
-        raise SystemExit("bench-infinite-tabs: --chats needs --fake-agent")
-    if args.chats > args.workspaces:
-        raise SystemExit("bench-infinite-tabs: --chats is at most --workspaces (a chat opens as a workspace)")
+    if args.chats:
+        raise SystemExit("bench-infinite-tabs: --chats takes 0 only (its stand-in agent went with acpmux)")
     port = bw.serve(args.heap_mb)
     # Nothing hibernates on its own during the run (the bench asks, so the count is known); pages freeze as usual.
     config = bm.merged({"workspaces": {"hibernation": {"enabled": True, "idleMinutes": 10080}},
@@ -511,13 +502,12 @@ def run(argv: list[str]) -> int:
         # The empty app's renderers too: a renderer that is in both phases (a spare, Home's) costs the ratio nothing
         # to keep and raises it when cut, so only a renderer new at full, or one that grew, is a cut for the goal.
         report["empty_renderers"] = renderers(app, pid, bundle, report["phases"]["empty"], "empty")
-        chats = bm.FakeChats(app, bundle, args.fake_agent) if args.chats else None
         started = time.monotonic()
         for index in range(args.workspaces):
             # Tabs spread evenly: workspace i gets the pages whose number falls in its share.
             first, last = index * args.tabs // args.workspaces, (index + 1) * args.tabs // args.workspaces
             urls = [f"http://s{n}.localhost:{port}/?w={n}" for n in range(first, last)]
-            entry = build_workspace(app, sock, chats if index < args.chats else None, index, urls)
+            entry = build_workspace(app, sock, index, urls)
             if entry:
                 made.append(entry)
             # No page of the first ten asked opened: the app has no Chromium engine or refuses the open, and

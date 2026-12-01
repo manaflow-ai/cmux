@@ -7,7 +7,7 @@ The agent pane's right-hand panel is Session Info. webviews/test/session-info-na
 classes and string literals in the panel's own files fail on /inspector/i. Comments are prose and
 are not checked (they may name the other inspectors: the event, Memory and Web Inspector).
 
-Scanned: webviews/src/agent-session/acpmux/session-info/ (every file), webviews/test/session-info*
+Scanned: webviews/src/chat/transcript/session-info/ (every file), webviews/test/session-info*
 and the Swift files listed in SWIFT (EXEMPT: two tests about the word itself). A file name with "inspector" in it fails too.
 
 Allowed (ALLOW): the names that are saved state or a wire name, which a rename would break:
@@ -34,7 +34,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-TREE = "webviews/src/agent-session/acpmux/session-info"
+TREE = "webviews/src/chat/transcript/session-info"
 TESTS = "webviews/test"
 TEST_PREFIX = "session-info"
 SWIFT = (

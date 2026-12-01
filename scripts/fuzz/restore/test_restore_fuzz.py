@@ -481,9 +481,6 @@ class AppCreateProbeDecisions(unittest.TestCase):
         def daemon_pids(self):
             return []
 
-        def acpmux_pids(self):
-            return []
-
         def relaunch(self):
             self.relaunched += 1
             return self.relaunch_ok

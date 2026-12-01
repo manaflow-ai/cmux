@@ -14,10 +14,10 @@ restore-journey-slot.sh leases an exclusive slot, launches build JOB in it and r
      and did not change the topology as it says is a silent loss.
   3. Kills one process of THIS slot's build with SIGKILL, at a seeded point: between two actions
      (after a seeded pause) or while an action is in flight (after 0-250 ms). The target is the app
-     (the pid the slot's socket names), its cmux-tui daemon (run from its bundle, its session) or its
-     acpmux daemon (run from its bundle). Never another process.
+     (the pid the slot's socket names) or its cmux-tui daemon (run from its bundle, its session). Never
+     another process.
   4. Relaunches what is needed (the app as a person does: `open -g -n -a` with its own launch
-     variables; a killed daemon or acpmux is the app's to restart), and waits for restore to settle.
+     variables; a killed daemon is the app's to restart), and waits for restore to settle.
   5. The oracle: the restored daemon topology equals the last confirmed one (with an action in flight:
      the confirmed one, or the confirmed one plus exactly that action; an ok answer is the daemon's commit, so
      an action that answered ok must land, whenever the answer came); every confirmed terminal is there (same
@@ -62,7 +62,7 @@ ap.add_argument("--out", required=True)
 ap.add_argument("--max-seconds", type=float, default=480, help="stop starting iterations after this")
 ap.add_argument("--seed", type=int, default=None, help="the run's seed (default: from the clock, printed)")
 ap.add_argument("--iterations", type=int, default=0, help="at most this many (0: until --max-seconds)")
-ap.add_argument("--targets", default="app,daemon,acpmux")
+ap.add_argument("--targets", default="app,daemon")
 ap.add_argument("--chaos", default="none", choices=["none", "hog", "cpu", "fd", "fdsoft", "slowdisk", "exec", "diskfull"])
 ap.add_argument("--visible", action="store_true", help="judge the visible state (debug.daemon, debug.surfaces) "
                 "from each kill to the settle: no blank pane, every window shows content or the connecting view")
@@ -72,7 +72,6 @@ ap.add_argument("--disk-recover-every", type=int, default=8, help="diskfull: eve
 ap.add_argument("--hog-swap-gb", type=float, default=15.0)
 ap.add_argument("--replay", help="a violations.json: replay its first violation's iteration seed and shrink it")
 # Passed by the slot runner for restore-journey.py; unused here.
-ap.add_argument("--fake-agent")
 ap.add_argument("--src")
 opts = ap.parse_args()
 os.makedirs(opts.out, exist_ok=True)
@@ -155,7 +154,7 @@ def without_code_sign_clone(env):
 
 
 class App:
-    """The slot's app: identity from its socket, its daemon and acpmux by its bundle path."""
+    """The slot's app: identity from its socket, its daemon by its bundle path."""
 
     def __init__(self):
         self.refresh()
@@ -262,11 +261,6 @@ class App:
                 if found:
                     return found.group(1)
         return None
-
-    def acpmux_pids(self):
-        """acpmux daemons run from this bundle (`.../acpmux daemon run ...`)."""
-        return [pid for pid, _, args in ps_table() if self.mine(args)
-                and re.search(r"/acpmux(\s|$)", args.split(" daemon")[0] + " ") and " daemon" in args]
 
     def relaunch(self):
         if os.path.exists(opts.socket):
@@ -431,7 +425,7 @@ def not_run_outcome(rec, errors):
         return "fail"
     reasons = ("no fz workspace in the daemon topology at the start", "the daemon topology could not be read after",
                "no app process of this build to kill", "no daemon process of this build to kill",
-               "no acpmux process of this build to kill", "no recovery check: no time left in the lease")
+               "no recovery check: no time left in the lease")
     if any(not p.startswith(reasons) for p in rec.get("problems", [])):
         return "fail"
     return "degraded" if may_degrade(rec, errors) else "not run"
@@ -686,10 +680,8 @@ def kill(target):
         if not (isinstance(answer, dict) and int(answer.get("pid") or 0) == APP.pid and APP.alive()):
             return []
         pids = [APP.pid]
-    elif target == "daemon":
-        pids = APP.daemon_pids()
     else:
-        pids = APP.acpmux_pids()
+        pids = APP.daemon_pids()
     for pid in pids:
         try:
             os.kill(pid, signal.SIGKILL)
@@ -1429,9 +1421,9 @@ def recover_after_space(target, old_daemons):
     DISK["phase"] = "free"
     say(f"  diskfull: restore failed on a full disk; space freed ({free >> 10} KB), waiting for the build to recover")
     if target == "app":
-        # The relaunch that failed may still run (it never answered): stop the app's processes first (not the daemon
-        # or acpmux: the person's case is an app restart), so the recovery relaunch is the only app instance.
-        stop_build_processes(exclude=set(APP.daemon_pids()) | set(APP.acpmux_pids()))
+        # The relaunch that failed may still run (it never answered): stop the app's processes first (not the daemon:
+        # the person's case is an app restart), so the recovery relaunch is the only app instance.
+        stop_build_processes(exclude=set(APP.daemon_pids()))
     if time.time() > T0 + opts.max_seconds - SETTLE_BOUND:
         return {"recovered": False, "state": None, "problem": "not checked: no time left in the lease",
                 "visible_problems": [], "visible_states": {}, "samples": 0, "offers_restart": None}
@@ -1609,7 +1601,7 @@ def run_app_create_probe(vol):
             cli("workspace", ws_id, "close")
         return probe_record("not run", ["the app's create was not refused (the CLI create just before was): "
                                         "no refusal to judge"], action_answer=json.dumps(answer)[:400])
-    stop_build_processes(exclude=set(APP.daemon_pids()) | set(APP.acpmux_pids()))
+    stop_build_processes(exclude=set(APP.daemon_pids()))
     relaunched_ok = APP.relaunch()
     loaded = relaunched_ok and wait(lambda: app_state() and app_state()[1], 30, 0.5)
     relaunched = app_view() if loaded else None
@@ -1770,9 +1762,8 @@ def main():
             say("RESTORE-FUZZ SUMMARY seed=none chaos=none iterations=0 judged=0 not_run=0 violations=0 chaos_lost=0 "
                 "harness_invalid=1 (the app did not come back after a stale image was detached)")
             sys.exit(75)
-    targets = [t for t in opts.targets.split(",") if t in ("app", "daemon", "acpmux")]
-    if "acpmux" in targets and not APP.acpmux_pids():
-        say("no acpmux daemon of this build runs now; acpmux kills are judged only when one runs")
+    # `acpmux` (a target before the acpmux daemon was removed) is dropped; nothing left means both.
+    targets = [t for t in opts.targets.split(",") if t in ("app", "daemon")] or ["app", "daemon"]
     seed = opts.seed if opts.seed is not None else int(time.time() * 1000) % (1 << 31)
     say(f"restore-fuzz seed {seed} chaos {opts.chaos} targets {targets}")
     log_daemon_env("start")

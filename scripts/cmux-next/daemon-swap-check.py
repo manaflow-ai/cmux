@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Replace a running cmux-tui daemon (and acpmux daemon) with another build
-while terminals and agent sessions run, and time it (HQ#7149 row L7: "R4
+"""Replace a running cmux-tui daemon with another build
+while terminals run, and time it (HQ#7149 row L7: "R4
 daemon swap: terminals and agent sessions survive, < 10 s").
 
 Each phase starts the OLD build, opens live work, stops the old daemon the
@@ -38,14 +38,9 @@ work. The swap time runs from the SIGTERM to the last check passing.
     --rollback    after old -> new, two more shells start under the new build
                   and the new daemon is swapped back to the old build, which
                   must adopt hosts started by both builds.
-  agents: one acpmux session on a scripted ACP agent (this script, run as
-    `--fake-agent`, so no credential or model is needed). Survival means the
-    new acpmux daemon lists the session live with the same agent host pid and
-    a prompt after the swap gets its answer in the same conversation.
 
-Binaries: `--old`/`--new` take cmux-tui binaries, `--old-acpmux`/
-`--new-acpmux` the matching `cmux-tui-acpmux`. `--fetch OLD_SHA NEW_SHA`
-downloads both pairs from files.cmux.com (the Linux musl daemons every
+Binaries: `--old`/`--new` take cmux-tui binaries. `--fetch OLD_SHA NEW_SHA`
+downloads both from files.cmux.com (the Linux musl daemons every
 trusted feat-cmux-next push publishes) into `--cache`. `--fetch nightly`
 takes the two newest NEXT NIGHTLYs from the feed and swaps the daemon the
 older one bundles for the newer one's, so a scheduled run swaps real builds.
@@ -56,7 +51,7 @@ first swap's new daemon SECS, so with --typist keys are typed into adopting term
 the creating-input expiry; the swap fails when no terminal still adopts once the new daemon answers.
 Give --budget above SECS. A release drill does not use it.
 The report's "binaries" gives, for every binary the check runs (cmux-tui,
-the `cmux-tui-host` beside it that the build's hosts run from, and acpmux;
+the `cmux-tui-host` beside it that the build's hosts run from;
 old and new), its path, sha256 and the build identity the binary itself
 prints. `--expect-new SHA` fails the check before any swap unless every new
 binary's identity is that commit with no local changes (`<commit>`, not
@@ -384,7 +379,7 @@ def build_identity(binary: Path, cli: bool) -> str:
     return words[-1] if len(words) >= 2 else "?"
 
 
-def binaries(side: str, cmux_tui: Path | None, acpmux: Path | None) -> list[dict]:
+def binaries(side: str, cmux_tui: Path | None) -> list[dict]:
     """Every binary one side of the swap runs, each with its sha256 and identity."""
     found = []
     if cmux_tui:
@@ -392,8 +387,6 @@ def binaries(side: str, cmux_tui: Path | None, acpmux: Path | None) -> list[dict
         found.append((f"{side}.cmux-tui", cmux_tui, True))
         if host.is_file():
             found.append((f"{side}.cmux-tui-host", host, False))
-    if acpmux:
-        found.append((f"{side}.acpmux", acpmux, False))
     return [{"name": name, "path": str(path), "sha256": digest(path), "build_identity": build_identity(path, cli)}
             for name, path, cli in found]
 
@@ -427,24 +420,21 @@ def curl_head(url: str) -> bool:
     return code == "200"
 
 
-def fetch(sha: str, cache: Path) -> tuple[Path, Path]:
+def fetch(sha: str, cache: Path) -> Path:
     out = cache / sha
     out.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for name in ("cmux-tui", "cmux-tui-acpmux"):
-        path = out / name
-        if not path.exists():
-            tmp = path.with_suffix(".part")
-            subprocess.run(
-                ["curl", "-sfL", "-o", str(tmp), f"{FILES}/{sha}/{name}-{TARGET}"],
-                check=True, timeout=600,
-            )
-            tmp.chmod(0o755)
-            tmp.rename(path)
-        if sha[:9] not in version(path):
-            raise RuntimeError(f"{path} does not report commit {sha}: {version(path)}")
-        paths.append(path)
-    return paths[0], paths[1]
+    path = out / "cmux-tui"
+    if not path.exists():
+        tmp = path.with_suffix(".part")
+        subprocess.run(
+            ["curl", "-sfL", "-o", str(tmp), f"{FILES}/{sha}/cmux-tui-{TARGET}"],
+            check=True, timeout=600,
+        )
+        tmp.chmod(0o755)
+        tmp.rename(path)
+    if sha[:9] not in version(path):
+        raise RuntimeError(f"{path} does not report commit {sha}: {version(path)}")
+    return path
 
 
 def git(repo: Path, *args: str) -> str:
@@ -1186,206 +1176,19 @@ def one_swap(daemon: Daemon, builds: list[Path], step: int, terms: list[dict], s
     }
 
 
-# ---------------------------------------------------------------- agents
-
-
-def fake_agent() -> int:
-    """A minimal ACP agent on stdio: answers every prompt with its pid and a
-    turn count, so the check sees the same process and conversation."""
-    turns = 0
-    session = f"fake-{os.getpid()}"
-    for line in sys.stdin:
-        try:
-            msg = json.loads(line)
-        except ValueError:
-            continue
-        method, mid = msg.get("method"), msg.get("id")
-
-        def reply(result):
-            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": result}) + "\n")
-            sys.stdout.flush()
-
-        if method == "initialize":
-            reply({"protocolVersion": 1, "agentCapabilities": {"loadSession": False},
-                   "authMethods": []})
-        elif method == "session/new":
-            reply({"sessionId": session})
-        elif method == "session/prompt":
-            turns += 1
-            text = f"fake-agent pid={os.getpid()} turn={turns}"
-            sys.stdout.write(json.dumps({
-                "jsonrpc": "2.0", "method": "session/update",
-                "params": {"sessionId": session, "update": {
-                    "sessionUpdate": "agent_message_chunk",
-                    "content": {"type": "text", "text": text}}}}) + "\n")
-            sys.stdout.flush()
-            reply({"stopReason": "end_turn"})
-        elif mid is not None:
-            reply({})
-    return 0
-
-
-class Acpmux:
-    """An acpmux daemon on its own home and config dir: nothing reaches the
-    host's daemon (every inherited ACPMUX_* and CMUX_* variable is dropped)."""
-
-    def __init__(self, root: Path):
-        self.root = root
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        root.chmod(0o700)  # acpmux refuses a group-writable ancestor of its state
-        self.home = root / "acpmux-home"
-        self.xdg = root / "xdg"
-        self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.xdg.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.proc: subprocess.Popen | None = None
-
-    def env(self) -> dict:
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("ACPMUX_", "CMUX_"))}
-        env.update(ACPMUX_HOME=str(self.home), XDG_CONFIG_HOME=str(self.xdg))
-        return env
-
-    def run(self, binary: Path, *args: str, timeout: float = 60) -> str:
-        out = subprocess.run([str(binary), *args], env=self.env(), capture_output=True, text=True,
-                             timeout=timeout)
-        if out.returncode != 0:
-            raise RuntimeError(f"acpmux {' '.join(args)}: {(out.stderr or out.stdout).strip()}")
-        return out.stdout
-
-    def status(self, binary: Path) -> dict:
-        return json.loads(self.run(binary, "--json", "daemon", "status", timeout=10))
-
-    def start(self, binary: Path) -> None:
-        with open(self.root / f"acpmux-{int(time.time() * 1000)}.log", "wb") as log:
-            self.proc = subprocess.Popen([str(binary), "daemon", "run"], env=self.env(), stdout=log,
-                                         stderr=subprocess.STDOUT, start_new_session=True)
-
-    def claim_hosts(self, owned: Owned) -> None:
-        for path in (self.home / "hosts").glob("*.json"):
-            try:
-                record = json.loads(path.read_text())
-                written = recorded_at(path)
-            except (OSError, ValueError):
-                continue
-            for key in ("host_pid", "harness_pid"):
-                if isinstance(record.get(key), int):
-                    claim(owned, record[key], written, self.root)
-
-    def host_records(self) -> list[dict]:
-        records = []
-        for path in (self.home / "hosts").glob("*.json"):
-            try:
-                records.append(json.loads(path.read_text()))
-            except (OSError, ValueError):
-                pass
-        return records
-
-
-def agent_phase(old: Path, new: Path, work: Path) -> dict:
-    mux = Acpmux(work / "agents")
-    wrapper = mux.root / "fake-agent"
-    script = shlex.quote(str(Path(__file__).resolve()))
-    wrapper.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -I {script} --fake-agent\n")
-    wrapper.chmod(0o755)
-    mux.run(old, "harness", "add", "swapfake", "--command", str(wrapper))
-    mux.start(old)
-    owned: Owned = {}
-    try:
-        old_status = wait_until("acpmux daemon", now() + 30, lambda: (s := mux.status(old)).get("build") and s)
-        mux.run(old, "new", "-m", "swapfake", "-n", "swap", "-d", "--cwd", str(mux.root), "hello")
-        first = wait_until("first reply", now() + 30,
-                           lambda: (r := mux.run(old, "last", "swap")) and "turn=1" in r and r)
-        before_pid = _agent_pid(first)
-        hosts = mux.host_records()
-        pids = [p for r in hosts for p in (r.get("host_pid"), r.get("harness_pid")) if p]
-        mux.claim_hosts(owned)
-        # The harness that just answered (it runs now, so it started before now).
-        claim(owned, before_pid, clock_now(), mux.root)
-
-        t0 = now()
-        stop_secs = stop(mux.proc)
-        alive = bool(pids) and all(pid_alive(p) for p in pids)
-        mux.start(new)
-        new_status = wait_until("new acpmux daemon", t0 + 60,
-                                lambda: (s := mux.status(new)).get("pid") == mux.proc.pid and s)
-        ready_secs = now() - t0
-        mux.run(new, "send", "swap", "again")
-        second = wait_until("reply after swap", t0 + 60,
-                            lambda: (r := mux.run(new, "last", "swap")) and "turn=2" in r and r)
-        swap_secs = now() - t0
-        after_pid = _agent_pid(second)
-        same_host = [r.get("host_pid") for r in mux.host_records()] == [r.get("host_pid") for r in hosts]
-        try:
-            mux.run(new, "session", "stop", "swap", timeout=30)
-        except RuntimeError:
-            pass
-    finally:
-        # A CLI call can start its own daemon in this isolated home when the
-        # one started here died: ask whichever answers there to shut down
-        # with its agents (`daemon shutdown` never starts one).
-        def shut_down() -> bool:
-            for binary in (new, old):
-                try:
-                    mux.run(binary, "daemon", "shutdown", "--end-agents", timeout=20)
-                    return True
-                except (RuntimeError, subprocess.TimeoutExpired):
-                    pass
-            return False
-        try:
-            if not shut_down():
-                # None answers (the new daemon never came up): the old build's
-                # daemon adopts the agent hosts and ends them, with no signal by pid.
-                if mux.proc and mux.proc.poll() is None:
-                    stop(mux.proc)
-                mux.start(old)
-                try:
-                    wait_until("acpmux daemon for cleanup", now() + 30, lambda: mux.status(old))
-                    shut_down()
-                except TimeoutError:
-                    pass
-            if mux.proc and mux.proc.poll() is None:
-                stop(mux.proc)
-        finally:
-            # Only agent hosts and harnesses of this isolated home (its records,
-            # read again here, so a failure before the swap leaves none), even
-            # when starting or stopping a daemon raised.
-            try:
-                mux.claim_hosts(owned)
-            finally:
-                kill_owned(owned)
-    same_conversation = "turn=2" in second
-    return {
-        "phase": "agents",
-        "passed": alive and same_host and before_pid == after_pid and same_conversation,
-        "old_build": old_status.get("build"), "new_build": new_status.get("build"),
-        "old_daemon_exit_secs": round(stop_secs, 3), "new_daemon_answers_secs": round(ready_secs, 3),
-        "swap_secs": round(swap_secs, 3), "agent_alive_while_no_daemon": alive,
-        "same_agent_host_pid": same_host, "same_harness_pid": before_pid == after_pid,
-        "same_conversation": same_conversation,
-    }
-
-
-def _agent_pid(reply: str) -> int | None:
-    match = re.search(r"fake-agent pid=(\d+)", reply)
-    return int(match.group(1)) if match else None
-
-
 # ---------------------------------------------------------------- main
 
 
 def main() -> int:
-    if "--fake-agent" in sys.argv:
-        return fake_agent()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--old", type=Path)
     parser.add_argument("--new", type=Path)
-    parser.add_argument("--old-acpmux", type=Path)
-    parser.add_argument("--new-acpmux", type=Path)
     parser.add_argument("--fetch", nargs="+", metavar="SHA", help="OLD_SHA NEW_SHA, or nightly")
     parser.add_argument("--cache", type=Path, default=Path(tempfile.gettempdir()) / "cmux-daemon-swap-bins")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--terminals", type=int, default=4)
     parser.add_argument("--budget", type=float, default=10.0)
-    parser.add_argument("--phases", default="terminals,agents")
+    parser.add_argument("--phases", default="terminals")
     parser.add_argument("--keep", action="store_true", help="keep the work dir")
     parser.add_argument("--session", default="swap-check", help="the daemon's --session name")
     parser.add_argument("--work-root", type=Path, default=Path("/tmp"), help="where the work dir is made")
@@ -1443,14 +1246,14 @@ def main() -> int:
             old_sha, new_sha = args.fetch
         else:
             parser.error("--fetch takes OLD_SHA NEW_SHA or nightly")
-        args.old, args.old_acpmux = fetch(old_sha, args.cache)
-        args.new, args.new_acpmux = fetch(new_sha, args.cache)
+        args.old = fetch(old_sha, args.cache)
+        args.new = fetch(new_sha, args.cache)
     if not (args.old and args.new):
         parser.error("give --old and --new, or --fetch")
     report["old"] = version(args.old)
     report["new"] = version(args.new)
-    old_bins = binaries("old", args.old, args.old_acpmux)
-    new_bins = binaries("new", args.new, args.new_acpmux)
+    old_bins = binaries("old", args.old)
+    new_bins = binaries("new", args.new)
     report["binaries"] = old_bins + new_bins
     if args.expect_new:
         report["expect_new"] = args.expect_new
@@ -1462,8 +1265,7 @@ def main() -> int:
             return 1
     # A restart of one build is not a swap: refuse identical bytes instead of
     # passing. Two local builds can report the same version and no commit.
-    same = [name for name, a, b in (("cmux-tui", args.old, args.new),
-                                    ("acpmux", args.old_acpmux, args.new_acpmux))
+    same = [name for name, a, b in (("cmux-tui", args.old, args.new),)
             if a and b and digest(a) == digest(b)]
     if same:
         report.update(passed=False, error=f"old and new {' and '.join(same)} are the same build")
@@ -1483,10 +1285,6 @@ def main() -> int:
                 if phase == "terminals":
                     builds = [args.old, args.new] + ([args.old] if args.rollback else [])
                     phases.extend(terminal_phase(builds, args.terminals, work, Scenarios(args), args.session))
-                elif phase == "agents":
-                    if not (args.old_acpmux and args.new_acpmux):
-                        raise RuntimeError("the agents phase needs --old-acpmux and --new-acpmux (or --fetch)")
-                    phases.append(agent_phase(args.old_acpmux, args.new_acpmux, work))
                 else:
                     parser.error(f"unknown phase {phase}")
             except Exception as error:  # noqa: BLE001 - a failed phase is a red row, reported

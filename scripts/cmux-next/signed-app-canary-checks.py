@@ -2,21 +2,16 @@
 """The canary checks of smoke-signed-app-cli.sh --canary, on a running signed app.
 
 Runs against a Release bundle, so it uses only what a Release control socket
-serves (no debug.* method): snapshot.get for windows and tabs, the bundled CLI
-for the New Tab, and the app's own acpmux daemon for an agent session. The
-agent is acpmux's test agent (cmux-tui/crates/acpmux/tests/fake_agent.py),
-registered in the scratch ACPMUX_HOME config the smoke wrote, so no account or
-network is needed. The control and acpmux clients are the readiness soak's
-(bench_idle.Client, readiness-soak.py Acpmux).
+serves (no debug.* method): snapshot.get for windows and tabs, and the bundled
+CLI for the New Tab. The control client is bench_idle.Client.
 
-  signed-app-canary-checks.py --socket S --cli CLI --acpmux-home H --harness ID --cwd DIR
+  signed-app-canary-checks.py --socket S --cli CLI
 
 Prints one `ok:` line per check and exits 1 on the first failure.
 """
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import os
 import subprocess
 import sys
@@ -25,12 +20,6 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from bench_idle import Client  # noqa: E402
-
-_spec = importlib.util.spec_from_file_location("readiness_soak", os.path.join(HERE, "readiness-soak.py"))
-soak = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(soak)
-
-PROMPT = "cmux nightly canary ping"
 
 
 class Failed(Exception):
@@ -74,47 +63,14 @@ def visible_window(socket_path):
     return next((w for w in windows if w.get("visible") is True), None)
 
 
-def agent_turn(acpmux_home, harness, cwd, timeout):
-    """Start a session of the test agent in the app's own acpmux and prompt it once; the
-    session id once the agent's reply is in the session's events."""
-    acp = soak.Acpmux(soak.acpmux_socket(acpmux_home))
-    if not wait(lambda: "error" not in (acp.call("_acpmux/status", timeout=3) or {"error": 1}), timeout, 1):
-        raise Failed(f"the app's acpmux did not answer within {timeout:.0f}s")
-    acp.call("_acpmux/reload_config")
-    acp.call("acp.trust.set", {"cwd": cwd, "level": "trusted"})
-    created = acp.call("session/new", {"cwd": cwd, "mcpServers": [],
-                                       "_meta": {"acpmux": {"harness": harness}}}) or {}
-    session = created.get("sessionId")
-    if not session:
-        raise Failed(f"session/new: {str(created)[:400]}")
-    print(f"ok: agent session {session} started")
-    answered = acp.call("session/prompt", {"sessionId": session, "prompt": [{"type": "text", "text": PROMPT}]},
-                        timeout=timeout) or {}
-    if "error" in answered:
-        raise Failed(f"session/prompt: {str(answered)[:400]}")
-
-    def reply():
-        page = acp.call("_acpmux/events", {"sessionId": session}) or {}
-        text = []
-        for event in page.get("events", []) if isinstance(page, dict) else []:
-            msg = event.get("msg") or {}
-            update = msg.get("params", {}).get("update") or msg.get("update") or {}
-            if update.get("sessionUpdate") == "agent_message_chunk":
-                text.append((update.get("content") or {}).get("text", ""))
-        return PROMPT in "".join(text)
-    if not wait(reply, 20):
-        raise Failed("the agent's reply is not in the session's events")
-    print(f"ok: the agent answered the prompt (stopReason {answered.get('stopReason')})")
-    return session
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--socket", required=True)
     parser.add_argument("--cli", required=True)
-    parser.add_argument("--acpmux-home", required=True)
-    parser.add_argument("--harness", required=True)
-    parser.add_argument("--cwd", required=True)
+    # Accepted and ignored: the agent session check went with acpmux (an older smoke still passes them).
+    parser.add_argument("--acpmux-home", help=argparse.SUPPRESS)
+    parser.add_argument("--harness", help=argparse.SUPPRESS)
+    parser.add_argument("--cwd", help=argparse.SUPPRESS)
     parser.add_argument("--timeout", type=float, default=60)
     args = parser.parse_args(argv)
     try:
@@ -133,8 +89,6 @@ def main(argv=None):
             raise Failed("cmux tab new-page answered but no new tab is in snapshot.get")
         tab = next(iter(new.values()))
         print(f"ok: New Tab {tab.get('id')} (kind {tab.get('kind')}, page {tab.get('page')}, title {tab.get('title')!r})")
-
-        agent_turn(args.acpmux_home, args.harness, args.cwd, args.timeout)
     except (Failed, OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1

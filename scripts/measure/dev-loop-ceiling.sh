@@ -5,12 +5,12 @@
 # measured and simulated bound for edit-to-running (web swap, daemon restart, Swift inject, startup-time loop)
 # published, and the measured p50 within 2x of that bound".
 #   scripts/measure/dev-loop-ceiling.sh OUT [N] [LOOPS] [ARMS]
-# N: edit rounds per loop (default 5). LOOPS: comma list (default all four). A loop whose script is missing or fails
+# N: edit rounds per loop (default 5). LOOPS: comma list (default all three; web_swap went with the acpmux pane). A loop whose script is missing or fails
 # is reported UNMEASURED (its log is OUT/<loop>.log) and the others still run. Exit 0 only when every loop measured.
 set -uo pipefail
 out="${1:?usage: dev-loop-ceiling.sh OUT [N] [LOOPS]}"
 n="${2:-5}"
-loops="${3:-web_swap,daemon_restart,swift_inject,startup_loop}"
+loops="${3:-daemon_restart,swift_inject,startup_loop}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 here="$root/scripts/measure/dev-loop"
 # LOOPS=daemon_ab runs daemon_restart once per build setting (dev-loop/daemon_ab.sh, ARMS its 4th argument). The

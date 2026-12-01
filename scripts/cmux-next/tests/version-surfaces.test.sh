@@ -60,7 +60,6 @@ commit=0123456789abcdef0123456789abcdef01234567
 write_plist "3.4.5-nightly.42"
 write_bin cmux "cmux 3.4.5 ($commit; ghostty $commit)"
 write_bin cmux-tui "cmux 3.4.5 ($commit; ghostty $commit)"
-write_bin acpmux "acpmux 3.4.5 (0123456 2026-10-19)"
 write_bin cmux-browser-host "cmux-browser-host 3.4.5 ($commit)"
 
 check() { "$tmp/root/scripts/cmux-next/check-version-surfaces.sh" "$app" 2> "$tmp/err"; }
@@ -83,11 +82,11 @@ if check; then echo "expected app version 0.65.0 to fail" >&2; exit 1; fi
 grep -q "CFBundleShortVersionString" "$tmp/err" || { cat "$tmp/err" >&2; echo "failure must name the app version" >&2; exit 1; }
 write_plist "3.4.5-nightly.42"
 
-# acpmux disagreeing fails; a bundle without it (an acpmux-less dev build) passes.
-write_bin acpmux "acpmux 0.1.0 (0123456 2026-10-19)"
-if check; then echo "expected a 0.1.0 acpmux to fail" >&2; exit 1; fi
-rm "$bin/acpmux"
-check || { cat "$tmp/err" >&2; echo "expected a bundle without acpmux to pass" >&2; exit 1; }
+# cmux-browser-host disagreeing fails; a bundle without it passes.
+write_bin cmux-browser-host "cmux-browser-host 0.1.0 ($commit)"
+if check; then echo "expected a 0.1.0 cmux-browser-host to fail" >&2; exit 1; fi
+rm "$bin/cmux-browser-host"
+check || { cat "$tmp/err" >&2; echo "expected a bundle without cmux-browser-host to pass" >&2; exit 1; }
 
 # The CLI is required: a bundle without bin/cmux fails.
 rm "$bin/cmux"

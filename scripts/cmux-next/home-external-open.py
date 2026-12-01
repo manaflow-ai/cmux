@@ -142,10 +142,6 @@ def stop(app):
     except subprocess.TimeoutExpired:
         safe_print("app pid %d did not quit within 60 s" % app.pid, flush=True)
     rpc("action.run", {"id": "endAgents"}, timeout=10)
-    acpmux = os.path.join(APP, "Contents/Resources/bin/acpmux")
-    for acp in (os.path.join(CHIEF, "acpmux"), os.path.join(HOME, ".acpmux")):
-        if os.path.isdir(acp):
-            subprocess.run([acpmux, "daemon", "shutdown", "--end-agents"], env=dict(ENV, ACPMUX_HOME=acp), capture_output=True, timeout=30)
     if STOP:
         subprocess.run([STOP], capture_output=True, timeout=180)
 

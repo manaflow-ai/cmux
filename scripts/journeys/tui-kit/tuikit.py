@@ -1430,11 +1430,6 @@ def build_manifest(a):
         terminal = program_argv(a.python, kit, "agent-stream", aseed, a.duration, os.path.join(out, "agent.jsonl"))
         manifest["agent"] = {
             "mode": a.agent, "seed": aseed,
-            "acp": {"harness": "tuikit-stream", "argv": [a.python, os.path.join(kit_dir, "agent_stream_acp.py")],
-                    "prompt": "stream: %d %s 400" % (aseed, a.duration),
-                    "how": "write ACPMUX_HOME/harnesses/tuikit-stream.toml (see agent_stream_acp.py), open an "
-                           "agent chat on it and send the prompt; fake_agent.py must sit beside "
-                           "agent_stream_acp.py or be named by CMUX_TUIKIT_FAKE_AGENT"},
             "terminal": {"argv": terminal, "command": shlex.join(terminal)}}
     return manifest
 
@@ -1574,7 +1569,7 @@ def build_parser():
     p.add_argument("--python", default="/usr/bin/python3")
     p.add_argument("--flood-rate", type=int, default=0)
     p.add_argument("--no-browser", dest="browser", action="store_false")
-    p.add_argument("--agent", choices=("acp", "terminal", "none"), default="acp")
+    p.add_argument("--agent", choices=("terminal", "none"), default="terminal")
     p.add_argument("--write", action="store_true", help="also write OUT/manifest.json and the page")
     p.set_defaults(fn=cmd_scenario)
     return ap

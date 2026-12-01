@@ -153,7 +153,7 @@ print(next((i.get("host_os_min", "") for i in json.load(open(sys.argv[1]))["imag
     # The person installs the DMG: the suite copies it into the guest itself, unopened.
     ssh "${SSHB[@]}" "admin@$ip" "$GUEST_QUIT_FIRST_LOGIN_APPS" </dev/null || true
     python3 -I "$HERE/onboarding/onboarding.py" --ssh "admin@$ip" --vnc "$vncarg" --dmg "$BUILD_DMG" --vmeye "$VMEYE_BIN" \
-      --agent "$AGENT_BIN" --nightly-build "${NIGHTLY_BUILD:-}" --out "$out" --ssh-opt=-oPubkeyAuthentication=no \
+      --nightly-build "${NIGHTLY_BUILD:-}" --out "$out" --ssh-opt=-oPubkeyAuthentication=no \
       --ssh-opt=-oPreferredAuthentications=password,keyboard-interactive --ssh-opt=-oNumberOfPasswordPrompts=1 \
       >"$out/onboarding.log" 2>&1 || echo "onboarding exit $?" >"$out/failure"
     grep -E '^(ONBOARDING|TCC |[a-z_]+ +(ok|FAIL)) ' "$out/onboarding.log" | cut -c1-400 >&2 || true
@@ -263,17 +263,14 @@ unlock_keychain() {  # unlock_keychain OUT
 }
 relock_keychain() { if [[ "$RELOCK" == 1 ]]; then security lock-keychain "$KEYCHAIN" || true; RELOCK=0; fi; }
 
-# onboarding: both tools are compiled on the host like a probe, from this reviewed runner directory.
-# vmeye (OCR and the video) runs on the host and never enters the guest; the agent is copied into the
-# guest as a binary (the pinned images have no Command Line Tools, so no python3).
-VMEYE_BIN="" AGENT_BIN=""
+# onboarding: vmeye (OCR and the video) is compiled on the host like a probe, from this reviewed runner
+# directory, and runs on the host; it never enters the guest.
+VMEYE_BIN=""
 compile_onboarding() {  # compile_onboarding OUTDIR
   mkdir -p "$1"
   local dir; dir=$(cd "$HERE/onboarding" && pwd -P)
-  if (cd "$1" && bounded "$PROBE_COMPILE_SECONDS" xcrun swiftc -O -module-cache-path "$1/module-cache" -o "$1/vmeye" "$dir/vmeye.swift" &&
-      bounded "$PROBE_COMPILE_SECONDS" xcrun swiftc -O -target arm64-apple-macos14.0 -module-cache-path "$1/module-cache" \
-        -o "$1/onbagent" "$dir/agent.swift" && bounded 60 /usr/bin/codesign --force --sign - "$1/onbagent") >"$1/compile.log" 2>&1; then
-    VMEYE_BIN="$1/vmeye" AGENT_BIN="$1/onbagent"
+  if (cd "$1" && bounded "$PROBE_COMPILE_SECONDS" xcrun swiftc -O -module-cache-path "$1/module-cache" -o "$1/vmeye" "$dir/vmeye.swift") >"$1/compile.log" 2>&1; then
+    VMEYE_BIN="$1/vmeye"
   else
     tail -c 3000 "$1/compile.log" >&2; return 1
   fi
@@ -373,7 +370,7 @@ if results:
                 # (onboarding.mp4 has them; frames.txt stays).
                 def keep(info):
                     parts = info.name.split("/")
-                    if "module-cache" in parts or (len(parts) > 1 and parts[-2] == "onboarding-bin" and parts[-1] in ("vmeye", "onbagent")):
+                    if "module-cache" in parts or (len(parts) > 1 and parts[-2] == "onboarding-bin" and parts[-1] == "vmeye"):
                         return None
                     return None if "frames" in parts[:-1] or (parts[-1] == "frames" and info.isdir()) else info
                 tar.add(os.path.join(run, name), arcname=name, filter=keep)

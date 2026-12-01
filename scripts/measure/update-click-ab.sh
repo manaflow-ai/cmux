@@ -192,7 +192,10 @@ build_app() {
     fi
     ./scripts/download-prebuilt-ghosttykit.sh >>"$out/build-$side.log" 2>&1 || { echo "UCA GhosttyKit download failed" >&2; return 3; }
   fi
-  measure_quiet "UCA acpmux build $side" "$out/build-$side.log" env CMUX_FLEET_BUILD_TAG=ucab ./scripts/cmux-next/build-acpmux.sh || { echo "UCA acpmux build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
+  # acpmux only at a commit that still has it (removed from cmux-next later).
+  if [[ -x scripts/cmux-next/build-acpmux.sh ]]; then
+    measure_quiet "UCA acpmux build $side" "$out/build-$side.log" env CMUX_FLEET_BUILD_TAG=ucab ./scripts/cmux-next/build-acpmux.sh || { echo "UCA acpmux build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
+  fi
   measure_quiet "UCA build $side" "$out/build-$side.log" env CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag ucab --no-global-cli-links --config bench
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/build-$side.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then

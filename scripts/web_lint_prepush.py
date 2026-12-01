@@ -217,7 +217,7 @@ INSTALLED_STAMPS = ".web-lint-builds"
 SCRIPT_PACKAGES = (
     ScriptPackage(
         directory="webviews",
-        triggers=("webviews/", "config/vite-plus/", "scripts/cmux-next/", "cmux-tui/crates/acpmux/spec/"),
+        triggers=("webviews/", "config/vite-plus/", "scripts/cmux-next/"),
         executed=("webviews/", "config/vite-plus/", "scripts/cmux-next/"),
     ),
     ScriptPackage(

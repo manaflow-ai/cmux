@@ -3,12 +3,11 @@
 
   resize-frames-live.py (--tag <tag> | --app "/path/cmux DEV x.app") --out DIR
                         [--mode window|pane|both] [--rounds 3] [--steps 150] [--sample]
-                        [--chats 2] [--prompts 12] [--fake-agent PATH]
+                        [--page]
 
-Launches the tagged app (no activation, automation socket, own config, a fake ACP harness) and builds the daily
-layout in one workspace: the sidebar, a terminal, `--chats` agent chat panes (the React transcript page, each with
-`--prompts` markdown prompts echoed back by the fake agent so there is a transcript to lay out) and, with `--page`, a New Tab page
-(a web view), side by side. Then it drags, one `debug.mouse` event per 120 Hz frame (`--steps` events per drag), out
+Launches the tagged app (no activation, automation socket, own config) and builds the daily
+layout in one workspace: the sidebar, a terminal and a split pane beside it (a second terminal, or with `--page` a
+New Tab page, a web view), side by side. Then it drags, one `debug.mouse` event per 120 Hz frame (`--steps` events per drag), out
 and back, twice per round:
   window: the bottom-right corner, out by 300 x 150 points. AppKit's own resize tracking reads the events
           (`inLiveResize` holds) and the user's pointer never moves.
@@ -42,16 +41,12 @@ parser.add_argument("--mode", choices=["window", "pane", "both"], default="both"
 parser.add_argument("--rounds", type=int, default=3)
 parser.add_argument("--steps", type=int, default=150)
 parser.add_argument("--sample", action="store_true")
-parser.add_argument("--chats", type=int, default=2)
-parser.add_argument("--prompts", type=int, default=12)
 parser.add_argument("--page", action="store_true", help="also a New Tab page (web view) pane")
 parser.add_argument("--pane-delta", type=int, default=150)
 parser.add_argument("--start", default="20,30,1100,680", help="window x,y,w,h in points")
-parser.add_argument("--fake-agent", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                         "../../cmux-tui/crates/acpmux/tests/fake_agent.py"))
 parser.add_argument("--summarize", metavar="REPORT", help="only print the summary of a report.json")
 opts = parser.parse_args()
-opts.out = os.path.abspath(opts.out)  # ACPMUX_SOCKET and the config are read relative to the app, so they are absolute
+opts.out = os.path.abspath(opts.out)  # the config is read relative to the app, so it is absolute
 os.makedirs(opts.out, exist_ok=True)
 APP = opts.app or next(iter(glob.glob(os.path.expanduser(
     f"~/Library/Developer/Xcode/DerivedData/cmux-{opts.tag}/Build/Products/Debug/cmux DEV*.app"))), None)
@@ -63,7 +58,6 @@ with open(os.path.join(APP, "Contents/Info.plist"), "rb") as f:
 BINARY = os.path.join(APP, "Contents/MacOS", plist["CFBundleExecutable"])
 SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
 START = [int(v) for v in opts.start.split(",")]
-FAKE_AGENT = os.path.abspath(opts.fake_agent)
 MODES = ["window", "pane"] if opts.mode == "both" else [opts.mode]
 
 
@@ -110,63 +104,6 @@ def target(pane):
     return f"pane:{pane}" if pane else None
 
 
-PROMPT = ("Transcript line @N@: the quick brown fox jumps over the lazy dog.\n\n"
-          "- a list item with `inline code` and **bold** text\n- another item with a [link](https://example.com)\n\n"
-          "```swift\nfunc layout(_ width: Double) -> Double { width * 0.5 + @N@ }\n```\n\n"
-          "A longer paragraph so the message wraps at several widths and the transcript has real text to reflow: "
-          "pane resize and window resize both change the width this paragraph is laid out in. " * 2)
-
-
-CHAT_PANES = []
-
-
-def chat_pane(term):
-    """Opens an agent chat (the React transcript page): the action opens its own pane beside `term`. It runs on the
-    fake harness and is filled with prompts."""
-    def opened():
-        st = rpc("debug.agent_pane", {"action": "chat_state"}, timeout=40)  # the focused agent pane's page
-        found = st.get("pane") if isinstance(st, dict) and "error" not in st else None
-        return found if found and found not in CHAT_PANES else None
-    pane = None
-    for _ in range(3):  # a first chat under load can take the action without opening: ask again
-        report.setdefault("chat_open_replies", []).append(str(rpc("action.run", {"action": "palette.newAgentChat", "target": target(term), "focus": True}))[:200])
-        pane = wait(opened, 45, 1)
-        if pane:
-            break
-    CHAT_PANES.append(pane)
-    def ready():
-        st = rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, timeout=40)
-        return isinstance(st, dict) and "error" not in st
-    wait(ready, 90, 1)
-
-    replies = []
-
-    def new_chat():
-        reply = rpc("debug.agent_pane", {"action": "new_chat", "pane": pane, "harness": "fake"}, timeout=60)
-        replies.append(reply)
-        return isinstance(reply, dict) and "error" not in reply and reply
-    chat = wait(new_chat, 90, 2)
-    if chat:  # the new chat's session settled (connection and session id stop changing) before prompts go in
-        def session():
-            st = rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, timeout=40)
-            return (st.get("connection"), st.get("sessionId"), st.get("isWorking")) if isinstance(st, dict) and "error" not in st else None
-        wait_stable(session, "the new agent chat's session", timeout=20, interval=0.25, raise_on_timeout=False)
-    sent = 0
-    if chat:
-        rpc("debug.mouse", {"pane": pane, "action": "click"})
-        for n in range(opts.prompts):
-            reply = rpc("debug.agent_pane", {"action": "send_prompt", "pane": pane, "text": PROMPT.replace("@N@", str(n))}, timeout=60)
-            sent += 0 if isinstance(reply, dict) and reply.get("error") else 1
-            time.sleep(1.0)  # the fake agent echoes it back (harness wait)
-    def settled():  # the fake agent has echoed every prompt back
-        st = rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, timeout=40)
-        return isinstance(st, dict) and not st.get("isWorking") and not any(p.get("pending") for p in st.get("prompts") or [])
-    wait(settled, 60, 2)
-    state = rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, timeout=40)
-    shown = {k: state.get(k) for k in ("harness", "connection", "sessionId", "rows", "isWorking")} | {"prompts_pending": sum(1 for p in state.get("prompts") or [] if p.get("pending"))} if isinstance(state, dict) else state
-    return {"pane": pane, "chat": bool(chat), "prompts_sent": sent, "state": shown, "new_chat_replies": [str(r)[:300] for r in replies[-2:]]}
-
-
 def summarize(rep):
     """One line per mode: each round's number, then the mean over rounds, for the app's own frame report and the event round trip."""
     keys = [("p50_ms", "frame p50"), ("p95_ms", "frame p95"), ("p99_ms", "frame p99"), ("max_ms", "frame max"),
@@ -197,19 +134,13 @@ for tag_state in (os.path.expanduser(f"~/Library/Application Support/cmux-next/t
 config = os.path.join(opts.out, "cmux.json")
 with open(config, "w") as f:
     f.write("{}\n")
-acp_home = os.path.join(opts.out, "acpmux")
 xdg = os.path.join(opts.out, "xdg")
-os.makedirs(os.path.join(xdg, NEXT_DIR, "harnesses"), exist_ok=True)
-os.makedirs(acp_home, exist_ok=True)
-profile = os.path.join(xdg, NEXT_DIR, "harnesses", "fake.toml")
-with open(profile, "w") as f:
-    f.write(f'id = "fake"\nname = "Fake"\ncommand = "/usr/bin/python3"\nargs = [{json.dumps(FAKE_AGENT)}]\n')
-os.chmod(profile, 0o600)
+os.makedirs(os.path.join(xdg, NEXT_DIR), exist_ok=True)
 env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
        "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": config,
        "CMUX_NEXT_TEST_WINDOW_FRAME": ",".join(map(str, START)),
-       "ACPMUX_HOME": acp_home, "ACPMUX_SOCKET": os.path.join(tempfile.mkdtemp(prefix="rfl-", dir="/tmp"), "acpmux.sock"), "XDG_CONFIG_HOME": xdg}
+       "XDG_CONFIG_HOME": xdg}
 log = open(os.path.join(opts.out, "app.log"), "a")
 app = subprocess.Popen([BINARY], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
 report = {"tag": TAG, "app": APP, "pid": app.pid, "mode": opts.mode, "rounds": opts.rounds, "steps": opts.steps,
@@ -221,24 +152,20 @@ try:
     wait_until(focused_pane, "a focused pane in the app's first window", timeout=30)
     report["identify"] = rpc("system.identify")
     report["screens"] = rpc("debug.screens")
-    # Sidebar shown; terminal | chat x N | New Tab page, side by side in one workspace.
+    # Sidebar shown; terminal | New Tab page, side by side in one workspace.
     before_tab = focused_pane()
     report["setup"] = [rpc("action.run", {"action": "newTab", "focus": True})]
     wait_until(lambda: (lambda p: p and p != before_tab)(focused_pane()), "the new tab's pane to take focus", timeout=20)
-    report["chats"] = []
-    term = focused_pane()  # an agent chat pane cannot be split: every new pane comes off the terminal's
-    for _ in range(opts.chats):
-        report["chats"].append(chat_pane(term))
+    term = focused_pane()
+    # A second pane off the terminal, so the pane mode has a divider to drag.
+    before_split = focused_pane()
+    report["setup"].append(rpc("action.run", {"action": "splitRight", "focus": True, "target": target(term)}))
+    wait_until(lambda: (lambda p: p and p != before_split)(focused_pane()), "the split's new pane to take focus", timeout=20)
     if opts.page:
-        before_split = focused_pane()
-        report["setup"].append(rpc("action.run", {"action": "splitRight", "focus": True, "target": target(term)}))
-        wait_until(lambda: (lambda p: p and p != before_split)(focused_pane()), "the split's new pane to take focus", timeout=20)
         report["setup"].append(rpc("action.run", {"action": "newTab.page", "focus": True, "target": target(focused_pane())}))
     # The layout is laid out once debug.layers stops changing between reads.
     wait_stable(lambda: json.dumps(rpc("debug.layers"), sort_keys=True), "the window's layers after setup",
                 timeout=30, interval=0.5, raise_on_timeout=False)
-    if not all(c["chat"] and c["prompts_sent"] for c in report["chats"]):
-        sys.exit(f"an agent chat did not open: {report['chats']}")
     layers = rpc("debug.layers")
     with open(os.path.join(opts.out, "layers.json"), "w") as f:
         json.dump(layers, f, indent=1)

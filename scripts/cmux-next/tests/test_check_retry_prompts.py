@@ -39,7 +39,7 @@ class RetryPrompts(unittest.TestCase):
     def setUp(self) -> None:
         self._dir = tempfile.TemporaryDirectory()
         self.root = Path(self._dir.name)
-        self.write("webviews/src/agent-session/acpmux/Localizable.xcstrings", json.dumps(STRINGS))
+        self.write("webviews/src/chat/transcript/Localizable.xcstrings", json.dumps(STRINGS))
 
     def tearDown(self) -> None:
         self._dir.cleanup()
@@ -54,7 +54,7 @@ class RetryPrompts(unittest.TestCase):
         return crp.check(self.root, out=out, **kw), out.getvalue()
 
     def test_held_messages_try_again_fails(self) -> None:
-        self.write("webviews/src/agent-session/acpmux/SurgeHoldRow.tsx", """\
+        self.write("webviews/src/chat/transcript/SurgeHoldRow.tsx", """\
             export function SurgeHoldRow() {
               return <p>Couldn't read the held messages. Try again</p>;
             }
@@ -175,15 +175,6 @@ class RetryPrompts(unittest.TestCase):
             with self.subTest(prompt=prompt):
                 self.write("webviews/src/Notice.ts", f'const action = "{prompt}";')
                 self.assertEqual(self.run_check()[0], 1)
-
-    def test_chat_simulator_inputs_are_not_shipped_copy(self) -> None:
-        self.write("webviews/src/agent-session/acpmux/sim/layoutCases.ts", """
-            const REPLY = "Mixed: retry three times then stop.";
-        """)
-        self.write("webviews/src/agent-session/acpmux/sim/scenarios.ts", """
-            export const failed = () => sim("failed", "Try again.");
-        """)
-        self.assertEqual(self.run_check()[0], 0)
 
     def test_sim_directory_in_another_feature_is_still_scanned(self) -> None:
         self.write("webviews/src/pages/sim/ProductCopy.tsx", """

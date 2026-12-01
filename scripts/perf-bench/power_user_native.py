@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Power-user input bursts on the native Mac app: fast, seeded window resizes, workspace switches and tab switches
-in a cmux NEXT build, judged per display frame. The native half of the power-user input stress harness (the web half
-is webviews/test/power-user-bursts.browser.test.ts).
+in a cmux NEXT build, judged per display frame (the power-user input stress harness).
 
 Leo, 2026-11-22 12:07Z: "you guys also need to be testing flicks of extremely fast input for scrolling and
 resizing/mouse movement and typing/pasting/switching workspaces around. we need to test like power users more often."

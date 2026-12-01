@@ -10,7 +10,7 @@
 #   cmux-ci run --class exclusive --measurement --label measure --label macos-26 \
 #     --script scripts/measure/cu-driver-bench.sh --ref SHA --artifact artifacts/cu-driver-bench.tgz \
 #     [--target-worker aws-m4pro-8] [--arg=base_url=http://HOST:PORT] --timeout 7200
-# base_url= is the team's Claude route (as scripts/measure/team-eval.sh takes it), reached from this
+# base_url= is the team's Claude route, reached from this
 # worker; the step checks it answers before anything else and stops when it does not. Output: CU-DRIVER-BENCH lines and artifacts/cu-driver-bench.tgz
 # (cu-driver-bench/vm.json and the Lume logs). Exit 0 when vm.json was written, else 4.
 #

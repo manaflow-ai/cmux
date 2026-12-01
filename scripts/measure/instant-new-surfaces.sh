@@ -22,7 +22,7 @@
 # That app is at the schema's defaults. `--arg=--window-look=KEY=VALUE,...` (scripts/cmux-next/window_look.py's
 # words; a `+` between 2 words of a value is a space) gives the launch other settings, and the run ends before its
 # session when the app does not show them.
-# --build=SHA (also spelled --build-at=SHA, as chat-open.sh and cef-tab.sh) builds the app at SHA, 40 hex, a pull
+# --build=SHA (also spelled --build-at=SHA, as cef-tab.sh) builds the app at SHA, 40 hex, a pull
 # request's head or base, with that commit's own reload.sh (scripts/measure/app-at-commit.sh), and runs this
 # checkout's bench against it: the controller runs this script only at a landed commit, so an unlanded pair is
 # measured as one step per arm at the same landed commit.

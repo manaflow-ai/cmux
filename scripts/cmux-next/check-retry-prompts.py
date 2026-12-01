@@ -57,16 +57,13 @@ SURFACES = (
 SOURCE_SUFFIXES = (".ts", ".tsx", ".swift", ".rs")
 STRING_TABLE = "Localizable.xcstrings"
 
-# Not text a person sees: tests, galleries, previews, fixtures, mocks, benches, generated files, build scripts,
-# and the executable chat-simulator scenarios in the one verified simulator tree. The simulator drives the real UI
-# with synthetic records, so its strings are inputs to a test harness rather than shipped copy.
+# Not text a person sees: tests, galleries, previews, fixtures, mocks, benches, generated files and build scripts.
 SKIP = re.compile(
     r"(^|/)(test|tests|\w*Tests|__tests__|testdata|fixtures|Fixtures|Preview Content|gallery|Gallery|prototypes?|"
     r"benches|examples|scripts|verify|stress)/"
     r"|\.(test|spec|gallery|stories|fixtures?|experiment|bench|generated)\.(ts|tsx|swift)$"
     r"|(Tests?|Previews?|Gallery\w*|Fixtures?|Mock\w*)\.swift$"
     r"|(^|/)(Mock|mock)\w*\.(ts|tsx|swift)$|[Ff]ixtures?\w*\.(ts|tsx|swift)$"
-    r"|^webviews/src/agent-session/acpmux/sim/"
     # The sidebar gallery loads this module of synthetic session titles.
     r"|^webviews/src/sidebar/SidebarEdgeFadeDesigns\.tsx$"
     # Commands the person runs on purpose (the action catalog's "Reload Extension") and release notes that only

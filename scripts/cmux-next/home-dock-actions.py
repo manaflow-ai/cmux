@@ -23,7 +23,6 @@ from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never s
 APP, TAG = os.environ["NX_APP"], os.environ["NX_APP_TAG"]
 OUT, STOP = os.environ.get("NX_ARTIFACTS", "/tmp/home-dock-actions"), os.environ.get("NX_APP_STOP", "")
 SOCK = "/tmp/cmux-debug-%s.sock" % TAG
-ACPMUX = os.path.join(APP, "Contents/Resources/bin/acpmux")
 os.makedirs(OUT, exist_ok=True)
 SCRATCH = tempfile.mkdtemp(prefix="h6da-", dir="/tmp")
 HOME, CHIEF = os.path.join(SCRATCH, "home"), os.path.join(SCRATCH, "chief")
@@ -175,9 +174,6 @@ finally:
     except subprocess.TimeoutExpired:
         safe_print("app pid %d did not quit within 60 s" % app.pid, flush=True)
     rpc("action.run", {"id": "endAgents"}, timeout=10)
-    for acp in (os.path.join(CHIEF, "acpmux"), os.path.join(HOME, ".acpmux")):
-        if os.path.isdir(acp):
-            subprocess.run([ACPMUX, "daemon", "shutdown", "--end-agents"], env=dict(env, ACPMUX_HOME=acp), capture_output=True, timeout=30)
     if STOP:
         subprocess.run([STOP], capture_output=True, timeout=180)
     shutil.rmtree(SCRATCH, ignore_errors=True)

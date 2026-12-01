@@ -2,8 +2,8 @@
 # The app bundle's bin/daemon-capabilities.json comes from the bundled binary:
 # bundle-cmux-tui.sh (the Xcode phase) and write-cmux-tui-version.sh (release
 # and nightly, after the universal client) run write-daemon-capabilities.sh,
-# which records `cmux-tui __daemon-capabilities --json` and `acpmux capabilities --json`
-# as {"cmuxTui": [...], "acpmux": [...]}. A binary from before `capabilities`
+# which records `cmux-tui __daemon-capabilities --json`
+# as {"cmuxTui": [...]}. A binary from before `capabilities`
 # leaves no file (a stale one is removed) unless the caller requires it.
 # No network, no daemon: a fake multi-call binary, and CONFIGURATION=Release
 # skips the identify check.
@@ -13,12 +13,11 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 commit=$(printf 'a%.0s' {1..40})
 
-# One binary, like bin/cmux: argv[0] picks cmux-tui or acpmux.
+# One binary, like bin/cmux.
 mkdir -p "$TMP/new" "$TMP/old" "$TMP/fakebin"
 cat > "$TMP/new/cmux-tui" <<SH
 #!/bin/sh
 case "\$(basename "\$0") \$*" in
-  "acpmux capabilities --json") echo '{"capabilities":["acpmux-v1","queue-edit-v1"]}' ;;
   *" __daemon-capabilities --json") echo '{"capabilities":["fs-v1","ws-conversations-v1"]}' ;;
   *" --version") echo "cmux-tui 0.1.0 ($commit)" ;;
   *) exit 64 ;;
@@ -48,18 +47,14 @@ want='{
   "cmuxTui": [
     "fs-v1",
     "ws-conversations-v1"
-  ],
-  "acpmux": [
-    "acpmux-v1",
-    "queue-edit-v1"
   ]
 }'
 
-# The Xcode phase records both lists from the binary it placed.
+# The Xcode phase records the list from the binary it placed.
 bundle "$TMP/new/cmux-tui"
 [[ -f "$file" ]] || { cat "$TMP/out" >&2; fail "bundle-cmux-tui.sh wrote no bin/daemon-capabilities.json"; }
 [[ "$(cat "$file")" == "$want" ]] || fail "unexpected daemon-capabilities.json: $(cat "$file")"
-grep -q 'daemon-capabilities.json: cmux-tui 2, acpmux 2 capabilities' "$TMP/out" || { cat "$TMP/out" >&2; fail "no summary line"; }
+grep -q 'daemon-capabilities.json: cmux-tui 2 capabilities' "$TMP/out" || { cat "$TMP/out" >&2; fail "no summary line"; }
 
 # An unchanged list leaves the file alone (no needless resource change).
 touch -t 202001010000 "$file"
@@ -83,7 +78,6 @@ grep -q 'error: daemon-capabilities.json' "$TMP/out" || { cat "$TMP/out" >&2; fa
 mkdir -p "$TMP/bad"
 printf '#!/bin/sh\necho "{\\"capabilities\\": []}"\n' > "$TMP/bad/cmux-tui"
 chmod 755 "$TMP/bad/cmux-tui"
-ln -s cmux-tui "$TMP/bad/acpmux"
 if bash "$ROOT/scripts/cmux-next/write-daemon-capabilities.sh" --require "$TMP/bad" >"$TMP/out" 2>&1; then
   fail "an empty capability list was accepted"
 fi

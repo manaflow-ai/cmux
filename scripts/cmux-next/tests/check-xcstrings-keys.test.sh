@@ -9,7 +9,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 CHECK="$ROOT_DIR/scripts/cmux-next/check-xcstrings-keys.py"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/cmux-check-xcstrings-keys.XXXXXX")"
 git_fixture_trap_exit 'rm -rf "$tmp"'
-CATALOG=webviews/src/agent-session/acpmux/Localizable.xcstrings
+CATALOG=webviews/src/chat/transcript/Localizable.xcstrings
 
 # Runs the guard on a git repo whose only tracked catalog is $1 holding $2.
 check() {

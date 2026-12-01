@@ -3,14 +3,11 @@
 # protocol capabilities of the daemons the app bundles, as the bundled binary
 # itself prints them, so the file is never kept by hand:
 #
-#   {"cmuxTui": [...], "acpmux": [...]}
+#   {"cmuxTui": [...]}
 #
 #   cmuxTui  `<bin>/cmux-tui __daemon-capabilities --json`: what every cmux-tui daemon of
 #            this build always advertises in `identify` (cmux-tui-core
 #            server/capabilities.rs, static_capabilities)
-#   acpmux   `<bin>/acpmux capabilities --json`: what acpmux serves, also in its
-#            initialize `_meta.acpmux.capabilities` and `_acpmux/status`
-#            (acpmux src/capabilities.rs)
 #
 # The web pages update apart from the app (plans/cmux-next/web-ota.md); the app
 # reads this file to tell whether an update's daemon requirements are met.
@@ -54,16 +51,13 @@ give_up() {
 }
 
 # cmux-tui's mode is private: `cmux capabilities` is the app's classic verb.
-for name in cmux-tui acpmux; do
-  mode=capabilities
-  [[ "$name" == cmux-tui ]] && mode=__daemon-capabilities
-  [[ -x "$bin_dir/$name" ]] || give_up "$bin_dir/$name is not an executable"
-  # stdin closed: an older binary that does not know the command must not wait on it.
-  "$bin_dir/$name" "$mode" --json </dev/null >"$work/$name.json" 2>"$work/$name.err" \
-    || give_up "\`$name $mode --json\` failed: $(head -c 300 "$work/$name.err")"
-done
+name=cmux-tui mode=__daemon-capabilities
+[[ -x "$bin_dir/$name" ]] || give_up "$bin_dir/$name is not an executable"
+# stdin closed: an older binary that does not know the command must not wait on it.
+"$bin_dir/$name" "$mode" --json </dev/null >"$work/$name.json" 2>"$work/$name.err" \
+  || give_up "\`$name $mode --json\` failed: $(head -c 300 "$work/$name.err")"
 
-if ! python3 -I - "$work/cmux-tui.json" "$work/acpmux.json" "$work/out.json" 2>"$work/py.err" <<'PY'
+if ! python3 -I - "$work/cmux-tui.json" "$work/out.json" 2>"$work/py.err" <<'PY'
 import json
 import sys
 
@@ -81,8 +75,8 @@ def listed(path, name):
     return capabilities
 
 
-document = {"cmuxTui": listed(sys.argv[1], "cmux-tui"), "acpmux": listed(sys.argv[2], "acpmux")}
-with open(sys.argv[3], "w", encoding="utf-8") as handle:
+document = {"cmuxTui": listed(sys.argv[1], "cmux-tui")}
+with open(sys.argv[2], "w", encoding="utf-8") as handle:
     json.dump(document, handle, indent=2)
     handle.write("\n")
 PY
@@ -94,5 +88,5 @@ if ! cmp -s "$work/out.json" "$out"; then
   cp "$work/out.json" "$out"
   chmod 644 "$out"
 fi
-counts="$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d["cmuxTui"]), len(d["acpmux"]))' "$out")"
-echo "daemon-capabilities.json: cmux-tui ${counts% *}, acpmux ${counts#* } capabilities"
+count="$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["cmuxTui"]))' "$out")"
+echo "daemon-capabilities.json: cmux-tui $count capabilities"

@@ -4,8 +4,8 @@
 # base, ...) on the same worker, so both arms see the same host state and one step holds the bench Mac.
 #   cmux-ci run --class exclusive --measurement --label measure --label bench --target-worker cmux20-bench \
 #     --script scripts/measure/perf-idle-ab.sh --ref <this script's sha> \
-#     --arg=base=<sha> --arg=head=<sha> [--arg=rounds=5] [--arg=chats=0,1,10] [--arg=measure=60] \
-#     [--arg=trace=10] [--arg=kinds=app,cef-gpu] [--arg=cells=1:small:rest,1:none:rest] [--arg=unfocused=300] \
+#     --arg=base=<sha> --arg=head=<sha> [--arg=rounds=5] [--arg=measure=60] \
+#     [--arg=trace=10] [--arg=kinds=app,cef-gpu] \
 #     [--arg=relaunch=1] [--arg=env=NAME=VALUE] \
 #     --artifact .build/perf-idle-ab/report.tgz --timeout 14400
 #   base=SHA, head=SHA  the two commits (40 hex)
@@ -24,8 +24,8 @@
 #                       writes runs/<arm>-<round>-terminal.json in bench_memory.py's shape (total_footprint_mb, kinds),
 #                       so the summary below and NOW's idle-footprint reconciler read it as cmux NEXT's. chats=0 only.
 #   rounds=N            launches per arm and chat count (default 5, at most 8)
-#   chats=0,1,10        idle chat counts: 0 is one terminal workspace (no chat); N is N agent chats on the
-#                       acpmux test agent, each answered once, plus the launch workspace (no chat)
+#   chats=0             one terminal workspace (no chat), the only count left: N agent chats ran on the acpmux
+#                       test agent, which was removed, so a count other than 0 is refused
 #   measure=S           seconds of each idle window (default 60)
 #   trace=S             seconds of System Trace per attributed process after each window: each thread's
 #                       wakeups per second with its name (bench_memory.py --attribute-trace); 0 for none
@@ -39,7 +39,7 @@
 #                       (FirstWorkspace.swift). relaunch=warm keeps what outlived the quit; 0 (default) is as before.
 #   env=NAME=VALUE      an environment variable for both arms' app (repeatable; chats=, cells= and home=1 runs), e.g.
 #                       env=CMUX_NEXT_CHIEF_START=visible: a base that does not read it ignores it
-#   cells=C,C           in the place of chats= (the two together are refused): each cell is CHATS:REPOSITORY:MOTION, one launch for each arm and
+#   cells=C,C           refused: every cell holds agent chats, which ran on the removed acpmux test agent. Was: each cell is CHATS:REPOSITORY:MOTION, one launch for each arm and
 #                       round. CHATS agent chats at rest (1 or more); REPOSITORY small or large is a visible
 #                       diff tab on a repository of that size with uncommitted changes (bench_memory.py
 #                       --diff-tab, diff_tab_cells.py), none is no diff tab; MOTION rest, or scroll (wheel
@@ -65,7 +65,7 @@
 #                       (scripts/cmux-next/chief-start-probe.py): at rest, whether the Chief's brain host runs and
 #                       which Home view asked for it; then Home's first open and the first Chief reply after it.
 #                       Prints IDLE-AB home <arm> <round> ... and IDLE-AB home median <metric> base ... head ...
-# The harness (bench_memory.py and its macos_libs.py, thread_wakes.py, tag_teardown.py, the test agent) is this script's checkout's,
+# The harness (bench_memory.py and its macos_libs.py, thread_wakes.py, tag_teardown.py) is this script's checkout's,
 # copied before the arms are checked out, so a base that predates it runs the same harness.
 # Each arm is built in this checkout (its warm DerivedData, so the second arm builds incrementally), the
 # checkout is put back at this script's commit at the end, and the tagged apps, their daemons and every
@@ -101,7 +101,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 here="$PWD"
 own_sha="$(git rev-parse HEAD)"
-base="" head="" rounds=5 chats="0,1,10" measure=60 trace=10 kinds="app,cef-gpu" cells="" unfocused=300 settings_open=0 chats_given=false home=0
+base="" head="" rounds=5 chats="0" measure=60 trace=10 kinds="app,cef-gpu" cells="" unfocused=300 settings_open=0 chats_given=false home=0
 relaunch=0 app_env=() vmmap=1 chief_steady=60 chief_up=0 dmg="" peer=""
 for arg in "$@"; do
   case "$arg" in
@@ -138,6 +138,8 @@ else
 fi
 [[ "$rounds" =~ ^[0-9]+$ ]] && (( rounds >= 1 && rounds <= 8 )) || { echo "rounds= must be 1 to 8" >&2; exit 2; }
 [[ "$chats" =~ ^[0-9]+(,[0-9]+)*$ && "$measure" =~ ^[0-9]+$ && "$trace" =~ ^[0-9]+$ ]] || { echo "bad chats=, measure= or trace=" >&2; exit 2; }
+[[ "$chats" =~ ^0(,0)*$ && -z "$cells" ]] \
+  || { echo "chats= other than 0 and cells= measured agent chats on the acpmux test agent, which was removed" >&2; exit 2; }
 cell_form='[1-9][0-9]*:(none:rest|(small|large):(rest|scroll))'
 [[ -z "$cells" || "$cells" =~ ^$cell_form(,$cell_form)*$ ]] || { echo "cells= must be CHATS:none:rest or CHATS:small|large:rest|scroll, joined by commas" >&2; exit 2; }
 [[ "$unfocused" =~ ^[0-9]+$ ]] || { echo "bad unfocused=" >&2; exit 2; }
@@ -169,8 +171,7 @@ out="$here/.build/perf-idle-ab"
 rm -rf "$out" && mkdir -p "$out/runs" "$out/harness"
 for f in scripts/cmux-next/bench_memory.py scripts/cmux-next/macos_libs.py scripts/cmux-next/thread_wakes.py \
          scripts/cmux-next/diff_tab_cells.py scripts/cmux-next/vmmap_regions.py \
-         scripts/cmux-next/tag_teardown.py scripts/cmux-next/chief-start-probe.py scripts/ci/fresh_home_launch_smoke.py \
-         cmux-tui/crates/acpmux/tests/fake_agent.py; do
+         scripts/cmux-next/tag_teardown.py scripts/cmux-next/chief-start-probe.py scripts/ci/fresh_home_launch_smoke.py; do
   cp "$f" "$out/harness/" || { echo "perf-idle-ab: no $f in this checkout" >&2; exit 3; }
 done
 harness="$out/harness"
@@ -347,28 +348,6 @@ run_arm() {  # run_arm ARM ROUND
     rc=$?; (( rc )) && { status=1; tail -n 30 "$out/runs/$arm-$i-terminal.log"; }
     python3 "$harness/tag_teardown.py" "$app" >/dev/null 2>&1
   fi
-  if [ -n "$agent_counts" ]; then
-    python3 "$harness/bench_memory.py" --app "$app" --workspaces "$agent_counts" --mix terminal+chat \
-      --fake-agent "$harness/fake_agent.py" --settle 20 --measure "$measure" --top 8 "${attribute[@]}" \
-      ${app_env[@]+"${app_env[@]}"} --out "$out/runs/$arm-$i-agents.json" > "$out/runs/$arm-$i-agents.log" 2>&1
-    rc=$?; (( rc )) && { status=1; tail -n 30 "$out/runs/$arm-$i-agents.log"; }
-    python3 "$harness/tag_teardown.py" "$app" >/dev/null 2>&1
-  fi
-  local cell k=0 n size motion extra
-  for cell in ${cell_list[@]+"${cell_list[@]}"}; do
-    k=$((k + 1))
-    IFS=: read -r n size motion <<< "$cell"
-    extra=(--child-time --diff-unfocused-measure "$unfocused")
-    [ "$size" != none ] && extra+=(--diff-tab "$size")
-    [ "$motion" = scroll ] && extra+=(--diff-scroll)
-    # N chats is N+1 workspaces, as above; the diff tab opens in the workspace that is shown last.
-    python3 "$harness/bench_memory.py" --app "$app" --workspaces "$((n + 1))" --mix terminal+chat \
-      --fake-agent "$harness/fake_agent.py" --settle 20 --measure "$measure" --top 8 "${attribute[@]}" "${extra[@]}" \
-      ${app_env[@]+"${app_env[@]}"} \
-      --out "$out/runs/$arm-$i-cell$k.json" > "$out/runs/$arm-$i-cell$k.log" 2>&1
-    rc=$?; (( rc )) && { status=1; tail -n 30 "$out/runs/$arm-$i-cell$k.log"; }
-    python3 "$harness/tag_teardown.py" "$app" >/dev/null 2>&1
-  done
   if [ "$home" = 1 ]; then
     # Not a .json: the summary below reads every runs/*.json as a bench_memory report.
     python3 "$harness/chief-start-probe.py" --app "$app" ${app_env[@]+"${app_env[@]}"} --out "$out/runs/$arm-$i-home.probe" > "$out/runs/$arm-$i-home.log" 2>&1

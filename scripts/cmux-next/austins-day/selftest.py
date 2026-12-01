@@ -364,36 +364,6 @@ class ReadTimes(unittest.TestCase):
             self.assertTrue(summary["invalid"].startswith("invalid: base is not an ancestor of head"), summary["invalid"])
 
 
-class ChatRecord(unittest.TestCase):
-    def test_a_refused_connect_is_recorded_as_a_failed_open(self):
-        """The driver's own one_chat and acpmux_call, against a socket path nobody listens on: the chat must
-        hold its failed connection (re-review of a84ddb0e414: it was stored as [] and counted nothing)."""
-        source = open(os.path.join(HERE, "driver.py")).read()
-        start = source.index("def acpmux_call(")
-        end = source.index("def waves(")
-        namespace = {"socket": __import__("socket"), "time": time, "json": json, "worktrees": lambda: ["/tmp"]}
-        with tempfile.TemporaryDirectory() as tmp:
-            namespace["ACPMUX_HOME"] = tmp  # acpmux.sock does not exist there
-            namespace["acpmux_socket_of"] = lambda home: os.path.join(home, "acpmux.sock")
-            exec(compile(source[start:end], "driver.py", "exec"), namespace)
-            out = []
-            namespace["one_chat"](1, 0, out)
-        self.assertEqual(len(out), 1)
-        self.assertEqual(out[0][0]["method"], "connection")
-        self.assertTrue(out[0][0]["error"])
-        # And summarize counts it: 1 chat, 1 failed open.
-        with tempfile.TemporaryDirectory() as tmp:
-            run_ = synthetic_run()
-            run_["series"]["waves"] = [{"chats": out, "answers": [a for c in out for a in c]}]
-            d = os.path.join(tmp, "run-1")
-            os.makedirs(d)
-            with open(os.path.join(d, "run.json"), "w") as f:
-                json.dump(run_, f)
-            m = summarize(os.path.join(tmp, "s.json"), [d])["runs"][0]["metrics"]
-            self.assertEqual((m["acpmux_opens"], m["acpmux_open_failures"], m["acpmux_open_failure_share"]), (1, 1, 1.0))
-            self.assertTrue(m["austin_failure"]["acpmux_open_failures"])
-
-
 class OldRuns(unittest.TestCase):
     def test_a_run_from_before_the_chat_record_is_read(self):
         """Drivers before 152ee4f4d1e (the A/A's 02ebc4c61a0 among them) wrote "chats": 25 per wave: the
@@ -641,49 +611,6 @@ class FirstAnswer(unittest.TestCase):
         self.assertEqual(m["acpmux_first_answer_all_chats_ms"]["n"], 5)
         self.assertEqual(m["acpmux_first_answer_all_chats_ms"]["p50"], 150000.0)
         self.assertEqual(m["acpmux_first_answer_all_chats_ms"]["max"], 150000.0)
-
-    def test_the_driver_times_the_first_answer_chunk(self):
-        """The driver's own acpmux_call against a tiny ACP server that streams one chunk, then answers."""
-        import socket as socket_module
-        import threading as threading_module
-        source = open(os.path.join(HERE, "driver.py")).read()
-        start = source.index("def acpmux_call(")
-        end = source.index("def one_chat(")
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "a.sock")
-            server = socket_module.socket(socket_module.AF_UNIX, socket_module.SOCK_STREAM)
-            server.bind(path)
-            server.listen(1)
-
-            def serve():
-                conn, _ = server.accept()
-                buf = b""
-                while True:
-                    data = conn.recv(65536)
-                    if not data:
-                        return
-                    buf += data
-                    while b"\n" in buf:
-                        line, buf = buf.split(b"\n", 1)
-                        req = json.loads(line)
-                        if req["method"] == "session/prompt":
-                            update = {"jsonrpc": "2.0", "method": "session/update",
-                                      "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"text": "t"}}}}
-                            conn.sendall((json.dumps(update) + "\n").encode())
-                            time.sleep(0.2)
-                        conn.sendall((json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {}}) + "\n").encode())
-            thread = threading_module.Thread(target=serve, daemon=True)
-            thread.start()
-            namespace = {"socket": socket_module, "time": time, "json": json, "ACPMUX_HOME": tmp,
-                         "acpmux_socket_of": lambda home: path}
-            exec(compile(source[start:end], "driver.py", "exec"), namespace)
-            answers = namespace["acpmux_call"]([("session/prompt", {"sessionId": "s"})], timeout=10)
-            server.close()
-        prompt = answers[-1]
-        self.assertEqual(prompt["method"], "session/prompt")
-        self.assertIsNotNone(prompt["first_chunk_ms"])
-        self.assertLess(prompt["first_chunk_ms"], prompt["ms"])
-
 
 class LockDetail(unittest.TestCase):
     def test_the_lock_detail_after_the_load_is_kept_by_lock_and_order(self):

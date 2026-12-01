@@ -98,9 +98,8 @@ done
 [[ "$samples" =~ ^[0-9]+$ ]] || { echo "screen-stream-eval.sh: samples= is a number" >&2; exit 2; }
 case "$granted_step" in
   "") [[ -z "$granted_args" ]] || { echo "screen-stream-eval.sh: granted-args= goes with granted-step=" >&2; exit 2; } ;;
-  claude-code-key-latency)
-    [[ "$granted_args" == /* && -f "$granted_args" ]] || { echo "screen-stream-eval.sh: granted-args= is the absolute path of a file" >&2; exit 2; } ;;
-  *) echo "screen-stream-eval.sh: granted-step= is claude-code-key-latency" >&2; exit 2 ;;
+  # The only granted step, claude-code-key-latency, was removed with acpmux: no NAME is accepted now.
+  *) echo "screen-stream-eval.sh: granted-step= takes no step now (claude-code-key-latency.sh was removed)" >&2; exit 2 ;;
 esac
 [[ "$input_frame_now" =~ ^[01]$ ]] || { echo "screen-stream-eval.sh: input-frame-now= is 0 or 1" >&2; exit 2; }
 [[ "$ltr" =~ ^[01]$ ]] || { echo "screen-stream-eval.sh: ltr= is 0 or 1" >&2; exit 2; }

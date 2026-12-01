@@ -99,8 +99,6 @@ def run(tag: str, app: str, mode: str, settle: float) -> list:
     owner = lambda: any("--headless" in p.command for p in tag_processes(tag))  # noqa: E731
     if not wait_for(lambda: os.path.exists(sock) and owner(), 180):
         print(f"[{mode}] the terminal owner never started", flush=True)
-    wait_for(lambda: any("acpmux daemon run" in p.command or "acp daemon run" in p.command
-                         for p in tag_processes(tag)), 30)
     before = tag_processes(tag)
     print(f"[{mode}] {len(before)} process(es) of the tag before the quit", flush=True)
     if mode == "quit":

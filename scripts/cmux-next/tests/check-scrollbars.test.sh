@@ -18,7 +18,7 @@ check() {
 SWIFT=Packages/macOS/CmuxNext/Sources/Fixture/Fixture.swift
 CSS=webviews/src/fixture/styles.css
 TSX=webviews/src/fixture/List.tsx
-PIERRE=webviews/src/agent-session/acpmux/conversation/EditDiffHunks.tsx
+PIERRE=webviews/src/chat/transcript/conversation/EditDiffHunks.tsx
 # SwiftUI scroll views are judged only in a file that imports SwiftUI.
 UI=$'import SwiftUI\n'
 pass() { check "$1" "$3" || { echo "FAIL: must pass: $2" >&2; exit 1; }; }

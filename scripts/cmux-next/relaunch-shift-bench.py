@@ -86,9 +86,7 @@ def main():
     # window it makes at 1100x720, cascaded (WindowManager `makeController`), over its saved frame. With BenchApp's
     # default screen "0" the first relaunch moved the seeded windows to that size, and the long chat's pane, written
     # at 528x512 at the quit, opened at 868x712: its saved copy was refused on size and the chat filled in and shifted.
-    # The journey seeds agent chats on the tag's own acpmux with its fake agent (configure_fake): BenchApp's mock agent
-    # pane (no acpmux at all) and its agent-launch kill switch (no agent process, the fake one included) are off here.
-    # Every harness the journey configures runs the fake agent, as on a capture slot.
+    # BenchApp's mock agent pane and its agent-launch kill switch are off here: the journey's app runs as shipped.
     # CMUX_DEV_KEEP_HELPERS=1: a tagged DEV build otherwise starts its reaper (DevBuildReaper.swift), which ends the
     # terminal owner, its holders and every shell once the app exits; the relaunch then came up with every terminal tab
     # and terminal-only window gone and "restore settles" timing out at 92 s (ask-f9684bc5a1, d9bc572f: counter.alive

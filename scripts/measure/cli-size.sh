@@ -6,7 +6,7 @@
 #   cli-size.sh toolchain BASE [HEAD|.] [PATCH]
 #       Four builds in one job: BASE and HEAD (commits, each built with its own
 #       rust-toolchain.toml; HEAD `.` or omitted is this checkout), and HEAD with
-#       acpmux and cmux-tui-core at opt-level "s" and at "z". Stripped and
+#       cmux-tui-core at opt-level "s" and at "z". Stripped and
 #       unstripped bytes, then interleaved CLI and daemon p50 (cli-size-speed.py).
 #       Commits come from this clone's history, else from origin. A job checkout
 #       with no history or remote passes HEAD `.` and PATCH, the diff from this
@@ -94,7 +94,6 @@ if [[ "${1:-}" == toolchain ]]; then
   build "$head" "$target" head
   for level in s z; do
     build "$head" "$target" "head-$level" \
-      --config "profile.release.package.acpmux.opt-level=\"$level\"" \
       --config "profile.release.package.cmux-tui-core.opt-level=\"$level\""
   done
   python3 "$root/scripts/measure/cli-size-speed.py" "$out" base head head-s head-z

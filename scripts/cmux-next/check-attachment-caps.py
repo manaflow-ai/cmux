@@ -39,7 +39,7 @@ RETAINED_BOUNDS = {
         "MAX_PREVIEW_IMAGE_BYTES": "Derived image-preview representation budget, not original admission.",
         "max_bytes": "DerivedVariant representation budget only; original upload is uncapped.",
     },
-    "webviews/src/agent-session/acpmux/attachments.ts": {
+    "webviews/src/chat/transcript/attachments.ts": {
         "MAX_IMAGE_BYTES": "Model image representation budget; larger previews are downsampled.",
         "MAX_DOCUMENT_BYTES": "Inline protocol-frame budget; larger originals use file links.",
         "MAX_TEXT_BYTES": "Inline prompt-text budget; larger originals use file links.",
@@ -60,9 +60,6 @@ RETAINED_BOUNDS = {
     },
     "backend/packages/home-core/src/conversation/attachments.ts": {
         "maxBytes": "Derived image representation budget; original upload is uncapped.",
-    },
-    "cmux-tui/crates/cmux-tui/src/link/access_cli/uploads.rs": {
-        "MAX_FILES": "Open: the Cloud upload CLI takes 64 files a call; removed with its size cap (#27016).",
     },
     "cmux-tui/crates/cmux-tui-core/src/conversation_attachments.rs": {
         "MAX_UPLOADS": "Uploads open at once (concurrency); more wait their turn, none is refused for count.",
@@ -98,7 +95,7 @@ ADMISSION_PATHS = {
     "backend/apps/api/src/home-attachments.ts",
     "backend/packages/home-core/src/conversation/attachments.ts",
     "cmux-tui/crates/cmux-conversation/src/attachments.rs",
-    "webviews/src/agent-session/acpmux/attachments.ts",
+    "webviews/src/chat/transcript/attachments.ts",
     "webviews/src/pages/home-channels/attachmentService.ts",
 }
 TOKEN = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[\w$]+|<=|>=|==|!=|=>|<<|>>|&&|\|\||[^\s]")

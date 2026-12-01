@@ -13,9 +13,7 @@ The shown workspace's columns and rows are splits with ratios that make them eve
 is on screen (not viewport columns: the first one keeps the viewport width). It runs tuikit.py's
 load (gradient, sigwinch, mouse, flood, vim-scroll, top: the same
 seeded choice as `tuikit.py scenario`); the browser pane loads tuikit's CSS-animation page from a local
-page server; the agent pane is an agent chat on the `tuikit-stream` harness (agent_stream_acp.py, a
-streaming stand-in agent), else, when the build cannot open it, tuikit's agent-stream in a terminal
-(the manifest says which and why). The other workspaces hold shells, light tuikit programs and
+page server; the agent pane is tuikit's agent-stream in a terminal (the manifest says so). The other workspaces hold shells, light tuikit programs and
 browser tabs, so hidden work goes on while the shown one is filmed.
 
 How it reaches the app: the app socket (--app-socket, else ~/.local/state/cmux/cmux-debug-<tag
@@ -315,72 +313,11 @@ def make_hidden(app, plan, rec, base):
         rec.save()
 
 
-def write_harness(app, plan, rec):
-    """The tuikit-stream ACP harness in the build's own acpmux home (never ~/.config/cmux/harnesses)."""
-    home = None
-    names = os.path.join(HERE, "..", "..", "cmux-next", "build_names.py")
-    if app.app_path and os.path.exists(names):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("build_names", names)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        home = module.of_app(app.app_path, app.home).get("acpmux_home")
-    if not home:
-        return None
-    folder = os.path.join(home, "harnesses")
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "tuikit-stream.toml")
-    existed = os.path.exists(path)
-    if existed:
-        with open(path) as f:
-            before = f.read()
-    acp = os.path.join(HERE, "agent_stream_acp.py")
-    with open(path, "w") as f:
-        f.write('id = "tuikit-stream"\nname = "tuikit stream"\ncommand = %s\nargs = [%s]\n'
-                % (json.dumps(plan["python"]), json.dumps(acp)))
-    os.chmod(path, 0o600)
-    rec.data["harness_file"] = {"path": path, "existed": existed, "before": before if existed else None}
-    rec.save()
-    return path
-
-
 def open_agent(app, plan, rec, pane, spec):
-    """An agent chat in `pane` streaming on tuikit-stream; else the terminal stand-in. Returns the record."""
-    steps = []
-    try:
-        if not write_harness(app, plan, rec):
-            raise Refused("no acpmux home for this build")
-        opened = app.rpc("action.run", {"action": "palette.newAgentChat", "target": "pane:%s" % pane,
-                                        "args": {"harness": "tuikit-stream", "cwd": plan["out"]}}, timeout=60)
-        steps.append({"palette.newAgentChat": opened})
-        if isinstance(opened, dict) and opened.get("error"):
-            raise Refused("palette.newAgentChat: %s" % json.dumps(opened)[:200])
-        session = None
-        deadline = time.monotonic() + 60
-        sent = False
-        while time.monotonic() < deadline and not session:
-            if not sent:
-                chat = app.rpc("debug.agent_pane", {"action": "new_chat", "pane": pane, "harness": "tuikit-stream",
-                                                    "cwd": plan["out"]}, timeout=60)
-                reply = app.rpc("debug.agent_pane", {"action": "send_prompt", "pane": pane, "text": spec["prompt"]},
-                                timeout=60)
-                steps.append({"new_chat": chat, "send_prompt": reply})
-                sent = isinstance(reply, dict) and not reply.get("error")
-            state = app.rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, timeout=30)
-            session = state.get("sessionId") if isinstance(state, dict) else None
-            if not session and sent:
-                # A new folder asks for trust first; Trust sends the prompt the composer kept.
-                steps.append({"trust": app.rpc("debug.agent_pane", {"action": "click", "pane": pane,
-                                                                    "selector": ".acpmux-trust-ask-action"}, timeout=30)})
-            if not session:
-                time.sleep(2)  # the chat starts in acpmux; poll its state
-        if not session:
-            raise Refused("no agent session in 60 s")
-        return {"mode": "acp", "pane_id": pane, "session": session, "steps": steps}
-    except (Refused, OSError, ValueError) as error:
-        v = app.cmux("tab", "create", "terminal", "--pane", pane, *run_args(spec["fallback_argv"]))
-        return {"mode": "terminal", "why": str(error)[:300], "pane_id": pane, "tab_id": v.get("tab_id"),
-                "terminal_id": v.get("terminal_id"), "steps": steps}
+    """The agent pane's stand-in: tuikit's agent-stream in a terminal tab of `pane`. Returns the record."""
+    v = app.cmux("tab", "create", "terminal", "--pane", pane, *run_args(spec["fallback_argv"]))
+    return {"mode": "terminal", "why": "no ACP stand-in harness: agent chats run on the cmux engine", "pane_id": pane,
+            "tab_id": v.get("tab_id"), "terminal_id": v.get("terminal_id"), "steps": []}
 
 
 def tabs_of(topology, pane_id):

@@ -5,7 +5,7 @@
 # (as scripts/measure/transcript-fling.sh does) and sets BENCH_HEADED=1 (webviews/bench/browsers.ts).
 # Runs alone on the worker because it holds a display:
 #   cmux-ci run --class exclusive --measurement --label measure --label gui-session-v1 \
-#     --script scripts/measure/webviews-bench-120hz.sh --ref <sha> --arg=bench/chat-felt-scroll.bench.ts \
+#     --script scripts/measure/webviews-bench-120hz.sh --ref <sha> --arg=bench/anchor-scroll.bench.ts \
 #     [--arg=--vdisplay=HZ] [--arg=BENCH_ARG ...]
 # The log's first "webviews-bench-120hz: display:" line is the helper's ready line, with its measured tick interval
 # (p50_ms, 8.33 at 120 Hz); a host where the helper does not compile or never reports runs the bench on the real

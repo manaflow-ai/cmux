@@ -2,8 +2,8 @@
 """Apply a merged feat-cmux-next commit's web and Rust parts to a running cmux NEXT app, no new build.
 
     hot-apply.py plan SHA [--app APP] [--repo DIR]
-    hot-apply.py apply SHA [--app APP] [--repo DIR] [--parts web,rust,ffi] [--socket P] [--acpmux-home H]...
-                       [--restart-acpmux] [--restart-sessions] [--sign-identity ID | --reseal] [--dry-run]
+    hot-apply.py apply SHA [--app APP] [--repo DIR] [--parts web,rust,ffi] [--socket P]
+                       [--restart-sessions] [--sign-identity ID | --reseal] [--dry-run]
                        [--base COMMIT]
     hot-apply.py prefetch SHA [--app APP | --base COMMIT] [--repo DIR]
     hot-apply.py rollback [--app APP] [--socket P]
@@ -33,16 +33,8 @@ with live_apply.py's rules:
          receipt (`left_on_old_build`), unless --restart-sessions hands each one over too with
          `server restart` on its socket (terminals kept; its session, launch flags and environment
          carried; not from ssh on macOS), checked like the app's, and `rollback` hands them back. bin/cmux is
-         also cmux-tui and acpmux (one multi-call binary), so `cmux link`, the CLI in the app's
-         terminals and every acpmux daemon started after it run SHA's build. A running acpmux
-         daemon keeps its build until it restarts: --acpmux-home H restarts the one of H, and
-         --restart-acpmux restarts every acpmux daemon running from the app's bin folder (each
-         `acpmux daemon run` or `cmux acp daemon run` there whose socket's `daemon status` names its
-         pid), so the agent daemon swaps too: `daemon restart` keeps hosted sessions, which resume
-         on the new build. Each restarts with its own launch environment, read from the process (its
-         Chief home, Computer Use socket and policy stay). A daemon a restart would cost its chats
-         (a memory store without agent hosts) or whose environment is unreadable is left, and the
-         receipt lists every acpmux daemon left on the old build, with why.
+         also cmux-tui (one multi-call binary), so `cmux link` and the CLI in the app's terminals
+         run SHA's build.
   ffi    Rust the app links (its FFI crates) changed, and the app carries that Rust as one library,
          Contents/Frameworks/libcmux_app_ffi.dylib: the library of SHA's published cmux-app-ffi
          release replaces it across `cmux app quit --keep-sessions` and a relaunch (a warm swap:
@@ -98,7 +90,7 @@ the app's bin/cmux hashes to the published sha256, a new daemon owner answers fr
 overlay's manifest names SHA. A failed check puts back what was there before (exit 1). The last
 line on stdout is the receipt, as JSON; it is also kept in the state folder (last.json and
 history.jsonl), which `rollback` reads to put back the build and overlay that ran before the last
-apply, checked the same way, and the acpmux daemons --acpmux-home restarted. A part that does not
+apply, checked the same way. A part that does not
 go back stays in the receipt's `undo`, and `rollback` tries it again. `status` prints the last receipt.
 
 The web undo is what the app served, not the files as they were: when web-dev.json pointed at an
@@ -130,7 +122,6 @@ another pauses it), so they add up to the run:
   handoff   the daemon handoff until a new owner answers (terminals kept). The app's own reload of
             its pages (on the overlay's manifest.json) is not seen from here.
   sessions  --restart-sessions: every other session's daemon handed to the new build (`server restart`)
-  acpmux    `acpmux daemon restart` in each home until a new daemon answers (sessions resume)
   quit      ffi: `cmux app quit --keep-sessions` until the app's pid is gone
   launch    ffi: `open APP` until a new pid answers on the app's control socket, then the stay-up check
   rollback  putting back what was there after a failed check
@@ -140,16 +131,13 @@ part of the run the person waits on (RFD 0174, "time every layer"):
 
   daemon    {ms, state_kept}: the app's daemon's handoff phase (terminals and the app pid kept); other
             sessions' daemons (--restart-sessions) are their own phase, not in it
-  acpmux    {ms, state_kept, homes}: the acpmux phase; state_kept when every home answered from a new
-            daemon (its sessions resume)
   ffi       {ms, state_kept: false, kept: "sessions"}: quit plus launch (the window layout and the app
             process are lost, sessions kept); absent when the app was not running
 
 `layers [--history FILE]...` reads history.jsonl (this host's, else each FILE: receipts gathered from
 other hosts) and prints, per platform and layer, the count, p50 and p95 in ms and the NOW row names
-(`hot_swap_mac_daemon_handoff_p95_ms`, `hot_swap_mac_acpmux_restart_p95_ms`,
-`hot_swap_mac_ffi_warm_swap_p95_ms`). A receipt from before `layers` gives what its phases still say:
-`reload` was the daemon handoff when no acpmux or other session's daemon restarted in it; `quit` and `launch` are the ffi
+(`hot_swap_mac_daemon_handoff_p95_ms`, `hot_swap_mac_ffi_warm_swap_p95_ms`). A receipt from before `layers` gives what its phases still say:
+`reload` was the daemon handoff when no other session's daemon restarted in it; `quit` and `launch` are the ffi
 part's.
 
 `apply --dry-run` plans, fetches and verifies every part and stops before `backup`: nothing in the
@@ -1712,94 +1700,6 @@ def swap_cmux(app: Path, new: Path, want: str, socket: str | None, state: Path, 
     return step
 
 
-def acpmux_status(app: Path, **where: str) -> dict:
-    """`acpmux daemon status` of one daemon, by ACPMUX_SOCKET or ACPMUX_HOME; {} when none answers."""
-    env = {k: v for k, v in os.environ.items() if k not in ("ACPMUX_SOCKET", "ACPMUX_HOME")}
-    env.update({f"ACPMUX_{k.upper()}": v for k, v in where.items()})
-    try:
-        out = subprocess.run([str(app / BIN / "acpmux"), "--json", "daemon", "status"], capture_output=True,
-                             text=True, env=env, timeout=10).stdout
-        status = json.loads(out or "{}")
-    except (subprocess.TimeoutExpired, ValueError, OSError):
-        return {}
-    return status if isinstance(status, dict) else {}
-
-
-def process_env(pid: int) -> dict[str, str] | None:
-    """The environment process PID started with (its own user's process only), or None when unreadable:
-    /proc/PID/environ on Linux, KERN_PROCARGS2 on macOS (exec path, argv, then the environment)."""
-    environ = Path(f"/proc/{pid}/environ")
-    if environ.parent.is_dir():
-        try:
-            raw = environ.read_bytes().split(b"\0")
-        except OSError:
-            return None
-    elif sys.platform == "darwin":
-        import ctypes
-        libc = ctypes.CDLL(None, use_errno=True)
-        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
-        size = ctypes.c_size_t(0)
-        if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
-            return None
-        buf = ctypes.create_string_buffer(size.value)
-        if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
-            return None
-        data = buf.raw[:size.value]
-        argc = int.from_bytes(data[:4], sys.byteorder)
-        rest = data[4:]
-        rest = rest[rest.index(b"\0"):].lstrip(b"\0")  # past the exec path and its padding
-        raw = rest.split(b"\0")[argc:]
-    else:
-        return None
-    env: dict[str, str] = {}
-    for entry in raw:
-        if not entry:
-            break  # the environment ends at the first empty string
-        key, sep, value = entry.decode(errors="replace").partition("=")
-        if sep:
-            env[key] = value
-    # A process always starts with some environment (HOME, PATH): none read means it is hidden from us (another
-    # user's process, or a kernel that withholds it), never that it had none (#40219 review P2).
-    return env or None
-
-
-def keeps_its_chats(status: dict) -> bool:
-    """As the app's AcpmuxVersionHandoff.keepsItsChats: a daemon keeps its chats across a restart when its
-    agents run under agent hosts or its chats are on disk (`store.mode` local); a memory store without agent
-    hosts would lose them."""
-    store = status.get("store") if isinstance(status.get("store"), dict) else {}
-    return bool(status.get("agentHosts")) or store.get("mode") == "local"
-
-
-def running_acpmux(app: Path) -> list[dict]:
-    """The acpmux daemons running from APP's bin folder: each `acpmux daemon run` (or the multi-call
-    `cmux acp daemon run`) there, with the home its socket's `daemon status` names when that status names
-    the same pid, whether a restart keeps its chats, and whether its launch environment is readable."""
-    found = []
-    for pid in app_pids(app, ("acpmux", "cmux")):
-        command = subprocess.run(["ps", "-ww", "-o", "command=", "-p", pid], capture_output=True, text=True).stdout
-        # The program and its arguments after the bin folder (the app path may hold spaces, a program name none).
-        program, _, rest = command.rpartition(f"/{BIN}/")[2].strip().partition(" ")
-        words = rest.split()
-        if not ((program == "acpmux" and words[:2] == ["daemon", "run"])
-                or (program == "cmux" and words[:3] == ["acp", "daemon", "run"])):
-            continue  # the CLI, an agent host, a terminal daemon or an MCP server: not an acpmux daemon
-        lsof = subprocess.run(["lsof", "-a", "-p", pid, "-U", "-Fn"], capture_output=True, text=True).stdout
-        for name in sorted({entry[1:] for entry in lsof.splitlines() if entry.startswith("n/")}):
-            status = acpmux_status(app, socket=name)
-            if str(status.get("pid")) == pid and status.get("home"):
-                found.append({"pid": int(pid), "home": str(status["home"]), "socket": name,
-                              "build": str(status.get("build", "")), "keeps_chats": keeps_its_chats(status),
-                              "env_readable": process_env(int(pid)) is not None})
-                break
-        else:
-            # Its `daemon status` timed out, was malformed or named another pid: it is still a daemon on the old
-            # build, so the receipt names it rather than dropping it (#40219 Codex F2).
-            found.append({"pid": int(pid), "home": None, "build": "", "keeps_chats": False, "env_readable": False,
-                          "status_unreadable": True})
-    return found
-
-
 def outside_login_session() -> bool:
     """Whether this run is an ssh session on macOS. There `acpmux daemon restart` starts a daemon of the person's
     own home (under ~/.acpmux) as a launchd job in the login session, and launchd drops the environment the
@@ -1808,52 +1708,6 @@ def outside_login_session() -> bool:
     daemon found running is restarted from ssh; a home named by --acpmux-home still is, as before. The test is
     the ssh variables, not the security session acpmux asks: a shell that strips them is not caught."""
     return sys.platform == "darwin" and bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
-
-
-def restart_acpmux(app: Path, homes: list[str], before: dict[str, int] | None = None,
-                   sockets: dict[str, str] | None = None) -> list[dict]:
-    with PHASES("acpmux"):
-        return _restart_acpmux(app, homes, before, sockets)
-
-
-def _restart_acpmux(app: Path, homes: list[str], before: dict[str, int] | None,
-                    sockets: dict[str, str] | None) -> list[dict]:
-    """`acpmux daemon restart` in each home; hosted sessions are kept and resume. The new daemon starts from
-    the CLI that runs the restart, so the restart runs with the running daemon's own launch environment
-    (its Chief home, Computer Use socket, agent launch policy: everything its owner started it with), read
-    from the process, never written down. With BEFORE (home -> the pid that ran), each must answer again
-    from another pid, else it raises; a home given by --acpmux-home whose daemon's environment cannot be
-    read restarts with this process's, as before. SOCKETS (home -> the socket the daemon was found serving) finds
-    a daemon started on a socket of its own, which answers there and not at its home's default."""
-    done = []
-    for home in homes:
-        where = {"socket": sockets[home]} if sockets and sockets.get(home) else {"home": home}
-        running = acpmux_status(app, **where)
-        own = process_env(int(running["pid"])) if running.get("pid") else None
-        if own is None and before and home in before:
-            raise RuntimeError(f"cannot read the launch environment of the acpmux daemon in {home}: not restarted")
-        env = dict(own if own is not None else os.environ)
-        # ACPMUX_SOCKET wins over ACPMUX_HOME: one this process inherited, or one the daemon inherited but does not
-        # serve, would restart another home's daemon. The daemon's own, when it answers there, is kept: the new
-        # daemon must serve the socket its clients use (#40219 review P2).
-        sock = env.get("ACPMUX_SOCKET")
-        if own is None or not sock or acpmux_status(app, socket=sock).get("pid") != running.get("pid"):
-            env.pop("ACPMUX_SOCKET", None)
-        env["ACPMUX_HOME"] = home
-        t0 = time.monotonic()
-        result = subprocess.run([str(app / BIN / "acpmux"), "daemon", "restart"], capture_output=True, text=True,
-                                env=env, timeout=60)
-        if result.returncode != 0:
-            raise RuntimeError(f"acpmux daemon restart ({home}): {(result.stderr or result.stdout).strip()[:300]}")
-        step = {"home": home, "restarted": True, "own_environment": own is not None}
-        if before and home in before:
-            now = acpmux_status(app, **where)
-            step.update(old_pid=before[home], new_pid=now.get("pid"), build=now.get("build"),
-                        seconds=round(time.monotonic() - t0, 3))
-            if not now.get("pid") or now.get("pid") == before[home]:
-                raise RuntimeError(f"acpmux in {home} did not answer from a new daemon after its restart")
-        done.append(step)
-    return done
 
 
 # ---------------------------------------------------------------- web: the app's overlay
@@ -2120,26 +1974,22 @@ def record(state: Path, receipt: dict, last: bool = True) -> None:
 
 PLATFORM = {"darwin": "mac", "linux": "linux"}.get(sys.platform, sys.platform)
 # The NOW row each layer's p95 publishes as, per platform (hot_swap_<platform>_<row>_p95_ms).
-LAYER_ROWS = {"daemon": "daemon_handoff", "acpmux": "acpmux_restart", "ffi": "ffi_warm_swap"}
+LAYER_ROWS = {"daemon": "daemon_handoff", "ffi": "ffi_warm_swap"}
 
 
 def swap_layers(receipt: dict) -> dict:
     """What each layer an apply moved cost the person, from its phases: {} for a dry run, a failed apply, or
-    one that moved nothing. A receipt from before the handoff and acpmux phases (one `reload` for all)
-    gives the daemon's only when no acpmux daemon and no other session's daemon restarted in it."""
+    one that moved nothing. A receipt from before the handoff phase (one `reload` for all) gives the
+    daemon's only when no other session's daemon restarted in it."""
     if receipt.get("action") != "apply" or receipt.get("error") or not receipt.get("applied"):
         return {}
     phases, steps, out = receipt.get("phases") or {}, receipt.get("steps") or {}, {}
     rust = steps.get("rust") or {}
     handoff = phases.get("handoff")
-    if handoff is None and "reload" in phases and not steps.get("acpmux") and not rust.get("sessions"):
+    if handoff is None and "reload" in phases and not rust.get("sessions"):
         handoff = phases["reload"]
     if handoff is not None and rust.get("daemon") == "app handoff":
         out["daemon"] = {"ms": round(handoff * 1000), "state_kept": True}
-    acpmux = steps.get("acpmux") or []
-    if "acpmux" in phases and acpmux:
-        out["acpmux"] = {"ms": round(phases["acpmux"] * 1000), "homes": len(acpmux),
-                         "state_kept": all(s.get("new_pid") and s.get("new_pid") != s.get("old_pid") for s in acpmux)}
     ffi = steps.get("ffi") or {}
     if ffi.get("launch") and "quit" in phases and "launch" in phases:
         out["ffi"] = {"ms": round((phases["quit"] + phases["launch"]) * 1000), "state_kept": False,
@@ -2270,7 +2120,7 @@ def command_apply(args) -> int:
                 raise RuntimeError(why)
             if why:
                 receipt["steps"]["unsigned_daemon"] = why
-            if not (args.restart_acpmux or args.acpmux_home or args.restart_sessions) and rust_unchanged(app, want, companions):
+            if not args.restart_sessions and rust_unchanged(app, want, companions):
                 # A hot apply of SHA (or a later commit with the same build) already put it in: nothing to hand off.
                 receipt["unchanged"].append("rust")
                 receipt["steps"]["rust"] = {"to": want, "unchanged": True}
@@ -2286,27 +2136,6 @@ def command_apply(args) -> int:
             receipt["steps"]["rust"] = swap_cmux(app, new, want, args.socket, state, args.restart_sessions)
             receipt["steps"]["rust"]["from"] = prior_sha
             receipt["applied"].append("rust")
-            daemons = running_acpmux(app) if args.restart_acpmux or not args.acpmux_home else []
-            # A daemon whose chats a restart would lose (a memory store without agent hosts), or whose launch
-            # environment cannot be read, keeps its build: the receipt names it and why.
-            ssh = outside_login_session()
-            safe = ([d for d in daemons if d["keeps_chats"] and d["env_readable"]]
-                    if args.restart_acpmux and not ssh else [])
-            left = [dict(d, why="not asked (--restart-acpmux)" if not args.restart_acpmux else
-                         "its daemon status did not answer" if d.get("status_unreadable") else
-                         "this run is an ssh session: the restarted daemon would lose its launch environment or the "
-                         "login keychain; run hot-apply in the Mac's own terminal" if ssh else
-                         "its chats would be lost: a memory store without agent hosts" if not d["keeps_chats"] else
-                         "its launch environment is unreadable") for d in daemons if d not in safe]
-            homes = list(dict.fromkeys(args.acpmux_home + [d["home"] for d in safe]))
-            if homes:
-                undo["rust"]["acpmux_homes"] = homes
-                undo["rust"]["acpmux_own_env"] = [d["home"] for d in safe]
-                undo["rust"]["acpmux_sockets"] = {d["home"]: d["socket"] for d in safe}
-                receipt["steps"]["acpmux"] = restart_acpmux(app, homes, {d["home"]: d["pid"] for d in safe},
-                                                            undo["rust"]["acpmux_sockets"])
-            if left:  # they keep the build they mapped
-                receipt["steps"]["rust"]["acpmux_left_on_old_build"] = left
         if "web" in parts:
             key = planned.get("web_key") or web_key(repo, args.sha)
             if web_unchanged(live, key):
@@ -2416,20 +2245,6 @@ def put_back(app: Path, undo: dict, socket: str | None, state: Path, live) -> di
             else:
                 out["rust"] = {"ok": True, **swap_cmux(app, Path(undo["rust"]["copy"]), undo["rust"]["sha256"], socket, state,
                                                      bool(undo["rust"].get("sessions")))}
-            # The acpmux daemons the apply restarted run the applied build: restart them on the prior one.
-            if undo["rust"].get("acpmux_homes"):
-                # The ones restarted with their own environment go back with it, or not at all (#40219 review P2).
-                # One that no longer answers is skipped with a note, so the cmux swap-back still counts.
-                own = set(undo["rust"].get("acpmux_own_env") or [])
-                sockets = undo["rust"].get("acpmux_sockets") or {}
-                where = {h: ({"socket": sockets[h]} if sockets.get(h) else {"home": h}) for h in own}
-                before = {h: int(acpmux_status(app, **where[h]).get("pid") or 0) for h in own}
-                gone = [h for h in own if not before[h]]
-                homes = [h for h in undo["rust"]["acpmux_homes"] if h not in gone]
-                out["rust"]["acpmux"] = restart_acpmux(app, homes, {h: p for h, p in before.items() if p} or None,
-                                                       sockets)
-                if gone:
-                    out["rust"]["acpmux_not_answering"] = gone
         except Exception as error:  # noqa: BLE001
             out["rust"] = {"ok": False, "error": str(error)}
     return out
@@ -2463,7 +2278,7 @@ def command_prefetch(args) -> int:
     """`apply --dry-run` under its own name: fetch and check what SHA's apply needs, and keep it."""
     args.dry_run, args.parts, args.binary, args.ffi_in = True, "web,rust,ffi", None, False
     args.sign_identity, args.reseal = None, False
-    args.socket, args.acpmux_home, args.restart_acpmux, args.restart_sessions = None, [], False, False
+    args.socket, args.restart_sessions = None, False
     return command_apply(args)
 
 
@@ -2506,9 +2321,6 @@ def main(argv=None) -> int:
                            help="the app FFI release the plan names is already in the app (an earlier --parts ffi): "
                                 "--parts rust alone may then put the daemon in")
             p.add_argument("--socket")
-            p.add_argument("--acpmux-home", action="append", default=[])
-            p.add_argument("--restart-acpmux", action="store_true",
-                           help="also restart every acpmux daemon running from the app's bin folder (sessions resume)")
             p.add_argument("--restart-sessions", action="store_true",
                            help="also hand every other session's terminal daemon from the app's bin (a Chief's) "
                                 "to the new build with `server restart` (terminals kept)")

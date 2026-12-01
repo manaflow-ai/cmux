@@ -493,128 +493,6 @@ def start_agents(deadline):
         time.sleep(0.05)
 
 
-# ---- Chief waves on acpmux ----------------------------------------------------------------------
-
-def configure_acpmux():
-    if ACPMUX_HOME and not os.path.exists(acpmux_socket_of(ACPMUX_HOME)):
-        # The app starts its acpmux on first use: open one agent chat, as a person's first chat.
-        say(f"acpmux not running; palette.newAgentChat -> {json.dumps(rpc('action.run', {'action': 'palette.newAgentChat'}, timeout=60))[:160]}")
-        bound = time.monotonic() + 60
-        while time.monotonic() < bound and not os.path.exists(acpmux_socket_of(ACPMUX_HOME)):
-            time.sleep(1)
-    if not ACPMUX_HOME or not os.path.exists(acpmux_socket_of(ACPMUX_HOME)):
-        note(f"no acpmux socket for home {ACPMUX_HOME}: Chief waves do not run")
-        return False
-    path = os.path.join(ACPMUX_HOME, "config.json")
-    try:
-        config = json.load(open(path))
-    except (OSError, ValueError):
-        config = {}
-    config.setdefault("harnesses", {})["ad-fake"] = {"argv": ["python3", os.path.join(opts.out, "fake_agent.py")]}
-    with open(path + ".ad", "w") as f:
-        json.dump(config, f, indent=2)
-    os.replace(path + ".ad", path)
-    answer = acpmux_call([("_acpmux/reload_config", {})], timeout=30)
-    say(f"acpmux reload_config -> {json.dumps(answer)[:200]}")
-    return True
-
-
-def acpmux_call(calls, timeout=60):
-    """One connection, initialize, then each (method, params) in order: [(ms, message)]; a list of the
-    answers (each {"ms", "error", "result"}). `params` may be a function of the answers so far."""
-    answers = []
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        start = time.monotonic()
-        conn.connect(acpmux_socket_of(ACPMUX_HOME))
-        buf = b""
-        rid = 0
-        for method, params in [("initialize", {"protocolVersion": 1, "clientInfo": {"name": "austins-day"}})] + calls:
-            rid += 1
-            if callable(params):
-                params = params(answers)
-                if params is None:
-                    break
-            begin = time.monotonic()
-            conn.sendall((json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) + "\n").encode())
-            message = None
-            first_chunk_ms = None
-            while message is None:
-                while b"\n" in buf and message is None:
-                    line, buf = buf.split(b"\n", 1)
-                    try:
-                        parsed = json.loads(line)
-                    except ValueError:
-                        continue
-                    if parsed.get("id") == rid and ("result" in parsed or "error" in parsed):
-                        message = parsed
-                    elif (first_chunk_ms is None and parsed.get("method") == "session/update"
-                          and ((parsed.get("params") or {}).get("update") or {}).get("sessionUpdate") == "agent_message_chunk"):
-                        # The agent's first answer text for this request (#28442: time to first answer).
-                        first_chunk_ms = round((time.monotonic() - begin) * 1000, 2)
-                if message is None:
-                    chunk = conn.recv(1 << 20)
-                    if not chunk:
-                        raise OSError("closed")
-                    buf += chunk
-            answers.append({"method": method, "ms": round((time.monotonic() - begin) * 1000, 2),
-                            "first_chunk_ms": first_chunk_ms,
-                            "error": (message.get("error") or {}).get("message") if message.get("error") else None,
-                            "result": message.get("result")})
-        conn.close()
-        _ = start
-    except (OSError, socket.timeout) as error:
-        answers.append({"method": "connection", "ms": None, "error": f"{type(error).__name__}: {error}", "result": None})
-    return answers
-
-
-def one_chat(wave, index, out):
-    def prompt(answers):
-        sid = ((answers[-1].get("result") or {}) if answers else {}).get("sessionId")
-        if not sid:
-            return None
-        return {"sessionId": sid, "prompt": [{"type": "text", "text": "slow"}],
-                "_meta": {"acpmux": {"promptId": f"ad-{wave}-{index}"}}}
-    answers = acpmux_call([("session/new", {"cwd": worktrees()[index % len(worktrees())], "mcpServers": [],
-                                            "_meta": {"acpmux": {"harness": "ad-fake"}}}),
-                           ("session/prompt", prompt)], timeout=120)
-    # Drop the initialize answer by its method (index 0 is a failed connection when the connect is refused or
-    # initialize never answers; that entry stays: it is this chat's failed open). Never an empty chat.
-    chat = [a for a in answers if a["method"] != "initialize"]
-    out.append(chat or [{"method": "connection", "ms": None, "error": "no answer", "result": None}])
-
-
-def waves(deadline):
-    if not configure_acpmux():
-        return
-    wave = 0
-    while not STOP.is_set() and time.time() < deadline:
-        wave += 1
-        results = []
-        threads = [threading.Thread(target=one_chat, args=(wave, i, results), daemon=True) for i in range(opts.wave_size)]
-        start = time.time()
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join(timeout=150)
-        # A chat still running when the wave stops waiting is recorded as such (it got no answer in 150 s);
-        # before, it was left out (review of bcbeee46824: survivor bias for the slowest chats).
-        # Snapshot the finished chats first, then count the threads still alive: a late chat appends to
-        # `results` after this point, which this wave's record never reads again (it is a copy).
-        finished = [list(chat) for chat in list(results)]
-        still_running = opts.wave_size - len(finished)
-        chats = finished + [[{"method": "connection", "ms": None, "error": "still running at the 150 s wave limit",
-                              "result": None}] for _ in range(still_running)]
-        flat = [a for chat in chats for a in chat]
-        # `chats`: one list per chat attempt (its first entry is its session/new, or the failed connection).
-        record("waves", {"t": round(start - T0, 2), "wave": wave, "chats": chats, "answers": flat,
-                         "took_s": round(time.time() - start, 2)})
-        errors = [a["error"] for a in flat if a.get("error")]
-        say(f"wave {wave}: {len(flat)} answers, {len(errors)} errors in {time.time() - start:.1f}s")
-        STOP.wait(max(0, opts.wave_period - (time.time() - start)))
-
-
 def acpmux_watch():
     last = None
     while not STOP.is_set():
@@ -777,7 +655,6 @@ def agent_records():
 # ---- the run ------------------------------------------------------------------------------------
 
 def main():
-    shutil.copy(os.path.join(HERE, "fake_agent.py"), os.path.join(opts.out, "fake_agent.py"))
     hog = None
     threads = [threading.Thread(target=sampler, daemon=True), threading.Thread(target=person_cli_probe, daemon=True),
                threading.Thread(target=acpmux_watch, daemon=True)]
@@ -798,8 +675,7 @@ def main():
         hog = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "hog.py"), "--swap-gb", str(opts.swap_gb),
                                 "--deadline", f"{deadline:.0f}", "--log", os.path.join(opts.out, "hog.jsonl")],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    load_threads = [threading.Thread(target=waves, args=(deadline,), daemon=True),
-                    threading.Thread(target=closes, args=(deadline,), daemon=True)]
+    load_threads = [threading.Thread(target=closes, args=(deadline,), daemon=True)]
     for thread in load_threads:
         thread.start()
     try:

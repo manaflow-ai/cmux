@@ -1,6 +1,6 @@
 // Measures transcript layout bookkeeping while one committed placement holds its arrays.
 // From webviews with dependencies installed: cmux-ci test -- bun ../scripts/measure/held-layout.ts
-import { LayoutBuffers, type ConversationLayout } from "../../webviews/src/agent-session/acpmux/model";
+import { LayoutBuffers, type ConversationLayout } from "../../webviews/src/chat/transcript/model";
 
 function elapsed(estimates: number): number {
   const buffers = new LayoutBuffers();

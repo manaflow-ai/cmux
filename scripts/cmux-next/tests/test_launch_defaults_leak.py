@@ -8,7 +8,6 @@ path there (cmuxNext.launchSnapshotPath.<session>). A new HOME is not enough.
 - startup_paths.fresh_install_round fails a row whose domain held a key before the launch, or whose launch marked
   launch_snapshot_applied, and passes a clean one.
 - quit_gamut_check's table says so in one line.
-- chat-open-bench.py records what each launch read, and its saved pictures are this tag's, from this condition.
 
 A stand-in `defaults` (CMUX_FRESH_SMOKE_DEFAULTS_TOOL) keeps one JSON store per bundle id in a folder."""
 
@@ -18,7 +17,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 import types
 import unittest
 from pathlib import Path
@@ -156,39 +154,6 @@ class GamutTableTests(unittest.TestCase):
             self.skipTest(f"quit_gamut_check does not import here: {error}")
         table = gamut.table([{"path": "fresh-install", "state": "first-run", "failures": []}])
         self.assertIn("a fresh-install row fails when its domain held any key or the mark is there", table)
-
-
-class ChatOpenBenchTests(StubDefaults):
-    def setUp(self):
-        super().setUp()
-        from test_chat_open_bench import load_bench
-        self.bench = load_bench("--tag", "chatopen")
-
-    def test_each_launch_records_the_domain_it_read(self):
-        self.write_domain({SNAPSHOT_KEY: "/earlier/run/launch-snapshot.json", "other": "x"})
-        scratch = self.dir / "scratch"
-        bench = self.bench
-        bench.BUNDLE_ID = BUNDLE
-        bench.bm = types.SimpleNamespace(launch=lambda app, config, env: (1, str(self.dir / "s.sock"), str(scratch)),
-                                         App=lambda app, sock: types.SimpleNamespace(ping=lambda: True))
-        run = bench.Run(str(self.dir), str(self.dir / "acpmux"))
-        run.launch()
-        self.assertEqual(run.defaults_before, {"keys": [SNAPSHOT_KEY, "other"],
-                                               "launch_snapshot_paths": {SNAPSHOT_KEY: "/earlier/run/launch-snapshot.json"}})
-
-    def test_saved_pictures_are_this_tags_from_this_condition(self):
-        home = self.dir / "home"
-        support = home / "Library" / "Application Support" / "cmux-next" / "tags"
-        for tag, name in (("chatopen", "ours.png"), ("chatopen2", "other-tag.png")):
-            folder = support / tag / "agent-pane-images"
-            folder.mkdir(parents=True)
-            (folder / name).write_bytes(b"png")
-        old = support / "chatopen" / "agent-pane-images" / "earlier-run.png"
-        old.write_bytes(b"png")
-        start = time.time() - 60
-        os.utime(old, (start - 3600, start - 3600))
-        self.assertEqual(self.bench.tag_pictures([str(home)], "chatopen", start), ["ours.png"])
-        self.assertEqual(self.bench.tag_pictures([str(home)], "chatopen", 0.0), ["earlier-run.png", "ours.png"])
 
 
 if __name__ == "__main__":

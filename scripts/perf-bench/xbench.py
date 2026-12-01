@@ -1132,16 +1132,15 @@ def pane_drag_rows(path: str | None) -> tuple[dict, list[str]]:
 
 
 def transcript_fling_rows(path: str | None) -> tuple[dict, list[str]]:
-    """Rows and BENCH.md lines from webviews/bench/transcript-fling.bench.ts's TRANSCRIPT_FLING_OUT (RFD 0121 item 2,
-    the native transcript's "before"): one JSON line per arm. Report only."""
+    """Rows and BENCH.md lines from scripts/ci/frame-pacing/transcript_fling.py's --out (RFD 0121 item 2): one JSON
+    line per arm. Report only."""
     if not path or not os.path.exists(path):
         return {}, []
     arms = [json.loads(line) for line in open(path) if line.strip()]
     rows, lines = {}, []
     lines += ["## Transcript fling (headless Chromium on this Mac)", "",
-              "Report only. webviews/bench/transcript-fling.bench.ts: transcript = the shipped React transcript "
-              "(test/browser/transcript-fling.html) flung bottom to top by its debug fling; web = plain DOM rows; "
-              "bare = one text block (the floor). Frame interval p50 / p95 / max ms; late = intervals over 8.33 ms "
+              "Report only. scripts/ci/frame-pacing/transcript_fling.py: each arm's transcript flung bottom to "
+              "top by its debug fling. Frame interval p50 / p95 / max ms; late = intervals over 8.33 ms "
               "(one 120 Hz frame); blank = frames with no row under the viewport. Headless Chromium's frame clock "
               "is not the display's: compare arms within one run.", "",
               "| Arm | Rows | Frames | Interval p50 / p95 / max | Late (> 8.33 ms) | Blank |",
@@ -1356,7 +1355,7 @@ def main():
     rep.add_argument("--tabswitch", help="tab-switch-matrix.py's --json report")
     rep.add_argument("--palette", help="palette-open-stages.py's --json report")
     rep.add_argument("--panedrag", help="scripts/ci/frame-pacing/pane_drag.py's --json report")
-    rep.add_argument("--transcriptfling", help="webviews/bench/transcript-fling.bench.ts's TRANSCRIPT_FLING_OUT")
+    rep.add_argument("--transcriptfling", help="scripts/ci/frame-pacing/transcript_fling.py's --out")
     rep.add_argument("--budgets", help="budgets.json (default: the one the run used); an enforced budget "
                      "the cmux-budget session broke exits 1")
     gat = sub.add_parser("gate")

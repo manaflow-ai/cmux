@@ -4,14 +4,13 @@
 # through that CLI over the app's control socket.
 #
 # smoke-launch-macos-app.sh only proves the process stays alive. This script
-# proves the shipped CLI runs, its cmux-tui and acpmux names resolve to it, and
+# proves the shipped CLI runs, its cmux-tui name resolves to it, and
 # the shipped CLI and app agree on the control socket protocol.
 #
 # Usage: smoke-signed-app-cli.sh <app-path> [--canary]
 #
 # --canary (the nightly canary, docs/ci/nightly-next-canary.md) also checks
-# what a person sees first: a visible window, a New Tab, an agent session that
-# answers a prompt (acpmux's test agent, no account), and that the app and its
+# what a person sees first: a visible window, a New Tab, and that the app and its
 # helpers stay up with no crash report for CMUX_CLI_SMOKE_CANARY_SECONDS
 # (default 60) after launch (scripts/cmux-next/signed-app-canary-checks.py).
 #
@@ -30,10 +29,6 @@ elif [[ $# -ne 1 ]]; then
   echo "usage: $0 <app-path> [--canary]" >&2
   exit 2
 fi
-# Canary mode gives the app acpmux's test agent as its one harness.
-TEST_AGENT=0
-[[ "$CANARY" == 0 ]] || TEST_AGENT=1
-
 APP_PATH="$1"
 if [[ ! -d "$APP_PATH/Contents" ]]; then
   echo "error: app bundle not found at $APP_PATH" >&2
@@ -85,9 +80,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="$(mktemp -d /tmp/cmux-cli-smoke.XXXXXX)"
 SOCKET_PATH="$WORK_DIR/s.sock"
 APP_LOG="$WORK_DIR/app.log"
-# --canary: the app's acpmux home, with acpmux's test agent as its one harness.
-ACPMUX_HOME_DIR="$WORK_DIR/acpmux"
-CANARY_HARNESS="nightly-canary-agent"
 CRASH_MARKER="$WORK_DIR/launched"
 APP_PID=""
 STEP="setup"
@@ -109,11 +101,6 @@ cleanup() {
     # shellcheck source=SCRIPTDIR/lib/stop-cmux-tui-owners.sh
     source "$(dirname "${BASH_SOURCE[0]}")/lib/stop-cmux-tui-owners.sh"
     cmux_stop_cmux_tui_owners "$APP_PATH/Contents/Resources/bin"
-    # --canary started the bundle's acpmux daemon with this run's home; stop it
-    # (and its test agents) through that home, as TagTeardown does.
-    if [[ "$TEST_AGENT" == 1 && -d "$ACPMUX_HOME_DIR" ]]; then
-      ACPMUX_HOME="$ACPMUX_HOME_DIR" "$APP_PATH/Contents/Resources/bin/acpmux" daemon shutdown --end-agents >/dev/null 2>&1 || true
-    fi
   fi
   if [[ $status -ne 0 ]]; then
     echo "error: CLI smoke failed during step: $STEP" >&2
@@ -176,13 +163,13 @@ cli() {
 echo "==> CLI smoke for $APP_PATH ($BUNDLE_ID $SHORT_VERSION build $BUILD_VERSION)"
 
 # 1. Socket-free CLI checks.
-STEP="bin/cmux-tui and bin/acpmux symlinks"
+STEP="bin/cmux-tui symlink"
 [[ ! -L "$CLI_PATH" ]] || fail "$CLI_PATH is a symlink; it must be the cmux-tui binary itself"
-for alias in cmux-tui acpmux; do
+for alias in cmux-tui; do
   target="$(readlink "$APP_PATH/Contents/Resources/bin/$alias" || true)"
   [[ "$target" == cmux ]] || fail "bin/$alias points at '$target', expected cmux"
 done
-echo "ok: bin/cmux-tui and bin/acpmux link to bin/cmux"
+echo "ok: bin/cmux-tui links to bin/cmux"
 
 STEP="cmux --version"
 VERSION_OUT="$(cli --version)"
@@ -199,29 +186,15 @@ ACP_HELP_OUT="$(cli acp --help)"
 [[ -n "$ACP_HELP_OUT" ]] || fail "cmux acp --help printed nothing"
 echo "ok: cmux acp --help"
 
-STEP="acpmux --version"
-ACPMUX_VERSION="$("$APP_PATH/Contents/Resources/bin/acpmux" --version)"
-[[ "$ACPMUX_VERSION" == "acpmux "* ]] || fail "bin/acpmux --version printed '$ACPMUX_VERSION', expected 'acpmux <version>'"
-echo "ok: $ACPMUX_VERSION"
-
 # 2. Launch the signed app with the socket open to this script. cmux-next
 # reads only its own CMUX_NEXT_* launch knobs (inherited CMUX_* variables never
 # choose its socket): CMUX_NEXT_SOCKET_PATH picks the private path, allowAll
 # lets a process the app did not spawn connect, and CMUX_NEXT_NO_ACTIVATE keeps
 # the window from taking focus.
 STEP="launch app"
-launch_env=()
-if [[ "$TEST_AGENT" == 1 ]]; then
-  mkdir -p "$ACPMUX_HOME_DIR" "$WORK_DIR/agent-cwd"
-  cp "$SCRIPT_DIR/../cmux-tui/crates/acpmux/tests/fake_agent.py" "$WORK_DIR/fake_agent.py"
-  python3 -c 'import json, sys; json.dump({"harnesses": {sys.argv[1]: {"argv": [sys.argv[2], sys.argv[3]]}}}, open(sys.argv[4], "w"))' \
-    "$CANARY_HARNESS" "$(command -v python3)" "$WORK_DIR/fake_agent.py" "$ACPMUX_HOME_DIR/config.json"
-  launch_env+=(ACPMUX_HOME="$ACPMUX_HOME_DIR")
-fi
 : >"$CRASH_MARKER"
 env -u CMUX_WORKSPACE_ID -u CMUX_SURFACE_ID -u CMUX_TAB_ID -u CMUX_PANEL_ID \
   -u CMUX_SOCKET_PATH -u CMUX_SOCKET_PASSWORD -u ACPMUX_HOME -u ACPMUX_SOCKET \
-  "${launch_env[@]+"${launch_env[@]}"}" \
   CMUX_NEXT_SOCKET_PATH="$SOCKET_PATH" \
   CMUX_NEXT_SOCKET_MODE=allowAll \
   CMUX_NEXT_NO_ACTIVATE=1 \
@@ -263,10 +236,9 @@ STEP="app still alive"
 kill -0 "$APP_PID" 2>/dev/null || fail "app exited during the CLI smoke"
 
 if [[ "$CANARY" == 1 ]]; then
-  STEP="canary: window, New Tab, agent prompt"
+  STEP="canary: window, New Tab"
   python3 "$SCRIPT_DIR/cmux-next/signed-app-canary-checks.py" \
-    --socket "$SOCKET_PATH" --cli "$CLI_PATH" --acpmux-home "$ACPMUX_HOME_DIR" \
-    --harness "$CANARY_HARNESS" --cwd "$WORK_DIR/agent-cwd" \
+    --socket "$SOCKET_PATH" --cli "$CLI_PATH" \
     || fail "a canary check failed"
 
   STEP="canary: ${CANARY_SECONDS}s with no crash"

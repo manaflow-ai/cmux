@@ -11,7 +11,7 @@ compiled, so the gap is split by cause:
                as RUSTC_WRAPPER when on PATH and none is set)
   live_nowrap  the same, RUSTC_WRAPPER empty
   live_inc     the same as live, CARGO_INCREMENTAL=1
-  loop         rust-dev-loop.py's build: its clean_env() and BUILD (-p cmux-tui -p acpmux --bins)
+  loop         rust-dev-loop.py's build: its clean_env() and BUILD (-p cmux-tui --bins)
 
   python3 scripts/measure/rust-live-parity.py [--variants live,live_nowrap,loop] [--n 4] [--out DIR]
 

@@ -2,15 +2,13 @@
 """Idle CPU and wakeups of a cmux NEXT build: the app, its acpmux and its cmux-tui, after N minutes idle.
 
     idle_cpu.py (--artifact sha256:HEX | --app APP) [--minutes 10] [--window 60] [--windows 3]
-                [--chats 0] [--fake-agent SCRIPT] [--no-sample] [--budget-cpu 1.0] [--budget-wakeups 1.0]
-                [--peer-rows N --restart-at M [--restart-cycles 3]] [--out DIR]
+                [--no-sample] [--budget-cpu 1.0] [--budget-wakeups 1.0] [--out DIR]
 
 The app is ready when a window is visible and its first frame is committed (not when Home is selected).
 A dogfood build must rest when nobody uses it: on 2026-11-04 Lawrence's idle Mac had acpmux daemons at
 20-52 % CPU each (cmux-ad m9). This launches the build as a first install would (an empty HOME, no
-defaults: scripts/ci/fresh_home_launch_smoke.py), waits for Home in its first window, optionally makes
-CHATS agent chats whose first turn has ended (the acpmux test agent, as bench_memory.py --fake-agent),
-then leaves the app alone for MINUTES with no call into it. It then measures every process of the
+defaults: scripts/ci/fresh_home_launch_smoke.py), waits for Home in its first window, then leaves the app
+alone for MINUTES with no call into it. It then measures every process of the
 bundle over WINDOWS windows of WINDOW seconds each, from proc_pid_rusage at both ends of each window (no
 call into the measured processes): CPU % of one core, package-idle plus interrupt wakeups per second
 and context switches per second. A process is judged by its median window. Last, `sample PID 5` of each
@@ -22,9 +20,8 @@ processes over budget (acpmux and cmux-tui daemon processes only: CPU % median >
 median > --budget-wakeups). --out keeps report.json and the samples (sample-<kind>-<pid>.txt).
 Exit 0: within budget. 1: over budget. 3: could not run (no app, no GUI session, Home never rendered).
 
---peer-rows N --restart-at M: a second acpmux daemon (a peer, as an ssh host is) with N chats, linked to the
-app's daemon, which then restarts M minutes into the idle period while a batch of the peer's rows is owed to every
-agent page (owed_restart): the run that shows a page reading the list again and again after a restart (#254).
+--chats takes 0 only, and --peer-rows / --restart-at are gone: their chats and peer daemon ran on the acpmux test
+agent and the bundle's acpmux, both removed.
 
 Run it on a quiet fleet Mac only, through the mini scheduler (scripts/measure/idle-cpu.sh); never on a
 person's Mac. It never touches another app: every process it starts runs under its own /tmp root and is
@@ -34,7 +31,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import signal
 import hashlib
 import json
 import math
@@ -270,128 +266,6 @@ def chromium_dirs(home: Path) -> list[dict]:
                             pass
             rows[entry.name] = rows.get(entry.name, 0) + size
     return [{"name": name, "bytes": size} for name, size in sorted(rows.items(), key=lambda item: (-item[1], item[0]))]
-
-
-# A peer's rows reach a page as one `_acpmux/peer_rows_changed` batch only above this many (acpmux hub/peers.rs
-# PEER_ROW_BATCH_MIN); fewer come one notice each, and no batch is ever owed.
-PEER_ROW_BATCH_MIN = 32
-
-
-def owed_restart(ops, cycles: int) -> dict:
-    """The app's acpmux restarts while a batch of a peer's rows is owed to every agent page.
-
-    A page owes a batch until a read reaches the batch's last list position (webviews sessionPages.ts `owed`); a
-    page that reads it at once owes nothing when a restart comes, so the pages (every Chromium renderer of the app)
-    are stopped first: the batch, then the daemon's end, wait unread in order, and the pages read them after it is
-    gone. The positions are the daemon run's: the new run starts from the bottom, so the old run's are pushed up
-    first (`cycles` more batches: the peer removed and linked again) past any the new run reaches at idle. A build
-    without the #254 fix then follows the old batch forever; one with it drops it at the new run's first list.
-    A hidden page drops list notices and reads the list anew when shown (sessionPages.ts `invalidate`), so it never
-    owes a batch: an agent page is shown first. `ops` does each step (LiveOwedOps on a fleet Mac); returns what was
-    done."""
-    ops.show_chat()
-    ops.add_peer()
-    rows = ops.listed_rows()
-    if rows <= PEER_ROW_BATCH_MIN:
-        raise RuntimeError(f"the app's daemon lists {rows} of the peer's rows: a batch needs more than "
-                           f"{PEER_ROW_BATCH_MIN}")
-    for _ in range(cycles):
-        ops.remove_peer()
-        ops.add_peer()
-    pages = ops.renderers()
-    old = ops.daemon_pid()
-    ops.signal(pages, signal.SIGSTOP)
-    try:
-        ops.remove_peer()
-        ops.add_peer()
-        ops.settle(3)   # the batch and its rows reach the pages' connections (sent; the pages read nothing)
-        ops.kill(old)
-    finally:
-        ops.signal(pages, signal.SIGCONT)
-    new = ops.wait_new_daemon(old, 120)
-    if not new:
-        raise RuntimeError(f"no new acpmux daemon of the app came after pid {old} was ended")
-    return {"old_pid": old, "new_pid": new, "peer_rows": rows, "batches": cycles + 1, "frozen": len(pages)}
-
-
-class LiveOwedOps:
-    """owed_restart's steps on the launched app: its acpmux daemon (`socket`), a peer daemon of the bench's own
-    (idle_cost_load.PeerDaemon) and the app's renderers. Every process it signals is the bench's: the launched
-    app's renderers and acpmux daemon (the app starts a new one after a crash, AgentPaneHost.swift)."""
-
-    def __init__(self, app_pid: int, bundle: str, socket: str, peer, want_rows: int, client=None,
-                 workspace: str | None = None):
-        self.app_pid, self.bundle, self.socket, self.peer, self.want = app_pid, bundle, socket, peer, want_rows
-        self.client, self.workspace = client, workspace
-
-    def show_chat(self):
-        if not self.workspace:
-            raise RuntimeError("no chat workspace to show: --peer-rows needs --chats 1 or more")
-        shown = self.client.action("goToWorkspace", workspace=self.workspace)
-        if isinstance(shown, dict) and (shown.get("error") or shown.get("code")):
-            raise RuntimeError(f"goToWorkspace {self.workspace}: {shown}")
-        time.sleep(5)  # test script: the shown chat page loads its list before the batches
-
-    def _rpc(self, method, params, timeout=120):
-        import idle_cost_load
-        return idle_cost_load.rpc(self.socket, method, params, timeout=timeout)
-
-    def add_peer(self):
-        self._rpc("_acpmux/peer_add", self.peer.entry)
-
-    def remove_peer(self):
-        self._rpc("_acpmux/peer_remove", {"name": self.peer.entry["name"]})
-
-    def listed_rows(self) -> int:
-        deadline, rows = time.monotonic() + 90, 0
-        while time.monotonic() < deadline:
-            listed = (self._rpc("_acpmux/sessions", {"peer": self.peer.entry["name"], "limit": 1000}) or {})
-            rows = sum(1 for row in listed.get("sessions") or [] if row.get("peer") == self.peer.entry["name"])
-            if rows >= self.want:
-                break
-            time.sleep(2)  # test script: waiting for the peer's chats to reach the app's daemon
-        return rows
-
-    def _owned(self) -> dict:
-        return bench_memory.owned(self.app_pid, self.bundle)
-
-    def renderers(self) -> list[int]:
-        return renderer_pids(self._owned())
-
-    def daemon_pid(self) -> int:
-        """The daemon that serves the app's socket (its own `_acpmux/status` pid): the app also runs Chief's
-        acpmux and others (3 on cmux20-bench, 2026-11-24), so a process name alone does not tell which."""
-        pid = (self._rpc("_acpmux/status", {}, timeout=10) or {}).get("pid")
-        kind = self._owned().get(pid, ("", ""))
-        if not isinstance(pid, int) or not kind[0].startswith("acpmux-daemon") or " acp daemon run" in kind[1]:
-            raise RuntimeError(f"the app's acpmux socket is served by pid {pid!r} ({kind[0] or 'not the app'}'s), "
-                               "not an acpmux daemon of the app's own")
-        return pid
-
-    def signal(self, pids, number):
-        for pid in pids:
-            try:
-                os.kill(pid, number)
-            except ProcessLookupError:
-                pass
-
-    def settle(self, seconds):
-        time.sleep(seconds)  # test script: the batch reaches the stopped pages' connections
-
-    def kill(self, pid):
-        os.kill(pid, signal.SIGKILL)
-
-    def wait_new_daemon(self, old: int, seconds: float) -> int | None:
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            try:
-                pid = self.daemon_pid()
-            except (OSError, RuntimeError):
-                pid = None
-            if pid and pid != old:
-                return pid
-            time.sleep(1)  # test script: the app starts its daemon again when a page reconnects
-        return None
 
 
 TIMER_RE = re.compile(r"<CFRunLoopTimer [^>]*>\{valid = (\w+), firing = \w+, interval = ([0-9.e+-]+),[^}]*?"
@@ -690,72 +564,6 @@ def rows_of(procs: dict, spans: list) -> list[dict]:
     return rows
 
 
-def listening_sockets(lsof_out: str) -> list[str]:
-    """The unix socket paths in `lsof -F n` output (a connected end shows as `->0x...`, not a path)."""
-    return [line[1:] for line in lsof_out.splitlines() if line.startswith("n/")]
-
-
-def lsof_sockets(pid: int) -> list[str]:
-    try:
-        out = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-F", "n"], capture_output=True, text=True,
-                             timeout=30).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    return listening_sockets(out)
-
-
-def ask_socket(path: str, method: str, params: dict, timeout: float = 30) -> dict:
-    """One JSON-RPC request on a daemon's unix socket, its reply's `result` (or {"error": ...})."""
-    import socket as socketlib
-    try:
-        with socketlib.socket(socketlib.AF_UNIX, socketlib.SOCK_STREAM) as conn:
-            conn.settimeout(timeout)
-            conn.connect(path)
-            conn.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n").encode())
-            data = b""
-            while True:
-                chunk = conn.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
-                for line in data.split(b"\n")[:-1]:
-                    try:
-                        reply = json.loads(line)
-                    except ValueError:
-                        continue
-                    if reply.get("id") == 1:
-                        return reply["result"] if "result" in reply else {"error": reply.get("error")}
-    except OSError as error:
-        return {"error": f"{path}: {error}"}
-    return {"error": f"{path}: closed with no reply"}
-
-
-def daemon_callers(rows: list[dict], minutes: float, ask=ask_socket) -> list[dict]:
-    """Who asked each acpmux daemon that woke for what over the measured time (`_acpmux/callers` on that daemon's
-    own socket): an idle daemon that wakes because a client asks (both of an idle app's daemons woke in a burst
-    every 30 s, cmux20-bench 2026-12-01) is named by its callers, which no thread trace of the daemon shows."""
-    since = int(math.ceil(minutes * 60)) + 60
-    out = []
-    for row in rows:
-        if row.get("kind") != "acpmux-daemon" or not (row.get("wakeups_per_s") or 0) > 0:
-            continue
-        entry: dict = {"pid": row["pid"]}
-        sockets = lsof_sockets(row["pid"])
-        errors = []
-        for path in sockets:
-            got = ask(path, "_acpmux/callers", {"sinceSecs": since, "top": 30, "by": "requests"})
-            if "error" in got:
-                errors.append(str(got["error"])[:200])
-                continue
-            entry["callers"] = got
-            entry["socket"] = path
-            break
-        if "callers" not in entry:
-            entry["error"] = {"sockets": sockets, "errors": errors}
-        out.append(entry)
-    return out
-
-
 def top_lines(pids: list[int]) -> str:
     """`top` idle wakeups (idlew) and CPU of PIDS over one 5 s sample, as a cross-check."""
     if not pids:
@@ -963,8 +771,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--minutes", type=float, default=10.0, help="idle time before the measure")
     parser.add_argument("--window", type=float, default=60.0, help="seconds per measured window")
     parser.add_argument("--windows", type=int, default=3, help="measured windows (median judged)")
-    parser.add_argument("--chats", type=int, default=0, help="agent chats with a finished turn, made before the idle")
-    parser.add_argument("--fake-agent", default=str(HERE.parent.parent / "cmux-tui/crates/acpmux/tests/fake_agent.py"))
+    parser.add_argument("--chats", type=int, default=0,
+                        help="0 only: agent chats made before the idle ran on the removed acpmux test agent")
     parser.add_argument("--history-prompt-kb", type=int, default=0,
                         help="with --history: each Codex row's prompt size in KB (a busy Mac's rows: ~29)")
     parser.add_argument("--writers", type=float, default=0.0,
@@ -981,15 +789,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="extra Chromium switches, colon-separated (CMUX_NEXT_CEF_EXTRA_SWITCHES; development "
                              f"bundles of DEBUG builds); default {BENCH_CEF_SWITCHES} (see BENCH_CEF_SWITCHES), "
                              "'none' for none (the component updater on, as a person's app runs)")
-    parser.add_argument("--peer-rows", type=int, default=0,
-                        help=f"a peer acpmux with this many chats (more than {PEER_ROW_BATCH_MIN}: one batch) linked "
-                             "to the app's daemon; needs --restart-at")
-    parser.add_argument("--restart-at", type=float, default=None,
-                        help="with --peer-rows: minutes into the idle period at which the app's acpmux restarts "
-                             "with a batch of the peer's rows owed to every page (owed_restart)")
-    parser.add_argument("--restart-cycles", type=int, default=3,
-                        help="with --peer-rows: batches before the owed one, so the old run's positions pass the "
-                             "new run's")
     parser.add_argument("--wake-trace", type=int, default=0,
                         help="after the windows: the app's own wakeup ledger over them (debug.wakeups), its main run "
                              "loop timers, and a System Trace of this many seconds (1-15; capped in size and "
@@ -1019,16 +818,13 @@ def check_args(args: argparse.Namespace) -> None:
         parser.error("--cef-trace must be 0 (off) or 30 to 600 seconds")
     if not 0 <= args.wake_trace <= 15:
         parser.error("--wake-trace must be 0 (off) to 15 seconds")
-    if (args.windows < 1 or args.window <= 0 or args.minutes < 0 or args.chats < 0 or args.history < 0
+    if args.chats:
+        parser.error("--chats takes 0 only: its chats ran on the acpmux test agent, which was removed")
+    if (args.windows < 1 or args.window <= 0 or args.minutes < 0 or args.history < 0
             or not math.isfinite(args.writers) or not math.isfinite(args.window) or not math.isfinite(args.minutes)
             or args.writers < 0 or args.history_prompt_kb < 0 or (args.writers > 0 and args.history <= 0)):
-        parser.error("--windows must be >= 1, --window > 0, --minutes, --chats, --history, --history-prompt-kb and "
+        parser.error("--windows must be >= 1, --window > 0, --minutes, --history, --history-prompt-kb and "
                      "--writers >= 0, and --writers needs --history")
-    if (args.peer_rows or args.restart_at is not None) and not (
-            args.chats >= 1 and args.peer_rows > PEER_ROW_BATCH_MIN and args.restart_at is not None
-            and math.isfinite(args.restart_at) and 0 <= args.restart_at <= args.minutes and args.restart_cycles >= 0):
-        parser.error(f"--peer-rows must be > {PEER_ROW_BATCH_MIN} with --restart-at between 0 and --minutes, "
-                     "--chats >= 1 (a shown agent page) and --restart-cycles >= 0")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1051,51 +847,10 @@ def main(argv: list[str] | None = None) -> int:
     def after_render(process, socket_path, env, app, out_dir, report):
         bundle = str(app)
         client = bench_memory.App(bundle, str(socket_path))
-        made = 0
-        if args.chats > 0:
-            chats = bench_memory.FakeChats(client, bundle, args.fake_agent)
-            for index in range(args.chats):
-                workspace = chats.open(index)
-                made += workspace is not None
-                state["chat_workspace"] = workspace or state.get("chat_workspace")
-            log(f"idle-cpu: {made} of {args.chats} chats made, their first turn answered")
-            if made < args.chats:
-                verdict.update(status=3, why=f"only {made} of {args.chats} chats were made")
-                return []
-        result["chats_made"] = made
-        if args.peer_rows:
-            return idle_with_owed_restart(process, bundle, client, env)
+        result["chats_made"] = 0
         log(f"idle-cpu: idle {args.minutes:g} min from now, no call into the app")
         time.sleep(args.minutes * 60)  # sleep-ok: the idle period itself (--minutes, no call into the app)
         return measured(process, bundle, client, env)
-
-    def idle_with_owed_restart(process, bundle, client, env):
-        import idle_cost_load
-        root = Path(tempfile.mkdtemp(prefix="idle-owed-"))
-        peer = idle_cost_load.PeerDaemon(bundle, str(root), args.fake_agent)
-        try:
-            peer.start()
-            made = sum(peer.new_chat(f"idle bench peer chat {i}") is not None for i in range(args.peer_rows))
-            log(f"idle-cpu: the peer daemon has {made} of {args.peer_rows} chats")
-            socket_path = bench_memory.FakeChats.acpmux_socket(bundle)
-            ops = LiveOwedOps(process.pid, bundle, socket_path, peer, made, client, state.get("chat_workspace"))
-            log(f"idle-cpu: idle {args.minutes:g} min from now; the app's acpmux restarts at {args.restart_at:g} min "
-                "with a batch of the peer's rows owed")
-            time.sleep(args.restart_at * 60)  # sleep-ok: the idle period before the restart
-            started = time.monotonic()
-            try:
-                report = owed_restart(ops, args.restart_cycles)
-            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                verdict.update(status=3, why=f"the owed restart failed: {error}")
-                return [verdict["why"]]
-            result["owed_restart"] = report
-            log("IDLE-CPU-RESTART " + json.dumps(report, sort_keys=True))
-            rest = args.minutes * 60 - args.restart_at * 60 - (time.monotonic() - started)
-            time.sleep(max(0.0, rest))  # sleep-ok: the rest of the idle period, no call into the app
-            return measured(process, bundle, client, env)
-        finally:
-            peer.stop()
-            shutil.rmtree(root, ignore_errors=True)
 
     def measured(process, bundle, client, env):
         if process.poll() is not None:
@@ -1165,9 +920,6 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - an older app or a closed socket: the run goes on
             result["health"] = {"error": str(error)}
         log("IDLE-CPU-HEALTH " + json.dumps(result["health"], sort_keys=True)[:4000])
-        result["daemon_callers"] = daemon_callers(rows, args.minutes)
-        for entry in result["daemon_callers"]:
-            log("IDLE-CPU-DAEMON-CALLERS " + json.dumps(entry, sort_keys=True)[:6000])
         result["chromium_dirs"] = chromium_dirs(Path(env["HOME"]))
         log("IDLE-CPU-CHROMIUM-DIRS " + json.dumps(result["chromium_dirs"][:24]))
         for index, groups in enumerate(threads):
@@ -1201,13 +953,10 @@ def main(argv: list[str] | None = None) -> int:
         result["bench"] = dict(bench_line(rows, samples), history=args.history, prompt_kb=args.history_prompt_kb,
                                writers=args.writers, writes=writer_writes(writer_dir))
         log("IDLE-CPU-JSON " + json.dumps(result["bench"], sort_keys=True))
-        # The bundle's acpmux daemon: `acpmux daemon run`, or the same daemon inside cmux-tui (`cmux acp daemon run`).
-        acp = [row for row in rows if row["kind"].startswith("acpmux-daemon") or " acp daemon run" in row["command"]]
+        # The bundle has no acpmux daemon any more (acpmux was removed): only the cmux-tui daemon must be measured.
         tui = [row for row in rows if row["kind"].startswith("tui-daemon") and " acp " not in row["command"]]
-        if not acp or not tui:
-            verdict.update(status=3, why="no " + " and no ".join(
-                name for name, found in (("acpmux daemon", acp), ("cmux-tui daemon", tui)) if not found)
-                + " of the bundle was measured")
+        if not tui:
+            verdict.update(status=3, why="no cmux-tui daemon of the bundle was measured")
             return []
         over = [row for row in rows if DAEMON_KINDS.match(row["kind"])
                 and (row["cpu_pct"] > args.budget_cpu or row["wakeups_per_s"] > args.budget_wakeups)]

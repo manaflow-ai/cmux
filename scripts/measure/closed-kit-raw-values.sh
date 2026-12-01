@@ -25,8 +25,8 @@ trap 'rm -f "$probe"' EXIT
 import { List } from "../List";
 import { Row } from "../Row";
 import { Pill } from "../Pill";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
-import { Spinner } from "../../agent-session/acpmux/conversation/icons";
+import { Icon } from "../../chat/transcript/icons/Icon";
+import { Spinner } from "../../chat/transcript/conversation/icons";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 export const probes = [
   <List key="1" style={{ borderRadius: 7 }} />,

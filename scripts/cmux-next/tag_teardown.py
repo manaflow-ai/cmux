@@ -315,6 +315,9 @@ class TagTeardown:
             found = self._environment(pid)
             if found.get("ACPMUX_HOME"):
                 homes.add((found["ACPMUX_HOME"], found.get("ACPMUX_SOCKET")))
+        # A bundle from before the acpmux cut (an update test's older NIGHTLY) still has one; this tree's has none.
+        if not os.path.exists(acpmux):
+            homes = set()
         for home, sock in homes:
             if self.acpmux_home_ok is not None and not self.acpmux_home_ok(home):
                 self.log(f"teardown: no acpmux daemon shutdown in ACPMUX_HOME={home}: not a home of this tag")

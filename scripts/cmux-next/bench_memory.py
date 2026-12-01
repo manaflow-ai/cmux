@@ -78,7 +78,7 @@ Usage:
   bench_memory.py --app BUNDLE [--socket PATH --app-pid PID]
       [--workspaces 1,10,30] [--mix terminal+chat,terminal+browser,terminal]
       [--settle 30] [--measure 0] [--churn-minutes 0] [--sample-minutes 5]
-      [--url URL] [--top 15] [--config JSON] [--fake-agent SCRIPT] [--purge-hidden]
+      [--url URL] [--top 15] [--config JSON] [--purge-hidden]
       [--release-hidden-chats MINUTES [--restore-chats 10]] [--out FILE.json]
       [--diff-tab small|large [--diff-scroll] [--diff-unfocused-measure 300]] [--child-time]
   bench_memory.py --app BUNDLE --tabs 1,10,20 [--urls local|real|URL,URL,...] [--settle 30]
@@ -94,7 +94,6 @@ import json
 import os
 import plistlib
 import re
-import shlex
 import hashlib
 import shutil
 import signal
@@ -111,20 +110,6 @@ try:
     import vmmap_regions  # noqa: E402  (--vmmap-breakdown: each picked process's vmmap --summary, parsed)
 except ModuleNotFoundError:  # a harness copy without it: --vmmap-breakdown is then an error, the rest runs
     vmmap_regions = None
-
-try:
-    import chat_renderer_crash  # noqa: E402  (CMUX_BENCH_CHAT_RENDERER_CRASH: the chat renderer crash test)
-except ModuleNotFoundError:
-    # perf-idle-ab.sh copies this file alone and the frame-pacing job's sparse checkout omits the helper:
-    # without it the crash test is off, and asking for it is an error.
-    if os.environ.get("CMUX_BENCH_CHAT_RENDERER_CRASH") == "1":
-        raise
-
-    class chat_renderer_crash:  # noqa: N801
-        @staticmethod
-        def enabled() -> bool:
-            return False
-
 
 
 def _thread_wakes():
@@ -313,69 +298,6 @@ def env_gates(ps_env_output: str, names=APP_GATES) -> dict | None:
     return {name: found.get(name) for name in names}
 
 
-def acpmux_env_words(ps_env_output: str) -> dict:
-    """ACPMUX_HOME and ACPMUX_SOCKET in `ps -E -ww -o command=` output for one process (pure): {name: value} for those
-    present. A value runs to the next NAME= word, so a home under "Application Support" keeps its space; the environment
-    follows the command, so the last match is the env's own."""
-    found = {}
-    for name in ("ACPMUX_HOME", "ACPMUX_SOCKET"):
-        values = re.findall(rf"(?:^|\s){name}=(.*?)(?=\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)", ps_env_output)
-        if values:
-            found[name] = values[-1]
-    return found
-
-
-def acpmux_daemon_home(socket_path: str | None, rows=None, read_env=None) -> str | None:
-    """The ACPMUX_HOME of the acpmux daemon serving `socket_path`, from its own environment: the app launches it with
-    both (AcpmuxEnvironment+Resolve childEnvironment). A CLI given that ACPMUX_SOCKET alone resolves its home from
-    HOME, and acpmux refuses the pair ("acpmux starts a daemon only where its lock and socket share one home"; cmux19
-    step 1e1bb17a129d, 2026-11-28). None when no daemon shows it. `rows` and `read_env` stand in for the process table
-    and `ps -E` in tests."""
-    if not socket_path:
-        return None
-    want = {socket_path, os.path.realpath(socket_path)}
-    if read_env is None:
-        def read_env(pid):
-            return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
-                                  text=True, timeout=10).stdout
-    for pid, _ppid, cmd in (process_table() if rows is None else rows):
-        if " daemon run" not in cmd:
-            continue
-        try:
-            env = acpmux_env_words(read_env(pid))
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        sock = env.get("ACPMUX_SOCKET")
-        if env.get("ACPMUX_HOME") and sock and (sock in want or os.path.realpath(sock) in want):
-            return env["ACPMUX_HOME"]
-    return None
-
-
-def daemon_socket_for_home(home: str | None, rows=None, read_env=None) -> str | None:
-    """The ACPMUX_SOCKET of the acpmux daemon whose ACPMUX_HOME is `home`, from its own environment (the app launches it
-    with both). The inverse of acpmux_daemon_home, for a run that launched the app with its own ACPMUX_HOME: it names
-    the socket the app chose, where reading `lsof` names found none in 90 s on a fleet Mac with two more daemons in the
-    bundle's tree (the chief's, cmux-tui's; step dac6255b58d6, 2026-11-29). None when no daemon shows it."""
-    if not home:
-        return None
-    want = {home, os.path.realpath(home)}
-    if read_env is None:
-        def read_env(pid):
-            return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
-                                  text=True, timeout=10).stdout
-    for pid, _ppid, cmd in (process_table() if rows is None else rows):
-        if " daemon run" not in cmd:
-            continue
-        try:
-            env = acpmux_env_words(read_env(pid))
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        its = env.get("ACPMUX_HOME")
-        if env.get("ACPMUX_SOCKET") and its and (its in want or os.path.realpath(its) in want):
-            return env["ACPMUX_SOCKET"]
-    return None
-
-
 def dev_reapers(bundle: str, rows=None) -> list:
     """The pids of the bundle's `cmux-tui __dev-reaper` processes. A tagged DEV build starts one at launch unless
     CMUX_DEV_KEEP_HELPERS=1 is in its environment (DevBuildReaper.swift); once the app's process is gone it ends every
@@ -384,53 +306,6 @@ def dev_reapers(bundle: str, rows=None) -> list:
     for the process table in tests."""
     return [pid for pid, _ppid, cmd in (process_table() if rows is None else rows)
             if in_bundle(cmd, bundle) is not None and " __dev-reaper" in cmd]
-
-
-STAGED_BIND = re.compile(r"^(?P<dir>/.*)/\.b[0-9a-f]+/s$")
-
-
-def _listdir_or_empty(path: str) -> list:
-    try:
-        return os.listdir(path)
-    except OSError:
-        return []
-
-
-def daemon_socket_paths(lsof_output: str, listdir=_listdir_or_empty) -> list:
-    """The acpmux daemon's own socket paths in `lsof -U -Fn` output: `<home>/acpmux.sock` or
-    `/tmp/acpmux-<uid>/<hash>.sock`, never the `.mcp.sock` beside it.
-
-    acpmux binds its socket at `<dir>/.b<pid hex><n>/s` and renames it into place (acpmux
-    `server/unix_bind.rs` `bind_owner_only`); macOS lsof names a socket by the path it was bound at, so
-    a daemon whose staging path fits `sun_path` lists only `<dir>/.b15bb0/s` (steps 2502a61a, 79903677,
-    2026-11-30). Such a name stands for the `.sock` files in `<dir>`, `acpmux.sock` first."""
-    paths = []
-    for line in lsof_output.splitlines():
-        if not line.startswith("n/"):
-            continue
-        name = line[1:]
-        staged = STAGED_BIND.match(name)
-        if staged and "acpmux" in name:
-            folder = staged["dir"]
-            files = sorted((f for f in listdir(folder) if f.endswith(".sock") and not f.endswith(".mcp.sock")),
-                           key=lambda f: (f != "acpmux.sock", f))
-            found = [os.path.join(folder, f) for f in files]
-        elif name.endswith(".sock") and not name.endswith(".mcp.sock") and "acpmux" in name:
-            found = [name]
-        else:
-            continue
-        paths += [p for p in found if p not in paths]
-    return paths
-
-
-def acpmux_cli_env(socket_path: str, base: dict | None = None, home: str | None = None) -> dict:
-    """The environment for the bundled acpmux CLI on the daemon at `socket_path`: ACPMUX_SOCKET with the ACPMUX_HOME it
-    belongs to (`home`, else the daemon's own, acpmux_daemon_home), so the CLI never pairs it with HOME's."""
-    env = dict(os.environ if base is None else base, ACPMUX_SOCKET=socket_path)
-    home = home or acpmux_daemon_home(socket_path)
-    if home:
-        env["ACPMUX_HOME"] = home
-    return env
 
 
 def app_gates(pid: int | None, launch_env: dict) -> dict:
@@ -1311,25 +1186,18 @@ def workspace_ids(app: App) -> set[str]:
 
 # --axis: one kind of item, all hidden (each in a workspace of its own, the launch workspace shown) or all
 # visible (each in a pane of the launch workspace).
-AXES = ("chat-hidden", "chat-visible", "terminal-hidden", "terminal-visible", "page-hidden", "page-visible")
+AXES = ("terminal-hidden", "terminal-visible", "page-hidden", "page-visible")
 # --axis page-*: the pages' frame reports (PageFrames), made at the launch.
 PAGES: "PageFrames | None" = None
 
 
-def add_axis_item(app: App, chats: "FakeChats | None", axis: str, index: int, opened: list) -> bool:
+def add_axis_item(app: App, axis: str, index: int, opened: list) -> bool:
     """Adds item `index` (0-based) of `axis`; True when the app made it.
 
-    Hidden: a workspace of its own (an answered chat, or a terminal), as open_workspace does; the caller
-    shows the launch workspace again afterwards. Visible: the first item in the launch workspace's pane,
-    each later one in a new pane of it (`newPaneAutoLayout`, which a script's run opens on a terminal; a
-    chat then opens over it with `agent.openSessionTab`, so each visible chat's pane also holds one hidden
-    terminal)."""
-    if axis == "chat-hidden":
-        workspace = chats.open(index)
-        if workspace is not None:
-            # Shown once, so its page loads, as open_workspace does; hidden again by the next item.
-            app.action("goToWorkspace", workspace=workspace, focus=True)
-    elif axis == "terminal-hidden":
+    Hidden: a workspace of its own (a terminal or a page), as open_workspace does; the caller shows the
+    launch workspace again afterwards. Visible: the first item in the launch workspace's pane, each later
+    one in a new pane of it (`newPaneAutoLayout`, which a script's run opens on a terminal)."""
+    if axis == "terminal-hidden":
         workspace = open_workspace(app, "terminal", "", index)
     elif axis == "page-hidden":
         # Shown once (open_workspace selects it), so the page loads and draws; hidden again by the next item.
@@ -1345,14 +1213,9 @@ def add_axis_item(app: App, chats: "FakeChats | None", axis: str, index: int, op
                 return True
         if axis == "terminal-visible":
             made = app.run("newSurface")
-        elif axis == "page-visible":
+        else:
             made = app.run("openBrowser.chromium", url=PAGES.url(index))
             PAGES.note_open(index, made)
-        else:
-            session = chats.new_session(index)
-            if session is None:
-                return False
-            made = app.action("agent.openSessionTab", session=session, focus=True)
         if made.get("error") or made.get("code"):
             print(f"   {axis} {index}: {made.get('message') or made.get('error')}", file=sys.stderr)
             PANE_FAILURES.append(f"{axis} {index}: {made.get('message') or made.get('error')}"[:200])
@@ -1364,14 +1227,14 @@ def add_axis_item(app: App, chats: "FakeChats | None", axis: str, index: int, op
     return True
 
 
-def run_axis(app: App, chats, axis: str, counts: list[int], launch_workspaces: list[str], opened: list,
+def run_axis(app: App, axis: str, counts: list[int], launch_workspaces: list[str], opened: list,
              settle_and_sample, settled_wait: float) -> dict:
     """Samples `axis` at each item count (`items-N`), and with `settled_wait` again after that much more
     idle time (`settled-N`: the hidden chats' pages frozen and released). Returns {count: items made}."""
     made, made_at = 0, {}
     for count in counts:
         while made < count:
-            if not add_axis_item(app, chats, axis, made, opened):
+            if not add_axis_item(app, axis, made, opened):
                 break
             made += 1
         if axis.endswith("-hidden") and launch_workspaces:
@@ -1386,159 +1249,6 @@ def run_axis(app: App, chats, axis: str, counts: list[int], launch_workspaces: l
             print(f"== {axis}: the app made {made} of {count} items; later counts stop here", flush=True)
             break
     return made_at
-
-
-FAKE_AGENT_ID = "bench-memory-fake"
-# The first prompt of each --fake-agent chat (--chat-prompt); the fake agent echoes it back, so a
-# long one gives the chat a long history to hold.
-CHAT_PROMPT = ""
-
-
-class FakeChats:
-    """Chats on an ACP test agent whose turns end (--fake-agent).
-
-    A prompt sent through the app's CLI waits in a new chat's composer for a
-    Send, so such a chat never gets a session. Each chat here is instead an
-    acpmux session made on the app's own acpmux, with its first turn already
-    answered, opened as a workspace (`agent.openSessionWorkspace`): an idle
-    chat, as one is after its reply. Its sessions stay in that acpmux's
-    store (the app's tag under ~/.acpmux)."""
-
-    def __init__(self, app: App, bundle: str, script: str, home: str | None = None):
-        # `home`: the ACPMUX_HOME the caller launched the app with, when it gave one. Without it the socket is a guess
-        # from the bundle id and from lsof names, and a daemon in the caller's own home is found by neither: the
-        # relaunch bench then waited 90 s beside a daemon that was up (step fad038902d09, 2026-11-29).
-        self.app = app
-        # The app splits `args` into words like a shell: a fleet step's checkout is under
-        # "/Library/Application Support/...", so the path is quoted or the agent never starts.
-        for attempt in range(5):
-            added = app.run("agent.harness.add", id=FAKE_AGENT_ID, name="Memory bench", command=sys.executable,
-                            args=shlex.quote(os.path.abspath(script)), protocol="acp", replace="true")
-            # The action answers "timeout" after 2 s while its work goes on (the harness is still added),
-            # most often just after launch: wait, then try again (it replaces the same id).
-            if "timeout" not in str(added.get("code") or added.get("error") or ""):
-                break
-            time.sleep(5)  # test script: the app is still starting; try again (5 tries)
-        else:
-            added = {}  # five timeouts: the work went on in the app; a missing harness fails `acp new` below
-        if added.get("error") or added.get("code"):
-            raise SystemExit(f"bench-memory: agent.harness.add: {added.get('message') or added.get('error')}")
-        self.env = acpmux_cli_env(self.acpmux_socket(bundle, home), home=home)
-
-    @staticmethod
-    def acpmux_socket(bundle: str, home: str | None = None) -> str:
-        # `home`: the ACPMUX_HOME the caller launched the app with. Its daemon's own ACPMUX_SOCKET is then the answer
-        # (daemon_socket_for_home), before any guess from the bundle id or from lsof names.
-        # The daemon's own home socket: `~/.acpmux/builds/<bundle id>/acpmux.sock`. A Debug
-        # build's daemon may not carry `bin/acpmux` in its command line (it can run as the
-        # multi-call `bin/cmux`, or under the DEV Files helper), so the process match below
-        # alone missed a daemon that was up and serving.
-        home_socket = None
-        try:
-            with open(os.path.join(bundle, "Contents", "Info.plist"), "rb") as handle:
-                bundle_id = plistlib.load(handle).get("CFBundleIdentifier")
-            if bundle_id:
-                import pwd
-                home_socket = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".acpmux", "builds", bundle_id, "acpmux.sock")
-        except (OSError, plistlib.InvalidFileException):
-            pass
-        deadline = time.monotonic() + 90
-        seen = {}
-        while time.monotonic() < deadline:
-            named = daemon_socket_for_home(home)
-            if named and os.path.exists(named):
-                return named
-            if home and os.path.exists(os.path.join(home, "acpmux.sock")):  # the default socket of that home
-                return os.path.join(home, "acpmux.sock")
-            if home_socket and os.path.exists(home_socket):
-                probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                try:
-                    probe.settimeout(2)
-                    probe.connect(home_socket)
-                    return home_socket
-                except OSError:
-                    pass
-                finally:
-                    probe.close()
-            for pid, _, cmd in process_table():
-                if in_bundle(cmd, bundle) is not None and " daemon run" in cmd:
-                    listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"],
-                                            capture_output=True, text=True, timeout=30).stdout
-                    # `<home>/acpmux.sock`, or `/tmp/acpmux-<uid>/<hash>.sock` when that path is too long.
-                    # Never `acpmux.mcp.sock` (the MCP endpoint beside it): the CLI gets "no acpmux daemon answers"
-                    # there, and acpmux_daemon_home finds no daemon whose ACPMUX_SOCKET it is (step 3943dfe72a9f).
-                    paths = daemon_socket_paths(listed)
-                    seen[pid] = [line[1:] for line in listed.splitlines() if line.startswith("n")]
-                    if paths:
-                        return paths[0]
-            time.sleep(1)  # test script: waiting for the app's acpmux to listen
-        # Say why, so a fleet step's log answers it: which acpmux processes run (the bundle's
-        # and any other), and the newest acpmux daemon.log tails under ~/.acpmux.
-        for pid, ppid, cmd in process_table():
-            if "acpmux" in cmd or "cmux-files-host" in cmd or " daemon run" in cmd or in_bundle(cmd, bundle) is not None:
-                mark = "bundle" if in_bundle(cmd, bundle) is not None else "other"
-                print(f"   bench-memory: acpmux process ({mark}) pid={pid} ppid={ppid} {cmd[:300]}",
-                      file=sys.stderr, flush=True)
-        for pid, names in seen.items():  # what lsof named for each daemon, so the next miss says which socket it was
-            print(f"   bench-memory: pid={pid} unix sockets: {names[:12]}", file=sys.stderr, flush=True)
-        if home:
-            print(f"   bench-memory: no daemon with ACPMUX_HOME={home} names an ACPMUX_SOCKET that exists "
-                  f"(last: {daemon_socket_for_home(home)})", file=sys.stderr, flush=True)
-        import pwd
-        logs = set()
-        for home in {pwd.getpwuid(os.getuid()).pw_dir, os.path.expanduser("~")}:
-            root = os.path.join(home, ".acpmux")
-            builds = os.path.join(root, "builds")
-            logs.add(os.path.join(root, "daemon.log"))
-            logs.update(os.path.join(builds, name, "daemon.log") for name in (os.listdir(builds) if os.path.isdir(builds) else []))
-        logs = sorted((p for p in logs if os.path.isfile(p)), key=os.path.getmtime, reverse=True)[:2]
-        for path in logs:
-            with open(path, "rb") as handle:
-                handle.seek(max(0, os.path.getsize(path) - 4000))
-                tail = handle.read().decode("utf-8", "replace")
-            print(f"   bench-memory: tail of {path}:\n{tail}", file=sys.stderr, flush=True)
-        raise SystemExit("bench-memory: the app's acpmux opened no socket within 90 s")
-
-    def workspace_ids(self) -> set[str]:
-        return workspace_ids(self.app)
-
-    def new_session(self, index: int) -> str | None:
-        """A new acpmux session on the fake agent, its first turn answered; returns its id."""
-        made = subprocess.run([self.app.cli_path, "acp", "new", "--json", "-d", "-m", FAKE_AGENT_ID,
-                               f"memory bench chat {index}" + (f"\n\n{CHAT_PROMPT}" if CHAT_PROMPT else "")],
-                              capture_output=True, text=True, timeout=120, env=self.env)
-        try:
-            return json.loads(made.stdout)["sessionId"]
-        except (ValueError, KeyError):
-            print(f"   acp new: {(made.stdout + made.stderr).strip()[:300]}", file=sys.stderr)
-            return None
-
-    def open(self, index: int) -> str | None:
-        """A new workspace on a new answered chat; returns the workspace id."""
-        session = self.new_session(index)
-        if session is None:
-            return None
-        before = self.workspace_ids()
-        response = self.app.action("agent.openSessionWorkspace", session=session)
-        created = [item for item in response.get("created", []) if str(item).startswith("ws_")]
-        if not created and "in_progress" in json.dumps(response):
-            # The action answers "timeout" at its deadline while the open goes on (its state
-            # "in_progress"): the workspace it makes is the one that was not there before.
-            deadline = time.monotonic() + 60
-            while not created and time.monotonic() < deadline:
-                time.sleep(1)  # test script: waiting for the open that went on to make its workspace
-                created = sorted(self.workspace_ids() - before)
-        if not created:
-            print(f"   agent.openSessionWorkspace: {response.get('error') or response}", file=sys.stderr)
-            return None
-        remember_chat_tab(created[0], response)
-        if chat_renderer_crash.enabled():
-            # A pinned chat keeps its hidden page (HiddenChatPages), so the crash test finds every chat live.
-            tab = CHAT_TABS.get(created[0]) or chat_tab_of(self.app, created[0])
-            pinned = self.app.run("palette.toggleTabPin", target=tab) if tab else {"error": "no chat tab"}
-            if pinned.get("error"):
-                print(f"   pin {created[0]}: {pinned['error']}", file=sys.stderr)
-        return created[0]
 
 
 def purge_hidden_pages(app: App) -> dict:
@@ -1849,27 +1559,19 @@ def restore_chats(app: App, workspaces: list[str], count: int) -> dict:
 PANE_FAILURES: list[str] = []
 
 
-def open_workspace(app: App, recipe: str, url: str, index: int, chats: FakeChats | None = None):
+def open_workspace(app: App, recipe: str, url: str, index: int):
     """One workspace of `recipe` (kinds joined by +); returns its id or None."""
     kinds = recipe.split("+")
-    if chats and "chat" in kinds:
-        # The workspace opens on its chat (with a terminal first, as every such workspace).
-        kinds.remove("chat")
-        workspace = chats.open(index)
-        if workspace is None:
-            return None
-        app.action("goToWorkspace", workspace=workspace)
-    else:
-        made = app.run("workspace.newAtBottom")
-        created = [item for item in made.get("created", []) if str(item).startswith("ws_")]
-        if not created:
-            print(f"   workspace.newAtBottom: {made.get('error') or made.get('message') or made}", file=sys.stderr)
-            return None
-        workspace = created[0]
-        # Browser and chat tabs open in the focused pane (they take a tab or pane
-        # target, not a workspace), so show the new workspace first, as a user
-        # who opened it would; that also loads its pages and renderers.
-        app.run("workspace.selectLast")
+    made = app.run("workspace.newAtBottom")
+    created = [item for item in made.get("created", []) if str(item).startswith("ws_")]
+    if not created:
+        print(f"   workspace.newAtBottom: {made.get('error') or made.get('message') or made}", file=sys.stderr)
+        return None
+    workspace = created[0]
+    # Browser and chat tabs open in the focused pane (they take a tab or pane
+    # target, not a workspace), so show the new workspace first, as a user
+    # who opened it would; that also loads its pages and renderers.
+    app.run("workspace.selectLast")
     for kind in kinds:
         if kind == "none":
             # The workspace alone (its first page): `--mix none` churns workspaces only.
@@ -1882,8 +1584,7 @@ def open_workspace(app: App, recipe: str, url: str, index: int, chats: FakeChats
                 PAGES.note_open(index, response)
         elif kind == "chat":
             # A prompt opens an agent chat tab. It waits in the composer for a
-            # Send (fleet minis carry no agent credentials either): --fake-agent
-            # makes chats that answered.
+            # Send (fleet minis carry no agent credentials either).
             response = app.run("newTab.submit", text=f"memory bench chat {index}")
             remember_chat_tab(workspace, response)
         else:
@@ -2795,17 +2496,12 @@ def main():
                         "(comma list, e.g. tui-daemon,app), as VMMAP lines")
     parser.add_argument("--config", default="{}",
                         help='launch: cmux.json settings as JSON, e.g. \'{"browser": {"hibernation": 1}}\'')
-    parser.add_argument("--fake-agent", metavar="SCRIPT",
-                        help="an ACP agent script (cmux-tui/crates/acpmux/tests/fake_agent.py) the chats use: "
-                             "its turns end, as a chat's do after its reply")
     parser.add_argument("--purge-hidden", action="store_true",
                         help="after each count, purge hidden pages' renderers (no reload) and sample again")
     parser.add_argument("--release-hidden-chats", type=float, default=0, metavar="MINUTES",
                         help="run with agents.hiddenChats.discard after MINUTES; sample released chats and time their restore")
     parser.add_argument("--restore-chats", type=int, default=10,
                         help="--release-hidden-chats: how many released chats to show again and time")
-    parser.add_argument("--chat-prompt", default="",
-                        help="--fake-agent: text added to each chat's first prompt (echoed back: a chat with history)")
     parser.add_argument("--attribute", action="store_true",
                         help="with --measure: name what wakes the app and the GPU process in each window "
                              "(thread CPU, debug.wakeups ledger and run loop timers, live pages, a stack sample); "
@@ -2846,7 +2542,7 @@ def main():
                              "logging itself costs memory, so its footprint is not a measurement)")
     parser.add_argument("--axis", choices=AXES,
                         help="instead of --workspaces: --items counts of one kind of item, visible or hidden "
-                             "(chat-hidden needs --fake-agent; see run_axis)")
+                             "(see run_axis)")
     parser.add_argument("--items", default="1,10,100", help="--axis: item counts to sample (0 is idle-launch)")
     parser.add_argument("--settled-wait", type=float, default=0, metavar="SECONDS",
                         help="--axis: after each count's sample, wait this long more (past the hidden pages' freeze "
@@ -2873,10 +2569,9 @@ def main():
         parser.error("--vmmap-breakdown needs vmmap_regions.py beside bench_memory.py")
     global SAMPLE_GPU
     SAMPLE_GPU = args.gpu
-    if args.axis and args.axis.startswith("chat-") and not args.fake_agent:
-        parser.error("--axis chat-* needs --fake-agent (chats whose first turn is answered)")
-    global CHAT_PROMPT
-    CHAT_PROMPT = args.chat_prompt
+    if os.environ.get("CMUX_BENCH_CHAT_RENDERER_CRASH") == "1":
+        # The crash test ran on answered chats of the acpmux test agent (fake_agent.py), both removed.
+        parser.error("CMUX_BENCH_CHAT_RENDERER_CRASH=1: the chat renderer crash test ran on the removed acpmux test agent's chats")
     if (args.purge_hidden or args.release_hidden_chats > 0) and len([n for n in args.workspaces.split(",") if n]) > 1:
         # A later count's idle sample would follow the earlier purge, not an unpurged app. Checked
         # before the launch, so a refused run leaves no app behind.
@@ -2926,8 +2621,6 @@ def main():
         if args.app_vm_stacks:
             extra["MallocStackLogging"] = "lite"  # --app-vm-stacks: malloc_history needs the allocation stacks
         config = json.loads(args.config)
-        if chat_renderer_crash.enabled():
-            config = merged(config, chat_renderer_crash.CONFIG)
         extra.update(pair.split("=", 1) for pair in args.env)
         launched, socket_path, scratch = launch(bundle, config, extra)
         global STORE_HOME
@@ -2942,7 +2635,6 @@ def main():
                 raise
         app_pid = launched
     app = App(bundle, socket_path)
-    chats = None
     recipes = args.mix.split(",")
     counts = sorted(int(n) for n in args.workspaces.split(",") if n)
     report = {"app": bundle, "mix": recipes, "settle_s": args.settle, "samples": [], "cef_switches": args.cef_switches,
@@ -3063,14 +2755,12 @@ def main():
         PAGES = PageFrames()
     try:
         launched_at = time.monotonic()
-        if args.fake_agent:
-            chats = FakeChats(app, bundle, args.fake_agent)
         launch_workspaces = sorted(workspace_ids(app)) if args.axis else []
         settle_and_sample("idle-launch")["items"] = 0
         settled_sample("settled-launch", launched_at)
         if args.axis:
             report["axis"] = args.axis
-            report["axis_made"] = run_axis(app, chats, args.axis, sorted(int(n) for n in args.items.split(",") if n),
+            report["axis_made"] = run_axis(app, args.axis, sorted(int(n) for n in args.items.split(",") if n),
                                            launch_workspaces, opened, settle_and_sample, args.settled_wait)
             if PAGES:
                 try:  # which pages the app holds, for a run whose pages never report
@@ -3100,7 +2790,7 @@ def main():
         for count in counts:
             # The launch workspace counts as the first one.
             while len(opened) + 1 < count:
-                workspace = open_workspace(app, recipes[len(opened) % len(recipes)], args.url, len(opened), chats)
+                workspace = open_workspace(app, recipes[len(opened) % len(recipes)], args.url, len(opened))
                 if workspace is None:
                     break
                 opened.append(workspace)
@@ -3114,9 +2804,6 @@ def main():
                 diff_tab["open"] = cells.open_tab(app, repository)
             result = settle_and_sample(f"idle-{count}", diff_tab)
             settled_sample(f"settled-{count}", last_open)
-            if chat_renderer_crash.enabled() and chats:
-                result["chat_renderers"] = chat_renderer_crash.renderers(app)
-                print(f"CHAT-RENDERERS phase=open agents={count} {json.dumps(result['chat_renderers'])}", flush=True)
             if args.purge_hidden:
                 purge = purge_hidden_pages(app)
                 print(f"== purge at {count}: {json.dumps(purge)}", flush=True)
@@ -3137,8 +2824,6 @@ def main():
                 print(f"== released at {count}: cmux pages {json.dumps(result['cef_pages'])}", flush=True)
                 report["restore"] = restore_chats(app, opened, args.restore_chats)
                 print(f"== restore: {json.dumps({k: v for k, v in report['restore'].items() if k != 'opens'})}", flush=True)
-        if chat_renderer_crash.enabled() and chats:
-            report["chat_renderer_crash"] = chat_renderer_crash.crash(app)
         if args.idle_minutes > 0:
             started = time.monotonic()
             end = started + args.idle_minutes * 60
@@ -3160,7 +2845,7 @@ def main():
             next_sample = time.monotonic() + args.sample_minutes * 60
             cycles = 0
             while time.monotonic() < end:
-                workspace = open_workspace(app, recipes[cycles % len(recipes)], args.url, 1000 + cycles, chats)
+                workspace = open_workspace(app, recipes[cycles % len(recipes)], args.url, 1000 + cycles)
                 time.sleep(2)  # test script: let the new tabs load before closing them
                 if workspace:
                     close_workspace(app, workspace)
@@ -3200,9 +2885,6 @@ def main():
             shutil.rmtree(scratch, ignore_errors=True)
         if diff_scratch and diff_scratch != scratch:
             shutil.rmtree(diff_scratch, ignore_errors=True)
-    crash = report.get("chat_renderer_crash")
-    if crash is not None and not crash.get("pass"):
-        sys.exit(2 if crash.get("setup_failed") else 1)
     if CHIEF_UP_MISSES:
         sys.exit(f"bench-memory: --chief-up: no Chief in {', '.join(CHIEF_UP_MISSES)}")
 

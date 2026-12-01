@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A machine's maximum cold compile rate, so hardware classes compare from one harness: a clean
-# `cargo build --release` of one cmux-tui package (default acpmux: about 650 crates, C builds for
+# `cargo build --release` of one cmux-tui package (default cmux-tui: C builds for
 # sqlite, zstd and mimalloc, no zig), with no compiler cache and no incremental state, timed at
 # jobs = the performance cores and at jobs = every core. Leo, 2026-11-26 (ask-b9328bff38): "pls dont
 # just guess. look at max rate stuff. the compiles the time the speed etc. efficiency core things are
@@ -8,7 +8,7 @@
 # is the rate a buy decision compares (cmuxterm-hq build-fleet/mini-ops/hw_buy.py reads these lines).
 # Run alone on an idle worker, one class at a time (or pin a worker with --target-worker):
 #   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/compile-rate-bench.sh \
-#     --ref SHA [--target-worker WORKER] [--arg runs=2] [--arg crate=acpmux] \
+#     --ref SHA [--target-worker WORKER] [--arg runs=2] [--arg crate=cmux-tui] \
 #     --artifact .build/artifacts/compile-rate-bench.txt
 # A Linux worker runs it too (--os linux): pcores = nproc and ecores = 0 there.
 #
@@ -23,7 +23,7 @@
 #
 # warm=1 times an incremental rebuild instead (Leo, 2026-11-29: "if the efficiency cores in tandem don't hurt it,
 # i think this could be fine"): one untimed seeding build per mode, then each timed pass appends a comment to
-# acpmux-core's lib.rs (a mid-graph crate: it and every crate above it rebuild) and rebuilds with
+# cmux-tui-core's lib.rs (a mid-graph crate: it and every crate above it rebuild) and rebuilds with
 # CARGO_INCREMENTAL=1, release profile. While each pass runs, memory pressure is sampled every second
 # (kern.memorystatus_vm_pressure_level: 1 normal, 2 warn, 4 critical) with swap in use. One more line per pass:
 #   COMPILE-RATE-MEM mode=pcores|all jobs=N run=I pressure_max=N pressure_warn_s=N swap_used_mib_max=N
@@ -35,7 +35,7 @@ main() {
   # shellcheck source-path=SCRIPTDIR source=../cmux-next/lib/fleet-only.sh
   source "$(dirname "${BASH_SOURCE[0]}")/../cmux-next/lib/fleet-only.sh"
 
-  local runs=2 crate=acpmux warm=0 arg
+  local runs=2 crate=cmux-tui warm=0 arg
   for arg in "$@"; do
     case "$arg" in
       runs=*) runs="${arg#runs=}" ;;
@@ -74,7 +74,7 @@ main() {
   export CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$target"
   if [[ "$warm" == 1 ]]; then
     export CARGO_INCREMENTAL=1
-    touched="$root/cmux-tui/crates/acpmux-core/src/lib.rs"
+    touched="$root/cmux-tui/crates/cmux-tui-core/src/lib.rs"
     [[ -f "$touched" ]] || { echo "compile-rate-bench.sh: no $touched to touch" >&2; exit 2; }
     cp "$touched" "$touched.compile-rate-bench"
   fi
