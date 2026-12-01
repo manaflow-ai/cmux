@@ -93,7 +93,7 @@ extension PaneController {
         BenchSpans.measure("switch.remap") { remapViewedTab() }
         BenchSpans.measure("switch.record") { services.windows.recordSaver.stateDidChange(state) }
         DebugTabSwitch.mark(self, "record")
-        DebugTabSwitch.shown(self, in: view.window)
+        DebugTabSwitch.applied(self, in: view.window)
     }
 
     /// Selects the visible neighbor `offset` tabs away, wrapping; a tab

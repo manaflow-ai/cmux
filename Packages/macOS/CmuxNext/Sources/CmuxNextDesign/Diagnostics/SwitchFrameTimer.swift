@@ -12,7 +12,8 @@ import QuartzCore
 ///
 /// Stages (tab-switch-fast): `input_ms` is the OS event's age when the intent began (a click or key;
 /// absent for a socket action), each ``mark(_:_:)`` adds `<stage>_ms` since the intent, and ``kinds``
-/// names the content each row showed (`cold`: a first visit, whose content shows a frame later).
+/// names the content each row showed (`cold` until it is known: `DebugTabSwitch.cold` ends such a switch at its content
+/// frame, under that content's kind, with `cold_ms`).
 /// ``confirms`` holds, per shown switch, when the daemon stored the selection
 /// (``confirmed(requestedAt:)``, asynchronous: the switch never waits for it).
 ///
