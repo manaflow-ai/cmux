@@ -807,7 +807,10 @@ impl Daemon {
         let socket = scratch.join("s.sock");
         let log = scratch.join("daemon.log");
         let stderr = std::fs::OpenOptions::new().create(true).append(true).open(&log).unwrap();
-        let mut cmd = match memory_high {
+        // `ACPMUX_DURESS_EXP_CPUWEIGHT` alone also puts the daemon in its own scope, as the
+        // production unit is (`cli/hosts.rs`), apart from the stressors' cgroup.
+        let exp_scope = std::env::var("ACPMUX_DURESS_EXP_CPUWEIGHT").ok().map(|_| "infinity");
+        let mut cmd = match memory_high.or(exp_scope) {
             // A transient scope runs the command itself, so the daemon stays this bench's child.
             Some(high) => {
                 let mut c = Command::new("/usr/bin/systemd-run");
