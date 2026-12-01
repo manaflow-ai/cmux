@@ -11,7 +11,7 @@ use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Bumped on any change to a type or a function.
-pub const CMUX_ACPMUX_REMOTE_WIRE_ABI_VERSION: u32 = 1;
+pub const CMUX_ACPMUX_REMOTE_WIRE_ABI_VERSION: u32 = 2;
 
 /// One remote chat's wire.
 pub struct CmuxAcpmuxRemoteWire {

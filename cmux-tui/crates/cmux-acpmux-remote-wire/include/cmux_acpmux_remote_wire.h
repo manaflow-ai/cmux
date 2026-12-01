@@ -14,7 +14,7 @@
 /*
  Bumped on any change to a type or a function.
  */
-#define CMUX_ACPMUX_REMOTE_WIRE_ABI_VERSION 1
+#define CMUX_ACPMUX_REMOTE_WIRE_ABI_VERSION 2
 
 /*
  One remote chat's wire.

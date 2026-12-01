@@ -188,3 +188,131 @@ fn a_newer_daemons_event_kind_is_skipped() {
     let fx = w.event(Event::Closed { reason: "bye".into() });
     assert!(matches!(fx[0], Effect::CloseClient));
 }
+
+fn hosted(cfg: Config) -> Wire {
+    Wire::new(Config { session: Some("s1".into()), host: Some("mac-a".into()), ..cfg })
+}
+
+#[test]
+fn known_capabilities_answer_initialize_without_a_probe() {
+    let mut w = hosted(Config {
+        known_capabilities: true,
+        serves_login: true,
+        serves_side: true,
+        serves_fork: true,
+        ..Config::default()
+    });
+    let step = w.frame(r#"{"id":1,"method":"initialize","params":{}}"#);
+    assert!(!step.effects.iter().any(|e| matches!(e, Effect::Probe { .. })));
+    let acpmux = &frames(&step.effects)[0]["result"]["_meta"]["acpmux"];
+    assert_eq!(acpmux["operations"], json!(["acp.session.fork"]));
+    assert_eq!(acpmux["features"], json!(["agent_login", "btw_inline", "side_chat"]));
+}
+
+#[test]
+fn probe_asks_fork_and_lists_it() {
+    let mut w = attached(false);
+    let step = w.frame(r#"{"id":1,"method":"initialize","params":{}}"#);
+    let task = match &step.effects[0] {
+        Effect::Probe { task, fork: true, side: true, .. } => *task,
+        other => panic!("{other:?}"),
+    };
+    let fx = w.done(task, Ok(r#"{"owned":false,"fork":true}"#.into()));
+    let acpmux = &frames(&fx)[0]["result"]["_meta"]["acpmux"];
+    assert_eq!(acpmux["operations"], json!(["acp.session.fork"]));
+}
+
+#[test]
+fn fork_calls_through_seq_then_notes_the_child() {
+    let mut w = hosted(Config { links_alias: Some("daemon-b".into()), ..Config::default() });
+    let step = w.frame(
+        r#"{"id":4,"method":"acp.session.fork","params":{"sessionId":"s1","throughSeq":12}}"#,
+    );
+    let (task, verb, args) = call(&step.effects);
+    assert_eq!(verb, "fork");
+    assert_eq!(args["through_seq"], 12);
+    let fx = w.done(task, Ok(r#"{"sessionId":"f1"}"#.into()));
+    assert_eq!(
+        fx[0],
+        Effect::NoteSide {
+            side: "f1".into(),
+            parent: "s1".into(),
+            hosts: vec![Some("mac-a".into()), Some("daemon-b".into())],
+        }
+    );
+    assert_eq!(frames(&fx)[0]["result"]["sessionId"], "f1");
+}
+
+#[test]
+fn fork_refuses_other_chats_harnesses_and_empty_answers() {
+    let mut w = attached(false);
+    for params in [
+        r#"{"sessionId":"s2","throughSeq":1}"#,
+        r#"{"sessionId":"s1","throughSeq":1,"harness":"codex"}"#,
+        r#"{"sessionId":"s1","throughSeq":1,"prompt":"hi"}"#,
+    ] {
+        let frame = format!(r#"{{"id":1,"method":"acp.session.fork","params":{params}}}"#);
+        let fx = w.frame(&frame).effects;
+        assert_eq!(code(&frames(&fx)[0]), "remote.unsupported", "{params}");
+    }
+    let step = w.frame(
+        r#"{"id":2,"method":"acp.session.fork","params":{"sessionId":"s1","throughSeq":1}}"#,
+    );
+    let (task, _, _) = call(&step.effects);
+    let fx = w.done(task, Ok("{}".into()));
+    assert_eq!(code(&frames(&fx)[0]), "agent_session.refused");
+    let mut ro = attached(true);
+    let fx = ro.frame(
+        r#"{"id":3,"method":"acp.session.fork","params":{"sessionId":"s1","throughSeq":1}}"#,
+    );
+    assert_ne!(code(&frames(&fx.effects)[0]), "");
+}
+
+#[test]
+fn attach_and_own_change_note_the_chat_names() {
+    let mut w = hosted(Config::default());
+    let step = w.frame(r#"{"id":1,"method":"_acpmux/attach","params":{"sessionId":"s1"}}"#);
+    let (task, verb, _) = call(&step.effects);
+    assert_eq!(verb, "attach");
+    let long = "x".repeat(5000);
+    let summary = json!({"sessionId":"s1","title":long,"indicator":"🙂","icon":"bytes",
+        "formerNames":["a","b","c","d","e","f","g","h","i","j"]});
+    let fx = w.done(task, Ok(json!({"session": summary, "records": []}).to_string()));
+    let noted = fx.iter().find_map(|e| match e {
+        Effect::NoteChat { summary, alias } => Some((summary.clone(), alias.clone())),
+        _ => None,
+    });
+    let (names, alias) = noted.expect("a note_chat effect");
+    assert_eq!(alias, None);
+    assert_eq!(names["title"].as_str().unwrap().chars().count(), 4096);
+    assert!(names.get("icon").is_none());
+    assert_eq!(names["formerNames"].as_array().unwrap().len(), 8);
+    let changed = json!({"sessionId":"s1","session":{"sessionId":"other","title":"T"}}).to_string();
+    let fx = w.event(Event::Changed { data: changed });
+    let names = fx.iter().find_map(|e| match e {
+        Effect::NoteChat { summary, .. } => Some(summary.clone()),
+        _ => None,
+    });
+    assert_eq!(names.expect("noted")["sessionId"], "s1");
+}
+
+#[test]
+fn read_only_views_never_note_chat_names() {
+    let mut w = hosted(Config { read_only: true, ..Config::default() });
+    let changed = json!({"sessionId":"s1","session":{"title":"T"}}).to_string();
+    let fx = w.event(Event::Changed { data: changed });
+    assert!(!fx.iter().any(|e| matches!(e, Effect::NoteChat { .. })));
+}
+
+#[test]
+fn claude_sign_in_finish_is_told_before_the_reply() {
+    let mut w = hosted(Config { serves_login: true, ..Config::default() });
+    let step = w.frame(
+        r#"{"id":5,"method":"_acpmux/agent_login/finish","params":{"sessionId":"s1","loginId":"l1","code":"abc"}}"#,
+    );
+    let (task, verb, _) = call(&step.effects);
+    assert_eq!(verb, "login");
+    let fx = w.done(task, Ok(r#"{"agent":"claude","signedIn":true}"#.into()));
+    assert_eq!(fx[0], Effect::ClaudeSignedIn);
+    assert_eq!(frames(&fx)[0]["id"], 5);
+}
