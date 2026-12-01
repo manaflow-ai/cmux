@@ -50,6 +50,7 @@ pub struct Action {
 /// per case (a preview link for the person's own use is free, a public one reaches outside).
 pub const ACTIONS: &[Action] = &[
     Action { id: "where", verb: Some("where"), class: Class::Free, what: "Read where it is" },
+    Action { id: "browse", verb: Some("browser"), class: Class::Free, what: "Browse a page" },
     Action {
         id: "rename-chat",
         verb: Some("rename-chat"),

@@ -37,7 +37,8 @@ pub struct Verb {
     pub line: &'static str,
     /// `cmux` CLI spellings (leading words) that do it.
     pub cli: &'static [&'static str],
-    /// MCP tool names that do it.
+    /// MCP tool names that do it; a name ending in `*` is a family (every tool it prefixes),
+    /// for tools generated from a catalog (the browser host's `browser_repl_*`).
     pub mcp: &'static [&'static str],
     /// Agent socket keys (cmux-host) it uses.
     pub socket: &'static [&'static str],
@@ -157,6 +158,16 @@ server listening on PORT here, for one day; anyone with the link opens it.",
 inbox) reach chats on this machine.",
         cli: &["agent message", "agent inbox", "agent team-inbox"],
         mcp: &[],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
+    Verb {
+        id: "browser",
+        line: "Browse: the cmux tools browser_repl_open and browser_repl_eval drive a sandboxed \
+browser on this machine (Playwright `page`, `screenshot()`); it starts on first use.",
+        cli: &[],
+        mcp: &["browser_repl_*"],
         socket: &[],
         platform: &[],
         state: State::Works,
@@ -297,12 +308,20 @@ pub fn cli_route(words: &[&str]) -> CliRoute {
 
 /// Whether the `cmux` MCP server may offer and run tool `name` on a Cloud machine.
 pub fn mcp_allows(name: &str) -> bool {
-    VERBS.iter().any(|v| v.state == State::Works && v.mcp.contains(&name))
+    VERBS.iter().any(|v| v.state == State::Works && mcp_lists(v, name))
+}
+
+/// Whether verb `verb` lists MCP tool `name`, by name or by a `family_*` entry.
+fn mcp_lists(verb: &Verb, name: &str) -> bool {
+    verb.mcp.iter().any(|m| match m.strip_suffix('*') {
+        Some(family) => name.starts_with(family),
+        None => *m == name,
+    })
 }
 
 /// The refusal for MCP tool `name` on a Cloud machine: why, when it is a verb not available yet.
 pub fn mcp_missing(name: &str) -> Option<&'static str> {
-    VERBS.iter().find(|v| v.mcp.contains(&name)).and_then(|v| match v.state {
+    VERBS.iter().find(|v| mcp_lists(v, name)).and_then(|v| match v.state {
         State::Missing(why) => Some(why),
         State::Works => None,
     })

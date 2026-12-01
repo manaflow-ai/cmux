@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    CliRoute, PLUMBING, State, VERBS, cli_route, platform_listed, refusal_text, socket_listed,
+    CliRoute, PLUMBING, State, VERBS, cli_route, mcp_allows, platform_listed, refusal_text,
+    socket_listed,
 };
 
 /// Every non-test Rust file under this crate's `src`.
@@ -144,4 +145,16 @@ fn plumbing_never_shadows_a_verb() {
             );
         }
     }
+}
+
+/// The image roll's agent tools probe drives the browser host through these on a Cloud machine
+/// (`web/scripts/cmux-vm-image/agent-tools-probe.ts`); refusing them failed every roll after
+/// #71871 ("browser_repl_eval is not available from a Cloud machine").
+#[test]
+fn the_browser_host_tools_run_on_a_cloud_machine() {
+    for name in ["browser_repl_open", "browser_repl_eval", "browser_repl_close"] {
+        assert!(mcp_allows(name), "{name}");
+    }
+    assert!(!mcp_allows("browser_open"), "the app's browser pane is not on a Cloud machine");
+    assert!(!mcp_allows("workspace_rename"));
 }
