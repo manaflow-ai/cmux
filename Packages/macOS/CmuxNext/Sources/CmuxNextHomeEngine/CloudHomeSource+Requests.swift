@@ -26,17 +26,17 @@ nonisolated extension CloudHomeSource: HomeMessageRequestSource {
     /// A listed request as Home shows it; a row without an inviter name or a conversation id is dropped.
     /// The Rust rules decide (`cloud.source_message_request`, cmux-home-rules `cloud/source.rs`).
     static func request(_ cloud: CloudMessageRequest) -> HomeMessageRequest? {
-        let row = RequestWire(conversation: cloud.conversation, inviter: cloud.inviter, isGroup: cloud.isGroup, title: cloud.title,
-                              preview: cloud.preview, createdAt: cloud.createdAt, trusted: cloud.trusted)
+        let row = HomeMessageRequest(conversation: ConversationID(rawValue: cloud.conversation), inviter: cloud.inviter, isGroup: cloud.isGroup,
+                                     title: cloud.title, preview: cloud.preview, createdAt: cloud.createdAt, trusted: cloud.trusted)
         let reply: SourceMessageRequestReply? = try? HomeRules.call("cloud.source_message_request", SourceMessageRequest(request: row))
-        return reply?.request?.request
+        return reply?.request
     }
 }
 
 private nonisolated struct SourceMessageRequest: Encodable {
-    var request: RequestWire
+    var request: HomeMessageRequest
 }
 
 private nonisolated struct SourceMessageRequestReply: Decodable {
-    var request: RequestWire?
+    var request: HomeMessageRequest?
 }
