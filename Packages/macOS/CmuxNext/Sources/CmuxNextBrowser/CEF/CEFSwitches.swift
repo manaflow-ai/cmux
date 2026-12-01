@@ -78,6 +78,15 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// against 154 and 478 MB without it (chat-pages-memory, 3 runs a side). Leo, 2026-11-12: a god chat shows
     /// "no perceivable difference" from a small one (within 1.2x).
     static let youngGeneration = "js-flags=--min-semi-space-size=32"
+    /// Chromium keeps every histogram's counts in a memory-mapped file under the profile
+    /// (`BrowserMetrics/*.pma`, PersistentHistograms with its default MappedFile storage), so a
+    /// histogram add on Chromium's UI thread, which is the app's main thread, is a store into a
+    /// shared file mapping and can wait on that file's page. hang-watch 49e264bbc4 (Air-Blue,
+    /// cef-157.0.0-cmux.55): the main thread sat 2.2 s with 5 ms of CPU on the atomic add into a
+    /// `Browser.MainThreadsCongestion` bucket (Chromium + 0x63dba88, `ldadd`), inside a pump pass.
+    /// The file only feeds UMA uploads and crash-time metrics, which cmux does not send; with the
+    /// feature off, histograms count in the process's own heap and Chromium deletes the old files.
+    static let persistentHistogramsOff = "disable-features=PersistentHistograms"
     /// The PartitionAlloc memory reclaimer's period (Chromium's default is 4 s).
     static let memoryReclaimerInterval = "enable-features=PartitionAllocMemoryReclaimer:interval/30s"
 
@@ -114,6 +123,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // to UMA, which cmux does not upload; in some idle sessions it raised the
         // app's energy with 20 hidden tabs from about 0.24 to 4 mW (msg 2654).
         result.append("disable-stack-profiler")
+        result.append(Self.persistentHistogramsOff)
         // The PartitionAlloc memory reclaimer woke the app's main thread every 4 s at idle (its UI
         // thread; each delayed task there is a pump wake), here and in each renderer; an idle app
         // frees almost nothing for it to return between passes. (Chromium 154's disk-space poll,

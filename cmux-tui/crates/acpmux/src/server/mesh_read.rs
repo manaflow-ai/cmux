@@ -217,6 +217,7 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
         "protocolVersion": 1,
         "clientCapabilities": {},
         "clientInfo": {"name": "acpmux-mesh-read", "version": crate::hub::VERSION},
+        "_meta": crate::abi_hello::meta(),
     });
     super::rpc_call(&tx, &mut rx, 1, method::INITIALIZE, init).await.map_err(failure)?;
     if m == method::MUX_ATTACH {
@@ -458,8 +459,26 @@ pub(crate) fn explain_no_session(
     reply: &mut Result<Value, RpcError>,
 ) {
     let Err(e) = reply else { return };
-    if e.code != RpcError::not_found("").code
-        || !super::super::peer_forward::names_a_session(m)
+    if e.code != RpcError::not_found("").code {
+        return;
+    }
+    if m == method::MUX_ATTACH {
+        // The dashboard can list a hub chat, but cannot read it with the listener token.
+        // Explain the refusal only to that dashboard, after local and peer routing failed.
+        if conn.origin == Origin::Web
+            && conn.auth == ConnAuth::ListenerToken
+            && !may_reach_hub(conn)
+            && key
+                .is_some_and(|key| hub.mesh_book_resolve(key).is_some() && hub.mesh_may_route(key))
+        {
+            *e = RpcError::new(-32003, "reading this chat requires an enrolled device")
+                .with_data(json!({"reason": "device.required"}));
+        } else if let Some(data) = e.data.get_or_insert_with(|| json!({})).as_object_mut() {
+            data.entry("reason").or_insert_with(|| json!("no_session"));
+        }
+        return;
+    }
+    if !super::super::peer_forward::names_a_session(m)
         || READ_METHODS.contains(&m)
         || WRITE_METHODS.contains(&m)
     {
@@ -578,6 +597,20 @@ pub(crate) async fn mesh_status(
     let mesh: Arc<dyn crate::mesh::MeshHub> = device.clone();
     let reply = super::super::mesh_send::status(hub, conn, &mesh, id).await;
     Some(settle(conn, Some(&device), reply))
+}
+
+/// The rows a list read by `conn` may hold ([`crate::hub::page_replies::Reach`]): no hub machine's row for a
+/// client that may not reach the hub ([`may_reach_hub`]: a web client with the listener token and
+/// no device, or a local one without the daemon's socket), since every open of one would be
+/// refused (`device.required`); every row for any other. A peer daemon's link keeps what it read
+/// before (its watch reads this daemon's own rows, `list_reply.rs`). `may_read` decides the app
+/// and the local socket with no lock taken.
+pub(crate) fn list_reach(conn: &Conn) -> crate::hub::page_replies::Reach {
+    if conn.origin == Origin::Peer || may_reach_hub(conn) {
+        crate::hub::page_replies::Reach::ALL
+    } else {
+        crate::hub::page_replies::Reach::NO_HUB
+    }
 }
 
 /// Whether anything here may reach the hub for `conn`: [`may_read`], or a device it presented
@@ -879,6 +912,10 @@ fn through_hub_only(host: &str, why: &str) -> String {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "mesh_read_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mesh_read_reach_tests.rs"]
+mod reach_tests;
