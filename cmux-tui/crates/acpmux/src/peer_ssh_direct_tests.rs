@@ -1,4 +1,4 @@
-//! The in-process transport against a real sshd: N peers, each on its own host alias, cost no
+//! The in-process transport against a real sshd: N peers, each on a host alias of its own, cost no
 //! ssh process at all, where the master path costs one per host (Leo's Mac, 22:05Z 11-29: 161).
 
 use super::super::SshMux;
