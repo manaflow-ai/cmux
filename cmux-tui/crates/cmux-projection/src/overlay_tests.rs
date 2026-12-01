@@ -1814,3 +1814,66 @@ fn bulk_copy_stops_when_the_mac_is_away_and_when_told_to() {
     assert_eq!(report, bulk::BulkReport::default());
     assert_eq!(fake.calls.load(Ordering::Relaxed), 0);
 }
+
+/// The sync status reads a `.gitignore` this machine holds and counts what it ignores apart:
+/// not in the full sync, in `ignored_bytes`, unless the chat names it. One not held yet is never
+/// fetched for the status, so its folder counts in full until it arrives.
+#[test]
+fn sync_status_counts_gitignored_files_apart_once_the_gitignore_is_here() {
+    let files: [(&str, &[u8]); 6] = [
+        (".gitignore", b"dist/\n*.log\n!keep.log\n"),
+        ("src/a.rs", b"fn a() {}"),
+        ("dist/app.js", b"0123456789"),
+        ("x.log", b"logloglog"),
+        ("keep.log", b"kept"),
+        ("sub/.gitignore", b"out.txt\n"),
+    ];
+    let mut items: Vec<Item> = files
+        .iter()
+        .map(|(path, bytes)| Item {
+            path: (*path).into(),
+            kind: Kind::File,
+            mode: 0o644,
+            size: bytes.len() as u64,
+            mtime_ns: 1,
+            link: None,
+        })
+        .collect();
+    items.push(Item {
+        path: "sub/out.txt".into(),
+        kind: Kind::File,
+        mode: 0o644,
+        size: 7,
+        mtime_ns: 1,
+        link: None,
+    });
+    let manifest = Arc::new(Manifest::build(1, items).unwrap());
+    let mut fake = Fake::default();
+    for (path, bytes) in files {
+        fake.bytes.insert(manifest.resolve(path).unwrap(), bytes.to_vec());
+    }
+    fake.bytes.insert(manifest.resolve("sub/out.txt").unwrap(), b"outout!".to_vec());
+    let fake = Arc::new(fake);
+    let state = tempfile::tempdir().unwrap();
+    let overlay = open(state.path(), &manifest, &fake);
+
+    // Nothing held: no .gitignore is read, every file counts, and the status fetched nothing.
+    let calls = fake.calls.load(Ordering::Relaxed);
+    let status = overlay.sync_status(&[]);
+    assert_eq!(fake.calls.load(Ordering::Relaxed), calls);
+    assert_eq!(status.ignored_bytes, 0);
+    assert_eq!(status.full.files, 7);
+
+    // Both .gitignores here: dist/, x.log and sub/out.txt are ignored; keep.log is let back in.
+    for path in [".gitignore", "sub/.gitignore"] {
+        overlay.read(path_ino(&overlay, path), 0, 4096).unwrap();
+    }
+    let status = overlay.sync_status(&[]);
+    assert_eq!(status.ignored_bytes, 10 + 9 + 7);
+    assert_eq!(status.full.files, 4); // the two .gitignores, src/a.rs, keep.log
+
+    // A path the chat names is waited for, ignored or not.
+    let status = overlay.sync_status(&["x.log".into()]);
+    assert_eq!((status.working_set.files, status.working_set.bytes), (1, 9));
+    assert_eq!(status.ignored_bytes, 26);
+}

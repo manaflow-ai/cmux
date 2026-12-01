@@ -35,7 +35,7 @@ on:
         required: true
         type: string
       sha:
-        description: The pull request head to build (default its current head); must be the PR's head
+        description: The pull request head to build (default its current head); must be the PR's head; for a merged PR, tip (feat-cmux-next's tip)
         required: false
         default: ""
         type: string
@@ -51,6 +51,10 @@ permissions:
 concurrency:
   group: screen-share-remote-commands-timing-${{ github.event_name == 'push' && github.sha || inputs.pr }}
   cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   resolve:
@@ -81,7 +85,50 @@ jobs:
           fi
           printf '%s' "$PR" | grep -Eqx '[0-9]{1,7}' || { echo "::error::pr must be a pull request number"; exit 1; }
           printf '%s' "$RUNS" | grep -Eqx '([1-9]|1[0-9]|20)' || { echo "::error::runs must be 1-20"; exit 1; }
-          read -r head repo < <(gh api "repos/$GH_REPO/pulls/$PR" --jq '[.head.sha, .head.repo.full_name] | @tsv')
+          # A failed read must not read as a fork: run 46359778127's GET was refused by a spent installation
+          # budget (HTTP 403), `read < <(...)` swallowed it, and the step said "#67638 is from a fork ()".
+          # Retry a rate-limit refusal for up to 5 min, then name it; any other refusal fails as itself.
+          # First over git, which spends no API budget (runs 46513455263 and 46520795790 found the installation's
+          # budget spent for 5 min straight): the PR's head ref, and the same-repository check as "that commit is
+          # the tip of one of this repository's branches" (a fork's head is not). The API is the fallback.
+          pr_row=""
+          refs="$(git ls-remote "https://github.com/$GH_REPO.git" "refs/pull/$PR/head" 'refs/heads/*' 2>/dev/null || true)"
+          head="$(printf '%s\n' "$refs" | awk -v r="refs/pull/$PR/head" '$2 == r {if (!x) print $1; x=1}')"
+          if [ -n "$head" ] && printf '%s\n' "$refs" | awk -v h="$head" '$1 == h && $2 ~ /^refs\/heads\// {f=1} END {exit !f}'; then
+            pr_row="$(printf '%s\t%s' "$head" "$GH_REPO")"
+          fi
+          # A merged PR (its branch deleted, its change on feat-cmux-next): time feat-cmux-next's tip, given as
+          # `sha`. Run 46527383837: #67638 merged 2 min before, so no branch tip matched its head.
+          base_tip="$(printf '%s\n' "$refs" | awk '$2 == "refs/heads/feat-cmux-next" {if (!x) print $1; x=1}')"
+          # Run 46532002494: the tip moved between dispatch and resolve, so `sha=tip` takes it as resolve reads it.
+          if [ -n "$base_tip" ] && { [ "$SHA_INPUT" = tip ] || [ "$SHA_INPUT" = "$base_tip" ]; }; then
+            echo "Timing feat-cmux-next's tip $base_tip for #$PR" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "sha=$base_tip" >> "$GITHUB_OUTPUT"
+            echo "runs=$RUNS" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tries=0
+          while [ -z "$pr_row" ]; do
+            if pr_row=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '[.head.sha, .head.repo.full_name] | @tsv' 2>"$RUNNER_TEMP/pr.err"); then
+              break
+            fi
+            cat "$RUNNER_TEMP/pr.err" >&2
+            if ! grep -qiE 'rate limit|HTTP 429' "$RUNNER_TEMP/pr.err"; then
+              echo "::error::could not read #$PR: $(tail -n1 "$RUNNER_TEMP/pr.err")"
+              exit 1
+            fi
+            tries=$((tries + 1))
+            if [ "$tries" -ge 10 ]; then
+              echo "::error::screen-share-timing.rate-limited {endpoint:pulls/$PR,tries:$tries,graded:false}: GitHub's API budget stayed spent for 5 min; dispatch again after it resets"
+              exit 1
+            fi
+            sleep 30
+          done
+          read -r head repo <<<"$pr_row"
+          if [ -z "$head" ] || [ -z "$repo" ]; then
+            echo "::error::could not read #$PR's head (an empty answer, not a fork); a merged PR: dispatch with sha=<feat-cmux-next tip>"
+            exit 1
+          fi
           if [ "$repo" != "$GH_REPO" ]; then
             echo "::error::#$PR is from a fork ($repo); only this repository's branches are built beside the staging account"
             exit 1
@@ -103,9 +150,11 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    # The owned GUI pool's per-job user while vars.CI_PR_POOL_OWNED is 1 (cloud-chat-proof.yml's first term),
-    # else the declared macos_26 pool; never a laptop.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # An ephemeral macOS 26 VM, never a laptop: the AX driver needs an Accessibility grant, which takes root
+    # (a system TCC row). The owned mac-gui runners have no passwordless sudo, so run 46308821592 on glaeda-12
+    # stopped at "the driver has no Accessibility grant"; the VMs have it (machine-vault-e2e's macOS job adds
+    # a user as root there).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }} # ephemeral-required: grants Accessibility as root
     timeout-minutes: 150
     permissions:
       contents: read
@@ -147,20 +196,26 @@ jobs:
             scripts/measure/remote-commands-timing.py
             scripts/measure/screen-share-ax-walk.swift
             scripts/cmux-next/app_launch_env.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # The PR head's own pin (that checkout may predate .node-version), as web-bundle-key.py keys it.
+      - name: Read the build tree's Node pin
+        id: node-pin
+        run: if [ -f .node-version ]; then echo "node_version=$(tr -d '[:space:]' < .node-version)"; else echo node_version=24.22.1; fi >> "$GITHUB_OUTPUT" # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
+
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.node-pin.outputs.node_version }}" || true
 
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version: ${{ steps.node-pin.outputs.node_version }}
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -269,37 +324,45 @@ jobs:
           sudo -n sqlite3 "$tcc" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified) VALUES ('kTCCServiceAccessibility', '$RCT_SSAX', 1, 2, 4, 1, NULL, NULL, 0, 'UNUSED', NULL, 0, $(date +%s));" \
             || echo "::warning::could not grant Accessibility in the system TCC database"
 
+      # The dispatch and the cleanup watch spend the cmux-bot App's own API budget, not the repository's shared
+      # GITHUB_TOKEN one: run 46296768051's three dispatches all got "HTTP 403: API rate limit exceeded for
+      # installation" after a 14 min build (tests/test_ci_no_github_token_polling.py: "an App token has its own
+      # budget"). GITHUB_TOKEN stays the fallback when the mint fails.
+      - name: Mint the cmux-bot dispatch token
+        id: bot-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+
       # After the build, so the target's hold (30 min from its join) is not spent while the app compiles.
       - name: Join the Linux target
         id: target
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.bot-token.outputs.token || github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # gh prints the new run's URL; older gh prints nothing, so fall back to the newest dispatch since.
-          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          # Shown and retried: run 46287142762's dispatch failed with set -e eating gh's message.
-          said=""
-          for attempt in 1 2 3; do
-            if said="$(gh workflow run machine-vault-e2e.yml --ref feat-cmux-next \
-              -f suite=machine-join -f share=true -f bench=remote-commands-hold -f name="$RCT_TARGET" 2>&1)"; then
-              echo "$said"
-              break
-            fi
-            echo "::warning::dispatch attempt $attempt failed: $said"
-            said=""
-            sleep $((attempt * 10))
-          done
-          [ -n "$said" ] || { echo "::error::could not dispatch the target's machine-join run"; exit 1; }
-          run_id="$(printf '%s\n' "$said" | grep -oE '/actions/runs/[0-9]+' | head -1 | grep -oE '[0-9]+$' || true)"
-          for _ in $(seq 1 30); do
-            [ -n "$run_id" ] && break
-            sleep 5
-            run_id="$(gh run list --workflow machine-vault-e2e.yml --branch feat-cmux-next --event workflow_dispatch \
-              --created ">=$since" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-          done
-          [ -n "$run_id" ] || { echo "::error::the target's machine-join run never showed"; exit 1; }
+          # return_run_details makes the dispatch answer with the run it created, so there is no run list to
+          # poll on github.token (tests/test_ci_no_github_token_polling.py).
+          # Shown, not swallowed: run 46287142762's dispatch failed with set -e eating gh's message. One attempt:
+          # a retried dispatch can start a second run, and a sleep loop here is github.token polling.
+          if ! run_id="$(gh api -X POST "repos/$GH_REPO/actions/workflows/machine-vault-e2e.yml/dispatches" \
+            -f ref=feat-cmux-next \
+            -f 'inputs[suite]=machine-join' -f 'inputs[share]=true' -f 'inputs[bench]=remote-commands-hold' \
+            -f "inputs[name]=$RCT_TARGET" \
+            -F return_run_details=true \
+            --jq '.workflow_run_id // ""' 2>&1)"; then
+            echo "::error::could not dispatch the target's machine-join run: $run_id"
+            exit 1
+          fi
+          [ -n "$run_id" ] || { echo "::error::the machine-join dispatch named no run"; exit 1; }
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "Linux target: $RCT_TARGET, machine-join run $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -327,7 +390,7 @@ jobs:
         if: always() && steps.target.outputs.run_id != ''
         timeout-minutes: 45
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.bot-token.outputs.token || github.token }}
           GH_REPO: ${{ github.repository }}
           TARGET_RUN: ${{ steps.target.outputs.run_id }}
         run: |
@@ -344,7 +407,7 @@ jobs:
           name: remote-commands-timing
           path: ${{ runner.temp }}/rct-out
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3  # retention-class: report
 
       - name: Remove the credentials file and the app
         if: always()
