@@ -77,6 +77,16 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiActionsHost/UiActionsHostMain.swift"])["swift"],
                          ["action-menus"])
 
+    def test_the_accounts_module_shoots_its_section_host(self):
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Views/AccountRowView.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/AccountsStrings.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Localizable.xcstrings"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["accounts-section"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["accounts-section"], "cmux-ui-accounts")
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiAccountsHost/UiAccountsHostMain.swift"])["swift"],
+                         ["accounts-section"])
+
     def test_the_screen_map_names_each_unmapped_file(self):
         app = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift"
         got = w.screen_map([app, "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/X.swift", "webviews/src/a.ts",

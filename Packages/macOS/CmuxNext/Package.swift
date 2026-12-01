@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 8293509448c198fdd85f66b22a173d41c2418cdcbb2eabe3a0529b9f4af19212
+// app-ffi-pin-checksum: 7ae428658b75dad1fb5176cd8a0cc68f0c5216420fa9bc744dc07b89d5df6e0c
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -259,6 +259,8 @@ let uiLayerPreviewProducts: [Product] = [
     .library(name: "CmuxNextUiCloudModules", targets: ["CmuxNextCloudUI"]),
     // The action catalog's menus host (cmux-ui-actions --shoot): the menu bar, context and main menus it builds.
     .library(name: "CmuxNextUiActionsModules", targets: ["CmuxNextActions"]),
+    // The Accounts section host (cmux-ui-accounts --shoot): AccountsSectionView over MockAccountsServices.
+    .library(name: "CmuxNextUiAccountsModules", targets: ["CmuxNextAccounts"]),
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.
@@ -801,6 +803,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWakeups",
                 "CmuxNextWakeupsTestSupport",
                 "CmuxNextWindowRules",
+                .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
+                .product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows"),
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -1131,7 +1135,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             resources: [
                 .process("Resources"),
             ],
-            swiftSettings: uiSwiftSettings
+            swiftSettings: uiSwiftSettings,
+            // The cmux-home-rules request and reply types cmux-tui/bindings/codegen/swift_ffi/home_rules.json lists,
+            // generated from the Rust crate by every build (never committed, RFD 0048).
+            plugins: [
+                .plugin(name: "HomeRulesWireTypesPlugin"),
+            ]
         ),
         // The Cloud Home source over a fake daemon client (no daemon, no app): the server
         // choice's lease, Cloud attachments, and pin and mute of Cloud conversations.
@@ -2630,6 +2639,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .plugin(name: "DaemonWireTypesPlugin", capability: .buildTool()),
         // Runs cmux-tui/bindings/codegen/swift_ffi/generate.py --out into its work directory.
         .plugin(name: "WindowRulesWireTypesPlugin", capability: .buildTool()),
+        // Runs cmux-tui/bindings/codegen/swift_ffi/generate.py --out (home_rules.json) into its work directory.
+        .plugin(name: "HomeRulesWireTypesPlugin", capability: .buildTool()),
         // Runs scripts/cmux-next/gen-daemon-capabilities.py --swift-out into its work directory.
         .plugin(name: "DaemonCapabilitiesPlugin", capability: .buildTool()),
         .testTarget(
@@ -2750,7 +2761,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             resources: [
                 .process("Resources"),
             ],
-            swiftSettings: uiSwiftSettings
+            swiftSettings: uiSwiftSettings,
+            // The FFI wire types cmux-tui/bindings/codegen/swift_ffi/sidebar.json lists, generated from the Rust
+            // crate cmux-layout-reducer by every build (never committed, RFD 0048).
+            plugins: [
+                .plugin(name: "WindowRulesWireTypesPlugin"),
+            ]
         ),
         .testTarget(
             name: "CmuxNextSidebarTests",
@@ -3103,6 +3119,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextChiefMemory",
                 "CmuxNextChiefPetWiring",
                 "CmuxNextChromiumRuntime",
+                "CmuxNextCloud",
                 "CmuxNextCloudCredentials",
                 "CmuxNextCloudPlace",
                 "CmuxNextCloudUI",

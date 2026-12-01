@@ -8,7 +8,7 @@ import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
-import CmuxNextWorkspaceRepair
+import CmuxNextSettings; import CmuxNextWorkspaceRepair
 import Foundation
 
 /// Move to Cloud (cmuxterm-hq#1874 slice 3): the one action behind the palette's
@@ -236,6 +236,7 @@ struct CloudMove {
         }
         try place.advance(session, "sync")
         progress.enter(.copy, name: name)
+        let carry = (CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), services.cloud.machineAPI, machine.machineID); async let carryGitHub: Void = { _ = await carry.1.carryGitHubLogin(carry.2, if: carry.0) }()
         let remote = try await sync(folder, to: machineSocket, machine: name, cli: cli, retry: again, progress: progress)
         try place.advance(session, "freeze") // the CLI's answer names no phases: freeze before the move, commit after it
         let owner = await Self.ownerAnswer(machine)
@@ -271,7 +272,7 @@ struct CloudMove {
         }
         let shown = CloudMoveRetries.Shown(session: movedSession, harness: record.harness, machineID: machine.machineID, folder: remote.chat,
                                            name: Self.movedName(workspace, folder: chat), key: moved.transferID ?? movedSession)
-        services.cloud.moveRetries[tab.id] = .show(shown)
+        services.cloud.moveRetries[tab.id] = .show(shown); await carryGitHub
         try await finish(shown, on: machine, tab: tab, progress: progress, credential: credential)
         return name
     }

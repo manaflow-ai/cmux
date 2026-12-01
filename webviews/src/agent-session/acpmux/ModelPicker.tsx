@@ -717,6 +717,20 @@ export function ModelPicker(props: ModelPickerProps) {
     });
     return true;
   };
+  /// Install for a missing harness: the composer's in-place setup with no model (a pick of none).
+  const installHere = useCallback(
+    (owner: HarnessChoice) =>
+      pickerState(owner) === undefined && onSetUpPick
+        ? () =>
+            onSetUpPick({
+              harness: owner.acpmuxHarness ?? owner.id,
+              name: owner.name,
+              model: "",
+              notInstalled: owner.notInstalled === true,
+            })
+        : undefined,
+    [pickerState, onSetUpPick],
+  );
   const t = useT();
   const showChipIcon = useModelChipIcon();
   // The Default row's name follows the pane language (`sectionsFor`), so model rows do too.
@@ -1361,8 +1375,11 @@ export function ModelPicker(props: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(unavailableHere ? { note: unavailableText } : {}),
-        ...(missing ? { note: t("harnesses.notInstalled") } : {}),
-        ...(missing && onAddAgent ? { setUp: onAddAgent } : {}),
+        ...(missing ? { note: t("harnesses.notInstalled"), notInstalled: true } : {}),
+        // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
+        // look again, sign in), with no model picked yet: the tab then lists its models
+        // (cmux#68911: a started chat had no Install at all, only "Not installed").
+        ...(missing && (installHere(entry) ?? onAddAgent) ? { setUp: (installHere(entry) ?? onAddAgent)! } : {}),
         ...(signInNote ? { note: signInNote } : {}),
         ...(pickerState(entry) === "unsupported" ? { cloudSoon: true } : {}),
         ...(locked ? { locked: true, cloudReason: signInNote } : {}),
@@ -1472,6 +1489,7 @@ export function ModelPicker(props: ModelPickerProps) {
     staleHere,
     pickerState,
     onAddAgent,
+    installHere,
     favorites,
     starredText,
     harness,

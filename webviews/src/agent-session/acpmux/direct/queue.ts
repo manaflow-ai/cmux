@@ -79,10 +79,19 @@ export function systemKindOf(msg: { _meta?: { provenance?: unknown } } | undefin
   return typeof kind === "string" && ACPMUX_KINDS.has(kind) ? kind : undefined;
 }
 
-/// `entry` as acpmux's own prompt of `kind` (model.ts `system`), or as it is without one.
+/// `entry` as acpmux's own prompt of `kind` (model.ts `system`), or as it is without one. acpmux's
+/// own words for the agent read as its tooling line (incomingMessage.ts `tooling`, #66461: a surge
+/// digest folds as a call in the transcript); queued, that line is still acpmux's prompt, never an
+/// agent's message, so it leaves the steer rows as every acpmux prompt does (#54401).
 export function withSystem(entry: QueuedPrompt, kind: string | undefined): QueuedPrompt {
-  if (!kind || entry.message || entry.inbox || entry.author) return entry;
-  return { ...entry, system: kind };
+  if (!kind || entry.inbox || entry.author) return entry;
+  if (entry.message && !acpmuxToolingLine(entry.message)) return entry;
+  const { message: _ownLine, ...prompt } = entry;
+  return { ...prompt, system: kind };
+}
+
+function acpmuxToolingLine(message: NonNullable<QueuedPrompt["message"]>): boolean {
+  return message.tooling === true && message.name === "acpmux" && !message.sessionId;
 }
 
 /// `entry` with `from`'s Stop hold (`heldByStop`): an entry rebuilt from a record or a list keeps it
