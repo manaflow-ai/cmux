@@ -30,6 +30,10 @@ export default componentEntry<Props>({
       note: "Shipped: a card over the composer. The title, the clock against the 10 s bound, a bar of eight steps, the step by name, and what moves with it. Syncing with uncommitted changes and a running turn that continues on Cloud.",
       props: props("card", MOVES.moving),
     },
+    "card-bridging": {
+      note: "Sync's bridging steps under the card: the folder copy's upload done with its time, the checkout running with files of files and its bar.",
+      props: props("card", MOVES.bridging),
+    },
     "card-interrupts": {
       note: "A running turn that will be interrupted is said in the list and in the warm colour, in the first step, before anything freezes.",
       props: props("card", MOVES.interrupts),
@@ -58,6 +62,10 @@ export default componentEntry<Props>({
       note: "Rejected as the default: one row with the step, its count, the clock and Cancel. It costs the least height but the carries are not listed, which is what a person needs before a move that touches their folder.",
       props: props("line", MOVES.moving),
     },
+    "line-bridging": {
+      note: "One line: the running bridging step under it.",
+      props: props("line", MOVES.bridging),
+    },
     "line-interrupts": {
       note: "The interrupted turn is a line under the row.",
       props: props("line", MOVES.interrupts),
@@ -73,6 +81,10 @@ export default componentEntry<Props>({
     "steps-moving": {
       note: "Rejected as the default: all eight steps listed with the done ones filled. It shows the most and costs 200 px of height above the composer, which pushes the transcript up for a ten second event.",
       props: props("steps", MOVES.moving),
+    },
+    "steps-bridging": {
+      note: "The steps list draws each step's bridging steps under it.",
+      props: props("steps", MOVES.bridging),
     },
     "steps-failed": {
       note: "Failure: the stopped step is warm, the reason and Retry follow.",
