@@ -97,15 +97,19 @@ enum AgentCursorZOrder {
     /// while visible so covering, minimizing, hiding, or raising windows updates the cursor layer.
     @MainActor final class Tracker {
         private static let refreshInterval: TimeInterval = 0.1
-        private var targetWindowID: CGWindowID?
+        private(set) var targetWindowID: CGWindowID?
         private var desktopTip: CGPoint?
-        private var spotlightMode = false
+        private(set) var spotlightMode = false
+        private var spotlightDuration: TimeInterval = AgentCursorOverlay.spotlightHold
         private weak var panel: NSPanel?
         private var timer: Timer?
+        private var spotlightTimer: Timer?
 
         func note(_ event: AgentCursorEvent) {
             spotlightMode = false
-            if let windowID = event.windowID { targetWindowID = windowID }
+            spotlightTimer?.invalidate()
+            spotlightTimer = nil
+            if !event.ends { targetWindowID = event.windowID }
             if let at = event.at {
                 desktopTip = at
             } else if let rect = event.rect {
@@ -113,10 +117,13 @@ enum AgentCursorZOrder {
             }
         }
 
-        func noteSpotlight(desktopTip: CGPoint?) {
+        func noteSpotlight(desktopTip: CGPoint?, duration: TimeInterval = AgentCursorOverlay.spotlightHold) {
             spotlightMode = true
+            spotlightDuration = duration
             timer?.invalidate()
             timer = nil
+            spotlightTimer?.invalidate()
+            spotlightTimer = nil
             if let desktopTip { self.desktopTip = desktopTip }
         }
 
@@ -124,11 +131,26 @@ enum AgentCursorZOrder {
             self.panel = panel
             guard let panel else { return }
             refresh(panel: panel)
-            guard !spotlightMode, timer == nil else { return }
+            if spotlightMode {
+                spotlightTimer?.invalidate()
+                spotlightTimer = Timer.scheduledTimer(withTimeInterval: spotlightDuration, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.endSpotlight() }
+                }
+                return
+            }
+            guard timer == nil else { return }
             // Re-check target window visibility/z-order every 100 ms while resting on screen.
             timer = Timer.scheduledTimer(withTimeInterval: Self.refreshInterval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshCurrentPanel() }
             }
+        }
+
+        func endSpotlight() {
+            spotlightTimer?.invalidate()
+            spotlightTimer = nil
+            guard spotlightMode else { return }
+            spotlightMode = false
+            apply(to: panel)
         }
 
         private func refreshCurrentPanel() {
@@ -157,6 +179,8 @@ enum AgentCursorZOrder {
         func stop() {
             timer?.invalidate()
             timer = nil
+            spotlightTimer?.invalidate()
+            spotlightTimer = nil
             panel = nil
             targetWindowID = nil
             desktopTip = nil

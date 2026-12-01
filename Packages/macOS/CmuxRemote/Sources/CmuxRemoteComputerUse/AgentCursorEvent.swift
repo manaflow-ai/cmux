@@ -55,7 +55,7 @@ struct AgentCursorEvent: Equatable, Sendable {
         scroll = CGVector(dx: dx.isFinite ? dx : 0, dy: dy.isFinite ? dy : 0)
         from = Self.point(object["from"])
         ends = object["ends"] as? Bool ?? false
-        if let rawID = object["window_id"] as? String, let parsed = UInt32(rawID) {
+        if let rawID = object["window_id"] as? String, let parsed = UInt32(rawID), parsed > 0 {
             windowID = parsed
         } else if let rawNum = object["window_id"] as? NSNumber, CFGetTypeID(rawNum) != CFBooleanGetTypeID(),
                   rawNum.int64Value > 0, rawNum.int64Value <= Int64(UInt32.max) {

@@ -1190,7 +1190,7 @@ private final class SessionCursor {
     /// Rings spread from the tip three times and the pointer squishes: "here I am".
     func spotlight(animated: Bool, speed: Double, primaryHeight: CGFloat) {
         guard let tip else { return }
-        zOrder.noteSpotlight(desktopTip: CGPoint(x: tip.x, y: primaryHeight - tip.y))
+        zOrder.noteSpotlight(desktopTip: CGPoint(x: tip.x, y: primaryHeight - tip.y), duration: AgentCursorOverlay.spotlightHold)
         zOrder.apply(to: panel)
         let center = local(tip)
         let lifetime = 0.9 / max(speed, 0.25)

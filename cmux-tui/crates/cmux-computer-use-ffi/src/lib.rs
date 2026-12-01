@@ -116,18 +116,64 @@ impl CmuxCuHost {
     }
 }
 
+/// Bounded LRU map of session -> target window ID so registering a new session
+/// only evicts the stalest entry instead of wiping active sessions.
+#[derive(Default)]
+struct TargetWindows {
+    entries: HashMap<String, (String, u64)>,
+    seq: u64,
+}
+
+impl TargetWindows {
+    const MAX_SESSIONS: usize = 64;
+
+    fn set(&mut self, session: &str, window_id: Option<&str>) {
+        match window_id {
+            Some(wid) => {
+                if self.entries.len() >= Self::MAX_SESSIONS
+                    && !self.entries.contains_key(session)
+                    && let Some(oldest) = self
+                        .entries
+                        .iter()
+                        .min_by_key(|(_, (_, seq))| *seq)
+                        .map(|(k, _)| k.clone())
+                {
+                    self.entries.remove(&oldest);
+                }
+                self.seq = self.seq.wrapping_add(1);
+                self.entries.insert(session.to_string(), (wid.to_string(), self.seq));
+            }
+            None => {
+                self.entries.remove(session);
+            }
+        }
+    }
+
+    fn get(&mut self, session: &str) -> Option<String> {
+        let next = self.seq.wrapping_add(1);
+        let entry = self.entries.get_mut(session)?;
+        self.seq = next;
+        entry.1 = next;
+        Some(entry.0.clone())
+    }
+
+    fn remove(&mut self, session: &str) {
+        self.entries.remove(session);
+    }
+}
+
 /// The host's callbacks. The host promises its context outlives the engine
 /// and that the callbacks are thread-safe (header contract).
 struct Host {
     raw: CmuxCuHost,
-    target_windows: Mutex<HashMap<String, String>>,
+    target_windows: Mutex<TargetWindows>,
 }
 unsafe impl Send for Host {}
 unsafe impl Sync for Host {}
 
 impl Host {
     fn new(raw: CmuxCuHost) -> Self {
-        Self { raw, target_windows: Mutex::new(HashMap::new()) }
+        Self { raw, target_windows: Mutex::new(TargetWindows::default()) }
     }
 }
 
@@ -268,15 +314,19 @@ impl Host {
 impl CursorSink for Host {
     fn show(&self, event: CursorEvent) {
         let session = event.session().to_string();
-        let ends =
-            matches!(event, CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. });
+        let clear_target = matches!(
+            event,
+            CursorEvent::Hide { .. }
+                | CursorEvent::Refused { ends: true, .. }
+                | CursorEvent::Look { at: None, rect: None, .. }
+        );
         let window_id = {
             let mut map = self.target_windows.lock().unwrap_or_else(PoisonError::into_inner);
-            if ends {
+            if clear_target {
                 map.remove(&session);
                 None
             } else {
-                map.get(&session).cloned()
+                map.get(&session)
             }
         };
         if let Some(f) = self.raw.cursor
@@ -294,17 +344,7 @@ impl CursorSink for Host {
 
     fn set_target_window(&self, session: &str, window_id: Option<&str>) {
         let mut map = self.target_windows.lock().unwrap_or_else(PoisonError::into_inner);
-        match window_id {
-            Some(wid) => {
-                if map.len() >= 64 && !map.contains_key(session) {
-                    map.clear();
-                }
-                map.insert(session.to_string(), wid.to_string());
-            }
-            None => {
-                map.remove(session);
-            }
-        }
+        map.set(session, window_id);
     }
 }
 
