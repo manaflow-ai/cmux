@@ -2,14 +2,17 @@ import CoreGraphics
 import Foundation
 
 /// The wire of the Rust ops `sidebar_region_layout` and `sidebar_band_heights`
-/// (cmux-layout-reducer `sidebar_region_layout.rs`): snake_case keys, sections in the layout document's own shape.
+/// (cmux-layout-reducer `sidebar_region_layout.rs`) and `sidebar_region_sections`
+/// (`sidebar_region_sections.rs`): snake_case keys, sections in the layout document's own shape.
 nonisolated enum RustSidebarRegion {
-    static let layoutOp = "sidebar_region_layout", heightsOp = "sidebar_band_heights"
+    static let layoutOp = "sidebar_region_layout", heightsOp = "sidebar_band_heights", sectionsOp = "sidebar_region_sections"
 
-    struct Rect: Decodable {
+    struct Rect: Codable {
         var x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat
 
         var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
+        init(_ r: CGRect) { x = r.origin.x; y = r.origin.y; width = r.size.width; height = r.size.height }
     }
 
     struct Metrics: Encodable {
@@ -37,11 +40,22 @@ nonisolated enum RustSidebarRegion {
     }
 
     /// A row: `kind` (header, item, tile, chip, app), its item (none for a header or an app) and its section.
-    struct Row: Decodable {
+    struct Row: Codable {
         var kind: String
         var item: String?
         var section: String
         var frame: Rect
+
+        init(_ row: SidebarRegionRow) {
+            frame = Rect(row.frame)
+            switch row.kind {
+            case let .header(s): (kind, item, section) = ("header", nil, s.rawValue)
+            case let .app(s): (kind, item, section) = ("app", nil, s.rawValue)
+            case let .item(id, s): (kind, item, section) = ("item", id.rawValue, s.rawValue)
+            case let .tile(id, s): (kind, item, section) = ("tile", id.rawValue, s.rawValue)
+            case let .chip(id, s): (kind, item, section) = ("chip", id.rawValue, s.rawValue)
+            }
+        }
 
         var swiftValue: SidebarRegionRow? {
             let s = LayoutSectionID(section)
@@ -57,10 +71,17 @@ nonisolated enum RustSidebarRegion {
         }
     }
 
-    struct Layout: Decodable {
+    struct Layout: Codable {
         var rows: [Row], cards: [Rect], tiledCards: [Int], cardSections: [String]
         var separators: [Rect], separatorKeys: [String], sectionFrames: [Rect], sectionIDs: [String]
         var height: CGFloat, cappedHeight: CGFloat
+
+        init(_ l: SidebarRegionLayout) {
+            rows = l.rows.map(Row.init); cards = l.cards.map(Rect.init); tiledCards = l.tiledCards.sorted()
+            cardSections = l.cardSections.map(\.rawValue); separators = l.separators.map(Rect.init)
+            separatorKeys = l.separatorKeys; sectionFrames = l.sectionFrames.map(Rect.init)
+            sectionIDs = l.sectionIDs.map(\.rawValue); height = l.height; cappedHeight = l.cappedHeight
+        }
 
         enum CodingKeys: String, CodingKey {
             case rows, cards, tiledCards = "tiled_cards", cardSections = "card_sections", separators
@@ -122,4 +143,62 @@ nonisolated enum RustSidebarRegion {
     }
 
     struct Heights: Decodable { var above: CGFloat, below: CGFloat }
+
+    /// A question to `sidebar_region_sections`: `rule` names it, and each rule sends only its own fields.
+    struct SectionsRequest: Encodable {
+        var rule: String
+        var sections: [LayoutSection]?
+        var room: String?
+        var region: SidebarRegion?
+        var hidden: [String]?
+        var apps: [String]?
+        var subject: Subject?
+        var x: CGFloat?
+        var y: CGFloat?
+        var layout: Layout?
+        var section: String?
+    }
+
+    /// A region drag's subject: `{"item": id}` or `{"section": id}`.
+    struct Subject: Encodable {
+        var item: String?
+        var section: String?
+
+        init(_ subject: SidebarRegionDragSubject) {
+            switch subject {
+            case let .item(id): item = id.rawValue
+            case let .section(id): section = id.rawValue
+            }
+        }
+    }
+
+    struct SectionsReply: Decodable { var sections: [LayoutSection]?, below: [LayoutSection]?, frame: Rect? }
+
+    static func ask(_ request: SectionsRequest) -> SectionsReply? {
+        RustSidebarClient.call(sectionsOp, request, as: SectionsReply.self)
+    }
+
+    static func bands(_ sections: [LayoutSection], room: String?) -> (above: [LayoutSection], below: [LayoutSection]) {
+        guard let reply = ask(SectionsRequest(rule: "bands", sections: sections, room: room)) else { return ([], []) }
+        return (reply.sections ?? [], reply.below ?? [])
+    }
+
+    static func appSections(_ sections: [LayoutSection], region: SidebarRegion, room: String?) -> [LayoutSection] {
+        ask(SectionsRequest(rule: "app_sections", sections: sections, room: room, region: region))?.sections ?? []
+    }
+
+    static func presenting(_ sections: [LayoutSection], hidden: Set<LayoutItemID>, apps: Set<String>) -> [LayoutSection]? {
+        ask(SectionsRequest(rule: "presenting", sections: sections, hidden: hidden.map(\.rawValue).sorted(),
+                            apps: apps.sorted()))?.sections
+    }
+
+    static func move(_ subject: SidebarRegionDragSubject, at point: CGPoint, display: SidebarRegionLayout,
+                     sections: [LayoutSection]) -> [LayoutSection]? {
+        ask(SectionsRequest(rule: "move", sections: sections, subject: Subject(subject), x: point.x, y: point.y,
+                            layout: Layout(display)))?.sections
+    }
+
+    static func frame(of section: LayoutSectionID, in layout: SidebarRegionLayout) -> CGRect? {
+        ask(SectionsRequest(rule: "frame", layout: Layout(layout), section: section.rawValue))?.frame?.cgRect
+    }
 }
