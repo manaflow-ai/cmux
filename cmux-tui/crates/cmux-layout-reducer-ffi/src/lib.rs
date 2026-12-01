@@ -619,6 +619,9 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     /// A number, as Swift's `JSONValue` sends one (tests; the clock when absent).
                     #[serde(default)]
                     now_ms: Option<f64>,
+                    /// Explicit Claude auth choice (`"team"` or `"own"`), matching a home chat.
+                    #[serde(default)]
+                    claude_auth: Option<String>,
                 }
                 use cmux_cloud_start_core::spare_shapes;
                 let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
@@ -647,9 +650,13 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     )
                 });
                 let setup_files: Vec<&str> = setup.iter().map(|f| f.path.as_str()).collect();
+                let command = spare_shapes::warm_home_command_for(
+                    &shapes,
+                    &setup,
+                    request.claude_auth.as_deref(),
+                );
                 serde_json::to_vec(&serde_json::json!({
-                    "command": spare_shapes::warm_home_command_with(&shapes, &setup),
-                    "shapes": shapes, "setupFiles": setup_files,
+                    "command": command, "shapes": shapes, "setupFiles": setup_files,
                 }))
                 .map_err(|_| ERR_INVALID)?
             }
