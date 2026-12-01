@@ -2067,7 +2067,7 @@ The phone's link line names the path: "WireGuard direct", "WireGuard relay
 (and the same for WebRTC's TURN). cmux-mobile-host reports the path as
 `direct`, `turn`, `turn-tls`, `hop`, `https-relay` or `none` (`phone_up`, `phone_path`).
 
-## Tailscale-only links (`tailnet`; added 2026-11-23, backward compatible)
+## Tailscale-only links (`tailnet`, `tailnet-v1`; added 2026-11-23, backward compatible)
 
 Settings → Transport → **Tailscale only**: the phone reaches its Macs at their
 tailnet addresses through the Tailscale app's VPN, and cmux's own WireGuard, STUN,
