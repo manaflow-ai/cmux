@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextPages
+import CmuxNextWakeups
 
 /// Where the New Tab spare waits for Cmd-T: in its target pane's content host itself (tabs-keep-speed, cmux#71602).
 ///
@@ -51,7 +52,7 @@ public final class AgentPaneSpareStage {
         (self.host, self.view, self.parking) = (host, view, parking)
         let sentinel = StagedLeaveSentinel(window: window) { [weak self] in
             // Next turn: AppKit is mid-removal of the host's subtree now; the spare goes back before any idle work.
-            DispatchQueue.main.async { [weak self] in self?.leftWindow() }
+            MainDelivery().later { [weak self] in self?.leftWindow() }
         }
         view.addSubview(sentinel)
         self.sentinel = sentinel
