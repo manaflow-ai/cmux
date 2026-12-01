@@ -82,10 +82,11 @@
   outline: 2px solid color-mix(in srgb, var(--agent-text) 45%, transparent);
   outline-offset: 1px;
 }
+/* The question card's 4 px between rows (questionCard.css .acpmux-question-rows). */
 .acpmux-next-step__answers {
   display: flex;
   flex-direction: column;
-  gap: var(--grid-half-step);
+  gap: var(--ds-space-1);
 }
 .acpmux-next-step__answer {
   display: flex;
@@ -159,12 +160,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The typed answer: the question card's last row (questionCard.css .acpmux-question-footer). */
+/* The typed answer: the question card's last row (questionCard.css .acpmux-question-footer), with its
+   2 px of caret room at the sides. */
 .acpmux-next-step__other input {
   flex: 1;
   min-width: 0;
-  margin: 0;
-  padding: 0;
+  margin: 0 calc(-1 * var(--grid-half-step));
+  padding: 0 var(--grid-half-step);
   border: 0;
   outline: none;
   background: transparent;
@@ -213,4 +215,22 @@
   font-size: var(--text-body);
   letter-spacing: var(--text-body--letter-spacing);
   line-height: var(--text-body--line-height);
+}
+/* The ask's tag (NextStepCard.tsx `chip`): the hat's tag chip (hatQuestions.css
+   .acpmux-hat-questions__tag), inline before the question's first word, on the inset level. */
+.acpmux-next-step__tag {
+  display: inline-block;
+  max-width: 40%;
+  margin-right: var(--ds-space-2, 8px);
+  overflow: hidden;
+  padding: 0 var(--ds-space-1, 4px);
+  border-radius: var(--ds-radius-md, 6px);
+  background: var(--ds-surface-inset);
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  letter-spacing: normal;
+  line-height: var(--text-caption--line-height);
+  text-overflow: ellipsis;
+  vertical-align: 1px;
+  white-space: nowrap;
 }
