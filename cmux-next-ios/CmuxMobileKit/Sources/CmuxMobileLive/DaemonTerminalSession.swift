@@ -436,6 +436,14 @@ public final class DaemonTerminalSession: TerminalSession {
     /// that is out may have looked for the link before it came, so one that ends waiting for the
     /// link attaches again at once instead of waiting for a link that is already here.
     private var reconnectWhileAttaching = false
+    /// When the attach out now started (``now``'s clock).
+    private var attachStartedAt: TimeInterval?
+    /// Which `attach()` owns `attaching`: one restarted as stalled (``reconnect()``) leaves it to the new one.
+    private var attachRun = 0
+    /// ``reconnect()`` restarts an attach out this long or longer, when ``restartsStalledAttach`` is on.
+    static let stalledAttachAge: TimeInterval = 6
+    /// Off by default until a real-phone run (`LinkMachine.restartStalledAttemptKey`).
+    var restartsStalledAttach = UserDefaults.standard.bool(forKey: LinkMachine.restartStalledAttemptKey)
     /// The daemon said the surface is gone (`detached`): never reattach.
     private var ended = false
     /// Attached to the surface now.
@@ -1018,6 +1026,12 @@ public final class DaemonTerminalSession: TerminalSession {
         // then waited for a link that had come already: the terminal page drew its skeleton
         // for good (Aziz's TestFlight build, 2026-11-25). Remember it instead.
         if attaching {
+            // Retry on a hung attach (an open or a reply that never comes): start it again instead
+            // of waiting on it (Leo, 2026-12-01: "anyways it mostly just doesnt load").
+            if restartsStalledAttach, let started = attachStartedAt, now() - started >= Self.stalledAttachAge {
+                restartStalledAttach()
+                return
+            }
             reconnectWhileAttaching = true
             return
         }
@@ -1028,6 +1042,22 @@ public final class DaemonTerminalSession: TerminalSession {
         }
         gaveUpRetry?.cancel()
         gaveUpRetry = nil
+        handler?(.connection(connectionState))
+        Task { await attach() }
+    }
+
+    /// Drops the attach out now (its late result is ignored by its epoch) and attaches again.
+    private func restartStalledAttach() {
+        log.notice("surface \(self.surface, privacy: .public): attach out \(self.now() - (self.attachStartedAt ?? self.now()), privacy: .public) s, restarting it")
+        attachEpoch &+= 1
+        attaching = false
+        reconnectWhileAttaching = false
+        if let client = self.client { self.client = nil; Task { await client.close() } }
+        eventTask?.cancel()
+        eventTask = nil
+        inbox?.close()
+        inbox = nil
+        heldEvents = nil
         handler?(.connection(connectionState))
         Task { await attach() }
     }
@@ -1470,13 +1500,19 @@ public final class DaemonTerminalSession: TerminalSession {
         attaching = true
         reconnectWhileAttaching = false
         awaitingReplay = false
+        attachRun &+= 1
+        let run = attachRun
+        attachStartedAt = now()
         // A park closes this attach's channel; one shown again while it was
         // still out attaches once it has settled.
         let epoch = attachEpoch
         defer {
-            attaching = false
-            if epoch != attachEpoch, !parked, handler != nil, !attached, !ended {
-                Task { await attach() }
+            // Restarted as stalled (`restartStalledAttach`): the attach after it owns the state.
+            if run == attachRun {
+                attaching = false
+                if epoch != attachEpoch, !parked, handler != nil, !attached, !ended {
+                    Task { await attach() }
+                }
             }
         }
         // A history fetch: the attach it replaces is live on this daemon.
@@ -1907,7 +1943,8 @@ public final class DaemonTerminalSession: TerminalSession {
             inbox = nil
             Task { [weak self] in await self?.attach() }
         } catch {
-            heldEvents = nil
+            // A restarted stalled attach's late failure leaves the new attach's held events alone.
+            if run == attachRun { heldEvents = nil }
             // Parked under this attach: the park closed its channel, and the
             // page attaches again when it is shown (`defer` above).
             guard epoch == attachEpoch else { return }

@@ -745,7 +745,8 @@ extension LiveCoordinator {
             store.handleMacData(.connecting, macID: macID)
             bindWorkspaces(session, servedLink)
         } else {
-            session.link.send(.foreground)
+            // `.foreground` unless `restartStalledAttempt` is on and a dial is stuck (LinkMachine).
+            session.link.send(.userRetry)
         }
     }
 

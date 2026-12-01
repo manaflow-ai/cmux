@@ -223,6 +223,34 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         print("LINK_RECOVERY silent_drop_ms=\(milliseconds(drop.duration(to: clock.now)))")
     }
 
+    /// The real controller on a test clock: the first dial hangs to its 25 s budget, the person
+    /// presses Retry 10 s in. With `restartStalledAttempt` the dial starts again and connects;
+    /// without it the Retry is `.foreground`, a no-op while connecting (Leo, 2026-12-01: "still
+    /// connecting to [a Mac]").
+    @Test(arguments: [false, true]) func retryRestartsAHungDialOnlyWithTheFlag(flag: Bool) async throws {
+        let clock = LinkTestClock()
+        let budget = LinkTestClock.Instant(offset: .seconds(25))
+        let dialer = HangingFirstDialer(clock: clock, until: budget)
+        let controller = LinkController(transport: .wireGuard, dialer: dialer, clock: clock, beat: .off) { _ in "token" }
+        controller.restartsStalledAttempt = flag
+        controller.endpoint = {
+            LinkEndpoint(baseURL: URL(string: "https://example.invalid")!, teamID: "t", deviceID: "d", macDeviceID: $0)
+        }
+        controller.send(.target(.init(macID: "m", name: "Mac", isOnline: true)))
+        defer { controller.send(.target(nil)); clock.stop() }
+        try await eventually { clock.isSleeping(until: budget) }
+        clock.advance(by: .seconds(10))
+        controller.send(.userRetry)
+        if flag {
+            try await eventually { controller.phase.isConnected }
+            #expect(dialer.dials == 2)
+        } else {
+            #expect(controller.phase == .connecting(.wireGuard, attempt: 1))
+            #expect(dialer.dials == 1)
+            #expect(clock.isSleeping(until: budget), "the hung dial is still the one out")
+        }
+    }
+
     private func milliseconds(_ duration: Duration) -> Double {
         Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
     }
@@ -320,5 +348,24 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         _ = machine.handle(.target(.init(macID: "m", name: "Mac", isOnline: true)))
         _ = machine.handle(.dialSucceeded(generation: machine.generation, path: .direct))
         #expect(machine.handle(.resume) == [.probe(generation: machine.generation)])
+    }
+}
+
+/// The first dial waits on the test clock until `until`, then times out; later ones connect at once.
+private final class HangingFirstDialer: MacLinkDialer, @unchecked Sendable {
+    let clock: LinkTestClock
+    let until: LinkTestClock.Instant
+    private let lock = NSLock()
+    private var count = 0
+    var dials: Int { lock.withLock { count } }
+    init(clock: LinkTestClock, until: LinkTestClock.Instant) {
+        self.clock = clock
+        self.until = until
+    }
+    func dial(_ endpoint: LinkEndpoint, transport: TransportKind, accessToken: String) async throws -> any MacLink {
+        let number = lock.withLock { count += 1; return count }
+        guard number == 1 else { return RecoveryLink(immediatelyConnected: true) }
+        try await clock.sleep(until: until)
+        throw LinkError(code: "timeout", message: "dial timed out")
     }
 }

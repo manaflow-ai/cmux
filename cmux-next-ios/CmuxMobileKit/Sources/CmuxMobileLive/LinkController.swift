@@ -40,6 +40,11 @@ public final class LinkController {
     @ObservationIgnored private var machine: LinkMachine
     /// Bumped by every dial, close and wait the machine starts.
     public var dialGeneration: Int { machine.generation }
+    /// ``LinkMachine/restartsStalledAttempt``, set from `restartStalledAttempt` at init (tests set it).
+    var restartsStalledAttempt: Bool {
+        get { machine.restartsStalledAttempt }
+        set { machine.restartsStalledAttempt = newValue }
+    }
     /// The Mac holds the current link while the app is suspended.
     public var isParked: Bool { machine.isParked }
     /// The app is in the background as far as this link knows (`.background` until `.resume`).
@@ -51,6 +56,9 @@ public final class LinkController {
     /// The last dial was refused with 401: the next dial mints a fresh token.
     @ObservationIgnored private var refreshTokenNextDial = false
     @ObservationIgnored private let clock: any Clock<Duration>
+    /// Reads `clock` as instants: each event's time for the machine (``LinkMachine/handle(_:at:)``).
+    @ObservationIgnored private let instants: ClockInstants
+    @ObservationIgnored private let startedAt: ContinuousClock.Instant
     /// Settings → Transport → Align Keepalives: the heartbeat's beats.
     @ObservationIgnored private let beat: KeepaliveBeat
     /// Every dial, phase, probe, drop and roam, for connectivity telemetry (team: verbose).
@@ -178,8 +186,12 @@ public final class LinkController {
         if UserDefaults.standard.bool(forKey: LinkMachine.fastForegroundRetryKey) {
             machine.useFastForegroundRetry(seed: UInt64.random(in: .min ... .max))
         }
+        machine.restartsStalledAttempt = UserDefaults.standard.bool(forKey: LinkMachine.restartStalledAttemptKey)
         self.dialer = dialer
         self.clock = clock
+        let instants = ClockInstants(clock)
+        self.instants = instants
+        startedAt = instants.now()
         self.beat = beat
         self.events = LinkConnectivityEvents(telemetry: telemetry)
         self.accessToken = accessToken
@@ -313,14 +325,14 @@ public final class LinkController {
             log.info("park lapsed while away")
             _ = machine.handle(.parkLapsed)
         }
-        let effects = machine.handle(event)
+        let effects = machine.handle(event, at: startedAt.duration(to: instants.now()))
         switch event {
         case .linkDropped(_, let reason), .probeFailed(_, let reason):
             if wasConnected, !machine.phase.isConnected { onSignal?(.dropped(reason: reason)) }
         default:
             break
         }
-        quickProbe = (event == .foreground || isResume) && effects.contains { if case .probe = $0 { true } else { false } }
+        quickProbe = (event == .foreground || event == .userRetry || isResume) && effects.contains { if case .probe = $0 { true } else { false } }
         if target != machine.target {
             target = machine.target
         }
