@@ -86,7 +86,7 @@ impl std::error::Error for DaemonBusy {}
 /// earlier was counted. Releasing the reservation (a cancel, the
 /// requester's disconnect) lowers it (`Mux::settle_idle_stop_fence`).
 pub(super) fn check(mux: &Arc<Mux>, requester: u64) -> anyhow::Result<()> {
-    let clients = mux.control_clients.other_clients(requester);
+    let clients = mux.control_clients().other_clients(requester);
     // Only for what a refusal says: read before the registry lock (the
     // state lock is never taken under it here).
     let (unplaced, _) = mux.unplaced_and_placed_terminals();
@@ -114,7 +114,7 @@ pub(super) fn check(mux: &Arc<Mux>, requester: u64) -> anyhow::Result<()> {
         // under the registry lock `Mux::settle_idle_stop_fence` takes: a
         // reservation released before this (its client disconnected) raises
         // no fence; one released after it lowers the fence there.
-        if !mux.control_clients.daemon_handoff_pending_for(requester) {
+        if !mux.control_clients().daemon_handoff_pending_for(requester) {
             anyhow::bail!(
                 "the stop was cancelled while the daemon checked that it was idle, so it keeps running"
             );

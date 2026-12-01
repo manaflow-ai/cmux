@@ -41,6 +41,10 @@ concurrency:
   group: cmux-next-base-linux-${{ github.ref_name }}
   cancel-in-progress: false
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   linux:
     # One leg per step-table job; each routes, retries and records its own tip, so a red leg never widens the other's
@@ -51,13 +55,20 @@ jobs:
         include:
           - job: linux
             name: base linux
+            minutes: 330
           - job: web-browser
             name: base web-browser
+            minutes: 85
     name: ${{ matrix.name }}
     if: github.repository_owner == 'manaflow-ai'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # pr-pipeline.yml's bound for the linux job (the larger of the two): every step of either job can run here.
-    timeout-minutes: 85
+    # web-browser: pr-pipeline.yml's bound for its job. linux: its 23 `alone` steps run one at a time and, with
+    # CI_RUN_ALONE_ON_RED below, every one of them runs on a red base. At 85 min no linux leg finished after
+    # cmux#64297 (11-28 10:05Z): run 46192610419 ended its non-alone steps at 36 min, spent 13 min on
+    # web-lint-hook-tests and 28 min on acpmux-icount (a cold `gate` build), and was cut inside memory-per-item
+    # with 14 alone steps left, so the leg never recorded a green tip, never named a red, and routed every step
+    # again on the next run. 330 min holds the alone steps' observed cost plus the one re-run of failed steps.
+    timeout-minutes: ${{ matrix.minutes }}
     permissions:
       actions: read
       contents: read
@@ -71,6 +82,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      # The pool admits a job on one job's need (17 GiB). The linux leg is not one job's: every step of the table
+      # on a red base, cold cargo `gate` builds among them, for up to 80 minutes. Run 46206931100 (job
+      # 141171770222, cmux-runner-pool-c1f-0313-2, 11-29 00:58Z) ran the VM's disk to zero: "No space left on
+      # device" on /home/runner2/actions-runner/_diag, the log stopped 25 min in and the leg ended red with no
+      # step named. Declare this leg's need like the package legs do. Never fails the leg.
+      # Why: scripts/ci/pool-disk-need.sh
+      - name: Make room for this leg on a pool runner
+        if: matrix.job == 'linux' && runner.environment == 'self-hosted'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bash scripts/ci/pool-disk-need.sh 45
       - name: List the paths changed since the last green run
         timeout-minutes: 4
         env:
@@ -79,7 +101,7 @@ jobs:
           TABLE_JOB: ${{ matrix.job }}
         run: |
           recorded=""
-          if timeout 60 git fetch --quiet --no-tags --depth=1 origin "refs/cmux-ci/base-$TABLE_JOB-tip/$GITHUB_REF_NAME" 2>/dev/null; then
+          if timeout 60 git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "refs/cmux-ci/base-$TABLE_JOB-tip/$GITHUB_REF_NAME" 2>/dev/null; then
             recorded="$(git show FETCH_HEAD:tip 2>/dev/null | head -c 40 || true)"
           fi
           if [[ "$recorded" =~ ^[0-9a-f]{40}$ ]]; then
@@ -117,7 +139,7 @@ jobs:
             since="$PUSH_BEFORE"
             from="tip before this push (the last green run could not be read)"
           fi
-          if [[ "$since" =~ ^[0-9a-f]{40}$ ]] && git fetch --quiet --no-tags --depth=1 origin "$since"; then
+          if [[ "$since" =~ ^[0-9a-f]{40}$ ]] && git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$since"; then
             git diff --name-only --no-renames -z "$since" HEAD > "$RUNNER_TEMP/changed-paths.txt"
             echo "PATHS_FILE=$RUNNER_TEMP/changed-paths.txt" >> "$GITHUB_ENV"
             echo "SINCE_SHA=$since" >> "$GITHUB_ENV"
@@ -128,8 +150,20 @@ jobs:
       - name: Run the routed ${{ matrix.job }} steps (ci/steps.toml)
         env:
           TABLE_JOB: ${{ matrix.job }}
+          # The base has no re-run that fixes a red, so an `alone` step (ios-matrix-protocol and the other long
+          # ones) runs here even after a blocking step failed. Without it, a base red since 11-26 14:51Z on
+          # unrelated steps (vendored-agent-cursor first) skipped ios-matrix-protocol on every run, and the
+          # E0063 break from cmux#54233 + cmux#54390 stayed unseen for 8 h 49 min until the nightly.
+          CI_RUN_ALONE_ON_RED: "1"
+          # Those alone steps (28 of 15 to 65 minutes) fill no 85-minute job: after cmux#64297 every run was
+          # cancelled at the timeout and showed no verdict. On a red job they run, one turn of the order a run,
+          # until a deadline: 55 minutes into this step for the first pass, 78 for the re-run (CI_ALONE_DEADLINE,
+          # scripts/ci/ci_steps.py), which leaves the job's last minutes to the steps after it.
+          CI_ALONE_TURN: ${{ github.run_number }}
         run: |
+          start="$(date +%s)"
           set +e
+          export CI_ALONE_DEADLINE=$(( start + 55 * 60 ))
           ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} 2>&1 | tee "$RUNNER_TEMP/linux-first.log"
           first="${PIPESTATUS[0]}"
           set -e
@@ -146,13 +180,55 @@ jobs:
             only=()
           fi
           echo "::notice::Failed once, running once more: $again"
-          if ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${only[@]}"; then
+          export CI_ALONE_DEADLINE=$(( start + 78 * 60 ))
+          set +e
+          ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${only[@]}" 2>&1 | tee "$RUNNER_TEMP/linux-second.log"
+          second="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$second" -eq 0 ]]; then
             echo "::warning title=Flaky on the base::Failed once and passed when run again, so the base is not red: $again"
             echo "Failed once and passed when run again (flaky, the base is not red): $again" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          echo "::error::Failed twice on this tip: $again"
+          # Only the steps that failed on the second pass too are red. Run 46298104797 (11-29 20:09Z) failed 20 steps
+          # first and 11 again, yet named all 20 here, so 9 timeouts under the first pass's load read as red.
+          twice="$(sed -n 's/^::error .*::step \([^ ]*\) \(exited\|ran past\) .*/\1/p' "$RUNNER_TEMP/linux-second.log" | sort -u | paste -sd, -)"
+          if [[ -z "$twice" ]] || grep -qE '^::error .*::step (setup|tool) \(' "$RUNNER_TEMP/linux-second.log"; then
+            # The second pass failed in setup or named no step: every step it was to run counts as failed twice.
+            twice="$again"
+          elif [[ ${#only[@]} -gt 0 ]]; then
+            flaky="$(comm -23 <(tr , '\n' <<<"$again" | sort -u) <(tr , '\n' <<<"$twice" | sort -u) | paste -sd, -)"
+            if [[ -n "$flaky" ]]; then
+              echo "::warning title=Flaky on the base::Failed once and passed when run again, so they are not red: $flaky"
+              echo "Failed once and passed when run again (flaky, not red): $flaky" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "::error::Failed twice on this tip: $twice"
+          echo "Failed twice on this tip (the base is red): $twice" >> "$GITHUB_STEP_SUMMARY"
           exit 1
+      # The record job learns which legs passed from these markers, not from the REST jobs list: that read
+      # shares the installation's hourly quota and answered HTTP 403 on all 4 tries in run 46206931100
+      # (11-29 03:09-03:12Z), so the green 'base web-browser' tip went unrecorded. Artifacts ride the
+      # runner's own token.
+      - name: Mark this leg green for the record job
+        if: success()
+        timeout-minutes: 3
+        # The file carries the leg's name: the record job's download puts a lone artifact's files straight into its
+        # path (run 46291399110, 11-29 18:57Z: "Starting download of artifact to: .../green", no base-green-JOB/
+        # directory), so a name held only by the artifact's directory was lost and the green web-browser tip
+        # went unrecorded as "No leg passed on this tip".
+        run: printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/green-tip-$TABLE_JOB"
+        env:
+          TABLE_JOB: ${{ matrix.job }}
+      - name: Upload the green marker
+        if: success()
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: base-green-${{ matrix.job }}
+          path: ${{ runner.temp }}/green-tip-${{ matrix.job }}
+          retention-days: 1  # retention-class: handoff
+          if-no-files-found: error
       - name: Name the merges since the last green tip
         if: failure()
         timeout-minutes: 3
@@ -187,35 +263,42 @@ jobs:
     name: record the green tips
     # The table legs hold no write token while they run the base's code. This job runs none of it: it writes
     # one ref per green leg outside refs/heads, which starts no workflow. When it fails the run's legs keep their
-    # verdicts and the next run routes as it did before this job existed. It reads which legs passed from this
-    # run's own job list (a matrix leg has no output of its own).
+    # verdicts and the next run routes as it did before this job existed. It reads which legs passed from the
+    # base-green-JOB markers they upload (a matrix leg has no output of its own); a leg that failed or was cut
+    # uploads none.
     needs: linux
     if: ${{ always() && github.repository_owner == 'manaflow-ai' }}
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
+    # The markers' download takes seconds, its pushes up to 120 s each.
+    timeout-minutes: 10
     permissions:
-      actions: read
       contents: write
     steps:
+      - name: Read which legs passed
+        # Matches nothing when no leg passed; the step after says so.
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: base-green-*
+          path: green
+          # One layout for one leg or two: every marker lands as green/green-tip-JOB.
+          merge-multiple: true
       - name: Write each green leg's tip under refs/cmux-ci/base-JOB-tip
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          green="$(python3 - <<'PY'
-          import json, os, urllib.request
-          url = (f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/"
-                 f"{os.environ['GITHUB_RUN_ID']}/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}/jobs?per_page=100")
-          request = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
-                                                         "Accept": "application/vnd.github+json"})
-          with urllib.request.urlopen(request, timeout=30) as answer:
-              jobs = json.load(answer).get("jobs") or []
-          for job in jobs:
-              name = str(job.get("name") or "")
-              if name in ("base linux", "base web-browser") and job.get("conclusion") == "success":
-                  print(name.removeprefix("base "))
-          PY
-          )"
+          # Before, the legs were read from the REST jobs list, which answered HTTP 403 (the installation's
+          # shared quota) in 2 of 3 runs on 11-28 (46147369726, 46154621189) and on all 4 tries in 46206931100.
+          green=""
+          for marker in green/green-tip-*; do
+            [[ -f "$marker" ]] || continue
+            [[ "$(head -c 40 "$marker")" == "$GITHUB_SHA" ]] || { echo "::warning::$marker names another tip; skipped"; continue; }
+            green+="${marker#green/green-tip-} "
+          done
+          if [[ -z "$green" && -d green ]] && find green -type f | grep -q .; then
+            echo "::warning::Markers downloaded but none matched green/green-tip-JOB: $(find green -type f | tr '\n' ' ')"
+          fi
           [[ -n "$green" ]] || { echo "::notice::No leg passed on this tip; nothing to record."; exit 0; }
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           for job in $green; do

@@ -267,8 +267,8 @@ fn clear_partial_writes_older(dir: &Path, older_than: Duration) -> (u64, u64) {
                 (std::fs::remove_file(&path).is_ok(), meta.len())
             };
             if ok {
-                removed.0 += 1;
-                removed.1 += bytes;
+                removed.0 = removed.0.saturating_add(1);
+                removed.1 = removed.1.saturating_add(bytes);
             }
         }
     }
@@ -278,8 +278,8 @@ fn clear_partial_writes_older(dir: &Path, older_than: Duration) -> (u64, u64) {
         let pack = keep.with_extension("pack");
         let bytes = std::fs::metadata(&pack).map(|m| m.len()).unwrap_or(0);
         if std::fs::remove_file(&keep).is_ok() {
-            removed.0 += 1;
-            removed.1 += bytes;
+            removed.0 = removed.0.saturating_add(1);
+            removed.1 = removed.1.saturating_add(bytes);
         }
     }
     removed
@@ -440,6 +440,12 @@ const NO_ROOM_RETRY: Duration = Duration::from_secs(6 * 60 * 60);
 /// The marker a finished full fill leaves in a mirror: from then on a missing want is a short
 /// incremental fetch away, so it is fetched before the clone is served.
 const FILLED: &str = "cmux-filled";
+/// The marker a mirror gets when this machine clones its repository partially (`--filter`): such
+/// a machine keeps only its own partial copy, so the cache keeps no pack and starts no full fill of
+/// that repository (manaflow-ai/cmux's full mirror is about 11 GiB; a Cloud machine's disk is
+/// 20 GiB, Leo 2026-11-25: "isn't 20gb a bit... too limited?"). It answers from a full mirror
+/// it already has, and from peers; everything else goes to upstream.
+const PARTIAL_ONLY: &str = "cmux-partial-only";
 /// One background full fill's bound; a fill cut here leaves what it already kept, and the next
 /// miss after `FILL_RETRY` starts another from there.
 const FILL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -578,6 +584,23 @@ impl Mirrors {
 
     pub fn filled(dir: &Path) -> bool {
         dir.join(FILLED).is_file()
+    }
+
+    /// Whether this machine clones the repository partially (`PARTIAL_ONLY`).
+    pub fn partial_only(dir: &Path) -> bool {
+        dir.join(PARTIAL_ONLY).is_file()
+    }
+
+    /// Marks the repository partial-only here (`PARTIAL_ONLY`); a filled mirror is left as it is.
+    pub fn mark_partial_only(dir: &Path) {
+        if Self::filled(dir) || Self::partial_only(dir) {
+            return;
+        }
+        if std::fs::create_dir_all(dir).is_ok()
+            && std::fs::write(dir.join(PARTIAL_ONLY), b"").is_ok()
+        {
+            eprintln!("git-cache: {} is cloned partially here: no full mirror kept", dir.display());
+        }
     }
 
     async fn init(dir: &Path) -> bool {
@@ -797,6 +820,9 @@ impl Mirrors {
     /// already kept or fetched, so a cut fill's next start fetches only what is still missing.
     /// The clone that asked never waits on it.
     pub fn fill_later(&self, dir: PathBuf, upstream_url: String, authorization: Option<Vec<u8>>) {
+        if Self::partial_only(&dir) {
+            return;
+        }
         let now = std::time::Instant::now();
         {
             let mut fills = self.fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -819,8 +845,8 @@ impl Mirrors {
             }
         }
         let lock = self.lock(&dir);
+        let keep_lock = self.keep_lock(&dir);
         let fills = self.fills.clone();
-        let scope = self.scope.clone();
         let http = self.http.clone();
         self.scope.spawn_until_cancelled("fill mirror", async move {
             let mut refused = false;
@@ -893,8 +919,13 @@ impl Mirrors {
                 if ok {
                     let _ = std::fs::write(dir.join(FILLED), b"");
                     Self::drop_kept_refs(&dir).await;
-                    if fresh {
-                        Self::bitmap_later(&scope, dir.clone());
+                    let plan =
+                        if fresh { Consolidate::Full } else { consolidation(&pack_sizes(&dir)) };
+                    if plan != Consolidate::None {
+                        // No keep writes while git rewrites the packs: a failed keep clears every
+                        // partial write, the repack's own `.tmp-*` pack among them.
+                        let _keeps = keep_lock.lock().await;
+                        Self::consolidate(&dir, plan).await;
                     }
                 }
                 (ok, fetched == Fetched::NoRoom)
@@ -1045,26 +1076,93 @@ impl Mirrors {
         }
     }
 
-    /// After a mirror's first fill: one pack with a bitmap, so a clone from it reuses the pack
-    /// instead of counting objects. Beside serving (git swaps packs atomically), at low priority.
-    fn bitmap_later(scope: &cmux_scope::Scope, dir: PathBuf) {
-        scope.spawn_until_cancelled("repack with bitmap", async move {
-            // `repack -a -d` writes the new pack beside the old ones before it drops them.
-            let need = pack_bytes(&dir);
-            if !crate::room::has_room_for(&dir, need) {
-                eprintln!(
-                    "git-cache: repack not started: {}",
-                    crate::room::why_not_for(&dir, need)
-                );
-                return;
-            }
-            let mut cmd = low_priority_git();
-            cmd.arg("-C").arg(&dir).args(["repack", "-a", "-d", "-q", "--write-bitmap-index"]);
-            if !status_ok_watched(cmd, "repack", FILL_TIMEOUT, Some(floor_watch(&dir))).await {
-                clear_partial_writes(&dir);
-            }
-        });
+    /// Rewrites the mirror's packs as `plan` says, under the mirror's lock (the caller holds it
+    /// and the keep lock): no fetch, keep or fill runs beside it, so none of their failures can
+    /// clear the repack's `.tmp-*` pack mid-write. gcp-codex-lane-5, 2026-11-28 13:33: the only
+    /// repack, spawned beside serving after the first fill, failed "unable to rename temporary
+    /// file" and never ran again, and the mirror grew to 73 packs, 20.6 GiB.
+    async fn consolidate(dir: &Path, plan: Consolidate) {
+        let sizes = pack_sizes(dir);
+        let largest = sizes.iter().copied().max().unwrap_or(0);
+        // A repack writes its new pack beside the old ones before it drops them.
+        let need = match plan {
+            Consolidate::None => return,
+            Consolidate::Full => pack_bytes(dir),
+            Consolidate::Geometric => sizes.iter().sum::<u64>().saturating_sub(largest),
+        };
+        if !crate::room::has_room_for(dir, need) {
+            eprintln!("git-cache: repack not started: {}", crate::room::why_not_for(dir, need));
+            return;
+        }
+        let before = pack_bytes(dir);
+        let mut cmd = low_priority_git();
+        cmd.arg("-C").arg(dir);
+        match plan {
+            Consolidate::Full => cmd.args(["repack", "-a", "-d", "-q", "--write-bitmap-index"]),
+            _ => cmd.args(["repack", "-d", "-q", "--geometric=2"]),
+        };
+        if status_ok_watched(cmd, "repack", FILL_TIMEOUT, Some(floor_watch(dir))).await {
+            eprintln!(
+                "git-cache: {} repacked ({plan:?}): {} packs, {} MiB -> {} packs, {} MiB",
+                dir.display(),
+                sizes.len(),
+                before >> 20,
+                pack_sizes(dir).len(),
+                pack_bytes(dir) >> 20
+            );
+        } else {
+            clear_partial_writes(dir);
+        }
     }
+}
+
+/// How a filled mirror's packs are rewritten after a fill. Every fill of a filled mirror adds
+/// one increment pack (gcp-codex-lane-5, 2026-11-28: 72 in 8 hours, 3.5 GiB beside the 17 GiB
+/// pack), and `gc.auto=0` means git never rolls them up; a whole kept or refetched clone adds
+/// the repository again (fs-agent-lane-20: 77.7 GB for a 17 GiB repository).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Consolidate {
+    None,
+    /// Roll the small packs into one (`repack --geometric=2`); the big pack stays as it is.
+    Geometric,
+    /// One pack with a bitmap (`repack -a -d`): drops what several packs hold twice.
+    Full,
+}
+
+/// Increment packs a mirror keeps before they are rolled up.
+const MAX_PACKS: usize = 16;
+
+/// What a mirror whose unkept packs are `sizes` bytes needs: `Full` once the packs beside the
+/// largest hold a quarter of its size (a second copy of the repository, or a day of increments),
+/// `Geometric` past `MAX_PACKS` packs, else nothing.
+fn consolidation(sizes: &[u64]) -> Consolidate {
+    let largest = sizes.iter().copied().max().unwrap_or(0);
+    let rest = sizes.iter().sum::<u64>().saturating_sub(largest);
+    if sizes.len() >= 2 && rest > largest / 4 {
+        Consolidate::Full
+    } else if sizes.len() > MAX_PACKS {
+        Consolidate::Geometric
+    } else {
+        Consolidate::None
+    }
+}
+
+/// Sizes of the mirror's `objects/pack/*.pack` files git may rewrite (no `.keep` beside them).
+fn pack_sizes(dir: &Path) -> Vec<u64> {
+    let pack = dir.join("objects").join("pack");
+    let Ok(entries) = std::fs::read_dir(&pack) else { return vec![] };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let name = path.file_name()?.to_str()?;
+            (name.starts_with("pack-")
+                && name.ends_with(".pack")
+                && !path.with_extension("keep").exists())
+            .then(|| e.metadata().ok().map(|m| m.len()))
+            .flatten()
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1078,6 +1176,28 @@ mod tests {
         assert_ne!(m.dir("team-1", "o/r"), m.dir("team-2", "o/r"));
         let odd = m.dir("../x", "o/r");
         assert!(odd.starts_with("/c/") && !odd.to_string_lossy().contains(".."));
+    }
+
+    #[tokio::test]
+    async fn a_partially_cloned_repository_is_never_filled() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned());
+        let dir = m.dir("machine", "manaflow-ai/cmux");
+        Mirrors::mark_partial_only(&dir);
+        assert!(Mirrors::partial_only(&dir));
+        m.fill_later(dir.clone(), "http://127.0.0.1:9/never".to_owned(), None);
+        assert!(!m.filling(&dir), "a partial-only repository started a full fill");
+        assert!(!dir.join("objects").exists(), "a partial-only repository got a mirror");
+    }
+
+    #[test]
+    fn a_filled_mirror_is_not_marked_partial_only() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("r.git");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILLED), b"").unwrap();
+        Mirrors::mark_partial_only(&dir);
+        assert!(!Mirrors::partial_only(&dir));
     }
 
     #[test]
@@ -1104,6 +1224,64 @@ mod tests {
         );
         assert_eq!(api_size_bytes(b"{}"), None);
         assert_eq!(api_size_bytes(b"not json"), None);
+    }
+
+    #[test]
+    fn a_filled_mirror_rolls_up_its_increments_and_drops_a_second_copy() {
+        const G: u64 = 1 << 30;
+        const M: u64 = 1 << 20;
+        assert_eq!(consolidation(&[]), Consolidate::None);
+        assert_eq!(consolidation(&[17 * G]), Consolidate::None);
+        // A few increments beside the big pack wait.
+        assert_eq!(consolidation(&[17 * G, 50 * M, 8 * M, 115 * M]), Consolidate::None);
+        // gcp-codex-lane-5, 2026-11-28: 72 increments, 3.5 GiB, beside the 17 GiB pack.
+        let mut lane5 = vec![17 * G];
+        lane5.extend(std::iter::repeat_n(50 * M, 72));
+        assert_eq!(consolidation(&lane5), Consolidate::Geometric);
+        // fs-agent-lane-20: the repository several times over.
+        assert_eq!(consolidation(&[17 * G, 17 * G, 17 * G, 16 * G]), Consolidate::Full);
+        assert_eq!(consolidation(&[17 * G, 5 * G]), Consolidate::Full);
+    }
+
+    #[tokio::test]
+    async fn a_consolidation_leaves_one_pack_and_counts_no_kept_one() {
+        let up = tempfile::tempdir().unwrap();
+        sh_git(up.path(), &["init", "-q", "-b", "main"]);
+        let mirror = tempfile::tempdir().unwrap();
+        sh_git(mirror.path(), &["init", "-q", "--bare"]);
+        let url = up.path().to_str().unwrap().to_owned();
+        for i in 0..4 {
+            std::fs::write(up.path().join("a"), format!("{i}").repeat(4096)).unwrap();
+            sh_git(up.path(), &["add", "a"]);
+            sh_git(
+                up.path(),
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-q",
+                    "-m",
+                    &i.to_string(),
+                ],
+            );
+            sh_git(
+                mirror.path(),
+                &["-c", "fetch.unpackLimit=1", "fetch", "-q", &url, "+refs/heads/*:refs/heads/*"],
+            );
+        }
+        let n = packs(mirror.path()).len();
+        assert!(n >= 3, "{n} packs");
+        assert_eq!(pack_sizes(mirror.path()).len(), n);
+        Mirrors::consolidate(mirror.path(), Consolidate::Full).await;
+        assert_eq!(packs(mirror.path()).len(), 1);
+        assert_eq!(sh_git(mirror.path(), &["rev-list", "--count", "main"]), "4");
+        // A pack with a `.keep` beside it is not counted as one git may rewrite.
+        let one = mirror.path().join("objects/pack").join(&packs(mirror.path())[0]);
+        std::fs::write(one.with_extension("keep"), b"operator").unwrap();
+        assert!(pack_sizes(mirror.path()).is_empty());
+        sh_git(mirror.path(), &["fsck", "--no-progress"]);
     }
 
     #[tokio::test]
