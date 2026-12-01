@@ -326,13 +326,19 @@ cmux_ci() {
   "$ci" "$@"
 }
 
-# The Mac build's job, submitted once per tag and head (its id saved in $STATE/cmux-job).
+# The Mac build's job, submitted once per tag and head (its id saved in $STATE/cmux-job). A saved job that
+# ended without a good build is set aside and submitted again: its terminal receipt says so when this tool's
+# wait read the end, else the fleet's own state does. A run stopped while the job still queued writes no
+# receipt, and the fleet cancels a job nobody reads for 8 h ("expired unread"); the next run resumed it,
+# waited on a job that had already ended, and reported BLOCKED (gcp-default-1121, 2026-11-30).
 fleet_submit_mac() {
   if [[ -s "$STATE/cmux-job" ]]; then
     MAC_JOB="$(cat "$STATE/cmux-job")"
-    if [[ -f "$STATE/cmux-terminal.json" ]] && grep -Eq '"state": *"(failed|cancelled)"' "$STATE/cmux-terminal.json"; then
+    if { [[ -f "$STATE/cmux-terminal.json" ]] && grep -Eq '"state": *"(failed|cancelled)"' "$STATE/cmux-terminal.json"; } ||
+      { [[ ! -f "$STATE/cmux-terminal.json" ]] && fleet_job_ended "$MAC_JOB"; }; then
+      echo "==> Mac build: fleet job $MAC_JOB ended without a build; submitting it again"
       mv "$STATE/cmux-job" "$STATE/cmux-job.$MAC_JOB.failed"
-      mv "$STATE/cmux-terminal.json" "$STATE/cmux-terminal.$MAC_JOB.json"
+      [[ ! -f "$STATE/cmux-terminal.json" ]] || mv "$STATE/cmux-terminal.json" "$STATE/cmux-terminal.$MAC_JOB.json"
       MAC_JOB=""
     else
       echo "==> Mac build: resuming fleet job $MAC_JOB"
@@ -401,6 +407,12 @@ mac_promote() {
   else
     echo "==> Mac build: promote refused (--urgent); it keeps its place"
   fi
+}
+
+# The fleet job ended without a good build (its own state, as sim_step_ended reads a step's).
+fleet_job_ended() {
+  [[ -n "${1:-}" ]] || return 1
+  cmux_ci status "$1" 2>/dev/null | grep -Eq '"state": *"(failed|cancelled|timeout|timed_out)"'
 }
 
 # The simulator step's key for this head. The controller answers a key with the step it already
@@ -742,7 +754,7 @@ mac_start() {
     { REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app has no build space of its own (${MAC_BUILD_SPACE:-the default space})"; return 1; }
   local account
   account="$(mac_py account "$MAC_SOCKET" --timeout 120)" ||
-    { REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app is not signed in (it signs in from ~/.secrets/cmuxterm-dev.env as ~/.config/cmux/dev-account)"; return 1; }
+    { REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app is not signed in (it signs in from ~/.secrets/cmuxterm-dev.env as ~/.config/cmux-next/dev-account)"; return 1; }
   mac_check_backend || { REPORT_MAC="$REPORT_MAC; BLOCKED: Cloud backend ($REPORT_BACKEND_MAC)"; return 1; }
   if [[ "$account" != "$PERSONAL_ACCOUNT" ]]; then
     REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app is signed in as $account, not the personal account $PERSONAL_ACCOUNT"

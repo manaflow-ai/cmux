@@ -1,6 +1,8 @@
 # cmux agent notes
 
-Rules for every session; detail is on the linked pages ([map](#where-the-rest-lives)): read one before changing its area. Maintainers' notes: their private docs.
+Rules for every session; detail is on the linked pages ([map](#where-the-rest-lives)): read one before changing its area.
+Maintainers' notes live in private docs; the commands below describe the contributor workflow, while maintainer
+agents use the equivalent private workflow.
 
 **On your own machine** (any contributor's agent; all rules apply):
 - Build on your own Mac, a tagged build, never over the installed cmux: `./scripts/setup.sh` once, then `CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag <tag>`. Python in `scripts/`, `tests/` runs directly; `cmux-tui/` takes a focused `cargo test`.
@@ -35,7 +37,7 @@ Put it in your running cmux and use it (screenshot, video, click) before compile
 
 ## CI, review and merge
 
-Into `feat-cmux-next` merge your own PR pinned (`gh pr merge N --squash --match-head-commit <sha>`) once it adds no red; review runs beside. Into `main`: a review SHIP at the head. Never `--admin`. Tests go beside the code's tests; a new PR job gets a router map entry (`scripts/ci/job_inputs.py fix` marks a missed one runs-always). [CI coverage](skills/cmux-testing/references/pr-ci-coverage.md), [landing](docs/ci/landing.md).
+Into `feat-cmux-next` merge your own PR pinned (`gh pr merge N --squash --match-head-commit <sha>`) once it adds no red; review runs beside. Into `main` the same, pinned: green CI of its own diff, no review SHIP. Never `--admin`. Tests go beside the code's tests; a new PR job gets a router map entry (`scripts/ci/job_inputs.py fix` marks a missed one runs-always). [CI coverage](skills/cmux-testing/references/pr-ci-coverage.md), [landing](docs/ci/landing.md).
 
 ## Settings on every surface
 
