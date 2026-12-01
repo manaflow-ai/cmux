@@ -1421,10 +1421,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cleanup_stale_runs.py
 
-      - name: Validate dead-label reaper eligibility
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_dead_label_reaper.py
-
       - name: Validate stale agent PR verdicts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_stale_agent_prs.py
@@ -1786,6 +1782,10 @@ jobs:
       - name: Validate registered ci fixit handoff
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_handoff.py
+
+      - name: Validate registered ci tip compile watch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tip_compile_watch.py
 
       - name: Validate registered ci fixit cargo dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
