@@ -45,6 +45,8 @@ import {
 } from "./turns";
 import { FailedCount } from "./FailedCount";
 import { useExperimentSwitch } from "../../../experiments/switches";
+import { COLD_RETURN_SWITCH, idleSpan } from "./coldReturn";
+import { compactTokens } from "./compactionNoteModel";
 import { stoppedTurnLook } from "./stoppedTurn.experiment";
 import { turnCopyText } from "./turnCopy";
 import { workedLine } from "./workedLine.experiment";
@@ -463,6 +465,8 @@ export function ToolRows({
 export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const t = useT();
   const messages = useContext(PresentationContext) === "messages";
+  // Settings > Advanced > Experiments > Cold Return Insight (off by default; coldReturn.ts).
+  const coldReturnOn = useExperimentSwitch(COLD_RETURN_SWITCH);
   const {
     fork,
     forkSeq,
@@ -712,6 +716,14 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
           {!messages && !failed && <ReplyTime at={row.at} />}
         </MessageFooterRow>
       </div>
+      {coldReturnOn && row.coldReturn && (
+        <div className="cv-cold-return" data-testid="cold-return-insight">
+          {t("turn.coldReturnInsight", {
+            tokens: compactTokens(row.coldReturn.rewritten),
+            idle: idleSpan(row.coldReturn.idleMs),
+          })}
+        </div>
+      )}
       {!messages && timeline.panel}
     </>
   );

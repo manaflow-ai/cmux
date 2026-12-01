@@ -1,0 +1,17 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.experiments.coldReturnInsight.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show when a turn wrote a large chat's context to the cache again after an idle past the cache lifetime, and how to avoid it."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

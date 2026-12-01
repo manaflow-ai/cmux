@@ -1167,6 +1167,27 @@
             "context",
             "tokens"
           ]
+        },
+        {
+          "key": "experiments.coldReturnInsight",
+          "note": "Show a note under a turn that wrote a large context to the prompt cache again after an idle past the cache lifetime.",
+          "title": {
+            "key": "settings.experiments.coldReturnInsight",
+            "text": "Cold Return Insight"
+          },
+          "help": {
+            "key": "settings.experiments.coldReturnInsight.help",
+            "text": "Show when a turn wrote a large chat's context to the cache again after an idle past the cache lifetime, and how to avoid it."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "usage",
+            "efficiency",
+            "cache",
+            "idle",
+            "tokens"
+          ]
         }
       ]
     }

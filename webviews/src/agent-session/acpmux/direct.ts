@@ -28,6 +28,7 @@ import { extraFoldersParam, summaryExtraFolders, type ExtraFolderDraft } from ".
 import { parseJsonObjectFrame } from "../../protocol/jsonFrame";
 import { isRetryContinuation, subagentRetryNotice } from "./subagents/retryState";
 import { CACHE_EXPIRY_REASON, isCacheCompaction } from "./conversation/cacheCompaction";
+import { coldReturnOf } from "./conversation/coldReturn";
 import type { SwitchPort } from "./harnessSwitch";
 import { OlderPageDelay } from "./conversation/olderPageDelay";
 import { answeredBy, promptAuthor, queuedAuthor, type Participant } from "./multiplayer/participants";
@@ -1560,6 +1561,8 @@ export class AcpmuxDirectClient {
   private turnTokens: number | undefined;
   /// Output vs read split while every call named both (claude_stdio/inbound.rs); unset once one didn't.
   private turnTokenSplit: TurnTokenSplit | undefined;
+  /// When the last turn read in record order ended (`turn_result`), for coldReturn.ts's idle gap.
+  private lastTurnEndAtMs: number | undefined;
   /// First seq with usage (attach page's first record if older exist, else 0); turns before it
   /// stay unset. Infinity until attach replies: early live events aren't whole turns.
   private usageFromSeq = Infinity;
@@ -10767,6 +10770,12 @@ export class AcpmuxDirectClient {
         // The summary the turn's end drew, if any: the result takes its place and start.
         const endDrawn = event.kind === "turn_result" ? this.rows.get(summaryId) : undefined;
         const resultStartedAtMs = turnStartedAtMs ?? endDrawn?.turnStartedAtMs;
+        // An older page folds in out of record order: its turns' gaps are not known, so only live order counts.
+        const coldReturn =
+          event.kind === "turn_result" && this.foldingBelow === undefined
+            ? coldReturnOf(this.lastTurnEndAtMs, resultStartedAtMs, resultTokens)
+            : undefined;
+        if (event.kind === "turn_result" && this.foldingBelow === undefined) this.lastTurnEndAtMs = event.at;
         if (event.kind === "turn_result")
           this.rows.set(summaryId, {
             id: summaryId,
@@ -10780,6 +10789,7 @@ export class AcpmuxDirectClient {
             ...(turnId ? { turnId } : {}),
             ...this.turnTotals(event.at, endedTurnStartedAt),
             ...(event.kind === "turn_result" && resultTokens ? { tokens: resultTokens } : {}),
+            ...(event.kind === "turn_result" && coldReturn ? { coldReturn } : {}),
             status,
             ...(continued ? { continued } : {}),
             // An agent that could not start ends its turn with `error` and no `errorText` (acpmux

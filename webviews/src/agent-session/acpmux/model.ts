@@ -644,6 +644,9 @@ export type AcpmuxRow = {
   /// A turn summary's tokens, when the harness reported them on `turn_result` (Claude Code: its main
   /// loop's, acpmux hub/turn_usage.rs).
   tokens?: TurnTokenSplit;
+  /// A turn summary's cold return (conversation/coldReturn.ts): its prompt came after the cache lifetime
+  /// idle and the turn wrote its large context again. Drawn only under experiments.coldReturnInsight.
+  coldReturn?: { idleMs: number; rewritten: number };
   /// A turn summary's checkpoints, when acpmux recorded them (changes/turnCheckpointSource.ts).
   checkpoint?: SummaryCheckpoint;
   /// A sent prompt's images, as named in acpmux's user_message (hub/prompt_images.rs).

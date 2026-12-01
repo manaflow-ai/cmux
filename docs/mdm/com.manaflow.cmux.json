@@ -4990,6 +4990,12 @@
       "title" : "Cloud Toggle",
       "type" : "boolean"
     },
+    "experiments.coldReturnInsight" : {
+      "default" : false,
+      "description" : "Show when a turn wrote a large chat's context to the cache again after an idle past the cache lifetime, and how to avoid it.",
+      "title" : "Cold Return Insight",
+      "type" : "boolean"
+    },
     "experiments.compactionThresholdInsight" : {
       "default" : false,
       "description" : "Show when Claude automatically compacted a chat and how to lower the context it carries between turns.",

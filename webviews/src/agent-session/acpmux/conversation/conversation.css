@@ -9885,3 +9885,11 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   border-radius: var(--surface-card-radius);
   background: var(--ds-surface-card);
 }
+
+/* Cold Return Insight (Experiments, coldReturn.ts): one quiet line under the turn's footer. */
+.cv-cold-return {
+  margin-top: 2px;
+  color: var(--cv-muted, var(--muted-foreground));
+  font-size: 12px;
+  line-height: 16px;
+}
