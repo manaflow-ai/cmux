@@ -770,6 +770,29 @@ def daemon_callers(rows: list[dict], minutes: float, ask=ask_socket) -> list[dic
     return out
 
 
+# An idle app's clients reconnect to or reread from its daemon at most this often (per minute, per client and method).
+# Leo, 2026-12-01: "but the rendering shouldn't affect them". Hidden chat pages whose link dropped asked again
+# every few seconds, each time a full host lookup, a person-key enroll and a reread of their chat: 12 to 34 asks a
+# minute per method, hundreds of MB of answers per 10 minutes, while every chat waited on capacity.
+IDLE_REASK_PER_MIN = 1.0
+IDLE_REASK_METHODS = frozenset({"initialize", "_acpmux/status", "_acpmux/person_enroll", "_acpmux/connections",
+                                "_acpmux/events", "_acpmux/watch", "_acpmux/sessions"})
+
+
+def idle_reasks(entries: list[dict], budget: float = IDLE_REASK_PER_MIN) -> list[dict]:
+    """The (client, method) pairs of `daemon_callers` that asked an idle daemon more than `budget` times a minute:
+    reconnects (`initialize`), host lookups, enrolls and rereads. An idle app asks none of them on a timer."""
+    over = []
+    for entry in entries:
+        for caller in (entry.get("callers") or {}).get("callers") or []:
+            for method in caller.get("methods") or []:
+                rate = method.get("perMinute") or 0
+                if method.get("method") in IDLE_REASK_METHODS and rate > budget:
+                    over.append({"pid": entry.get("pid"), "client": caller.get("client"), "origin": caller.get("origin"),
+                                 "method": method["method"], "per_minute": rate})
+    return sorted(over, key=lambda row: -row["per_minute"])
+
+
 def top_lines(pids: list[int]) -> str:
     """`top` idle wakeups (idlew) and CPU of PIDS over one 5 s sample, as a cross-check."""
     if not pids:
@@ -991,6 +1014,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="after each window: one IDLE-CPU-WINDOW line per daemon and `sample` of the busiest process")
     parser.add_argument("--budget-cpu", type=float, default=1.0, help="CPU %% of one core per daemon process")
     parser.add_argument("--budget-wakeups", type=float, default=1.0, help="wakeups per second per daemon process")
+    parser.add_argument("--budget-reasks", type=float, default=IDLE_REASK_PER_MIN,
+                        help="reconnects, host lookups, enrolls and rereads per minute per client and method "
+                             "(idle_reasks)")
     parser.add_argument("--cef-switches", default=BENCH_CEF_SWITCHES,
                         help="extra Chromium switches, colon-separated (CMUX_NEXT_CEF_EXTRA_SWITCHES; development "
                              f"bundles of DEBUG builds); default {BENCH_CEF_SWITCHES} (see BENCH_CEF_SWITCHES), "
@@ -1182,6 +1208,9 @@ def main(argv: list[str] | None = None) -> int:
         result["daemon_callers"] = daemon_callers(rows, args.minutes)
         for entry in result["daemon_callers"]:
             log("IDLE-CPU-DAEMON-CALLERS " + json.dumps(entry, sort_keys=True)[:6000])
+        result["idle_reasks"] = idle_reasks(result["daemon_callers"], args.budget_reasks)
+        for row in result["idle_reasks"]:
+            log("IDLE-CPU-REASK " + json.dumps(row, sort_keys=True))
         result["chromium_dirs"] = chromium_dirs(Path(env["HOME"]))
         log("IDLE-CPU-CHROMIUM-DIRS " + json.dumps(result["chromium_dirs"][:24]))
         for index, groups in enumerate(threads):
@@ -1226,7 +1255,9 @@ def main(argv: list[str] | None = None) -> int:
         over = [row for row in rows if DAEMON_KINDS.match(row["kind"])
                 and (row["cpu_pct"] > args.budget_cpu or row["wakeups_per_s"] > args.budget_wakeups)]
         result["over_budget"] = [{k: row[k] for k in ("kind", "pid", "cpu_pct", "wakeups_per_s")} for row in over]
-        verdict["status"] = 1 if over else 0
+        # A client that keeps reconnecting or rereading fails too, whatever the CPU it cost on this Mac.
+        result["over_budget"] += [dict(row, kind="reask") for row in result.get("idle_reasks") or []]
+        verdict["status"] = 1 if result["over_budget"] else 0
         writers = state.get("writers")
         if writers is not None:
             result["writers"]["writes"] = writer_writes(writer_dir)
