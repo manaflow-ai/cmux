@@ -104,10 +104,11 @@ def dispatch(head_sha, request_id, producer_sha, controller, token, *, read=read
     run_id = response.get("workflow_run_id")
     if type(run_id) is not int or run_id <= 0:
         raise NoVerdict("dispatch returned no exact workflow_run_id; no run discovery is permitted")
-    # One immutable identity read, not a status loop. If main moved after checkout,
-    # fail closed instead of executing one revision and trusting another producer.
-    run = read(f"{api}/actions/runs/{run_id}", token=token)
-    check_run(run, run_id, producer_sha)
+    # No GitHub read of the new run: right after the dispatch it answered 404, then 403
+    # (cmux#62287 runs 46250597638, 46251450857), and the gate had no verdict. The
+    # controller checks the same identity (id, producer SHA, main, workflow_dispatch,
+    # workflow path, repository, attempt 1) on every read that carries the run, and
+    # success needs that run, so a moved main still fails closed.
     waiter(controller, run_id, producer_sha)
     return {"producer_run": str(run_id), "producer_sha": producer_sha, "request_id": request_id}
 
@@ -122,6 +123,10 @@ def main():
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             output.write("".join(f"{key}={value}\n" for key, value in values.items()))
         return 0
+    except urllib.error.HTTPError as error:
+        where = urllib.parse.urlsplit(error.url or "")
+        print(f"::error::Snapshot infrastructure/no verdict: HTTP {error.code} from {where.netloc}{where.path}: {error.reason}")
+        return 2
     except (NoVerdict, OSError, ValueError, KeyError, urllib.error.URLError) as error:
         print(f"::error::Snapshot infrastructure/no verdict: {error}")
         return 2

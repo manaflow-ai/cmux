@@ -1832,7 +1832,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         for name in ("pick-nightly-app-runner", "pick-classic-prepare-runner"):
             runs_on = jobs[name]["runs-on"]
             self.assertIn("github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64'", runs_on, name)
-            self.assertTrue(runs_on.rstrip("} ").endswith("'blacksmith-2vcpu-ubuntu-2404'"), name)
+            self.assertTrue(runs_on.rstrip("} ").endswith("'cmux-gcp-secret-jit-x64'"), name)
 
     def test_key_holding_linux_jobs_follow_linux_runner_through_the_bounded_selector(self) -> None:
         runs_on = {(workflow, job): line for workflow, job, line in app_key_jobs()}
