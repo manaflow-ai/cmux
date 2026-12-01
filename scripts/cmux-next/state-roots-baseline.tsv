@@ -18,7 +18,6 @@ cmux-tui/crates/acpmux/src/config.rs	1	keep	resolver: acpmux default home
 cmux-tui/crates/acpmux/src/config/folder_profiles.rs	1	move	unreviewed at S7 (cx-is1kf.8)
 cmux-tui/crates/acpmux/src/config/profiles.rs	1	move	unreviewed at S7 (cx-is1kf.8)
 cmux-tui/crates/acpmux/src/daemon.rs	1	move	unreviewed at S7 (cx-is1kf.8)
-cmux-tui/crates/acpmux/src/hub/turns.rs	1	move	unreviewed at S7 (cx-is1kf.8)
 cmux-tui/crates/acpmux/src/peer.rs	1	keep	~/.acpmux on a remote SSH host
 cmux-tui/crates/acpmux/src/hand/policy.rs	1	keep	security classifier keyword, not a filesystem state root
 cmux-tui/crates/cmux-agent-pane-policy/src/build_identity.rs	2	keep	resolver: build_identity
@@ -50,3 +49,4 @@ cmux-tui/crates/cmux-home-rules/src/chief_home/migration.rs	1	keep	reads the old
 cmux-tui/crates/cmux-critpath/src/main.rs	1	keep	dev analysis CLI (Leo #55582): reads acpmux session logs under ~/.acpmux/sessions by default, --root overrides; ships in no app, writes nothing there
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefHome.swift	2	keep	resolver: ChiefHome
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefMigration.swift	2	keep	reads the old per-tag Chiefs (NIGHTLY only)
+cmux-tui/crates/acpmux/src/hub/turns/prompt_blocks.rs	1	move	unreviewed at S7 (cx-is1kf.8)

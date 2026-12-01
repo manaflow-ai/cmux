@@ -46,6 +46,34 @@ fn every_shape_the_move_cannot_carry_skips() {
 }
 
 #[test]
+fn an_attached_send_runs_its_first_turn_here_whole_only_with_the_attach_flag() {
+    let mut send = plain();
+    assert!(!decide(&send).turn_end, "no files: the chat moves between tool calls");
+    send.attachments = true;
+    assert!(!decide(&send).turn_end, "flag off: as before");
+    send.attach_on = true;
+    let decided = decide(&send);
+    assert!(decided.here && decided.turn_end);
+    assert_eq!(decided.begin_flags, vec![TURN_END_FLAG.to_owned()]);
+    assert_eq!(decided.probe, "cloud hybrid gui start: here");
+    send.repository = true;
+    assert!(!decide(&send).turn_end, "not here: no driver to pass it to");
+    let mut files = plain();
+    files.attach_on = true;
+    assert!(!decide(&files).turn_end, "flag on, no files: as before");
+}
+
+#[test]
+fn attach_flag_values() {
+    for on in ["1", "true", "ON", " yes "] {
+        assert!(says_on(Some(on)));
+    }
+    for off in [None, Some("0"), Some("off"), Some(""), Some("2")] {
+        assert!(!says_on(off));
+    }
+}
+
+#[test]
 fn kill_switch_values() {
     for off in ["0", "false", "OFF", " no "] {
         assert!(says_off(Some(off)));

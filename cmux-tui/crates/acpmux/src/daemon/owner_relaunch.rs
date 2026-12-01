@@ -17,9 +17,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// The marker's file in the acpmux home.
 pub(crate) const FILE: &str = "owner-relaunch.json";
 
-/// How long a relaunch is waited for when the writer names no time.
-pub(crate) const DEFAULT_WITHIN: Duration = Duration::from_secs(60);
-
 /// The longest wait a marker can ask: a stale or hostile marker cannot keep an unused daemon.
 pub(crate) const MAX_WITHIN: Duration = Duration::from_secs(300);
 
@@ -76,6 +73,6 @@ pub(crate) fn arrived() {
     clear_in(&crate::config::home());
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "owner_relaunch_tests.rs"]
 mod tests;
