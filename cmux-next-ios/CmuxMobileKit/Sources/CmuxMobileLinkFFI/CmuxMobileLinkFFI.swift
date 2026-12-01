@@ -3826,8 +3826,9 @@ public func FfiConverterTypeFollowCamera_lower(_ value: FollowCamera) -> UInt64 
  * members' group over refreshes while it is in flight, and after the Mac's
  * yes until a refresh shows it or `GROUP_EDIT_CONFIRM_WINDOW` passes; then the Mac's
  * state wins again (another device may change it). Only the latest edit of a
- * workspace counts: a refused earlier tap does not undo a later one. Each
- * refreshed row's hold is `pending_group_edit_step`.
+ * workspace counts: a refused earlier tap does not undo a later one, and a
+ * refused latest tap goes back to what the Mac holds, not to an earlier tap
+ * the Mac never took. Each refreshed row's hold is `pending_group_edit_step`.
  */
 public protocol GroupEditLedgerProtocol: AnyObject, Sendable {
     
@@ -3853,10 +3854,14 @@ public protocol GroupEditLedgerProtocol: AnyObject, Sendable {
     func isEmpty()  -> Bool
     
     /**
-     * The Mac refused the edit: the workspaces it was still the latest edit
-     * of (those to roll back), in the order given.
+     * The Mac refused the edit. `rows` are its workspaces with the group each showed just
+     * before it. Returns the workspaces it was still the latest edit of (those to roll back),
+     * in the order given, each with the group the Mac holds: an earlier edit's group the Mac
+     * accepted, or the group shown before this run of edits, never an earlier tap the Mac
+     * refused too (eight quick folder taps, all refused when their channel closed, left the
+     * folder as the seventh tap had it, closed, while the Mac had it open; 2026-11-28).
      */
-    func refused(workspaceIds: [String], generation: UInt64)  -> [String]
+    func refused(rows: [GroupEditRow], generation: UInt64)  -> [GroupEditRow]
     
     /**
      * Forgets every edit (sign-in); generations keep counting, so a request
@@ -3883,8 +3888,9 @@ public protocol GroupEditLedgerProtocol: AnyObject, Sendable {
  * members' group over refreshes while it is in flight, and after the Mac's
  * yes until a refresh shows it or `GROUP_EDIT_CONFIRM_WINDOW` passes; then the Mac's
  * state wins again (another device may change it). Only the latest edit of a
- * workspace counts: a refused earlier tap does not undo a later one. Each
- * refreshed row's hold is `pending_group_edit_step`.
+ * workspace counts: a refused earlier tap does not undo a later one, and a
+ * refused latest tap goes back to what the Mac holds, not to an earlier tap
+ * the Mac never took. Each refreshed row's hold is `pending_group_edit_step`.
  */
 open class GroupEditLedger: GroupEditLedgerProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -3999,14 +4005,18 @@ open func isEmpty() -> Bool  {
 }
     
     /**
-     * The Mac refused the edit: the workspaces it was still the latest edit
-     * of (those to roll back), in the order given.
+     * The Mac refused the edit. `rows` are its workspaces with the group each showed just
+     * before it. Returns the workspaces it was still the latest edit of (those to roll back),
+     * in the order given, each with the group the Mac holds: an earlier edit's group the Mac
+     * accepted, or the group shown before this run of edits, never an earlier tap the Mac
+     * refused too (eight quick folder taps, all refused when their channel closed, left the
+     * folder as the seventh tap had it, closed, while the Mac had it open; 2026-11-28).
      */
-open func refused(workspaceIds: [String], generation: UInt64) -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+open func refused(rows: [GroupEditRow], generation: UInt64) -> [GroupEditRow]  {
+    return try!  FfiConverterSequenceTypeGroupEditRow.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_groupeditledger_refused(
             self.uniffiCloneHandle(),
-        FfiConverterSequenceString.lower(workspaceIds),
+        FfiConverterSequenceTypeGroupEditRow.lower(rows),
         FfiConverterUInt64.lower(generation),$0
     )
 })
@@ -27534,7 +27544,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_groupeditledger_is_empty() != 55538) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_groupeditledger_refused() != 37589) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_groupeditledger_refused() != 51551) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_groupeditledger_remove_all() != 48068) {

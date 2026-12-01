@@ -263,7 +263,6 @@
 .github/workflows/web-validation.yml
 .github/workflows/whats-new-gallery.yml
 .greptile/rules.md
-App/Main.swift
 App/main.swift
 Assets.xcassets/AppIcon-Nightly.appiconset/**
 Native/DiffSidecar/Cargo.lock
@@ -476,7 +475,6 @@ cmux-next-ios/App/CmuxMobileApp-Production.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight-Links.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight.entitlements
 cmux-next-ios/App/CmuxMobileApp.swift
-cmux-next-ios/App/Info.plist
 cmux-next-ios/App/Localizable.xcstrings
 cmux-next-ios/App/PrivacyInfo.xcprivacy
 cmux-next-ios/AppStoreReview/**
@@ -492,8 +490,6 @@ cmux-next-ios/AppStoreReview/screenshots/en-US/**
 cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/**
 cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/06-sign-in.png
 cmux-next-ios/CmuxMobileKit/Frameworks/**
-cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework/**
-cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework/Info.plist
 cmux-next-ios/CmuxMobileKit/Package.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/PreviewStorage.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
@@ -589,6 +585,7 @@ cmux-tui/crates/acpmux-standalone/Cargo.toml
 cmux-tui/crates/acpmux-tui/src/run.rs
 cmux-tui/crates/acpmux/Cargo.toml
 cmux-tui/crates/acpmux/README.md
+cmux-tui/crates/acpmux/build.rs
 cmux-tui/crates/acpmux/docs/acpmux-schema.json
 cmux-tui/crates/acpmux/spec/acpmux-protocol.json
 cmux-tui/crates/acpmux/src/agent_credentials.rs
@@ -834,7 +831,9 @@ ios/scripts/resolve_testflight_distribution.py
 ios/scripts/upload-app-store.sh
 ios/scripts/upload-testflight.sh
 ios/scripts/validate-app-store-release.sh
+mux/README.md
 mux/host/src/acpmux-client.ts
+mux/package.json
 persisted-formats/formats.toml
 plans/cmux-next/action-catalog.json
 plans/cmux-next/action-surfaces.json
@@ -1072,7 +1071,6 @@ webviews/src/agent-session/acpmux/session-info/commandRules.ts
 webviews/src/agent-session/acpmux/sessionPages.ts
 webviews/src/agent-session/acpmux/styles.css
 webviews/src/agent-session/acpmux/subagents/SubagentTray.tsx
-webviews/src/app.tsx
 webviews/src/comments/bridge.ts
 webviews/src/gallery/ENTRIES.md
 webviews/src/gallery/fixtures/markdown-showcase.md
