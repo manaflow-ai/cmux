@@ -54,11 +54,11 @@ pub fn apply(plan: &Plan, sys: &mut dyn MountSys) -> Outcome {
         return out;
     }
     let restore = |sys: &mut dyn MountSys, out: &mut Outcome| {
-        if plan.restore_shared {
-            if let Err(e) = sys.make_shared(&plan.mount) {
-                let prev = out.error.take().unwrap_or_default();
-                out.error = Some(format!("{prev}; make-shared {}: {e}", plan.mount.display()));
-            }
+        if plan.restore_shared
+            && let Err(e) = sys.make_shared(&plan.mount)
+        {
+            let prev = out.error.take().unwrap_or_default();
+            out.error = Some(format!("{prev}; make-shared {}: {e}", plan.mount.display()));
         }
     };
     let mut failed = None;
@@ -69,10 +69,10 @@ pub fn apply(plan: &Plan, sys: &mut dyn MountSys) -> Outcome {
         }
         out.carried += 1;
     }
-    if failed.is_none() {
-        if let Err(e) = sys.detach(&plan.mount) {
-            failed = Some(format!("detach {}: {e}", plan.mount.display()));
-        }
+    if failed.is_none()
+        && let Err(e) = sys.detach(&plan.mount)
+    {
+        failed = Some(format!("detach {}: {e}", plan.mount.display()));
     }
     if let Some(why) = failed {
         let mut lost = Vec::new();

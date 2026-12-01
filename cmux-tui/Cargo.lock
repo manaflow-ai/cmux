@@ -63,6 +63,7 @@ dependencies = [
  "cmux-local-auth",
  "cmux-local-url",
  "cmux-mcp-connect",
+ "cmux-move",
  "cmux-netwatch",
  "cmux-palette-ranker",
  "cmux-panic-log",

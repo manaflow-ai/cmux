@@ -878,6 +878,10 @@ pub enum Command {
     /// one stream is slow (a Cloud VM's IPv4 from GitHub). Follows redirects; checks the length
     /// and, with --sha256, the hash before the file appears at -o.
     Fetch(crate::cli::fetch::FetchArgs),
+    /// Swap a live volume (e.g. /mnt/lane-data) for a new filesystem without stopping what uses
+    /// it: every mount on it is carried over, the old one detached lazily. Prints a receipt (bytes,
+    /// seconds, pause). `--dry-run` changes nothing. Root; Linux.
+    DiskMove(crate::cli::disk_move::DiskMoveArgs),
     /// GitHub CI: wait for a workflow run (or a pull request's checks) with conditional reads
     /// that cost no quota while nothing changes (`cli/ci_wait.rs`).
     #[command(subcommand)]

@@ -33,6 +33,7 @@ pub mod daemon_service;
 pub mod daemon_stats;
 pub mod desktop;
 pub mod detach;
+pub mod disk_move;
 pub mod entry;
 pub mod errors;
 pub mod fetch;

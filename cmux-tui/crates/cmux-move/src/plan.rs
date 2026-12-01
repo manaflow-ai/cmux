@@ -125,14 +125,14 @@ pub fn plan(mounts: &[Mount], req: &SwapRequest, is_dir: &dyn Fn(&Path) -> bool)
     if new_n > 1 {
         refusals.push(format!("{} mounts are stacked at {}", new_n, req.new.display()));
     }
-    if let Some(want) = &req.expect_source {
-        if &top.source != want {
-            refusals.push(format!(
-                "{} is {}, not the expected {want}",
-                req.mount.display(),
-                top.source
-            ));
-        }
+    if let Some(want) = &req.expect_source
+        && &top.source != want
+    {
+        refusals.push(format!(
+            "{} is {}, not the expected {want}",
+            req.mount.display(),
+            top.source
+        ));
     }
     if req.new.starts_with(&req.mount) || req.mount.starts_with(&req.new) {
         refusals.push(format!(
@@ -147,14 +147,14 @@ pub fn plan(mounts: &[Mount], req: &SwapRequest, is_dir: &dyn Fn(&Path) -> bool)
             req.new.display()
         ));
     }
-    if let Some(p) = mounts.iter().find(|m| m.id == new.parent) {
-        if p.propagation == Propagation::Shared {
-            refusals.push(format!(
-                "the mount holding {} ({}) is shared, so the new filesystem cannot be moved out of it (EINVAL); stage it under a private mount",
-                req.new.display(),
-                p.mount_point.display()
-            ));
-        }
+    if let Some(p) = mounts.iter().find(|m| m.id == new.parent)
+        && p.propagation == Propagation::Shared
+    {
+        refusals.push(format!(
+            "the mount holding {} ({}) is shared, so the new filesystem cannot be moved out of it (EINVAL); stage it under a private mount",
+            req.new.display(),
+            p.mount_point.display()
+        ));
     }
 
     // Mounts below the volume: direct children are carried; the rest must descend from one.

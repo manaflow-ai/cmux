@@ -89,17 +89,15 @@ pub fn unescape(s: &str) -> OsString {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while let Some(&c) = b.get(i) {
-        if c == b'\\' {
-            if let Some(&[d0, d1, d2]) = b.get(i + 1..i + 4) {
-                let oct = |d: u8| (b'0'..=b'7').contains(&d).then(|| u32::from(d - b'0'));
-                if let (Some(x), Some(y), Some(z)) = (oct(d0), oct(d1), oct(d2)) {
-                    if let Ok(v) = u8::try_from(x * 64 + y * 8 + z) {
-                        out.push(v);
-                        i += 4;
-                        continue;
-                    }
-                }
-            }
+        let oct = |d: u8| (b'0'..=b'7').contains(&d).then(|| u32::from(d - b'0'));
+        if c == b'\\'
+            && let Some(&[d0, d1, d2]) = b.get(i + 1..i + 4)
+            && let (Some(x), Some(y), Some(z)) = (oct(d0), oct(d1), oct(d2))
+            && let Ok(v) = u8::try_from(x * 64 + y * 8 + z)
+        {
+            out.push(v);
+            i += 4;
+            continue;
         }
         out.push(c);
         i += 1;
