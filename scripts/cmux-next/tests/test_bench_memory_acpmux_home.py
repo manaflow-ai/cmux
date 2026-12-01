@@ -69,6 +69,31 @@ class DaemonSocketForHome(unittest.TestCase):
         self.assertIsNone(bm.daemon_socket_for_home("/elsewhere", rows=self.ROWS, read_env=self.ENVS.get))
 
 
+class BundleDaemonSockets(unittest.TestCase):
+    # Step 842906877aee (graceful-swap-fleet, 2026-11-30): the app's daemon (ppid the app) and an orphan of an earlier
+    # run (ppid 1), both in the bundle; the app ran with a scratch HOME, so ~/.acpmux/builds/<id> held only a stale log.
+    ROWS = [(67431, 1, "/tmp/A.app/Contents/MacOS/cmux"),
+            (67540, 1, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run"),
+            (67447, 67431, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run --ready-fd 3 --listen 127.0.0.1:0"),
+            (70000, 1, "/tmp/Other.app/Contents/Resources/bin/acpmux daemon run")]
+    ENVS = {67540: "acpmux daemon run HOME=/old ACPMUX_HOME=/old/.acpmux ACPMUX_SOCKET=/old/.acpmux/acpmux.sock",
+            67447: DAEMON,
+            70000: "acpmux daemon run HOME=/o ACPMUX_HOME=/o/.acpmux ACPMUX_SOCKET=/o/.acpmux/acpmux.sock"}
+
+    def test_the_apps_daemon_first_then_the_orphan_never_another_bundle(self):
+        self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=self.ROWS, read_env=self.ENVS.get),
+                         [SOCK, "/old/.acpmux/acpmux.sock"])
+
+    def test_a_daemon_without_the_variable_or_with_the_mcp_socket_names_nothing(self):
+        envs = {67540: "acpmux daemon run HOME=/h", 67447: "x ACPMUX_SOCKET=/h/acpmux.mcp.sock"}
+        self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=self.ROWS, read_env=envs.get), [])
+
+    def test_unreadable_env_is_skipped(self):
+        def read_env(pid):
+            raise OSError("gone")
+        self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=self.ROWS, read_env=read_env), [])
+
+
 class DaemonSocketPaths(unittest.TestCase):
     def test_the_mcp_socket_is_never_the_daemon_socket(self):
         # lsof listed the MCP endpoint first on a fleet Mac (step 3943dfe72a9f): the CLI got daemon_unreachable there.
