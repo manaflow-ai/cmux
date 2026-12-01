@@ -1,5 +1,6 @@
 // l10n-allow-file: experiment descriptions are gallery (developer tool) text, never shown in the pane.
 import { defineExperiment } from "../../../experiments/experiment";
+import { MOTION_SPRINGS, type SpringParameters } from "../../../files-panel-motion";
 import { MOTION_MS } from "../../../motion/scale.generated";
 
 /// How the prompt field's height follows its text (fieldGrowth.ts). Leo, 2026-11-07: "it's like the
@@ -44,3 +45,11 @@ export const fieldGrowthMotion = defineExperiment({
 });
 
 export type FieldGrowthArm = keyof typeof fieldGrowthMotion.arms;
+
+/** The spring arms' springs (fieldGrowth.ts draws the height on them); `ease` and `instant` have none.
+ *  test/composer-geometry-stable.test.ts reads the shipped arm's to bound one frame's step. */
+export const FIELD_GROWTH_SPRINGS: Partial<Record<FieldGrowthArm, SpringParameters>> = {
+  snap: { response: 0.05, dampingFraction: 1 },
+  spring: MOTION_SPRINGS.move,
+  soft: { response: 0.24, dampingFraction: 1 },
+};

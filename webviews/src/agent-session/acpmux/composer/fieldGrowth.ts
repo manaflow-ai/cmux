@@ -3,10 +3,10 @@ import type { EditorView } from "@milkdown/kit/prose/view";
 import { FIELD_GROWTH_EVENT, TILE_SHAPE_EVENT, markGrowthPending, type FieldGrowthDetail } from "./fieldGrowthEvent";
 import { experimentArm } from "../../../experiments/experiment";
 import { SETTLING_SCROLLER_ATTRIBUTE } from "../../../scrollers";
-import { MOTION_SPRINGS, springCurve, type SpringParameters } from "../../../files-panel-motion";
+import { springCurve } from "../../../files-panel-motion";
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
-import { fieldGrowthMotion, type FieldGrowthArm } from "./fieldGrowth.experiment";
+import { FIELD_GROWTH_SPRINGS, fieldGrowthMotion, type FieldGrowthArm } from "./fieldGrowth.experiment";
 
 // The prompt field's height moves to its text's on one motion, not in a step per line (Leo,
 // 2026-11-07: "it's like the composer kind of doesn't grow smoothly. It grows in bursts."). The
@@ -56,13 +56,6 @@ import { fieldGrowthMotion, type FieldGrowthArm } from "./fieldGrowth.experiment
 // clear's shrink (FieldGrowthDetail.outside), and the field collapses on the rows' clock instead.
 // Nothing runs at rest: the animation, the text's observer and the motion gate's watch exist only
 // while the field moves, and all go when it lands or the editor goes.
-
-/** The spring arms' springs; `ease` and `instant` have none. */
-const SPRINGS: Partial<Record<FieldGrowthArm, SpringParameters>> = {
-  snap: { response: 0.05, dampingFraction: 1 },
-  spring: MOTION_SPRINGS.move,
-  soft: { response: 0.24, dampingFraction: 1 },
-};
 
 type Motion = {
   /** The running animation; replaced, at the same time on the same curve, when an edit keeps its end. */
@@ -149,7 +142,7 @@ export function growthHoldsText(scroller: HTMLElement): boolean {
 /** Keyframes and timing of a move from `from` to `to` px on `arm`, over at most `remaining` ms. */
 function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?: number) {
   const frame = (height: number): Keyframe => ({ height: `${height}px` });
-  const spring = SPRINGS[arm];
+  const spring = FIELD_GROWTH_SPRINGS[arm];
   if (spring) {
     // The spring sampled as height keyframes (linearly interpolated), so every engine runs it the
     // same, with no `linear()` easing (WebKit before Safari 17.2 has none).
