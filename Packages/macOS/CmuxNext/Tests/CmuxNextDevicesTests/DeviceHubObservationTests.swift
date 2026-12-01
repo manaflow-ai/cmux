@@ -98,4 +98,49 @@ import Testing
         #expect(changes["gone"] == .some(nil))
         #expect(changes["a"] == nil)
     }
+
+    /// A list read that changed only `lastSeenAt` leaves the names map alone: rebuilding it woke every tab title.
+    @Test func aListReadThatChangesOnlyLastSeenKeepsTheNames() async {
+        let devices = Locked(list(online: true, seen: 1))
+        let hub = hub(devices)
+        await hub.refreshDevices()
+        #expect(hub.deviceNames[host.id] == "Host")
+        devices.set(list(online: true, seen: 2_000_000))
+        let woke = Locked(false)
+        withObservationTracking { _ = hub.deviceNames } onChange: { woke.set(true) }
+        await hub.refreshDevices()
+        #expect(!woke.value, "a lastSeenAt-only read rebuilt deviceNames")
+    }
+
+    /// The derived state matches the list a hub starts with, and a fixture's list (written right after init).
+    @Test func theDerivedStateFollowsTheFirstList() {
+        let fresh = hub(Locked(list(online: true, seen: 1)))
+        #expect(fresh.deviceNames.isEmpty && fresh.macScreenAvailability.isEmpty && !fresh.sharesMacScreen)
+        let mac = HubDevice(id: host.id, name: "Host", platform: .macos, macScreenShared: true, online: true)
+        let fixture = DeviceHub.fixture(devices: [mac])
+        #expect(fixture.deviceNames == [host.id: "Host"])
+        #expect(fixture.macScreenAvailability == [host.id.lowercased(): true])
+    }
+
+    /// A prune for a list that a newer list replaced while its walk ran is dropped: the newer list may have put the
+    /// device back.
+    @Test func aPruneForAnOlderListIsDropped() async {
+        let hub = hub(Locked(list(online: true, seen: 1)))
+        let keep = [HubPermission(viewerId: viewer.id, scope: .full)]
+        hub.permissions = [me.id: keep]
+        let read = hub.listedRead
+        hub.afterPermissionWalk = { hub.listedRead += 1 } // a newer list (listing the viewer again) landed
+        await hub.forgetPermissions(notListedIn: [me.id, host.id], run: hub.generation, read: read)
+        #expect(hub.permissions[me.id] == keep, "a stale list pruned a device a newer list re-added")
+    }
+
+    /// A host whose list a permission read replaced while the walk ran is pruned from that newer list, not skipped.
+    @Test func aHostReadDuringTheWalkIsStillPruned() async {
+        let hub = hub(Locked(list(online: true, seen: 1)))
+        let kept = HubPermission(viewerId: host.id, scope: .view), gone = HubPermission(viewerId: viewer.id, scope: .full)
+        hub.permissions = [me.id: [gone]]
+        hub.afterPermissionWalk = { hub.permissions[me.id] = [kept, gone] } // the host's newer read, still naming the viewer
+        await hub.forgetPermissions(notListedIn: [me.id, host.id], run: hub.generation, read: hub.listedRead)
+        #expect(hub.permissions[me.id] == [kept], "the removed viewer stayed in a host list read during the walk")
+    }
 }
