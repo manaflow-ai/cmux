@@ -4,3 +4,291 @@ warning: /mnt/lane-data/checkouts/cmux/lane--daemon-restart-keeps-turns-duress/c
   * `bin` target `cmux-tui-hotpatch`
    Compiling acpmux-build-id v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-keeps-turns-duress/cmux-tui/crates/acpmux-build-id)
    Compiling acpmux v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-keeps-turns-duress/cmux-tui/crates/acpmux)
+warning: function `lists_precopy` is never used
+   --> crates/acpmux/src/cli/run/transfer.rs:343:15
+    |
+343 | pub(super) fn lists_precopy(reply: &Value, pointer: &str) -> bool {
+    |               ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `RESOLVE_DEADLINE` is never used
+   --> crates/acpmux/src/codex_cloud_auth.rs:213:7
+    |
+213 | const RESOLVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+    |       ^^^^^^^^^^^^^^^^
+
+warning: function `host_resolves` is never used
+   --> crates/acpmux/src/codex_cloud_auth.rs:222:14
+    |
+222 | pub async fn host_resolves(host: String) -> bool {
+    |              ^^^^^^^^^^^^^
+
+warning: `acpmux` (lib) generated 3 warnings
+    Finished `test` profile [optimized] target(s) in 3m 31s
+     Running tests/send_across_restart.rs (/cache/cmux-offload/cmux/.cache/cargo-target/cmux/debug/deps/send_across_restart-84b8bfe63f79ee04)
+
+running 2 tests
+test an_ephemeral_run_mid_turn_gets_its_reply_across_a_daemon_restart ... 
+thread 'an_ephemeral_run_mid_turn_gets_its_reply_across_a_daemon_restart' (2205008) panicked at crates/acpmux/tests/send_across_restart.rs:1015:5:
+the run lost its turn across the restart: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f5-f69b-74c1-b627-56f88e983b7e"
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test restarts_under_live_ephemeral_runs_cut_no_turn ... duress: 20 restarts, 60 turns in flight, 60 cut, 0 sessions left behind
+
+thread 'restarts_under_live_ephemeral_runs_cut_no_turn' (2210010) panicked at crates/acpmux/tests/send_across_restart.rs:1117:5:
+60 of 60 turns cut:
+round 0 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f5-fdc8-7107-9383-a0e79aa192af"
+
+round 0 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f5-fdc6-7431-84b2-dd8edae84560"
+
+round 0 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f5-fdc8-7107-9383-a0e8cba35202"
+
+round 1 turn 0: status ExitStatus(unix_wait_status(0))
+stdout: before-gate
+
+stderr: 
+round 1 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-0422-769b-85b3-b00bd6d66157"
+
+round 1 turn 2: status ExitStatus(unix_wait_status(0))
+stdout: before-gate
+
+stderr: 
+round 2 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-0a79-75b4-a314-0713b7c165b3"
+
+round 2 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-0a77-7413-a911-83651224f0af"
+
+round 2 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-0a77-7413-a911-8366a685dc65"
+
+round 3 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-103b-742a-aa36-ffd0be097704"
+
+round 3 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-103b-742a-aa36-ffd1e6fe70e7"
+
+round 3 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-103c-76a2-9a7c-c970543ae117"
+
+round 4 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-16a2-741b-b62d-1a766a63760c"
+
+round 4 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-16a3-7347-a3ed-996f743e1906"
+
+round 4 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-16a5-77e9-a084-23eaa8acf08a"
+
+round 5 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-1c18-75a0-a4fa-548560aad74d"
+
+round 5 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-1c18-75a0-a4fa-5483f02332f4"
+
+round 5 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-1c18-75a0-a4fa-548424dab622"
+
+round 6 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-2252-728a-85f4-10f76acf3196"
+
+round 6 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-2254-7641-87dd-b43e55b6753c"
+
+round 6 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-2253-74a9-984b-68404e2e17e9"
+
+round 7 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-27c6-707a-a2c4-05a96dd01b7b"
+
+round 7 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-27c6-707a-a2c4-05a8839a9331"
+
+round 7 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-27c6-707a-a2c4-05a75dea4f65"
+
+round 8 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-2d42-7235-87d2-b4ec0f79a7af"
+
+round 8 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-2d3c-775f-8f30-04bf17f13f58"
+
+round 8 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-2d3d-7206-b8f6-573bf0a59085"
+
+round 9 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-337d-72e9-894a-fc21cac7444f"
+
+round 9 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-337d-72e9-894a-fc228442bef5"
+
+round 9 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-337d-72e9-894a-fc237bb381cc"
+
+round 10 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-39c8-7775-a149-049e49352606"
+
+round 10 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-39c8-7775-a149-049fb7518e18"
+
+round 10 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-39c8-7775-a149-04a0701b47a1"
+
+round 11 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-4012-776c-a815-d431f01e8161"
+
+round 11 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-4012-776c-a815-d4322ed978ea"
+
+round 11 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-4012-776c-a815-d433be690c0b"
+
+round 12 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-459c-735f-9a29-8119f8583756"
+
+round 12 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-459d-71c0-9ba9-35bf54fc7647"
+
+round 12 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-459c-735f-9a29-811a61e7fe17"
+
+round 13 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-4c05-7541-a6b1-efb365186e01"
+
+round 13 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-4c06-73bc-b71c-6c9b3190f779"
+
+round 13 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-4c07-76cc-9f5f-8437257ea19b"
+
+round 14 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-526e-71c8-85c9-61cd22ab900b"
+
+round 14 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-526e-71c8-85c9-61ccf1b144d3"
+
+round 14 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-526e-71c8-85c9-61ce5fe4bf85"
+
+round 15 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-57dd-7437-891e-381c1fdcc023"
+
+round 15 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-57dd-7437-891e-381d1b6db4de"
+
+round 15 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-57dd-7437-891e-381b72deec7f"
+
+round 16 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-5d53-71cc-ae74-ea58d4dc4448"
+
+round 16 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-5d53-71cc-ae74-ea5946ae6bf6"
+
+round 16 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-5d53-71cc-ae74-ea5ab53292c8"
+
+round 17 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-6919-73ca-b82d-50e81da42be2"
+
+round 17 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-6919-73ca-b82d-50e695a577f3"
+
+round 17 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-6919-73ca-b82d-50e7df421c18"
+
+round 18 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-6f9c-7162-b67c-bc8a704af69f"
+
+round 18 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-6f9e-71b5-8e88-a4a3c86b5148"
+
+round 18 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-6f9d-7458-baa9-8cb1da1634a0"
+
+round 19 turn 0: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-751f-72a0-93f7-fd120b877846"
+
+round 19 turn 1: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-751f-72a0-93f7-fd11b9b0114d"
+
+round 19 turn 2: status ExitStatus(unix_wait_status(256))
+stdout: 
+stderr: acpmux: runtime: no session matches "01a230f6-751f-72a0-93f7-fd1354d1ed7b"
+
+FAILED
+
+failures:
+
+failures:
+    an_ephemeral_run_mid_turn_gets_its_reply_across_a_daemon_restart
+    restarts_under_live_ephemeral_runs_cut_no_turn
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 30 filtered out; finished in 34.16s
+
+error: test failed, to rerun pass `-p acpmux --test send_across_restart`
