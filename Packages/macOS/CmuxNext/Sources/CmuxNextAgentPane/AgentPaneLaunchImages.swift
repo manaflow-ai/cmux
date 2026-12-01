@@ -260,9 +260,18 @@ public final class AgentPaneLaunchImages {
         }
         for (name, data) in files {
             let url = directory.appending(path: name)
+            // A chat that sat idle encodes the same picture again: the file already holds it, so nothing is written
+            // (goal idle-gpu-disk: a save rewrote every shown chat's page while nothing changed).
+            if unchanged(url, data) { continue }
             guard (try? data.blockingWrite(to: url, options: [.atomic])) != nil else { continue }
             try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         }
+    }
+
+    /// True when the file at `url` already holds `data` (same size, same bytes): its save is skipped.
+    public nonisolated static func unchanged(_ url: URL, _ data: Data) -> Bool {
+        guard let size = (try? FileManager.checked.attributesOfItem(atPath: url.path))?[.size] as? Int, size == data.count else { return false }
+        return (try? Data(blockingContentsOf: url)) == data
     }
 
     private nonisolated static func fileName(_ key: String, scale: Int, ext: String) -> String { "\(key)@\(scale)x.\(ext)" }
