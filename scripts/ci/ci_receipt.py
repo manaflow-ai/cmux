@@ -70,6 +70,7 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_scratch  # noqa: E402
 import deadline_http  # noqa: E402
 import gh_http  # noqa: E402
 
@@ -731,36 +732,9 @@ def produce_rust_workspaces(work: Path, head: str, base: str) -> int:
 
 
 def sweep_dead_holders(prefix: str, grace_seconds: float = 600.0) -> int:
-    """Remove temp folders PREFIX* whose owner process is gone (a run killed by SIGKILL or a timeout never reached its
-    cleanup; a lane VM's acpmux session TMPDIR keeps them, ~1 GB each). No .owner-pid: judged by age. Same sweep as
-    scripts/web_lint_prepush.py's sweep_orphan_holders."""
-    import shutil
-    removed = 0
-    root = Path(tempfile.gettempdir())
-    try:
-        entries = [p for p in root.iterdir() if p.name.startswith(prefix) and p.is_dir() and not p.is_symlink()]
-    except OSError:
-        return 0
-    for holder in entries:
-        try:
-            owner = int((holder / ".owner-pid").read_text().strip())
-            try:
-                os.kill(owner, 0)
-                dead = False
-            except ProcessLookupError:
-                dead = True
-            except OSError:
-                dead = False
-        except (OSError, ValueError):
-            try:
-                dead = time.time() - holder.stat().st_mtime > grace_seconds
-            except OSError:
-                continue
-        if dead:
-            subprocess.run(["git", "worktree", "prune"], capture_output=True, check=False)
-            shutil.rmtree(holder, ignore_errors=True)
-            removed += 1
-    return removed
+    """Remove scratch folders PREFIX* whose owner process is gone (a run killed by SIGKILL or OOM never reached its
+    cleanup, ~2 GB each); see ci_scratch.sweep. Same sweep as scripts/web_lint_prepush.py's sweep_orphan_holders."""
+    return ci_scratch.sweep(prefix, grace_seconds=grace_seconds)
 
 
 def produce(args: argparse.Namespace) -> int:
@@ -775,9 +749,10 @@ def produce(args: argparse.Namespace) -> int:
             "tested: the receipt covers the commit")
     head = tested_head(repo)
     started = time.monotonic()
-    sweep_dead_holders("ci-receipt-")
-    with tempfile.TemporaryDirectory(prefix="ci-receipt-") as scratch:
-        (Path(scratch) / ".owner-pid").write_text(str(os.getpid()))
+    ci_scratch.term_runs_cleanup()
+    ci_scratch.sweep("ci-receipt-", repo)
+    scratch = ci_scratch.make_holder("ci-receipt-", repo)
+    try:
         work = Path(scratch) / "merge"
         noted = lambda reason, base="": lane_records(args) and record_miss(  # noqa: E731
             args.job, head=head, head_tree=git(repo, "rev-parse", f"{head}^{{tree}}").stdout.strip(), base=base,
@@ -796,6 +771,9 @@ def produce(args: argparse.Namespace) -> int:
                 noted(f"the {args.job} were red on the lane (exit {code})", base)
         finally:
             git(repo, "worktree", "remove", "--force", str(work), check=False)
+    finally:
+        git(repo, "worktree", "prune", check=False)
+        shutil.rmtree(scratch, ignore_errors=True)
     if code != 0:
         log(f"ci-receipt: {args.job} failed (exit {code}); no receipt")
         return code
