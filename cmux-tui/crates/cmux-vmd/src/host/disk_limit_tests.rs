@@ -1,0 +1,25 @@
+use super::*;
+
+#[test]
+fn no_limit_keeps_the_drive_body_unchanged() {
+    assert_eq!(
+        rootfs_drive(0, 0).to_string(),
+        json!({
+            "drive_id": "rootfs", "path_on_host": "rootfs.ext4", "is_root_device": true, "is_read_only": false,
+        })
+        .to_string()
+    );
+}
+
+#[test]
+fn limits_become_token_buckets() {
+    let b = rootfs_drive(200, 5000);
+    assert_eq!(
+        b["rate_limiter"]["bandwidth"],
+        json!({"size": 200_000_000u64, "refill_time": 1000})
+    );
+    assert_eq!(b["rate_limiter"]["ops"], json!({"size": 5000, "refill_time": 1000}));
+    let only_ops = rootfs_drive(0, 100);
+    assert!(only_ops["rate_limiter"].get("bandwidth").is_none());
+    assert_eq!(only_ops["rate_limiter"]["ops"]["size"], 100);
+}

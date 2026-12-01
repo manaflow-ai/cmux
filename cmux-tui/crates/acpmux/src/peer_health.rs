@@ -96,6 +96,9 @@ pub(crate) fn trim(v: Value) -> Value {
         "network",
         // AutoCloud enrollment: the placer's enrolled tier (`autocloud_enroll.rs`).
         "autoCloud",
+        // Broken harness sign-ins (`placement::sign_in`) and a missing Claude sign-in for a start
+        // from another machine (`placement::claude_signin_refusal`): placement skips the host.
+        "signIn",
     ] {
         if let Some(x) = v.get(key).filter(|x| !x.is_null()) {
             out.insert(key.to_owned(), x.clone());
@@ -178,10 +181,18 @@ pub(crate) fn wire(v: &Value) -> Value {
     }) {
         out.insert("build".into(), json!(build));
     }
+    // A Claude start from another machine cannot sign in here (`peer_status.rs`). Every lane
+    // host reaches a placer through the hub's book, which held only the fields above, so the
+    // pick's skip (`placement::claude_signin_refusal`) never saw it and sent fleet-arm helpers
+    // to hosts whose every turn failed `joined.remote_origin_no_sign_in` (2026-11-29 13:15Z,
+    // two lane hosts). Only the one fixed shape, said only when so.
+    if v.pointer("/signIn/claude/remote") == Some(&Value::Bool(false)) {
+        out.insert("signIn".into(), json!({"claude": {"remote": false}}));
+    }
     let out = Value::Object(out);
     if out.to_string().len() > WIRE_BYTES { Value::Object(Default::default()) } else { out }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_health_tests.rs"]
 mod tests;

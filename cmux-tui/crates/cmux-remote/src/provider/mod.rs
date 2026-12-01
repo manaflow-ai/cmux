@@ -15,6 +15,7 @@ mod machine_pipe;
 pub mod overlay;
 mod proxied;
 mod relay;
+#[cfg(unix)]
 pub(crate) mod socks;
 mod ssh;
 mod stream;
@@ -35,11 +36,13 @@ use crate::crypto::AuthKind;
 use crate::link::{FrameLink, LinkError};
 use crate::observability::TransportSnapshot;
 
+#[cfg(unix)]
+pub use dial::SocksDialer;
 #[cfg(feature = "wireguard-transport")]
 pub use dial::WireGuardDialer;
 pub use dial::{
     DialedIo, DialedStream, Dialer, HubClientToken, OsTcpDialer, PER_ADDRESS_CONNECT_TIMEOUT,
-    SocksDialer, TailnetDialer, resolve_dial_target,
+    TailnetDialer, resolve_dial_target,
 };
 #[cfg(feature = "iroh-transport")]
 pub use iroh::{
