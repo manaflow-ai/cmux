@@ -723,10 +723,10 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "prompt_ledger_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "trigger_delivery_tests.rs"]
 mod trigger_delivery_tests;

@@ -178,3 +178,58 @@ async fn the_freeze_rereads_only_a_checkouts_branch_and_changes() {
     assert_eq!(after.default_branch, before.default_branch);
     assert_eq!(after.top, top);
 }
+
+/// A fake daemon on `socket`: it answers `initialize`, then every other request with `answer`,
+/// or closes the connection when that is `None` (a daemon restarting under the move).
+fn fake_daemon(socket: &Path, answer: fn(&str) -> Option<Value>) -> tokio::task::JoinHandle<()> {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+    let listener = tokio::net::UnixListener::bind(socket).unwrap();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read, mut write) = stream.into_split();
+        let mut lines = BufReader::new(read).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            let Some(id) = msg.get("id").cloned() else { continue };
+            let m = msg["method"].as_str().unwrap_or_default();
+            let reply = if m == "initialize" {
+                json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": 1}})
+            } else {
+                let Some(error) = answer(m) else { return };
+                json!({"jsonrpc": "2.0", "id": id, "error": error})
+            };
+            write.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        }
+    })
+}
+
+/// Leo: "so we can move things around. so that just works". A drain's daemon restarted under it
+/// (an update) and every chat after was cut on the dead connection. A move whose daemon goes
+/// away is sent once more on the next daemon, which the rest of the drain then uses; a move the
+/// daemon refuses for any other reason is not sent again.
+#[tokio::test]
+async fn a_move_cut_by_a_daemon_restart_is_sent_again_on_the_next_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let (old_sock, next_sock) = (dir.path().join("old.sock"), dir.path().join("next.sock"));
+    let old = fake_daemon(&old_sock, |_| None);
+    let next = fake_daemon(&next_sock, |_| Some(json!({"code": -32001, "message": "no chat c1"})));
+    let mut src = Client::connect(&old_sock).await.unwrap();
+    let next_client = Client::connect(&next_sock).await.unwrap();
+    let machine = json!({"daemonId": "d-b", "host": "vm-b"});
+    let home = dir.path().to_path_buf();
+    let a = args(false, false, false);
+    let given = next_client.clone();
+    let row = one_across_restart(&mut src, "c1", &a, &home, &machine, || async { Ok(given) }).await;
+    assert!(std::sync::Arc::ptr_eq(&src, &next_client), "the drain goes on on the next daemon");
+    assert!(!row.daemon_gone, "{:?}", row.error);
+    let error = row.error.unwrap_or_default();
+    assert!(error.contains("no chat c1"), "the next daemon's answer: {error}");
+    // The next daemon's refusal is the move's answer: no third daemon is dialed.
+    let row = one_across_restart(&mut src, "c1", &a, &home, &machine, || async {
+        panic!("a refusal is not a restart")
+    })
+    .await;
+    assert!(row.error.unwrap_or_default().contains("no chat c1"));
+    old.abort();
+    next.abort();
+}
