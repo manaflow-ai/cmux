@@ -82,7 +82,7 @@ public nonisolated struct HostPressureTunables {
     /// The pressure gauges, a new dev surface: off by default, and inert while off.
     public static let gauges = Tunable<HostPressureGaugeStyle>.choice(
         "hostPressure.gauges", section, "Pressure gauges",
-        help: "Off by default. With the indicator on, the popover shows one gauge per pressure the host reports (CPU, memory, and tokens, cache and Mac slots where acpmux has a reading), as bars, segmented meters or compact chips. Off: no gauges.",
+        help: "Off by default. With the indicator on, the popover shows one gauge per pressure the host reports (CPU, memory, and tokens, cache and Mac slots where the host has a reading), as bars, segmented meters or compact chips. Off: no gauges.",
         default: .off, code: "HostPressureTunables.gauges")
 
     public static var all: [TunableDescriptor] {
