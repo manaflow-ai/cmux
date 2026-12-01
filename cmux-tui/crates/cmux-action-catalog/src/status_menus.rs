@@ -26,7 +26,9 @@ use serde_json::{Map, Value, json};
 use crate::strings::lookup;
 
 mod chat_rows;
+mod load;
 pub use chat_rows::{NAME_LIMIT, WORKSPACE_LIMIT, truncate_middle};
+pub use load::{cpu_percent, load_reply, load_title, memory_percent};
 
 /// The table the menus' own titles are in (`ProfileActions.xcstrings`).
 const TABLE: &str = "ProfileActions";
