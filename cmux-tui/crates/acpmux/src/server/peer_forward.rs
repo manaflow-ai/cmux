@@ -377,6 +377,14 @@ pub(super) async fn forward(
     {
         crate::compose_wake::sent(&peer.0.name);
     }
+    // One text from a script to the whole fleet is refused before any of it leaves.
+    if m == method::SESSION_PROMPT
+        && let Ok(key) = session_key(params)
+        && hub.resolve_remote(key).is_some()
+        && let Err(e) = super::script_fanout::check(hub, conn, params, key)
+    {
+        return Some(Err(e));
+    }
     let reply = gated(hub, conn, m, params).await;
     // A message this daemon handed to a peer's session is a cross-host send (`xhost_audit.rs`).
     // A prompt kept for its peer's link (`queue_for_link`) is sent by the outbox, which records it.
