@@ -161,6 +161,7 @@ impl Hub {
                     report: false,
                     waited: false,
                     gather: false,
+                    supersede: None,
                     watch_due: false,
                     at: now_ms(),
                     // Every exit-0 task end waits seconds (`bg_notify.rs` `end_hold`), a

@@ -898,6 +898,9 @@ fn a_refusal_record_ranks_after_the_lane_cap_and_room_and_before_the_tier() {
     let v = place_demoting(&full(), &both, Some(&reg), Work::Agent);
     assert_eq!(v["pick"], place(&full(), Some(&reg), Work::Agent)["pick"], "{v:#}");
     assert!(v["pick"].is_string(), "{v:#}");
+    // Past the room too, the pick's why still says it has a record.
+    assert_eq!(v["overloaded"], true, "{v:#}");
+    assert!(v["why"].as_str().unwrap().contains("; picked although "), "{v:#}");
 }
 
 /// 2026-11-25: `machine pick` chose a host whose copy then failed with "Connection closed", and
@@ -1064,6 +1067,9 @@ fn a_host_takes_a_lane_only_with_ram_for_one_peak() {
     assert_eq!(v["pick"], "sized");
     // 12 GB free holds an agent lane's peak, not a build's.
     let mid = c("roomy", health(12.0, 16, 1.0, 200.0, 0));
-    assert_eq!(host(&place(&[mid.clone()], Some(&reg), Work::Agent), "roomy")["ok"], true);
+    assert_eq!(
+        host(&place(std::slice::from_ref(&mid), Some(&reg), Work::Agent), "roomy")["ok"],
+        true
+    );
     assert_eq!(host(&place(&[mid], Some(&reg), Work::Build), "roomy")["ok"], false);
 }
