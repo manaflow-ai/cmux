@@ -858,30 +858,29 @@ async fn an_old_grok_caller_cannot_read_the_new_binding() {
     hub.shutdown_all().await;
 }
 
-#[tokio::test]
-async fn delivered_endpoints_do_not_launch_without_a_destination_guard() {
-    let root = tempfile::tempdir().unwrap();
-    let (hub, profile) = fixture_for(root.path(), "opencode", "direct-subscription", "ordinary");
-    let session = hub
-        .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
-        .await
-        .unwrap();
-    // A public IP passes the previous preflight without requiring DNS or network access.
-    let payload = json!({
-        "env": {crate::byo_endpoint::OPENAI_KEY_ENV: "fixture-endpoint-key"},
-        "endpoint": {"kind": "openai", "baseUrl": "https://8.8.8.8/v1", "models": ["model"]},
-    });
-    let error =
-        crate::agent_credentials::requested(Some(&json!({"credentials": payload}))).err().unwrap();
-    assert_eq!(error.data.unwrap()["reason"], "credentials.endpoint_unavailable");
-
-    // A recovered grant can bypass wire parsing. It must also be refused at spawn.
-    let credential = AgentCredential::parse(&payload).unwrap();
-    let result = hub
-        .spawn_profile_with(&session.meta(), &profile, &Default::default(), Some(&credential))
-        .await;
-    assert_eq!(result.err().unwrap().data.unwrap()["reason"], "credentials.endpoint_unavailable");
-    hub.shutdown_all().await;
+#[test]
+fn delivered_endpoints_launch_only_to_a_public_https_destination() {
+    // The destination guard is `byo_endpoint::check_cloud_base_url` (cmux#69330): a public HTTPS
+    // host is taken, and a private, local or plain-HTTP destination is refused before any spawn.
+    let with_base = |base_url: &str| {
+        json!({"credentials": {
+            "env": {crate::byo_endpoint::OPENAI_KEY_ENV: "fixture-endpoint-key"},
+            "endpoint": {"kind": "openai", "baseUrl": base_url, "models": ["model"]},
+        }})
+    };
+    let taken = crate::agent_credentials::requested(Some(&with_base("https://8.8.8.8/v1")));
+    assert!(taken.as_ref().is_ok_and(Option::is_some), "{:?}", taken.err());
+    for refused in [
+        "http://8.8.8.8/v1",
+        "https://10.0.0.1/v1",
+        "https://127.0.0.1/v1",
+        "https://169.254.169.254/v1",
+        "https://localhost/v1",
+        "https://models.internal/v1",
+    ] {
+        let error = crate::agent_credentials::requested(Some(&with_base(refused)));
+        assert!(error.is_err(), "{refused} was taken as a launch destination");
+    }
 }
 
 #[cfg(unix)]

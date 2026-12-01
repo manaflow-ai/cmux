@@ -14,6 +14,7 @@ type Job = Box<dyn FnOnce() + Send + 'static>;
 const THREADS: usize = 4;
 
 fn sender() -> &'static mpsc::Sender<Job> {
+    // test-hook-allow: not a test hook; the process's prompt-stamp thread pool, whose jobs are each prompt's stamping reads
     static POOL: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
     POOL.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
