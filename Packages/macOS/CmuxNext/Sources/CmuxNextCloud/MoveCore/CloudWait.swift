@@ -398,7 +398,12 @@ extension CloudWait {
     /// cloud.machine.not_connected, one of that refusal's four sites (prod, 2026-11-30: the top cause, 8 of 11 refused
     /// AutoCloud starts in 24 h).
     public nonisolated static func startOpenDropped(_ defaults: UserDefaults = .standard) -> @Sendable (any Error) -> Bool {
-        defaults.bool(forKey: startRelinkOnDropKey) ? { linkDropped($0) } : { _ in false }
+        // An if, not a ternary of two closures: the Linux release compile crashed on that
+        // ("failed to produce diagnostic for expression", compile job dca45a9da2e0a1d045b2bf2b).
+        let dropped: @Sendable (any Error) -> Bool = { linkDropped($0) }
+        let never: @Sendable (any Error) -> Bool = { _ in false }
+        if defaults.bool(forKey: startRelinkOnDropKey) { return dropped }
+        return never
     }
 
     public static func retriedOnce<T>(_ start: () async throws -> T, closed: (any Error) -> Bool,
