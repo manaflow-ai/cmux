@@ -983,13 +983,61 @@ pub(crate) async fn serve_link(
     path_watch.abort();
     path_report.abort();
     drop_watch.abort();
-    tracing::info!(session_id, reason, "link down");
+    let quiet = connected.link.received_ago();
+    let parked = connected.link.is_parked();
+    let cause = drop_cause(&reason, quiet, parked);
+    let quiet_ms = u64::try_from(quiet.as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(session_id, reason, cause, quiet_ms, parked, "link down");
     control::emit(&Event::PhoneDown { session_id, reason });
+}
+
+/// How long a phone link may go unheard before its close counts as the phone
+/// having gone silent: the phone pings every 15 s and its tunnel keeps alive
+/// every 10 s, so two missed pings.
+const PHONE_SILENT: Duration = Duration::from_secs(30);
+
+/// Why a phone link dropped, from the Mac's side, for the `link down` line.
+/// A close reason alone ("read failed: the tunnel connection was reset,
+/// timed out or lost its peer") reads the same for a phone that went quiet a
+/// minute ago and one that reset a link it was still talking on.
+/// - `parked_phone_silent`: the phone parked the link (it left the
+///   foreground) and the hold or the transport ran out.
+/// - `phone_silent`: nothing from the phone for [`PHONE_SILENT`] or more on a
+///   link it never parked: it was suspended without a park, or lost the path.
+/// - `reset_while_heard`: the transport failed while the phone was still
+///   heard: a reset, the phone's replacement link taking the tunnel, or the
+///   Mac's own side.
+/// - `closed`: an orderly close (the phone closed, removed, replaced).
+fn drop_cause(reason: &str, quiet: Duration, parked: bool) -> &'static str {
+    if parked {
+        "parked_phone_silent"
+    } else if quiet >= PHONE_SILENT {
+        "phone_silent"
+    } else if reason.starts_with("read failed") || reason.starts_with("write failed") {
+        "reset_while_heard"
+    } else {
+        "closed"
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_down_says_whether_the_phone_went_silent_or_was_reset() {
+        let lost = "read failed: the tunnel connection was reset, timed out or lost its peer";
+        // The office Wi-Fi drops: a minute of nothing from the phone, then the
+        // tunnel's timeout. Not a reset, though the reason says one.
+        assert_eq!(drop_cause(lost, Duration::from_secs(60), false), "phone_silent");
+        assert_eq!(drop_cause("keepalive timed out", Duration::from_secs(60), false), "phone_silent");
+        // A new link from the same phone took the tunnel while this one was heard.
+        assert_eq!(drop_cause(lost, Duration::from_secs(1), false), "reset_while_heard");
+        assert_eq!(drop_cause(lost, PHONE_SILENT - Duration::from_millis(1), false), "reset_while_heard");
+        assert_eq!(drop_cause(lost, Duration::from_secs(60), true), "parked_phone_silent");
+        assert_eq!(drop_cause("park expired", Duration::from_secs(600), true), "parked_phone_silent");
+        assert_eq!(drop_cause("removed", Duration::from_secs(1), false), "closed");
+    }
 
     #[test]
     fn a_4002_close_is_a_removal() {
