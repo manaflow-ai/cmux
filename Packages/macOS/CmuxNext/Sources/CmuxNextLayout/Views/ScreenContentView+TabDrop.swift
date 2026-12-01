@@ -17,14 +17,19 @@ extension ScreenContentView {
         -> (target: DropTarget, hit: DropTarget, highlight: CGRect, region: CGRect, companions: [CGRect])? {
         // The top band starts below the tab bar of the pane under the pointer.
         let (topInset, bottomInset) = dockInsets(at: localPoint)
-        // One screen handle in the Rust rules serves every question of every move until the layout changes (`dropScreen()`).
-        guard let rules = dropScreen() else { return nil }
+        // One screen handle in the Rust rules serves every call of this move: they all get the same chrome bands.
+        let (headers, footers) = paneChromeBands()
         if context.model.acceptsEdgeDockDrops,
-           let dock = rules.dock(atView: localPoint, topInset: topInset, bottomInset: bottomInset, screen: screenID, previous: previous),
-           let rect = rules.rects(for: dock, offset: scroll.value)?.highlight {
+           let dock = DropZoneGeometry.dockTarget(atView: localPoint, screen: screenID, geometry: geometry, headers: headers,
+                                                  footers: footers, style: context.style, topInset: topInset,
+                                                  bottomInset: bottomInset, previous: previous),
+           let rect = DropZoneGeometry.highlightRectInView(for: dock, offset: scroll.value, geometry: geometry, headers: headers,
+                                                           footers: footers, style: context.style) {
             return (dock, dock, rect, rect, [])
         }
-        guard var zoneHit = rules.target(atView: localPoint, offset: scroll.value, screen: screenID, previous: previous) else { return nil }
+        guard var zoneHit = DropZoneGeometry.target(atView: localPoint, offset: scroll.value, screen: screenID, geometry: geometry,
+                                                    headers: headers, footers: footers, style: context.style,
+                                                    previous: previous) else { return nil }
         // A pinned dock (the Home Chief pane) never splits: a tab dropped anywhere over it joins it.
         // One that takes no other tab (`allow_tabs` off) takes no drop at all: the join would only be
         // refused (`dock-column-pinned`), so nothing promises one.
@@ -39,43 +44,39 @@ extension ScreenContentView {
         } else {
             target = roomAdjusted(hit, removing: removing)
         }
-        guard let rects = rules.rects(for: target, offset: scroll.value) else { return nil }
-        var rect = rects.highlight
+        guard var rect = DropZoneGeometry.highlightRectInView(for: target, offset: scroll.value, geometry: geometry,
+                                                              headers: headers, footers: footers, style: context.style) else { return nil }
         var companions: [CGRect] = []
         // An edge shows the layout the drop makes (DESIGN.md (c)1): the new pane filled, and every pane the
         // split resizes or moves outlined at its final frame.
         if case let .pane(pane, zone) = target, zone != .center, let preview = finalLayoutPreview(splitting: pane, zone: zone, removing: removing) {
             rect = preview.newPane
             companions = preview.resized
-        } else if case let .pane(pane, zone) = target, let body = paneBody(pane) {
+        } else if case let .pane(pane, zone) = target, let body = paneBody(pane, headers: headers, footers: footers) {
             rect = DropZoneGeometry.classicPaneHighlight(body: body, zone: zone)
         }
         // A strip target's highlight never draws over a docked column.
         if case let .pane(pane, _) = target, !geometry.scrolls(pane: pane) {} else { rect = rect.intersection(uncoveredRect) }
         guard !rect.isNull else { return nil }
-        let region = rects.region
+        let region = DropZoneGeometry.regionRectInView(for: target, offset: scroll.value, geometry: geometry, headers: headers,
+                                                       footers: footers, style: context.style) ?? rect
         return (target, hit, rect, region, companions)
     }
 
     /// `pane`'s body in view coordinates: its content rect below its tab bar (and above a bottom
     /// tab bar), the area its drop zones divide.
-    func paneBody(_ pane: PaneID) -> CGRect? {
-        dropScreen()?.rects(for: .pane(pane, .center), offset: scroll.value)?.body
-    }
-
-    /// The drop rules' screen for this layout and its tab bar bands (`dropScreens`): one per layout, reused by every
-    /// question of every pointer move of a drag. The bands are read each time (a pane's tab bar can change height
-    /// with no layout change), and a change builds a new screen.
-    func dropScreen() -> DropScreen? { // perf-hot: drag-frame (every pointer move of a tab, link or Finder drag)
-        let (headers, footers) = paneChromeBands()
-        return dropScreens.screen(geometry: geometry, headers: headers, footers: footers, style: context.style)
+    func paneBody(_ pane: PaneID, headers: [PaneID: CGFloat], footers: [PaneID: CGFloat]) -> CGRect? {
+        DropZoneGeometry.paneBody(of: pane, offset: scroll.value, geometry: geometry, headers: headers, footers: footers,
+                                  style: context.style)
     }
 
     /// The join preview of `pane` (view coordinates): the same body fill a tab dropped in its center
     /// shows. A pane drag previews its target with it, so both drags share one preview.
     func joinHighlight(_ pane: PaneID) -> (highlight: CGRect, region: CGRect)? {
-        guard let rects = dropScreen()?.rects(for: .pane(pane, .center), offset: scroll.value), let body = rects.body else { return nil }
-        let region = rects.region
+        let (headers, footers) = paneChromeBands()
+        guard let body = paneBody(pane, headers: headers, footers: footers),
+              let region = DropZoneGeometry.regionRectInView(for: .pane(pane, .center), offset: scroll.value, geometry: geometry,
+                                                             headers: headers, footers: footers, style: context.style) else { return nil }
         var rect = DropZoneGeometry.classicPaneHighlight(body: body, zone: .center)
         if geometry.scrolls(pane: pane) { rect = rect.intersection(uncoveredRect) }
         return rect.isNull || rect.isEmpty ? nil : (rect, region)
