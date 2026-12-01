@@ -1625,9 +1625,13 @@ fi
 # Quiet logging: capture all noisy build output (xcodebuild, zig, codesign,
 # plistbuddy, etc.) to a single log file. On success we print only a one-line
 # summary plus the App/CLI paths. On failure we dump the log.
-RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}.log"
+RELOAD_LOG="${CMUX_RELOAD_LOG:-/tmp/cmux-reload-${TAG_SLUG}.log}"
 RELOAD_START_TIME="$(date +%s)"
-: > "$RELOAD_LOG"
+# Shared Macs: another account's /tmp log can't be truncated; fall back to this account's own.
+if ! : > "$RELOAD_LOG" 2>/dev/null; then
+  RELOAD_LOG="/tmp/cmux-reload-$(id -un)-${TAG_SLUG}.log"
+  : > "$RELOAD_LOG"
+fi
 
 BUILD_PRODUCTS_DEBUG_DIR=""
 XCODEBUILD_SOURCE_APP_NAME="$APP_NAME"
