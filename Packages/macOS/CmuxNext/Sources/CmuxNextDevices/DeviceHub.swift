@@ -104,6 +104,11 @@ public final class DeviceHub {
     @ObservationIgnored var savedNotListed: Set<String> = []
     /// Bumped by start and stop: an answer from an older run is dropped.
     @ObservationIgnored private(set) var generation = 0
+    /// Counts device-list reads as they start; an answer is written only when newer than ``listReadApplied``.
+    @ObservationIgnored private var listReadsStarted: UInt64 = 0
+    /// The newest device-list read whose answer was written: an older answer that lands later is dropped, and so is
+    /// its permission prune (``forgetPermissions(notListedIn:run:read:)``).
+    @ObservationIgnored private(set) var listReadApplied: UInt64 = 0
 
     public init(client: DeviceHubClient, socket: DeviceHubSocket? = nil, secrets: any RelaySecretStore, deviceName: String,
                 platform: DevicePlatform = .macos, machineKey: String? = nil, appId: String? = nil,
@@ -450,17 +455,21 @@ public final class DeviceHub {
 
     public func refreshDevices() async {
         let run = generation
+        listReadsStarted += 1
+        let read = listReadsStarted
         do {
             let client = self.client
             let value = try await Self.within(listDeadline, what: "the device list") { try await client.devices() }
-            guard run == generation else { return }
+            // A read that started later already wrote a newer list: this answer is older than what is shown.
+            guard run == generation, read > listReadApplied else { return }
+            listReadApplied = read
             // An unchanged list writes nothing: each write wakes every observer of `devices`.
             if devices != value { devices = value }
             if !devicesListed { devicesListed = true }
             if devicesListError != nil { devicesListError = nil }
             let listsThis = value.contains { $0.id == identity.id }
             logger.info("device hub list read: \(value.count, privacy: .public) devices, this device listed: \(listsThis, privacy: .public)")
-            await forgetPermissions(notListedIn: value.map(\.id), run: run)
+            await forgetPermissions(notListedIn: value.map(\.id), run: run, read: read)
         } catch {
             guard run == generation else { return }
             fail(error)

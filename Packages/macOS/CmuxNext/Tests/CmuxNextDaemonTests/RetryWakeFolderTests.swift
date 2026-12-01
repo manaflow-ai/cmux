@@ -1,5 +1,8 @@
 import CmuxNextCompat
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 import Testing
 @testable import CmuxNextDaemon
 
@@ -142,5 +145,25 @@ import Testing
         #expect(wake.rebaseline() == .missing)
         wake.unwatch()
         #expect(wake.rebaseline() == .unwatched)
+    }
+
+    /// Other entries of the socket's folder (each `cmux cloud api` call's anonymous `cmux-next-proc.XXXXXX` temp file
+    /// in `$TMPDIR`, made and unlinked) do not wake the retry: only the socket's own identity does. A wake per temp
+    /// file would make every call spawn the next one.
+    @Test func otherEntriesOfTheSocketsFolderDoNotWakeTheWait() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let socket = root.appendingPathComponent("cmux.sock").path
+        #expect(FileManager.default.createFile(atPath: socket, contents: Data()))
+        let wake = RetryWake(owner: "RetryWakeFolderTests")
+        wake.watch(file: socket)
+        #expect(wake.rebaseline() != .unwatched)
+        for index in 0..<50 {
+            let path = root.appendingPathComponent("cmux-next-proc.\(index)").path
+            #expect(FileManager.default.createFile(atPath: path, contents: Data("x".utf8)))
+            #expect(unlink(path) == 0)
+        }
+        let cause = await wake.awaitWake(delay: .milliseconds(500), clock: ContinuousClock())
+        #expect(cause == .timer, "a temp file beside the socket woke the retry")
     }
 }

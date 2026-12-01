@@ -98,4 +98,35 @@ import Testing
         #expect(changes["gone"] == .some(nil))
         #expect(changes["a"] == nil)
     }
+
+    /// A prune from a list read that a newer read superseded while it walked is dropped: the newer list may name the
+    /// viewer again. Before, `generation` moved only on start and stop, so the older read's prune still wrote.
+    @Test func aPruneFromASupersededListReadIsDropped() async {
+        let devices = Locked(list(online: true, seen: 1))
+        let scopes = Locked<[String: [String: String]]>([me.id: [viewer.id: "full"]])
+        let hub = hub(devices, scopes: scopes)
+        await hub.refreshDevices()
+        let older = hub.listReadApplied
+        await hub.refreshDevices()
+        await hub.refreshPermissions(host: me.id)
+        #expect(hub.listReadApplied > older, "each applied list read moves the token")
+        await hub.forgetPermissions(notListedIn: [me.id, host.id], run: hub.generation, read: older)
+        #expect(hub.scope(host: me.id, viewer: viewer.id) == .full, "a superseded read pruned a listed viewer")
+        await hub.forgetPermissions(notListedIn: [me.id, host.id], run: hub.generation, read: hub.listReadApplied)
+        #expect(hub.permissions[me.id]?.contains { $0.viewerId == viewer.id } == false)
+    }
+
+    /// A host whose list a permission read replaced during the walk is pruned from its newer list: a viewer that left
+    /// is dropped from it too. Before, such a host was skipped and kept the viewer that left.
+    @Test func aHostWhoseListMovedDuringTheWalkIsStillPruned() {
+        let keep = HubPermission(viewerId: "a", scope: .full), gone = HubPermission(viewerId: "gone", scope: .view)
+        let walked = ["me": [keep, gone], "b": [keep]]
+        let changes: [String: [HubPermission]?] = ["me": .some([keep])]
+        // During the walk, `me`'s list was read again (still naming the gone viewer) and `b` gained it.
+        let current = ["me": [keep, gone, HubPermission(viewerId: "a2", scope: .view)], "b": [keep, gone]]
+        let next = DeviceHub.applyingPrune(changes, walked: walked, to: current, listed: ["me", "a", "a2", "b"], keeping: "me")
+        #expect(next?["me"] == [keep, HubPermission(viewerId: "a2", scope: .view)])
+        #expect(next?["b"] == [keep])
+        #expect(DeviceHub.applyingPrune([:], walked: walked, to: walked, listed: ["me", "a", "b"], keeping: "me") == nil)
+    }
 }

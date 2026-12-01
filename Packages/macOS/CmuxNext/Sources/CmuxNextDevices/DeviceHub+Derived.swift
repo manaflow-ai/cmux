@@ -17,21 +17,50 @@ extension DeviceHub {
     /// The walk over every host's viewers runs off the main actor (``prunedPermissions(_:listed:keeping:)``), and the
     /// main actor writes `permissions` once, only when something left. Before, it wrote each changed host in place
     /// while iterating: every write copied the whole dictionary and woke its observers, and a fleet of hosts kept the
-    /// main thread in this loop for most of each device-list push. A host whose list changed while the walk ran (a
-    /// permission read that landed meanwhile) keeps the newer list.
-    func forgetPermissions(notListedIn listed: [String], run: Int) async {
+    /// main thread in this loop for most of each device-list push.
+    ///
+    /// `read` is the list read this prune belongs to (``DeviceHub/listReadApplied``): a newer list written while the
+    /// walk ran may list a device again, so the stale prune is dropped and the newer read prunes instead. A host whose
+    /// list changed while the walk ran (a permission read that landed meanwhile) is pruned again from its newer list
+    /// on the main actor, so a viewer that left is not kept by it.
+    func forgetPermissions(notListedIn listed: [String], run: Int, read: UInt64) async {
         guard !listed.isEmpty, !permissions.isEmpty else { return }
         let before = permissions
         let changes = await Self.prunedPermissions(before, listed: listed, keeping: identity.id)
-        guard run == generation, !changes.isEmpty else { return }
-        var next = permissions, wrote = false
-        for (host, kept) in changes {
-            // A host whose list moved while the walk ran is left as it is now: the newer read wins.
-            guard next[host] == before[host] else { continue }
-            next[host] = kept
-            wrote = true
+        guard run == generation, read == listReadApplied else { return }
+        if let next = Self.applyingPrune(changes, walked: before, to: permissions, listed: listed, keeping: identity.id) {
+            permissions = next
         }
-        if wrote { permissions = next }
+    }
+
+    /// `current` with the walk's `changes` applied, or nil when nothing changes. The walk saw `walked`; a host whose
+    /// list moved since (a permission read that landed during the walk) is pruned again from its newer list, so a
+    /// viewer that left is not kept by it. Array == is a buffer-identity check for untouched lists, so finding the
+    /// moved hosts compares no elements.
+    static func applyingPrune(_ changes: [String: [HubPermission]?], walked: [String: [HubPermission]],
+                              to current: [String: [HubPermission]], listed: [String],
+                              keeping: String) -> [String: [HubPermission]]? {
+        var next = current, wrote = false
+        var listedSet: Set<String>?
+        let moved = current.compactMap { host, list in walked[host] == list ? nil : host }
+        for host in Set(changes.keys).union(moved) {
+            guard let list = current[host] else { continue }
+            if walked[host] == list, let kept = changes[host] {
+                next[host] = kept
+                wrote = true
+                continue
+            }
+            let listed = listedSet ?? Set(listed)
+            listedSet = listed
+            if host != keeping, !listed.contains(host) {
+                next[host] = nil
+                wrote = true
+            } else if list.contains(where: { !listed.contains($0.viewerId) }) {
+                next[host] = list.filter { listed.contains($0.viewerId) }
+                wrote = true
+            }
+        }
+        return wrote ? next : nil
     }
 
     /// The hosts whose permission list changes when only `listed` devices remain: nil for a host that left (other
