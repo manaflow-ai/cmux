@@ -70,6 +70,10 @@ pub const DEFAULT_LEVEL: i32 = 3;
 static HISTORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Sets [`HISTORY`] (`hub/cold_segments.rs`, from the settings at each move).
+#[cfg_attr(
+    test,
+    allow(dead_code, reason = "test builds keep the default; the worker call is not(test)")
+)]
 pub(crate) fn set_history(on: bool) {
     HISTORY.store(on, std::sync::atomic::Ordering::Relaxed);
 }
