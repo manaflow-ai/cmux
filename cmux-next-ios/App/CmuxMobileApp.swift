@@ -56,6 +56,8 @@ struct CmuxMobileApp: App {
         // Settings and account saved under the pre-rename (cnx) names move first.
         LegacyStorage.migrate()
         LaunchMarks.shared.mark("init_legacy_storage")
+        // Projection-era terminal choices give way to the original terminal, once.
+        TerminalOriginalReset.runIfDue()
         // Agent Chats restores the last page from the phone's read-first store before refreshing.
         PhoneReadFirst.installAgentChats()
         LaunchMarks.shared.mark("init_read_first")
