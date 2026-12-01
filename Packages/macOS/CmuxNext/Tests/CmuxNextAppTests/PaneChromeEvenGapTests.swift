@@ -93,8 +93,8 @@ import Testing
         window.contentView = chrome
         chrome.layoutSubtreeIfNeeded()
         let strip = PaneChromeMetrics.current.tabGap(scale: window.backingScaleFactor)
-        // The omnibar row's own gap: the strip padding, Chrome's 6 at Default (`OmnibarStyle.rowGap`).
-        let gap = OmnibarStyle.rowGap(scale: window.backingScaleFactor, underStrip: true)
+        // The omnibar row's gap is the strip's one gap (`OmnibarStyle.chromeGap`).
+        let gap = OmnibarStyle.chromeGap(scale: window.backingScaleFactor)
         let top = topLeft(chrome.bounds, in: chrome, window: window).minY
         let bar = topLeft(chrome.addressBar.bounds, in: chrome.addressBar, window: window)
         let page = topLeft(chrome.contentContainer.bounds, in: chrome.contentContainer, window: window)
@@ -128,8 +128,8 @@ import Testing
         window.contentView = chrome
         chrome.layoutSubtreeIfNeeded()
         let strip = PaneChromeMetrics.current.tabGap(scale: window.backingScaleFactor)
-        // The omnibar row's own gap: the strip padding, Chrome's 6 at Default (`OmnibarStyle.rowGap`).
-        let gap = OmnibarStyle.rowGap(scale: window.backingScaleFactor, underStrip: true)
+        // The omnibar row's gap is the strip's one gap (`OmnibarStyle.chromeGap`).
+        let gap = OmnibarStyle.chromeGap(scale: window.backingScaleFactor)
         let top = topLeft(chrome.bounds, in: chrome, window: window).minY
         let reload = topLeft(chrome.reloadButton.bounds, in: chrome.reloadButton, window: window)
         let bar = topLeft(chrome.addressBar.bounds, in: chrome.addressBar, window: window)
