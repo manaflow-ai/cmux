@@ -164,8 +164,9 @@ pub struct CloudError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<Value>,
     pub retryable: bool,
-    /// The step of a longer op that failed (`start`: a resume's provider
-    /// call, crate::ops::start_retry), so a caller can say where it stopped.
+    /// The step of a lifecycle call that failed (`start`, `pause`, `delete`,
+    /// `rename` or `resize`: its provider call, crate::ops::lifecycle_retry),
+    /// so a caller can say where it stopped.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<&'static str>,
 }

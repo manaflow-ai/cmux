@@ -577,7 +577,7 @@ fn ensure_running<C: ControlPlane>(
             Err(error) if error.code == codes::NOT_PAUSED => {}
             Err(error) => {
                 // The serve loop retries a transient refusal and names the
-                // step of a final one (crate::ops::start_retry, super::park).
+                // step of a final one (crate::ops::lifecycle_retry, super::park).
                 server.attach_mut().start_failed = Some(machine.to_owned());
                 return Err(error);
             }

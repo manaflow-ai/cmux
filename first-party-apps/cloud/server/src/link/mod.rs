@@ -81,7 +81,7 @@ pub struct Attach {
     /// The machine a connect just parked on until it runs, for the loop.
     pub(crate) parked_machine: Option<String>,
     /// The machine whose start (inside a connect) just failed, for the loop
-    /// to retry or answer by crate::ops::start_retry.
+    /// to retry or answer by crate::ops::lifecycle_retry.
     pub(crate) start_failed: Option<String>,
     /// Ops of the serve loop that wait for a link or a running machine
     /// (bounded).

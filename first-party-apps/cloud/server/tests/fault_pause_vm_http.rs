@@ -2,7 +2,7 @@
 //! remote-cloud-durability, row F11): a paused Cloud machine whose resume
 //! fails with 502 or 503, or 404 by label, and Reconnect that must wake it.
 //!
-//! Within a stated bound (30 s of backoff waits, `ops::start_retry::BOUND`)
+//! Within a stated bound (30 s of backoff waits, `ops::lifecycle_retry::BOUND`)
 //! the resume either succeeds or names the step that failed, and no retry
 //! repeats a deterministic failure:
 //!

@@ -1,7 +1,6 @@
 # Short fixed gates on the slow paths that stay, each with why (scripts/lint-short-gates.py).
 # One per line: PATH | TEXT (a part of the line) | REASON. A gate here must break a hang or bound a read that only
 # decorates an answer; one a slow-but-working path can fail on gets a deadline tied to its operation instead.
-Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Bootstrap/CloudAppOp.swift | attempts: Int = 3 | re-asks only an indeterminate pause/start with the same idempotency key (cloud_power_retries); a slow machine is waited for by the op itself
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudWorkPick.swift | gitTimeout: Duration = .seconds(3) | a local git fact for the size pick; a slow one leaves the fact out, never the pick
 Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/ControlRouter.swift | requestDeadline: Duration = .seconds(2) | control-plane methods answered off the snapshot or the work queue; network and person actions get their own limits (ActionRunLimit), terminal starts get terminalStartDeadline
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Connection/DaemonConnection+Commands.swift | TerminalProcessInfoRequest(surface: surface), timeout: .seconds(1) | a process-name read that decorates a tab; nil on timeout
