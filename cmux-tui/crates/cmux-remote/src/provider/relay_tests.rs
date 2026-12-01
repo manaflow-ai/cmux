@@ -2616,3 +2616,65 @@ fn a_refused_ticket_or_grant_is_retryable_and_names_its_code() {
     assert!(!terminal.is_retryable_carrier_failure());
     assert!(terminal.to_string().contains("(relay code invalid-connect)"), "{terminal}");
 }
+
+#[test]
+fn relay_close_words_name_the_code_and_a_clean_reason() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    assert_eq!(relay_close_words(None), "the relay closed the circuit with no close code");
+    let empty = CloseFrame { code: CloseCode::Away, reason: "".into() };
+    assert_eq!(relay_close_words(Some(&empty)), "the relay closed the circuit (close 1001)");
+    let noisy = CloseFrame {
+        code: CloseCode::Error,
+        reason: format!("peer\n\u{7}gone{}", "x".repeat(400)).into(),
+    };
+    let words = relay_close_words(Some(&noisy));
+    assert!(words.starts_with("the relay closed the circuit (close 1011: peergone"), "{words}");
+    assert!(!words.contains('\n') && !words.contains('\u{7}'), "{words}");
+    assert!(words.len() < 200, "reason was not bounded: {words}");
+}
+
+// Every session-move page dial that failed since 19:09Z said only
+// "link closed during handshake": the relay's close code and reason were dropped, so nobody
+// could tell a relay-side close from the source dropping the link. The link keeps them now,
+// and the handshake error carries them (keeping the prefix the carrier contract matches).
+#[tokio::test]
+async fn relay_circuit_close_frame_reaches_the_handshake_error() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        socket
+            .close(Some(CloseFrame {
+                code: CloseCode::Error,
+                reason: "circuit peer disconnected".into(),
+            }))
+            .await
+            .unwrap();
+        while socket.next().await.is_some() {}
+    });
+    let socket =
+        match connect_relay_socket_once(&endpoint, None, 1 << 16, &RelayTls::default()).await {
+            Ok(socket) => socket,
+            Err(_) => panic!("relay WebSocket dial failed"),
+        };
+    let link =
+        RelayCircuitLink::new_with_framing("test", 1 << 16, RelayCircuitFraming::Single, socket);
+    assert_eq!(link.closed_by(), None);
+    assert!(link.receive().await.unwrap().is_none(), "a Close frame ends the link");
+    let who = link.closed_by().expect("the relay's close was not kept");
+    assert!(who.contains("close 1011: circuit peer disconnected"), "{who}");
+
+    let error = crate::crypto::CryptoError::UnexpectedEof { closed_by: Some(who) };
+    let text = error.to_string();
+    assert!(
+        text.starts_with("link closed during handshake: the relay closed the circuit"),
+        "{text}"
+    );
+    server.await.unwrap();
+}
