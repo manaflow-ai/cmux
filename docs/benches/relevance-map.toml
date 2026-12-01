@@ -4251,12 +4251,6 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-phone-page", "c
 dependents = ["cmux-mobile-host", "cmux-tui", "cmux-tui-lib"]
 
 [[unit]]
-name = "rust:cmux-place-cost"
-paths = ["cmux-tui/crates/cmux-place-cost/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-place-cost", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux"]
-dependents = ["acpmux"]
-
-[[unit]]
 name = "rust:cmux-pool-pod"
 paths = ["cmux-tui/crates/cmux-pool-pod/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-pool-pod", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux"]
