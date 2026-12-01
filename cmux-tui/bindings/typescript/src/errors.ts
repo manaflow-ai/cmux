@@ -58,6 +58,23 @@ export class CmuxConnectionError extends CmuxError {}
 /** The server rejected the WebSocket credential before routing requests. */
 export class CmuxAuthenticationRejectedError extends CmuxConnectionError {}
 export class CmuxProtocolError extends CmuxError {}
+/**
+ * The server answered in a resource-protocol major outside the window this
+ * client reads (RFD 0246 rule 7): update the side named by `update`.
+ */
+export class CmuxVersionIncompatibleError extends CmuxProtocolError {
+  readonly code = "version.incompatible" as const;
+  readonly have: string;
+  readonly need: string;
+  readonly update: "client" | "server";
+
+  constructor(have: string, need: string, update: "client" | "server") {
+    super(`version.incompatible: the server speaks ${have}, this client reads ${need}; update the ${update}`);
+    this.have = have;
+    this.need = need;
+    this.update = update;
+  }
+}
 export class CmuxTimeoutError extends CmuxError {}
 export class CmuxAbortError extends CmuxError {}
 

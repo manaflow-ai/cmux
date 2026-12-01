@@ -4,6 +4,7 @@ import {
   CmuxConnectionError,
   CmuxProtocolError,
   CmuxTimeoutError,
+  CmuxVersionIncompatibleError,
   ConfirmationRequiredError,
   MutationIndeterminateError,
   MutationTransportUncertainError,
@@ -27,6 +28,33 @@ import {
 } from "./internal/text.js";
 
 const PROTOCOL = "cmux.protocol/2";
+/** The envelope majors this client reads (RFD 0246 rule 2: a window, not an equality). */
+const PROTOCOL_MIN = 2;
+const PROTOCOL_MAX = 2;
+
+/** The envelope's major (`cmux.protocol/N`), or null for anything else. */
+export function resourceProtocolMajor(protocol: unknown): number | null {
+  if (typeof protocol !== "string") return null;
+  const match = /^cmux\.protocol\/(\d{1,4})$/.exec(protocol);
+  return match ? Number(match[1]) : null;
+}
+
+/** Whether an envelope's major is inside the window this client reads. */
+export function speaksResourceProtocol(protocol: unknown): boolean {
+  const major = resourceProtocolMajor(protocol);
+  return major !== null && major >= PROTOCOL_MIN && major <= PROTOCOL_MAX;
+}
+
+/** The typed failure for an envelope major outside the window, or null when it is inside. */
+function resourceProtocolIncompatible(protocol: unknown): CmuxVersionIncompatibleError | null {
+  const major = resourceProtocolMajor(protocol);
+  if (major === null || speaksResourceProtocol(protocol)) return null;
+  return new CmuxVersionIncompatibleError(
+    String(protocol),
+    `cmux.protocol/${PROTOCOL_MIN}..${PROTOCOL_MAX}`,
+    major > PROTOCOL_MAX ? "client" : "server",
+  );
+}
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 const STREAM_OPEN_CLEANUP_TIMEOUT_MS = 1_000;
@@ -694,7 +722,14 @@ export class ResourceProtocol {
       this.fail(new CmuxProtocolError(`invalid JSON from server: ${String(error)}`));
       return;
     }
-    if (!isRecord(value) || value.protocol !== PROTOCOL || typeof value.type !== "string") {
+    if (isRecord(value)) {
+      const incompatible = resourceProtocolIncompatible(value.protocol);
+      if (incompatible) {
+        this.fail(incompatible);
+        return;
+      }
+    }
+    if (!isRecord(value) || !speaksResourceProtocol(value.protocol) || typeof value.type !== "string") {
       this.fail(new CmuxProtocolError("invalid resource envelope"));
       return;
     }
@@ -1432,7 +1467,7 @@ function decodeStreamItemEnvelope<Value>(
     "stream item",
   );
   if (
-    value.protocol !== PROTOCOL
+    !speaksResourceProtocol(value.protocol)
     || value.type !== "stream_item"
     || value.stream_id !== expectedId
   ) {
@@ -1462,7 +1497,7 @@ function decodeStreamEndEnvelope(
     "stream end",
   );
   if (
-    value.protocol !== PROTOCOL
+    !speaksResourceProtocol(value.protocol)
     || value.type !== "stream_end"
     || value.stream_id !== expectedId
   ) {

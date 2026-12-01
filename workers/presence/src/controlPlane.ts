@@ -40,6 +40,27 @@ import type {
 import { DEFAULT_RETRY_AFTER_SECONDS } from "./retryAfterResponse";
 
 export const CONTROL_PROTOCOL_VERSION = 1;
+/** The control envelope versions this worker reads (RFD 0246 rule 2: a window, not an
+ *  equality). Raising `CONTROL_PROTOCOL_MIN` is its own PR, quoting the inventory. */
+export const CONTROL_PROTOCOL_MIN = 1;
+
+/** Whether a control envelope's `v` is inside the window this worker reads. */
+export function speaksControlProtocol(v: unknown): boolean {
+  return typeof v === "number" && Number.isSafeInteger(v)
+    && v >= CONTROL_PROTOCOL_MIN && v <= CONTROL_PROTOCOL_VERSION;
+}
+
+/** The typed error for an envelope whose integer `v` is outside the window (RFD 0246
+ *  rule 7), or null when it is inside or is not a version at all. */
+export function controlProtocolIncompatible(v: unknown): CTLError | null {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || speaksControlProtocol(v)) return null;
+  const update = v > CONTROL_PROTOCOL_VERSION ? "server" : "client";
+  return errorFrame(
+    "version.incompatible",
+    `control protocol ${v} is outside ${CONTROL_PROTOCOL_MIN}..${CONTROL_PROTOCOL_VERSION}; update the ${update}`,
+    false,
+  );
+}
 
 /** Mirrors MAX_CONNECTIVITY_SUBSCRIBERS_PER_ACCOUNT: one account's devices are
  * few; a runaway client must not pin unbounded sockets on the account DO. */
@@ -219,7 +240,7 @@ function validEnvelope(
 ): boolean {
   const keys = withRev ? (["v", "type", "rev", "payload"] as const) : (["v", "type", "payload"] as const);
   if (!hasOnlyKeys(value, keys)) return false;
-  if (value.v !== CONTROL_PROTOCOL_VERSION) return false;
+  if (!speaksControlProtocol(value.v)) return false;
   if (value.type !== type) return false;
   if (withRev && !isRev(value.rev)) return false;
   return isObject(value.payload);
@@ -1003,6 +1024,16 @@ export class ControlPlaneCore {
       return;
     }
     if (isObject(body) && body.type === "pong") return;
+    // Outside the version window: say so, typed, instead of dropping the frame (RFD 0246 rule 7).
+    const incompatible = isObject(body) ? controlProtocolIncompatible(body.v) : null;
+    if (incompatible !== null) {
+      try {
+        socket.send(JSON.stringify(incompatible));
+      } catch {
+        // The peer went away between receive and reply.
+      }
+      return;
+    }
     const decoded = decodeControlFrame(body);
     if (decoded === null) return;
     switch (decoded.kind) {

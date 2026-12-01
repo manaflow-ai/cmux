@@ -23,6 +23,22 @@ type Pending = { resolve(data: unknown): void; reject(error: unknown): void };
 
 /** The resource API's envelope (spec resource-api-v2.md), on the same connection as raw commands. */
 const OPERATION_PROTOCOL = "cmux.protocol/2";
+/** The envelope majors this page reads (RFD 0246 rule 2: a window, not an equality). */
+const OPERATION_PROTOCOL_MIN = 2;
+const OPERATION_PROTOCOL_MAX = 2;
+
+/** The envelope's major (`cmux.protocol/N`), or null for anything else. */
+export function operationProtocolMajor(protocol: unknown): number | null {
+  if (typeof protocol !== "string") return null;
+  const match = /^cmux\.protocol\/(\d{1,4})$/.exec(protocol);
+  return match ? Number(match[1]) : null;
+}
+
+/** Whether an envelope's major is inside the window this page reads. */
+export function speaksOperationProtocol(protocol: unknown): boolean {
+  const major = operationProtocolMajor(protocol);
+  return major !== null && major >= OPERATION_PROTOCOL_MIN && major <= OPERATION_PROTOCOL_MAX;
+}
 /** The longest a page waits for one operation's answer. */
 const OPERATION_TIMEOUT_MS = 20_000;
 /** The longest the WebSocket upgrade may take, and then the first command's answer (`identify`):
@@ -157,10 +173,15 @@ export class DaemonSocket {
       for (const listener of this.listeners) listener(value);
       return;
     }
-    if (value.protocol === OPERATION_PROTOCOL && typeof value.id === "string") {
+    if (operationProtocolMajor(value.protocol) !== null && typeof value.id === "string") {
       const waiter = this.operations.get(value.id);
       if (!waiter) return;
       this.operations.delete(value.id);
+      if (!speaksOperationProtocol(value.protocol)) {
+        // Outside the window: a typed failure the caller can show, never a hang (RFD 0246 rule 7).
+        waiter.reject(daemonError("version.incompatible", `the daemon answered in ${String(value.protocol)}`));
+        return;
+      }
       if (value.ok === true) waiter.resolve(value.result);
       else {
         const error = (value.error ?? {}) as { code?: unknown; message?: unknown };

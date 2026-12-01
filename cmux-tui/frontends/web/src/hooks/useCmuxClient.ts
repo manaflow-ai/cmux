@@ -17,7 +17,7 @@ import { browserClientName } from "../lib/clientName";
 import { createCoalescedRefresh, type CoalescedRefresh } from "../lib/coalescedRefresh";
 import { initialLocalSelectionState, localSelectionReducer, selectionSnapshot } from "../lib/localSelection";
 import { reconnectTransition, type ReconnectState } from "../lib/reconnect";
-import { SUPPORTED_PROTOCOL, supportsProtocol } from "../lib/protocol";
+import { protocolVerdict } from "../lib/protocol";
 import { activeScreen, locateSurface, SurfaceTitleReconciler, treeToViewModel } from "../lib/tree";
 import { t } from "../i18n";
 
@@ -209,11 +209,17 @@ export function useCmuxClient() {
           nonRetryableFailure = true;
           throw new Error(t("wrongApp", { app: info.app }));
         }
-        if (!supportsProtocol(info.protocol)) {
+        // A window, not an equality (RFD 0246 rule 2): any daemon in it connects.
+        const advertisedMin = (info as { min_protocol?: unknown }).min_protocol;
+        const verdict = protocolVerdict(
+          info.protocol,
+          typeof advertisedMin === "number" ? advertisedMin : undefined,
+        );
+        if (verdict.kind !== "accept") {
           nonRetryableFailure = true;
           throw new Error(
             t("wrongProtocol", {
-              required: SUPPORTED_PROTOCOL,
+              required: verdict.need,
               protocol: info.protocol,
             }),
           );
