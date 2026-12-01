@@ -1043,10 +1043,14 @@ def _names(text: str, token: str) -> bool:
     return bool(re.search(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])", _without_comments(text)))
 
 
-def _python_names(text: str, token: str, *, imports_only: bool = False) -> Optional[bool]:
-    """Whether Python source imports `token` or names it in a string that is not
-    a docstring (a path it runs), or None when it does not parse. A routing
-    table's strings are paths it classifies, so there only imports count."""
+@lru_cache(maxsize=4096)
+def _python_summary(text: str) -> Optional[tuple[frozenset[str], tuple[str, ...]]]:
+    """What `_python_names` reads from Python source, parsed once per text:
+    the names its imports bind or load (each `import a.b.c`'s last part, each
+    `from m import x`'s `m` last part and every `x`), and its string constants
+    that are not docstrings. None when it does not parse. A walk asks about
+    the same file for many tokens; parsing it each time was most of a walk's
+    cost."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -1057,19 +1061,34 @@ def _python_names(text: str, token: str, *, imports_only: bool = False) -> Optio
             body = getattr(node, "body", [])
             if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
                 docstrings.add(id(body[0].value))
-    whole_name = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+    imported: set[str] = set()
+    strings: list[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import) and any(alias.name.split(".")[-1] == token for alias in node.names):
-            return True
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[-1] for alias in node.names)
         # `from scripts.ci import helper` and `from . import helper` import helper too.
-        if isinstance(node, ast.ImportFrom) and (
-            (node.module or "").split(".")[-1] == token or any(alias.name == token for alias in node.names)
-        ):
-            return True
-        if (not imports_only and isinstance(node, ast.Constant) and isinstance(node.value, str)
-                and id(node) not in docstrings and whole_name.search(node.value)):
-            return True
-    return False
+        elif isinstance(node, ast.ImportFrom):
+            imported.add((node.module or "").split(".")[-1])
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+            strings.append(node.value)
+    return frozenset(imported), tuple(strings)
+
+
+def _python_names(text: str, token: str, *, imports_only: bool = False) -> Optional[bool]:
+    """Whether Python source imports `token` or names it in a string that is not
+    a docstring (a path it runs), or None when it does not parse. A routing
+    table's strings are paths it classifies, so there only imports count."""
+    summary = _python_summary(text)
+    if summary is None:
+        return None
+    imported, strings = summary
+    if token in imported:
+        return True
+    if imports_only:
+        return False
+    whole_name = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+    return any(whole_name.search(value) for value in strings)
 
 
 def _python_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
