@@ -4145,6 +4145,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       asker,
     ],
   );
+  // DEBUGPROBE
+  { const d: Record<string, unknown> = {"access": access,"showCall": showCall,"chatSignIns": chatSignIns,"snapshot.sessionId": snapshot.sessionId,"stableBranches": stableBranches,"runningBranchSessions": runningBranchSessions,"turnForkable": turnForkable,"forkSeq": forkSeq,"forkAny": forkAny,"stablePromptSeqs": stablePromptSeqs,"stableEditSeqs": stableEditSeqs,"connected": connected,"hunkReview": hunkReview,"loginCommand": loginCommand,"cloudMachineID": cloudMachineID,"cloudTurnRewind": cloudTurnRewind,"rewindRows": rewindRows,"rewindReady": rewindReady,"cloudRouteHostKind": cloudRouteHostKind,"cloudTeamMachine": cloudTeamMachine,"snapshot.summary?.hostKind": snapshot.summary?.hostKind,"snapshot.summary?.cwd": snapshot.summary?.cwd,"snapshot.summary?.harness": snapshot.summary?.harness,"snapshot.summary?.model": snapshot.summary?.model,"snapshot.summary?.backgroundsWork": snapshot.summary?.backgroundsWork,"retryModels": retryModels,"retryHarnessName": retryHarnessName,"retryTop": retryTop,"catalog": catalog,"restartChat": restartChat,"answerBlocked": answerBlocked,"subagentRelayChat": subagentRelayChat,"snapshot.commands": snapshot.commands,"queueRunsNext": queueRunsNext,"nextStepKey": nextStepKey,"asker": asker}; const w = window as any; const prev = w.__dbgPrev; if (prev) for (const k in d) if (!Object.is(prev[k], d[k])) (w.__dbgChanged ??= []).push(k); w.__dbgPrev = d; }
   // Each turn's checkpoint pair, named by the row starting the turn: checkpoints acpmux recorded on its
   // summary, diffed on the session host.
   const turnRowsRef = useRef(snapshot.rows);

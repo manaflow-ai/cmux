@@ -19,6 +19,9 @@
 // agent does (Leo 2026-11-30: "we should be abel to get a buttry 120hz even when shit's going terribly").
 // TURN_MS, when set, also ends the running turn and starts the next prompt that often during the load, so
 // the rail gains a tick as it does under a live agent (rail hover cost that grows with turns, not chunks).
+// RENDERS=1 skips the sweep: on the `load` arm's chat, with no stream running, it ends the turn and starts the
+// next prompt RENDERS_TURNS times (default 4), a second apart, and prints the React renders each turn end made
+// (renderCounts.ts; the pane builds unminified so names read): which components re-rendered, and why.
 // FAST_CHECKS_OUT, when set (cmux-ci), receives the last round's trace and profile of each arm.
 /// <reference types="bun" />
 import fs from "node:fs";
@@ -27,6 +30,7 @@ import path from "node:path";
 import { chromium } from "./browsers";
 import type { Browser, Page } from "playwright";
 import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
+import { addRenderCountProbe, formatRenderCounts, renderCountsReset, renderCountsTake } from "./renderCounts";
 
 const ROUNDS = Number(process.argv[2] ?? 3);
 const TURNS = Number(process.argv[3] ?? 1000);
@@ -35,7 +39,8 @@ const SECONDS = Number(process.env.SECONDS ?? 4);
 const STEP_PX = Number(process.env.STEP_PX ?? 2);
 const STEP_MS = Number(process.env.STEP_MS ?? 8);
 const PROFILE = process.env.PROFILE === "1";
-const MINIFY = process.env.MINIFY ? process.env.MINIFY === "1" : !PROFILE;
+const RENDERS = process.env.RENDERS === "1";
+const MINIFY = process.env.MINIFY ? process.env.MINIFY === "1" : !PROFILE && !RENDERS;
 const LOAD_RATE = Number(process.env.LOAD_RATE ?? 60);
 const TURN_MS = Number(process.env.TURN_MS ?? 0);
 const KEEP_TRACES = process.env.KEEP_TRACES === "1";
@@ -85,27 +90,31 @@ const loadSockets = new Set<Socket>();
 let loadSeq = busyChat.events.length;
 let loadTimer: ReturnType<typeof setInterval> | undefined;
 /// Streams LOAD_RATE records a second into the running turn of every `load` page's chat.
+function send(kind: string, msg: Record<string, unknown>, dir = "in") {
+  const line = JSON.stringify({
+    jsonrpc: "2.0",
+    method: "_acpmux/event",
+    params: { sessionId: PAPERCUT_CHAT, seq: ++loadSeq, at: Date.now(), dir, kind, msg },
+  });
+  for (const ws of loadSockets) ws.send(line);
+}
+/// Ends the running turn and starts the next prompt, as TURN_MS does under load.
+function endTurn(n: number) {
+  send("turn_result", { status: "completed" }, "mux");
+  send("user_message", { text: `Question ${TURNS}.${n}` }, "mux");
+  send("turn_started", {}, "mux");
+}
 function startLoad() {
   if (loadTimer || LOAD_RATE <= 0) return;
   let n = 0;
   let turnAt = Date.now();
-  const send = (kind: string, msg: Record<string, unknown>, dir = "in") => {
-    const line = JSON.stringify({
-      jsonrpc: "2.0",
-      method: "_acpmux/event",
-      params: { sessionId: PAPERCUT_CHAT, seq: ++loadSeq, at: Date.now(), dir, kind, msg },
-    });
-    for (const ws of loadSockets) ws.send(line);
-  };
   const update = (u: Record<string, unknown>) =>
     send("session_update", { method: "session/update", params: { sessionId: "agent-1", update: u } });
   const tick = () => {
     n++;
     if (TURN_MS > 0 && Date.now() - turnAt > TURN_MS) {
       turnAt = Date.now();
-      send("turn_result", { status: "completed" }, "mux");
-      send("user_message", { text: `Question ${TURNS}.${n}` }, "mux");
-      send("turn_started", {}, "mux");
+      endTurn(n);
     }
     if (n % 10 === 0) {
       const id = `load-${n}`;
@@ -128,6 +137,7 @@ function stopLoad() {
 
 async function open(browser: Browser, arm: string): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  if (RENDERS) await addRenderCountProbe(page);
   const target = arm === "load" ? url.replace(`${encodeURIComponent("/")}&token`, `${encodeURIComponent("/load")}&token`) : url; // prettier-ignore
   await page.addInitScript((seeThrough) => {
     localStorage.setItem("cmux.experiments", JSON.stringify({ "thread-minimap-layout": "compact" }));
@@ -235,6 +245,14 @@ function analyze(file: string) {
     .map((e) => Number(e.args?.elementCount ?? e.args?.data?.elementCount ?? 0));
   const longTasks = on.filter((e) => isTask(e) && e.ts / 1000 >= start && e.ts / 1000 < stop && e.dur! > 50_000).length; // prettier-ignore
   const gaps = edges.slice(1).map((t, i) => t - edges[i]!);
+  // The task that committed each turn end (TURN_MS), its whole length: the spike a turn ending costs.
+  const tasks = on.filter((e) => isTask(e) && inside(e));
+  const turnEnds = all
+    .filter((e) => e.name === "TimeStamp" && e.args?.data?.message === "turn-end" && e.pid === begin.pid)
+    .map((e) => tasks.find((task) => task.ts <= e.ts && e.ts <= task.ts + task.dur!))
+    .filter((task, i, found): task is TraceEvent => task !== undefined && found.indexOf(task) === i)
+    .map((task) => task.dur! / 1000)
+    .sort((x, y) => x - y);
   return {
     p50: pct(busy, 50),
     p95: pct(busy, 95),
@@ -244,6 +262,10 @@ function analyze(file: string) {
     frameP95: pct(gaps, 95),
     frames: edges.length - 1,
     over16: busy.filter((b) => b > 16.7).length,
+    over8: busy.filter((b) => b > 8.3).length,
+    turnEndP50: pct(turnEnds, 50),
+    turnEndMax: Math.max(0, ...turnEnds),
+    turnEnds: turnEnds.length,
     longTasks,
     forcedMs,
     forcedCount,
@@ -307,6 +329,16 @@ async function probe(page: Page) {
       }
     };
     w.benchCheck = check;
+    // Each turn end's commit brings in the ended turn's footer row (direct.ts `summary-TURN`): marked
+    // from a MutationObserver, so the mark sits in the task that committed it (`turnEnds` below).
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node instanceof HTMLElement && node.dataset.rowId?.startsWith("summary-")) {
+            console.timeStamp("turn-end");
+            return;
+          }
+    }).observe(document.body, { childList: true, subtree: true });
   }, ROW_PITCH);
 }
 
@@ -437,7 +469,22 @@ try {
   });
   releases.push(["browser", () => browser.close()]);
   await (await open(browser, "plain")).close();
-  for (let round = 0; round < ROUNDS; round++) {
+  if (RENDERS) {
+    const page = await open(browser, "load");
+    for (let turn = 1; turn <= Number(process.env.RENDERS_TURNS ?? 4); turn++) {
+      await renderCountsReset(page);
+      endTurn(turn);
+      await page.waitForTimeout(1000);
+      const counts = await renderCountsTake(page);
+      console.log("DBG", await page.evaluate(() => { const w = window as any; const c = w.__dbgChanged; w.__dbgChanged = []; return JSON.stringify(c); }));
+      console.log(formatRenderCounts(`turn end ${turn}`, counts, 25));
+      const ranked = (record: Record<string, number>) =>
+        Object.entries(record).sort((a, b) => b[1] - a[1]).slice(0, 25).map(([key, n]) => `  ${n} ${key}`).join("\n"); // prettier-ignore
+      console.log(`starts:\n${ranked(counts.starts)}\nwhy:\n${ranked(counts.why)}`);
+    }
+    await page.close();
+  }
+  for (let round = 0; round < (RENDERS ? 0 : ROUNDS); round++) {
     for (const arm of round % 2 ? [...ARMS].reverse() : ARMS) {
       const page = await open(browser, arm);
       const file = path.join(tmp, `${arm}-${round}.json`);
@@ -492,6 +539,15 @@ for (const [arm, runs] of Object.entries(results)) {
   console.log(
     `${arm.padEnd(11)} ${fmt(m((r) => r.p50))} ${fmt(m((r) => r.p95))} ${fmt(m((r) => r.max))} ${fmt(m((r) => r.scriptP95))} ${fmt(m((r) => r.renderP95))} ${fmt(m((r) => r.frameP95))} ${String(m((r) => r.frames)).padStart(6)} ${String(m((r) => r.over16)).padStart(5)} ${runs.map((r) => r.trace.longTasks).join(",")} | ${m((r) => r.forcedCount)}/${m((r) => r.forcedMs).toFixed(1)} ${fmt(m((r) => r.layoutMs))} ${fmt(m((r) => r.styleMs))} ${fmt(m((r) => r.paintMs))} ${m((r) => r.styleElementsP95)}/${m((r) => r.styleElementsMax)}`,
   );
+}
+if (TURN_MS > 0) {
+  console.log("turn ends (the task committing each, ms; frames whose work passed 8.3 ms, the 120 Hz budget):");
+  for (const [arm, runs] of Object.entries(results)) {
+    const m = (pick: (r: ReturnType<typeof analyze>) => number) => median(runs.map((r) => pick(r.trace)));
+    console.log(
+      `${arm.padEnd(11)} turn ends ${m((r) => r.turnEnds)} task p50 ${fmt(m((r) => r.turnEndP50))} max ${fmt(m((r) => r.turnEndMax))} | frames >8.3ms ${m((r) => r.over8)}`,
+    );
+  }
 }
 console.log("row latency (pointermove into a row -> first frame showing it active with its card), ms:");
 for (const [arm, runs] of Object.entries(results)) {
