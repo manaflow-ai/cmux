@@ -10,7 +10,7 @@
 //! what the stop was. A steer sent now says it after its words (`steer_batch.rs`
 //! `STEP_STOPPED_NOTE`). A step stopped for a line already waiting (`MUX_STEP_NOW` with a
 //! [`STEP_CAUSE`], the hub's unread blocker, `hub/urgent_steer.rs`) had nothing after the stop
-//! but that line as written: the coordinator on cosmic-gray read it three times on 2026-12-01
+//! but that line as written: a long-running agent read it three times on 2026-12-01
 //! (13:56Z, 14:22Z, 14:35Z) as the person's stop order, and told the person they had stopped it.
 //!
 //! So such a stop first drops every waiting line (Claude Code's `cancel_async_message`), then
