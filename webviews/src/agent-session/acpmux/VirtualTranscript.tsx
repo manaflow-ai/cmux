@@ -789,6 +789,7 @@ function TranscriptView({
   expanded,
   registry: givenRegistry,
   readOnly = false,
+  rehearsal = false,
   canLoadOlder = false,
   historyFrom,
   canLoadNewer = false,
@@ -994,6 +995,10 @@ function TranscriptView({
   /// For a reader who may not act (shared chat guest, conversation/readOnly.ts): rows come from
   /// `readOnlyRegistry` unless a registry is given, and no row draws an owner's control.
   readOnly?: boolean;
+  /// The spare page's offscreen warm-up (spareRehearsal.tsx), never shown: its mount is not the page's
+  /// transcript, so the flicker log does not count it (every New Tab page logged `transcript-mount n: 2`,
+  /// a remount that never happened) and the launch span does not end on it.
+  rehearsal?: boolean;
   /// Room kept at the column's right for the computer use live preview (`--cv-inset-end`,
   /// computerUse/computerUsePreview.ts): rows lay out that much narrower.
   endReserve?: number;
@@ -1329,6 +1334,8 @@ function TranscriptView({
     });
   }, []);
   const transcriptMounted = useRef(true);
+  // Read once, by the mount effect (`rehearsal`).
+  const rehearsalAtMount = useRef(rehearsal);
   /// The offset and follow state the last commit drew at (written in layout).
   const drewScroll = useRef<{ top: number; following: boolean } | undefined>(undefined);
   const scrollPacer = useRef<ReturnType<typeof createScrollPacer> | undefined>(undefined);
@@ -1468,7 +1475,7 @@ function TranscriptView({
       node: () => (transcriptMounted.current ? ref.current : null),
     });
     // Flicker detector's remount count (flickerLog.ts): a second mount on one page is a remount.
-    noteTranscriptMount();
+    if (!rehearsalAtMount.current) noteTranscriptMount();
     return () => {
       transcriptMounted.current = false;
       scrollPacer.current?.cancel();

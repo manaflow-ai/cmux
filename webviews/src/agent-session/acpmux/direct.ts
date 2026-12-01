@@ -951,6 +951,15 @@ function rememberCommands(sessionId: string, commands: SlashCommand[]) {
 /// The longest a chat switch keeps the chat before on screen while the new one attaches. Match the
 /// cold-open hold: a busy daemon must not expose a blank transcript between the old and new chats.
 const SWITCH_HOLD_MS = 1_500;
+/// Resets (`resetSessionState` causes) that read the chat on screen again, the same chat: its rows stay
+/// up until the re-read draws (`rowsWhileRereading`), past the switch hold.
+const REREAD_CAUSES: ReadonlySet<string> = new Set([
+  "select",
+  "peer back: read again",
+  "window reconnect",
+  "attach retried",
+  "peer copy redrawn",
+]);
 /// Left chats' row maps kept (`leftRows`); rows are held by tailCache.ts `KEPT_TAILS`.
 const LEFT_ROWS_KEPT = 8;
 /// Unshown recent chats kept folded ahead (`warmedRows`).
@@ -1782,8 +1791,11 @@ export class AcpmuxDirectClient {
   private drawn?: ShownRows;
   /// Chat held at disconnect (`takeCarried`).
   private carried?: CarriedChat;
-  /// Reset rows until next frame keeps or replaces them (`noteReplace`).
-  private cleared?: ShownRows & { cause: string };
+  /// Reset rows until next frame keeps or replaces them (`noteReplace`); `landings`: the attach
+  /// landings counted at the reset (`rowsWhileRereading`).
+  private cleared?: ShownRows & { cause: string; landings: number };
+  /// Attaches that landed on this client, so a re-read knows whether its answer is in.
+  private attachLandings = 0;
   /// Delisted tab chat's tail (`select`).
   private leftTail?: { sessionId: string; tail: KeptTail };
   /// Rows shown at reset (`shownRowsToKeep`): a same-chat resync reuses unchanged row objects and
@@ -3075,7 +3087,7 @@ export class AcpmuxDirectClient {
     queueMicrotask(() => void this.restoreUnsentPrompts());
     // Cleared rows make the next frame a full replace unless redrawn (`noteReplace`).
     if (this.drawn && this.drawn.rows.length > 0) {
-      this.cleared = { ...this.drawn, cause };
+      this.cleared = { ...this.drawn, cause, landings: this.attachLandings };
       this.shownBefore = this.drawn;
     }
     this.cancelTrustStart?.();
@@ -6798,6 +6810,7 @@ export class AcpmuxDirectClient {
           Number(result?.lastSeq) || 0;
       this.commands = commandsFromUpdate(this.summary.availableCommands) ?? this.commands;
       this.attachedGeneration = generation;
+      this.attachLandings += 1;
       this.takeCursor(sessionId, result);
       if (!sent.reads) this.startAttachReads(sessionId);
       return [];
@@ -7061,6 +7074,7 @@ export class AcpmuxDirectClient {
     if (!forward && result?.hasMore === false && !(append && page.some((event) => event.seq < (this.firstSeq ?? 0))))
       this.historyExhausted = true;
     this.attachedGeneration = generation;
+    this.attachLandings += 1;
     if (repairTo !== undefined) this.applyRewind(sessionId, generation, repairTo, repairHeld);
     this.takeCursor(sessionId, result);
     const pageEnd = page.length > 0 ? Math.max(...page.map((event) => event.seq)) : undefined;
@@ -11785,6 +11799,21 @@ export class AcpmuxDirectClient {
     noteTranscriptReplace(cleared.cause, rows.length === 0, count);
   }
 
+  /// The rows a re-read of the chat on screen hid (a `cleared` cause in REREAD_CAUSES), while that re-read
+  /// has drawn nothing: no attach landed since the reset, the chat is still the one selected, and it is
+  /// neither missing nor refused. The switch hold (SWITCH_HOLD_MS) covered only its first 1.5 s; an attach
+  /// slower than that (a machine coming back, acpmux busy after a restart) drew an empty transcript until it
+  /// answered: `transcript-replace` with `blank: true` in Leo's NIGHTLY ("peer back: read again", 2026-11-30;
+  /// Leo: "just preserve the thing that was there before"). Undefined draws `rows` as they are.
+  private rowsWhileRereading(rows: readonly AcpmuxRow[]): readonly AcpmuxRow[] | undefined {
+    const cleared = this.cleared;
+    if (rows.length > 0 || !cleared || !REREAD_CAUSES.has(cleared.cause)) return undefined;
+    if (cleared.sessionId === undefined || cleared.sessionId !== this.selectedSessionId) return undefined;
+    if (cleared.landings !== this.attachLandings) return undefined;
+    if (this.missingSession !== undefined || this.openRefusal !== undefined) return undefined;
+    return cleared.rows;
+  }
+
   /// Rows a reset hid, kept while rebuilds redraw the same chat (session, `createdAt`, machine:
   /// same seqs, same records) until the next frame; other rebuilds drop them.
   private shownRowsToKeep(): ReadonlyMap<string, AcpmuxRow> | undefined {
@@ -11898,9 +11927,16 @@ export class AcpmuxDirectClient {
         : withPlaceholders(actualRows, indexedRows, (row) =>
             fromStore ? (row.seq ?? Number.POSITIVE_INFINITY) : this.rows.orderOf(row.id),
           );
-    this.noteReplace(publishedRows);
+    // A re-read of the chat on screen that has drawn nothing yet keeps its rows up (`rowsWhileRereading`).
+    const rereading = this.rowsWhileRereading(publishedRows);
+    if (rereading) {
+      const { cause: _cause, landings: _landings, ...shown } = this.cleared!;
+      this.drawn = shown;
+    }
+    else this.noteReplace(publishedRows);
+    const shownRows = rereading ?? publishedRows;
     const progressSource = this.subagents.progressSource;
-    markAgentProgressSource(publishedRows, progressSource);
+    markAgentProgressSource(shownRows, progressSource);
     const changedProgress = progressSource.takeChangedProgress();
     this.listener({
       type: "snapshot",
@@ -11911,7 +11947,7 @@ export class AcpmuxDirectClient {
             capacityWait: readCapacityWait(summary?.capacityWait),
           }
         : {}),
-      rows: publishedRows,
+      rows: shownRows,
       ...(this.supersededRowIds.size > 0
         ? {
             supersededRows: [...this.supersededRowIds],

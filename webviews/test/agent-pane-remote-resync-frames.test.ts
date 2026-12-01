@@ -257,8 +257,14 @@ afterEach(() => {
 
 /// The tab's chat open with its rows on screen; each new socket is a new `Daemon` on the same log.
 /// `down`: its machine is down from the first socket, so the rows are the Mac's copy of it.
-async function openChat(log?: Daemon["log"], down = false, copy?: Daemon["copy"]) {
-  resetKeptTailsForTests();
+async function openChat(
+  log?: Daemon["log"],
+  down = false,
+  copy?: Daemon["copy"],
+  { relaunch = false }: { relaunch?: boolean } = {},
+) {
+  // A relaunched page keeps the tails the page before it wrote, and its attach waits (`heldAttaches`).
+  if (!relaunch) resetKeptTailsForTests();
   const daemons: Daemon[] = [];
   let state:
     | Pick<Daemon, "down" | "createdAt" | "listed" | "heldAttaches" | "heldReads" | "keepLog" | "log" | "copy">
@@ -296,6 +302,7 @@ async function openChat(log?: Daemon["log"], down = false, copy?: Daemon["copy"]
         if (log) daemon.log = log.slice();
         daemon.down = down;
         daemon.copy = copy;
+        if (relaunch) daemon.heldAttaches = [];
       }
       daemons.push(daemon);
       state = daemon;
@@ -849,4 +856,93 @@ test("a chat left and opened again from its kept tail draws the row objects it w
   const before = new Map(chat.shown.rows.map((row) => [row.id, row]));
   expect(now.map((row) => row.id)).toEqual(chat.shown.rows.map((row) => row.id));
   expect(now.filter((row) => before.get(row.id) !== row).map((row) => row.id)).toEqual([]);
+});
+
+// Leo, 2026-11-30: "I mean, just preserve the thing that was there before. Why are you re-rendering so
+// much stuff? Like, why are you tearing it down unnecessarily?" His NIGHTLY's flicker log had a
+// `transcript-replace` with `blank: true` (cause "peer back: read again"): a re-read of the chat on
+// screen that took longer than the switch hold (1.5 s) drew an empty transcript until the attach
+// answered. A chat with rows on screen keeps them while its own re-read is out, however long it takes.
+for (const [name, start] of [
+  ["the chat is picked again", (chat: Awaited<ReturnType<typeof openChat>>) => void chat.client.select(SESSION)],
+  ["the socket to acpmux reconnects", (chat: Awaited<ReturnType<typeof openChat>>) => chat.daemon().drop()],
+] as const)
+  test(`${name} with an attach slower than the hold: the rows on screen stay, never an empty frame`, async () => {
+    const chat = await openChat();
+    const sockets = chat.daemon();
+    sockets.heldAttaches = [];
+    const from = chat.drawn.length;
+    start(chat);
+    await until(() => (chat.daemon().heldAttaches?.length ?? 0) > 0, "the held attach");
+    // fixed-wait: the attach must stay out past a switch's 1.5 s hold, which runs on real timers.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    const daemon = chat.daemon();
+    const held = daemon.heldAttaches ?? [];
+    daemon.heldAttaches = undefined;
+    for (const answer of held) answer();
+    await flush();
+    const { empty, left } = frames(chat.drawn, from, chat.shown);
+    expect(empty).toBe(0);
+    expect(left).toEqual([]);
+    expect(chat.drawn.at(-1)!.sessionId).toBe(SESSION);
+    expect(chat.client.transcriptReplaces(SESSION)).toBe(0);
+  });
+
+// Relaunch (Leo, 2026-11-30: "After relaunch, like it shows me the cached thing and then it busts it by
+// re-rendering it"): a new page opens the chat from the tail the page before it kept, while its attach is
+// slower than the hold; the kept rows draw first, stay through the wait, and the attach lands on the same
+// row objects, with no empty frame and no full replace.
+test("a relaunched page draws the kept tail and keeps its row objects while a slow attach reads it again", async () => {
+  const before = await openChat();
+  expect((before.client as any).rememberCurrentTail()).toBeDefined();
+  before.client.close();
+  const chat = await openChat(undefined, false, undefined, { relaunch: true });
+  const first = chat.drawn.find((snapshot) => snapshot.rows.length > 0)!;
+  expect(first.rows.map((row) => row.id)).toEqual(before.shown.rows.map((row) => row.id));
+  await until(() => (chat.daemon().heldAttaches?.length ?? 0) > 0, "the held attach");
+  // fixed-wait: the attach must stay out past a switch's 1.5 s hold, which runs on real timers.
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  const daemon = chat.daemon();
+  const held = daemon.heldAttaches ?? [];
+  daemon.heldAttaches = undefined;
+  for (const answer of held) answer();
+  await flush();
+  const from = chat.drawn.indexOf(first);
+  const { empty, left, rebuilt } = frames(chat.drawn, from, first);
+  expect(empty).toBe(0);
+  expect(left).toEqual([]);
+  expect(rebuilt).toEqual([]);
+  expect(chat.client.transcriptReplaces(SESSION)).toBe(0);
+});
+
+// The case in Leo's flicker log ("peer back: read again", `blank: true`): the attach fails with the
+// machine down, the Mac has no copy to draw, the row says the machine is back, so the chat is read again
+// from nothing. That read slower than the hold drew an empty transcript; the rows on screen now stay.
+test("a chat read again when its machine comes back keeps its rows while that read is slow", async () => {
+  const chat = await openChat();
+  const daemon = chat.daemon();
+  daemon.copy = { events: [], lastSeq: 0 };
+  daemon.heldAttaches = [];
+  daemon.drop();
+  await until(() => chat.daemon() !== daemon && (chat.daemon().heldAttaches?.length ?? 0) > 0, "the held attach");
+  const from = chat.drawn.length - 1;
+  const next = chat.daemon();
+  // The row says the machine is back while the attach is out; the attach then fails as down.
+  next.down = false;
+  next.announce();
+  await flush();
+  next.down = true;
+  const first = next.heldAttaches ?? [];
+  next.heldAttaches = [];
+  for (const answer of first) answer();
+  await until(() => (next.heldAttaches?.length ?? 0) > 0, "the read again", 3_000).catch(() => undefined);
+  next.down = false;
+  // fixed-wait: the read again stays out past a switch's 1.5 s hold, which runs on real timers.
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  const again = next.heldAttaches ?? [];
+  next.heldAttaches = undefined;
+  for (const answer of again) answer();
+  await flush();
+  expect(chat.drawn.slice(from).filter((snapshot) => snapshot.rows.length === 0).length).toBe(0);
+  expect(chat.drawn.at(-1)!.rows.length).toBeGreaterThan(0);
 });
