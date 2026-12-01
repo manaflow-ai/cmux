@@ -35,6 +35,7 @@ fn data(rows: usize) -> LaunchRecordData {
             screen_frame: Frame { x: 0., y: 0., width: 1512., height: 982. },
             visible_workspace_id: "visible".into(),
             visible_tab_ids: vec!["chat".into()],
+            sidebar_width: 220.0,
         }],
         sidebar_rows: (0..rows)
             .map(|i| SidebarRow { // struct-literal-ok: integration test
@@ -44,6 +45,8 @@ fn data(rows: usize) -> LaunchRecordData {
             })
             .collect(),
         session_socket_path: "/tmp/cmux-1000/session.sock".into(),
+        session_registry_id: String::new(),
+        written_at_ms: 0,
     }
 }
 
