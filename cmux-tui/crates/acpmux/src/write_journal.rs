@@ -23,6 +23,7 @@
 
 pub mod browse;
 pub mod classify;
+pub mod diff;
 pub mod flush;
 #[cfg(unix)]
 pub(crate) mod nofollow;
@@ -253,5 +254,5 @@ impl WriteJournal {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;

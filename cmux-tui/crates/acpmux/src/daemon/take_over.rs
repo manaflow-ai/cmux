@@ -79,6 +79,15 @@ pub(super) async fn acquire_daemon_lock(
     // it must own the home, or the unit is left failed while a detached daemon serves it.
     let yields_since = (!unit).then(crate::store::now_ms);
     let stands_by = !unit && launchd_standby::this_start_stands_by(take_over);
+    // The build a standby runs: once an update replaces it, the standby exits instead of standing
+    // by on (or later taking the home with) the old build (`launchd_standby::Build`).
+    let standby_build = stands_by.then(launchd_standby::Build::now).flatten();
+    let superseded = || {
+        standby_build
+            .as_ref()
+            .and_then(launchd_standby::Build::superseded)
+            .map(launchd_standby::SupersededStandby)
+    };
     #[cfg(unix)]
     let bounds = hung_holder::Bounds::current();
     #[cfg(not(unix))]
@@ -98,9 +107,15 @@ pub(super) async fn acquire_daemon_lock(
                 // respawn loop on a home the app's daemon serves. Stand by until it is free.
                 tracing::info!("{error} launchd started this daemon: standing by until it ends");
                 while lock_has_live_holder(path) {
+                    if let Some(old) = superseded() {
+                        return Err(old.into());
+                    }
                     tokio::time::sleep(launchd_standby::STANDBY_LOOK).await;
                 }
                 tokio::time::sleep(launchd_standby::STANDBY_GRACE).await;
+                if let Some(old) = superseded() {
+                    return Err(old.into());
+                }
             }
             Err(error) if waits && error.downcast_ref::<LockHeld>().is_some() => {
                 #[cfg(unix)]
@@ -270,24 +285,6 @@ async fn take_over_holder(
     Ok(Some(pid))
 }
 
-#[cfg(test)]
-mod launchd_job_tests {
-    /// Only this user's `com.acpmux.daemon` job waits for the lock, and only on macOS.
-    #[test]
-    fn only_the_acpmux_launch_agent_waits_for_the_home() {
-        assert_eq!(super::launchd_job(Some("com.acpmux.daemon")), cfg!(target_os = "macos"));
-        assert!(!super::launchd_job(Some("com.cmuxterm.app.nightly.keepalive")));
-        assert!(!super::launchd_job(Some("application.com.cmuxterm.app.nightly.1.2")));
-        assert!(!super::launchd_job(None));
-    }
-
-    /// The per-home job a command starts waits too, so a `KeepAlive` copy of it never loops on
-    /// exit 75 while a take-over start serves the home (cmuxterm-hq #22842).
-    #[test]
-    fn the_per_home_job_waits_for_the_home() {
-        let mac = cfg!(target_os = "macos");
-        assert_eq!(super::launchd_job(Some("com.cmux.acpmux.daemon.077f602dcb3c3936")), mac);
-        assert!(!super::launchd_job(Some("com.cmux.acpmux.daemon.")));
-        assert!(!super::launchd_job(Some("com.cmux.acpmux.daemonx")));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "take_over_launchd_job_tests.rs"]
+mod launchd_job_tests;

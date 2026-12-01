@@ -16,7 +16,7 @@ R1 | cmux-tui/crates/acpmux/src/daemon/app_orphan.rs | bf89894d15e8 | std::os::u
 R1 | cmux-tui/crates/acpmux/src/github_status.rs | 01718568ebb2 | let mut stream = tokio::net::UnixStream::connect(socket).await.ok()?;
 R1 | cmux-tui/crates/acpmux/src/github_status.rs | b0afbd998ccf | let http = reqwest::Client::builder()
 R1 | cmux-tui/crates/acpmux/src/harness_install.rs | 2e427703e6cf | let client = reqwest::Client::builder().https_only(true).build()?;
-R1 | cmux-tui/crates/acpmux/src/hub_carrier.rs | 4e53c36ff980 | let Ok(local) = tokio::net::TcpStream::connect(self.websocket).await else {
+R1 | cmux-tui/crates/acpmux/src/hub_carrier_incoming.rs | 4e53c36ff980 | let Ok(local) = tokio::net::TcpStream::connect(self.websocket).await else {
 R1 | cmux-tui/crates/acpmux/src/linux_sandbox/keeper.rs | e7aa997bf6b8 | match UnixStream::connect(path) {
 R1 | cmux-tui/crates/acpmux/src/local_stream.rs | f11c3d208a2f | tokio::net::UnixStream::connect(path).await
 R1 | cmux-tui/crates/acpmux/src/machine_wake.rs | 83833bd75619 | let client = reqwest::Client::new();
@@ -322,7 +322,7 @@ R3 | cmux-tui/crates/acpmux/src/hub/watch.rs | a89573bdb26a | tokio::spawn(async
 R3 | cmux-tui/crates/acpmux/src/hub/watch_tick.rs | 0428f19d30c9 | tokio::spawn(run(self.state.clone()));
 R3 | cmux-tui/crates/acpmux/src/hub/withdraw.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/acpmux/src/hub/worktree_care.rs | a89573bdb26a | tokio::spawn(async move {
-R3 | cmux-tui/crates/acpmux/src/hub_carrier.rs | 4079f61ea777 | tokio::spawn(async move { pump(Box::new(secure), theirs, &stats).await });
+R3 | cmux-tui/crates/acpmux/src/hub_carrier_dial.rs | 4079f61ea777 | tokio::spawn(async move { pump(Box::new(secure), theirs, &stats).await });
 R3 | cmux-tui/crates/acpmux/src/peer.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/acpmux/src/peer_carriers.rs | d7211a1b5ed4 | tokio::spawn(self.clone().probe(via));
 R3 | cmux-tui/crates/acpmux/src/peer_health.rs | a89573bdb26a | tokio::spawn(async move {
@@ -380,8 +380,6 @@ R3 | cmux-tui/crates/cmux-cloud-codex-holder/src/serve.rs | a89573bdb26a | tokio
 R3 | cmux-tui/crates/cmux-cloud-codex-holder/src/session.rs | 017e40a76c02 | tokio::spawn(read_replies(output, pending, weak));
 R3 | cmux-tui/crates/cmux-cloud-codex-holder/src/session.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/cmux-cloud-codex-holder/src/session.rs | a89573bdb26a | tokio::spawn(async move {
-R3 | cmux-tui/crates/cmux-coderouter/src/lib.rs | a89573bdb26a | tokio::spawn(async move {
-R3 | cmux-tui/crates/cmux-coderouter/src/lib.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/cmux-pane-protocol/src/example.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/cmux-pane-protocol/src/provider.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/cmux-pane-protocol/src/router/control.rs | a89573bdb26a | tokio::spawn(async move {
@@ -455,7 +453,7 @@ R5 | cmux-tui/crates/acpmux/src/daemon/unused_exit.rs | 58538eae1412 | loop {
 R5 | cmux-tui/crates/acpmux/src/hub/auto_background.rs | 58538eae1412 | loop {
 R5 | cmux-tui/crates/acpmux/src/hub/desktop_bridge.rs | 58538eae1412 | loop {
 R5 | cmux-tui/crates/acpmux/src/hub/silent_turn.rs | 58538eae1412 | loop {
-R5 | cmux-tui/crates/acpmux/src/hub_carrier.rs | 36b955bae087 | let answer = loop {
+R5 | cmux-tui/crates/acpmux/src/hub_carrier_kept.rs | 36b955bae087 | let answer = loop {
 R5 | cmux-tui/crates/acpmux/src/peer.rs | 58538eae1412 | loop {
 R5 | cmux-tui/crates/acpmux/src/server/wait.rs | 58538eae1412 | loop {
 R5 | cmux-tui/crates/acpmux/src/server/windows_socket.rs | 58538eae1412 | loop {

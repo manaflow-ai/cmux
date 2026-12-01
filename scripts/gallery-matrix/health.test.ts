@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { brokenReason, brokenStates, judge, shardStates, stateKey, summary } from "./health";
+import { axeReport, axeSummary, brokenReason, brokenStates, judge, shardStates, stateKey, summary } from "./health";
 
 const ready = { id: "a", params: { entry: "ui.select", variant: "open" }, ready: "1" };
 
@@ -97,4 +97,31 @@ test("retries run a quarter of the first render's workers, at least one", async 
   expect(retryConcurrency(12)).toBe(3);
   expect(retryConcurrency(3)).toBe(1);
   expect(retryConcurrency(1)).toBe(1);
+});
+
+test("the last retry of a few cases renders them one at a time, as the base replay does", async () => {
+  const { retryConcurrency, QUIET_RETRY_CASES } = await import("./health");
+  // Ten legs of batch run 46113542594 held load-only shift and ready-time reds through retries at a
+  // quarter of the workers; the base replay, one case at a time, rendered them clean and the judge failed them.
+  expect(retryConcurrency(12, true, 4)).toBe(1);
+  expect(retryConcurrency(12, true, QUIET_RETRY_CASES)).toBe(1);
+  // Many cases left (86 not ready in run 46081509797): one at a time outran the step, so a quarter still.
+  expect(retryConcurrency(12, true, 86)).toBe(3);
+  // An earlier retry still runs a quarter, however few cases it has.
+  expect(retryConcurrency(12, false, 4)).toBe(3);
+});
+
+test("axe violations are counted by rule and state, and a state without axe is not checked", () => {
+  const report = axeReport([
+    { params: { entry: "a", variant: "x" }, axe: [{ id: "color-contrast", impact: "serious", nodes: 2 }] },
+    { params: { entry: "a", variant: "x", colorScheme: "dark" }, axe: [{ id: "color-contrast", impact: "serious", nodes: 1 }, { id: "label", impact: "critical", nodes: 1 }] },
+    { params: { entry: "b", variant: "y" }, axe: [] },
+    { params: { entry: "c", variant: "z" }, axe: null },
+  ]);
+  expect(report.states).toBe(2);
+  expect(report.withViolations).toBe(1);
+  expect(report.nodes).toBe(4);
+  expect(report.rules.map((r) => r.rule)).toEqual(["color-contrast", "label"]);
+  expect(axeSummary(report)).toContain("1 of 2 states");
+  expect(axeSummary(axeReport([]))).toBe("");
 });
