@@ -32,18 +32,21 @@
 //!   coalesced per Chief home;
 //! - no finished turn of a sub-session (`startedBy`, `spawnedBy`, depth > 0)
 //!   or a Chief's child (`mux.parent`): its parent reports; their asks still push;
-//! - no finished turn, error or Chief reply of another machine's chat: acpmux
-//!   relays every peer's rows to this watch (`peer`), and a Mac whose acpmux
-//!   peers with many machines pushed each of their turns (thousands a day,
-//!   hundreds in a busy minute, 2026-11-30); a chat's own machine pushes
-//!   its turns, and a peer's asks still push here;
+//! - a finished turn, error or Chief reply of another machine's chat (acpmux
+//!   relays every peer's rows to this watch, `peer`) only when the person
+//!   follows that chat: it is pinned (`pinned`, synced across replicas), or a
+//!   client showed it (`shown`, the Mac app or the phone) within
+//!   `FOLLOWED_FOR`, as this notifier saw. A Mac whose acpmux peers with many
+//!   machines pushed each of their turns (thousands a day, hundreds in a busy
+//!   minute, 2026-11-30). A peer's asks always push;
 //! - at most one finished turn, and one error, per session (or Chief) in
 //!   `TURN_WINDOW`: the first goes at once, the newest of the rest when the
 //!   window ends (`due`), so the last state always arrives;
 //! - at most `TURN_PUSHES_PER_MINUTE` turn-ending pushes a minute from this
-//!   Mac in all: past it each chat's newest turn waits (`due`) for a free
-//!   slot, oldest first, so many chats finishing at once never flood the
-//!   phone and still each say their last state.
+//!   Mac in all, a terminal agent's finished turn (`notify_terminal.rs`)
+//!   included (`TurnBudget`, shared): past it each chat's newest turn waits
+//!   (`due`) for a free slot, oldest first, so many chats finishing at once
+//!   never flood the phone and still each say their last state.
 //!
 //! acpmux's `shown` is not used to skip a turn: the phone attaches without
 //! `visible`, so a link left open after the phone locks reads as shown. The
@@ -89,6 +92,8 @@ pub struct Classifier {
     turns: HashMap<(String, bool), TurnGate>,
     /// The turn-ending pushes of the last minute, Mac-wide (`TURN_PUSHES_PER_MINUTE`).
     budget: TurnBudget,
+    /// When a client last showed each chat (`shown`), for another machine's turns (`FOLLOWED_FOR`).
+    opened: HashMap<String, Instant>,
     /// Each session's last lines (its `preview`), for the push's `tail`.
     previews: HashMap<String, String>,
     /// Where each session's tab is (the daemon's tree, kept by the terminal watcher).
@@ -106,30 +111,47 @@ struct TurnGate {
 pub const TURN_PUSHES_PER_MINUTE: usize = 6;
 const MINUTE: Duration = Duration::from_secs(60);
 
-/// When the turn-ending pushes of the last minute went (`TURN_PUSHES_PER_MINUTE`).
-#[derive(Debug, Default)]
-struct TurnBudget {
-    sent: VecDeque<Instant>,
+/// Another machine's chat pushes its turns while a client showed it this recently (or it is pinned).
+pub const FOLLOWED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// When the turn-ending pushes of the last minute went (`TURN_PUSHES_PER_MINUTE`), shared by
+/// the acpmux and terminal notifiers (a clone is the same budget).
+#[derive(Debug, Clone, Default)]
+pub struct TurnBudget {
+    sent: Arc<Mutex<VecDeque<Instant>>>,
 }
 
 impl TurnBudget {
-    /// Whether another push may go at `now`.
-    fn free(&mut self, now: Instant) -> bool {
-        while self.sent.front().is_some_and(|at| now.saturating_duration_since(*at) >= MINUTE) {
-            self.sent.pop_front();
-        }
-        self.sent.len() < TURN_PUSHES_PER_MINUTE
+    fn sent(&self) -> std::sync::MutexGuard<'_, VecDeque<Instant>> {
+        self.sent.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn take(&mut self, now: Instant) {
-        self.sent.push_back(now);
+    /// Whether another push may go at `now`.
+    fn free(&self, now: Instant) -> bool {
+        let mut sent = self.sent();
+        while sent.front().is_some_and(|at| now.saturating_duration_since(*at) >= MINUTE) {
+            sent.pop_front();
+        }
+        sent.len() < TURN_PUSHES_PER_MINUTE
+    }
+
+    fn take(&self, now: Instant) {
+        self.sent().push_back(now);
+    }
+
+    /// Takes a slot at `now` when one is free.
+    pub fn try_take(&self, now: Instant) -> bool {
+        let free = self.free(now);
+        if free {
+            self.take(now);
+        }
+        free
     }
 
     /// When a slot frees, while every slot is taken.
     fn free_at(&self) -> Option<Instant> {
-        (self.sent.len() >= TURN_PUSHES_PER_MINUTE)
-            .then(|| self.sent.front().map(|at| *at + MINUTE))
-            .flatten()
+        let sent = self.sent();
+        (sent.len() >= TURN_PUSHES_PER_MINUTE).then(|| sent.front().map(|at| *at + MINUTE)).flatten()
     }
 }
 
@@ -272,6 +294,12 @@ impl Classifier {
         Self { places: Some(places), ..Self::default() }
     }
 
+    /// Sharing `budget` (the terminal notifier's too).
+    pub fn with_budget(mut self, budget: TurnBudget) -> Self {
+        self.budget = budget;
+        self
+    }
+
     /// Sessions from the `_acpmux/watch` result or a later page of its list: labels only, no events.
     pub fn load(&mut self, watch_result: &Value) {
         for session in watch_result.get("sessions").and_then(Value::as_array).into_iter().flatten() {
@@ -345,6 +373,15 @@ impl Classifier {
                             (start..preview.len()).find(|&i| preview.is_char_boundary(i)).unwrap_or(0);
                         self.previews.insert(id.clone(), preview[start..].to_owned());
                     }
+                    if session.get("shown").and_then(Value::as_bool) == Some(true) {
+                        if self.opened.len() >= SESSIONS_LIMIT && !self.opened.contains_key(&id) {
+                            self.opened.retain(|_, at| now.saturating_duration_since(*at) < FOLLOWED_FOR);
+                            if self.opened.len() >= SESSIONS_LIMIT {
+                                self.opened.clear();
+                            }
+                        }
+                        self.opened.insert(id.clone(), now);
+                    }
                     self.sessions.insert(id, label);
                 }
                 let record = params.get("recordKind").or_else(|| params.get("kind")).and_then(Value::as_str);
@@ -360,12 +397,17 @@ impl Classifier {
                     }
                     return None;
                 }
-                // Another machine's chat, relayed by acpmux: that machine pushes its own turns.
+                let session_id = session.get("sessionId")?.as_str()?;
+                // Another machine's chat, relayed by acpmux: only one the person follows.
                 let peer = |v: &Value| v.get("peer").and_then(Value::as_str).is_some_and(|p| !p.is_empty());
-                if peer(params) || peer(session) {
+                let followed = session.get("pinned").and_then(Value::as_bool) == Some(true)
+                    || self
+                        .opened
+                        .get(session_id)
+                        .is_some_and(|at| now.saturating_duration_since(*at) < FOLLOWED_FOR);
+                if (peer(params) || peer(session)) && !followed {
                     return None;
                 }
-                let session_id = session.get("sessionId")?.as_str()?;
                 let turn = session.pointer("/lastTurn/turnId").and_then(Value::as_str);
                 let seq = params.get("seq").map(Value::to_string).unwrap_or_default();
                 let id = event_id("t", &[session_id, turn.unwrap_or(&seq)]);
@@ -678,11 +720,18 @@ pub async fn run(
         .with_sealer(sealer)
         .with_session_exposure(session_exposure.clone());
     let places = Arc::new(Places::default());
+    // One minute's budget of turn-ending pushes for both notifiers.
+    let budget = TurnBudget::default();
     if let Some(socket) = daemon_socket {
-        tokio::spawn(crate::notify_terminal::run(socket, Arc::clone(&places), reporter.clone()));
+        tokio::spawn(crate::notify_terminal::run(
+            socket,
+            Arc::clone(&places),
+            reporter.clone(),
+            budget.clone(),
+        ));
     }
     tokio::spawn(crate::needs_you::run(reporter.clone()));
-    let mut classifier = Classifier::with_places(places);
+    let mut classifier = Classifier::with_places(places).with_budget(budget);
     let mut backoff = Duration::from_secs(2);
     loop {
         match watch_once(&reporter, &acpmux, &mut classifier, session_exposure.clone()).await {
@@ -1398,20 +1447,33 @@ mod tests {
 
     /// The 2026-11-30 flood: acpmux relays every peer's rows to the watch, so a Mac peered
     /// with many machines pushed each turn of each chat on every one of them. Another
-    /// machine's turn never pushes here; its asks do.
+    /// machine's turn pushes only for a chat the person follows (pinned, or shown in the
+    /// last day); its asks always do.
     #[test]
-    fn another_machines_turns_never_push_but_its_asks_do() {
+    fn pinned_remote_chat_pushes_unpinned_remote_chat_does_not() {
         let mut c = Classifier::default();
         let t0 = Instant::now();
-        for (i, status) in ["completed", "failed", "completed"].iter().enumerate() {
-            let row = json!({"sessionId":format!("r{i}"),"peer":"peer-1","harness":"claude-code","cwd":"/x/repo",
-                "lastTurn":{"turnId":"a","status":status}});
-            assert!(c.handle_at(&turn_msg(row), t0).is_none(), "the row's peer");
+        let row = |id: &str, status: &str, pinned: bool| {
+            json!({"sessionId":id,"peer":"peer-1","pinned":pinned,"harness":"claude-code","cwd":"/x/repo",
+                "lastTurn":{"turnId":"a","status":status}})
+        };
+        for (id, status) in [("r0", "completed"), ("r1", "failed")] {
+            assert!(c.handle_at(&turn_msg(row(id, status, false)), t0).is_none(), "unpinned {id}");
         }
         let relayed = json!({"method":"_acpmux/session_changed","params":{"recordKind":"turn_result","seq":1,"peer":"peer-2",
             "session":{"sessionId":"r9","harness":"claude-code","lastTurn":{"turnId":"a","status":"completed"}}}});
         assert!(c.handle_at(&relayed, t0).is_none(), "the notice's peer");
         assert_eq!(c.next_due(), None, "nothing held for later either");
+        // A pinned remote chat pushes, as this Mac's own does.
+        assert_eq!(c.handle_at(&turn_msg(row("p1", "completed", true)), t0).unwrap().kind, "completed");
+        // A remote chat a client showed within the day pushes; past the day it no longer does.
+        let shown = json!({"method":"_acpmux/session_changed","params":{"recordKind":"status","seq":2,"peer":"peer-1",
+            "session":{"sessionId":"o1","peer":"peer-1","shown":true,"status":"running"}}});
+        assert!(c.handle_at(&shown, t0).is_none());
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        let done = |turn: &str| json!({"sessionId":"o1","peer":"peer-1","harness":"claude-code","lastTurn":{"turnId":turn,"status":"completed"}});
+        assert!(c.handle_at(&turn_msg(done("a")), at(3600)).is_some());
+        assert!(c.handle_at(&turn_msg(done("b")), t0 + FOLLOWED_FOR + Duration::from_secs(1)).is_none());
         let ask = json!({"method":"_acpmux/permission_pending","params":{"sessionId":"r0","permissionId":"q1","request":{}}});
         assert_eq!(c.handle_at(&ask, t0).unwrap().kind, "permission");
         // This Mac's own chat still pushes.
