@@ -54,6 +54,15 @@ pub struct Facts {
     pub keep: Option<f64>,
     /// The daemon's `host_pressure.reserve`, when it has one.
     pub reading: Option<Reading>,
+    /// Or the whole `host_pressure` (Auto's last verdict, as the app holds it): its `reserve` stands in for `reading`.
+    pub verdict: Option<HostPressure>,
+}
+
+/// The part of `host_pressure` the row reads.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct HostPressure {
+    pub reserve: Option<Reading>,
 }
 
 /// The row: the slider's stops and position, and the live reading against it.
@@ -120,10 +129,10 @@ fn used(reading: &Reading) -> Option<u8> {
 pub fn row(facts: &Facts) -> Row {
     let keep = snap(facts.keep);
     let limit = 100 - keep;
-    let used = facts.reading.as_ref().and_then(used);
-    let out = facts
-        .reading
-        .as_ref()
+    let reading =
+        facts.reading.as_ref().or(facts.verdict.as_ref().and_then(|v| v.reserve.as_ref()));
+    let used = reading.and_then(used);
+    let out = reading
         .and_then(|r| r.out.iter().find(|o| o.session == facts.session))
         .map(|o| o.reason.clone());
     Row {

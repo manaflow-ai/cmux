@@ -15,3 +15,15 @@ extension CmuxConfigSnapshot {
         cloudToggle || autoCloud ? ["local", "cloud", "auto"] : []
     }
 }
+
+/// AutoCloud's reserve (RFD 0072, `cloud.autoReservePercent`): the share of this computer Auto keeps free before it moves
+/// busy chats to Cloud, and back. The daemon reads it (acpmux `reserve_shadow.rs`); Session Info's AutoCloud row sets it.
+extension CmuxConfigSnapshot {
+    public static let autoReservePath = ["cloud", "autoReservePercent"]
+
+    /// The number as set; nil unset or not a number (Rust snaps it to a stop, default 50).
+    public var autoReservePercent: Double? {
+        if case .number(let value)? = root.value(at: Self.autoReservePath) { return value }
+        return nil
+    }
+}

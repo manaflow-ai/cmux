@@ -43,3 +43,12 @@ fn a_chat_the_rule_holds_out_says_why_and_an_old_daemon_reads_as_unmeasured() {
     let empty = json!({"reservePercent": 50, "budget": {"cores": 0.0, "rssBytes": 0}, "agentsCpuCores": 1.0});
     assert_eq!(row(&facts(json!({"session": "a", "reading": empty}))).used, None);
 }
+
+#[test]
+fn the_whole_host_pressure_reads_as_its_reserve() {
+    let verdict = json!({"ok": true, "reserve": {"out": [{"session": "a", "reason": "memory"}]}});
+    assert_eq!(
+        row(&facts(json!({"session": "a", "verdict": verdict}))).out.as_deref(),
+        Some("memory")
+    );
+}
