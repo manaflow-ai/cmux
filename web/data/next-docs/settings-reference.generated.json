@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 895,
+  "count": 896,
   "sections": [
     {
       "id": "general",
@@ -7874,6 +7874,14 @@
           "kind": "toggle",
           "default": false,
           "group": "Hang Reports"
+        },
+        {
+          "key": "diagnostics.performanceDetail",
+          "title": "Record Performance Detail",
+          "help": "Times each pass and keeps the stacks of stalls for cmux doctor. Stays on this Mac; nothing is sent.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Performance Detail"
         },
         {
           "key": "diagnostics.shareInstallCounts",
