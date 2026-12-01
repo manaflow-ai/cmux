@@ -55,7 +55,7 @@ pub(super) fn take(
     let mut index = 0;
     while let Some(word) = words.get(index) {
         if word == "--" {
-            rest.extend(words[index..].iter().cloned());
+            rest.extend(words.iter().skip(index).cloned());
             break;
         }
         let (flag, inline) = match word.split_once('=') {
@@ -128,7 +128,7 @@ pub(super) fn split_on(words: &[String], takes_value: &[&str]) -> (Vec<String>, 
     let mut index = 0;
     while let Some(word) = words.get(index) {
         if word == "--" {
-            rest.extend(words[index..].iter().cloned());
+            rest.extend(words.iter().skip(index).cloned());
             break;
         }
         if word == "--on" {
@@ -161,8 +161,7 @@ pub(super) fn with_stdin_prompt(
     let mut words = words.to_vec();
     let mut slot = None;
     let mut index = 0;
-    while index < words.len() {
-        let word = words[index].as_str();
+    while let Some(word) = words.get(index).map(String::as_str) {
         if word == "--" {
             if words.get(index + 1).map(String::as_str) == Some("-") {
                 slot = Some(index + 1);
@@ -177,8 +176,7 @@ pub(super) fn with_stdin_prompt(
             continue;
         }
         if word == "--prompt=-" {
-            words[index] = "--prompt".to_owned();
-            words.insert(index + 1, "-".to_owned());
+            words.splice(index..=index, ["--prompt".to_owned(), "-".to_owned()]);
             slot = Some(index + 1);
             break;
         }
@@ -191,12 +189,12 @@ pub(super) fn with_stdin_prompt(
     if let Some(at) = slot {
         let text = read_stdin().map_err(UsageError::new)?;
         // A positional `-` becomes `--prompt TEXT`, so a text that starts with `-` stays a prompt.
-        if at == 0 || !matches!(words[at - 1].as_str(), "--prompt" | "-p" | "--") {
-            words[at] = text;
-            words.insert(at, "--prompt".to_owned());
-        } else {
-            words[at] = text;
-        }
+        let flagged = at
+            .checked_sub(1)
+            .and_then(|before| words.get(before))
+            .is_some_and(|before| matches!(before.as_str(), "--prompt" | "-p" | "--"));
+        let replaced = if flagged { vec![text] } else { vec!["--prompt".to_owned(), text] };
+        words.splice(at..=at, replaced);
     }
     Ok(words)
 }
@@ -235,8 +233,11 @@ fn child_error(ran: &Ran) -> Value {
         .rev()
         .chain(ran.stdout.lines().rev())
         .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        .map(|value| if value["error"].is_object() { value["error"].clone() } else { value })
-        .find(|value| value["code"].is_string());
+        .map(|value| match value.get("error") {
+            Some(error) if error.is_object() => error.clone(),
+            _ => value,
+        })
+        .find(|value| value.get("code").is_some_and(Value::is_string));
     parsed.unwrap_or_else(|| {
         let said = ran.stderr.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("");
         json!({"code": "chat.start_failed",
@@ -312,14 +313,15 @@ pub(super) fn climb(
                 return Placed::Done(answer);
             }
             let error = child_error(&ran);
-            let code = error["code"].as_str().unwrap_or("chat.start_failed").to_owned();
+            let code = error.get("code").and_then(Value::as_str).unwrap_or("chat.start_failed");
+            let message = error.get("message").cloned().unwrap_or(Value::Null);
             attempts.push(json!({"step": step_label, "target": label(target.as_deref()),
                                  "try": try_number, "ok": false, "ms": ms, "code": code,
-                                 "exit": ran.code, "message": error["message"]}));
+                                 "exit": ran.code, "message": message}));
             if steps.now() >= deadline {
                 return timed_out(ladder, attempts);
             }
-            let again = RETRY_CODES.contains(&code.as_str()) && try_number < TRIES_PER_STEP;
+            let again = RETRY_CODES.contains(&code) && try_number < TRIES_PER_STEP;
             say(&format!(
                 "{step_label}: {code}{}",
                 if again {

@@ -1142,13 +1142,15 @@ fn a_tracker_saves_at_most_once_a_minute_and_reads_only_its_own_version() {
 fn a_saved_codex_tracker_keeps_its_running_total() {
     let home = tempfile::tempdir().unwrap();
     let saved = home.path().join("usage-trackers/chat-1.json");
-    let mut tracker = Tracker::default();
-    tracker.main = Some(Tail {
-        path: home.path().join("rollout.jsonl"),
-        last_total: Some(1234),
-        covered_from: Some(0),
-        ..Tail::default()
-    });
+    let mut tracker = Tracker {
+        main: Some(Tail {
+            path: home.path().join("rollout.jsonl"),
+            last_total: Some(1234),
+            covered_from: Some(0),
+            ..Tail::default()
+        }),
+        ..Tracker::default()
+    };
     tracker.minutes.insert(ms("2026-10-30T11:00:00Z"), Bucket { tokens: 7, ..Bucket::default() });
     assert!(tracker.save_if_due(&saved, ms("2026-10-30T12:00:00Z")));
     let loaded = Tracker::load(&saved).unwrap();
