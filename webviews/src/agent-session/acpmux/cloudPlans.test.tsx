@@ -125,7 +125,7 @@ test("the plan of a list reply: only an explicit none holds a send; unknown, act
   expect(currentCloudPlan().state).toBe("unknown");
 });
 
-test("a signed-in reply with an unknown plan is read again until the app names the plan, a bounded number of times", async () => {
+test("a signed-in reply with an unknown plan is read again until the app names the plan, backing off to one read a minute", async () => {
   setCloudPlanForTest();
   // The test fires each scheduled read itself: `waits` is what the page asked to wait, `fire` runs the pending one.
   const waits: number[] = [];
@@ -158,14 +158,15 @@ test("a signed-in reply with an unknown plan is read again until the app names t
   expect(waits).toEqual([2_000, 4_000]);
   // A known plan stops the reads.
   expect(pending).toBeUndefined();
-  // Unknown for good: reads stop after the bound, waiting longer each time.
+  // Unknown for a long while: reads wait longer each time, then once a minute, and never stop while signed in.
   waits.length = 0;
   let stuck = 0;
   const unknown = () => (stuck++, Promise.resolve({ signedIn: true, loaded: true, machines: [] }));
   await refreshCloudMachines(unknown);
-  for (let i = 0; i < 10 && pending; i += 1) await fire();
-  expect(stuck).toBe(6);
-  expect(waits).toEqual([2_000, 4_000, 8_000, 16_000, 32_000]);
+  for (let i = 0; i < 8 && pending; i += 1) await fire();
+  expect(stuck).toBe(9);
+  expect(waits).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000, 60_000]);
+  expect(pending).toBeDefined();
   // Signed out never reads again.
   setCloudPlanForTest();
   let out = 0;
