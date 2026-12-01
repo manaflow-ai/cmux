@@ -121,11 +121,21 @@ impl Incoming {
         .await;
         let accepted = match accepted {
             Ok(Ok(accepted)) => accepted,
+            // Both are said at info: the dialer sees only "link closed during handshake", so
+            // this line is the one place a refused move's real reason shows (session-move-gcp,
+            // 2026-11-30 19:09Z).
             Ok(Err(e)) => {
-                tracing::debug!("hub carrier: a circuit was refused: {e}");
+                tracing::info!(peer = ?peer, "hub carrier: a circuit was refused: {e}");
                 return;
             }
-            Err(_) => return,
+            Err(_) => {
+                tracing::info!(
+                    peer = ?peer,
+                    "hub carrier: a circuit's handshake took over {} ms; dropped",
+                    self.carrier.timings.handshake.as_millis()
+                );
+                return;
+            }
         };
         // The dialer's key as the handshake proved it (its grant names the key's fingerprint).
         let proved = *keys.proved.lock().unwrap_or_else(|e| e.into_inner());

@@ -34,6 +34,13 @@ actor BrowserTabLeases {
         return tab
     }
 
+    /// The tab of `tabs` that is `agent`'s own: the one it opened, else one it holds a live lease on.
+    /// A new tab of the agent's opens right after it.
+    func ownTab(of agent: String, among tabs: [String]) -> String? {
+        if let tab = opened[agent], tabs.contains(tab) { return tab }
+        return heldTab(of: agent, among: tabs)
+    }
+
     /// A tab of `tabs` on which `agent` holds a live lease (the first in `tabs` order).
     func heldTab(of agent: String, among tabs: [String]) -> String? {
         let instant = now()
