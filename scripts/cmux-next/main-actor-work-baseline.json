@@ -364,9 +364,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/PasswordCSVFiles.swift": {
   "synchronous file write or file-system change": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/ChangelogPageProvider.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/PageFactory.swift": {
   "JSON / property-list decode": 2,
   "JSON / property-list encode": 5

@@ -5,8 +5,9 @@ import Foundation
 /// The page's `<html>` `data-*` attributes, asked of cmux-agent-pane-policy's
 /// `agent_pane_document` op (src/agent_pane_tunables.rs; its parity corpus
 /// tests/cases/agent_pane_tunables.json is the old Swift output). Once per page load; a
-/// refused call falls back to no attributes, the shipped defaults.
-extension AgentPaneTunables {
+/// refused call falls back to no attributes, the shipped defaults. Nonisolated like the type itself: the JSON encode,
+/// the FFI call and the decode hold no main-actor state, so a caller off the main actor runs them there.
+nonisolated extension AgentPaneTunables {
     struct Document: Equatable {
         var attributes: [String: String] = [:]
         var script: String?

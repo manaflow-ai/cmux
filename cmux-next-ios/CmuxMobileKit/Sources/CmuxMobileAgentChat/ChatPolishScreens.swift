@@ -281,6 +281,7 @@ struct EventInspectorList: View {
     @Binding var copied: Bool
     /// The pill's jump: the newest row, scrolled to once the held records are drawn.
     @State private var jumpTo: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if DEBUG
     /// Body evaluations (tests: one per keystroke's landing, none for the keystroke itself).
     static var bodies = 0
@@ -348,7 +349,7 @@ struct EventInspectorList: View {
             .onChange(of: jumpTo) {
                 guard let id = jumpTo else { return }
                 jumpTo = nil
-                withAnimation { proxy.scrollTo(id, anchor: .top) }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .top) }
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
