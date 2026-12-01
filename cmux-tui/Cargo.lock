@@ -1672,6 +1672,7 @@ dependencies = [
  "anyhow",
  "base64",
  "cmux-egress",
+ "cmux-history",
  "getrandom 0.3.4",
  "reqwest",
  "ring",

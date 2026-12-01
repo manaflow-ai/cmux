@@ -7,10 +7,13 @@ use crate::keys::EscrowPolicy;
 
 /// `browser.sync.profiles`: push and pull the profile list and its bindings over the cmux account.
 pub const PROFILES_KEY: &str = "browser.sync.profiles";
+/// `browser.sync.history`: push and pull page visits, sealed end to end, over the cmux account.
+pub const HISTORY_KEY: &str = "browser.sync.history";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BrowserSyncSettings {
     pub profiles: bool,
+    pub history: bool,
     /// Never read from settings: the escrow question is Leo's ([irreversible] 2). Stays `None` until he rules.
     pub escrow: EscrowPolicy,
 }
@@ -18,7 +21,11 @@ pub struct BrowserSyncSettings {
 impl BrowserSyncSettings {
     /// Reads the switches from a settings root. Missing, `null` or anything but `true` is off.
     pub fn from_root(root: &Value) -> Self {
-        Self { profiles: flag(root, PROFILES_KEY), escrow: EscrowPolicy::None }
+        Self {
+            profiles: flag(root, PROFILES_KEY),
+            history: flag(root, HISTORY_KEY),
+            escrow: EscrowPolicy::None,
+        }
     }
 }
 
@@ -56,5 +63,18 @@ mod tests {
         );
         assert!(BrowserSyncSettings::from_root(&json!({"browser.sync.profiles": true})).profiles);
         assert_eq!(BrowserSyncSettings::default().escrow, EscrowPolicy::None);
+    }
+
+    #[test]
+    fn history_sync_is_off_unless_set_true() {
+        assert!(!BrowserSyncSettings::from_root(&json!({})).history);
+        assert!(
+            !BrowserSyncSettings::from_root(&json!({"browser": {"sync": {"profiles": true}}}))
+                .history
+        );
+        assert!(
+            BrowserSyncSettings::from_root(&json!({"browser": {"sync": {"history": true}}}))
+                .history
+        );
     }
 }

@@ -38,6 +38,9 @@
   "cmux_browser_sync::records": {
    "test": "cmux-tui/crates/cmux-browser-sync/src/records_seeded_tests.rs::seeded_secrets_ride_only_in_authorization_and_the_body"
   },
+  "cmux_browser_sync::sealed": {
+   "test": "cmux-tui/crates/cmux-browser-sync/src/sealed_seeded_tests.rs::seeded_secrets_ride_only_in_authorization_and_history_stays_sealed"
+  },
   "cmux_cloud_api::http": {
    "test": "cmux-tui/crates/cmux-cloud-api/src/http_seeded_tests.rs::seeded_secrets_go_only_where_the_rule_allows"
   },

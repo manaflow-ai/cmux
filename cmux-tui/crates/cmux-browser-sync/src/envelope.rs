@@ -17,7 +17,7 @@ pub const ENVELOPE_VERSION: u32 = 1;
 pub struct Envelope {
     pub v: u32,
     pub profile: String,
-    /// `tabs` first; `history` and `bookmarks` follow in step 3.
+    /// `open_tabs`, `history` or `bookmarks` (the names in [`crate::sealed`]).
     pub collection: String,
     /// The record's id in its collection (for tabs: the device id, one snapshot per device).
     pub record: String,
@@ -83,7 +83,7 @@ pub struct OpenTab {
 }
 
 /// A device's open tabs in one profile: the whole snapshot, replaced on each change (last writer wins per device).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenTabs {
     pub device: String,
@@ -91,8 +91,8 @@ pub struct OpenTabs {
     pub tabs: Vec<OpenTab>,
 }
 
-/// The collection name of open tabs.
-pub const TABS: &str = "tabs";
+/// The collection name of open tabs, as the sealed store names it.
+pub const TABS: &str = crate::sealed::OPEN_TABS;
 
 impl OpenTabs {
     pub fn seal(
@@ -102,6 +102,36 @@ impl OpenTabs {
         key_version: u32,
     ) -> anyhow::Result<Envelope> {
         Envelope::seal(key, profile, TABS, &self.device, key_version, &serde_json::to_vec(self)?)
+    }
+
+    /// The snapshot as a sealed store record, for [`crate::sealed::exchange`] (one record per device).
+    pub fn seal_record(
+        &self,
+        key: &ProfileKey,
+        profile: &str,
+        key_version: u32,
+    ) -> anyhow::Result<crate::sealed::SealedRecord> {
+        crate::sealed::SealedRecord::seal(
+            key,
+            profile,
+            TABS,
+            &self.device,
+            key_version,
+            &self.device,
+            self.captured_at_ms,
+            &serde_json::to_vec(self)?,
+        )
+    }
+
+    /// Opens a snapshot pulled from the sealed store.
+    pub fn open_record(
+        record: &crate::sealed::SealedRecord,
+        key: &ProfileKey,
+    ) -> anyhow::Result<Self> {
+        ensure!(record.collection == TABS, "not an open-tabs record");
+        let tabs: Self = serde_json::from_slice(&record.open(key)?)?;
+        ensure!(tabs.device == record.record, "the sealed device does not match the record's");
+        Ok(tabs)
     }
 
     pub fn open(envelope: &Envelope, key: &ProfileKey) -> anyhow::Result<Self> {

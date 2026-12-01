@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "cmux browser sync (RFD 0125 D8): the profile list and its space and workspace bindings, server-readable and last writer wins per id with tombstones, over cmux-platform's /v1/sync/browser/records; and the end-to-end encrypted envelope for open tabs, with each profile key wrapped to each device and to a recovery key (server escrow is a switch, off)"
+description = "cmux browser sync (RFD 0125 D8): the profile list and its space and workspace bindings, server-readable and last writer wins per id with tombstones, over cmux-platform's /v1/sync/browser/records; and end-to-end encrypted history (by visit uid) and open tabs over /v1/sync/browser/sealed, with each profile key wrapped to each device and to a recovery key (server escrow is a switch, off)"
 
 [lints]
 workspace = true
@@ -23,6 +23,8 @@ x25519-dalek.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+# The two-device history round trip runs against real visit logs.
+cmux-history.workspace = true
 # Seeded-secret tests: gated clients send to a local capture server.
 cmux-egress = { workspace = true, features = ["capture"] }
 rustls.workspace = true
