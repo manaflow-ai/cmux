@@ -336,13 +336,17 @@ import Testing
             goingContinuation.finish()
             listedBContinuation.finish()
         }
-        // Holds the first read at `at` once armed (the setup's at once; a refresh's after the setup).
+        // Holds the first read at `at` once armed (the setup's at once; a refresh's after the setup),
+        // until the test opens the gate. The hold waits in a task of its own: B's bind cancels A's
+        // refresh (`stopUpdates`), and a cancelled task's `for await` ends at once, so a hold in the
+        // refresh's own task would let A's read land as B binds, before the test looks.
+        let opened = Task { for await _ in gate { break } }
         var armed = at == .setup
         sync.onReadingHeld = { step in
             guard armed, step == at else { return }
             armed = false
             heldContinuation.yield(())
-            for await _ in gate { break }
+            await opened.value
         }
 
         // Line A. `sendsKnown: false`: the process-wide `setupSendsKnown` stays as other suites left it.
@@ -374,11 +378,13 @@ import Testing
         #expect(sync.isSettingUp)
         let before = published
 
-        // A's read lands, after B bound.
+        // A's read lands only now, after B bound and B's setup list reached the Mac.
         gateContinuation.finish()
         await bindingA.value
         await listing?.value
         #expect(published == before, "the line that went published its list after the redial bound: \(published)")
+        // By content too: A's list must never show, whenever it would have landed.
+        #expect(!published.contains(at == .setup ? "line-a" : "line-a-later"), "the line that went published its list: \(published)")
         #expect(sync.isSettingUp, "the line that went ended the new line's setup")
         #expect(lineB.listWorkspaceRequests == 1, "a list ran on the new line before its setup answered")
 
