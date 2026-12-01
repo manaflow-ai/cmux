@@ -3,8 +3,8 @@
 # Mac, a remote that sleeps, remove) walked on one fresh side instance, with a screenshot per step and a video.
 #   cmux-ci run --class exclusive --label measure --display --script scripts/measure/machines-lifecycle-walk.sh \
 #     --ref <sha> [--arg=build=JOB|dmg=URL] --artifact .build/machines-walk/report.tgz --timeout 2400
-# No build or dmg: the newest NIGHTLY. The "remote" is an sshd of this run's own on 127.0.0.1 (no root, its own host
-# key, one key of this run's), whose sessions get a HOME under this run's folder, so the install the walk runs never
+# No build or dmg: the newest NIGHTLY. The "remote" is an sshd of this run's own on 127.0.0.1 (no root, a host
+# key of its own, one key of this run's), whose sessions get a HOME under this run's folder, so the install the walk runs never
 # touches the runner's ~/.local. The app reaches it through a `Host cmux-walk-remote` block this run adds to the
 # top of ~/.ssh/config and removes at exit. The steps are machines-lifecycle-walk.py's.
 set -uo pipefail
