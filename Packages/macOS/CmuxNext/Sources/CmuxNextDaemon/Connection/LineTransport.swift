@@ -135,7 +135,7 @@ final class LineTransport: Sendable {
     /// Reads this socket among the app's others.
     private let readerPool: LineReaderPool
     /// This socket's place in ``readerPool``, once started.
-    private let reading = Mutex<LineReaderHandle?>(nil)
+    let reading = Mutex<LineReaderHandle?>(nil)
     /// Nonblocking, ordered writes (never parks the calling actor's thread).
     private let writer: SocketWriter
     /// When bytes last moved for this connection's requests: a request's deadline is silence since then.
@@ -223,45 +223,6 @@ final class LineTransport: Sendable {
         readerPool.register(fd: fd) { handle in
             reading.withLock { $0 = handle }
             return SocketReader(transport: self, onEvent: onEvent, onClose: onClose)
-        }
-    }
-
-    /// Stops reading the socket after the lines already read, from the event handler or any thread: the
-    /// socket stops draining, so a daemon that keeps writing drops this connection's slow reader. Replaces a
-    /// handler that blocked its reader thread, which a pooled reader shares with other sockets.
-    func pauseReading() { reading.withLock { $0 }?.pause() }
-
-    /// Reads the socket again after ``pauseReading()``.
-    func resumeReading() { reading.withLock { $0 }?.resume() }
-
-    /// The socket's reader on the pool: splits and routes its bytes on the pool's loop thread.
-    private final class SocketReader: PooledSocketReader, @unchecked Sendable {  // crash-allow: only the pool's loop thread touches it
-        private let transport: LineTransport
-        private let onEvent: EventHandler
-        private let onClose: CloseHandler
-        private let decoder = JSONDecoder()
-        private var lines = LineSplitter()
-        private var closeDetail = "EOF"
-
-        init(transport: LineTransport, onEvent: @escaping EventHandler, onClose: @escaping CloseHandler) {
-            (self.transport, self.onEvent, self.onClose) = (transport, onEvent, onClose)
-        }
-
-        func consume(_ bytes: UnsafeRawBufferPointer) -> Bool {
-            let (transport, decoder, onEvent) = (transport, decoder, onEvent)
-            lines.append(bytes, line: { transport.route($0, decoder: decoder, onEvent: onEvent) },
-                         frame: { transport.routeFrame($0, onEvent: onEvent) })
-            // Part of a line is still on its way: a reply arriving is progress for the requests waiting on it.
-            if !lines.pending.isEmpty { transport.progress.note() }
-            guard lines.pending.count <= LineTransport.maxLineBytes else {
-                closeDetail = "line exceeds \(LineTransport.maxLineBytes) bytes"
-                return false
-            }
-            return true
-        }
-
-        func finish(detail: String?) {
-            transport.readerEnded(detail: detail ?? closeDetail, onClose: onClose)
         }
     }
 
@@ -503,7 +464,7 @@ final class LineTransport: Sendable {
     }
 
     /// The socket's reader stopped (EOF, a read error, an oversize line): fail what waits, close, tell the owner.
-    private func readerEnded(detail closeDetail: String, onClose: CloseHandler) {
+    func readerEnded(detail closeDetail: String, onClose: CloseHandler) {
         let reason: TransportCloseReason = state.withLock { state in
             if let closed = state.closed { return closed }
             if state.sawShutdown { return .daemonShutdown }
@@ -531,7 +492,7 @@ final class LineTransport: Sendable {
 
     /// An `attach-frames-v1` binary frame (header and payload): an event named ``outputFrameEvent``, in
     /// wire order with the lines. The daemon counts it in `lines_written` like a line.
-    private func routeFrame(_ frame: Data, onEvent: EventHandler) {
+    func routeFrame(_ frame: Data, onEvent: EventHandler) {
         let index = state.withLock { state -> UInt64 in
             state.lineCount += 1
             return state.noteEvent(line: state.lineCount)
@@ -539,7 +500,7 @@ final class LineTransport: Sendable {
         onEvent(Self.outputFrameEvent, frame, index)
     }
 
-    private func route(_ line: Data, decoder: JSONDecoder, onEvent: EventHandler) {
+    func route(_ line: Data, decoder: JSONDecoder, onEvent: EventHandler) {
         let lineNumber = state.withLock { state -> UInt64 in
             state.lineCount += 1
             return state.lineCount

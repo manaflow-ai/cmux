@@ -93,8 +93,8 @@ private final class ReaderLoop: Sendable {
         var started = false
     }
 
-    /// Loop-thread state: never touched off the loop thread.
-    private final class Owned: @unchecked Sendable {
+    /// The loop thread's state: a local of ``run()``, passed down, never stored where another thread can reach it.
+    private struct Owned {
         struct Entry {
             var fd: Int32
             var reader: any PooledSocketReader
@@ -112,7 +112,6 @@ private final class ReaderLoop: Sendable {
     private let index: Int
     private let kq: Int32
     private let shared = Mutex(Shared())
-    private let owned = Owned()
 
     init(index: Int) {
         self.index = index
@@ -158,29 +157,30 @@ private final class ReaderLoop: Sendable {
     }
 
     private static func change(ident: UInt, filter: Int32, flags: Int32, fflags: UInt32 = 0, token: UInt64 = 0) -> kevent {
-        kevent(ident: ident, filter: Int16(filter), flags: UInt16(flags), fflags: fflags, data: 0,
-               udata: UnsafeMutableRawPointer(bitPattern: UInt(token)))
+        kevent(ident: ident, filter: Int16(truncatingIfNeeded: filter), flags: UInt16(truncatingIfNeeded: flags), fflags: fflags, data: 0,
+               udata: UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: token)))
     }
 
     // MARK: - Loop thread
 
     private func run() {
+        var owned = Owned()
         var events = [kevent](repeating: kevent(), count: 64)
         // wakeup-allow: kevent waits for socket bytes or a command; the thread serves the app's daemon sockets for its life
         while true {
-            let count = kevent(kq, nil, 0, &events, Int32(events.count), nil)
+            let count = kevent(kq, nil, 0, &events, Int32(truncatingIfNeeded: events.count), nil)
             if count < 0 { continue }  // EINTR
-            for event in events.prefix(Int(count)) {
-                if event.filter == Int16(EVFILT_USER) {
-                    applyCommands()
+            for event in events.prefix(Int(truncatingIfNeeded: count)) {
+                if event.filter == Int16(truncatingIfNeeded: EVFILT_USER) {
+                    applyCommands(&owned)
                 } else {
-                    serve(token: UInt64(UInt(bitPattern: event.udata)), event: event)
+                    serve(&owned, token: UInt64(truncatingIfNeeded: UInt(bitPattern: event.udata)), event: event)
                 }
             }
         }
     }
 
-    private func applyCommands() {
+    private func applyCommands(_ owned: inout Owned) {
         let commands = shared.withLock { shared -> [Command] in
             defer { shared.commands.removeAll() }
             return shared.commands
@@ -189,35 +189,35 @@ private final class ReaderLoop: Sendable {
             switch command {
             case .add(let token, let fd, let reader, let handle):
                 owned.entries[token] = Owned.Entry(fd: fd, reader: reader, handle: handle)
-                var change = Self.change(ident: UInt(fd), filter: EVFILT_READ, flags: EV_ADD, token: token)
+                var change = Self.change(ident: UInt(truncatingIfNeeded: fd), filter: EVFILT_READ, flags: EV_ADD, token: token)
                 if kevent(kq, &change, 1, nil, 0, nil) < 0 {
-                    finish(token, detail: "read: \(String(cString: strerror(errno)))")
+                    finish(&owned, token, detail: "read: \(String(cString: strerror(errno)))")
                 }
             case .reconcile(let token):
-                applyPause(token)
+                applyPause(&owned, token)
             }
         }
     }
 
     /// Makes the socket's kqueue filter match its handle: disabled while paused.
     @discardableResult
-    private func applyPause(_ token: UInt64) -> Bool {
+    private func applyPause(_ owned: inout Owned, _ token: UInt64) -> Bool {
         guard var entry = owned.entries[token] else { return true }
         let paused = entry.handle.isPaused
         guard paused != entry.disabled else { return paused }
-        var change = Self.change(ident: UInt(entry.fd), filter: EVFILT_READ, flags: paused ? EV_DISABLE : EV_ENABLE, token: token)
+        var change = Self.change(ident: UInt(truncatingIfNeeded: entry.fd), filter: EVFILT_READ, flags: paused ? EV_DISABLE : EV_ENABLE, token: token)
         _ = kevent(kq, &change, 1, nil, 0, nil)
         entry.disabled = paused
         owned.entries[token] = entry
         return paused
     }
 
-    private func serve(token: UInt64, event: kevent) {
+    private func serve(_ owned: inout Owned, token: UInt64, event: kevent) {
         guard let entry = owned.entries[token] else { return }
         // A pause set since the last read takes effect before this one.
-        if applyPause(token) { return }
-        let eof = event.flags & UInt16(EV_EOF) != 0
-        let available = Int(event.data)
+        if applyPause(&owned, token) { return }
+        let eof = event.flags & UInt16(truncatingIfNeeded: EV_EOF) != 0
+        let available = Int(truncatingIfNeeded: event.data)
         // Without EOF, a read of a blocking socket with nothing to read would park the loop.
         guard available > 0 || eof else { return }
         let want = min(max(available, 1), owned.buffer.count)
@@ -225,21 +225,21 @@ private final class ReaderLoop: Sendable {
             let count = Darwin.read(entry.fd, raw.baseAddress, want)
             return (count, count < 0 ? errno : 0)
         }
-        if count == 0 { return finish(token, detail: "EOF") }
+        if count == 0 { return finish(&owned, token, detail: "EOF") }
         if count < 0 {
             if code == EINTR || code == EAGAIN { return }
-            return finish(token, detail: "read: \(String(cString: strerror(code)))")
+            return finish(&owned, token, detail: "read: \(String(cString: strerror(code)))")
         }
         let kept = owned.buffer.withUnsafeBytes { raw in
             entry.reader.consume(UnsafeRawBufferPointer(rebasing: raw.prefix(count)))
         }
-        if !kept { finish(token, detail: nil) }
+        if !kept { finish(&owned, token, detail: nil) }
     }
 
     /// Forgets the socket and tells its reader; `detail` nil: the reader already knows why.
-    private func finish(_ token: UInt64, detail: String?) {
+    private func finish(_ owned: inout Owned, _ token: UInt64, detail: String?) {
         guard let entry = owned.entries.removeValue(forKey: token) else { return }
-        var change = Self.change(ident: UInt(entry.fd), filter: EVFILT_READ, flags: EV_DELETE, token: token)
+        var change = Self.change(ident: UInt(truncatingIfNeeded: entry.fd), filter: EVFILT_READ, flags: EV_DELETE, token: token)
         _ = kevent(kq, &change, 1, nil, 0, nil)
         shared.withLock { $0.socketCount -= 1 }
         entry.reader.finish(detail: detail)
