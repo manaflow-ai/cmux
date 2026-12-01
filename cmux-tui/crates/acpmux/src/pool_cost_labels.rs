@@ -48,7 +48,7 @@ fn label(value: &str) -> String {
 }
 
 /// The `ANTHROPIC_CUSTOM_HEADERS` value for a process whose final env is
-/// `get`: the existing lines minus any older `X-Cmux-*` line, plus this
+/// `get`: the existing lines minus any older label line, plus this
 /// session's labels; `None` to leave it unchanged.
 pub fn custom_headers(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     if get(OFF_ENV).as_deref().map(str::trim) == Some("0") {
@@ -76,7 +76,10 @@ pub fn custom_headers(get: impl Fn(&str) -> Option<String>) -> Option<String> {
         .lines()
         .filter(|l| {
             let name = l.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
-            !l.trim().is_empty() && !name.starts_with("x-cmux-")
+            // Only this file's own labels are replaced: the pool's routing headers
+            // (`X-Cmux-Pool-*`) share the prefix and must pass through.
+            !l.trim().is_empty()
+                && ![AGENT, WORKSPACE, SESSION].iter().any(|h| name == h.to_ascii_lowercase())
         })
         .map(str::to_owned)
         .collect();

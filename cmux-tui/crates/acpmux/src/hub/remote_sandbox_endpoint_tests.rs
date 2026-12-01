@@ -467,7 +467,10 @@ fn sr_claude_proxy_runs_claude_on_the_pool_server() {
     assert_eq!(out, vec!["-p".to_string(), "--verbose".into()]);
     assert_eq!(routed.argv, vec!["/u/.local/bin/claude".to_string()]);
     assert_eq!(routed.env["ANTHROPIC_BASE_URL"], "http://192.0.2.10:31415");
-    assert_eq!(routed.env["ANTHROPIC_AUTH_TOKEN"], "pool");
+    assert_eq!(
+        routed.env["ANTHROPIC_AUTH_TOKEN"],
+        cmux_upstream_error::pool_wire::PROXY_AUTH_TOKEN
+    );
     assert!(pool_proxy_plan(&sr, args.clone(), Some("c".into()), None).is_err());
     assert!(pool_proxy_plan(&sr, args.clone(), None, Some("http://r:1".into())).is_err());
     let extra = profile(&["/u/sr", "claude", "proxy", "--account"], &[]);
