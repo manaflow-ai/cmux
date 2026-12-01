@@ -102,5 +102,20 @@ class IosLivePairs(unittest.TestCase):
         self.assertIn('"reserved_for": "aziz"', self.ok("a", "pair", "list"))
 
 
+class OwnTag(unittest.TestCase):
+    """cmux_next_pair_e2e.py step_tag: a held pair's tag (host.sh pair_tag) is the run's own, as a step's is."""
+
+    def test_a_pair_tag_and_a_step_tag_are_a_runs_own_and_nothing_else_is(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pair_e2e", ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py")
+        text = spec.loader.get_source("pair_e2e")
+        import re
+        own = re.compile(re.search(r'OWN_TAG = re.compile\(r"([^"]+)"\)', text).group(1))
+        for tag in ("livepair-aws-m4pro-7-1", "livepair-cmux10s-mac-mini-1", "iospair-a14909c3-41250"):
+            self.assertTrue(own.fullmatch(tag), tag)
+        for tag in ("", "nightly", "livepair-", "iospair-x-1", "livepair-Host-1"):
+            self.assertFalse(own.fullmatch(tag), tag)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
