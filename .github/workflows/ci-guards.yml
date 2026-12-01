@@ -490,6 +490,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_gate_static_checks.py
 
+      - name: Validate the fast gates verify-local route and its base comparison
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fast_gate_verify_local.py
+
       - name: Validate motion frames dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_motion_frames_dispatch.py
@@ -2802,6 +2806,9 @@ jobs:
       - name: Validate a tree request re-runs a failed run's failed jobs only and stops at 3 attempts
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_rerun.py
+      - name: Validate a tree request re-checks the published tree after its API waits, before any re-run
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_tui_tree_request_rechecks_after_wait.py
       - name: Validate a tree request for a commit with no run of its own takes a same-key neighbour's run
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_same_key_neighbour.py
@@ -3483,6 +3490,12 @@ jobs:
         run: |
           python3 tests/test_lint_errno_in_test_assertions.py
           python3 scripts/lint-errno-in-test-assertions.py
+
+      # select.select() raises on an fd at or above 1024 (#41473). No step ran this lint, so a stale ALLOWED entry
+      # went unnoticed and the CI helper walk failed open for every helper its table names.
+      - name: Validate no Python waits with select.select
+        if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
+        run: python3 tests/test_lint_no_select_select.py
 
       # Leo, 2026-11-27: "Hidden-error changes keep Retry tested." The terminal page's hidden-words states
       # keep a test that a long outage shows Retry (skills/cmux-ios/SKILL.md, "Quiet-state rules keep the way out").
