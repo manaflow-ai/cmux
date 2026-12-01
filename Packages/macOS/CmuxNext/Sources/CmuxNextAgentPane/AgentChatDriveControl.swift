@@ -355,23 +355,23 @@ public struct AgentChatDriveControl: Sendable {
             String(localized: "agentPane.chatDrive.noWindow", defaultValue: "That chat isn't in a window, so it can't take a pointer.", bundle: .localizedModule)
         }
         static var personBusy: String {
-            String(localized: "agentPane.chatDrive.personBusy", defaultValue: "The person is using that chat. Try again when they're done with it.", bundle: .localizedModule)
+            String(localized: "agentPane.chatDrive.personBusy", defaultValue: "The person is using that chat. Drive it once they stop.", bundle: .localizedModule)
         }
         static var noDrive: String {
-            String(localized: "agentPane.chatDrive.noDrive", defaultValue: "That chat's page can't be driven. Update cmux, then try again.", bundle: .localizedModule)
+            String(localized: "agentPane.chatDrive.noDrive", defaultValue: "That chat's page can't be driven. Update cmux to drive it.", bundle: .localizedModule)
         }
         static var running: String {
-            String(localized: "agentPane.chatDrive.running", defaultValue: "That chat is already being driven. Try again when that run ends.", bundle: .localizedModule)
+            String(localized: "agentPane.chatDrive.running", defaultValue: "That chat is already being driven. Drive it after that run ends.", bundle: .localizedModule)
         }
         static var turnBusy: String {
-            String(localized: "agentPane.chatDrive.turnBusy", defaultValue: "That chat is running a turn. Try again when it ends, or allow a busy chat.", bundle: .localizedModule)
+            String(localized: "agentPane.chatDrive.turnBusy", defaultValue: "That chat is running a turn. Pass allow_busy to drive it.", bundle: .localizedModule)
         }
         static var noTarget: String { String(localized: "agentPane.chatDrive.noTarget", defaultValue: "That chat shows no such element.", bundle: .localizedModule) }
         static var targetCovered: String {
             String(localized: "agentPane.chatDrive.targetCovered", defaultValue: "Something covers that element, so the pointer can't reach it.", bundle: .localizedModule)
         }
         static var draftNotEmpty: String {
-            String(localized: "agentPane.chatDrive.draftNotEmpty", defaultValue: "That chat's composer holds a draft. Clear it, or allow typing after the draft.", bundle: .localizedModule)
+            String(localized: "agentPane.chatDrive.draftNotEmpty", defaultValue: "Clear the composer's draft, or pass allow_draft.", bundle: .localizedModule)
         }
         static var noComposer: String { String(localized: "agentPane.chatDrive.noComposer", defaultValue: "That chat has no composer to type in.", bundle: .localizedModule) }
     }

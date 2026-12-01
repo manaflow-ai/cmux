@@ -43540,127 +43540,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The person is using that chat. Try again when they're done with it."
+            "value": "The person is using that chat. Drive it once they stop."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "そのチャットは使用中です。使い終わってから、もう一度お試しください。"
+            "value": "そのチャットは使用中です。使用が終わってから操作してください。"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الشخص يستخدم هذه الدردشة. حاول مجددًا عندما ينتهي منها."
+            "value": "الشخص يستخدم هذه الدردشة. قم بتشغيلها بعد أن يتوقف."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Osoba koristi taj chat. Pokušajte ponovo kada završi s njim."
+            "value": "Osoba koristi taj chat. Pokrenite ga kad prestane."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Personen bruger den chat. Prøv igen, når vedkommende er færdig med den."
+            "value": "Personen bruger den chat. Styr den, når de stopper."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Person verwendet diesen Chat gerade. Versuche es erneut, wenn sie damit fertig ist."
+            "value": "Die Person nutzt diesen Chat. Steuere ihn, wenn sie aufhört."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La persona está usando ese chat. Vuelve a intentarlo cuando termine."
+            "value": "La persona está usando ese chat. Contrólalo cuando termine."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La personne utilise cette discussion. Réessayez quand elle aura terminé."
+            "value": "La personne utilise ce chat. Pilotez-le quand elle s'arrête."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La persona sta usando quella chat. Riprova quando ha finito."
+            "value": "La persona sta usando quella chat. Guidala quando smette."
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មនុស្សកំពុងប្រើការជជែកនោះ។ សូមព្យាយាមម្តងទៀតនៅពេលគេប្រើរួច។"
+            "value": "មនុស្សកំពុងប្រើជជែកនោះ។ បញ្ជាវានៅពេលពួកគេឈប់។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "사용자가 그 채팅을 사용 중입니다. 사용이 끝나면 다시 시도하세요."
+            "value": "사용자가 그 채팅을 쓰고 있습니다. 멈추면 조작하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Personen bruker den chatten. Prøv igjen når vedkommende er ferdig med den."
+            "value": "Personen bruker den chatten. Styr den når de stopper."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ktoś używa tego czatu. Spróbuj ponownie, gdy skończy."
+            "value": "Ktoś używa tego czatu. Steruj nim, gdy skończy."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A pessoa está usando esse chat. Tente novamente quando ela terminar."
+            "value": "A pessoa está usando esse chat. Controle-o quando ela parar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Человек сейчас пользуется этим чатом. Попробуйте снова, когда он закончит."
+            "value": "Человек использует этот чат. Управляйте им, когда он закончит."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "มีคนกำลังใช้แชทนั้นอยู่ ลองอีกครั้งเมื่อเขาใช้เสร็จ"
+            "value": "มีคนกำลังใช้แชทนั้นอยู่ ควบคุมได้เมื่อเขาหยุด"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kişi bu sohbeti kullanıyor. İşi bitince yeniden deneyin."
+            "value": "Kişi o sohbeti kullanıyor. Durduğunda yönetin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Людина зараз користується цим чатом. Спробуйте знову, коли вона закінчить."
+            "value": "Людина користується цим чатом. Керуйте ним, коли вона закінчить."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Người dùng đang dùng cuộc trò chuyện đó. Hãy thử lại khi họ dùng xong."
+            "value": "Người dùng đang dùng cuộc trò chuyện đó. Điều khiển khi họ dừng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "有人正在使用该聊天。请在对方用完后再试。"
+            "value": "有人正在使用该聊天。等对方停下后再驱动。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "有人正在使用該聊天。請在對方用完後再試。"
+            "value": "有人正在使用該聊天。等對方停下後再驅動。"
           }
         }
       }
@@ -43672,127 +43672,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat's page can't be driven. Update cmux, then try again."
+            "value": "That chat's page can't be driven. Update cmux to drive it."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "そのチャットのページは操作できません。cmux をアップデートしてから、もう一度お試しください。"
+            "value": "そのチャットのページは操作できません。cmux を更新してください。"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يمكن تشغيل صفحة هذه الدردشة. حدّث cmux، ثم حاول مجددًا."
+            "value": "لا يمكن تشغيل صفحة هذه الدردشة. حدّث cmux لتشغيلها."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stranicom tog chata nije moguće upravljati. Ažurirajte cmux, pa pokušajte ponovo."
+            "value": "Stranica tog chata se ne može pokretati. Ažurirajte cmux."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Den chats side kan ikke styres. Opdater cmux, og prøv så igen."
+            "value": "Den chats side kan ikke styres. Opdater cmux for at styre den."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Seite dieses Chats kann nicht gesteuert werden. Aktualisiere cmux und versuche es dann erneut."
+            "value": "Die Seite dieses Chats lässt sich nicht steuern. Aktualisiere cmux, um sie zu steuern."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La página de ese chat no se puede controlar. Actualiza cmux y vuelve a intentarlo."
+            "value": "La página de ese chat no se puede controlar. Actualiza cmux para controlarla."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La page de cette discussion ne peut pas être pilotée. Mettez à jour cmux, puis réessayez."
+            "value": "La page de ce chat ne peut pas être pilotée. Mettez à jour cmux pour la piloter."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La pagina di quella chat non può essere pilotata. Aggiorna cmux, poi riprova."
+            "value": "La pagina di quella chat non si può guidare. Aggiorna cmux per guidarla."
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ទំព័ររបស់ការជជែកនោះមិនអាចបញ្ជាបានទេ។ សូមធ្វើបច្ចុប្បន្នភាព cmux រួចព្យាយាមម្តងទៀត។"
+            "value": "ទំព័រជជែកនោះមិនអាចបញ្ជាបានទេ។ ធ្វើបច្ចុប្បន្នភាព cmux ដើម្បីបញ្ជាវា។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "그 채팅의 페이지는 조작할 수 없습니다. cmux를 업데이트한 다음 다시 시도하세요."
+            "value": "그 채팅 페이지는 조작할 수 없습니다. cmux를 업데이트하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Siden til den chatten kan ikke styres. Oppdater cmux, og prøv så igjen."
+            "value": "Siden til den chatten kan ikke styres. Oppdater cmux for å styre den."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stroną tego czatu nie można sterować. Zaktualizuj cmux, a potem spróbuj ponownie."
+            "value": "Strony tego czatu nie da się sterować. Zaktualizuj cmux."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A página desse chat não pode ser controlada. Atualize o cmux e tente novamente."
+            "value": "A página desse chat não pode ser controlada. Atualize o cmux para controlá-la."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Страницей этого чата нельзя управлять. Обновите cmux, затем попробуйте снова."
+            "value": "Страницей этого чата нельзя управлять. Обновите cmux."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ควบคุมหน้าของแชทนั้นไม่ได้ อัปเดต cmux แล้วลองอีกครั้ง"
+            "value": "ไม่สามารถควบคุมหน้าของแชทนั้นได้ อัปเดต cmux เพื่อควบคุม"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu sohbetin sayfası yönlendirilemiyor. cmux'u güncelleyin, sonra yeniden deneyin."
+            "value": "O sohbetin sayfası yönetilemiyor. Yönetmek için cmux'u güncelleyin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сторінкою цього чату не можна керувати. Оновіть cmux, а потім спробуйте знову."
+            "value": "Сторінкою цього чату не можна керувати. Оновіть cmux."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể điều khiển trang của cuộc trò chuyện đó. Hãy cập nhật cmux rồi thử lại."
+            "value": "Không thể điều khiển trang của cuộc trò chuyện đó. Hãy cập nhật cmux."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该聊天的页面无法操控。请更新 cmux，然后再试。"
+            "value": "无法驱动该聊天的页面。请更新 cmux 后再驱动。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "該聊天的頁面無法操控。請更新 cmux，然後再試。"
+            "value": "無法驅動該聊天的頁面。請更新 cmux 後再驅動。"
           }
         }
       }
@@ -43804,127 +43804,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat is already being driven. Try again when that run ends."
+            "value": "That chat is already being driven. Drive it after that run ends."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "そのチャットはすでに操作中です。その操作が終わってから、もう一度お試しください。"
+            "value": "そのチャットはすでに操作中です。その実行が終わってから操作してください。"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يجري تشغيل هذه الدردشة بالفعل. حاول مجددًا عند انتهاء ذلك التشغيل."
+            "value": "يتم تشغيل هذه الدردشة بالفعل. شغّلها بعد انتهاء ذلك التشغيل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tim chatom se već upravlja. Pokušajte ponovo kada to završi."
+            "value": "Taj chat se već pokreće. Pokrenite ga kad to završi."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Den chat bliver allerede styret. Prøv igen, når den kørsel er færdig."
+            "value": "Den chat styres allerede. Styr den, når den kørsel slutter."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dieser Chat wird bereits gesteuert. Versuche es erneut, wenn dieser Durchlauf endet."
+            "value": "Dieser Chat wird bereits gesteuert. Steuere ihn, wenn dieser Lauf endet."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ese chat ya se está controlando. Vuelve a intentarlo cuando termine esa ejecución."
+            "value": "Ese chat ya se está controlando. Contrólalo cuando termine esa ejecución."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cette discussion est déjà pilotée. Réessayez quand ce pilotage sera terminé."
+            "value": "Ce chat est déjà piloté. Pilotez-le quand cette exécution se termine."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quella chat è già in fase di pilotaggio. Riprova quando quel pilotaggio finisce."
+            "value": "Quella chat è già guidata. Guidala quando quell'esecuzione finisce."
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ការជជែកនោះកំពុងត្រូវបានបញ្ជារួចហើយ។ សូមព្យាយាមម្តងទៀតនៅពេលការបញ្ជានោះបញ្ចប់។"
+            "value": "ជជែកនោះកំពុងត្រូវបានបញ្ជារួចហើយ។ បញ្ជាវាបន្ទាប់ពីដំណើរការនោះបញ្ចប់។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "그 채팅은 이미 조작 중입니다. 해당 조작이 끝나면 다시 시도하세요."
+            "value": "그 채팅은 이미 조작 중입니다. 그 실행이 끝나면 조작하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Den chatten blir allerede styrt. Prøv igjen når den kjøringen er ferdig."
+            "value": "Den chatten styres allerede. Styr den når den kjøringen er ferdig."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ten czat jest już sterowany. Spróbuj ponownie, gdy to sterowanie się zakończy."
+            "value": "Ten czat jest już sterowany. Steruj nim po zakończeniu tego przebiegu."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esse chat já está sendo controlado. Tente novamente quando essa execução terminar."
+            "value": "Esse chat já está sendo controlado. Controle-o quando essa execução terminar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Этим чатом уже управляют. Попробуйте снова, когда это управление закончится."
+            "value": "Этим чатом уже управляют. Управляйте им после окончания этого запуска."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "แชทนั้นกำลังถูกควบคุมอยู่แล้ว ลองอีกครั้งเมื่อการควบคุมนั้นสิ้นสุด"
+            "value": "แชทนั้นกำลังถูกควบคุมอยู่แล้ว ควบคุมได้หลังการทำงานนั้นจบ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu sohbet zaten yönlendiriliyor. O çalışma bitince yeniden deneyin."
+            "value": "O sohbet zaten yönetiliyor. O çalışma bitince yönetin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Цим чатом уже керують. Спробуйте знову, коли це керування завершиться."
+            "value": "Цим чатом уже керують. Керуйте ним після завершення цього запуску."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cuộc trò chuyện đó đang được điều khiển. Hãy thử lại khi lần chạy đó kết thúc."
+            "value": "Cuộc trò chuyện đó đang được điều khiển. Hãy điều khiển sau khi lượt đó kết thúc."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该聊天已在被操控。请在那次操控结束后再试。"
+            "value": "该聊天已在被驱动。请在那次运行结束后再驱动。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "該聊天已在被操控。請在那次操控結束後再試。"
+            "value": "該聊天已在被驅動。請在那次執行結束後再驅動。"
           }
         }
       }
@@ -43936,127 +43936,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat is running a turn. Try again when it ends, or allow a busy chat."
+            "value": "That chat is running a turn. Pass allow_busy to drive it."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "そのチャットはターンを実行中です。終わってからもう一度試すか、実行中のチャットを許可してください。"
+            "value": "そのチャットはターンを実行中です。それでも操作するには allow_busy を渡してください。"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "هذه الدردشة تنفّذ دورًا الآن. حاول مجددًا عند انتهائه، أو اسمح بدردشة مشغولة."
+            "value": "هذه الدردشة تنفّذ دورًا. مرّر allow_busy لتشغيلها على أي حال."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Taj chat izvršava potez. Pokušajte ponovo kada završi ili dozvolite zauzet chat."
+            "value": "Taj chat izvršava potez. Proslijedite allow_busy da ga ipak pokrenete."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Den chat kører en tur. Prøv igen, når den er færdig, eller tillad en optaget chat."
+            "value": "Den chat kører en tur. Angiv allow_busy for at styre den alligevel."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dieser Chat führt gerade einen Durchgang aus. Versuche es erneut, wenn er endet, oder erlaube einen beschäftigten Chat."
+            "value": "Dieser Chat führt gerade einen Zug aus. Übergib allow_busy, um ihn trotzdem zu steuern."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ese chat está ejecutando un turno. Vuelve a intentarlo cuando termine o permite un chat ocupado."
+            "value": "Ese chat está ejecutando un turno. Pasa allow_busy para controlarlo igualmente."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cette discussion exécute un tour. Réessayez quand il sera terminé, ou autorisez une discussion occupée."
+            "value": "Ce chat exécute un tour. Passez allow_busy pour le piloter quand même."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quella chat sta eseguendo un turno. Riprova quando finisce, oppure consenti una chat occupata."
+            "value": "Quella chat sta eseguendo un turno. Passa allow_busy per guidarla comunque."
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ការជជែកនោះកំពុងដំណើរការវេនមួយ។ សូមព្យាយាមម្តងទៀតនៅពេលវាបញ្ចប់ ឬអនុញ្ញាតការជជែកដែលរវល់។"
+            "value": "ជជែកនោះកំពុងដំណើរការវេនមួយ។ បញ្ជូន allow_busy ដើម្បីបញ្ជាវាទោះយ៉ាងណា។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "그 채팅은 턴을 실행 중입니다. 끝난 후 다시 시도하거나 실행 중인 채팅을 허용하세요."
+            "value": "그 채팅은 턴을 실행 중입니다. 그래도 조작하려면 allow_busy를 전달하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Den chatten kjører en tur. Prøv igjen når den er ferdig, eller tillat en opptatt chat."
+            "value": "Den chatten kjører en tur. Send allow_busy for å styre den likevel."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ten czat wykonuje turę. Spróbuj ponownie, gdy się zakończy, albo zezwól na zajęty czat."
+            "value": "Ten czat wykonuje turę. Przekaż allow_busy, aby mimo to nim sterować."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esse chat está executando um turno. Tente novamente quando terminar ou permita um chat ocupado."
+            "value": "Esse chat está executando um turno. Passe allow_busy para controlá-lo mesmo assim."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Этот чат выполняет ход. Попробуйте снова, когда он закончится, или разрешите занятый чат."
+            "value": "Этот чат выполняет ход. Передайте allow_busy, чтобы всё равно управлять им."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "แชทนั้นกำลังทำงานในรอบหนึ่งอยู่ ลองอีกครั้งเมื่อจบ หรืออนุญาตแชทที่กำลังทำงาน"
+            "value": "แชทนั้นกำลังทำงานรอบหนึ่งอยู่ ส่ง allow_busy เพื่อควบคุมต่อไป"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu sohbet bir tur çalıştırıyor. Bitince yeniden deneyin ya da meşgul sohbete izin verin."
+            "value": "O sohbet bir tur çalıştırıyor. Yine de yönetmek için allow_busy geçin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Цей чат виконує хід. Спробуйте знову, коли він завершиться, або дозвольте зайнятий чат."
+            "value": "Цей чат виконує хід. Передайте allow_busy, щоб усе одно керувати ним."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cuộc trò chuyện đó đang chạy một lượt. Hãy thử lại khi lượt kết thúc, hoặc cho phép cuộc trò chuyện đang bận."
+            "value": "Cuộc trò chuyện đó đang chạy một lượt. Truyền allow_busy để vẫn điều khiển."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该聊天正在执行一轮。请在结束后再试，或允许忙碌中的聊天。"
+            "value": "该聊天正在运行一轮。传入 allow_busy 以仍然驱动它。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "該聊天正在執行一輪。請在結束後再試，或允許忙碌中的聊天。"
+            "value": "該聊天正在執行一輪。傳入 allow_busy 以仍然驅動它。"
           }
         }
       }
@@ -44332,127 +44332,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat's composer holds a draft. Clear it, or allow typing after the draft."
+            "value": "Clear the composer's draft, or pass allow_draft."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "そのチャットの入力欄には下書きがあります。消去するか、下書きの後に入力することを許可してください。"
+            "value": "入力欄に下書きがあります。消去するか allow_draft を渡してください。"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يحتوي محرر هذه الدردشة على مسودة. امسحها، أو اسمح بالكتابة بعد المسودة."
+            "value": "المحرر يحتوي على مسودة. امسحها أو مرّر allow_draft."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Polje za pisanje tog chata sadrži skicu. Obrišite je ili dozvolite pisanje nakon skice."
+            "value": "Uređivač sadrži skicu. Obrišite je ili proslijedite allow_draft."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Den chats skrivefelt indeholder en kladde. Ryd den, eller tillad at skrive efter kladden."
+            "value": "Editoren har en kladde. Ryd den, eller angiv allow_draft."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Das Eingabefeld dieses Chats enthält einen Entwurf. Leere es oder erlaube das Tippen nach dem Entwurf."
+            "value": "Der Editor enthält einen Entwurf. Leere ihn oder übergib allow_draft."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El editor de ese chat tiene un borrador. Bórralo o permite escribir después del borrador."
+            "value": "El editor tiene un borrador. Bórralo o pasa allow_draft."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La zone de saisie de cette discussion contient un brouillon. Effacez-le, ou autorisez la saisie après le brouillon."
+            "value": "L'éditeur contient un brouillon. Effacez-le ou passez allow_draft."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il campo di scrittura di quella chat contiene una bozza. Cancellala, oppure consenti di scrivere dopo la bozza."
+            "value": "L'editor contiene una bozza. Cancellala o passa allow_draft."
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ប្រអប់សរសេររបស់ការជជែកនោះមានសេចក្តីព្រាង។ សូមលុបវា ឬអនុញ្ញាតឱ្យវាយបន្តពីសេចក្តីព្រាង។"
+            "value": "កម្មវិធីសរសេរមានសេចក្ដីព្រាង។ សម្អាតវា ឬបញ្ជូន allow_draft។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "그 채팅의 입력창에 초안이 있습니다. 지우거나 초안 뒤에 입력하도록 허용하세요."
+            "value": "입력창에 초안이 있습니다. 지우거나 allow_draft를 전달하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skrivefeltet i den chatten inneholder et utkast. Tøm det, eller tillat skriving etter utkastet."
+            "value": "Redigeringsfeltet har et utkast. Tøm det, eller send allow_draft."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pole tekstowe tego czatu zawiera wersję roboczą. Wyczyść je albo zezwól na pisanie po wersji roboczej."
+            "value": "Edytor zawiera szkic. Wyczyść go lub przekaż allow_draft."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O editor desse chat tem um rascunho. Limpe-o ou permita digitar depois do rascunho."
+            "value": "O editor tem um rascunho. Limpe-o ou passe allow_draft."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В поле ввода этого чата есть черновик. Очистите его или разрешите печатать после черновика."
+            "value": "В поле ввода есть черновик. Очистите его или передайте allow_draft."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ช่องพิมพ์ของแชทนั้นมีฉบับร่างอยู่ ล้างออก หรืออนุญาตให้พิมพ์ต่อจากฉบับร่าง"
+            "value": "ช่องเขียนมีฉบับร่างอยู่ ล้างออกหรือส่ง allow_draft"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu sohbetin yazma alanında bir taslak var. Temizleyin ya da taslağın ardından yazmaya izin verin."
+            "value": "Düzenleyicide bir taslak var. Temizleyin veya allow_draft geçin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "У полі введення цього чату є чернетка. Очистьте її або дозвольте друкувати після чернетки."
+            "value": "У полі введення є чернетка. Очистьте її або передайте allow_draft."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ô soạn thảo của cuộc trò chuyện đó đang có bản nháp. Hãy xóa nó, hoặc cho phép gõ tiếp sau bản nháp."
+            "value": "Ô soạn thảo đang có bản nháp. Xóa nó hoặc truyền allow_draft."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该聊天的输入框中有草稿。请清除它，或允许在草稿之后输入。"
+            "value": "输入框中有草稿。请清除，或传入 allow_draft。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "該聊天的輸入框中有草稿。請清除它，或允許在草稿之後輸入。"
+            "value": "輸入框中有草稿。請清除，或傳入 allow_draft。"
           }
         }
       }
