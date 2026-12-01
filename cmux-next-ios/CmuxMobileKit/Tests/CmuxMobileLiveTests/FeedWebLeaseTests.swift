@@ -131,8 +131,8 @@ extension FeedWebEngineBoundTests {
     @Test func aFeedThatLeavesItsWindowShowsItsDrawingsAtOnceWhenItComesBack() async {
         await Self.withRig(rows: 30, "return") { rig in
             // A loaded runner can take longer than 8 s to get there (a 6-core CI Mac missed it twice in the walk test).
-            let rested = await Self.restingWithRowsShown(rig, seconds: 30)
-            #expect(rested, "before the Feed left its window, a row on screen showed no painted web view at rest within 30 s")
+            let rest = await Self.restingWithRowsShown(rig, seconds: 30)
+            #expect(rest.rested, "before the Feed left its window, the Feed was not at rest within 30 s: \(rest.why)")
             let table = rig.table
             let shown = Self.onScreenCells(table).compactMap { cell in Self.webHost(in: cell).map { (cell, $0) } }
             let views = shown.map { Self.heldView($0.1) }

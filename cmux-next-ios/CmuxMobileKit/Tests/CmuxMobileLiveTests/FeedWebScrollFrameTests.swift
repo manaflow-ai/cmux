@@ -126,20 +126,7 @@ extension FeedWebEngineBoundTests {
             let stalls = moving.filter { $0.intervalMs > 150 }
             let resizedMoving = moving.filter { $0.intervalMs <= 150 && $0.resized > 0 }
             let budget = 1000.0 / 60
-            // A moving frame with web work in it (a drawing revealed, a row re-laid out for its height, more rows on
-            // screen holding a web view than the frame before) is held to the frame's budget. One with none is the Feed's own scroll, which other
-            // suites' work in the same test process can push past it on a loaded runner: a 6-core CI Mac ran one with no
-            // reveal, no resize and 0.04 ms of paint signal at 17.2 ms (moving median 8.6 ms
-            // in that run, 0.9 ms in another on the same runner class).
-            // That frame gets a quarter more; the slack makes this red less likely, it does not remove its cause. The
-            // strict count is reported.
-            let slack = budget / 4
-            func webWork(_ f: ScrollFrame) -> Bool {
-                let before = f.index > 0 ? frames[f.index - 1].held : f.held
-                return (f.reveals ?? 0) > 0 || f.resized > 0 || f.held > before
-            }
-            let overBudget = moving.filter { $0.cpuMs > (webWork($0) ? budget : budget + slack) }
-            let overStrict = moving.filter { $0.cpuMs > budget }
+            let overBudget = moving.filter { $0.cpuMs > budget }
             let still = frames.filter { !$0.moving }
             let attachedInStops = still.map(\.held).max() ?? 0
             func percentile(_ values: [Double], _ p: Double) -> Double {
@@ -167,7 +154,7 @@ extension FeedWebEngineBoundTests {
             Self.report("scroll-in", "frames=\(frames.count) moving=\(moving.count) stalls=\(stalls.count) attachedInStops=\(attachedInStops) "
                 + "resizedMoving=\(resizedMoving.count) rowsResized=\(frames.map(\.resized).reduce(0, +)) "
                 + "movingCPU p50=\(String(format: "%.2f", percentile(cpu, 0.5))) p99=\(String(format: "%.2f", percentile(cpu, 0.99))) "
-                + "max=\(String(format: "%.2f", cpu.max() ?? 0)) overBudget=\(overBudget.count) overStrict=\(overStrict.count) hitches=\(hitches.count) "
+                + "max=\(String(format: "%.2f", cpu.max() ?? 0)) overBudget=\(overBudget.count) hitches=\(hitches.count) "
                 + "reveals=\(frames.compactMap(\.reveals).reduce(0, +)) movingReveals=\(moving.compactMap(\.reveals).reduce(0, +)) "
                 + "paintMs total=\(String(format: "%.3f", frames.compactMap(\.paintMs).reduce(0, +))) maxFrame=\(String(format: "%.3f", frames.compactMap(\.paintMs).max() ?? 0)) "
                 + "revealFrames=\(revealFrames.count) worstRevealFrame: \(worstReveal.map(describe) ?? "none") paintMs=\(String(format: "%.3f", worstReveal?.paintMs ?? 0)) "
@@ -177,7 +164,7 @@ extension FeedWebEngineBoundTests {
             let resizedList = resizedMoving.prefix(4).map(describe).joined(separator: "; ")
             let overList = overBudget.prefix(4).map(describe).joined(separator: "; ")
             #expect(resizedMoving.isEmpty, "\(resizedMoving.count) frames re-laid rows out for their measured heights while the Feed moved: \(resizedList)")
-            #expect(overBudget.isEmpty, "\(overBudget.count) moving frames' main thread worked past the \(String(format: "%.1f", budget)) ms frame (\(String(format: "%.1f", budget + slack)) ms with no web work in it): \(overList)")
+            #expect(overBudget.isEmpty, "\(overBudget.count) moving frames' main thread worked past the \(String(format: "%.1f", budget)) ms frame: \(overList)")
             // A reveal (two animation frames in the page, then a 1-pixel snapshot after the screen updates) costs its frame
             // no more than the budget either, moving or still.
             #expect(revealsOverBudget.isEmpty, "\(revealsOverBudget.count) frames that revealed a drawing worked past the frame: \(revealsOverBudget.prefix(4).map(describe).joined(separator: "; "))")
