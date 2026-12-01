@@ -1,0 +1,11 @@
+[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = true
+	fsync = none
+[maintenance]
+	auto = false
+[gc]
+	auto = 0
+[receive]
+	autogc = false
