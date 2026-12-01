@@ -5,9 +5,9 @@
 //! `sRGB`) and its orientation, kept as a minimal EXIF of that one tag, so it still shows upright.
 //!
 //! The composer sends a PNG or JPEG as the person's own file, with no canvas re-encode in the
-//! page (Leo, "What every coder should know about gamma"; claude-sr2-coord, 2026-11-17: "Strip
-//! metadata (EXIF/GPS, PNG text chunks) and apply EXIF orientation in Rust, in acpmux, before
-//! anything is stored or sent to the model"). [`sanitize_prompt`] runs on each `session/prompt`
+//! page (a browser canvas re-encode is not gamma-correct): metadata is stripped and EXIF
+//! orientation applied here, in Rust, before anything is stored or sent to the model.
+//! [`sanitize_prompt`] runs on each `session/prompt`
 //! and queued send as the daemon takes it (`server/requests.rs`), before the outbox keeps it, a
 //! peer gets it or the chat's log names its images (`hub/prompt_images.rs`); an upload put inline
 //! for the model (`prompt_uploads::resolve`) is cleaned the same way. Lossless: no pixel is

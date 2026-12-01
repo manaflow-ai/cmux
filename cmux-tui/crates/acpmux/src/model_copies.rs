@@ -20,9 +20,8 @@
 //!   link, as before. That is never a refusal.
 //!
 //!
-//! An image sent inline (the composer's pasted or dropped picture, at its full size: Leo,
-//! "What every coder should know about gamma"; claude-sr2-coord, 2026-11-17: "Composer image fit:
-//! do it in Rust, not JS") is fitted the same way ([`fit_inline`]): a PNG or JPEG past the
+//! An image sent inline (the composer's pasted or dropped picture, at its full size, since a
+//! browser canvas scale is not gamma-correct) is fitted the same way ([`fit_inline`]): a PNG or JPEG past the
 //! model's edge or bytes is replaced in place by its copy scaled in linear light. That reads no
 //! file, so it is done for every turn, a remote device's too. A link to an upload of the chat
 //! written as a `file://` URI (the composer's link to a picture's original) gets a copy as a
