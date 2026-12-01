@@ -675,7 +675,7 @@ public final class AgentPaneView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        applyTheme()
+        moveSpan("move.appearance") { applyTheme() }
     }
 
     /// Called by a pane when AppKit reparents this page, so native toolbar ownership cannot stay stale.
@@ -684,14 +684,14 @@ public final class AgentPaneView: NSView {
     public var onNativeToolMenuRequested: ((String, String?) -> Void)?
 
     public override func viewDidMoveToSuperview() {
-        super.viewDidMoveToSuperview()
-        themeFollower.rebind(); redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
+        moveSpan("move.super") { super.viewDidMoveToSuperview() }
+        moveSpan("move.rebind") { themeFollower.rebind() }; redraw.paneWired(self); moveSpan("move.sight") { loadingView.sightMayHaveChanged() } // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
-        if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
+        if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { moveSpan("move.cameBack") { cameBackDrawn() } }
         // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
         // hears whether anyone sees it (``AgentPaneFramePacer/parkedAway(_:)``).
-        transportPacer?.visibilityChanged()
-        onNativeToolOwnerChange?()
+        moveSpan("move.pacer") { transportPacer?.visibilityChanged() }
+        moveSpan("move.toolOwner") { onNativeToolOwnerChange?() }
     }
 
     /// Shown again, itself or a hidden ancestor (a workspace switch): toasts avoid its composer again.
