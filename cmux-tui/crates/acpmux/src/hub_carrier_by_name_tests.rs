@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 use super::*;
 
 /// `hubByName` is off unless set: a saved `ssh://` peer keeps the paths it had. `config --set
