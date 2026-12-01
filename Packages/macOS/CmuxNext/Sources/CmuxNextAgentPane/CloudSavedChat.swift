@@ -61,5 +61,5 @@ public nonisolated struct CloudSavedChat {
 
 extension CloudSavedChat.Reads {
     /// The head, the tail's pages (cmux-cloud-machine `MAX_PAGES`, 8) and the answer that ends them.
-    var limit: Int { 10 }
+    nonisolated var limit: Int { 10 }
 }
