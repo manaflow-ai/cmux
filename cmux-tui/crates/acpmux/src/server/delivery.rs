@@ -39,6 +39,16 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         }
         return;
     }
+    if ev.record.kind == crate::peer::PEER_REWOUND {
+        if conn.sub_opts(&ev.session_id).is_some() {
+            let mut params = ev.record.msg.clone();
+            if let (Some(remote), Some(fields)) = (&ev.remote, params.as_object_mut()) {
+                fields.insert("peer".to_owned(), json!(remote.peer));
+            }
+            conn.send(&Message::notification(method::MUX_REWOUND, params));
+        }
+        return;
+    }
     // The key of this chat's row in the queue (`outbound::Row`): its id, qualified for a peer's.
     let row_key = || -> Arc<str> {
         match &ev.remote {
@@ -279,6 +289,14 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                 if !attached && conn.leaves_out_row() {
                     // Read again with the list once a chat here shows (`leaves_out_row`).
                     session_patch::forget(conn, &qualified);
+                    return;
+                }
+                // A hub machine's row is not in this connection's list when it could open none
+                // (`mesh_read.rs` `list_reach`): neither is its change.
+                if !attached
+                    && !super::mesh_relay::read::list_reach(conn).hub
+                    && hub.mesh_book_has_host(&remote.peer)
+                {
                     return;
                 }
                 let lean = conn.omit_time_breakdown.load(Ordering::SeqCst);

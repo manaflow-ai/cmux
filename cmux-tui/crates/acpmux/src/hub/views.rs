@@ -1043,6 +1043,7 @@ impl Hub {
                 .unwrap_or(Value::Null),
             model: current_model(&m),
             effort: current_effort(&m).or_else(|| current_option(&m, "reasoning_effort")),
+            pending_effort: super::start_defaults::pending_effort(session, &m),
             policy: m.permission_policy.clone(),
             enforcement: self.session_enforcement(&m),
             rules: m.permission_rules.is_some(),
@@ -1317,7 +1318,10 @@ impl Hub {
                 if loading {
                     return Value::Null;
                 }
-                tokio::task::spawn_blocking(move || crate::recovery::disk_status(low))
+                // Reused for a second (`qos::Recent`): no blocking hop on most calls.
+                static DISK: crate::qos::Recent<u64, Value> =
+                    crate::qos::Recent::new(crate::qos::STATUS_READ_KEEP);
+                DISK.get(low, move || crate::recovery::disk_status(low))
                     .await
                     .unwrap_or(Value::Null)
             }),
@@ -1535,7 +1539,7 @@ pub(crate) fn runs_as_cmux_tui_acp<A: AsRef<std::ffi::OsStr>>(
         && args.next().is_some_and(|a| a.as_ref() == "acp")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_lane_tests.rs"]
 mod lane_tests;
 
@@ -1569,7 +1573,7 @@ pub(crate) fn render_row(inputs: &RowInputs) -> Value {
     summary
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod forks_any_turn_tests {
     use serde_json::json;
 
@@ -1618,7 +1622,7 @@ mod forks_any_turn_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_status_tests.rs"]
 mod status_tests;
 
@@ -1639,15 +1643,15 @@ fn daemon_login_session() -> Value {
     Value::Null
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_time_breakdown_tests.rs"]
 mod time_breakdown_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_status_budget_tests.rs"]
 mod status_budget_tests;
 
 // Times thread CPU with clock_gettime, which windows-gnu libc lacks.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;

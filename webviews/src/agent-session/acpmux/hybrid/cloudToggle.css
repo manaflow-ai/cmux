@@ -101,7 +101,7 @@
   content: "";
   position: absolute;
   inset: -4px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: conic-gradient(
     from 200deg,
     var(--acpmux-hybrid-1),
@@ -279,7 +279,7 @@
   flex: none;
   width: 6px;
   aspect-ratio: 1;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: linear-gradient(135deg, var(--acpmux-hybrid-1), var(--acpmux-hybrid-4), var(--acpmux-hybrid-5));
 }
 .acpmux-hybrid-word {
@@ -360,7 +360,7 @@
   inset-inline-end: 0;
   width: 5px;
   aspect-ratio: 1;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--agent-warning);
   box-shadow: 0 0 0 1.5px var(--agent-page-bg, transparent);
   pointer-events: none;

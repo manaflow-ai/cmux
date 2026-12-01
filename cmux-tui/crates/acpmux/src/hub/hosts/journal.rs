@@ -375,7 +375,7 @@ impl Hub {
         // Beside them, while saving a checkpoint, the folds of an incarnation not started yet,
         // which the next host's first adoption resumes from (`checkpoint.rs` `unstarted`).
         let unstarted_too = resume && settled.is_some() && incarnation != UNSTARTED;
-        let ((from, next), mut folds, mut unstarted) = match resumed {
+        let ((from, next), folds, mut unstarted) = match resumed {
             Some(c) => {
                 let unstarted = c.unstarted.filter(|_| unstarted_too);
                 // Saved before this fold kept them: read from the start.
@@ -393,16 +393,28 @@ impl Hub {
         // Where the line of `folded` is, when the scan read it in place.
         let mut folded_at = None;
         let mut kept: Option<(u64, Option<crate::store::LinePos>, Folds, Option<Folds>)> = None;
+        // Past the bound only the work fold, which `finish` takes, steps on: the other folds (and
+        // the unstarted ones) are the checkpoint's, kept as they were at the bound. Copied whole
+        // there, the folds and the unstarted folds beside them held four subagent trees at once:
+        // the background fold's peak in a 1 GB god chat (`stress::god_chat`, dhat).
+        let mut folds = Some(folds);
+        let mut past: Option<WorkFold> = None;
         let mut visit = |head: &RecordHead<'_>, at: Option<crate::store::LinePos>| {
             if let Some(bound) = bound
                 && kept.is_none()
                 && head.seq > bound
+                && let Some(whole) = folds.take()
             {
-                kept = Some((folded, at, folds.clone(), unstarted.clone()));
+                past = Some(whole.work.clone());
+                kept = Some((folded, at, whole, unstarted.take()));
             }
-            folds.step(head, incarnation, &inputs, reads, last_turn);
-            if let Some(unstarted) = unstarted.as_mut() {
-                unstarted.step(head, UNSTARTED, &inputs, reads, last_turn);
+            if let Some(whole) = folds.as_mut() {
+                whole.step(head, incarnation, &inputs, reads, last_turn);
+                if let Some(unstarted) = unstarted.as_mut() {
+                    unstarted.step(head, UNSTARTED, &inputs, reads, last_turn);
+                }
+            } else if let Some(work) = past.as_mut() {
+                work.step(head, incarnation, &inputs, reads, last_turn);
             }
             if head.seq >= folded {
                 (folded, folded_at) = (head.seq, at);
@@ -425,12 +437,15 @@ impl Hub {
         // into the checkpoint and only the work fold, which `finish` takes, is copied. The
         // whole copy (the subagent tree is MBs in a long chat) was the restart's peak. It names
         // its own last line, so the next fold starts past it (`scan_heads_from`).
-        let work_fold = if bound.is_some() && kept.is_none() {
-            let work_fold = folds.work.clone();
-            kept = Some((folded, folded_at, folds, unstarted));
-            work_fold
-        } else {
-            folds.work
+        let work_fold = match folds {
+            Some(whole) if bound.is_some() => {
+                let work_fold = whole.work.clone();
+                kept = Some((folded, folded_at, whole, unstarted));
+                work_fold
+            }
+            Some(whole) => whole.work,
+            // Taken at the bound: the work fold stepped on alone.
+            None => past.unwrap_or_default(),
         };
         let (mut work, host_seq_at) = work_fold.finish(scanned.is_err());
         work.processes = resumed_processes;
@@ -445,9 +460,14 @@ impl Hub {
         let checkpoint = kept
             .filter(|(seq, ..)| *seq > 0 && *seq >= from && scanned.is_ok())
             .and_then(|(seq, next, folds, unstarted)| {
-                // An unstarted fold's own checkpoint is its own unstarted one too.
-                let unstarted =
-                    if incarnation == UNSTARTED { Some(folds.clone()) } else { unstarted };
+                // An unstarted fold's own checkpoint is its own unstarted one too: marked so, not
+                // copied (the save left the copy out anyway).
+                if incarnation == UNSTARTED {
+                    return Some(
+                        Checkpoint::new(seq, next, incarnation, inputs, folds, None, stamp?)
+                            .unstarted_is_folds(),
+                    );
+                }
                 Some(Checkpoint::new(seq, next, incarnation, inputs, folds, unstarted, stamp?))
             });
         (work, checkpoint)

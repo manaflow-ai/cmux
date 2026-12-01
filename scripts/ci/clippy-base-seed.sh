@@ -78,8 +78,14 @@ prepare_cargo_home() {
   return 1
 }
 
+# The resolved CARGO_HOME is part of the key: Cargo fingerprints registry crates by their absolute source path, so a
+# seed built under another CARGO_HOME is a full rebuild for its readers. The 8d6cb478 seed was built under
+# /home/runner/.cargo (the prepare step found the seed's CARGO_HOME not writable) yet saved under the shared key, and
+# its fleet readers rebuilt 559 units each. Keyed by CARGO_HOME, such a seed is a clean miss, never a poisoned hit.
 seed_inputs() {
-  { git -C "$repo" ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
+  local home="${CARGO_HOME:-${HOME:-}/.cargo}"
+  { printf 'CARGO_HOME=%s\n' "${home%/}"
+    git -C "$repo" ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
       | (cd "$repo" && xargs -0 sha256sum)
     rustc -Vv; cargo -V; } | sha256sum | cut -c1-16
 }
@@ -103,9 +109,14 @@ restore() {
   # The writer is a Linux X64 runner; a fleet step has no RUNNER_OS or RUNNER_ARCH.
   export CI_CACHE_R2_NAMESPACE="${CI_CACHE_R2_NAMESPACE:-Linux-X64}"
   inputs="$(seed_inputs)" || { echo "clippy base seed: miss (no key: $?)"; return 0; }
-  overlay="$(mktemp -d "${TMPDIR:-/tmp}/clippy-seed-ws.XXXXXX")" || return 0
-  stamp="$overlay.stamp"
   mkdir -p "$target"
+  # The delta next to the target, on its filesystem: cargo-target-delta.sh apply hard-links it in (cp -a --link) and
+  # falls back to copying every byte when that fails across filesystems. From $TMPDIR the 77,774-file delta was copied,
+  # 54 s and 52 s of the 273 s and 194 s restores (compile jobs 142203384937, 142203935658, 2026-11-30).
+  local beside
+  beside="$(dirname -- "$(realpath -m -- "$target")")"
+  overlay="$(mktemp -d "$beside/.clippy-seed-ws.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/clippy-seed-ws.XXXXXX")" || return 0
+  stamp="$overlay.stamp"
   bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" \
     || echo "clippy base seed: dependency entry not restored"
   bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" \
@@ -119,6 +130,7 @@ restore() {
     echo "clippy base seed: delta not applied"
   fi
   rm -f -- "$stamp" "$stamp.list"
+  [[ ! -d "$overlay" ]] || rm -rf -- "$overlay"
   # The seed is the base's `--workspace` resolve: cmux-tui-clippy-changed.py lints with `--workspace` over it once
   # (a `-p` subset resolves other features and rebuilt 44 crates on #48371), and consumes this marker.
   # Only with the workspace delta: on the dependencies alone `--workspace` would check every member from nothing.

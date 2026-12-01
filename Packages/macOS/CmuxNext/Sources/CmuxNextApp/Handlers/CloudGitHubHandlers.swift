@@ -4,7 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemonService
-import CmuxNextPages
+import CmuxNextPages; import CmuxNextSettings
 
 /// Set Up GitHub on This Machine (`cmux cloud setup-github --target machine:<id>`): the cmux GitHub
 /// App's helper by default (CloudGitHubSetup), the machine's own sign-in as the fallback, over
@@ -20,10 +20,9 @@ enum CloudGitHubHandlers {
             // A nested perform inside a CLI run is built with the user origin: the enclosing
             // run's scope decides too, so only `--focus` (or a person) opens the browser.
             let opensBrowser = invocation.allowsViewChange && ActionRunScope.viewChangeAllowed()
-            // The cmux GitHub App by default; the machine's own sign-in only when the App, the team's
-            // connection or the machine's Cloud agent is not there.
+            // The cmux GitHub App by default, plus this Mac's own gh login when `cloud.useMyGitHubLogin` is enabled.
             let setUp: @MainActor (CloudGitHubSetup.GitIdentity, CloudGitHubApp) async throws -> CloudGitHubSetup.Reading = { identity, app in
-                try await CloudGitHubSetup.run(identity, app: app, machine: session.machineID, on: cloud.machineAPI)
+                let carryOn = CloudNewWorkspaceSetting.useMyGitHubLogin(context.services.settings), api = cloud.machineAPI, id = session.machineID; async let carry: Void = { _ = await api.carryGitHubLogin(id, if: carryOn) }(); let reading = try await CloudGitHubSetup.run(identity, app: app, machine: id, on: api); await carry; return reading
             }
             guard CloudHandlers.origin(of: invocation) == .user else {
                 // The caller is the confirmation: it named the machine. It reads the code from the

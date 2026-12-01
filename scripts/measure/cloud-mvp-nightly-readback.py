@@ -397,7 +397,9 @@ def cloud_gate(sock: str) -> dict:
     gate = {"auth": {k: auth.get(k) for k in ("signed_in", "restoring", "email", "team_id", "backend",
                                                "cloud_environment", "cloud_unavailable", "error")},
             "machines": {"loaded": machines.get("loaded"), "count": len(machines.get("machines") or []),
-                         "last_error": machines.get("last_error"), "error": machines.get("error")}}
+                         "last_error": machines.get("last_error"), "error": machines.get("error"),
+                         # the app's own cloud.plan.get answer (its route, its team), not this script's imitation of it
+                         "plan_id": machines.get("plan_id"), "plan_read_error": machines.get("plan_read_error")}}
     if auth.get("error"):
         cause = f"auth.status did not answer ({auth['error']})"
     elif not auth.get("signed_in"):
@@ -409,9 +411,12 @@ def cloud_gate(sock: str) -> dict:
     elif not machines.get("loaded") or machines.get("last_error"):
         cause = ("the Cloud machine list never loaded, so the page never read the plan"
                  + (f" (last error: {machines['last_error']})" if machines.get("last_error") else ""))
+    elif machines.get("plan_read_error"):
+        cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, but the app's "
+                 f"own cloud.plan.get failed: {machines['plan_read_error']}")
     else:
         cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, so "
-                 "cloud.plan.get answered a plan that is not active for this team")
+                 f"cloud.plan.get answered a plan that is not active for this team (the app holds plan_id {machines.get('plan_id')})")
     if "Mac app connected" in str(machines.get("last_error") or ""):
         gate["app_trust"] = app_trust(COPY.get("app"), COPY.get("pid"))
         cause += f"; app trust: {trust_text(gate['app_trust'])}"
