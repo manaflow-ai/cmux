@@ -105,14 +105,16 @@ type Control = {
   leavesOnRowStep: boolean;
 };
 
-// User-message actions and the running subagent Stop are intentional immediate reveals. (The edited
-// files card's counts no longer swap to a hover-revealed "View changes": its header opens the diff
-// inline, Leo 2026-11-22.)
+// User-message actions and the running subagent Stop are intentional immediate reveals. The crown
+// tray's Stop (subagents/crownHat.css .acpmux-crown__stop-wrap) is that same Stop in the crown tray: it
+// trades places with the row's run indicator on the crown's own quick fade (--acpmux-crown-fade), both
+// halves on one clock, so the dwell ramp would leave the slot half empty. The edited files card's
+// hover label cross-fades with its counts on the shared tokens and is covered here.
 // The Stop control is kept
 // transparent at rest so a tray does not repeat a lit Stop on every line; subagent-stop-hover.test.tsx
 // pins that contract. It is the settled exception in the chat-transcript action rules, not a blink
 // in the fade-enabled message and tool controls covered here.
-const IMMEDIATE_REVEALS = new Set(["cv-subagent__stop", "cv-user__actions"]);
+const IMMEDIATE_REVEALS = new Set(["cv-subagent__stop", "acpmux-crown__stop-wrap", "cv-user__actions"]);
 
 /// A list row's own hover parts: shown at once, gone on the quick step (conversation.css HOVER
 /// FOLLOWS THE POINTER), never on the message dwell.

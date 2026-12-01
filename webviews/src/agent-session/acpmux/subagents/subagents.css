@@ -1142,6 +1142,10 @@ button.cv-subagent > :last-child {
 /* Open in terminal shows while the open row is hovered or has focus, never at rest (Leo, 2026-11-24). */
 .acpmux-running-tray__tail-foot .acpmux-running-tray__terminal {
   opacity: 0;
+  transition: opacity var(--cv-actions-out, var(--cmux-hover-reveal-out)) var(--cv-actions-out-ease, var(--cmux-hover-reveal-out-ease));
+}
+.acpmux-running-tray__tail:hover .acpmux-running-tray__terminal {
+  transition: opacity var(--cv-actions-in, var(--cmux-hover-reveal-in)) var(--cv-actions-in-ease, var(--cmux-hover-reveal-in-ease));
 }
 .acpmux-running-tray__tail:hover .acpmux-running-tray__terminal,
 .acpmux-running-tray__tail:has([data-popup-open]) .acpmux-running-tray__terminal,

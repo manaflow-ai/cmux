@@ -142,16 +142,28 @@ div.acpmux-edited {
 .acpmux-edited-counts > * {
   grid-area: 1 / 1;
 }
+/* The counts and the hover label cross-fade on the transcript's dwell ramp (test/transcript-hover-fade.test.ts):
+   each fades its opacity and drops its visibility only when the fade ends, so the label stays out of the
+   accessibility tree at rest and neither one blinks. */
+.acpmux-edited-counts > .acpmux-diff-counts {
+  transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
+}
 .acpmux-edited-hover-label {
   visibility: hidden;
+  opacity: 0;
+  transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease), visibility 0s linear var(--cv-actions-out);
   color: var(--agent-muted);
   white-space: nowrap;
 }
 .acpmux-edited:not([data-open]) .acpmux-edited-head[data-interactive]:not([data-hover-quiet]):is(:hover:not(:has(button:not(.acpmux-edited-toggle):hover)), :has(.acpmux-edited-toggle:focus-visible)) .acpmux-edited-counts > .acpmux-diff-counts {
   visibility: hidden;
+  opacity: 0;
+  transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease), visibility 0s linear var(--cv-actions-in);
 }
 .acpmux-edited:not([data-open]) .acpmux-edited-head[data-interactive]:not([data-hover-quiet]):is(:hover:not(:has(button:not(.acpmux-edited-toggle):hover)), :has(.acpmux-edited-toggle:focus-visible)) .acpmux-edited-counts > .acpmux-edited-hover-label {
   visibility: visible;
+  opacity: 1;
+  transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
 }
 
 /* A file's own actions in its sticky name: Open (a Markdown file's page) and Open in Changes. */
