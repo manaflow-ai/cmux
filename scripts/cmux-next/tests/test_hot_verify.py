@@ -1005,11 +1005,16 @@ class PlanTest(unittest.TestCase):
         stops = self.assert_run_app_case(swift=False, kept=True, running=True)
         self.assertEqual(stops, [])
 
+    def test_a_second_run_into_a_running_copy_with_nothing_to_put_in_keeps_it_running(self):
+        # goal team-dev-build-is-swap row 2026-12-01T00:55Z: a re-try of the same branch has no layers; it relaunched.
+        stops = self.assert_run_app_case(swift=False, kept=True, running=True, nothing=True)
+        self.assertEqual(stops, [])
+
     def test_a_second_run_into_a_stopped_copy_stops_and_launches_as_before(self):
         stops = self.assert_run_app_case(swift=False, kept=True, running=False)
         self.assertEqual(len(stops), 1)
 
-    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False):
+    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -1017,7 +1022,8 @@ class PlanTest(unittest.TestCase):
         files = {"webviews/src/app.tsx": "export const title = 'new'\n"}
         if swift:
             files["Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift"] = "struct App { let x = 4 }\n"
-        head = self.fx.change(files)
+        head = self.fx.base if nothing else self.fx.change(files)
+        layers = [] if nothing else ["web"]
         built = Path(self.tmp.name) / "cmux DEV.app"
         (built / "Contents").mkdir(parents=True)
         calls = []
@@ -1033,7 +1039,7 @@ class PlanTest(unittest.TestCase):
 
             def state(self):
                 return {"try_from": kept_from or str(app), "try_app": hv.app_info(app), "try_label": "cmux try-test",
-                        "try_layers": ["web"]}
+                        "try_layers": layers}
 
             def run(self, *args, **kwargs):
                 calls.append(args)
@@ -1087,8 +1093,8 @@ class PlanTest(unittest.TestCase):
             self.assertNotIn("make", [c[0] for c in calls])
             self.assertNotIn("remove", [c[0] for c in calls])
             self.assertEqual(calls[0][0], "remember")
-            self.assertEqual(calls[0][1]["try_layers"], ["web"])
-            apply_web.assert_called_once()
+            self.assertEqual(calls[0][1]["try_layers"], layers)
+            self.assertEqual(apply_web.call_count, 0 if nothing else 1)
         elif kept:
             self.assertFalse(result["copy_reused"])
             self.assertEqual(result["remade_because"], "another golden app")
