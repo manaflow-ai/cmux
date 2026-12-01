@@ -160,14 +160,13 @@ pub fn answer(input: &[u8], reply: Result<Value, Value>) -> String {
 /// `{"input": <the request bytes, base64>, "result": v}` or `{…, "error": v}`, the daemon reply's
 /// `result` or `error`. A body that is not one answers a refusal line.
 pub fn answer_body(body: &[u8]) -> String {
-    use base64::Engine;
     let refuse = || answer_line(&Err(Failure::Transport("the answer body is not one".into())));
     let Ok(Value::Object(mut body)) = serde_json::from_slice::<Value>(body) else {
         return refuse();
     };
     let input = match body.get("input").and_then(Value::as_str) {
         Some(text) => match base64::engine::general_purpose::STANDARD.decode(text) {
-            Ok(input) => zeroize::Zeroizing::new(input),
+            Ok(input) => Zeroizing::new(input),
             Err(_) => return refuse(),
         },
         None => return refuse(),
