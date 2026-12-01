@@ -95,8 +95,9 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     /// How many hidden working chats keep their page: the most recently seen. A working chat past them lets its page go
     /// as an idle one does (its turn runs on in acpmux; showing it builds a new page, which acpmux replays), so open
     /// chats cost at most this many hidden pages however many agents work (Leo, 2026-11-30: "there may well be
-    /// hundreds of chats. we need to cap a few dozen based off recency"). About 66 MB a page: 24 is about 1.6 GB.
-    package static var busyHiddenCap: Int { 24 }
+    /// hundreds of chats. we need to cap a few dozen based off recency"; 2026-12-01: "why not just have recency for
+    /// workspaces/chats? like no more than a dozen or so, but regardless, load fast"). About 66 MB a page: 12 is about 800 MB.
+    package static var busyHiddenCap: Int { 12 }
     /// This planner's ``busyHiddenCap`` (tests set a small one).
     package var busyCap: Int = HiddenChatPages<Host>.busyHiddenCap
     /// The hidden working chats within ``busyCap``, the most recently seen, as of the last plan.

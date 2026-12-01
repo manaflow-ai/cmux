@@ -265,7 +265,7 @@ struct AgentPageHibernationTests {
         #expect(rig.tabs.existingView("tab_work2") === pages["tab_work2"], "a recent working chat within the cap let its page go")
         #expect(rig.tabs.existingView("tab_work3") === pages["tab_work3"], "the newest working chat let its page go")
         #expect(rig.hibernation.keepsPage("tab_work3") == .agentBusy)
-        #expect(HiddenChatPages<AgentPageHibernation>.busyHiddenCap == 24)
+        #expect(HiddenChatPages<AgentPageHibernation>.busyHiddenCap == 12, "Leo: no more than a dozen or so")
     }
 
     /// An idle release loses nothing typed: the draft's chips, the shell command and the scroll place
