@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46621610201",
+  "recorded_at": "2026-12-01T10:16:59Z",
+  "reason": "cmux-tui dc3cf1be6c6c changes the image's cmux-tui (pinned 4c95b06196e5)",
+  "dry_run": false,
+  "cmux_tui": "dc3cf1be6c6cf921d5c396cf28d64bd8cab9cb27",
+  "fixes": [
+    {
+      "sha": "93fae2494ab56d323cbc7713e9ff256bf17f5bca",
+      "mergedAt": "2026-12-01T07:58:11Z",
+      "subject": "CmuxNextDaemon: generate workspace, chief, conversation and attachment requests (#71004)"
+    },
+    {
+      "sha": "07d07c532b25501a441599006765ea691dc075ee",
+      "mergedAt": "2026-12-01T07:54:58Z",
+      "subject": "HomeDirectory owner calls to one Rust reducer (compose.directory.step) (#71279)"
+    },
+    {
+      "sha": "b8ce4f0602e8762794f98450479ad4db9f8a3fb2",
+      "mergedAt": "2026-11-30T23:54:19-08:00",
+      "subject": "acpmux: clear the 4 lib reds of run 46590645161"
+    },
+    {
+      "sha": "680deac01a24721b749907cc7d4b317586a6e010",
+      "mergedAt": "2026-11-30T23:54:19-08:00",
+      "subject": "cmux-tui: rustfmt perf_doctor.rs after 7094672ad4e0"
+    },
+    {
+      "sha": "af949c4e0d06991fd7efe476b175dae3cd137437",
+      "mergedAt": "2026-12-01T07:52:28Z",
+      "subject": "acpmux: a send to a moved chat's old holder answers where it went, not \"closing\" (super-highway prev loss) (#70599)"
+    },
+    {
+      "sha": "94d8708afefb3cafed14a3f4fc61226a3d4f0ae6",
+      "mergedAt": "2026-12-01T07:44:29Z",
+      "subject": "rust-live: prewarm a new build's first exec; keep cmux-build-identity built across live edits (#70921)"
+    },
+    {
+      "sha": "8551a504073c5521346923e31fb6e5875ecee773",
+      "mergedAt": "2026-12-01T07:33:04Z",
+      "subject": "Cloud VM journey test; a create the provider did not answer names its retry key (lifecycle p4, R5) (#70629)"
+    },
+    {
+      "sha": "3eb8c8fa8fccda1d6c9715d60b0f5c88e86e0ba9",
+      "mergedAt": "2026-12-01T07:32:57Z",
+      "subject": "rd host mac: half-size capture from ScreenCaptureKit (CMUX_RD_CAPTURE_HALF=1, default off) (#69406)"
+    },
+    {
+      "sha": "c89cf3fd183f4cfc12777b3b0ac4fe38d0d5cd85",
+      "mergedAt": "2026-11-30T23:28:25-08:00",
+      "subject": "Agents drive the browser in their own workspace, never the task beside it (#70794)"
+    },
+    {
+      "sha": "40ea56cb1a9a58fe74a6b7ea2b91a760965ac9ec",
+      "mergedAt": "2026-12-01T07:16:29Z",
+      "subject": "cli: one present/not-listed/unknown lookup; a degraded list never says gone (#70190)"
+    },
+    {
+      "sha": "f678ee86c661a429905660b8b50faa13c5f68d11",
+      "mergedAt": "2026-12-01T07:15:37Z",
+      "subject": "acpmux: share context_breakdown copy-on-write in session meta (#70772)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-01T10:16:59Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
