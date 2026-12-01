@@ -293,7 +293,7 @@ pub fn sleep_ms(command: &str) -> Option<u64> {
         _ => return None,
     };
     let value: f64 = digits.parse().ok()?;
-    (value.is_finite() && value >= 0.0).then(|| (value * scale * 1000.0) as u64)
+    (value.is_finite() && value >= 0.0).then_some((value * scale * 1000.0) as u64)
 }
 
 /// The names of the open chats in `rows` that report to `row`'s chat: their `lane.reportsTo`
