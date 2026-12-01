@@ -15,7 +15,8 @@ public nonisolated final class CloudAPIDaemonLink: Sendable {
 /// process starts and no temp file is made for it. It takes the child's stdin bytes (the request JSON, then `\n` and
 /// a keyed start's key) and answers the child's stdout line (`{"ok":true,"body":B}` or `{"ok":false,"error":E}`),
 /// built as `call_socket` builds it: the same operation, params, idempotency key and failure mapping.
-public enum CloudAPISocketCall {
+public struct CloudAPISocketCall {
+    public init() {}
     /// What became of a call.
     public enum Outcome: Sendable {
         /// The answer line, as the child prints it.
