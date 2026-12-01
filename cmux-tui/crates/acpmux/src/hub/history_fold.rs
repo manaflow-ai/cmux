@@ -166,7 +166,10 @@ pub(super) fn history_kinds() -> Vec<&'static str> {
 
 /// [`Hub::history`]'s newest `limit` turns of `records`, oldest first, kept nowhere: this daemon's
 /// copy of a peer chat (`peer_snapshot/read.rs`), which carries no log to fold incrementally.
-pub(super) fn history_turns(limit: usize, records: impl IntoIterator<Item = EventRecord>) -> Vec<Value> {
+pub(super) fn history_turns(
+    limit: usize,
+    records: impl IntoIterator<Item = EventRecord>,
+) -> Vec<Value> {
     let mut whole = HistoryFold::default();
     for e in records {
         whole.turns_unbounded(e);
