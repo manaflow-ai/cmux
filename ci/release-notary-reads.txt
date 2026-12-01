@@ -218,6 +218,7 @@ backend/bun.lock
 backend/catalog/cloud-operations.json
 biome.json
 bun.lock
+ci/release-notary-reads.txt
 ci/run
 ci/steps.toml
 clients/ts/cloud/src/generated.ts
@@ -1526,6 +1527,7 @@ scripts/whats-new/test_digest.py
 scripts/whats-new/test_validate.py
 scripts/whats-new/validate.py
 scripts/write-app-symbol-map.py
+skills/cmux-cloud-vm/references/commands.md
 skills/cmux-computer-use/SKILL.md
 skills/cmux-release/references/cmux-next-update-floor.md
 skills/cmux-testing/SKILL.md

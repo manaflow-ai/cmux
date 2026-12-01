@@ -640,6 +640,7 @@ backend/scripts/stripe-usage-e2e.ts
 biome.json
 bun.lock
 ci/proof-record/README.md
+ci/release-notary-reads.txt
 ci/run
 ci/steps.toml
 ci/test-reads.txt
@@ -2462,6 +2463,7 @@ scripts/ci/nightly-steps/legacy-identity-sign-skip-published.sh
 scripts/ci/nightly-steps/legacy-identity-verify-build-source.sh
 scripts/ci/nightly-steps/live-code-variant.sh
 scripts/ci/nightly-steps/mobile-host-fallback.sh
+scripts/ci/nightly-steps/net-retry.sh
 scripts/ci/nightly-steps/next-pkg.sh
 scripts/ci/nightly-steps/notary-test-receipt.sh
 scripts/ci/nightly-steps/one-job-compile-deps.sh
