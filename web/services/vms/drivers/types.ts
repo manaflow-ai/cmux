@@ -830,6 +830,31 @@ const PROVIDER_STATE_CONFLICT_MESSAGE = /\b(?:is )?still (?:starting|stopping|pa
  */
 const PROVIDER_HOST_RECOVERY_MESSAGE = /\bdisk head (?:must be recovered|owner\b.*\bis not reachable)|\bretained disk head\b|\bhas recovery hold\b/i;
 
+/** A provider's machine-readable answer: its HTTP status and, when well formed, its error code. */
+export type ProviderAnswer = { readonly providerStatus: number; readonly providerCode?: string };
+
+const PROVIDER_ANSWER_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/**
+ * The status and code of the first provider answer in an error's cause chain
+ * (Freestyle's `429 INFRASTRUCTURE_OVERLOADED`), never its text: provider
+ * bodies can echo request data. Null when the failure never got an answer.
+ */
+export function providerAnswerOf(err: unknown): ProviderAnswer | null {
+  let current = err;
+  for (let depth = 0; depth < 8 && current && typeof current === "object"; depth += 1) {
+    const record = current as { status?: unknown; code?: unknown; cause?: unknown };
+    if (typeof record.status === "number") {
+      return {
+        providerStatus: record.status,
+        ...(typeof record.code === "string" && PROVIDER_ANSWER_CODE.test(record.code) ? { providerCode: record.code } : {}),
+      };
+    }
+    current = record.cause;
+  }
+  return null;
+}
+
 export function providerConflictKind(err: unknown): ProviderConflictKind | null {
   let current = err;
   for (let depth = 0; depth < 8 && current; depth += 1) {

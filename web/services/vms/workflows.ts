@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import { eq } from "drizzle-orm";
 import { cloudDb } from "../../db/client";
 import { cloudVms } from "../../db/schema";
-import { hasProviderTlsRuleLimitCause, ProviderGuestUnresponsiveError, ProviderStateConflictError, type CreateOptions, type ProviderCustomer } from "./drivers/types";
+import { hasProviderTlsRuleLimitCause, providerAnswerOf, ProviderGuestUnresponsiveError, ProviderStateConflictError, type CreateOptions, type ProviderCustomer } from "./drivers/types";
 import { isVmProviderHang, VM_ROUTE_ANSWER_MARGIN_MS, withVmAnswerDeadline, withVmRouteDeadline, type VmRouteDeadline } from "./routeDeadline";
 import * as Layer from "effect/Layer";
 import type {
@@ -1482,7 +1482,7 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
               : { code: PROVIDER_CREATE_UNAVAILABLE_FAILURE_CODE }),
             message: isProviderCreateCleanupError(err.cause)
               ? `${errorMessage(err.cause.cause)}; cleanup: ${errorMessage(err.cause.cleanupCause)}`
-              : errorMessage(err.cause),
+              : providerFailureMessage(err.cause),
           }), {
             userId: input.userId,
             billingTeamId: input.billingTeamId,
@@ -1491,7 +1491,7 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
             eventType: "vm.create.failed",
             provider: input.provider,
             imageId: input.image,
-            metadata: { operation: err.operation, message: errorMessage(err.cause) },
+            metadata: { operation: err.operation, message: errorMessage(err.cause), ...providerAnswerOf(err.cause) },
           }),
         ], { discard: true })), Effect.catchAll(() => Effect.void))
       ),
@@ -1996,7 +1996,7 @@ function finishBaseCreate(
             ...(isProviderCreateCleanupError(err.cause)
               ? { code: PROVIDER_CREATE_CLEANUP_PENDING_FAILURE_CODE, cleanupProviderVmId: err.cause.providerVmId }
               : { code: err.operation }),
-            message: errorMessage(err.cause),
+            message: providerFailureMessage(err.cause),
           }), {
             userId: input.userId,
             billingTeamId: input.billingTeamId,
@@ -2005,7 +2005,7 @@ function finishBaseCreate(
             eventType: "vm.base.create.failed",
             provider: input.provider,
             imageId: input.image,
-            metadata: { operation: err.operation, message: errorMessage(err.cause), baseName: input.baseName ?? "base" },
+            metadata: { operation: err.operation, message: errorMessage(err.cause), baseName: input.baseName ?? "base", ...providerAnswerOf(err.cause) },
           }),
         ], { discard: true }).pipe(Effect.catchAll(() => Effect.void))
       ),
@@ -3155,7 +3155,7 @@ export function forkVm(input: {
             recordCreateFailureAfterMark(repo, repo.markCreateFailed({
               id: create.vm.id,
               code: err.operation,
-              message: errorMessage(err.cause),
+              message: providerFailureMessage(err.cause),
             }), {
               userId: input.userId,
               billingTeamId: input.billingTeamId,
@@ -3164,7 +3164,7 @@ export function forkVm(input: {
               eventType: "vm.create.failed",
               provider: source.provider,
               imageId: source.imageId,
-              metadata: { operation: err.operation, message: errorMessage(err.cause), sourceProviderVmId: source.providerVmId },
+              metadata: { operation: err.operation, message: errorMessage(err.cause), sourceProviderVmId: source.providerVmId, ...providerAnswerOf(err.cause) },
             }),
           ], { discard: true }).pipe(Effect.catchAll(() => Effect.void))
         ),
@@ -6938,6 +6938,19 @@ function hashToken(token: string): string {
 
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * A provider failure's message plus the provider's status and code, so a
+ * failed row says why the provider refused (`429 INFRASTRUCTURE_OVERLOADED`
+ * is a capacity refusal, not an outage). The provider's own text stays out:
+ * the stored message is replayed to the client on a same-key retry.
+ */
+function providerFailureMessage(cause: unknown): string {
+  const answer = providerAnswerOf(cause);
+  if (!answer) return errorMessage(cause);
+  const code = answer.providerCode ? ` ${answer.providerCode}` : "";
+  return `${errorMessage(cause)} (provider answered ${answer.providerStatus}${code})`;
 }
 
 // ---------------------------------------------------------------------------
