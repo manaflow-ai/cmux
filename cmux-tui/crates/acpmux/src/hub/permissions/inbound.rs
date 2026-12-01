@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// How long a request open on a link that broke on an unstored entry waits for the reattach
+/// (`Hub::reach_broken_link`) to bring its real answer before it is answered with the store's
+/// refusal: past the retry's 5 s backoff a few times, under the client's 30 s limit.
+const BROKEN_ANSWER_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
+
 impl Hub {
     // ------------------------------------------------------------- inbound
 
@@ -252,17 +257,34 @@ impl Hub {
                 // is answered first, as its stopped reader never will: a start waiting on its
                 // `initialize` holds the spawn lock that check takes (review 1 of #26059), unless a
                 // reattach replaced the link since (review 2).
-                Inbound::LinkBroken { agent } => {
+                Inbound::LinkBroken { agent, lost_lines } => {
                     let child =
                         session.child.lock().await.clone().filter(|c| c.generation == agent);
                     if let Some(child) = child.filter(|c| c.is_broken()) {
-                        // An entry from its host could not be stored: every request open on it is
-                        // answered now, with the store's refusal (`disk.full` on a full disk) or
-                        // the link's own error, never left to the client's limit. The next request
-                        // reattaches; the host keeps the entry for it.
-                        let full = self.store.durability().and_then(|d| (d.full)());
-                        let why = full.as_deref().unwrap_or(crate::agent::LINK_UNLOGGED);
-                        child.fail_pending_if_unheard_with(why).await;
+                        // An entry from its host could not be stored. Its open requests stay
+                        // open while `reach_broken_link` (below) reattaches: the replay brings
+                        // their real answers, so a turn the disk filled in ends as the agent ended
+                        // it once space returns (F20; H9: a full disk is a pause, not a failure).
+                        // A link still broken past `BROKEN_ANSWER_BOUND` answers them with the
+                        // store's refusal (`disk.full` on a full disk) or the link's own error,
+                        // never left to the client's 30 s limit (#51667).
+                        if lost_lines {
+                            // A writer that panicked may have dropped request lines (#54378): no
+                            // replay answers those, so every open request is answered now.
+                            let full = self.store.durability().and_then(|d| (d.full)());
+                            let why = full.as_deref().unwrap_or(crate::agent::LINK_UNLOGGED);
+                            child.fail_pending_if_unheard_with(why).await;
+                        }
+                        let (hub, c) = (self.clone(), child.clone());
+                        self.scope.spawn_named("broken-link-answer-bound", async move {
+                            tokio::time::sleep(BROKEN_ANSWER_BOUND).await;
+                            if !c.is_broken() || c.has_exited() {
+                                return;
+                            }
+                            let full = hub.store.durability().and_then(|d| (d.full)());
+                            let why = full.as_deref().unwrap_or(crate::agent::LINK_UNLOGGED);
+                            c.fail_pending_if_unheard_with(why).await;
+                        });
                     }
                     if self.full_access_managed_off() {
                         let child = session.child.lock().await.clone();
@@ -482,14 +504,28 @@ impl Hub {
                 // policy picked, which a harness that moves itself into full access does not
                 // erase, so its asks still go to the person (`full_access_allow`).
                 let reported = update.get("currentModeId").and_then(Value::as_str);
-                if m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
-                    && reported != m.mode_set_by_cmux.as_deref()
-                {
-                    m.mode_set_by_cmux = None;
-                    // Saved now, so a restart does not load the mark back.
-                    mark_cleared = true;
+                let family = crate::web_modes::family_of(&m);
+                let synthetic_echo = m.mode_set_by_cmux.as_deref()
+                    == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
+                    && crate::web_modes::mode_of(&m).as_deref()
+                        == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
+                    && reported.is_some()
+                    && reported
+                        == super::start_mode::standin_wire_mode(
+                            &family,
+                            &m,
+                            super::start_mode::SYNTHETIC_FULL_ACCESS_ID,
+                        );
+                if !synthetic_echo {
+                    if m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
+                        && reported != m.mode_set_by_cmux.as_deref()
+                    {
+                        m.mode_set_by_cmux = None;
+                        // Saved now, so a restart does not load the mark back.
+                        mark_cleared = true;
+                    }
+                    mode_write = update.get("currentModeId").cloned().map(ModeWrite::CurrentMode);
                 }
-                mode_write = update.get("currentModeId").cloned().map(ModeWrite::CurrentMode);
             }
             "config_option_update" => {
                 mode_write = update.get("configOptions").cloned().map(ModeWrite::ConfigOptions);
@@ -541,7 +577,7 @@ impl Hub {
                 // Claude Code's /context breakdown, sent after each turn (`claude_stdio`). It comes
                 // after the turn's own save, so it is saved here (below), or a restart loses it.
                 if let Some(breakdown) = update.pointer("/_meta/acpmux/contextBreakdown") {
-                    m.context_breakdown = Some(breakdown.clone());
+                    m.context_breakdown = Some(breakdown.clone().into());
                     breakdown_changed = true;
                 }
                 // The account's plan usage limits, merged by window (`claude_stdio`).

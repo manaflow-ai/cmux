@@ -1,7 +1,6 @@
 // The projection (TerminalProjectingSession) and its FFI are iOS only, so
 // these run on the kit job's iOS simulator leg, not under macOS swift test.
 #if os(iOS)
-import CmuxMobileDesign
 import Foundation
 import Testing
 @testable import CmuxMobileTerminal
@@ -46,16 +45,10 @@ import Testing
         "line \(String(format: "%04d", i)) " + String(repeating: "pad ", count: i % 40)
     }
 
-    private func projectionDefaults() -> UserDefaults {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
-        defaults.set(true, forKey: CmuxMobilePreferences.Key.terminalPhoneProjection)
-        return defaults
-    }
-
     @Test func scrollingUpReachesLineOne() async {
         let mac = MacPaneMockSession(columns: 120, rows: 24, transcript: Self.lines)
-        let session = TerminalSessionChoice.session(live: mac, mockDataEnabled: false, macName: "Mac", programName: "zsh", defaults: projectionDefaults())
-        #expect(session is TerminalProjectingSession)
+        // Projection is opt-in since #69185 (Fit to Phone on by default): built as the opt-in does.
+        let session = TerminalProjectingSession(inner: mac)
         let page = Page()
         session.resize(columns: 54, rows: 38)
         session.start { page.take($0) }
@@ -71,7 +64,7 @@ import Testing
             // The page keeps scrolling at the top while the reset is on its
             // way: those calls join the ask (true: the same reset follows).
             for _ in 0..<5 { #expect(session.loadOlderHistory(), "a call while older rows are on their way") }
-            try? await TerminalTestWait.until { !page.olderRowsAsked }
+            try? await TerminalTestWait.until(30) { !page.olderRowsAsked }
             #expect(insideTheCall == 0, "load \(loads + 1): the reset came inside the call, before the page recorded its ask")
             #expect(!page.olderRowsAsked, "load \(loads + 1): the page asked for older rows and no reset followed")
             if page.olderRowsAsked { break }

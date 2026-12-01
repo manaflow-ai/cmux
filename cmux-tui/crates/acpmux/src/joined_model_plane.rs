@@ -34,6 +34,14 @@ pub(crate) const HEADER: &str = "x-cmux-inference-authorization";
 /// Codex's provider id for the hub's gateway route.
 pub(crate) const CODEX_PROVIDER: &str = "cmux_hub";
 
+/// Whether a launch `env` reaches its model through the hub with this machine's credential: a
+/// value carries [`CREDENTIAL_NAME`]'s placeholder, which only the egress proxy fills. Such an
+/// agent's refused sign-in is the route's, never the person's (`turn_retry.rs`).
+pub(crate) fn routes(env: &BTreeMap<String, String>) -> bool {
+    let held = placeholder(CREDENTIAL_NAME);
+    env.values().any(|v| v.contains(&held))
+}
+
 /// The hub this machine joined, as the model plane uses it: an `https://` origin with a DNS host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Join {
@@ -61,7 +69,7 @@ impl Join {
 
 /// This machine's join now: a live credential (not revoked, not copied from another box, `cmm_`,
 /// for this hub: `cloud_join::read_join_credential`) and an `https://` hub origin. The value is
-/// read and dropped; only [`secret_now`] keeps it, for the proxy.
+/// read and dropped; only [`secret_for_proxy`] keeps it, for the proxy.
 pub(crate) fn now() -> Option<Join> {
     state().ok().flatten()
 }
@@ -103,6 +111,64 @@ use team claude` records on a cmux Cloud machine), or sign in to Claude here."
     )
 }
 
+/// The launch error of a sandboxed remote-origin Claude launch (a peer's `acpmux new --machine`,
+/// a remote device) on a joined machine with no sign-in of its own. The hub's route needs this
+/// daemon's loopback egress proxy, which a remote chain's sandbox never reaches, so a team choice
+/// does not help it: the fixes are a launch that starts here, one its caller puts at the VM
+/// boundary (`hub/vm_boundary.rs`: unsandboxed, it takes the route as a local launch does), or a
+/// sign-in here.
+pub(crate) fn remote_no_sign_in() -> String {
+    "This machine is joined to your team, but a Claude session started from another machine \
+cannot use your team's model route here (its sandbox reaches no local proxy) and this machine \
+has no Claude sign-in of its own. Start the session on this machine (`acpmux new` run here, not \
+`--machine` from a peer), start it from a peer that holds this machine as a dedicated agent VM \
+(`vmBoundary`), or sign in to Claude here."
+        .to_owned()
+}
+
+/// The `details.cause` of a turn [`type_remote_signed_out`] typed: a client or a revive pass
+/// tells it from a sign-in that lapsed, since resuming the same session never fixes it.
+pub(crate) const REMOTE_NO_SIGN_IN_CAUSE: &str = "joined.remote_origin_no_sign_in";
+
+/// Type a Claude turn that failed on its sign-in ("Not logged in · Please run /login") in a
+/// remote-origin session on a joined machine (`joined`: [`now`] has a join, off macOS): its
+/// message becomes [`remote_no_sign_in`], typed `auth.signed_out` with
+/// [`REMOTE_NO_SIGN_IN_CAUSE`]. The spawn check (`hub/spawn.rs` `claude_remote_joined`) stops a
+/// new one; this covers a harness that was already running, including one that outlived a
+/// daemon restart, whose spawn env this daemon never saw (`claude_auth::explain` needs it), so
+/// the turn said only Claude's own words and every resume failed the same way (lane hosts,
+/// 2026-11-29). Returns whether it typed `e`.
+pub(crate) fn type_remote_signed_out(
+    e: &mut crate::rpc::RpcError,
+    harness: &str,
+    remote_origin: bool,
+    joined: bool,
+) -> bool {
+    if !(remote_origin && joined && harness.to_ascii_lowercase().contains("claude"))
+        || crate::recovery::auth_kind(&e.message) != Some(crate::recovery::kind::AUTH_SIGNED_OUT)
+        || crate::recovery::says_api_key(&e.message)
+    {
+        return false;
+    }
+    e.message = remote_no_sign_in();
+    crate::recovery::object_data(e);
+    let Some(serde_json::Value::Object(data)) = &mut e.data else { return false };
+    data.insert("reason".into(), serde_json::json!(crate::recovery::SIGN_IN_REQUIRED));
+    data.insert("errorKind".into(), serde_json::json!(crate::recovery::kind::AUTH_SIGNED_OUT));
+    data.insert(
+        "recovery".into(),
+        serde_json::json!(
+            "Start the session on this machine (`acpmux new` run here, not `--machine` from a \
+             peer), or sign in to Claude here. Until then every send to this session fails the same way."
+        ),
+    );
+    data.insert(
+        "details".into(),
+        serde_json::json!({"harness": harness, "cause": REMOTE_NO_SIGN_IN_CAUSE}),
+    );
+    true
+}
+
 /// The launch error of a launch that chose the team's route (`CMUX_<AGENT>_AUTH=team` or the
 /// recorded choice `team`) on a joined machine whose route declined it, with `why`, the gate's
 /// own text.
@@ -121,12 +187,78 @@ pub(crate) fn secret(join: &Join, value: Zeroizing<String>) -> Option<Secret> {
     Some(Secret::new(CREDENTIAL_NAME, value, vec![host]))
 }
 
-/// The proxy's entry now ([`now`]'s rules), or None when the machine is not joined.
-pub(crate) fn secret_now() -> Option<Secret> {
-    let record = crate::machine_record::load().ok()??;
-    let join = Join::of(&record.hub_origin)?;
-    let value = Zeroizing::new(crate::cli::cloud_join::read_join_credential(join.origin()).ok()?);
-    secret(&join, value)
+/// One read of this machine's join for the proxy.
+pub(crate) enum Read {
+    Joined(Join, Zeroizing<String>),
+    /// No record, a revoked or cloned one, or an unusable origin: the join is gone.
+    NotJoined,
+    /// The record or credential could not be read this time (an I/O or parse error, a store
+    /// mid-replace): says nothing about the join.
+    Unread,
+}
+
+fn read_now() -> Read {
+    let record = match crate::machine_record::load() {
+        Ok(Some(record)) => record,
+        Ok(None) => return Read::NotJoined,
+        Err(_) => return Read::Unread,
+    };
+    if record.revoked || record.cloned {
+        return Read::NotJoined;
+    }
+    let Some(join) = Join::of(&record.hub_origin) else { return Read::NotJoined };
+    match crate::cli::cloud_join::read_join_credential(join.origin()) {
+        Ok(value) => Read::Joined(join, Zeroizing::new(value)),
+        Err(_) => Read::Unread,
+    }
+}
+
+/// How long a failed read keeps serving the last credential read well. At 02:08:47Z on
+/// 2026-11-29 one failed read left the proxy with no machine secret for its 2 s policy window,
+/// so lanes' model calls reached the hub with the `cmux-secret://` placeholder unfilled and were
+/// refused 401: lanes ended "stranded: auth" on a valid credential. A revoke or leave reads as
+/// [`Read::NotJoined`] and drops it at once; this bound only covers reads that keep failing.
+pub(crate) const KEEP_LAST_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The last credential read well, kept for [`KEEP_LAST_FOR`] across [`Read::Unread`] reads.
+#[derive(Default)]
+pub(crate) struct LastGood(Option<(std::time::Instant, Join, Zeroizing<String>)>);
+
+impl LastGood {
+    /// The proxy's entry for `read` at `now`.
+    pub(crate) fn serve(&mut self, read: Read, now: std::time::Instant) -> Option<Secret> {
+        match read {
+            Read::Joined(join, value) => {
+                let entry = secret(&join, value.clone());
+                self.0 = Some((now, join, value));
+                entry
+            }
+            Read::NotJoined => {
+                self.0 = None;
+                None
+            }
+            Read::Unread => match &self.0 {
+                Some((at, join, value)) if now.duration_since(*at) < KEEP_LAST_FOR => {
+                    tracing::warn!(
+                        target: "vault",
+                        event = "vault.machine_credential_read_kept",
+                        "the machine credential could not be read; serving the last one read"
+                    );
+                    secret(join, value.clone())
+                }
+                _ => None,
+            },
+        }
+    }
+}
+
+static LAST_GOOD: std::sync::Mutex<LastGood> = std::sync::Mutex::new(LastGood(None));
+
+/// The proxy's entry now ([`now`]'s rules, None when not joined): a failed read serves the last credential read well
+/// ([`LastGood`]), so the placeholder never goes toward the hub unfilled on a passing read error.
+pub(crate) fn secret_for_proxy() -> Option<Secret> {
+    let read = read_now();
+    LAST_GOOD.lock().unwrap_or_else(|e| e.into_inner()).serve(read, std::time::Instant::now())
 }
 
 /// This machine's join as `cmux github` asks the hub with it (`cmux_host::github_cli_joined`):
@@ -180,6 +312,35 @@ pub(crate) fn may_opt_in(env: &BTreeMap<String, String>, env_name: &str, agent: 
     opted_in(&inputs, env_name, agent)
 }
 
+/// `acpmux harness route ID`'s answer: `team` when a session of `agent` (`claude`, `codex`)
+/// here takes the team's model route, so it needs no sign-in of its own: the launch's choice
+/// ([`may_opt_in`] with no profile env) is `team` and this machine is a cmux Cloud machine or
+/// has a usable join ([`now`]). Else `own`.
+pub(crate) fn route_word(agent: &str) -> &'static str {
+    let var = |k: &str| {
+        crate::login_env::var(k).or_else(|| std::env::var(k).ok()).filter(|v| !v.is_empty())
+    };
+    let home = var("HOME").map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_default();
+    let inputs = Inputs { root: Path::new("/"), home: &home, var: &var, broker: false };
+    if takes_team_route(&inputs, agent, || now().is_some()) { "team" } else { "own" }
+}
+
+/// [`route_word`] over `inputs`: the agent's pin or recorded choice is `team` and the machine is
+/// a cmux Cloud machine (under `inputs.root`) or `joined` says it has a usable join.
+pub(crate) fn takes_team_route(
+    inputs: &Inputs<'_>,
+    agent: &str,
+    joined: impl FnOnce() -> bool,
+) -> bool {
+    let env_name = match agent {
+        "claude" => "CMUX_CLAUDE_AUTH",
+        "codex" => "CMUX_CODEX_AUTH",
+        _ => return false,
+    };
+    opted_in(inputs, env_name, agent)
+        && (crate::codex_cloud_auth::owner_cloud_image_at(inputs.root) || joined())
+}
+
 /// The header's value as the agent holds it: the placeholder the proxy fills.
 pub(crate) fn header_value() -> String {
     format!("Bearer {}", placeholder(CREDENTIAL_NAME))
@@ -231,6 +392,6 @@ pub(crate) fn apply_codex(argv: &mut Vec<String>, join: &Join) {
     argv.splice(at..at, codex_args(join));
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "joined_model_plane_tests.rs"]
 mod tests;
