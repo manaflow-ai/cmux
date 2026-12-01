@@ -27,7 +27,8 @@ const selectorRoles: Record<string, string> = {
   ".acpmux-access-trigger svg": "lead",
   ".acpmux-trust-ask-icon": "lead",
   ".acpmux-queued-kind": "lead",
-  ".acpmux-permission-request-icon": "icon",
+  // The ask card draws its header on Surface (#51793), whose icon box is .ui-surface-icon.
+  ".acpmux-permission-request-head > .ui-surface-icon": "icon",
   ".acpmux-permission-card-leading": "icon",
   ".acpmux-session-info-section__icon": "icon",
   ".cv-tool__chevron": "chevron",
@@ -363,7 +364,7 @@ export const gridScenes: GridScene[] = [
     "agent-pane.permission-card",
     "grid-pending",
     ".acpmux-permission-card",
-    ".acpmux-permission-request-icon",
+    ".acpmux-permission-request-head > .ui-surface-icon",
     ".acpmux-permission-request-label",
     ".acpmux-permission-scope",
     ".acpmux-permission-buttons button:last-child",
