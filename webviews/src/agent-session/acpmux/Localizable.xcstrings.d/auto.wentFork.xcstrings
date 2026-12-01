@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "auto.wentFork" : {
+      "comment" : "Agent chat: Auto started this new chat on a fork (copy) of the Cloud machine the person started it from.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بدأ الوضع التلقائي هذه الدردشة على نسخة من جهاز Cloud هذا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto je pokrenuo ovaj chat na kopiji ove Cloud mašine."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto startede denne chat på en kopi af denne Cloud-maskine."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto hat diesen Chat auf einer Kopie dieser Cloud-Maschine gestartet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto started this chat on a copy of this Cloud machine."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto inició este chat en una copia de esta máquina de Cloud."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto a démarré cette discussion sur une copie de cette machine Cloud."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto ha avviato questa chat su una copia di questa macchina Cloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動で、この Cloud マシンのコピー上でこのチャットを開始しました。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto បានចាប់ផ្តើមការជជែកនេះនៅលើច្បាប់ចម្លងនៃម៉ាស៊ីន Cloud នេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동으로 이 Cloud 머신의 사본에서 이 채팅을 시작했습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto startet denne chatten på en kopi av denne Cloud-maskinen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto uruchomił ten czat na kopii tej maszyny Cloud."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Auto iniciou este chat em uma cópia desta máquina do Cloud."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Авто запустил этот чат на копии этой машины Cloud."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อัตโนมัติเริ่มแชทนี้บนสำเนาของเครื่อง Cloud นี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatik, bu sohbeti bu Cloud makinesinin bir kopyasında başlattı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Авто запустив цей чат на копії цієї машини Cloud."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tự động đã bắt đầu cuộc trò chuyện này trên một bản sao của máy Cloud này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动已在此 Cloud 机器的副本上开始此聊天。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動已在此 Cloud 機器的副本上開始此聊天。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

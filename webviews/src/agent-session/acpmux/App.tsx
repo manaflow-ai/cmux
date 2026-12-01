@@ -273,6 +273,7 @@ import { useAutoRetry } from "./autoRetry";
 import { translate, usePaneLanguage, useT } from "./i18n";
 import { chatCloudMachine, createStopWaiter } from "./cloudMachineMenu";
 import { autoCloudOn } from "./autoCloud";
+import { forkForChat } from "./forkForChat";
 import {
   refreshCloudMachines,
   useCloudMachines,
@@ -5458,6 +5459,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     void decideAuto(
       directClient.current?.placeChat,
       autoTargets({ cloudOffered, ...(autoSignedIn !== undefined ? { signedIn: autoSignedIn } : {}) }),
+      // RFD 0168 2b, behind AutoCloud: the daemon may answer `fork`; the App forks with the person's token.
+      autoCloud ? forkForChat : undefined,
     ).then((landing) => {
       // The person picked another Where while the daemon answered: this decision is stale.
       if (autoDecided.current !== decision) return;
@@ -5502,7 +5505,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudStart: () => {
       const decision = autoDecided.current;
       return autoPicked && decision?.page === newTabGeneration && decision.landing?.went === "cloud"
-        ? { autoLanding: decision.landing }
+        ? {
+            autoLanding: decision.landing,
+            // A fork of the Cloud chat's machine: start on the copy as an explicit machine pick does.
+            ...(decision.landing.machine ? { machine: decision.landing.machine } : {}),
+          }
         : {};
     },
     once:

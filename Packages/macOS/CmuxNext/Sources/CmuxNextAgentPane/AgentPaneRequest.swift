@@ -238,6 +238,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `cloud.forkFirst {sessionId, permissionId, optionId, machine, clientKey}`: "Fork first" on a risky
     /// step's card in a Cloud chat (``AgentPaneForkFirst``, ``AgentPaneModel/onCloudForkFirst``).
     case cloudForkFirst(AgentPaneForkFirst)
+    /// `cloud.forkForChat {machine, clientKey}`: a new chat from a Cloud chat starts on a fork of its
+    /// machine (``AgentPaneForkForChat``, ``AgentPaneModel/onCloudForkForChat``).
+    case cloudForkForChat(AgentPaneForkForChat)
     /// `cloudMachine.list|open|resume`: the account's Cloud machines in the environment picker (``AgentPaneCloudMachineRequest``).
     case cloudMachine(AgentPaneCloudMachineRequest)
     /// Cloud repository discovery and attachment, forwarded to the authenticated daemon.
