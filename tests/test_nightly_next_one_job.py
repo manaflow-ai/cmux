@@ -89,12 +89,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
 
     def test_it_runs_on_the_one_job_label(self) -> None:
         runs_on = one_line(self.job.get("runs-on"))
-        # The signer label, a literal (no variable chooses where signing secrets go); the signer pick only narrows it
-        # to one signer runner, on the attempt that made it (docs/ci/nightly-workflow-notes.md#note-33).
-        self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && "
-                                  "'glaeda-trusted-next-signing' || needs.pick-nightly-next-signer.outputs.attempt == "
-                                  "github.run_attempt && needs.pick-nightly-next-signer.outputs.pin && "
-                                  "fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}")
+        # The signer label alone, a literal (no variable chooses where signing secrets go). No host pin: any Mac carrying
+        # it takes the job, so the nightly never waits on one host. Leo, 2026-11-30 21:58Z: "we have so many base m4s
+        # we have so many macs just stop fuking only fucking havbing one bottleneck".
+        self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}")
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
     def test_no_artifact_carries_the_app_into_or_out_of_it(self) -> None:
