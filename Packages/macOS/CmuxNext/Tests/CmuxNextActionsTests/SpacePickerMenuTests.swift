@@ -62,8 +62,8 @@ import Testing
     }
 
     @Test(arguments: [
+        // Duplicate Workspace to Space is in the palette only (#66977).
         (ActionMenuContext.workspaceRow, ActionTargetKind.workspace, "workspace.moveToSpace" as ActionID),
-        (.workspaceRow, .workspace, "workspace.duplicateToSpace"),
         (.workspaceGroup, .workspaceGroup, "workspaceGroup.moveToSpace"),
     ])
     func theMenuListsTheSpacesAsASubmenu(_ context: ActionMenuContext, _ kind: ActionTargetKind, _ id: ActionID) throws {
