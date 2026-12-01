@@ -3065,29 +3065,6 @@ impl Hub {
         }
     }
 
-    /// The refusal for a key no session here or on a peer names, with the names it nearly
-    /// matched (`session_name::candidates`), so the caller can pick one instead of running
-    /// `acpmux ls`. Reads every name: only where the refusal goes back to a caller.
-    pub fn unknown_session(&self, key: &str) -> RpcError {
-        let lower = key.to_ascii_lowercase();
-        let mut names: Vec<String> = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .values()
-            .filter_map(|s| {
-                let name = s.meta.lock().unwrap_or_else(|e| e.into_inner()).name.clone();
-                name.to_ascii_lowercase().contains(&lower).then_some(name)
-            })
-            .collect();
-        names.extend(
-            self.evicted.names().into_iter().filter(|n| n.to_ascii_lowercase().contains(&lower)),
-        );
-        names.extend(self.remote_names_containing(&lower));
-        let close = crate::session_name::candidates(names.iter().map(String::as_str), key);
-        crate::session_name::not_found(key, &close)
-    }
-
     // ------------------------------------------------------------ logging
 
     pub(crate) fn append(
