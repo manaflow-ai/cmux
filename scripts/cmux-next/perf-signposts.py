@@ -78,7 +78,11 @@ from datetime import datetime
 SUBSYSTEM = "com.cmuxterm.app.next"
 TIMESTAMP = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)([+-]\d{4})$")
 TIMEBASE_HEADER = re.compile(r"^#timebase (\d+)/(\d+)$")
+# Ticks to take off every machTimestamp so `at_s` is on NSEvent.timestamp's clock (Recording.stop).
+SLEEP_HEADER = re.compile(r"^#sleep_offset (\d+)$")
 LOSS_TEXT = re.compile(r"\b(lost|dropped)\b.*\bmessages?\b", re.IGNORECASE)
+# A stream line's machTimestamp, read without parsing the line (Recording.stop reads the newest).
+MACH_FIELD = re.compile(r'"machTimestamp"\s*:\s*(\d+)')
 ATTACH_TIMEOUT_S = 15
 
 
@@ -107,6 +111,44 @@ def local_timebase() -> tuple[int, int] | None:
         return None
 
 
+def mach_clocks() -> tuple[int, int] | None:
+    """(mach_absolute_time, mach_continuous_time) now, in ticks, or None off macOS. The absolute clock stops while
+    the Mac sleeps and is NSEvent.timestamp's (and ProcessInfo.systemUptime's); the continuous one keeps counting."""
+    try:
+        import ctypes
+        import ctypes.util
+        system = ctypes.CDLL(ctypes.util.find_library("System") or "/usr/lib/libSystem.B.dylib")
+        system.mach_absolute_time.restype = ctypes.c_uint64
+        system.mach_continuous_time.restype = ctypes.c_uint64
+        return int(system.mach_absolute_time()), int(system.mach_continuous_time())
+    except (OSError, AttributeError):
+        return None
+
+
+def sleep_offset(lines: list[str], clocks: tuple[int, int] | None) -> int:
+    """The ticks to take off each machTimestamp in `lines` to put it on the absolute clock: the time the Mac has
+    slept since boot when the stream is stamped by the continuous clock, else 0.
+
+    `log stream`'s machTimestamp is the continuous clock (the unified log orders entries across sleep), while the
+    app's input ages and a bench's press times are on the absolute one: on a host that had slept a day, every
+    signpost read a day after the key it answered, and the burst bench matched none of 20 Cmd-W presses
+    (tab_close, step fbb4a548, cmux27). Which clock stamped the stream is read, not assumed: its newest entry is
+    just behind `clocks` (both read after the stream ended) on its own clock and a sleep ahead on the other."""
+    if not clocks:
+        return 0
+    absolute, continuous = clocks
+    offset = continuous - absolute
+    newest = None
+    for line in lines:
+        match = MACH_FIELD.search(line)
+        if match:
+            value = int(match.group(1))
+            newest = value if newest is None or value > newest else newest
+    if newest is None or offset <= 0:
+        return 0
+    return offset if abs(continuous - newest) < abs(absolute - newest) else 0
+
+
 def fields(message: str) -> dict[str, str]:
     return dict(part.split("=", 1) for part in message.split() if "=" in part)
 
@@ -119,8 +161,9 @@ def is_loss(line: str, event: dict | None) -> bool:
 
 def parse(lines, timebase: tuple[int, int] | None) -> dict:
     """{intervals: [{name, category, ms, at_s, fields, missed, nested_loop}], lost, unpaired}. `at_s` is the
-    begin's time in seconds (machTimestamp with a timebase: the clock of NSEvent.timestamp)."""
+    begin's time in seconds (machTimestamp with a timebase, less a "#sleep_offset": the clock of NSEvent.timestamp)."""
     numer, denom = timebase or (0, 0)
+    offset = 0  # "#sleep_offset" ticks (Recording.stop): the continuous clock's lead over the absolute one
     open_intervals: dict[tuple, tuple[float, dict]] = {}
     done = []
     lost = 0
@@ -129,6 +172,10 @@ def parse(lines, timebase: tuple[int, int] | None) -> dict:
         header = TIMEBASE_HEADER.match(line)
         if header:
             numer, denom = int(header.group(1)), int(header.group(2))
+            continue
+        slept = SLEEP_HEADER.match(line)
+        if slept:
+            offset = int(slept.group(1))
             continue
         event = None
         if line.startswith("{"):
@@ -145,7 +192,7 @@ def parse(lines, timebase: tuple[int, int] | None) -> dict:
         kind = event.get("signpostType")
         mach = event.get("machTimestamp")
         if isinstance(mach, int) and denom:
-            at = mach * numer / denom / 1e9
+            at = (mach - offset) * numer / denom / 1e9
         else:
             at = parse_time(event["timestamp"])
         if kind == "begin":
@@ -237,6 +284,9 @@ class Recording:
             self._log.wait()
         self._reader.join(timeout=10)
         header = [f"#timebase {self.timebase[0]}/{self.timebase[1]}"] if self.timebase else []
+        offset = sleep_offset(self.lines, mach_clocks())
+        if offset:
+            header.append(f"#sleep_offset {offset}")
         return header + self.lines
 
 
@@ -324,6 +374,19 @@ def self_test() -> int:
     assert abs(rows[("key.scroll_input_to_frame", "layout")]["p50_ms"] - 6.0) < 1e-6, rows
     assert rows[("key.scroll_input_to_frame", "layout")]["count"] == 1, rows
     assert abs(rows[("key.scroll_input_to_frame", "content")]["p50_ms"] - 2.0) < 1e-6, rows
+    # A host that slept: the stream is stamped by the continuous clock, a sleep (500 s) ahead of the absolute one,
+    # and at_s is taken back to the absolute clock, where the app's input ages and a bench's press times live.
+    line = '{"eventType":"signpostEvent","machTimestamp":%d}'
+    stream = [line % 1_000_400_000_000]
+    assert sleep_offset(stream, (500_500_000_000, 1_000_500_000_000)) == 500_000_000_000
+    # Stamped by the absolute clock: no offset, nor for a host that never slept or a stream with no entry.
+    assert sleep_offset([line % 500_400_000_000], (500_500_000_000, 1_000_500_000_000)) == 0
+    assert sleep_offset(stream, (1_000_500_000_000, 1_000_500_000_000)) == 0
+    assert sleep_offset([], (500_500_000_000, 1_000_500_000_000)) == 0 and sleep_offset(stream, None) == 0
+    ahead = [MACH_FIELD.sub(lambda m: f'"machTimestamp":{int(m.group(1)) + 500_000_000_000}', l) for l in SAMPLE.splitlines()]
+    slept = parse(["#sleep_offset 500000000000"] + ahead, None)
+    perform = next(i for i in slept["intervals"] if i["name"] == "action.perform")
+    assert abs(perform["at_s"] - 1.0) < 1e-9 and abs(perform["ms"] - 2.0) < 1e-6, perform
     print("self-test ok")
     return 0
 
