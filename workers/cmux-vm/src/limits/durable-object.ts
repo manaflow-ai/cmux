@@ -9,7 +9,10 @@ import type { MeshCreationCommand, MeshCreationResult } from "./mesh-creation.ts
 import type { AgentSlotOutcome } from "./agent-slots.ts";
 import type { GeneratedCreation, GeneratedCreationPage } from "../domain/generated-creation.ts";
 import { DurableObject } from "cloudflare:workers";
-import { CreateAdmissionQueue, type CreateAdmission } from "./create-admission.ts";
+import { Schema } from "effect";
+import type { AddressCensus } from "../upstream/address-census.ts";
+import { AddressReserve } from "./address-reserve.ts";
+import { CreateAdmissionQueue, SendOutcome, type AdmitOptions, type CreateAdmission, type CreateQueueSnapshot } from "./create-admission.ts";
 import {
   TenantLedger,
   type LedgerStorage,
@@ -31,13 +34,53 @@ const storageOf = (store: DurableObjectStorage | DurableObjectTransaction): Ledg
   transaction: (run) => "transaction" in store ? store.transaction((tx) => run(storageOf(tx))) : run(storageOf(store)),
 });
 
+const isSendOutcome = Schema.is(SendOutcome);
+
+/** Outside the ledger's and the queue's key spaces. */
+const ADDRESS_CENSUS_KEY = "address census";
+
 export class TenantLimitsObject extends DurableObject {
   private readonly ledger = new TenantLedger(storageOf(this.ctx.storage));
   /** Used only by the object named PROVIDER_CREATE_QUEUE_NAME: the environment's provider create queue. */
   private readonly createQueue = new CreateAdmissionQueue(storageOf(this.ctx.storage));
+  private readonly addressReserve = new AddressReserve();
+  private reserveLoaded = false;
 
-  admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string): Promise<CreateAdmission> { return this.createQueue.admit(holder, { cap, queueWaitMs, leaseMs }, background === true, tenant); }
-  releaseCreate(holder: string): Promise<void> { return this.createQueue.release(holder); }
+  private async loadReserve(): Promise<void> {
+    if (this.reserveLoaded) return;
+    const census = await this.ctx.storage.get<AddressCensus>(ADDRESS_CENSUS_KEY);
+    if (!this.reserveLoaded && census !== undefined) this.addressReserve.record(census);
+    this.reserveLoaded = true;
+  }
+
+  /**
+   * `internal`: ours or a spare, which may not take the customer address reserve (limits/address-reserve.ts) at
+   * `reserveRatio`; checked before the queue, and every create the queue admits counts against the free addresses.
+   */
+  async admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string, internal?: boolean, reserveRatio?: number, resume?: boolean, startSlots?: number, options?: AdmitOptions): Promise<CreateAdmission> {
+    await this.loadReserve();
+    const refusal = this.addressReserve.check(holder, internal === true, reserveRatio ?? 0, Date.now());
+    if (refusal !== null) {
+      console.log(JSON.stringify({ event: "cmux_vm_address_reserve_refused", tenant: tenant ?? null, background: background === true, free: refusal.free, reserve: refusal.reserve }));
+      const { inFlight, queued } = this.createQueue.state;
+      this.createQueue.countRefusal("address_reserve");
+      return { admitted: false, reason: "address_reserve", waitedMs: 0, inFlight, queued, retryAfterMs: refusal.retryAfterMs };
+    }
+    const outcome = await this.createQueue.admit(holder, { cap, queueWaitMs, leaseMs, ...(startSlots !== undefined && startSlots > 0 ? { startSlots } : {}), ...(options?.adaptive === undefined ? {} : { adaptive: options.adaptive }) }, background === true, tenant, resume === true, options);
+    if (outcome.admitted) this.addressReserve.took(holder);
+    return outcome;
+  }
+  /** `outcome`: how the send ended (create-admission.ts SendOutcome); anything else teaches the limit nothing. */
+  releaseCreate(holder: string, outcome?: unknown): Promise<void> { return this.createQueue.release(holder, isSendOutcome(outcome) ? outcome : undefined); }
+  parkCreate(holder: string): Promise<void> { return this.createQueue.park(holder); }
+  readCreateQueue(): Promise<CreateQueueSnapshot> { return this.createQueue.snapshot(); }
+  /** The last address census (src/upstream/address-census.ts), kept by the queue object for admission to read. */
+  async recordAddressCensus(census: AddressCensus): Promise<void> {
+    await this.ctx.storage.put(ADDRESS_CENSUS_KEY, census);
+    this.addressReserve.record(census);
+    this.reserveLoaded = true;
+  }
+  async addressCensus(): Promise<AddressCensus | null> { return (await this.ctx.storage.get<AddressCensus>(ADDRESS_CENSUS_KEY)) ?? null; }
 
   meshCreation(command: MeshCreationCommand, nowMs: number): Promise<MeshCreationResult> { return this.ledger.meshCreation(command, nowMs); }
 

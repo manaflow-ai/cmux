@@ -34,7 +34,7 @@ impl Hub {
             let mut current = self.config.write().await;
             let mut retained = Vec::new();
             for session in self.sessions.lock().unwrap().values() {
-                let name = session.meta().harness;
+                let name = session.read_meta(|m| m.harness.clone());
                 if !next.harnesses.contains_key(&name)
                     && let Some(old) = current.harnesses.get(&name)
                 {
@@ -116,7 +116,6 @@ impl Hub {
                 capacity_fallback_after,
                 auto_resume_disk_free_bytes,
                 login_env_allow,
-                coderouter_claude_route,
                 machine_wake,
                 peer_wake,
                 btw,
@@ -138,8 +137,9 @@ impl Hub {
                 // The bound listener, its port and token stay; the hosts and origins it admits
                 // follow the file at once (`server::configured_policy`, `acpmux web --tailnet`).
                 websocket,
-                transport: _,  // WireGuard and the hub carrier start with the daemon
-                mesh_relay: _, // started at start, then owned by join and leave
+                transport: _,   // WireGuard and the hub carrier start with the daemon
+                mesh_relay: _,  // started at start, then owned by join and leave
+                hub_by_name: _, // each peer's hub slot takes it when the daemon starts
                 // The daemon's default policy is its own setter's (`_acpmux/start_mode`), not
                 // the file's: an agent can write the file.
                 permission_policy: _,
@@ -234,7 +234,6 @@ impl Hub {
             current.capacity_fallback_after = capacity_fallback_after;
             // The disk waiter reads it at each re-check (`auto_resume/disk_wait.rs`).
             current.auto_resume_disk_free_bytes = auto_resume_disk_free_bytes;
-            current.coderouter_claude_route = coderouter_claude_route;
             current.machine_wake = machine_wake;
             // The next wake of any peer runs the new command (`Peer::wake`).
             *self.peer_wake.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -288,6 +287,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "catalog_reload_tests.rs"]
 mod tests;
