@@ -8,13 +8,17 @@ public struct CloudSettingsPlanPage {
     public init() {}
     public nonisolated static func json(_ limits: CloudMachineLimits?) -> JSONValue {
         guard let limits else { return .object(["plan_id": .null]) }
-        let maxCpu = limits.vcpusByMemoryMb.values.max()
-        return .object([
-            "plan_id": limits.planId.map(JSONValue.string) ?? .null,
-            "max_cpu": maxCpu.map { .int($0) } ?? .null,
-            "memory_options_mb": .array(limits.memoryOptionsMb.map { .int($0) }),
-            "locked_memory_options_mb": .array((limits.lockedMemoryOptionsMb ?? []).map { .int($0) }),
-        ])
+        let planId: JSONValue = limits.planId.map { JSONValue.string($0) } ?? .null
+        let maxCpu: JSONValue = limits.vcpusByMemoryMb.values.max().map { JSONValue($0) } ?? .null
+        let memory: [JSONValue] = limits.memoryOptionsMb.map { JSONValue($0) }
+        let locked: [JSONValue] = (limits.lockedMemoryOptionsMb ?? []).map { JSONValue($0) }
+        let fields: [String: JSONValue] = [
+            "plan_id": planId,
+            "max_cpu": maxCpu,
+            "memory_options_mb": .array(memory),
+            "locked_memory_options_mb": .array(locked),
+        ]
+        return .object(fields)
     }
 }
 
