@@ -40,6 +40,7 @@ export const CATEGORY_CARDS = [
   "notices",
   "server",
   "cloudCompute",
+  "billing",
   "cloudModels",
   "cloudEnvironments",
   "worktreeSetup",
@@ -58,6 +59,7 @@ export const CATEGORY_CARDS = [
   "integrationsHub",
   "developerTokens",
   "automationsCloud",
+  "accountDelete",
 ] as const;
 
 /** A non-schema part a category draws (host lists, the theme studio, file actions). */
