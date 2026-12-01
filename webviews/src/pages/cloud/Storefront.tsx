@@ -41,6 +41,19 @@ export function Storefront({ store, state, strings }: { store: CloudStore; state
   // A failed plan read is read again on its own (a read: nothing to decide), with no button; only one
   // that lasts says so, quietly, where the sizes go.
   const planRetry = useAutoRetry(signedIn && !plan && !!state.planFailed, () => void store.retryPlan());
+  // "See plans": the checkout of the plan the backend offers (`CloudPlan.upgrade_plan`, the classic cmux.com checkout
+  // behind CLOUD_BILLING_CLASSIC_CHECKOUT); the public plans page when it names none or payments are not open.
+  const upgrade = plan?.upgrade_plan ?? undefined;
+  const seePlans = (className: string, label?: string) =>
+    upgrade && !state.paymentOff ? (
+      <button type="button" className={className} aria-label={label} onClick={() => void store.checkoutPlan(upgrade)}>
+        {t(L.seePlans)}
+      </button>
+    ) : (
+      <a className={className} href={PLANS_URL} aria-label={label}>
+        {t(L.seePlans)}
+      </a>
+    );
   const cta = () => {
     if (!signedIn)
       return state.unavailable.includes(AccountOps.signIn) ? (
@@ -69,11 +82,7 @@ export function Storefront({ store, state, strings }: { store: CloudStore; state
           {t(L.storeGetMachine)}
         </button>
       );
-    return (
-      <a className="cloud-button primary cloud-see-plans" href={PLANS_URL}>
-        {t(L.seePlans)}
-      </a>
-    );
+    return seePlans("cloud-button primary cloud-see-plans");
   };
   return (
     <div className="cloud-store">
@@ -132,13 +141,10 @@ export function Storefront({ store, state, strings }: { store: CloudStore; state
                         {t(L.storeGet)}
                       </button>
                     ) : (
-                      <a
-                        className="cloud-button cloud-see-plans"
-                        href={PLANS_URL}
-                        aria-label={`${formatMegabytes(mb, t, strings.language)}: ${t(L.seePlans)}`}
-                      >
-                        {t(L.seePlans)}
-                      </a>
+                      seePlans(
+                        "cloud-button cloud-see-plans",
+                        `${formatMegabytes(mb, t, strings.language)}: ${t(L.seePlans)}`,
+                      )
                     )}
                   </span>
                 </li>
