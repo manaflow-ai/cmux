@@ -208,7 +208,7 @@ request() { # <args...> -> output in $out, exit in $status
   status=0
   : > "$TMP/gh.log"
   out=$(cd "$src" && env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u CMUX_TUI_TREE_DISPATCH PATH="$TMP/bin:$PATH" \
-    RUNNER_TEMP="$TMP/runner" GITHUB_RUN_ID="${RUN_ID:-1}" NIGHTLY_NEXT_PROMOTE="${PROMOTE-1}" \
+    RUNNER_TEMP="$TMP/runner" GITHUB_RUN_ID="${RUN_ID:-1}" NIGHTLY_NEXT_PROMOTE="${PROMOTE-1}" NIGHTLY_NEXT_PROMOTE_BUILDING_TREE="${BUILDING-1}" \
     bash scripts/cmux-next/request-nightly-next.sh --repo o/r "$@" 2>&1) || status=$?
 }
 mkdir -p "$TMP/runner"
@@ -1004,6 +1004,11 @@ for run in '{"status":"completed","conclusion":"cancelled","event":"workflow_dis
 done
 rm -f "$TMP/gh-runs-json"
 echo 1 > "$TMP/gh-runs"
+# By default (no NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=1) a tip whose tree is still building is never requested:
+# NIGHTLY 46565402781 (578ae30c) was, and failed its bundle step 20 min before the tree published.
+BUILDING= request --tree-ready "$pending"
+[[ "$status" == 0 ]] && ! dispatched "$pending" && grep -q "before its tree is published" <<<"$out" \
+  || fail "by default a building tree must not be requested:" "$out" "$(cat "$TMP/gh.log")"
 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && dispatched "$pending" || fail "the building tip with the line and an active run must be requested:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "its cmux-tui tree is building" <<<"$out" || fail "the request must say the tree is building:" "$out"
