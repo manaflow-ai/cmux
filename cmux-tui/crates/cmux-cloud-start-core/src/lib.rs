@@ -27,6 +27,7 @@ pub mod machine_repo;
 pub mod machine_route;
 pub mod moves;
 pub mod one_pane;
+pub mod record_reads;
 pub mod recover;
 pub mod sequence;
 pub mod spare_setup;
