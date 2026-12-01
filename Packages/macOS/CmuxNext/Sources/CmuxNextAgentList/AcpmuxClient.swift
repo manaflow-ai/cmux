@@ -1,6 +1,7 @@
 import CAcpmuxClientFFI
 public import Foundation
 import CmuxNextCompat
+import Darwin
 
 /// crash-allow: all mutable state is confined to the private utility queue; C handles never escape it.
 public nonisolated final class AcpmuxClient: @unchecked Sendable {
