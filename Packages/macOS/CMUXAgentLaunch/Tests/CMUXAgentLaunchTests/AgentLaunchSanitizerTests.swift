@@ -362,6 +362,17 @@ struct AgentLaunchSanitizerTests {
         )
     }
 
+    @Test("Keeps Antigravity --model value so resume preserves the per-surface model")
+    func keepsAntigravityModelValue() {
+        #expect(
+            AgentLaunchSanitizer.sanitizedLaunchArguments(
+                ["agy", "--model", "Gemini 4 Neon", "--conversation", "old-conversation", "initial prompt should not replay"],
+                launcher: "antigravity",
+                fallbackKind: "antigravity"
+            ) == ["agy", "--model", "Gemini 4 Neon"]
+        )
+    }
+
     @Test("Drops OMP session selectors without replaying prompts")
     func dropsOmpSessionSelectorsWithoutReplayingPrompts() {
         #expect(
