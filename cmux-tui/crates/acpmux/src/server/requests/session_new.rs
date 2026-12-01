@@ -112,7 +112,7 @@ pub(super) async fn create(
     // forks/handoffs do not copy session_env, and the launcher scrubs the
     // daemon's inherited ACPMUX_* values before applying it.
     if !adopting && super::super::ephemeral::requested(&params) {
-        env.insert("ACPMUX_SESSION_EPHEMERAL".into(), "1".into());
+        env.insert(crate::session_env::EPHEMERAL.into(), "1".into());
     }
     let route = pick("route");
     if let Some(r) = &route
@@ -337,4 +337,20 @@ pub(super) async fn create(
         "configOptions": meta.config_options,
         "_meta": {"acpmux": summary},
     }))
+}
+
+/// MDM forces `sessions.allowFullAccess` off: a request for the approve-all policy (`approve-all`, `yolo`)
+/// on `session/new`, `_acpmux/set_policy` or `_acpmux/set_default_policy` is refused, as a
+/// switch into a full-access mode is (`full_access_off`). A stored approve-all runs as `ask`
+/// meanwhile (`Hub::policy_for`).
+pub(super) fn refuse_full_access_policy(
+    hub: &Hub,
+    policy: Option<PermissionPolicy>,
+) -> Result<(), RpcError> {
+    if policy.is_some_and(crate::hub::full_access_bound::policy_is_full_access)
+        && !hub.approve_all_allowed()
+    {
+        return Err(crate::hub::start_mode::full_access_off());
+    }
+    Ok(())
 }

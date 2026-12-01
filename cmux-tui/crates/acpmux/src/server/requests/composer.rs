@@ -134,15 +134,29 @@ pub(super) fn on_accepted(
     conn: &Arc<Conn>,
     s: &Arc<crate::hub::Session>,
     params: &Value,
+    own_text: Option<&str>,
 ) -> Result<Box<dyn FnOnce(Value) + Send>, RpcError> {
     let surface = crate::hub::composers::surface(mux_meta(params).and_then(|m| m.get("surface")))?;
-    let (notify, hub, s, client) = (conn.clone(), hub.clone(), s.clone(), conn.label());
-    Ok(Box::new(move |v| {
+    let (notify, hub_, s_, client) = (conn.clone(), hub.clone(), s.clone(), conn.label());
+    let accepted: Box<dyn FnOnce(Value) + Send> = Box::new(move |v| {
         if let Some(surface) = surface {
-            hub.composer_accepted(&s, surface, &client, &v);
+            hub_.composer_accepted(&s_, surface, &client, &v);
         }
         notify.send(&Message::notification(method::MUX_PROMPT_ACCEPTED, v))
-    }))
+    });
+    // Your asks (`hub/ask_ledger.rs`): this page opted in, and the daemon proved its sender is
+    // the local person. An agent cannot turn its message into an ask by supplying the flag.
+    if let Some(text) = own_text
+        && mux_meta(params).and_then(|m| m.get("askLedger")).and_then(Value::as_bool) == Some(true)
+        && person_asks(conn)
+        && !conn.agent_side()
+        && !conn.is_trigger()
+    {
+        return hub
+            .capture_ask_on_accept(s, text, Some(accepted))
+            .ok_or_else(|| RpcError::internal("ask capture dropped the accept callback"));
+    }
+    Ok(accepted)
 }
 
 /// `_acpmux/bookmark_get` and `_acpmux/bookmark_set`: the chat's prompt bookmarks

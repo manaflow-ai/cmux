@@ -68,12 +68,12 @@ export function AskLedgerScreen({ load }: { load(): Promise<unknown> }) {
           renderRow={(index, style, measure) => {
             const entry = entries[index]!;
             return (
-              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a row of VirtualList's div scroller
               <div
                 key={entry.id}
                 ref={measure}
                 data-index={index}
                 style={style}
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a row of VirtualList's div scroller
                 role="listitem"
                 className="acpmux-ask-ledger-row"
               >

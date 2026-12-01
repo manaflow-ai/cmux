@@ -5,6 +5,8 @@ use super::*;
 use crate::heap_future::heap;
 use crate::no_panic::{JsonExt, LockExt};
 
+mod agent_credentials;
+use agent_credentials::agent_credentials_update;
 mod brief_start;
 mod briefs;
 pub(super) mod cancel_refused;
@@ -25,6 +27,7 @@ use prompt_sender::{app_pane_unproven, owner_terminal};
 mod presets;
 mod queued;
 mod session_new;
+use session_new::refuse_full_access_policy;
 mod session_open;
 mod session_resources;
 mod signature;
@@ -1270,7 +1273,7 @@ async fn prepare_request<'m>(
                 Some(token) => {
                     let home = crate::config::home();
                     let check = move || crate::sender_token::matches(&home, &token);
-                    Some(tokio::task::spawn_blocking(check).await.unwrap_or(false))
+                    Some(crate::stamp_pool::run(check).await.unwrap_or(false))
                 }
                 None => None,
             };
@@ -2150,19 +2153,8 @@ async fn dispatch_method(
                             .then(|| serde_json::to_value(sender).ok())
                             .flatten()
                     });
-            let mut on_accepted = Some(composer::on_accepted(hub, conn, &s, &params)?);
-            // This page opted in, and the daemon proved its sender is the local person.
-            // An agent cannot turn its message into an ask by supplying the experiment flag.
-            if mux_meta(&params).and_then(|m| m.get("askLedger")).and_then(Value::as_bool)
-                == Some(true)
-                && person_asks(conn)
-                && !conn.agent_side()
-                && !conn.is_trigger()
-                && provenance.is_none()
-                && agent.is_none()
-            {
-                on_accepted = hub.capture_ask_on_accept(&s, &sent_text, on_accepted);
-            }
+            let own = (provenance.is_none() && agent.is_none()).then_some(sent_text.as_str());
+            let mut on_accepted = Some(composer::on_accepted(hub, conn, &s, &params, own)?);
             // A key replaces its sender's queued prompts (`supersede.rs`), which knows agents and
             // the owner only: a person's prompt neither replaces nor is replaced.
             let supersede = crate::hub::supersede_key(&params)?.filter(|_| !person_message);
@@ -2350,19 +2342,9 @@ async fn dispatch_method(
             let agent_message = opts.provenance.is_some()
                 && !crate::prompt_provenance::is_unverified(opts.provenance.as_ref())
                 && !person_message;
-            if let Err(error) = prompt_preparation(
-                answer_due,
-                "agent_messages::person_prompt",
-                super::agent_messages::person_prompt(hub, conn, &s, agent_message),
-            )
-            .await
-            {
-                // The inline attachment guard is not installed until this preparation finishes.
-                // Keep prompt-owned uploads for the caller's retry, while the received inline
-                // folder (if any) is cleaned up by its own guard.
-                preserve_owned_uploads_for_retry(&mut owned);
-                return Err(error);
-            }
+            // Never waits on disk (its pairs' resume runs on its own task), so it is not one of
+            // the bounded preparations that can refuse the prompt.
+            super::agent_messages::person_prompt(hub, conn, &s, agent_message);
             // From here its own uploads go only if the session refuses it.
             let saved = crate::attach::Saved::with_owned(saved, &s.id, owned.take());
             opts.on_accepted = match &saved {
@@ -2553,7 +2535,7 @@ async fn dispatch_method(
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
-        method::MUX_STATUS => Ok(crate::update_pending::with(hub.status().await).await),
+        method::MUX_STATUS => Ok(super::shutdown_drain::status(hub).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
@@ -2807,6 +2789,7 @@ async fn dispatch_method(
             ))
         }
         method::MUX_PLACE_CHAT => Ok(super::place::place_chat(&params).await),
+        method::MUX_FORK_MERGE => super::fork_merge::dispatch(hub, conn, &params).await,
         "_acpmux/move_targets" if conn.origin != Origin::Local => Err(RpcError::invalid_params(
             "_acpmux/move_targets answers on this machine's unix socket only",
         )),
@@ -4358,19 +4341,6 @@ async fn dispatch_method(
     }
 }
 
-/// MDM forces `sessions.allowFullAccess` off: a request for the approve-all policy (`approve-all`, `yolo`)
-/// on `session/new`, `_acpmux/set_policy` or `_acpmux/set_default_policy` is refused, as a
-/// switch into a full-access mode is (`full_access_off`). A stored approve-all runs as `ask`
-/// meanwhile (`Hub::policy_for`).
-fn refuse_full_access_policy(hub: &Hub, policy: Option<PermissionPolicy>) -> Result<(), RpcError> {
-    if policy.is_some_and(crate::hub::full_access_bound::policy_is_full_access)
-        && !hub.approve_all_allowed()
-    {
-        return Err(crate::hub::start_mode::full_access_off());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod dispatch_policy_tests;
 
@@ -4540,70 +4510,6 @@ async fn bounded_preparation<T>(
         return Err(stopped());
     }
     result
-}
-
-/// `agent/credentials.update {sessionId, env}` (`hub/credentials.rs`): this socket's, never an
-/// agent's own connection; the session by its exact id on this daemon.
-async fn agent_credentials_update(
-    hub: &Arc<Hub>,
-    conn: &Arc<Conn>,
-    params: &Value,
-) -> Result<Value, RpcError> {
-    crate::agent_credentials::admit(conn.origin == Origin::Local, conn.caller())?;
-    if let Some(bindings) = params.get("withdrawBindings") {
-        let invalid =
-            || RpcError::invalid_params("withdrawBindings takes scoped connection bindings only");
-        if params.as_object().is_none_or(|params| params.len() != 1) {
-            return Err(invalid());
-        }
-        let bindings =
-            bindings.as_array().filter(|bindings| !bindings.is_empty()).ok_or_else(invalid)?;
-        let bindings = bindings
-            .iter()
-            .map(|binding| {
-                binding
-                    .as_str()
-                    .filter(|binding| {
-                        binding.contains(':') && crate::agent_credentials::valid_connection(binding)
-                    })
-                    .ok_or_else(invalid)
-            })
-            .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
-        return hub.withdraw_credential_bindings(&bindings).await;
-    }
-    let id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
-    if params.as_object().is_some_and(|o| {
-        o.keys().any(|k| !matches!(k.as_str(), "sessionId" | "env" | "endpoint" | "legacyRefresh"))
-    }) {
-        return Err(RpcError::invalid_params(
-            "agent/credentials.update takes sessionId, env, and endpoint",
-        ));
-    }
-    let legacy_refresh = params["legacyRefresh"] == true;
-    if params.get("legacyRefresh").is_some()
-        && (!legacy_refresh || params.get("endpoint").is_some() || params.get("env").is_none())
-    {
-        return Err(RpcError::invalid_params(
-            "agent/credentials.update takes sessionId, env, and endpoint",
-        ));
-    }
-    let Some(env) = params.get("env") else {
-        return hub.credential_status(id).await;
-    };
-    if !legacy_refresh && env.as_object().is_some_and(|env| env.is_empty()) {
-        return hub.revoke_credential(id).await;
-    }
-    let mut wire = json!({"env": env});
-    if let Some(endpoint) = params.get("endpoint") {
-        wire["endpoint"] = endpoint.clone();
-    }
-    let credential = crate::agent_credentials::AgentCredential::parse(&wire)?;
-    credential.check_launch_destination()?;
-    hub.update_credential(id, credential, legacy_refresh).await
 }
 
 /// A request forwarded to a peer failed: what was forwarded and why, keeping the peer's
