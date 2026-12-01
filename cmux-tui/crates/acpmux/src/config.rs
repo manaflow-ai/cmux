@@ -1811,6 +1811,14 @@ pub struct Config {
     /// changes. Set with `acpmux config --set lane_gh_carrier=OWNER[,OWNER...]`; a restart applies it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_gh_carrier: Option<Vec<String>>,
+    /// `laneGhFallback`: on a lane-gh broker client (`~/.cache/lane-gh/` exists), the daemon
+    /// serves `~/.cache/lane-gh/broker.sock` over the carrier once it has had no listener for two
+    /// reads 30 s apart, and yields it when the broker's `ssh -R` forward rebinds it
+    /// (`cli/host_broker_forward.rs`, `fallback`). Owners: `laneGhCarrier`, else the peers whose
+    /// ticket advertises the broker service. Unset: on there; `false` turns it off. Set with
+    /// `acpmux config --set lane_gh_fallback=true|false|none`; a restart applies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_gh_fallback: Option<bool>,
     /// `directPort`: the TCP port of this machine's direct carrier path (Weft move 2,
     /// `hub_carrier_direct.rs`). Set, the carrier also listens on it and dials the person's other
     /// machines on it first when their name resolves to a private address (one GCP region's VPC),
