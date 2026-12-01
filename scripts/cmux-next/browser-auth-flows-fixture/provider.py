@@ -2,6 +2,7 @@
 """Fixture OAuth provider + relying party for browser auth-flow checks. Usage: server.py PORT
 Hosts: localhost (RP, app), 127.0.0.1 (IdP). No real credentials."""
 import http.server, sys, json, urllib.parse, html
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 PORT=int(sys.argv[1]) if len(sys.argv)>1 else 8765
 P={}  # what pages and requests observed, read back at /reports
 def oc(js):  # a script as a double-quoted HTML attribute (a json.dumps'd string's quotes would end it early)
