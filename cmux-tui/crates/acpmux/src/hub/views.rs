@@ -1314,13 +1314,16 @@ impl Hub {
         let stuck: Vec<Value> = sessions
             .iter()
             .filter_map(|s| {
-                let m = s.meta();
-                let (reason, since, error) = (m.status != SessionStatus::Closed)
-                    .then(|| m.harness_failures.stuck())
-                    .flatten()?;
-                Some(json!({"sessionId": m.id, "name": m.name, "harness": m.harness,
-                "lastSeq": m.last_seq, "state": "stuck", "stuckReason": reason,
-                "stuckSince": since, "stuckError": error}))
+                // Read in place: a full `SessionMeta` clone (and drop) per live chat on every
+                // status was a large share of a busy daemon's CPU, for the rare stuck chat.
+                s.read_meta(|m| {
+                    let (reason, since, error) = (m.status != SessionStatus::Closed)
+                        .then(|| m.harness_failures.stuck())
+                        .flatten()?;
+                    Some(json!({"sessionId": m.id, "name": m.name, "harness": m.harness,
+                    "lastSeq": m.last_seq, "state": "stuck", "stuckReason": reason,
+                    "stuckSince": since, "stuckError": error}))
+                })
             })
             .collect();
         // Read after every wait above and held through no other.

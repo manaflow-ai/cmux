@@ -293,7 +293,7 @@ impl Hub {
         let mut running: Option<(u32, Source)> = None;
         let mut limits = m.subsession_limits.clone();
         // Up the lineage (`lineage.rs`): a session `acpmux new` started inherits as a sub-session does.
-        let mut parent = self.lineage_of(m).map(|l| l.parent);
+        let mut parent = Self::lineage_parent(m);
         let mut source = Source::Session;
         // Bounded: a link loop (a moved chat whose parent id came back) ends here.
         for _ in 0..=catalog().max_depth.max {
@@ -314,9 +314,15 @@ impl Hub {
                 break;
             }
             let Some(id) = parent.take() else { break };
-            let Some(up) = self.session_meta_by_id(&id) else { break };
-            limits = up.subsession_limits.clone();
-            parent = self.lineage_of(&up).map(|l| l.parent);
+            // Only the limits and the parent, read in place: this runs for every row a chat
+            // list builds, and a whole meta per ancestor was its cost.
+            let Some((up_limits, up_parent)) = self.read_meta_by_id(&id, |up| {
+                (up.subsession_limits.clone(), Self::lineage_parent(up))
+            }) else {
+                break;
+            };
+            limits = up_limits;
+            parent = up_parent;
             source = Source::Inherited;
         }
         let pick = |own: Option<(u32, Source)>, key: &str, max: u32, default: u32| {
