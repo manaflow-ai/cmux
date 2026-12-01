@@ -429,5 +429,81 @@ class FaultTest(unittest.TestCase):
             model_stub.load_script_value({"version": 1, "steps": [{"error": {"status": 200}}]})
 
 
+def _png_with_text(key: str, text: str) -> bytes:
+    import struct, zlib
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)
+    idat = zlib.compress(b"\x00\x00")
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"tEXt", key.encode() + b"\0" + text.encode()) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
+class MockProviderTest(unittest.TestCase):
+    """Leo, 2026-12-01: "whatever stuff prevented stub from acting like real, we just go": attachments, a long
+    stream and the Gemini wire format."""
+
+    def serve(self, script: dict) -> str:
+        self.log = tempfile.NamedTemporaryFile(delete=False, suffix=".jsonl").name
+        self.server, _ = model_stub.serve(model_stub.load_script_value(script), "N0NCE", log_path=self.log)
+        self.addCleanup(lambda: (self.server.shutdown(), self.server.server_close(), os.unlink(self.log)))
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def rows(self) -> list[dict]:
+        with open(self.log) as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    def test_an_image_attachment_fact_is_echoed(self) -> None:
+        import base64
+        base = self.serve({"version": 1, "steps": [{"text": "The image says {{attachment~fact: (\\S+)}}."}]})
+        png = base64.b64encode(_png_with_text("fact", "blue-heron-42")).decode()
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}}, {"type": "text", "text": "what does it say?"}]
+        _, text = post(base + "/v1/messages", {"messages": [{"role": "user", "content": content}], "tools": [{"name": "Bash"}]})
+        self.assertEqual(json.loads(text)["content"][0]["text"], "The image says blue-heron-42.")
+        self.assertEqual(self.rows()[-1]["attachments"], 1)
+
+    def test_a_file_attachment_on_responses(self) -> None:
+        import base64
+        base = self.serve({"version": 1, "steps": [{"text": "file: {{attachment}}"}]})
+        data = "data:text/plain;base64," + base64.b64encode(b"codeword=otter").decode()
+        body = {"input": [{"role": "user", "content": [{"type": "input_file", "file_data": data, "filename": "a.txt"}, {"type": "input_text", "text": "read it"}]}], "tools": [{"type": "function", "name": "shell"}]}
+        _, text = post(base + "/v1/responses", body)
+        self.assertEqual(json.loads(text)["output"][0]["content"][0]["text"], "file: codeword=otter")
+
+    def test_a_long_stream_arrives_in_chunks(self) -> None:
+        base = self.serve({"version": 1, "steps": [{"text": "x" * 400, "chunks": 40, "chunk_ms": 0}]})
+        _, text = post(base + "/v1/messages", {"stream": True, "messages": [{"role": "user", "content": "go"}], "tools": [{"name": "Bash"}]})
+        deltas = [d["delta"]["text"] for e, d in sse(text) if e == "content_block_delta"]
+        self.assertEqual(len(deltas), 40)
+        self.assertEqual("".join(deltas), "x" * 400)
+
+    def test_chunks_only_on_text_steps(self) -> None:
+        with self.assertRaises(ValueError):
+            model_stub.load_script_value({"version": 1, "steps": [{"shell": "true", "chunks": 3}]})
+
+    def test_gemini_tool_round_trip_and_sse_text(self) -> None:
+        base = self.serve({"version": 1, "steps": [{"shell": "echo {{nonce}}-tool"}, {"text": "Stub reply {{nonce}}. The tool printed {{result.0}}.", "chunks": 3}]})
+        tools = [{"functionDeclarations": [{"name": "read_file"}, {"name": "run_shell_command"}]}]
+        _, text = post(base + "/v1beta/models/gemini-x:generateContent", {"contents": [{"role": "user", "parts": [{"text": "go"}]}], "tools": tools}, {"x-goog-api-key": "made-up"})
+        call = json.loads(text)["candidates"][0]["content"]["parts"][0]["functionCall"]
+        self.assertEqual(call, {"name": "run_shell_command", "args": {"command": "echo N0NCE-tool"}})
+        contents = [{"role": "user", "parts": [{"text": "go"}]}, {"role": "model", "parts": [{"functionCall": call}]},
+                    {"role": "user", "parts": [{"functionResponse": {"name": "run_shell_command", "response": {"output": "N0NCE-tool"}}}]}]
+        req = urllib.request.Request(base + "/v1beta/models/gemini-x:streamGenerateContent?alt=sse", data=json.dumps({"contents": contents, "tools": tools}).encode(), headers={"content-type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            frames = [json.loads(b[len("data: "):]) for b in r.read().decode().strip().split("\n\n")]
+        self.assertEqual(len(frames), 3)
+        self.assertEqual("".join(f["candidates"][0]["content"]["parts"][0]["text"] for f in frames), "Stub reply N0NCE. The tool printed N0NCE-tool.")
+        self.assertEqual(frames[-1]["candidates"][0]["finishReason"], "STOP")
+        self.assertTrue(self.rows()[0]["cred_sha256"])
+
+    def test_gemini_fault_is_googles_shape(self) -> None:
+        base = self.serve({"version": 1, "steps": [{"text": "ok"}]})
+        post(base + "/__stub/faults", {"faults": [{"status": 429, "message": "quota", "retry_after": 1}]})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            post(base + "/v1beta/models/g:generateContent", {"contents": [{"role": "user", "parts": [{"text": "go"}]}], "tools": [{"functionDeclarations": [{"name": "run_shell_command"}]}]})
+        self.assertEqual(e.exception.code, 429)
+        self.assertEqual(json.loads(e.exception.read())["error"]["status"], "RESOURCE_EXHAUSTED")
+
+
 if __name__ == "__main__":
     unittest.main()
