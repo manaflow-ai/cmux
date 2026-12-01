@@ -207,6 +207,7 @@ fn restore_step<C>(
         Ok(Decision::RolledBack) => {
             return First::OnImage("the channel's build was rolled back here".to_owned());
         }
+        Ok(Decision::Staged(why)) => return First::OnImage(why),
         Err(e) => return First::OnImage(e),
     }
     let mut read = Read { payload: Some(payload), io, last_look, commit: None };
@@ -317,6 +318,9 @@ fn record_first_ready(
         _ => "on_image",
     }
     .to_owned();
+    if let First::OnImage(why) = first {
+        observation.reason = Some(super::look::failed_step(why).to_owned());
+    }
     observation.update_ms =
         observation.image_behind.map(|behind| if behind { observation.check_ms } else { 0 });
     let mut state = load_state(paths);
@@ -374,6 +378,7 @@ fn step(
         Ok(Decision::RolledBack) => {
             return First::OnImage("the channel's build was rolled back here".to_owned());
         }
+        Ok(Decision::Staged(why)) => return First::OnImage(why),
         Err(e) => return First::OnImage(e),
     };
     if let Err(e) = role::stage_with(paths, &plan, |bin, file| io.download(bin, file)) {

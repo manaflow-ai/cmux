@@ -441,6 +441,13 @@ const ECHOES: [&str; 4] = ["<command-", "<local-command-", "<bash-", "[Request i
 const HARNESS_QUEUED: [&str; 3] =
     ["<task-notification>", "<agent-message", "<cross-session-message"];
 
+/// Whether a prompt's text is a line Claude Code queued by itself ([`HARNESS_QUEUED`]): a finished
+/// background task or subagent, another session's message.
+pub(crate) fn harness_queued(text: &str) -> bool {
+    let start = text.trim_start();
+    HARNESS_QUEUED.iter().any(|prefix| start.starts_with(prefix))
+}
+
 /// What a person types for a slash command or a shell line: it runs as command echoes, never as
 /// a prompt line.
 const COMMANDS: [&str; 2] = ["/", "!"];
@@ -633,6 +640,6 @@ fn parse_ms(text: &str) -> Option<u64> {
     cmux_chat_index::time::parse_rfc3339_ms(text).and_then(|ms| u64::try_from(ms).ok())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "adopt_replay_line_origin_tests.rs"]
 mod line_origin_tests;

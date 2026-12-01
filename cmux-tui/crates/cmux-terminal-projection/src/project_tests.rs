@@ -133,3 +133,44 @@ fn a_wide_glyph_never_splits() {
     assert_eq!(wrapped.rows[0].width(), 2);
     assert_eq!(wrapped.rows[1].cells[0].kind, WIDE);
 }
+
+/// Scrolling up a 20,000-line scrollback 2,000 rows at a time: each reset
+/// writes what a view with no cache writes, and its walk is the new lines
+/// plus a copy per cached run, not every line loaded so far (the oldest
+/// step at 100k rows took 35 ms walking them one by one).
+#[test]
+fn scrolling_up_walks_the_new_lines_not_all_loaded() {
+    let mut term = Terminal::new(120, 40, 20_100);
+    for i in 0..20_000 {
+        let line = format!(
+            "\x1b[32m{i:06}\x1b[0m build step compiling a crate with a long enough line to wrap {i}\r\n"
+        );
+        for &b in line.as_bytes() {
+            term.advance(b);
+        }
+    }
+    let mut view = View::new(116, 16);
+    let _ = view.paint(&mut term, &[]);
+    let mut steps = 0;
+    while view.load_older(&term, 2_000) {
+        let Some(Paint::Reset(bytes)) = view.paint(&mut term, &[]) else {
+            panic!("a scroll-up step is a reset")
+        };
+        let mut fresh = View::new(116, 16);
+        fresh.keep_from = view.keep_from;
+        let Some(Paint::Reset(uncached)) = fresh.paint(&mut term, &[]) else {
+            panic!("a first paint is a reset")
+        };
+        assert!(
+            bytes == uncached,
+            "step {steps}: the cached reset writes what an uncached one does"
+        );
+        steps += 1;
+        assert!(
+            view.reset_walk <= 2_000 + 100,
+            "step {steps}: the walk is the new lines and a run each, not all loaded ({})",
+            view.reset_walk
+        );
+    }
+    assert!(steps >= 9, "{steps} steps");
+}

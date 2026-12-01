@@ -44,9 +44,28 @@ extension GlassMenu {
     /// the card's), and the row's top raised by the submenu's padding (so its first row meets `row`).
     nonisolated static func flushAnchor(row: CGRect, card: CGRect, padding: CGFloat,
                                         gap: CGFloat = PopupPlacement.sideGap) -> CGRect {
-        let minX = card.minX + gap
-        let maxX = max(minX, card.maxX - gap)
-        return CGRect(x: minX, y: row.minY, width: maxX - minX, height: row.height + padding)
+        DesignCore.value("menu.flushAnchor",
+                         FlushRequest(row: Rect(row), card: Rect(card), padding: Double(padding), gap: Double(gap)),
+                         else: Rect(row)).cgRect
+    }
+
+    /// A `CGRect` as cmux-design-core reads and answers it (`menu::Rect`).
+    nonisolated struct Rect: Codable {
+        let x, y, width, height: Double
+
+        init(_ rect: CGRect) {
+            x = Double(rect.minX)
+            y = Double(rect.minY)
+            width = Double(rect.width)
+            height = Double(rect.height)
+        }
+
+        var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    }
+
+    private nonisolated struct FlushRequest: Encodable {
+        let row, card: Rect
+        let padding, gap: Double
     }
 }
 

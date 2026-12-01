@@ -238,11 +238,39 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
 
 /// The `chief_home` area of the Rust home rules (cmux-home-rules `chief_home`), through ``HomeRules``.
 /// `package`: CmuxNextHostedChief's thin callers use it too.
+/// Any Rust home rule (`cmux_home_call`), for the service targets that may not import
+/// CmuxNextHomeModel (the layer gate): CmuxNextHostedChief's `chiefs_*` and `reach_*` ops.
+package nonisolated struct HomeEngineRules {
+    package nonisolated init() {}
+    package static func call<In: Encodable, Out: Decodable>(_ op: String, _ input: In) throws -> Out {
+        try HomeRules.call(op, input)
+    }
+}
+
 package nonisolated struct ChiefHomeRules: Sendable {
     package init() {}
 
+    /// Runs the cmux-home-rules op `op` (its full name) for a service target that may not import the
+    /// ui-layer `CmuxNextHomeModel` (the arch layer gate), such as CmuxNextHostedChief.
+    package static func rule<In: Encodable, Out: Decodable>(_ op: String, _ input: In) throws -> Out {
+        try HomeRules.call(op, input)
+    }
+
     package func call<In: Encodable, Out: Decodable>(_ name: String, _ input: In) throws -> Out {
         try HomeRules.call("chief_home." + name, input)
+    }
+
+    /// Runs `name` on `request`, a JSON object the app built (`JSONSerialization`), and answers its JSON object.
+    package func call(_ name: String, object request: [String: Any]) throws -> [String: Any] {
+        guard JSONSerialization.isValidJSONObject(request) else {
+            throw HomeRulesError(op: "chief_home." + name, code: .encode, detail: "not a JSON object")
+        }
+        let data = try JSONSerialization.data(withJSONObject: request, options: [.withoutEscapingSlashes])
+        let reply = try HomeRules.callJSON("chief_home." + name, String(decoding: data, as: UTF8.self))
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] else {
+            throw HomeRulesError(op: "chief_home." + name, code: .decode, detail: "not a JSON object")
+        }
+        return object
     }
 
     /// Runs `name` on `{"value": value}`, a JSON value the app decoded (`JSONSerialization`).

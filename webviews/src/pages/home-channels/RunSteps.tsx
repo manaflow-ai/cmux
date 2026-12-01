@@ -75,7 +75,10 @@ export const RunSteps = memo(function RunSteps({
             {extras(block)}
           </div>
         ) : block.kind === "thought" ? (
-          <Thought key={block.key} text={block.step.text ?? ""} open={parts?.thoughtsOpen ?? false} />
+          // Normal draws no reasoning; Thinking and Verbose do (chatDetail.ts `detailParts`).
+          parts && !parts.thoughts ? null : (
+            <Thought key={block.key} text={block.step.text ?? ""} open={parts?.thoughtsOpen ?? false} />
+          )
         ) : (
           <div key={block.key} className={`lg-run-block ${block.kind}`}>
             {block.step.text && (

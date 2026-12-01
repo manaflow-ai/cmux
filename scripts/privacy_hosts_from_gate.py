@@ -92,12 +92,20 @@ def table(hosts: list[Host]) -> str:
     return f"{BEGIN}\n\n{head}{rows}\n{END}"
 
 
+def drop_rows(text: str, hosts: list[Host]) -> str:
+    """`text` without a hand-written row (`| `host` | ...`) for a host the generated table lists: a host the app
+    connects to has its one row there, and an older opens row left beside it would list the host twice."""
+    listed = {f"| `{h.host}` |" for h in hosts}
+    return "".join(line for line in text.splitlines(keepends=True)
+                   if not any(line.lower().startswith(row) for row in listed))
+
+
 def render(doc: str, hosts: list[Host]) -> str:
-    """The doc with the text between the markers replaced by the table."""
+    """The doc with the text between the markers replaced by the table, and no other row for its hosts."""
     start, end = doc.find("<!-- egress-hosts:begin"), doc.find(END)
     if start < 0 or end < start:
         raise ValueError(f"{DOC.relative_to(ROOT)}: no egress-hosts:begin ... {END} markers")
-    return doc[:start] + table(hosts) + doc[end + len(END):]
+    return drop_rows(doc[:start], hosts) + table(hosts) + drop_rows(doc[end + len(END):], hosts)
 
 
 def main(argv: list[str]) -> int:
