@@ -323,5 +323,13 @@
     "Workspace": "DockWorkspace",
     "Strings": "HomeChiefRuleStrings",
     "Value": "JSONValue"
+  },
+  "codable": {
+    "chief_home::records::Record": {
+      "swift": "HomeChiefRecord"
+    },
+    "compose::directory_flow::Invited": {
+      "swift": "HomeChannelCreation.Invited"
+    }
   }
 }
