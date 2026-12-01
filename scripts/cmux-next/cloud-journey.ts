@@ -36,6 +36,12 @@
  *   -> carrier dial after resume -> turn after resume -> delete. `--skip lifecycle` leaves out the later turns and the daemon restart.
  *   --chaos adds the chaos leg after the carrier dial: a relay cut, 5 s and 60 s network drops, a session host and an
  *   agent daemon restart, each mid-turn and timed from a send at its end to the reply (cloud-chaos.ts).
+ *   Time until useful work without your computer (Leo, 2026-11-29: "what's our time until useful work can exist
+ *   without your computer being up?"): after the reply, "useful work: sign-in to first tool call (VM)" reads the
+ *   chat's first tool call from the VM's own journal; --mac-back N cuts the Mac side mid-turn N times, lets the turn
+ *   finish on the VM, and times each reconnect to the client holding it ("useful work: mac comes back"). --app-cli
+ *   adds the same first step through `cmux chat --on auto`. summary.md gives each n, p50 and p95, and
+ *   --useful-work-log FILE (jsonl, appended each run) folds earlier runs' samples into them.
  *   --start-via app starts the agent the way the app does (`agent-session-start` over the carrier dial, needs --cmux),
  *   not `acp ensure`: the step passes on a started session and fails with the refusal's code and `data.harness`
  *   (cloud-chat-matrix.ts judges its `start` cells on that, hq#11225); the chat steps after it are skipped.
@@ -71,6 +77,10 @@
  * passed is a made-up setup-token shape, so no real credential exists. The reply must carry the stub's nonce, every
  * model request must carry the passed login (its SHA-256, which the stub logs: the credential hop), and one Bash tool
  * call must come back with its output. Account, machine, acpmux and the Claude Code binary are the real ones.
+ * --stub-login none (Claude only) passes no login at all: the sign-in a person without one has (team mode, the
+ * SR2/CodeRouter route). Every stub request must then carry only the machine's own route key (the model-route
+ * placeholder or the stub settings' placeholder), never a person's login (judgeStubNoLogin). With --model stub,
+ * `--agent claude/MODEL` checks the model each chat turn asked the stub for (stubSessionModelVerdict).
  *
  * --seed none|auto sets the create's seed (none: boot from the image even when the person has a machine to copy;
  * auto, the default, the server's choice). The summary and the probe row carry ready_ms, create machine to agent
@@ -134,14 +144,15 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
-import { collectGuestDiagnostics, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
+import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
+import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
-import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, runChaos } from "./cloud-chaos.ts";
+import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComesBack, runChaos, signInToFirstToolCall } from "./cloud-chaos.ts";
 import { pauseWithReconciliation, runnerNow, runWakeEcho, setupProbe, startWithRetry, wakeEchoMarkdown, summarize as wakeEchoSummary, type WakeCycle } from "./cloud-wake-echo.ts";
-import { FAIL_STREAK, parseServerTiming, RESUME_ARMS, type ResumeArm, resumeMarkdown, resumeRouteCall, type ResumeSample, type ResumeStop, runProviderArm, runResumeMatrix, syncRunning } from "./cloud-resume-matrix.ts";
+import { CreateLost, type CreateRetry, createWithProviderRetry, FAIL_STREAK, PROVIDER_LOST, parseServerTiming, RESUME_ARMS, type ResumeArm, resumeMarkdown, resumeRouteCall, type ResumeSample, type ResumeStop, runProviderArm, runResumeMatrix, syncRunning } from "./cloud-resume-matrix.ts";
 import { clientSpans, hopDurations, mintSendTrace, modelFloor, readSendTrace, readStartTrace, sendTraceRows, sendTraceTable, slowestHop, snappyReport, snappyRun, traceMarkdown } from "./cloud-start-trace.ts";
-import { allSpentDetail, claudeLoginCandidates, type LoginPick, pickClaudeLogin, probeClaudeLogin, rotationLine, teamFallback, teamRouteInfra } from "./claude-login-pool.ts";
+import { allSpentDetail, claudeLoginCandidates, type LoginPick, ownLoginRefusal, pickClaudeLogin, probeClaudeLogin, rotationLine, teamFallback, teamRouteInfra } from "./claude-login-pool.ts";
 import { answeredPath, answerTimings, DAEMON_CHECK, MachineFailed, pickVmApiTenant, type StartPath, type StartSample, type StartTarget, startBenchMarkdown, summarize, timeStart, traceFacts } from "./cloud-start-bench.ts";
 
 // The shipped app's CloudMachineCreateFlow.named and the platform's CHAT_START_SHAPE (2/4/20, cmux-platform#1756).
@@ -149,6 +160,44 @@ import { answeredPath, answerTimings, DAEMON_CHECK, MachineFailed, pickVmApiTena
 export const CHAT_START_SIZE = Object.freeze({ cpu: 2, memory_mb: 4096, disk_mb: 20480 });
 /** The "default machine size" step: after the create, cloud.machine.get reads back the chat start size. */
 export const DEFAULT_SIZE_STEP = "default machine size";
+/** The break-glass step: the agent's `cmux machine request` answers on the machine (fits; a GPU ask is unavailable). */
+export const MACHINE_REQUEST_STEP = "break glass: machine request";
+/** The break-glass keep-warm step: `cmux machine keep-warm` holds off the idle pause for an hour (billed, its $/h said), then 0 ends it. */
+export const KEEP_WARM_STEP = "break glass: keep warm";
+
+/**
+ * True when a guest's `cmux machine VERB` answer says the image's cmux has no such verb, so its step skips. A cmux
+ * from before the verb answers `usage.invalid` "unknown or incomplete machine action" (run 46357175759: image
+ * 5231729c from before #68546 added `machine keep-warm`); older ones print usage or "unknown/unrecognized
+ * subcommand". An answer with an outcome is never "not on this image".
+ */
+export function verbNotOnImage(verb: string, out: string, outcomes: readonly string[]): boolean {
+  if (outcomes.length > 0) return false;
+  const usage = new RegExp(`usage: cmux(-tui)? machine ${verb.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i");
+  return usage.test(out) || /unknown (command|subcommand)|unrecognized subcommand|unknown or incomplete machine action/i.test(out);
+}
+
+/**
+ * A journey-only exec that came back with nothing (no stdout, a non-zero exit) is asked once more, and what it said
+ * on stderr goes with the answer. With --cmux every exec is `cmux machine access exec`, whose own failure (a dial or
+ * relay hiccup) exits non-zero with its words on stderr only: production runs 46585654187 ("break glass: keep warm
+ * ... outcomes none: ", 774 ms) and 46535934598 ("GitHub on the machine (stub) ... exit 1 ", 1289 ms) failed on
+ * such an empty answer while the same steps passed on the runs before and after, and the step said nothing of why.
+ * A guest command that ran prints something (each of these programs does), so an empty failure is the exec's.
+ */
+export async function execNonEmpty(exec: Exec, command: string, timeoutMs?: number, pause: (ms: number) => Promise<unknown> = sleep): Promise<ExecResult & { retried?: string }> {
+  const first = await exec(command, timeoutMs);
+  if (first.stdout.trim() || first.code === 0) return first;
+  await pause(2_000);
+  const again = await exec(command, timeoutMs);
+  return { ...again, retried: `first try exit ${first.code}, nothing on stdout${first.stderr.trim() ? `: ${first.stderr.trim().slice(-200)}` : ""}` };
+}
+
+/** What a journey-only step's failure says of an exec answer: stdout, else the exit and stderr, and a retry's cause. */
+export function execAnswerDetail(r: ExecResult & { retried?: string }, max = 400): string {
+  const said = r.stdout.trim() || `exit ${r.code}, nothing on stdout${r.stderr.trim() ? `; stderr: ${r.stderr.trim().slice(-200)}` : ""}`;
+  return `${said.slice(0, max)}${r.retried ? ` (asked twice; ${r.retried})` : ""}`;
+}
 
 /** Null when the size cloud.machine.get recorded is CHAT_START_SIZE on every axis; else what it read. */
 export function defaultSizeProblem(size: { cpu?: unknown; memory_mb?: unknown; disk_mb?: unknown } | null | undefined): string | null {
@@ -190,7 +239,7 @@ export const COLD_CREATE_SIZE = Object.freeze({ cpu: 4, memory_mb: 8192, disk_mb
 const SIZE_READ_SLACK = 0.06;
 // The Cloud guest image's agent-auth choice folder (agent-auth.sh writes one file per agent there): a path on the
 // guest VM, read and written by the journey's guest commands, not a cmux NEXT state root on this machine.
-const GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth";
+export const GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth";
 
 /**
  * Null when a guest's `cpu=N mem_mib=N disk_mib=N` reading (the "first exec" command) is the size asked: the CPU count
@@ -270,7 +319,7 @@ export type Status = "pass" | "fail" | "skip";
  * with no Claude login; the real leg checks the model term.
  */
 export type FirstTextFields = { create_marks_ms?: Record<string, number>; create_to_first_text_ms?: number; our_path_ms?: number; model_ms?: number; stub_replay_ttft_ms?: number; guest_ms?: Record<string, number>; route_ms?: Record<string, number>; reserved_hit?: boolean };
-export type Step = { step: string; status: Status; ms: number; detail: string; fields?: FirstTextFields };
+export type Step = { step: string; status: Status; ms: number; detail: string; fields?: FirstTextFields; call?: StepCall };
 
 /** One runner monotonic clock, from the create call. Reused machines have no create measurement. */
 export class FirstTextTiming {
@@ -396,10 +445,54 @@ export function milestoneLines(steps: Step[], warm: boolean | null): string[] {
   ];
 }
 
+/** The steps that answer "time until useful work without your computer", by the metric each names. */
+export const USEFUL_WORK_METRICS = [
+  { prefix: "useful work: sign-in to first tool call", metric: "sign-in to first tool call on the VM" },
+  { prefix: "useful work: mac comes back", metric: "Mac back to the client showing the VM's progress" },
+] as const;
+export type UsefulWorkSample = { metric: string; ms: number };
+
+/** This run's passed useful-work steps as samples. */
+export function usefulWorkSamples(steps: Step[]): UsefulWorkSample[] {
+  const out: UsefulWorkSample[] = [];
+  for (const s of steps) {
+    const m = USEFUL_WORK_METRICS.find((x) => s.step.startsWith(x.prefix));
+    if (m && s.status === "pass") out.push({ metric: m.metric, ms: s.ms });
+  }
+  return out;
+}
+
+/** Samples from a --useful-work-log file (one JSON object a line); lines that are not one are skipped. */
+export function parseUsefulWorkLog(text: string): UsefulWorkSample[] {
+  const out: UsefulWorkSample[] = [];
+  for (const line of text.split("\n")) {
+    try {
+      const v = JSON.parse(line);
+      if (typeof v?.metric === "string" && typeof v?.ms === "number" && Number.isFinite(v.ms)) out.push({ metric: v.metric, ms: v.ms });
+    } catch { /* not a sample */ }
+  }
+  return out;
+}
+
+/** The summary's useful-work section: each metric's n, p50, p95 and this run's samples, or [] when none ran. */
+export function usefulWorkLines(steps: Step[], past: UsefulWorkSample[] = []): string[] {
+  const ran = USEFUL_WORK_METRICS.filter((m) => steps.some((s) => s.step.startsWith(m.prefix)));
+  if (!ran.length) return [];
+  const now = usefulWorkSamples(steps);
+  const rows = ran.map((m) => {
+    const mine = now.filter((x) => x.metric === m.metric).map((x) => x.ms);
+    const all = [...past.filter((x) => x.metric === m.metric).map((x) => x.ms), ...mine];
+    const tried = steps.filter((s) => s.step.startsWith(m.prefix)).length;
+    const cell = (v: number | null) => (v === null ? "-" : String(v));
+    return `| ${m.metric} | ${all.length} | ${cell(rankOf(all, 0.5))} | ${cell(rankOf(all, 0.95))} | ${mine.join(", ") || "-"}${tried > mine.length ? ` (${tried - mine.length} not passed)` : ""} |`;
+  });
+  return ["", "## Time until useful work without your computer", "", "| metric | n | p50 ms | p95 ms | this run ms |", "|---|---:|---:|---:|---|", ...rows];
+}
+
 /** A failed command's output for a step's detail: its start, where a CLI puts the error, and its end. */
 const headTail = (out: string): string => (out.length <= 600 ? out : `${out.slice(0, 300)} ... ${out.slice(-300)}`);
 
-export function summaryMarkdown(backend: Backend, steps: Step[], meta: Record<string, string> = {}, warm: boolean | null = null): string {
+export function summaryMarkdown(backend: Backend, steps: Step[], meta: Record<string, string> = {}, warm: boolean | null = null, usefulPast: UsefulWorkSample[] = []): string {
   const failed = steps.filter((s) => s.status === "fail").length;
   const total = steps.reduce((n, s) => n + s.ms, 0);
   const ready = readyMs(steps);
@@ -407,13 +500,20 @@ export function summaryMarkdown(backend: Backend, steps: Step[], meta: Record<st
   const extra = Object.entries(meta).map(([k, v]) => `${k}: ${v}`).join(", ");
   const rows = steps.map((s) => `| ${s.status === "pass" ? "pass" : s.status === "fail" ? "**FAIL**" : "skip"} | ${s.step} | ${s.ms} | ${s.detail.replace(/\|/g, "\\|").replace(/\n/g, " ").slice(0, 1000)} |`);
   const milestones = steps.some((s) => s.step === "create machine") ? ["", ...milestoneLines(steps, warm)] : [];
-  return [head, extra ? `\n${extra}` : "", ...milestones, "", "| result | step | ms | detail |", "|---|---|---:|---|", ...rows, ""].join("\n");
+  return [head, extra ? `\n${extra}` : "", ...milestones, ...usefulWorkLines(steps, usefulPast), "", "| result | step | ms | detail |", "|---|---|---:|---|", ...rows, ""].join("\n");
 }
 
 /** Preclaim artifacts are public: retain only the step outcome, never an API response or identifier. */
 export function preclaimPublicStep(step: Step): Step {
-  return { ...step, detail: step.status };
+  // A failed step keeps its leading reason code (`login.all_spent`, `gateway.offline`): a fixed word list, no
+  // account, team, install or token. Without it a public preclaim failed "preclaim burst" in 2 ms reading only
+  // "fail" (runs 46283913220, 46292085312), and the cause stayed unreadable.
+  const code = step.status === "fail" ? PUBLIC_REASON_CODE.exec(step.detail)?.[1] : undefined;
+  return { ...step, detail: code ? `${step.status}: ${code}` : step.status };
 }
+
+/** A reason code at the head of a step's detail: dotted lower-case words, then a colon. */
+const PUBLIC_REASON_CODE = /^((?:login|gateway|preclaim|cloud)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*):/;
 
 /** Preclaim artifacts carry no account, team, install, or run identifiers in their metadata. */
 export function preclaimPublicMeta(): Record<string, string> {
@@ -422,6 +522,17 @@ export function preclaimPublicMeta(): Record<string, string> {
 
 /** The step a throw outside every step is recorded as (Journey.unrecorded). */
 export const UNRECORDED_THROW_STEP = "journey stopped outside a step";
+
+/** A step's error the platform marked safe to ask again: `"retryable":true` in its answer, or acpmux's own restart. */
+export function stepErrorRetryable(error: unknown): boolean {
+  const m = String((error as Error)?.message ?? error);
+  return /"retryable"\s*:\s*true|\bretryable[ =:]+true\b|acpmux is restarting/i.test(m) && !/"retryable"\s*:\s*false/i.test(m);
+}
+/** A retryable step runs once more; a run retries at most this many steps, so a broken platform stays bounded. */
+export const STEP_RETRY_CAP = Number(process.env.CLOUD_JOURNEY_STEP_RETRY_CAP ?? 3);
+/** The pause before a step's retry (CLOUD_JOURNEY_STEP_RETRY_DELAY_MS, read at each retry). */
+const stepRetryDelayMs = () => Number(process.env.CLOUD_JOURNEY_STEP_RETRY_DELAY_MS ?? 5000);
+export const STEP_RETRY_NOTE = "retried once after a retryable error";
 
 export class Journey {
   readonly steps: Step[] = [];
@@ -433,22 +544,44 @@ export class Journey {
   preclaimFailures: PreclaimFailureRecord[] = [];
   /** Whether create took a warm spare (spareTaken), for the summary's warm/cold label; null until known. */
   warm: () => boolean | null = () => null;
+  /** Earlier runs' useful-work samples (--useful-work-log), folded into the summary's p50 and p95. */
+  usefulPast: UsefulWorkSample[] = [];
   constructor(readonly backend: Backend, private readonly outDir: string | null, readonly meta: Record<string, string>, private readonly publicSafe = false) {}
-  async step<T>(name: string, fn: () => Promise<{ value: T; detail: string }>): Promise<T> {
+  async step<T>(name: string, fn: () => Promise<{ value: T; detail: string }>, env: Record<string, string | undefined> = process.env): Promise<T> {
     const t0 = Date.now();
     // Notes the API client adds while this step runs (a retried answer), so a retry stays visible in the step's detail.
     const notes: string[] = [];
     const withNotes = (detail: string) => (notes.length ? `${detail}; ${[...new Set(notes)].join("; ")}` : detail);
     try {
-      const { value, detail } = await stepNotes.run(notes, fn);
+      let out: { value: T; detail: string };
+      try {
+        out = await stepNotes.run(notes, fn);
+      } catch (first) {
+        // A step the platform answered retryable:true (acpmux restarting, credentials.pending, mutation.indeterminate,
+        // a create that never settled on provider.unavailable) runs once more, loudly; a second fail stays red.
+        // Runs 46430509188, 46428483661, 46411369856 each went red on one such step and rolled staging back.
+        // A step whose API client already asked again (owner.unreachable, notes) is not run a third time.
+        if (!stepErrorRetryable(first) || notes.length > 0 || this.stepRetries >= STEP_RETRY_CAP) throw first;
+        this.stepRetries++;
+        const why = String((first as Error)?.message ?? first).replace(/\s+/g, " ").slice(0, 300);
+        console.log(`::warning title=Cloud journey step retried::${name} failed with a retryable error after ${Date.now() - t0} ms; running it once more: ${scrub(why, this.secrets)}`);
+        notes.push(`${STEP_RETRY_NOTE}: ${why.slice(0, 160)}`);
+        await sleep(stepRetryDelayMs());
+        out = await stepNotes.run(notes, fn);
+      }
+      const { value, detail } = out;
       this.record({ step: name, status: "pass", ms: Date.now() - t0, detail: withNotes(detail) });
       return value;
     } catch (error) {
-      this.record({ step: name, status: "fail", ms: Date.now() - t0, detail: withNotes(String((error as Error)?.message ?? error)).slice(0, 1000) });
+      const call = stepCall(error, env);
+      const said = withNotes(String((error as Error)?.message ?? error)).slice(0, 1000 - (call ? 80 : 0));
+      this.record({ step: name, status: "fail", ms: Date.now() - t0, detail: call ? `${said}${callSuffix(call)}` : said, ...(call ? { call } : {}) });
       if (error !== null && typeof error === "object") this.recordedThrows.add(error);
       throw error;
     }
   }
+  /** Steps run a second time on a retryable error in this run (at most STEP_RETRY_CAP). */
+  stepRetries = 0;
   /** Errors a step recorded as its fail before rethrowing: the run's catch records any other throw (unrecorded). */
   private readonly recordedThrows = new WeakSet<object>();
   /**
@@ -478,7 +611,7 @@ export class Journey {
     writeFileSync(path.join(this.outDir, "journey.json"), `${JSON.stringify({ backend: this.backend, meta, steps: this.steps }, null, 2)}\n`);
     writeFileSync(path.join(this.outDir, "guest-updater.json"), `${JSON.stringify({ schema: 1, observations: this.guestDiagnostics }, null, 2)}\n`);
     const preclaim = this.preclaimRows === null ? "" : `\n${preclaimSummaryMarkdown(this.preclaimRows, this.preclaimFailures, this.preclaimBurst)}`;
-    writeFileSync(path.join(this.outDir, "summary.md"), summaryMarkdown(this.backend, this.steps, meta, this.publicSafe ? null : this.warm()) + preclaim);
+    writeFileSync(path.join(this.outDir, "summary.md"), summaryMarkdown(this.backend, this.steps, meta, this.publicSafe ? null : this.warm(), this.usefulPast) + preclaim);
   }
 }
 
@@ -642,6 +775,42 @@ const OWNER_RETRY_NOTE = "retried once after owner.unreachable";
 /** The running Journey step's notes; the API client adds a note here when it retries. */
 const stepNotes = new AsyncLocalStorage<string[]>();
 
+/**
+ * A step that fails names the call it was in (exec, acp ls, send, reply), how long that call ran, and how long after
+ * the last deploy finished. A reset that lands only in the first seconds after a deploy reads as the Worker's rollover,
+ * not the guest (production "daemon restart keeps the session", 2026-11-18 18:07 and 18:09Z, kept only "ECONNRESET").
+ */
+export type StepCall = { name: string; ms: number; deploy_age_s: number | null };
+const CALL = Symbol("journey call");
+
+/** Runs `fn` as the call `name`: its failure carries the name and the call's time. The innermost call wins. */
+export async function namedCall<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  const t0 = Date.now();
+  try {
+    return await fn();
+  } catch (error) {
+    if (error && typeof error === "object" && !(CALL in error)) Object.assign(error, { [CALL]: { name, ms: Date.now() - t0 } });
+    throw error;
+  }
+}
+
+/** Seconds since JOURNEY_DEPLOY_FINISHED_AT (ISO 8601 or epoch seconds, set by the deploy's CI), or null without it. */
+export function deployAgeS(env: Record<string, string | undefined> = process.env, now = Date.now()): number | null {
+  const raw = env.JOURNEY_DEPLOY_FINISHED_AT?.trim();
+  if (!raw) return null;
+  const at = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw);
+  return Number.isFinite(at) ? Math.round((now - at) / 1000) : null;
+}
+
+/** The call a failed step was in, with the deploy's age read now; undefined when no named call failed. */
+function stepCall(error: unknown, env: Record<string, string | undefined>): StepCall | undefined {
+  const call = error && typeof error === "object" ? (error as any)[CALL] : undefined;
+  return call ? { ...call, deploy_age_s: deployAgeS(env) } : undefined;
+}
+
+const callSuffix = (c: StepCall) =>
+  ` [call ${c.name}, failed ${c.ms} ms in, ${c.deploy_age_s === null ? "deploy time unknown" : `${c.deploy_age_s} s after the deploy`}]`;
+
 /** One cloud.machine.create attempt's wait. A fresh staging create holds the call open past 60 s
  *  (151 s, 2026-11-25), so a 60 s cut made every journey and bench fail its create and leak the machine. */
 export const CREATE_OP_TIMEOUT_MS = 300_000;
@@ -650,6 +819,17 @@ export const CREATE_OP_TIMEOUT_MS = 300_000;
 export function expiresAtMs(v: number): number {
   if (!Number.isFinite(v) || v <= 0) return Infinity;
   return v < 1e12 ? v * 1000 : v;
+}
+
+/** A cmux access token with a team claim, signed with the journey's install key: cmux-platform's /v1/machines (a
+ *  fork) takes this, not the Stack session (machines/Auth.ts). It lives 600 s; mint one per use. */
+export async function teamAccessToken(apiOrigin: string, install: { id: string; key: CryptoKey }, userId: string, team: string | undefined, secrets: string[]): Promise<string> {
+  const ch = await http("POST", `${apiOrigin}/v1/auth/challenge`, { user: userId, install: install.id, ...(team ? { team } : {}) }, {});
+  if (ch.status !== 200) throw new Error(`fork token: challenge HTTP ${ch.status} ${short(ch.body)}`);
+  const tok = await http("POST", `${apiOrigin}/v1/auth/token`, { user: userId, install: install.id, nonce: ch.body.nonce, signature: await sign(install.key, `${ch.body.message_prefix}${ch.body.nonce}`) }, {}, 25_000);
+  if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`fork token: HTTP ${tok.status} ${short(tok.body.error ?? tok.body)}`);
+  secrets.push(tok.body.access_token);
+  return tok.body.access_token as string;
 }
 
 export class Api {
@@ -919,6 +1099,31 @@ function warmReasonToken(value: unknown): string | null {
   return typeof value === "string" && /^[a-z][a-z0-9_.]{0,39}$/.test(value) && !ID_SHAPE.test(value) ? value : null;
 }
 
+/**
+ * Why a warm named no spare, as the platform said it (SpareWarmRoute: reason, why, spares, spare_skips, fill), in bare
+ * codes and counts only: "reason spare.none; why no_scaler; spares 0; skips capped 2; fill not_due". Empty when the
+ * answer says nothing. Prod stub runs 46306340905 and 46306048363 (codex and claude) recorded only "warm-spare named
+ * no spare" over 11 warms in 168 s, so which gate held the pool empty was not on the row.
+ */
+export function warmMissText(warm: Record<string, unknown> | null | undefined): string {
+  if (!warm || typeof warm !== "object") return "";
+  const token = (v: unknown) => warmReasonToken(v);
+  const parts: string[] = [];
+  const reason = token(warm.reason);
+  if (reason) parts.push(`reason ${reason}`);
+  const why = typeof warm.why === "string" ? token(warm.why) : warm.why && typeof warm.why === "object" ? token((warm.why as Record<string, unknown>).code ?? (warm.why as Record<string, unknown>).reason) : null;
+  if (why) parts.push(`why ${why}`);
+  if (typeof warm.spares === "number" && Number.isFinite(warm.spares)) parts.push(`spares ${warm.spares}`);
+  if (warm.spare_skips && typeof warm.spare_skips === "object") {
+    const skips = Object.entries(warm.spare_skips as Record<string, unknown>).filter(([k, v]) => token(k) && typeof v === "number" && v > 0).map(([k, v]) => `${k} ${v}`);
+    if (skips.length) parts.push(`skips ${skips.slice(0, 8).join(", ")}`);
+  }
+  const fill = warm.fill;
+  const fillWhy = typeof fill === "string" ? token(fill) : fill && typeof fill === "object" ? token((fill as Record<string, unknown>).outcome ?? (fill as Record<string, unknown>).reason ?? (fill as Record<string, unknown>).why) : null;
+  if (fillWhy) parts.push(`fill ${fillWhy}`);
+  return parts.join("; ");
+}
+
 /** Convert the broker's ordered stage timings into the named claim-to-bound split. */
 export function claimToBoundSplit(stages: unknown): PreclaimClaimSplit {
   const out: PreclaimClaimSplit = { claim_answer_ms: null, join_ms: null, guest_bind_ms: null, connect_info_ms: null, bound_ms: null };
@@ -1111,6 +1316,20 @@ export function preclaimHoldMinutes(plan: unknown, secrets: string[] = []): Pick
   return { hold_minutes_t0: Math.round(hours * 600) / 10, hold_minutes_t0_unavailable: null };
 }
 
+/**
+ * A new team's machine time on its own meter, read after its first machine has run (RFD 0126 B3; Leo, ask-2c03f175fc:
+ * "we need to be properly accounting for billing"): cloud.plan.get's usage.vm_hours_used, the team's share. A positive
+ * number is the machine billed; 0 or no number is reported as not metered (a skip naming it, so a meter gap shows on
+ * the teammate walk without turning the push run red before it is read).
+ */
+export function meteredMachineTime(plan: unknown): { metered: boolean; detail: string } {
+  const usage = (plan as { usage?: Record<string, unknown> } | null)?.usage ?? {};
+  const hours = typeof usage.vm_hours_used === "number" ? usage.vm_hours_used : typeof usage.vm_hours_used_by_you === "number" ? usage.vm_hours_used_by_you : null;
+  if (hours === null) return { metered: false, detail: `not metered: cloud.plan.get usage names no machine-hours (${JSON.stringify(usage).slice(0, 160)})` };
+  if (hours <= 0) return { metered: false, detail: "not metered: the team's machine ran but cloud.plan.get usage.vm_hours_used reads 0" };
+  return { metered: true, detail: `${Math.round(hours * 600) / 10} machine-minutes metered to the new team (cloud.plan.get usage.vm_hours_used)` };
+}
+
 /** Lease ids are correlation handles in the public summary, never bearer values or machine ids. */
 export function opaquePreclaimLeaseId(value: unknown): string | null {
   if (typeof value !== "string" || value.length < 1) return null;
@@ -1212,6 +1431,27 @@ export function waitForCloudSpareReady(api: Pick<Api, "origin" | "bearer" | "tea
       done(undefined, value as WireEvent);
     });
   });
+}
+
+/** A `cloud.machine.pausing` frame for `machine` in `team`, as the app reads it (CloudMachineWire.machinePausing). */
+export function cloudMachinePausingFrame(value: any, machine: string, team?: string): boolean {
+  return value?.t === "ephemeral" && value?.event === "cloud.machine.pausing" && value?.data?.machine === machine
+    && (!team || value?.data?.team === team);
+}
+
+/** Listen on the team's cloud wire for `machine`'s pausing frame (the app's park signal); returns the close. */
+export function listenCloudMachinePausing(api: Pick<Api, "origin" | "bearer" | "team">, machine: string, onFrame: () => void): () => void {
+  const url = `${api.origin.replace(/^http/, "ws")}/v1/wire/cloud`;
+  const protocols = ["cmux.wire.v1", ...(api.team ? [`team.${api.team}`] : [])];
+  let ws: any;
+  try { ws = new (globalThis as any).WebSocket(url, { protocols, headers: { authorization: `Bearer ${api.bearer}` } }); } catch { return () => {}; }
+  ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "subscribe", after_seq: 0, pending: [] })));
+  ws.addEventListener("message", (message: any) => {
+    let value: any;
+    try { value = JSON.parse(String(message.data)); } catch { return; }
+    if (cloudMachinePausingFrame(value, machine, api.team)) onFrame();
+  });
+  return () => { try { ws.close(); } catch {} };
 }
 
 /** A spare's own record says it is up: running on a host, the same test prepareSpareLogin's next waitMachine makes. */
@@ -1560,6 +1800,46 @@ async function stackVmTenant(stack: { project: string; clientKey: string }, acce
   if (teams.status !== 200) return { team: null, why: `Stack GET /api/v1/teams?user_id=me: HTTP ${teams.status} ${String(teams.body?.code ?? "")}` };
   const me = await http("GET", `${STACK_API}/api/v1/users/me`, undefined, headers, 15_000).catch(() => null);
   return pickVmApiTenant(teams.body, me?.status === 200 ? me.body?.selected_team_id ?? me.body?.selected_team?.id : null);
+}
+
+/**
+ * The cmux-vm VM behind a platform machine, found by its label through each of the account's Stack teams (the
+ * personal VM tenant, the selected team, then the rest), and a live read of its state (GET /v1/vms/{id} reads Freestyle
+ * /v5/vms/{id} on every call). Read-only: a session never changes a VM the platform made. The bearer is read per call,
+ * so a re-sign-in mid-run carries over.
+ */
+export async function findProviderVm(stack: { project: string; clientKey: string }, bearer: string | (() => string), backend: string, machine: string): Promise<{ vm: string; tried: string[]; read: (timeoutMs: number) => Promise<{ state: string; updatedAt?: string }> }> {
+  const origin = vmApiOrigin(backend);
+  if (!origin) throw new Error(`no VM API origin for backend ${backend}`);
+  const token = () => (typeof bearer === "string" ? bearer : bearer());
+  const headers = {
+    "x-stack-access-type": "client",
+    "x-stack-project-id": stack.project,
+    ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
+    "x-stack-access-token": token(),
+  };
+  const teams = await http("GET", `${STACK_API}/api/v1/teams?user_id=me`, undefined, headers, 15_000);
+  if (teams.status !== 200) throw new Error(`Stack GET /api/v1/teams?user_id=me: HTTP ${teams.status}`);
+  const me = await http("GET", `${STACK_API}/api/v1/users/me`, undefined, headers, 15_000).catch(() => null);
+  const items: Record<string, any>[] = Array.isArray(teams.body?.items) ? teams.body.items : [];
+  const selected = me?.status === 200 ? me.body?.selected_team_id ?? me.body?.selected_team?.id : null;
+  const rank = (t: Record<string, any>) => (t.client_read_only_metadata?.cmuxVmPersonalTenant === true ? 0 : t.id === selected ? 1 : 2);
+  const ids = items.filter((t) => typeof t.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(t.id)).sort((a, b) => rank(a) - rank(b)).map((t) => t.id as string);
+  const tried: string[] = [];
+  for (const team of ids) {
+    const h = () => ({ authorization: `Bearer ${token()}`, "x-cmux-team-id": team });
+    const r = await http("GET", `${origin}/v1/vms?limit=10&label=${encodeURIComponent(`cmux_next_machine=${machine}`)}`, undefined, h(), 30_000);
+    const vm = r.status === 200 && Array.isArray(r.body?.items) ? r.body.items.find((v: any) => v?.labels?.cmux_next_machine === machine)?.id : undefined;
+    tried.push(`${team.slice(0, 8)}: HTTP ${r.status}${r.status === 200 ? ` ${r.body?.items?.length ?? 0} VMs` : ""}`);
+    if (typeof vm !== "string") continue;
+    const read = async (timeoutMs: number) => {
+      const g = await http("GET", `${origin}/v1/vms/${encodeURIComponent(vm)}`, undefined, h(), timeoutMs);
+      if (g.status !== 200) return { state: `unread (HTTP ${g.status} ${String(g.body?.code ?? g.body?.error?.code ?? g.body?.error ?? "").slice(0, 60)})` };
+      return { state: String(g.body?.state ?? "unread (no state)"), updatedAt: String(g.body?.updatedAt ?? "") };
+    };
+    return { vm, tried, read };
+  }
+  throw new Error(`no cmux-vm VM labelled cmux_next_machine=${machine} in the account's ${ids.length} Stack teams (${tried.join("; ") || "none"})`);
 }
 
 /**
@@ -1916,7 +2196,7 @@ async function installPreclaimLogin(api: Api, machine: string, exec: Exec, progr
  * A spare warmed for the account with the person's login copied onto it on spare.ready, as the app's SpareReady path.
  * `readyFrame` and `spareRow` time its refill to ready (preclaimRefillToReady); both null with no spare.
  */
-export type PreparedSpare = { spare: string | null; generation: unknown; leaseId: string | null; request: Record<string, unknown>; readyFrame?: unknown; spareRow?: unknown; warmReason?: string | null; phases?: PreclaimPhases; provider?: "claude" | "codex" };
+export type PreparedSpare = { spare: string | null; generation: unknown; leaseId: string | null; request: Record<string, unknown>; readyFrame?: unknown; spareRow?: unknown; warmReason?: string | null; warmMiss?: string; phases?: PreclaimPhases; provider?: "claude" | "codex" };
 
 /**
  * Where one spare's preclaim time went, each phase's own ms in order (prepareSpareLogin): the warm that names the spare,
@@ -1932,28 +2212,46 @@ export function preclaimPhasesText(phases: PreclaimPhases | undefined): string {
 }
 
 /** A claim's bounded wait for a ready spare: how long, how many warms, and whether the bound ran out first. */
-export type SpareWait = { waited_ms: number; attempts: number; cold_after_wait: boolean; ready_by: "warm" | "claim_path" | null };
+export type SpareWait = { waited_ms: number; attempts: number; cold_after_wait: boolean; ready_by: "warm" | "claim_path" | null; misses?: string };
+
+/**
+ * The warms that named no spare during a wait, each distinct warmMiss once with its count in first-seen order
+ * (`3x reason spare.none; spares 0, 1x reason spare.owner`). A passing row waited 146-178 s over 8-10 warms on
+ * prod (runs 46332232913, 46334606420) and named none of them, so the refill gate it waited on was never seen.
+ */
+export function spareMissesText(misses: readonly string[]): string | undefined {
+  const counts = new Map<string, number>();
+  for (const m of misses) counts.set(m, (counts.get(m) ?? 0) + 1);
+  return counts.size ? [...counts].map(([m, n]) => `${n}x ${m}`).join(", ") : undefined;
+}
 
 /**
  * --spare-wait: before a claim, ask the warm (the same warm-spare the claim path reads) until it names a ready spare, for at
  * most budgetMs, so a one-spare pool can refill between claims and a burst tests make-before-break rather than refill speed.
  * With no budget it asks once (wait null). When the bound runs out the claim still goes ahead, marked cold_after_wait.
  */
-export async function waitForReadySpare<T extends { spare: string | null }>(prepare: () => Promise<T>, budgetMs: number, opts: { pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; ready?: (ms: number) => Promise<string | null> } = {}): Promise<{ prepared: T; wait: SpareWait | null }> {
+function missesOf(missed: readonly string[]): { misses?: string } {
+  const misses = spareMissesText(missed);
+  return misses ? { misses } : {};
+}
+
+export async function waitForReadySpare<T extends { spare: string | null; warmMiss?: string }>(prepare: () => Promise<T>, budgetMs: number, opts: { pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; ready?: (ms: number) => Promise<string | null> } = {}): Promise<{ prepared: T; wait: SpareWait | null }> {
   if (!(budgetMs > 0)) return { prepared: await prepare(), wait: null };
   const pollMs = opts.pollMs ?? 15_000;
   const now = opts.now ?? Date.now;
   const pause = opts.sleep ?? sleep;
   const started = now();
+  const missed: string[] = [];
   for (let attempts = 1; ; attempts++) {
     const prepared = await prepare();
     const waited = now() - started;
-    if (prepared.spare !== null) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: false, ready_by: "warm" } };
-    if (waited + pollMs > budgetMs) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: true, ready_by: null } };
+    if (prepared.spare !== null) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: false, ready_by: "warm", ...missesOf(missed) } };
+    if (prepared.warmMiss) missed.push(prepared.warmMiss);
+    if (waited + pollMs > budgetMs) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: true, ready_by: null, ...missesOf(missed) } };
     // Between warms, listen for the claim path's own ready spare (waitForAnySpareReady): one the claim takes counts as
     // ready even when the warm named none, so the claim goes now and the warm's miss stays on the row (warm_named).
     if (!opts.ready) { await pause(pollMs); continue; }
-    if (await opts.ready(pollMs) !== null) return { prepared, wait: { waited_ms: now() - started, attempts, cold_after_wait: false, ready_by: "claim_path" } };
+    if (await opts.ready(pollMs) !== null) return { prepared, wait: { waited_ms: now() - started, attempts, cold_after_wait: false, ready_by: "claim_path", ...missesOf(missed) } };
   }
 }
 
@@ -2063,7 +2361,7 @@ export async function prepareSpareLogin(a: {
       lap("installed_warm");
     }
   }
-  return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), phases, provider };
+  return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), warmMiss: spare ? undefined : warmMissText(warm), phases, provider };
 }
 
 /**
@@ -2080,14 +2378,14 @@ export async function warmSpareOnly(a: {
   readyBudgetMs?: number;
   warm?: typeof runWarmSpare;
   ready?: (api: Api, machine: string, budgetMs?: number) => Promise<unknown>;
-}): Promise<{ spare: string | null; ready: boolean; phases: PreclaimPhases }> {
+}): Promise<{ spare: string | null; ready: boolean; phases: PreclaimPhases; warmMiss?: string }> {
   const phases: PreclaimPhases = {};
   let mark = Date.now();
   const lap = (name: keyof PreclaimPhases) => { const now = Date.now(); phases[name] = now - mark; mark = now; };
   const warm = await (a.warm ?? runWarmSpare)(a.cmux, a.api, a.stateDir, a.installToken, a.request);
   lap("warm");
   const spare = typeof warm.machine === "string" ? warm.machine : null;
-  if (!spare) return { spare, ready: false, phases };
+  if (!spare) return { spare, ready: false, phases, warmMiss: warmMissText(warm) };
   const api = Object.assign(Object.create(Object.getPrototypeOf(a.api)), a.api, { team: a.wireTeam ?? a.api.team });
   const ready = await (a.ready ?? waitForSpareReady)(api, spare, a.readyBudgetMs).then(() => true, () => false);
   lap("ready_wait");
@@ -2664,7 +2962,7 @@ CMUX_FIRST_TEXT`;
  * first real split read init at +7.4 s with the agent's first line at +1.4 s, and nothing named the 6 s between.
  * goal: "fix the largest stage of the 17 s" (shadow-leo).
  */
-export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number; gap?: { ms: number; after: string; before: string; at: number }; mcp?: string[] };
+export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number; gap?: { ms: number; after: string; before: string; at: number }; mcp?: string[]; mcp_lists?: { server: string; method: string; ms: number; from: string; ok: boolean }[] };
 
 export function firstTurnSplitCommand(session: string): string {
   return `timeout 60 "$c" acp tail ${shq(session)} --since 0 2>/dev/null | python3 -c ${shq(FIRST_TURN_SPLIT_PY)}`;
@@ -2688,6 +2986,13 @@ const FIRST_TURN_SPLIT_PY = [
   "        continue",
   "    kind = str(e.get('kind') or '')",
   "    at = e.get('at')",
+  "    if kind == 'mcp_listed' and 'first_token' not in out:",
+  "        m = e.get('msg') if isinstance(e.get('msg'), dict) else {}",
+  "        if isinstance(m.get('ms'), (int, float)):",
+  "            ls = out.setdefault('mcp_lists', [])",
+  "            if len(ls) < 40:",
+  "                ls.append({'server': str(m.get('server'))[:40], 'method': str(m.get('method'))[:20], 'ms': int(m['ms']), 'from': str(m.get('from'))[:8], 'ok': m.get('ok') is not False})",
+  "        continue",
   "    if kind == 'turn_started':",
   "        if t0 is None and isinstance(at, (int, float)):",
   "            t0 = at",
@@ -2742,6 +3047,32 @@ const FIRST_TURN_SPLIT_PY = [
   "print('@@split ' + json.dumps(out if t0 is not None else {'retries': 0, 'none': 'no turn_started'}))",
 ].join("\n");
 
+/**
+ * Where the guest's agent daemon `pid` runs and what its unit says, as one `@@unit` line: the pid's cgroup (is it
+ * acpmux.service, whose Restart=always is what brings a killed daemon back, or a keyed start's scope or a detached
+ * autostart, which nothing restarts) and acpmux.service's state. The "daemon restart keeps the session" step reads it
+ * before the kill and again when no new daemon came: staging chaos run 46312014298 (2026-11-29) failed "no new daemon
+ * within 60 s" on a claimed spare with nothing else to go on. The exec may run as root or as the daemon user.
+ */
+export function daemonUnitFactsCommand(pid: number): string {
+  const show = "show acpmux.service -p ActiveState -p SubState -p Result -p MainPID -p NRestarts --no-pager";
+  return (
+    `cg=$(tr '\\n' ' ' < /proc/${Math.trunc(pid)}/cgroup 2>/dev/null); ` +
+    `if [ "$(id -u)" = 0 ] && id cmux >/dev/null 2>&1; then u=$(timeout 10 systemctl --user -M cmux@ ${show} 2>&1); ` +
+    `else u=$(XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" timeout 10 systemctl --user ${show} 2>&1); fi; ` +
+    `printf '@@unit cgroup=%s|%s\\n' "\${cg:-gone}" "$(printf '%s' "$u" | tr '\\n' ' ')"`
+  );
+}
+
+/** The `@@unit` line of daemonUnitFactsCommand, short: "cgroup ...; ActiveState=... ...", or a note that none came. */
+export function describeDaemonUnitFacts(stdout: string): string {
+  const line = stdout.split("\n").find((l) => l.startsWith("@@unit "));
+  if (!line) return `no unit facts (${stdout.trim().slice(-120) || "no output"})`;
+  const [cg, unit] = line.slice(7).replace(/^cgroup=/, "").split("|", 2);
+  const where = /acpmux\.service/.test(cg) ? "in acpmux.service" : cg.trim() === "gone" ? "process gone" : `outside acpmux.service (${cg.trim().slice(0, 160)})`;
+  return `${where}; ${(unit ?? "").trim().replace(/\s+/g, " ").slice(0, 200)}`;
+}
+
 /** The `@@split` line of firstTurnSplitCommand, or null. */
 export function parseFirstTurnSplit(stdout: string): (FirstTurnSplit & { none?: string }) | null {
   const line = stdout.split("\n").find((l) => l.startsWith("@@split "));
@@ -2752,6 +3083,20 @@ export function parseFirstTurnSplit(stdout: string): (FirstTurnSplit & { none?: 
   } catch {
     return null;
   }
+}
+
+/** Each server's slowest `tools/list` (else `initialize`) through the gateway before the
+ *  first token, slowest first: init waits for every one, so the first names a slow start. */
+export function describeMcpLists(lists: NonNullable<FirstTurnSplit["mcp_lists"]>): string {
+  const worst = new Map<string, (typeof lists)[number]>();
+  for (const l of lists) {
+    const had = worst.get(l.server);
+    if (!had || l.ms > had.ms) worst.set(l.server, l);
+  }
+  return [...worst.values()]
+    .sort((a, b) => b.ms - a.ms)
+    .map((l) => `${l.server} ${l.method === "tools/list" ? "" : `${l.method} `}${l.ms} ms${l.from === "kept" ? " (kept)" : ""}${l.ok ? "" : " (failed)"}`)
+    .join(", ");
 }
 
 /** One line a person reads: the parts in time order, then what the first call held. */
@@ -2765,6 +3110,7 @@ export function describeFirstTurnSplit(s: FirstTurnSplit & { none?: string }): s
     ...(typeof s.cache_write === "number" ? [`prompt ${s.cache_write} written + ${s.cache_read ?? 0} read from cache`] : []),
     ...(s.gap ? [`longest quiet ${s.gap.ms} ms from +${s.gap.at} ms, after ${s.gap.after} until ${s.gap.before}`] : []),
     ...(s.mcp ? [`MCP at init ${s.mcp.join(", ") || "none"}`] : []),
+    ...(s.mcp_lists?.length ? [`MCP lists ${describeMcpLists(s.mcp_lists)}`] : []),
   ];
   return `from turn start: ${parts.join(", ") || "no marks"}; ${extra.join("; ")}`;
 }
@@ -3026,7 +3372,7 @@ export const JOURNAL_FIELD = `function field(name,   r) { if (match($0, "\\"" na
  * stopped acpmux.
  */
 /** The daemon.log lines that say why acpmux stopped or handed over (acpmux daemon.rs, take_over.rs, exe_swap.rs). */
-const ACPMUX_STOP_WORDS = /stopping|hand over|handed over|update: |SIGTERM/;
+const ACPMUX_STOP_WORDS = /stopping|hand over|handed over|update: |SIGTERM|asked this daemon to stop/;
 
 export const GUEST_CARRIER_TIMELINE = [
   `echo "guest_now $(date +%s%3N) $(awk '{ printf "%.0f", $1 * 1000 }' /proc/uptime)"`,
@@ -3045,9 +3391,26 @@ export const GUEST_CARRIER_TIMELINE = [
   'log="$HOME/.acpmux/daemon.log"; [ -r "$log" ] || log=$(ls -d /home/*/.acpmux/daemon.log 2>/dev/null | head -n 1)',
   'if [ -n "$log" ]; then',
   '  { tail -n 4000 "$log" 2>/dev/null || sudo -n tail -n 4000 "$log" 2>/dev/null; } | sed "s/\\x1b\\[[0-9;]*m//g" \\',
-  `    | grep -E '${ACPMUX_STOP_WORDS.source}' | tail -n 8 \\`,
+  `    | grep -E '${ACPMUX_STOP_WORDS.source}' | tail -n 12 \\`,
   '    | while read -r ts lvl msg; do ms=$(date -d "$ts" +%s%3N 2>/dev/null) && echo "acpmux $ms $msg"; done',
   "fi",
+  "true",
+].join("\n");
+
+/** Samples the guest's processes for 180 s; each `daemon restart|shutdown` with its parents goes to /tmp/restart-watch. */
+const GUEST_RESTART_WATCH = [
+  "cat >/tmp/restart-watch.sh <<'W'",
+  "end=$(( $(date +%s) + 180 ))",
+  "while [ $(date +%s) -lt $end ]; do",
+  "  for p in $(pgrep -f '^[^ ]*(acpmux|cmux)[^ ]* (acp )?daemon (restart|shutdown)' 2>/dev/null); do",
+  "    grep -q \"^$p \" /tmp/restart-watch 2>/dev/null && continue",
+  "    { printf '%s %s' \"$p\" \"$(date +%s%3N)\"; q=$p; while [ \"$q\" -gt 1 ] 2>/dev/null; do",
+  "        printf ' <- %s:%s:%s' \"$q\" \"$(stat -c %U /proc/$q 2>/dev/null)\" \"$(tr '\\0\\n' '  ' </proc/$q/cmdline 2>/dev/null | cut -c1-3000)\"",
+  "        q=$(awk '{print $4}' /proc/$q/stat 2>/dev/null); done; echo; } >>/tmp/restart-watch",
+  "  done; sleep 0.1",
+  "done",
+  "W",
+  "setsid nohup sh /tmp/restart-watch.sh >/dev/null 2>&1 </dev/null &",
   "true",
 ].join("\n");
 
@@ -3060,7 +3423,7 @@ export function guestTimeline(stdout: string, answeredAt: number, before: number
   const t = readGuestTimeline(stdout, answeredAt, before, after, sentAt);
   if (!t.clockRead) return `after create's answer (±${t.half} ms): no guest clock read`;
   const rel = (ms: number) => `${ms >= 0 ? "+" : ""}${ms} ms`;
-  const parts = t.events.map((e) => `${e.name}${e.text ? ` "${e.text.slice(0, 80)}"` : ""} ${rel(e.ms)}`);
+  const parts = t.events.map((e) => `${e.name}${e.text ? ` "${e.text.slice(0, 240)}"` : ""} ${rel(e.ms)}`);
   const spare = t.claimedSpare ? `; a claimed spare: bound ${t.boundBeforeAnswerMs} ms before create answered` : "";
   return `after create's answer (±${t.half} ms${t.step ? `; the guest's wall clock stepped ${t.step >= 0 ? "+" : ""}${t.step} ms after boot` : ""}${spare}): ${parts.join("; ")}`;
 }
@@ -3699,7 +4062,11 @@ type WakeCleanupRecord = { version: 1; scope: WakeCleanupScope; machine: string;
 const WAKE_SCOPE_FIELDS = ["repository", "run", "attempt", "job", "api", "team"] as const;
 
 function wakeCleanupScope(backend: Backend, team: string | undefined): WakeCleanupScope {
-  if (backend.name !== "staging" || backend.api !== resolveBackend("staging").api) throw new Error("wake cleanup records are staging only");
+  // staging, or dev for an own-host run (staging lists no test team on CLOUD_OWN_HOST_TEAMS); the record carries the api,
+  // so a dev record never deletes on staging nor the reverse.
+  if (!(["staging", "dev"] as const).some((name) => backend.name === name && backend.api === resolveBackend(name).api)) {
+    throw new Error("wake cleanup records are staging or dev only");
+  }
   const env = process.env;
   if (![env.GITHUB_REPOSITORY, env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT, env.GITHUB_JOB].every(Boolean)) {
     throw new Error("wake cleanup records need the current GitHub run, attempt and job");
@@ -3770,14 +4137,18 @@ async function cleanupWakeMode(file: string, backend: Backend, email: string | u
  * by exact name, never another run's), each logged first. For a workflow's always() step: the run's own cleanup is
  * the first line, this the second when the run was cut off.
  */
-async function cleanupTagMode(tag: string, backend: Backend, email: string | undefined, password: string | undefined, team: string | undefined, kept = false): Promise<number> {
+async function cleanupTagMode(tag: string, backend: Backend, email: string | undefined, password: string | undefined, team: string | undefined, kept = false, signIn = "password"): Promise<number> {
   if (!/^jr-[0-9a-z]{1,16}$/.test(tag)) throw new Error(`--cleanup-tag ${JSON.stringify(tag.slice(0, 40))}: not a journey tag (jr-<base36>)`);
-  if (!email || !password) throw new Error("no agent test account: set CMUX_DOGFOOD_STACK_EMAIL and CMUX_DOGFOOD_STACK_PASSWORD, or --credentials FILE");
-  const secrets = [password];
-  const s = await passwordSignIn(STACK[backend.stack], email, password);
-  secrets.push(s.access, s.refresh);
+  const secrets: string[] = password ? [password] : [];
   const api = new Api(backend.api, team);
-  api.bearer = s.access;
+  // --sign-in oidc: the production journey's job signs in with its OIDC token and holds no password.
+  if (signIn === "oidc") api.bearer = (await oidcSignIn(backend.api, process.env, secrets)).token;
+  else {
+    if (!email || !password) throw new Error("no agent test account: set CMUX_DOGFOOD_STACK_EMAIL and CMUX_DOGFOOD_STACK_PASSWORD, or --credentials FILE");
+    const s = await passwordSignIn(STACK[backend.stack], email, password);
+    secrets.push(s.access, s.refresh);
+    api.bearer = s.access;
+  }
   const rows = await listAllMachines((params) => api.read("cloud.machine.list", params));
   const mine = ownNamedMachines(rows, tag, { kept });
   let failed = 0;
@@ -4034,7 +4405,7 @@ export const SIZE_READ = "echo journey-ok; uname -m; echo cpu=$(nproc) mem_mib=$
 export const COLD_CREATE_STEP = "cold create (asked size)";
 /** Journey-only checks whose red is recorded while the run goes on: the platform's own record of the machine. */
 export const RECORD_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP] as const;
-export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
+export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, KEEP_WARM_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
 
 /** A Swift `static let NAME = #"""...."""#` raw string, with the closing delimiter's indentation stripped. */
 export function swiftRawString(source: string, name: string): string {
@@ -4315,7 +4686,7 @@ export const JOURNEY_STUB_SCRIPT = {
   steps: [{ shell: "printf '%s-%s\\n' {{nonce}} tool" }, { text: "Stub reply {{nonce}}. The tool printed {{result.0}}." }],
   // The chaos leg's counting turn of file reads (cloud-chaos.ts), played only for a prompt that carries its marker,
   // and the reserved home chat's read (journeyReadTurnScript).
-  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript()],
+  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript(), githubAgentTurnScript(), memoryCodewordTurnScript()],
 };
 
 /**
@@ -4375,6 +4746,52 @@ export function journeyReadTurnScript(): { match: string; steps: Array<Record<st
   };
 }
 
+/**
+ * The stub's turn for githubAgentAsk's prompt (GITHUB_AGENT_STEP): the one shell call a real agent makes for it (clone
+ * with the machine's git (as cloud-github-e2e.sh's live cell), branch, the one-line file, commit, push, a draft PR into the default branch), then a reply
+ * that is only the PR URL gh printed. Every value is read from the prompt (githubAgentAsk's safe characters; the
+ * sandbox is githubSandbox's OWNER/REPO), so the journey's own read back (cloud-github-e2e.sh --agent-pr) judges the
+ * work, as it does a real model's. Leo, 11-30: "id rather we just remove all the true calls to models cuz we've
+ * basically got a handle on what kinds of tools and folders they expect at this point".
+ */
+export function githubAgentTurnScript(): { match: string; steps: Array<Record<string, unknown>> } {
+  const v = (re: string) => `'{{prompt~${re}}}'`;
+  const repo = v("In the GitHub repository ([A-Za-z0-9-]+/[A-Za-z0-9._-]+), using git and gh");
+  const branch = v("create the branch ([A-Za-z0-9._/-]+),");
+  const file = v("add the file ([A-Za-z0-9._/-]+) with");
+  const line = v('with the one line "([A-Za-z0-9 ._-]+)"');
+  const title = v('titled "([A-Za-z0-9 ._-]+)"');
+  const shell = [
+    "set -e; export GIT_TERMINAL_PROMPT=0 GH_PROMPT_DISABLED=1; d=$(mktemp -d); cd \"$d\"",
+    `git clone -q https://github.com/${repo}.git repo`,
+    "cd repo; base=$(git symbolic-ref --short HEAD)",
+    `git checkout -q -b ${branch}`,
+    `f=${file}; mkdir -p "$(dirname "$f")"; printf '%s\\n' ${line} > "$f"; git add "$f"`,
+    `git -c user.name=cmux-agent -c user.email=agent@cmux.invalid commit -q -m ${title}`,
+    `git push -q origin HEAD:refs/heads/${branch}`,
+    `gh pr create --draft --base "$base" --head ${branch} --title ${title} --body 'Opened by the cmux journey (model stub).'`,
+  ].join("; ");
+  return {
+    match: "In the GitHub repository \\S+, using git and gh on this machine",
+    steps: [{ shell }, { text: "{{result.0~(https://github\\.com/\\S+/pull/\\d+)}}" }],
+  };
+}
+
+/**
+ * The stub's turn for the agent-memory codeword row's prompt (cloud-memory-codeword.ts PROMPT): the reply is the codeword
+ * the agent's own instructions carry ({{context}}: the request's system prompt and user messages, where Claude Code puts
+ * the user CLAUDE.md), so the row proves the file reached the agent without a real model. With no CLAUDE.md on the
+ * machine the reply names none, and the row fails as it would with a real model. Leo, 11-30: "id rather we just remove
+ * all the true calls to models cuz we've basically got a handle on what kinds of tools and folders they expect at this
+ * point".
+ */
+export function memoryCodewordTurnScript(): { match: string; steps: Array<Record<string, unknown>> } {
+  return {
+    match: "What is the run codeword in your user instructions\\?",
+    steps: [{ text: "{{context~codeword is ([a-z]+-[a-z]+-[0-9a-f]+)}}" }],
+  };
+}
+
 /** The reserved home chat's prompt: the person's words, then the file the stub's turn reads (journeyReadTurnScript). */
 export const journeyReadPrompt = (prompt: string, file: string) => `${prompt} [journey-read ${file}]`;
 
@@ -4404,6 +4821,17 @@ export const journeyTextPrompt = (prompt: string) => `${prompt} [journey-text]`;
 export function journeyReadFileCommand(cwd: string, nonce: string): string {
   const file = `${cwd}/.journey-${nonce}.txt`;
   return `f=${shq(file)}; printf '%s-tool\\n' ${shq(nonce)} > "$f" && echo "@@file $f"`;
+}
+
+/**
+ * journeyReadFileCommand in the chat's own folder, read in the same guest shell: `acp session info` names the cwd
+ * (a bare path or `cwd<TAB>path`), and the file is written there. `prelude` sets $c to the guest's cmux-tui (GUEST).
+ */
+export function journeyChatFileCommand(prelude: string, session: string, nonce: string): string {
+  return `${prelude}i=$("$c" acp session info ${shq(session)} --fields cwd 2>&1); ` +
+    `d=$(printf '%s\\n' "$i" | sed -n 's/^\\(cwd\t\\)\\{0,1\\}\\(\\/[^[:space:]]*\\)$/\\2/p' | head -n1); ` +
+    `if [ -z "$d" ]; then printf 'no cwd: %s\\n' "$i" | tail -c 200; exit 3; fi; ` +
+    `f="$d/.journey-"${shq(nonce)}".txt"; printf '%s-tool\\n' ${shq(nonce)} > "$f" && echo "@@file $f"`;
 }
 
 /**
@@ -4502,12 +4930,14 @@ export function ownerKindGated(command: string): string {
 
 /**
  * A start behind the owner read, both in one exec ({@link ownerKindGated}). A record that reads owner calls `onOwner`
- * with the read's guest ms and returns the start's answer. Any other answer (not owner yet, or no read) runs `waitKind`,
+ * with the read's guest ms and returns the start's answer. Any other answer (not owner yet, no read, or a throw) runs `waitKind`,
  * the journey's own wait, which fails the run as it did before, and then the start on its own.
  */
 export async function startAfterOwnerKind(exec: Exec, command: string, timeoutMs: number, waitKind: () => Promise<void>, onOwner: (kindMs: number | null) => void): Promise<ExecResult> {
-  const r = await exec(guestTimed(ownerKindGated(command)), timeoutMs);
-  if (/^vm-kind=owner$/m.test(r.stdout)) {
+  // A throw is an answer lost too (a 503 vm_unavailable on a claimed machine's first exec): the owner read then never
+  // answered, so its own wait runs and fails the run under "machine kind owner", naming the machine, as before #60809.
+  const r = await exec(guestTimed(ownerKindGated(command)), timeoutMs).catch(() => null);
+  if (r && /^vm-kind=owner$/m.test(r.stdout)) {
     const m = /@@kind_ms (\d+)/.exec(r.stdout);
     onOwner(m ? Number(m[1]) : null);
     return r;
@@ -4546,6 +4976,9 @@ export function stubCodexAuth(seed = randomBytes(16).toString("hex"), now = new 
   return JSON.stringify({ OPENAI_API_KEY: null, tokens: { id_token: jwt({}), access_token: jwt({ jti: `journeystub-${seed}` }), refresh_token: `journeystub-refresh-${seed}`, account_id: "acct_journeystub" }, last_refresh: now.toISOString() });
 }
 
+/** Where claudeStubSettingsProgram records settings.json's inode and mtime as it wrote them. */
+export const STUB_SETTINGS_STAMP = "/home/cmux/.cmux/journey-stub-settings.stamp";
+
 /**
  * --model stub, Claude: the Python program (argv: the stub's port, then the agent-auth folder) that points Claude Code at the stub through
  * ~/.claude/settings.json ANTHROPIC_BASE_URL and marks the machine's Claude login as its own.
@@ -4565,11 +4998,44 @@ export function claudeStubSettingsProgram(placeholderKey: boolean): string {
     "c.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]",
     ...(placeholderKey ? ["if not pathlib.Path('/home/cmux/.claude/.credentials.json').exists(): c['env'].setdefault('ANTHROPIC_API_KEY', 'journey-stub')"] : []),
     "p.write_text(json.dumps(c))",
+    // The file as the stub left it (inode and mtime): STUB_BYPASS_PROGRAM tells a later writer that replaced it from one
+    // that never kept the base URL (staging journey 46303417140: "settings.json base URL host: (empty)", writer unknown).
+    "st = p.stat()",
+    `s = pathlib.Path(${JSON.stringify(STUB_SETTINGS_STAMP)})`,
+    "s.parent.mkdir(parents=True, exist_ok=True)",
+    "s.write_text('%d %d\\n' % (st.st_ino, st.st_mtime))",
     "d = pathlib.Path(sys.argv[2])",
     "d.mkdir(parents=True, exist_ok=True)",
     "(d / 'claude').write_text('own\\n')",
     "print('stub-ready')",
   ].join("\n");
+}
+
+/**
+ * --model stub, Claude, right before the agent's start: whether ~/.claude/settings.json still names the stub at this
+ * port (prints "@@stub-kept"), else "@@stub-lost", the settings.json file fact STUB_BYPASS_PROGRAM reads (inode and
+ * mtime against the stub's stamp, env key names only), then claudeStubSettingsProgram again so the start reads the
+ * stub. Staging journeys from 2026-11-29 19:44Z (incident hosted#1677) failed every reply with a 401: on a warm spare
+ * whose daemon restarted, settings.json had lost the stub's ANTHROPIC_BASE_URL between the stub step and the start, so
+ * Claude took the machine's own route. The writer is not named yet; the step's detail names how the file changed.
+ */
+export function stubSettingsKeepProgram(port: string, placeholderKey: boolean): string {
+  const settings = "/home/cmux/.claude/settings.json";
+  return (
+    `if python3 -I -c 'import json,sys; sys.exit(0 if (json.load(open(sys.argv[1])).get("env") or {}).get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:" + sys.argv[2] else 1)' ${settings} ${shq(port)} 2>/dev/null; ` +
+    `then echo "@@stub-kept"; else echo "@@stub-lost"; ` +
+    `echo "settings.json file: $(stat -c '%i %Y' ${settings} 2>/dev/null || echo missing), stub wrote $(head -c 64 ${STUB_SETTINGS_STAMP} 2>/dev/null | tr -d '\\n' || true), env keys $(python3 -I -c 'import json,sys; print(",".join(sorted((json.load(open(sys.argv[1])).get("env") or {}).keys())) or "none")' ${settings} 2>/dev/null)"; ` +
+    `python3 - ${shq(port)} ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(placeholderKey)}\nPY\nfi`
+  );
+}
+
+/** stubSettingsKeepProgram's output as a step detail: kept, or lost and re-pointed with settingsRewrite's cause. */
+export function stubSettingsKeepDetail(stdout: string, port: string): { ok: boolean; detail: string } {
+  if (stdout.includes("@@stub-kept")) return { ok: true, detail: `settings.json still names the stub at 127.0.0.1:${port}` };
+  if (!stdout.includes("@@stub-lost")) return { ok: false, detail: `the check did not run: ${stdout.trim().slice(-200)}` };
+  const why = settingsRewrite(stdout).replace(/^; /, "") || "how it changed is unread";
+  if (!stdout.includes("stub-ready")) return { ok: false, detail: `settings.json lost the stub's base URL (${why}) and pointing it back failed: ${stdout.trim().slice(-200)}` };
+  return { ok: true, detail: `settings.json had lost the stub's base URL (${why}); pointed it back at 127.0.0.1:${port} before the start` };
 }
 
 /**
@@ -4666,6 +5132,38 @@ export function judgeStubCredentials(rows: { cred_sha256?: string; tools?: strin
   return { detail: `${all}: ${chat.length} chat turns, each with the launch credential (SHA-256 match)${side.length ? `; ${side.length} side requests, ${routed} of them on the machine's model route` : ""}` };
 }
 
+/** The key claudeStubSettingsProgram puts in settings.json when the journey passes no login. */
+export const STUB_PLACEHOLDER_KEY = "journey-stub";
+
+/**
+ * --stub-login none (team mode): every stub-logged model request carried the machine's own route key (the model-route
+ * placeholder or the stub settings' placeholder), so no person's login was used; a request with another credential
+ * or none fails, naming how many.
+ */
+export function judgeStubNoLogin(rows: { cred_sha256?: string }[]): { error?: string; detail: string } {
+  const sha = (v: string) => createHash("sha256").update(v).digest("hex");
+  const plane = sha(MODEL_PLANE_PLACEHOLDER);
+  const stub = sha(STUB_PLACEHOLDER_KEY);
+  if (!rows.length) return { error: "the stub logged no model request", detail: "" };
+  const onPlane = rows.filter((x) => x.cred_sha256 === plane).length;
+  const onStub = rows.filter((x) => x.cred_sha256 === stub).length;
+  const other = rows.length - onPlane - onStub;
+  if (other) return { error: `${other} of ${rows.length} model requests carried a credential other than the machine's own route key (no login was passed)`, detail: "" };
+  return { detail: `${rows.length} model requests, no person's login: ${onPlane} on the machine's model-route placeholder, ${onStub} on the stub settings' placeholder key` };
+}
+
+/**
+ * `--agent claude/MODEL` with --model stub: the model each chat turn (a streamed request offering tools, not a side
+ * request) asked the stub for must be the one asked; side requests (titles, topics) may use another.
+ */
+export function stubSessionModelVerdict(rows: { model?: string | null; tools?: string[]; side?: boolean; stream?: boolean }[], asked: string): { error?: string; detail: string } {
+  const chat = rows.filter((x) => x.stream && !x.side && (x.tools ?? []).length > 0);
+  if (!chat.length) return { error: `the stub logged no chat turn to read the model from (asked ${asked})`, detail: "" };
+  const wrong = [...new Set(chat.map((x) => String(x.model ?? "")).filter((m) => m !== asked))];
+  if (wrong.length) return { error: `asked ${asked}, a chat turn asked the stub for ${wrong.join(", ")}`, detail: "" };
+  return { detail: `${asked}: each of ${chat.length} chat turns asked the stub for it` };
+}
+
 /**
  * Which Claude processes on the machine could send a credential: each one's command (cut short) and which provider
  * names its env sets (names only, never a value).
@@ -4685,11 +5183,22 @@ export const STUB_BYPASS_PROGRAM =
   `[ -e /etc/cmux/model-plane.env ] && echo "model-plane.env present" || echo "model-plane.env absent"; ` +
   `echo "vm-kind $(head -c 32 /etc/cmux/vm-kind 2>/dev/null | tr -d '[:space:]'), claude choice $(head -c 16 ${GUEST_AGENT_AUTH_DIR}/claude 2>/dev/null | tr -d '[:space:]')"; ` +
   `echo "settings.json base URL host: $(grep -oE '"ANTHROPIC_BASE_URL": *"[a-z]+://[^/"]+' /home/cmux/.claude/settings.json 2>/dev/null | sed -E 's#.*://##')"; ` +
+  // Inode and mtime now, against the stub's stamp: a changed inode is a writer that replaced the file after the stub
+  // step; the env key names (names only, never a value) say what that writer kept.
+  `echo "settings.json file: $(stat -c '%i %Y' /home/cmux/.claude/settings.json 2>/dev/null || echo missing), stub wrote $(head -c 64 ${STUB_SETTINGS_STAMP} 2>/dev/null | tr -d '\\n' || true), env keys $(python3 -I -c 'import json,sys; print(",".join(sorted((json.load(open(sys.argv[1])).get("env") or {}).keys())) or "none")' /home/cmux/.claude/settings.json 2>/dev/null)"; ` +
+  // Managed settings outrank every other source, a --settings flag included (acpmux claude_cloud_auth.rs): the image's
+  // edge route there sends a stub chat to a real model while settings.json still names the stub (run 46408742691).
+  `echo "managed settings base URL host: $(grep -oE '"ANTHROPIC_BASE_URL": *"[a-z]+://[^/"]+' /etc/claude-code/managed-settings.json 2>/dev/null | sed -E 's#.*://##' || true)"; ` +
   `n=0; for d in /proc/[0-9]*; do [ -O "$d" ] || continue; ` +
   `c=$(tr '\\0\\n' '  ' < "$d/cmdline" 2>/dev/null | cut -c1-60); ` +
   `printf '%s\\n' "$c" | grep -qE '(^|/)claude( |$)|claude-(agent|code)' || continue; ` +
   `e=$(tr '\\0' '\\n' < "$d/environ" 2>/dev/null); ` +
-  `echo "pid \${d#/proc/}: $c :: $(printf '%s\\n' "$e" | grep -oE '^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)=' | tr -d = | tr '\\n' ' ')base host $(printf '%s\\n' "$e" | sed -nE 's#^ANTHROPIC_BASE_URL=[a-z]+://([^/]+).*#\\1#p')"; ` +
+  // A launch --settings flag (acpmux apply_team, apply_machine_login) sits past the 60-character cut: name whether one
+  // is there and the host its ANTHROPIC_BASE_URL sets ("empty" when it blanks it), never a value past the host.
+  `f=$(tr '\\0' '\\n' < "$d/cmdline" 2>/dev/null | grep -A1 -x -- '--settings' | tail -n +2 | head -1); ` +
+  `if [ -z "$f" ]; then fs="none"; else fh=$(printf '%s' "$f" | grep -oE '"ANTHROPIC_BASE_URL": *"[^"]*' | sed -E 's#.*"##; s#^[a-z]+://##; s#/.*##'); ` +
+  `case "$f" in *ANTHROPIC_BASE_URL*) fs="base \${fh:-empty}";; *) fs="no base";; esac; fi; ` +
+  `echo "pid \${d#/proc/}: $c :: $(printf '%s\\n' "$e" | grep -oE '^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)=' | tr -d = | tr '\\n' ' ')base host $(printf '%s\\n' "$e" | sed -nE 's#^ANTHROPIC_BASE_URL=[a-z]+://([^/]+).*#\\1#p'), settings flag $fs"; ` +
   `n=$((n + 1)); [ "$n" -ge 6 ] && break; done; true`;
 
 /**
@@ -4706,8 +5215,28 @@ export function stubRouteVerdict(facts: string, launchCredential: boolean): stri
   else if (launchCredential && !procs.some((l) => /CLAUDE_CODE_OAUTH_TOKEN/.test(l.split(" :: ")[1] ?? ""))) {
     causes.push("Claude's process holds no CLAUDE_CODE_OAUTH_TOKEN: the start's launch credential did not reach the agent (a warm or reused agent, or the daemon dropped it), not an expired test-account login");
   }
-  if (!settingsHost.startsWith("127.0.0.1")) causes.push(`settings.json's base URL is ${settingsHost || "unset"}, not the stub: Claude took the machine's model route`);
+  const managedHost = /managed settings base URL host: ([^\s;]*)/.exec(facts)?.[1] ?? "";
+  if (managedHost && !managedHost.startsWith("127.0.0.1")) causes.push(`managed settings route Claude to ${managedHost}, which outranks settings.json's stub`);
+  const flagHosts = procs.map((l) => /settings flag base ([^\s;]*)/.exec(l)?.[1]).filter((h): h is string => Boolean(h) && !h!.startsWith("127.0.0.1"));
+  if (flagHosts.length) causes.push(`Claude's launch --settings flag sets its base URL to ${[...new Set(flagHosts)].join(", ")}, which outranks settings.json's stub (acpmux apply_team or apply_machine_login)`);
+  if (!settingsHost.startsWith("127.0.0.1")) causes.push(`settings.json's base URL is ${settingsHost || "unset"}, not the stub: Claude took the machine's model route${settingsRewrite(facts)}`);
   return causes.length ? `cause: ${causes.join("; ")}` : "cause: unknown (Claude held the launch credential and the stub's base URL)";
+}
+
+/**
+ * Why settings.json lost the stub, from STUB_BYPASS_PROGRAM's "settings.json file: INODE MTIME, stub wrote INODE MTIME,
+ * env keys K,..." fact: replaced by a later writer (another inode), edited in place after the stub (same inode, newer
+ * mtime), gone, or as the stub left it. Empty when the fact is not there (an older guest read).
+ */
+export function settingsRewrite(facts: string): string {
+  const m = /settings\.json file: (missing|(\d+) (\d+)), stub wrote ((\d+) (\d+))?, env keys ([^;\n]*)/.exec(facts);
+  if (!m) return "";
+  const keys = m[7].trim() || "unread";
+  if (m[1] === "missing") return "; settings.json is gone";
+  if (!m[4]) return `; no stub stamp on the machine (env keys now: ${keys})`;
+  if (m[2] !== m[5]) return `; settings.json was replaced after the stub step (inode ${m[5]} -> ${m[2]}, ${Number(m[3]) - Number(m[6])} s later), env keys now: ${keys}`;
+  if (m[3] !== m[6]) return `; settings.json was edited in place after the stub step (${Number(m[3]) - Number(m[6])} s later), env keys now: ${keys}`;
+  return `; settings.json is as the stub left it (env keys: ${keys})`;
 }
 
 /**
@@ -4731,6 +5260,50 @@ export function startsOnLaunchCredential(o: { modelStub: boolean; provider?: str
 export function loginPathAfterClaim(o: { receipt: boolean; launchCredential: boolean; launchOnMiss: boolean }): "receipt" | "launch" | "copy" {
   if (o.receipt) return "receipt";
   return o.launchCredential || o.launchOnMiss ? "launch" : "copy";
+}
+
+/**
+ * The app's re-send when its link to the machine comes back (CloudAgentCredentials.linkReturned): the machine paused
+ * and resumed, its acpmux restarted and forgot the chat's credential (memory only), and the owner's Mac sends it again,
+ * `agent/credentials.update {sessionId, env}` on the machine's acpmux socket as the guest cmux-tui's
+ * `agent-session-credentials` relays it. The value goes on stdin, never on a command line.
+ */
+export function launchCredentialResendProgram(sessionId: string, name: string, value: string): string {
+  const params = JSON.stringify({ sessionId, env: { [name]: value } });
+  return `python3 -I - <<'CMUX_JOURNEY_RESEND'
+import json, os, socket, sys
+params = json.loads(${JSON.stringify(params)})
+home = os.environ.get('HOME') or '/home/cmux'
+paths = [p for p in (os.environ.get('ACPMUX_SOCKET'), home + '/.cmux/acpmux/acpmux.sock', home + '/.acpmux/acpmux.sock') if p]
+def call(f, s, i, method, p):
+    s.sendall((json.dumps({'jsonrpc': '2.0', 'id': i, 'method': method, 'params': p}) + '\\n').encode())
+    while True:
+        line = f.readline()
+        if not line:
+            raise RuntimeError(method + ': the daemon closed the connection')
+        m = json.loads(line)
+        if m.get('id') == i:
+            if m.get('error'):
+                raise RuntimeError(method + ': ' + json.dumps(m['error'])[:400])
+            return m.get('result')
+errors = []
+for path in paths:
+    if not os.path.exists(path):
+        continue
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(110)
+        s.connect(path)
+        f = s.makefile('r')
+        call(f, s, 1, 'initialize', {'protocolVersion': 1, 'clientCapabilities': {}, 'clientInfo': {'name': 'cloud-journey', 'version': '1'}})
+        r = call(f, s, 2, 'agent/credentials.update', params)
+        print('@@resent ' + str((r or {}).get('restart')))
+        sys.exit(0)
+    except Exception as e:
+        errors.append(path + ': ' + str(e))
+print('@@noresend ' + ('; '.join(errors) or 'no acpmux socket at ' + ', '.join(paths)))
+sys.exit(1)
+CMUX_JOURNEY_RESEND`;
 }
 
 /**
@@ -4863,6 +5436,11 @@ if sid is not None:
     if trace:
         meta['traceId'] = trace
     deadline = time.monotonic() + RETRY_S
+    # Whether acpmux restarted under this prompt. Its stop ends the turn the cut prompt was in, so the resend can
+    # answer reason "stopped" ("the turn was stopped before this prompt reached the agent", run 46442117519): the
+    # prompt never ran, so it is sent once more under a second promptId, also the session name's (the first is spent on
+    # the stopped turn), so a re-run of the start still never runs it twice.
+    restarted = False
     while True:
         try:
             if s is None:
@@ -4886,12 +5464,18 @@ if sid is not None:
                     if m.get('error'):
                         err = m['error']
                         text = 'session/prompt: ' + json.dumps(err)[:400]
+                        if restarted and (err.get('data') or {}).get('reason') == 'stopped':
+                            pid = str(uuid.uuid5(uuid.NAMESPACE_URL, 'cmux-journey-first-prompt-reissue:' + params['_meta']['acpmux']['name']))
+                            meta['acpmux']['promptId'] = pid
+                            mark('prompt_reissued')
+                            raise Retryable(text)
                         raise (Retryable if restarting(err) else RuntimeError)(text)
                     break
             mark('prompt_accepted')
             print('@@prompted', flush=True)
             sys.exit(0)
         except Retryable as e:
+            restarted = True
             if time.monotonic() >= deadline:
                 print('@@noprompt ' + str(e))
                 sys.exit(2)
@@ -5230,7 +5814,66 @@ export function ownNamedMachines(rows: any[], tag: string, opts: { kept?: boolea
   const names = new Set(([false, true, "day"] as JourneyLength[]).flatMap((long) => [autoMachineName(tag, long), `${autoMachineName(tag, long)} gateway`, `${autoMachineName(tag, long)} cold`]));
   if (opts.kept) names.add(`cloud journey ${tag}`).add(`cloud journey ${tag} gateway`);
   const exclude = new Set([...(opts.exclude ?? [])].filter((id): id is string => typeof id === "string" && id !== ""));
-  return rows.filter((r) => names.has(r?.name) && r.status !== "deleted" && r.status !== "deleting" && !exclude.has(String(r.id ?? r.machine_id ?? "")));
+  // A CI run's names also carry its run (journeyRunSuffix): the same names with ` gh<run>-<attempt>` after the length.
+  const own = (name: unknown) => typeof name === "string" && (names.has(name) || names.has(name.replace(RUN_SUFFIX_IN_NAME, "")));
+  return rows.filter((r) => own(r?.name) && r.status !== "deleted" && r.status !== "deleting" && !exclude.has(String(r.id ?? r.machine_id ?? "")));
+}
+
+/**
+ * The GitHub run a CI journey's machines name (` gh<run id>-<attempt>`, after the length, before ` gateway`/` cold`),
+ * or "" outside Actions. The production journey team (20 machines, paused ones counted) sat full at 20 of 20 on
+ * 2026-11-30 while its time-based sweep (SHORT_JOURNEY_MS) still waited on each leftover, and 3 of a day's 33 red
+ * runs failed on it: a machine named by its run is a leftover as soon as that run has finished
+ * (finishedRunMachines), whatever its age, and the workflow's always() step deletes a run's own by tag.
+ */
+export function journeyRunSuffix(env: Record<string, string | undefined> = process.env): string {
+  const run = env.GITHUB_RUN_ID ?? "";
+  const attempt = env.GITHUB_RUN_ATTEMPT || "1";
+  return env.GITHUB_ACTIONS === "true" && /^\d{1,20}$/.test(run) && /^\d{1,4}$/.test(attempt) ? ` gh${run}-${attempt}` : "";
+}
+const RUN_SUFFIX_IN_NAME = / gh\d{1,20}-\d{1,4}(?= |$)/;
+const RUN_NAMED = /^cloud journey auto jr-[0-9a-z]+(?: long| day)? gh(\d{1,20})-(\d{1,4})(?: \S.*)?$/;
+
+/**
+ * The machines on ROWS whose name says a finished GitHub run made them: an earlier attempt of this run, or another
+ * run `runDone` reads as completed. A run it cannot read (null) and one still going keep theirs; deleted and deleting
+ * rows are left out. Only names a deleting journey run gives (RUN_NAMED) are ever picked.
+ */
+export async function finishedRunMachines(rows: any[], self: { run: string; attempt: number } | null, runDone: (run: string) => Promise<boolean | null>): Promise<StaleMachine[]> {
+  const verdicts = new Map<string, Promise<boolean | null>>();
+  const out: StaleMachine[] = [];
+  for (const r of rows) {
+    if (!r || r.status === "deleted" || r.status === "deleting") continue;
+    const m = RUN_NAMED.exec(typeof r.name === "string" ? r.name : "");
+    if (!m) continue;
+    const [run, attempt] = [m[1], Number(m[2])];
+    let done: boolean | null;
+    if (self && run === self.run) done = attempt < self.attempt;
+    else {
+      if (!verdicts.has(run)) verdicts.set(run, runDone(run).catch(() => null));
+      done = await verdicts.get(run)!;
+    }
+    if (done !== true) continue;
+    const id = String(r.id ?? r.machine_id ?? "");
+    if (id) out.push({ id, name: r.name, status: String(r.status ?? "?"), created: typeof r.created_at === "number" ? new Date(r.created_at).toISOString() : "?" });
+  }
+  return out;
+}
+
+/** Whether a GitHub Actions run of this repository has finished (GET /repos/R/actions/runs/ID), or null unread. */
+export async function githubRunDone(run: string, env: Record<string, string | undefined> = process.env, fetchFn: typeof fetch = fetch): Promise<boolean | null> {
+  const token = env.GH_TOKEN || env.GITHUB_TOKEN;
+  const repo = env.GITHUB_REPOSITORY;
+  if (!token || !repo || !/^\d{1,20}$/.test(run)) return null;
+  const r = await fetchFn(`${env.GITHUB_API_URL || "https://api.github.com"}/repos/${repo}/actions/runs/${run}`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  // 404 is unread, not finished: another repository's journey (cmux-platform's journey-live runs this script) names
+  // its own runs, which this repository does not have.
+  if (!r.ok) return null;
+  const body = (await r.json()) as { status?: unknown };
+  return body.status === "completed" ? true : typeof body.status === "string" ? false : null;
 }
 /**
  * How old a short run's own machine (`cloud journey auto jr-<tag>`, no ` long`) is when the sweep takes it, in any state
@@ -5298,7 +5941,8 @@ export function strandedGatewayMode(body: any): boolean {
  * ("offline") instead of setting it off: the heal that set it off during the 11-27 gateway outage left the team off
  * after the gateway came back, and every later real leg read "has no model route" (run 46059370159). Any other run
  * sets a stranded team back to off ("off", #61939) and leaves the rest alone ("keep").
- * A model stub run (`stub`) sets gateway mode off even with a gateway online, and puts it back at cleanup: its chat
+ * A model stub run (`stub`) sets gateway mode off even with a gateway online (put back at cleanup as gatewayModeRestore
+ * says): its chat
  * machine, made while the team is in gateway mode, sent the acpmux-started Claude to the team's route
  * (coderouter.cmux.internal), never settings.json's stub endpoint, so the stub logged 0 turn requests. Since the
  * real leg with no login (#63318) leaves the shared production team in gateway mode, every hourly claude stub leg
@@ -5314,6 +5958,40 @@ export function gatewayModeAction(body: unknown, gatewayOnly: boolean, stub = fa
     return g.online === true ? "keep" : "offline";
   }
   return strandedGatewayMode(body) ? "off" : "keep";
+}
+
+/**
+ * The gateway mode a run puts back at cleanup ("team gateway mode restored"), or null to leave the team as the run
+ * left it. The shared production team rests in off mode, so the hourly legs stop churning its spares: every switch
+ * into gateway mode remakes the spares made with no rule (CloudDO.remakeUnruledSpares), and in off mode a spare made in
+ * gateway mode is passed over as gateway_rule, so a team flipped off and back on every run never had a spare its next
+ * claim could take. All 10 stub runs 46444054979..46484461974 read "was gateway; set to off ... restored at cleanup",
+ * none claimed a spare (`gateway_rule`, `fill_stuck`), and each paid a cold create (6-130 s) after a 165-176 s warm.
+ * - A run that set gateway mode itself (its only model route is the gateway) puts back what it found.
+ * - A model stub run that set it off never puts it back, gateway online or not: the stub legs overlap (Claude hourly,
+ *   Codex every 15 minutes), and one leg's restore at its cleanup put the shared team back in gateway mode while the
+ *   other leg was between its own "set to off" and its create. That leg's machine was made in gateway mode, its
+ *   Claude took the team's route instead of the stub, and the turn reached a real model upstream (2026-11-30 22:58Z run
+ *   46526655218: "was gateway (gateway online); set to off ... gateway restored at cleanup", then 300 s of HTTP 429
+ *   with the stub logging 0 requests; 4 of a day's 33 red runs). A run that needs gateway mode sets it itself
+ *   (gatewayModeAction), so leaving it off takes nothing from one; and the stub leg sets it off again right before
+ *   its create (stubGatewayRecheck).
+ */
+export function gatewayModeRestore(body: unknown, action: "keep" | "off" | "gateway" | "offline", _stub = false): string | null {
+  const g = (body as { gateway?: { mode?: unknown; online?: unknown } } | null)?.gateway;
+  const mode = g && typeof g === "object" && typeof g.mode === "string" ? g.mode : "off";
+  if (action === "gateway") return mode;
+  return null;
+}
+
+/**
+ * A model stub leg's second look at its team's gateway mode, right before its create (after the minutes the preclaim
+ * wait may take): "off" when something put the team back in gateway mode since the run set it off (the run sets it
+ * off again, so the chat machine is made in off mode and its Claude asks the stub), else "keep".
+ */
+export function stubGatewayRecheck(body: unknown): "keep" | "off" {
+  const g = (body as { gateway?: { mode?: unknown } } | null)?.gateway;
+  return g && typeof g === "object" && g.mode === "gateway" ? "off" : "keep";
 }
 
 export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS, longMs = LONG_JOURNEY_MS, shortMs = SHORT_JOURNEY_MS, dayMs = DAY_JOURNEY_MS): StaleMachine[] {
@@ -5341,6 +6019,37 @@ export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STAL
     const id = String(r.id ?? r.machine_id ?? "");
     const created = typeof r.created_at === "number" ? new Date(r.created_at).toISOString() : new Date(started).toISOString();
     if (id) out.push({ id, name, status: String(r.status ?? "?"), created });
+  }
+  return out;
+}
+
+/** The name cmux-platform placement gives a machine it makes for a client key (spares, warm fills): cmux-sha256([team, clientKey])[:40]. */
+export const PLACEMENT_NAME = /^cmux-[0-9a-f]{40}$/;
+/**
+ * The placement-named machines (PLACEMENT_NAME) on the production probe account that outlived every run that could
+ * use them: made more than `maxAgeMs` ago (STALE_JOURNEY_MS, past every job that runs a journey there; cmuxterm-hq's
+ * probe reaper takes the same names at the same 180 min) and with no activity in the last IDLE_JOURNEY_MS (a row
+ * with no activity time counts as idle). A failed one is dead whatever its activity. Each run's warm (--preclaim-login,
+ * the app's warm-spare) scopes its spare to the run's own install, so a fill the warm started for a run that then
+ * went cold is never claimed by a later run, and nothing deleted it: the account's team filled with them (run
+ * 46569132736, journey-production: quota_headroom used 8/5, held by 18 live `cmux-<40 hex>` machines aged 3.4-3.7 h,
+ * running with no activity time, paused or failed) while the sweep took only `cloud journey auto jr-*` names.
+ * The account is the journeys' alone, so this name is no person's machine there; the journey runs it only on prod.
+ */
+export function stalePlacementMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS): StaleMachine[] {
+  const at = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : NaN);
+  const out: StaleMachine[] = [];
+  for (const r of rows) {
+    if (!r || r.status === "deleted" || r.status === "deleting") continue;
+    const name = typeof r.name === "string" ? r.name : "";
+    if (!PLACEMENT_NAME.test(name)) continue;
+    const made = at(r.created_at);
+    // No creation time, no age: never picked.
+    if (!Number.isFinite(made) || nowMs - made <= maxAgeMs) continue;
+    const active = at(r.last_active_at);
+    if (r.status !== "failed" && Number.isFinite(active) && nowMs - active <= IDLE_JOURNEY_MS) continue;
+    const id = String(r.id ?? r.machine_id ?? "");
+    if (id) out.push({ id, name, status: String(r.status ?? "?"), created: new Date(made).toISOString() });
   }
   return out;
 }
@@ -5492,8 +6201,12 @@ async function appCliJourney(cli: string, socket: string | undefined, J: Journey
   let before: string[] | null = null;
   let createRan = false;
   let machine: string | null = null;
+  // The machine `cmux chat --on auto` placed the chat on, when it was a new one: deleted at the end as `machine` is.
+  let autoMachine: string | null = null;
+  let signedInAt = 0;
   try {
     await J.step("app cli: signed in (cloud list-machines)", async () => {
+      signedInAt = Date.now();
       const r = must("cloud list-machines", run(["cloud", "list-machines", "--json"], 60_000));
       if (r.json?.account?.signed_in !== true) throw new Error("the app is not signed in (account.signed_in is not true)");
       return { value: null, detail: `${(r.json.machines ?? []).length} machines; ${where(r.json.account)}` };
@@ -5534,7 +6247,35 @@ async function appCliJourney(cli: string, socket: string | undefined, J: Journey
       const stages = r.json?.stages && typeof r.json.stages === "object" ? ` stages ${JSON.stringify(r.json.stages)}` : "";
       return { value: null, detail: `${reply.slice(0, 280)}${stages}` };
     });
+    // Leo, 2026-11-29: "what's our time until useful work can exist without your computer being up?" The person's
+    // `cmux chat --on auto` (auto_place: here or a new Cloud VM) from the sign-in check to the first tool call the
+    // chat ran on the VM, by the VM's own journal read with `cloud exec` (cloud-chaos.ts signInToFirstToolCall).
+    const auto = await J.step("app cli: chat --on auto --wait", async () => {
+      const ids = listIds();
+      const r = must("chat --on auto", run(["chat", "--on", "auto", "--agent", agent, "--wait", "--timeout", "600", "--timings", "--json", "--", prompt], 700_000));
+      const id = String(r.json?.machine_id ?? "");
+      const session = String(r.json?.session_id ?? "");
+      if (id && ids && !ids.includes(id)) autoMachine = id;
+      const stages = r.json?.stages && typeof r.json.stages === "object" ? ` stages ${JSON.stringify(r.json.stages)}` : "";
+      return { value: { id, session }, detail: `${id ? `machine ${id}${autoMachine ? " (new)" : ""}` : "placed here (no machine id)"}, session ${session || "?"}${stages}` };
+    }).catch(() => null);
+    if (!auto || !auto.id || !auto.session) J.skip("useful work: sign-in to first tool call (app cli, chat --on auto)", !auto ? "`cmux chat --on auto` failed" : "auto placed the chat here, not on a VM: nothing ran without this computer");
+    else {
+      const autoExec = async (command: string, timeoutMs = 60_000) => {
+        const r = run(["cloud", "exec", "--target", `machine:${auto.id}`, "--command", command], timeoutMs);
+        return { code: r.code, stdout: r.stdout, stderr: r.stderr };
+      };
+      const first = await signInToFirstToolCall(autoExec, GUEST, auto.session, signedInAt);
+      J.record({ step: "useful work: sign-in to first tool call (app cli, chat --on auto)", status: first.ms === null ? "skip" : "pass", ms: first.ms ?? 0, detail: first.detail });
+    }
   } finally {
+    if (autoMachine) {
+      const id = autoMachine;
+      await J.step("app cli: cloud kill-machine (chat --on auto's)", async () => {
+        must("cloud kill-machine", run(["cloud", "kill-machine", "--target", `machine:${id}`, "--confirm", "--json"], 120_000));
+        return { value: null, detail: id };
+      }).catch(() => undefined);
+    }
     if (!machine && createRan) {
       const prior = before as string[] | null; // set inside the create step's closure
       await J.step("app cli: no machine id to delete", async () => {
@@ -5881,13 +6622,29 @@ export async function freshAccountSignUp(stackName: StackName, identity = freshA
  * 56 to 70 min after its sign-in); the resume matrix signs in again past this age, before a sample starts. */
 export const RESIGN_AFTER_MS = 30 * 60_000;
 
-/** The Stack password sign-in the journey uses: the agent test account's access token. */
-export async function passwordSignIn(stack: (typeof STACK)[StackName], email: string, password: string): Promise<{ access: string; refresh: string }> {
-  const r = await http("POST", `${STACK_API}/api/v1/auth/password/sign-in`, { email, password }, {
-    "x-stack-access-type": "client",
-    "x-stack-project-id": stack.project,
-    ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
-  });
+/**
+ * How long a sign-in Stack answered 429 waits before the next attempt (`attempt` counts from 1): its Retry-After when it
+ * sends seconds, else 2 s, 4 s, 8 s, ..., at most 30 s. The agent test account is signed in by many CI jobs at once, and
+ * the Forum two-owner run's cleanup got four 429s in a row (job 142442882203, 2026-12-01), so its machines leaked.
+ */
+export function signInRetryDelayMs(attempt: number, retryAfter: string | null | undefined): number {
+  const seconds = Number(retryAfter);
+  if (retryAfter && Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds, 30) * 1000;
+  return Math.min(2 ** attempt, 30) * 1000;
+}
+
+/** The Stack password sign-in the journey uses: the agent test account's access token. A 429 waits and asks again. */
+export async function passwordSignIn(stack: (typeof STACK)[StackName], email: string, password: string, attempts = 5): Promise<{ access: string; refresh: string }> {
+  let r: Answer;
+  for (let attempt = 1; ; attempt++) {
+    r = await http("POST", `${STACK_API}/api/v1/auth/password/sign-in`, { email, password }, {
+      "x-stack-access-type": "client",
+      "x-stack-project-id": stack.project,
+      ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
+    });
+    if (r.status !== 429 || attempt >= attempts) break;
+    await new Promise((resolve) => setTimeout(resolve, signInRetryDelayMs(attempt, r.headers?.get("retry-after"))));
+  }
   if (r.status !== 200 || typeof r.body.access_token !== "string") {
     const code = String(r.body.code ?? "");
     // A pair from another Stack project (the repository's dev pair against prod) fails this way (cmux#35703).
@@ -6199,9 +6956,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const signIn = argValue("--sign-in", argv) ?? "password";
   if (signIn !== "password" && signIn !== "oidc") throw new Error(`--sign-in ${signIn}: password or oidc`);
   const freshAccount = argv.includes("--fresh-account");
+  // --first-run: the first-run receipts leg after the first exec (cloud-journey-first-run.ts).
+  const firstRun = argv.includes("--first-run");
   if (freshAccount && signIn !== "password") throw new Error("--fresh-account signs up and in with a password: drop --sign-in oidc");
   // When the password sign-in ran: the resume matrix signs in again once it is RESIGN_AFTER_MS old.
   let signedInAt = 0;
+  // When this run's sign-in began (epoch ms), for "useful work: sign-in to first tool call (VM)"; 0: no sign-in ran.
+  let signInStartedAt = 0;
   // --machines (list) and --delete-ids (delete exact ids): the operator's leaked-machine cleanup, no journey.
   if (argv.includes("--machines") || argv.includes("--delete-ids")) return machinesMode(argv, backend, email, password, team);
   // --delete-kept ID: delete one machine a --keep run of this account made (named `cloud journey jr-...`), and nothing else.
@@ -6211,7 +6972,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const cleanupWakeRecord = argValue("--cleanup-wake-record", argv);
   if (cleanupWakeRecord !== undefined) return cleanupWakeMode(cleanupWakeRecord, backend, email, password, team);
   const cleanupTag = argValue("--cleanup-tag", argv);
-  if (cleanupTag !== undefined) return cleanupTagMode(cleanupTag, backend, email, password, team, argv.includes("--kept"));
+  if (cleanupTag !== undefined) return cleanupTagMode(cleanupTag, backend, email, password, team, argv.includes("--kept"), signIn);
   const agent = argValue("--agent", argv) ?? "claude";
   const prompt = argValue("--prompt", argv) ?? "Reply with one short sentence that names the planet you are on.";
   const chatBudget = Number(argValue("--chat-timeout", argv) ?? 300) * 1000;
@@ -6249,6 +7010,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // --chaos: after the carrier dial, the chaos leg (cloud-chaos.ts) on this machine; --chaos-probe-out FILE writes it
   // as one synthetic-probe row (--chaos-probe NAME, default cloud-carrier-chaos-<backend>).
   const chaos = argv.includes("--chaos");
+  // --mac-back N: the Mac side cut mid-turn N times and each reconnect timed to the client holding the turn the VM
+  // finished alone (cloud-chaos.ts macComesBack). --useful-work-log FILE: each run's useful-work samples appended
+  // (jsonl) and the earlier ones folded into the summary's p50 and p95.
+  const macBackN = Number(argValue("--mac-back", argv) ?? 0);
+  if (!Number.isInteger(macBackN) || macBackN < 0 || macBackN > 100) throw new Error("--mac-back takes a sample count 0..100");
+  const usefulLog = argValue("--useful-work-log", argv);
   // --resume-matrix 5,30,300,900,3600: after the chaos leg, this machine paused and woken --resume-n times (default 20)
   // per pause length and per arm (--resume-arms, default direct,platform,send), each wake timed from its event to the
   // resume's answer, the guest running, the relay registered and the reply's first byte (cloud-resume-matrix.ts).
@@ -6272,6 +7039,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (wakeScope && (wakeEchoN < 1 || keep || preclaim || argv.includes("--app-cli"))) throw new Error("--wake-cleanup-record requires a new wake-echo machine");
   const wakeEchoHoldMs = Number(argValue("--wake-echo-hold", argv) ?? 5) * 1000;
   const wakeEchoDeadline = argValue("--wake-echo-deadline", argv);
+  // --wake-echo-provider-poll MS (diagnostic, off by default): each cycle also reads the provider's own state of the VM
+  // (cmux-vm GET /v1/vms/{id}, a live Freestyle read) every MS from just before the pause until the start answers.
+  const wakeEchoProviderPollMs = Number(argValue("--wake-echo-provider-poll", argv) ?? 0);
+  if (!Number.isInteger(wakeEchoProviderPollMs) || (wakeEchoProviderPollMs !== 0 && (wakeEchoProviderPollMs < 50 || wakeEchoProviderPollMs > 10_000))) throw new Error("--wake-echo-provider-poll takes 50..10000 ms");
   const resumeFill = Number(argValue("--resume-fill", argv) ?? 0);
   if (!Number.isFinite(resumeFill) || resumeFill < 0 || resumeFill > 80) throw new Error("--resume-fill must be 0..80 percent");
   // --resume-deadline EPOCH_S: the matrix takes no sample it cannot finish by then (each pause length its even share of
@@ -6301,6 +7072,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const modelStub = argValue("--model", argv) === "stub";
   // --stub-replay (or CMUX_JOURNEY_STUB_REPLAY): the stub answers its first model request after a captured real time
   // to first token (journeyStubScript), so the stub leg's create_to_first_text has a real-sized model term.
+  // --stub-login none: a stub run with no login of the person's (team mode), as the matrix's sr2 row signs in.
+  const stubLoginArg = argValue("--stub-login", argv) ?? "made-up";
+  if (stubLoginArg !== "made-up" && stubLoginArg !== "none") throw new Error(`--stub-login ${stubLoginArg}: made-up or none`);
+  if (stubLoginArg === "none" && !modelStub) throw new Error("--stub-login needs --model stub");
+  if (stubLoginArg === "none" && agent.split("/")[0] !== "claude") throw new Error("--stub-login none: Claude only (a Codex stub leg needs its made-up auth.json)");
+  const stubNoLogin = stubLoginArg === "none";
   const stubReplay = modelStub ? parseStubReplay(argValue("--stub-replay", argv) ?? process.env.CMUX_JOURNEY_STUB_REPLAY) : null;
   const gatewayCmux = argValue("--gateway", argv);
   const gatewayLocal = argValue("--gateway-local", argv);
@@ -6326,7 +7103,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // Every slot spent: team mode (no login of its own), the app's default for a person, instead of no run at all.
   const claudeTeam = teamFallback(claudePick, process.env);
   const claudeLogin = modelStub
-    ? `sk-ant-oat01-journeystub-${randomBytes(24).toString("hex")}`
+    ? stubNoLogin ? "" : `sk-ant-oat01-journeystub-${randomBytes(24).toString("hex")}`
     : claudePick ? claudePick.login ?? "" : claudeCandidates[0] ?? "";
   // Codex's login is its auth.json (a ChatGPT sign-in), as the app copies it; CODEX_AUTH_JSON for a real run.
   const codexLogin = modelStub ? stubCodexAuth() : (process.env.CODEX_AUTH_JSON || creds.CODEX_AUTH_JSON || "").trim();
@@ -6351,10 +7128,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // the sweep existed, and the sweep never matches it, so a kept machine is never deleted.
   // A pause past LONG_PAUSE_MAX_S (the 24 h cell) is a day run: its machine and install outlive LONG_JOURNEY_MS's sweep.
   const runLength = journeyLength(resumePauses, wakeEchoN);
-  const machineName = keep ? `cloud journey ${tag}` : autoMachineName(tag, runLength);
+  const machineName = keep ? `cloud journey ${tag}` : `${autoMachineName(tag, runLength)}${journeyRunSuffix()}`;
   // A CI run's own machines carry a ttl, so the platform deletes one this run leaves behind (journeyMachineTtl).
   const machineTtl = journeyMachineTtl(runLength);
   const J = new Journey(backend, outDir, { tag, team: team ?? "(personal)", agent, exec: cmux ? `cmux CLI ${cmux}` : "client session", model: modelStub ? (stubReplay ? `stub (on the machine), replaying ${stubReplay.ttft_ms} ms to first token` : "stub (on the machine)") : "real" }, preclaim);
+  if (usefulLog) {
+    try {
+      J.usefulPast = parseUsefulWorkLog(readFileSync(usefulLog, "utf8"));
+    } catch { /* no log yet: this run starts it */ }
+  }
+  // Appends this run's useful-work samples to --useful-work-log once, however the run ends.
+  const logUsefulWork = () => {
+    if (!usefulLog) return;
+    const mine = usefulWorkSamples(J.steps).map((x) => JSON.stringify({ ...x, at: new Date().toISOString(), backend: backend.name, tag }));
+    if (mine.length) appendFileSync(usefulLog, `${mine.join("\n")}\n`);
+  };
+  process.once("exit", logUsefulWork);
   J.firstText.stubReplay(stubReplay?.ttft_ms);
   if (password) J.secrets.push(password);
   if (claudeLogin) J.secrets.push(claudeLogin);
@@ -6375,6 +7164,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
   const api = new Api(backend.api, team);
   let machine: string | null = null;
+  /** --resume-matrix: the creates the provider lost before this machine ran (createWithProviderRetry). */
+  let createRetries: CreateRetry[] = [];
   let gatewayMachine: string | null = null;
   // The team's gateway mode before this run changed it, the API that set it, and the local gateway this run started.
   let gatewayModeBefore: string | null = null;
@@ -6401,7 +7192,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     J.guestDiagnostics.push(observation);
     try {
       J.record({ step: `guest updater (${phase})`, status: "skip", ms: observation.duration_ms,
-        detail: `${observation.status}; updater=${observation.updater.look.outcome}; first_ready=${observation.updater.first_ready.outcome}; full evidence: guest-updater.json` });
+        detail: `${observation.status}; updater=${observation.updater.look.outcome}${guestFailedStep(observation)}; first_ready=${observation.updater.first_ready.outcome}${observation.updater.first_ready.reason ? `(${observation.updater.first_ready.reason})` : ""}; full evidence: guest-updater.json` });
     } catch { console.warn("Guest updater evidence could not be written; continuing cleanup"); }
   };
   // The journey-only checks, once the machine runs: after the reply, or after the failure that cut the chat off.
@@ -6551,6 +7342,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return { value: null, detail: target };
       }).catch(() => undefined);
     }
+    // A new person's machine time reaches their team's meter: the billing half of "fix freestyle related stuff".
+    // Read after the delete (which closes the machine's usage interval) and whatever failed earlier in the walk; the
+    // meter may land a beat after the delete, so it is read up to 4 times over about 15 s.
+    if (freshAccount && machine) {
+      let m: { metered: boolean; detail: string } = { metered: false, detail: "not read" };
+      const t0 = Date.now();
+      for (let i = 0; i < 4 && !m.metered; i++) {
+        if (i) await new Promise((r) => setTimeout(r, 5_000));
+        const plan = await api.read("cloud.plan.get", {}, 30_000).catch((error) => error as Error);
+        m = plan instanceof Error ? { metered: false, detail: `cloud.plan.get failed: ${String(plan.message).slice(0, 200)}` } : meteredMachineTime(plan);
+      }
+      J.record({ step: "machine time metered", status: m.metered ? "pass" : "skip", ms: Date.now() - t0, detail: m.detail });
+    }
     if (cleanupCreatedIdsOnly) return;
     // Every machine under this run's own names, not only the id create answered: a lost create reply leaves
     // `machine` null, and a slow create can leave a second machine by the same name (ownNamedMachines). Every page:
@@ -6602,6 +7406,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       email = made.email;
       password = made.password;
     }
+    signInStartedAt = Date.now();
     if (signIn === "oidc") {
       api.bearer = await J.step("sign in (agent test account)", async () => {
         const s = await oidcSignIn(backend.api, process.env, J.secrets);
@@ -6724,24 +7529,34 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const stubLeg = modelStub && Boolean(provider);
         const action = gatewayModeAction(g.body, gatewayOnlyRoute, stubLeg);
         if (action === "keep") return { value: null, detail: `${mode}${online ? ", gateway online" : ""}` };
-        if (action === "offline") throw new Error("gateway mode with no gateway online: this run's agent has no login of its own, so its only model route is the team's gateway, which is down; the mode is left on for when it comes back");
+        if (action === "offline") throw new Error("gateway.offline: gateway mode with no gateway online: this run's agent has no login of its own, so its only model route is the team's gateway, which is down; the mode is left on for when it comes back");
         const to = action === "gateway" ? "gateway" : "off";
         const r = await installApi.raw("PUT", "/v1/cloud/inference-gateway", { mode: to, machine: null });
-        if (r.status !== 200) throw new Error(`was ${mode}; PUT ${to} HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
-        if (stubLeg && mode === "gateway") {
-          // Put back at cleanup ("team gateway mode restored"), so a real leg with no login finds its route as it left it.
-          gatewayModeBefore = mode;
-          gatewayMachineBefore = typeof g.body?.gateway?.machine === "string" ? g.body.gateway.machine : null;
+        if (r.status !== 200) throw new Error(`gateway.put_refused: was ${mode}; PUT ${to} HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
+        // Put back at cleanup ("team gateway mode restored") only what gatewayModeRestore says, so the team rests off.
+        const restore = gatewayModeRestore(g.body, action, stubLeg);
+        if (restore !== null) {
+          gatewayModeBefore = restore;
+          gatewayMachineBefore = restore !== "off" && typeof g.body?.gateway?.machine === "string" ? g.body.gateway.machine : null;
           gatewayApi = installApi;
-          return { value: null, detail: `was gateway${online ? " (gateway online)" : ""}; set to off for this run: in gateway mode the chat's Claude takes the team's route, not the model stub; restored at cleanup` };
+        }
+        const back = restore !== null ? `; ${restore} restored at cleanup` : "; left off at cleanup (the team rests off)";
+        if (stubLeg && mode === "gateway") {
+          return { value: null, detail: `was gateway${online ? " (gateway online)" : ""}; set to off for this run: in gateway mode the chat's Claude takes the team's route, not the model stub${back}` };
         }
         return { value: null, detail: to === "gateway"
-          ? `was ${mode}; set to gateway: this run's agent has no login of its own, so the team's gateway is its model route${online ? " (gateway online)" : ""}`
+          ? `was ${mode}; set to gateway: this run's agent has no login of its own, so the team's gateway is its model route${online ? " (gateway online)" : ""}${back}`
           : "was gateway with no gateway online (a killed --gateway run's); set back to off" };
       }).catch(() => undefined);
     }
 
     if (preclaim) {
+      // A preclaim copies its own login onto each spare: with none usable, say why (a reason code) before any claim.
+      const ownRefusal = startBench !== undefined ? null : ownLoginRefusal(claudePick, claudeCandidates.length, claudeLogin, (l) => validLogin("claude", l));
+      if (ownRefusal) {
+        await J.step(ensureBench !== undefined ? "ensure bench" : "preclaim burst", async () => { throw new Error(ownRefusal); });
+        return 1;
+      }
       const userId = String(user?.id ?? user?.user?.id ?? "");
       const accountTeam = team ?? String(user?.personal_team ?? user?.team ?? "");
       const account = `${userId}/${accountTeam}`;
@@ -6814,7 +7629,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       try {
         const rows = await listAllMachines((params) => api.read("cloud.machine.list", params), 20, { partial: true });
         sweptRows = rows;
-        const stale = staleJourneyMachines(rows, Date.now());
+        // On the production probe account, the warms' leftover placement-named spares too (stalePlacementMachines).
+        const stale = [...staleJourneyMachines(rows, Date.now()), ...(backend.name === "prod" ? stalePlacementMachines(rows, Date.now()) : [])];
+        // And every machine a finished CI run named (journeyRunSuffix), whatever its age: the team never waits a
+        // SHORT_JOURNEY_MS bound out at its cap. An unread run keeps its machines; the time rule above still applies.
+        const suffix = /^ gh(\d+)-(\d+)$/.exec(journeyRunSuffix());
+        const self = suffix ? { run: suffix[1], attempt: Number(suffix[2]) } : null;
+        const finished = await finishedRunMachines(rows, self, (run) => githubRunDone(run)).catch(() => [] as StaleMachine[]);
+        for (const m of finished) if (!stale.some((s) => s.id === m.id)) stale.push(m);
         const failed: string[] = [];
         for (const m of stale) {
           // Each row is logged before its delete, so a wrong pick can be traced to the machine it took.
@@ -6867,8 +7689,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const { prepared: got, wait } = await waitForReadySpare(() => warmSpareOnly({
             api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
-          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
-          J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : "warm-spare named no spare") + waited + preclaimPhasesText(got.phases) });
+          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}${wait.misses ? `; misses: ${wait.misses}` : ""}` : "";
+          J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : `warm-spare named no spare${got.warmMiss ? ` (${got.warmMiss})` : ""}`) + waited + preclaimPhasesText(got.phases) });
         } catch (e) {
           J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `agent ${agent}: warm failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
         }
@@ -6896,8 +7718,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             ownerScope: team ? "owner or team" : "owner", index: 0, journey: J, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           prepared = got;
-          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
-          J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : "warm-spare named no spare: the login goes with the agent's start") + waited + preclaimPhasesText(prepared.phases) });
+          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}${wait.misses ? `; misses: ${wait.misses}` : ""}` : "";
+          J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : `warm-spare named no spare${prepared.warmMiss ? ` (${prepared.warmMiss})` : ""}: the login goes with the agent's start`) + waited + preclaimPhasesText(prepared.phases) });
         } catch (e) {
           prepared = null;
           J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `the login goes with the agent's start: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
@@ -6939,6 +7761,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // 45939724879 answered "No cmux inference gateway is online for this team" while the stub step passed.
     // A spare it could not be set up on is only noted: the step after the claim sets it up there as before.
     let stubOn: string | null = null;
+    /** The stub's port on the chat machine: the start re-checks settings.json still names it (stubSettingsKeepProgram). */
+    let stubPort: string | undefined;
     if (modelStub && provider && homeChat === "reserved" && prepared?.spare && !only.has("chat")) {
       const spare = prepared.spare;
       const t0 = Date.now();
@@ -6948,6 +7772,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
       if (port !== null) {
         stubOn = spare;
+        stubPort = port;
         J.record({ step: "model stub on the machine", status: "pass", ms: Date.now() - t0, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider}), on the spare before warm-home` });
       }
     }
@@ -6962,7 +7787,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const answer = parseWarmHomeAnswer(warm.stdout);
           J.record({ step: name, status: answer.state === "ready" ? "pass" : "skip", ms: Date.now() - t0, detail: answer.reason });
         } catch (error) {
-          J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `warm-home could not run: ${String((error as Error)?.message ?? error).slice(0, 300)}` });
+          // Run 46294972515 (11-29 18:58Z): the spare took the stub's exec, then 3.8 s later answered 409
+          // vm_not_running, and create built a new VM beside it (claimed_spare false, api 24.7 s). Read the spare's row
+          // then, so the report names what took it out of running (paused, claimed, recycled) instead of only the 409.
+          const message = String((error as Error)?.message ?? error).slice(0, 300);
+          const row = /vm_not_running|HTTP 409/.test(message)
+            ? await api.read("cloud.machine.get", { machine: prepared.spare }).then(
+                (m: any) => `; spare ${prepared!.spare} now ${short({ status: m?.status, host: m?.host ?? null, owner: m?.owner_kind ?? m?.kind, claimed: m?.claimed ?? m?.claimed_by ?? null, paused_at: m?.paused_at ?? null, reason: m?.status_reason ?? m?.reason ?? null, last_op: m?.last_op ?? m?.op ?? null })}`,
+                (e: unknown) => `; spare ${prepared!.spare} row unread: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
+              )
+            : "";
+          J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `warm-home could not run: ${message}${row}` });
         }
       }
     }
@@ -6978,6 +7813,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return { value: null, detail: `${f.detail}; ${r.detail} at ${platform} (user CLAUDE.md, codeword ${memoryCodeword})` };
       }).catch(() => undefined);
     }
+    // A model stub leg looks at its team's gateway mode again right before its create: the preclaim wait above can take
+    // minutes, and a machine made in gateway mode sends the chat's Claude to the team's route instead of the stub
+    // (run 46526655218). Something that put the team back in gateway mode meanwhile is undone here (stubGatewayRecheck).
+    if (!gatewayAny && !reuse && modelStub && provider) {
+      await J.step("team gateway mode (right before create)", async () => {
+        const g = await installApi.raw("GET", "/v1/cloud/inference-gateway");
+        if (g.status !== 200) return { value: null, detail: `unread: GET HTTP ${g.status} ${short(g.body?.error ?? g.body)}` };
+        if (stubGatewayRecheck(g.body) === "keep") return { value: null, detail: String(g.body?.gateway?.mode ?? "off") };
+        const r = await installApi.raw("PUT", "/v1/cloud/inference-gateway", { mode: "off", machine: null });
+        if (r.status !== 200) throw new Error(`gateway.put_refused: back in gateway mode since the run set it off; PUT off HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
+        return { value: null, detail: "back in gateway mode since the run set it off; set to off again so the chat machine is made in off mode and its Claude asks the stub" };
+      }).catch(() => undefined);
+    }
     const created = reuse
       ? await J.step("use machine", async () => {
           afterCreate = J.steps.length;
@@ -6988,12 +7836,46 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       : await J.step("create machine", async () => {
           // The test team's active-machine cap is shared with every other journey (createWithRoom): a refused create made
           // no machine and is asked again under a new key, and the first-text clock starts at the ask that got room.
-          const room = await createWithRoom((n) => {
+          const ask = (k: number) => createWithRoom((n) => {
             if (n) J.firstText.reset();
             J.firstText.mark("create");
             createSentAt = Date.now();
-            return api.op("cloud.machine.create", { name: machineName, size: CHAT_START_SIZE, ...(keep ? {} : machineTtl), ...(seed === "none" ? { seed: "none" } : {}), ...(machineProvider ? { provider: machineProvider } : {}) }, n ? `${tag}-create-${n}` : `${tag}-create`, sendTrace.headers);
+            const key = `${tag}${k ? `-retry${k}` : ""}-create`;
+            return api.op("cloud.machine.create", { name: machineName, size: CHAT_START_SIZE, ...(keep ? {} : machineTtl), ...(seed === "none" ? { seed: "none" } : {}), ...(machineProvider ? { provider: machineProvider } : {}) }, n ? `${key}-${n}` : key, sendTrace.headers);
           }, undefined, undefined, undefined, totalCapStop(() => listAllMachines((params) => api.read("cloud.machine.list", params))));
+          // --resume-matrix: a machine the provider never gave (a 503 or create_overdue) is deleted and asked for again,
+          // so one bad stretch at the provider does not empty a whole row (createWithProviderRetry). The journey's own
+          // walks keep one ask: their red is the deploy gate's capacity verdict (CAPACITY_RED).
+          let room: Awaited<ReturnType<typeof ask>>;
+          if (resumePauses.length) {
+            const lost = new Map<number, string>();
+            try {
+              const got = await createWithProviderRetry(async (k) => {
+                const r = await ask(k);
+                const id = r.value.machine.id as string;
+                try { await waitRunning(api, id, 300_000); } catch (e) {
+                  lost.set(k, id);
+                  if (PROVIDER_LOST.test(String((e as Error).message))) await api.deleteMachine(id, `${tag}-retry${k}-lost-delete`).catch(() => undefined);
+                  else machine = id;
+                  throw e;
+                }
+                return r;
+              }, {
+                // Leave room for one sample of the longest pause (plus 10 min for the chat's start and the warm-up).
+                latestStartAt: resumeDeadlineAt === undefined ? undefined : resumeDeadlineAt - (Math.max(...resumePauses) * 1000 + 600_000),
+                log: (l) => console.log(l),
+                machineOf: () => null,
+              });
+              createRetries = got.retries.map((x) => ({ ...x, machine: lost.get(x.attempt - 1) ?? null }));
+              room = got.value;
+            } catch (e) {
+              if (e instanceof CreateLost) {
+                const retries = e.retries.map((x) => ({ ...x, machine: lost.get(x.attempt - 1) ?? null }));
+                if (outDir) writeFileSync(path.join(outDir, "resume-matrix.json"), `${scrub(JSON.stringify({ backend: backend.name, machine: null, provider: null, samples: [], stops: resumePauses.map((pause_s) => ({ pause_s, arm: "platform", after: 0, reason: `${process.env.CMUX_RESUME_MATRIX_PARK === "0" ? (process.env.CMUX_CARRIER_PAUSING_GATE === "1" ? "held+gate: " : "held: ") : ""}${e.message}` })), create_retries: retries, create_lost: true }, null, 2), J.secrets)}\n`);
+              }
+              throw e;
+            }
+          } else room = await ask(0);
           const v = room.value;
           if (room.refusals) console.log(`create machine: waited ${Math.round(room.waitedMs / 1000)} s for room (${room.refusals} cloud.quota refusals)`);
           machine = v.machine.id as string;
@@ -7030,6 +7912,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // carries as little of it as the journey can. Every other exec still drives the real CLI.
     const firstTextExec = cmux ? namesUnavailableFirstExec(direct) : exec;
     machineExec = exec;
+    // CMUX_JOURNEY_RESTART_WATCH=1: who on the guest runs `acpmux daemon restart|shutdown` in the first minutes (its
+    // log names only "cli: daemon restart"): a detached sampler records each such process with its parent chain.
+    if (process.env.CMUX_JOURNEY_RESTART_WATCH === "1") void exec(GUEST_RESTART_WATCH, 15_000).catch(() => {});
     if (wakeEchoN > 0) {
       const row = async (timeoutMs = 30_000) => (await api.read("cloud.machine.get", { machine: created.id }, timeoutMs).catch(() => null)) as Record<string, any> | null;
       const log = (line: string) => console.log(scrub(line, J.secrets));
@@ -7081,8 +7966,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         // daemon at both ends: run 46158958288's updater swapped it mid-run (c6cd14b5 -> d788eb8c).
         meta.deploy = await readDeploy();
         meta.daemon_before = bound.image?.daemon_version ?? null;
+        // The provider's own read (--wake-echo-provider-poll): the platform made the VM in its cmux-vm tenant, one of the
+        // account's Stack teams (vmapi/CloudProvider.ts labels it cmux_next_machine=<machine id>). Found once here, so a
+        // session that cannot read it fails in the first minutes, not after 50 cycles.
+        const providerState = wakeEchoProviderPollMs > 0
+          ? (await J.step("wake-echo provider read", async () => {
+            const found = await findProviderVm(stack, () => api.bearer, backend.name, created.id);
+            const first = await found.read(10_000);
+            meta.provider_poll = { every_ms: wakeEchoProviderPollMs, vm: found.vm, tried: found.tried, first };
+            log(`wake-echo provider read: ${found.vm} ${JSON.stringify(first)} (tried ${found.tried.join(", ")})`);
+            if (first.state.startsWith("unread")) throw new Error(`the provider's read of ${found.vm}: ${first.state}`);
+            return { value: found.read, detail: `${found.vm} reads ${first.state}, every ${wakeEchoProviderPollMs} ms through each pause` };
+          }))
+          : undefined;
         cycles = await runWakeEcho({
           exec, guest: GUEST, netHost, netPort: 443, holdMs: wakeEchoHoldMs, quiet: argv.includes("--wake-echo-quiet"), log,
+          ...(providerState ? { providerState, providerPollMs: wakeEchoProviderPollMs } : {}),
           deadlineAt: wakeEchoDeadline === undefined ? undefined : Number(wakeEchoDeadline) * 1000,
           status: async (timeoutMs) => await statusOf(timeoutMs),
           pause: async () => {
@@ -7206,6 +8105,102 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (r.code !== 0 || !r.stdout.includes("journey-ok")) throw new Error(`exit ${r.code} ${r.stdout.slice(-200)} ${r.stderr.slice(-200)}`);
         return { value: null, detail: r.stdout.trim().split("\n").join(" ") };
       });
+      // --first-run: receipts for the AutoCloud first-run case table (cloud-journey-first-run.ts): each provider's own
+      // sign-in from its unmodified CLI here, which login this agent VM holds, and that a fork of it (a sub-agent's
+      // work VM) holds none.
+      if (firstRun) {
+        await J.step(FIRST_RUN_FLOW_STEP, async () => {
+          const r = await exec(`${GUEST}${flowCommand(20)}`, 120_000);
+          const problem = flowProblem(r.stdout);
+          if (problem) throw new Error(problem);
+          return { value: null, detail: flowDetail(r.stdout) };
+        }).catch(() => undefined);
+        await J.step(FIRST_RUN_AUTH_STEP, async () => {
+          const r = await exec(`${GUEST}${MACHINE_AUTH}`, 60_000);
+          return { value: null, detail: `${created.id}: ${authDetail(authReading(r.stdout))}` };
+        }).catch(() => undefined);
+        await J.step(FIRST_RUN_FORK_STEP, async () => {
+          // The team the machine was made in (the create's own), not the account's shared team: a token for another
+          // team answers the fork 404 machine.not_found (staging, 2026-11-29).
+          const forkTeam = api.team ?? install.team;
+          const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
+          const token = await teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
+          // The parent must hold logins for the fork's reading to mean anything: today's agent VM has none of its own
+          // (G1), so placeholder login files go on it first and its own machine-auth must name them.
+          const parentExec = directExec(api, created.id, J);
+          const planted = (await parentExec(`${GUEST}${PLANT_LOGINS}`, 30_000)).stdout.includes("planted");
+          if (!planted) throw new Error(`could not plant placeholder logins on ${created.id} (a login file is already there, or no exec)`);
+          const parentReading = authReading((await parentExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
+          if (parentReading.login_files.length < 2) throw new Error(`the parent's machine-auth does not name the planted logins: ${authDetail(parentReading)}`);
+          const parentNote = `parent ${created.id} with planted placeholder logins: ${parentReading.login_files.join(",")}`;
+          try {
+          // A machine the platform has not seen yet answers the fork 404 for a while (cloud-fork-placement.ts retries
+          // the same way), and a fork still being made answers 503 mutation.indeterminate "retry with the same client
+          // key" (staging run 3, 2026-11-29): ask again for up to 240 s under the same client key.
+          let forked: Answer;
+          for (const until = Date.now() + 240_000; ;) {
+            forked = await http("POST", `${platform}/v1/machines/${encodeURIComponent(created.id)}/fork`, { clientKey: `${tag}-first-run-fork` }, { authorization: `Bearer ${token}`, ...(forkTeam ? { "x-cmux-team": forkTeam } : {}) }, 180_000, true);
+            if (!forkRetryable(forked.status, forked.body) || Date.now() > until) break;
+            await sleep(3_000);
+          }
+          // A fork still pending when the retries end may yet have made machines (staging runs 4 and 5 answered 503 for
+          // 240 s, and run 5's team then listed two machines beside the agent VM). A --fresh-account team is this run's
+          // alone, so each one is named, read where it answers, and deleted, never leaked.
+          let fork = forked.status === 200 && typeof forked.body?.id === "string" ? forked.body.id as string : null;
+          if (!fork && forkRetryable(forked.status, forked.body)) {
+            const rows = await listAllMachines((params) => api.read("cloud.machine.list", params), 20, { partial: true }).catch(() => [] as any[]);
+            const others = rows.filter((m: any) => m?.id && m.id !== created.id && m.status !== "deleted" && m.status !== "deleting");
+            const named = others.map((m: any) => `${m.id} "${String(m.name ?? "").slice(0, 60)}" ${m.status}`).join("; ") || "no machine";
+            if (!freshAccount || !others.length) throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)} for 240 s; the team lists ${named} beside ${created.id}`);
+            const readings: string[] = [];
+            let problem: string | null = null;
+            for (const m of others) {
+              try {
+                const x = directExec(api, m.id, J);
+                const t0 = Date.now();
+                let ok = false;
+                while (!ok && Date.now() - t0 < 90_000) { ok = await x("true", 15_000).then((r) => r.code === 0, () => false); if (!ok) await sleep(2_000); }
+                if (!ok) { readings.push(`${m.id}: no exec in 90 s`); continue; }
+                const r = authReading((await x(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
+                problem ??= forkProblem(r) ? `${m.id}: ${forkProblem(r)}` : null;
+                readings.push(`${m.id}: ${authDetail(r)}`);
+              } finally {
+                await api.deleteMachine(m.id, `${tag}-first-run-fork-delete-${m.id}`).catch((e) => console.log(`first-run fork ${m.id} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+              }
+            }
+            const detail = `${parentNote}; the fork POST answered ${forked.status} mutation.indeterminate for 240 s; the team listed ${named}; ${readings.join("; ")} (each deleted)`;
+            if (problem) throw new Error(problem);
+            // The team's other machines are not proof of a fork: run 9 read a setup VM and a failed one and passed while
+            // the fork never came. G3 holds only on a machine the fork route returned, after one job there.
+            throw new Error(`no fork was made: ${detail}`);
+          }
+          if (!fork) throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)}`);
+          try {
+            const forkExec = directExec(api, fork, J);
+            const t0 = Date.now();
+            for (;;) {
+              const ok = await forkExec("true", 15_000).then((x) => x.code === 0, () => false);
+              if (ok) break;
+              if (Date.now() - t0 > 180_000) throw new Error(`no exec on the fork ${fork} in 180 s`);
+              await sleep(1_000);
+            }
+            // Read right after the fork (the fork route scrubs before it answers, cmux-platform#2864), then again after
+            // one job there (a fork's job scrubs before it runs, cmux#68382): both must name no login.
+            const reading = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
+            const job = forkJobReading((await forkExec(`${GUEST}${FORK_JOB}`, 120_000)).stdout);
+            const after = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
+            const detail = `${parentNote}; fork ${fork} right after the fork: ${authDetail(reading)}; one job: ${job.detail || "no frame"}; after it: ${authDetail(after)}`;
+            const problem = [forkProblem(reading) && `right after the fork, ${forkProblem(reading)}`, job.problem, forkProblem(after) && `after one job, ${forkProblem(after)}`].filter(Boolean).join("; ");
+            if (problem) throw new Error(`${fork}: ${problem} (${detail})`);
+            return { value: null, detail };
+          } finally {
+            await api.deleteMachine(fork, `${tag}-first-run-fork-delete`).catch((e) => console.log(`first-run fork ${fork} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+          }
+          } finally {
+            await parentExec(`${GUEST}${UNPLANT_LOGINS}`, 30_000).catch((e) => console.log(`first-run placeholder logins NOT removed from ${created.id}: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+          }
+        }).catch(() => undefined);
+      }
       // A chat opened with a folder: how long git_seed takes to ready the repository on this machine, cloned from
       // GitHub and borrowed from a warm mirror (cloud-journey-repo-seed.ts). Opt-in: each run pulls the repo once.
       const seedRuns = repoSeedRuns(process.env.CMUX_JOURNEY_REPO_SEED_RUNS);
@@ -7292,15 +8287,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           // and got 401 "a cmux access token with a team claim is required", so every routed side ran here. The
           // journey's install signs one naming the team, fresh for each case (it lives 600 s).
           const forkTeam = api.team ?? scopedTeam ?? install.team;
-          const forkToken = async (): Promise<string> => {
-            const userId = install.user ?? user.id ?? user.user?.id;
-            const ch = await http("POST", `${backend.api}/v1/auth/challenge`, { user: userId, install: install.id, ...(forkTeam ? { team: forkTeam } : {}) }, {});
-            if (ch.status !== 200) throw new Error(`fork token: challenge HTTP ${ch.status} ${short(ch.body)}`);
-            const tok = await http("POST", `${backend.api}/v1/auth/token`, { user: userId, install: install.id, nonce: ch.body.nonce, signature: await sign(install.key, `${ch.body.message_prefix}${ch.body.nonce}`) }, {}, 25_000);
-            if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`fork token: HTTP ${tok.status} ${short(tok.body.error ?? tok.body)}`);
-            J.secrets.push(tok.body.access_token);
-            return tok.body.access_token as string;
-          };
+          const forkToken = () => teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           const rows: ReturnType<typeof parseRows> = [];
           for (const name of cases) {
             // A token fresh for each case (it lives 600 s; the fork backend reads it once per run).
@@ -7392,6 +8379,51 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         J.record({ step: "machine facts", status: "skip", ms: Date.now() - factsAt, detail: `read failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
       }
 
+      // Break glass (RFD 0214 sections 9 and 13; Leo, 2026-11-29: "a few break in case of glass type things if it
+      // needs"): the agent's `cmux machine request` answers at once from the machine itself. A 1 vCPU ask fits; a GPU
+      // ask says gpu is not offered (never a silent refusal). An image whose cmux has no `machine request` skips.
+      const askAt = Date.now();
+      try {
+        const r = await execNonEmpty(
+          exec,
+          // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH ("cmux: command not found", run 46290987152).
+          `${GUEST}"$c" machine request --vcpu 1 --for "cloud journey" --json 2>&1; echo; "$c" machine request --vcpu 1 --kind gpu --for "cloud journey" --json 2>&1`,
+        );
+        const out = r.stdout.trim();
+        const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
+        if (verbNotOnImage("request", out, outcomes))
+          J.record({ step: MACHINE_REQUEST_STEP, status: "skip", ms: Date.now() - askAt, detail: `not on this image: ${out.slice(0, 200)}` });
+        else if (outcomes[0] === "fits" && outcomes[1] === "unavailable")
+          J.record({ step: MACHINE_REQUEST_STEP, status: "pass", ms: Date.now() - askAt, detail: `fits, gpu unavailable` });
+        else
+          J.record({ step: MACHINE_REQUEST_STEP, status: "fail", ms: Date.now() - askAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${execAnswerDetail(r)}` });
+      } catch (e) {
+        J.record({ step: MACHINE_REQUEST_STEP, status: "skip", ms: Date.now() - askAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
+      }
+
+      // Break glass, keep warm (Leo, 2026-11-29: "a few break in case of glass type things if it needs"): the agent's
+      // `cmux machine keep-warm` holds off every idle pause for an hour, billed at the machine's size (the answer says
+      // $/h, and the platform writes one audit line), then `--hours 0` ends the hold so the machine pauses as before.
+      // An image whose cmux has no `machine keep-warm` skips.
+      const warmAt = Date.now();
+      try {
+        const r = await execNonEmpty(
+          exec,
+          // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH (run 46290987152).
+          `${GUEST}"$c" machine keep-warm --hours 1 --for "cloud journey" --json 2>&1; echo; "$c" machine keep-warm --hours 0 --for "cloud journey" --json 2>&1`,
+        );
+        const out = r.stdout.trim();
+        const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
+        if (verbNotOnImage("keep-warm", out, outcomes))
+          J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `not on this image: ${out.slice(0, 200)}` });
+        else if (outcomes[0] === "kept" && outcomes[1] === "ended")
+          J.record({ step: KEEP_WARM_STEP, status: "pass", ms: Date.now() - warmAt, detail: `kept 1 h, then ended: ${out.replace(/\s+/g, " ").slice(0, 300)}` });
+        else
+          J.record({ step: KEEP_WARM_STEP, status: "fail", ms: Date.now() - warmAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${execAnswerDetail(r)}` });
+      } catch (e) {
+        J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
+      }
+
       await readGuestDiagnostics("journey-facts");
       // GitHub through the team's connection with no setup on the machine (HQ docs/design/remote-integrations.md).
       // First, from here, what the app's Set Up GitHub reads: the team's connection (GET /v1/integrations/github/status)
@@ -7399,7 +8431,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // scripts/cmux-next/cloud-github-e2e.sh on the guest. The stub run (a stand-in minter and GitHub MCP server) checks
       // the wiring on every image whose acpmux has `github-mcp`; CMUX_JOURNEY_GITHUB_REPO=OWNER/REPO, a dedicated sandbox
       // repository the team's connection lists, adds the live cells (clone, branch, commit, push, a draft PR, its comments
-      // and checks read, cleanup) and, with a real model, "GitHub by the agent (live)" after the chat. `--skip github`
+      // and checks read, cleanup) and "GitHub by the agent (live)" after the chat (the model stub plays it: githubAgentTurnScript). `--skip github`
       // leaves all of them out.
       if (!only.has("github")) {
         const sandbox = githubSandbox(process.env.CMUX_JOURNEY_GITHUB_REPO);
@@ -7434,8 +8466,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           J.skip("GitHub on the machine (stub)", has ? "this image's acpmux has no github-mcp yet (it predates the change)" : `fs/write: HTTP ${wrote.status}`);
         } else {
           await J.step("GitHub on the machine (stub)", async () => {
-            const r = await exec(`${GUEST}sh ${shq(file)} --stub 2>&1`, 180_000);
-            if (r.code !== 0) throw new Error(`exit ${r.code} ${r.stdout.slice(-400)}`);
+            const r = await execNonEmpty(exec, `${GUEST}sh ${shq(file)} --stub 2>&1`, 180_000);
+            if (r.code !== 0) throw new Error(`exit ${r.code} ${execAnswerDetail({ ...r, stdout: r.stdout.slice(-400) })}`);
             return { value: null, detail: e2eLines(r.stdout) };
             // Its FAIL stays on the record, as the live cell's does, but no longer ends the machine's later steps
             // (connect, the carrier dial, the cmux-autocloud chat).
@@ -7642,13 +8674,29 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const ownerKindEarly = reservedReads ? ownerKindRead() : null;
     // Awaited before session_start; a throw is kept for that await, not left unhandled while the login runs.
     ownerKindEarly?.catch(() => {});
+    // The guest's pooled agents (poolViewLine), read before the reserved start and again at its marker read.
+    // Report only: a read that fails is a skip, never the journey's fail.
+    const poolRead = async (step: string) => {
+      const t0 = Date.now();
+      try {
+        const r = await exec(`${GUEST}${POOL_VIEW_COMMAND}`, 30_000);
+        const line = poolViewLine(r.stdout);
+        J.record(line === null
+          ? { step, status: "skip", ms: Date.now() - t0, detail: `no pool in acp daemon status (exit ${r.code})` }
+          : { step, status: "pass", ms: Date.now() - t0, detail: line });
+      } catch (error) {
+        J.record({ step, status: "skip", ms: Date.now() - t0, detail: `pool read failed: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
+      }
+    };
+    /** The copy path's launcher check, started once the login is installed; the start waits for it. */
+    let loginSeen: Promise<unknown> | null = null;
     J.firstText.mark("login");
     if (gatewayAny) {
       J.skip(loginStep, "--gateway: the chat machine gets no login; its model calls go to the team's gateway");
     } else if (!provider || only.has("chat") || only.has("login")) {
       J.skip(loginStep, !provider ? `agent ${agent}` : "--skip");
     } else if (!login) {
-      J.skip(loginStep, provider === "codex" ? "no CODEX_AUTH_JSON: the reply needs the person's Codex login on the machine" : claudeTeam ? "team mode: every login slot is spent, so none is copied; the agent takes the team's model route" : "no CLAUDE_CODE_OAUTH_TOKEN: the reply needs the person's Claude login on the machine");
+      J.skip(loginStep, stubNoLogin ? "--stub-login none: no login of the person's; the agent takes the machine's own route (team mode)" : provider === "codex" ? "no CODEX_AUTH_JSON: the reply needs the person's Codex login on the machine" : claudeTeam ? "team mode: every login slot is spent, so none is copied; the agent takes the team's model route" : "no CLAUDE_CODE_OAUTH_TOKEN: the reply needs the person's Claude login on the machine");
     } else if (loginPathAfterClaim({ receipt: Boolean(prepared?.spare === created.id && preclaimLoginCmux && preclaimStateDir && await spareLoginReceipt(preclaimLoginCmux, api, preclaimStateDir, install.token, prepared!, created.id)), launchCredential, launchOnMiss }) === "receipt") {
       // The claim handed out the spare whose login was copied on spare.ready, and its receipt says installed. The app
       // reads that receipt from its own ledger (spare_warm.rs login_receipt, no machine call) and starts the agent;
@@ -7706,14 +8754,27 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           await exec(`rm -f -- ${shq(file)}`).catch(() => null);
           throw error;
         }
-        const own = await exec(`. /etc/cmux/agent-auth.sh >/dev/null 2>&1 && HOME=/home/cmux cmux_agent_has_own_login ${provider} && echo own-login`);
-        if (!own.stdout.includes("own-login")) throw new Error(`installed, but the image's launcher does not see an own ${provider} login`);
+        // The launcher check is the journey's, not the app's (the app copies no login): it runs beside the steps that
+        // follow and the start waits for it before session_start, so its machine exec (~1.5 s) leaves the window.
+        const seenProvider = provider;
+        loginSeen = J.step("login seen by the launcher", async () => {
+          const own = await exec(`. /etc/cmux/agent-auth.sh >/dev/null 2>&1 && HOME=/home/cmux cmux_agent_has_own_login ${seenProvider} && echo own-login`);
+          if (!own.stdout.includes("own-login")) throw new Error(`installed, but the image's launcher does not see an own ${seenProvider} login`);
+          return { value: null, detail: "the launcher picks the login just installed" };
+        });
+        // Awaited before session_start; a throw is kept for that await.
+        loginSeen.catch(() => {});
         const waited = pre.tries > 1 ? ` (preflight passed on try ${pre.tries}, after ${Math.round(pre.waitedMs / 1000)} s)` : "";
         return { value: null, detail: `the person's own login, written by the app's installer; the launcher picks it${waited}` };
       });
     }
 
     J.firstText.mark("login_ready");
+    // The reserved start's pool read is a report (poolViewLine), not a step the app takes: started here, beside the stub
+    // set-up, rather than in line after it (2.1 s inside agent_auth in stub run 46316599007).
+    let poolBeforeEarly: Promise<void> | null = null;
+    const startPoolBefore = () => (poolBeforeEarly ??= poolRead("pool before start"));
+    if (reservedReads) startPoolBefore();
     if (provider === "codex") {
       // Codex spawns codex-code-mode-host from beside its real executable for each tool call; an image whose codex came
       // from a release tarball (codex alone) started every chat and failed every tool call (2026-11-25). The stub's
@@ -7752,12 +8813,28 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (modelStub && provider && !only.has("chat") && stubOn !== created.id) {
       await J.step("model stub on the machine", async () => {
         const port = await setUpModelStub(created.id, exec);
+        stubPort = port;
         return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
       });
     }
+    if (modelStub && provider === "claude" && !only.has("chat") && stubPort) {
+      // Incident hosted#1677: on a warm spare whose daemon restarted, settings.json lost the stub's base URL between
+      // the stub step and the start, and every reply was a 401 from the machine's own route. Point it back first.
+      const port = stubPort;
+      await J.step("stub base URL kept", async () => {
+        // An exec that answered nothing is asked once more and named (execNonEmpty): dev run 2026-12-01 08:35Z read
+        // "the check did not run: " after 18 s with no word of why. The program only checks, or points the file back.
+        const r = await execNonEmpty(exec, stubSettingsKeepProgram(port, !login));
+        const kept = stubSettingsKeepDetail(r.stdout, port);
+        if (!kept.ok) throw new Error(`${kept.detail}${r.stdout.trim() ? "" : `; ${execAnswerDetail(r)}`}`);
+        return { value: null, detail: kept.detail };
+      });
+    }
     let session = `journey-${tag}`;
+    /** acpmux's id of the chat started on the launch credential: the app sends it again there after a resume. */
+    let credentialSessionId: string | undefined;
     // One turn's reply: the session's last message once `acp wait` says the turn ended, or the turn's own error.
-    const awaitReply = async (): Promise<string> => {
+    const awaitReply = (): Promise<string> => namedCall("reply", async () => {
       const t0 = Date.now();
       let last = "";
       let lastExec: ExecResult | undefined;
@@ -7773,20 +8850,27 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const why = await failedTurnWhy(exec, session, last);
           if (modelStub || gatewayStub) {
             // A stub turn that errored never reaches the reply step's stubBypassFacts: name which route Claude took here.
-            const facts = await exec(STUB_BYPASS_PROGRAM).then((r) => r.stdout.trim().replace(/\n/g, "; ").slice(0, 900), () => "");
+            const facts = await exec(STUB_BYPASS_PROGRAM).then((r) => r.stdout.trim().replace(/\n/g, "; ").slice(0, 1400), () => "");
             throw new Error(`acp wait exit ${wait}: ${why}; ${stubRouteVerdict(facts, launchCredential)}; ${facts || "route facts unread"}`);
           }
           throw new Error(`acp wait exit ${wait}: ${why}`);
         }
       }
       const stubRequests = modelStub || gatewayStub ? await stubTurns().then((t) => t.length, () => null) : undefined;
-      throw new Error(noReplyError(chatBudget, last, lastExec, stubRequests, await sessionTailFacts(exec, session)));
-    };
-    const send = async (text: string, pre = ""): Promise<number | null> => {
+      let tail = await sessionTailFacts(exec, session);
+      if (modelStub || gatewayStub) {
+        // A stub turn that never answers (2026-11-30 22:59Z: Claude retried HTTP 429 rate_limit for 300 s, which the
+        // stub never sends) reached a real upstream: name the route Claude took, as the errored-turn path does.
+        const facts = await exec(STUB_BYPASS_PROGRAM).then((r) => r.stdout.trim().replace(/\n/g, "; ").slice(0, 1400), () => "");
+        tail = [tail, stubRouteVerdict(facts, launchCredential), facts || "route facts unread"].filter(Boolean).join("; ");
+      }
+      throw new Error(noReplyError(chatBudget, last, lastExec, stubRequests, tail));
+    });
+    const send = (text: string, pre = ""): Promise<number | null> => namedCall("send", async () => {
       const r = await exec(guestTimed(`${pre}${GUEST}printf '%s' ${shq(text)} | "$c" acp send --no-wait ${shq(session)} - 2>&1; echo "@@exit $?"`), 60_000);
       if (!/@@exit 0/.test(r.stdout)) throw new Error(r.stdout.slice(-400) || r.stderr.slice(-400));
       return guestMs(r.stdout);
-    };
+    });
     // The model requests the stub logged for real turns (streamed, not a title or topic side request).
     const stubTurns = async (): Promise<any[]> => {
       const r = await exec(`cat ${shq(stubLog)} 2>/dev/null`);
@@ -7809,7 +8893,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // reply is read only once `acp history` lists a turn with that prompt (the turn started; history keeps a prompt's
     // first 120 characters). `acp wait --match` cannot see it: it leaves the person's own prompts out.
     let turns = 0;
-    const turnStarted = async (marker: string) => {
+    // Part of the send: the prompt reached the session.
+    const turnStarted = (marker: string) => namedCall("send", async () => {
       const t0 = Date.now();
       while (Date.now() - t0 < chatBudget) {
         const r = await exec(`${GUEST}"$c" acp --json history ${shq(session)} --limit 5 2>&1`, 45_000);
@@ -7819,7 +8904,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         await sleep(2_000);
       }
       throw new Error(`the turn's prompt did not reach the session within ${chatBudget / 1000} s`);
-    };
+    });
     const laterTurn = async (text: string, pre = ""): Promise<{ value: null; detail: string }> => {
       const before = modelStub ? (await stubTurns()).length : 0;
       const marker = `[journey turn ${tag}-${++turns}]`;
@@ -7836,20 +8921,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // An agent with no login to pass (OpenCode on its free Zen models) gets the later turns with --lifecycle.
     const lifecycle = (provider || argv.includes("--lifecycle")) && !gatewayAny && !only.has("chat") && !only.has("lifecycle") && startVia !== "app" && homeChat !== "reserved";
     await markerBaseline;
-    // The guest's pooled agents (poolViewLine), read before the reserved start and again at its marker read.
-    // Report only: a read that fails is a skip, never the journey's fail.
-    const poolRead = async (step: string) => {
-      const t0 = Date.now();
-      try {
-        const r = await exec(`${GUEST}${POOL_VIEW_COMMAND}`, 30_000);
-        const line = poolViewLine(r.stdout);
-        J.record(line === null
-          ? { step, status: "skip", ms: Date.now() - t0, detail: `no pool in acp daemon status (exit ${r.code})` }
-          : { step, status: "pass", ms: Date.now() - t0, detail: line });
-      } catch (error) {
-        J.record({ step, status: "skip", ms: Date.now() - t0, detail: `pool read failed: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
-      }
-    };
     const recordReservedMarker = async () => {
       await poolRead("pool after start");
       const markerStarted = Date.now();
@@ -7885,7 +8956,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // (shared-machine), over settings.json's stub endpoint (run 45791887919: the stub leg's turn answered
       // "No cmux inference gateway is online"). Before session_start, so the send window does not carry it.
       // Beside the owner read, before session_start: which pooled agent the start can take (poolViewLine).
-      await Promise.all([ownerKindStep(), poolRead("pool before start")]);
+      await Promise.all([ownerKindStep(), startPoolBefore(), loginSeen]);
       J.firstText.mark("session_start");
       let reservedChat: ChatClient | null = null;
       let started = false;
@@ -7927,12 +8998,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             J.skip("stub file in the chat's folder", "Codex has no file-read tool; its stub turn is text only (journeyTextTurnScript)");
           } else if (modelStub || gatewayStub) {
             sendText = await J.step("stub file in the chat's folder", async () => {
-              const info = await exec(`${GUEST}"$c" acp session info ${shq(session)} --fields cwd 2>&1`, 45_000);
-              const cwd = /^(?:cwd\t)?(\/\S*)$/m.exec(info.stdout)?.[1] ?? "";
-              if (!cwd) throw new Error(`no cwd for ${session}: ${info.stdout.trim().slice(-200)}`);
-              const w = await exec(journeyReadFileCommand(cwd, nonce), 45_000);
+              // One exec, not two: the cwd read and the write ran as two guest round trips inside the first-text
+              // clock (2626 ms, run 46347240102); journeyChatFileCommand does both in one guest shell.
+              const w = await exec(journeyChatFileCommand(GUEST, session, nonce), 45_000);
               const file = /@@file (\S+)/.exec(w.stdout)?.[1];
-              if (!file) throw new Error(`exit ${w.code} ${w.stdout.slice(-200)} ${w.stderr.slice(-200)}`);
+              if (!file) throw new Error(`no file in ${session}'s folder: exit ${w.code} ${w.stdout.trim().slice(-200)} ${w.stderr.slice(-200)}`);
               return { value: journeyReadPrompt(prompt, file), detail: `${file} (a Read asks nobody under policy ask)` };
             });
           }
@@ -8012,6 +9082,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const startExec = (command: string) => kindNeeded
         ? startAfterOwnerKind(firstTextExec, command, 120_000, ownerKindStep, (ms) => J.record({ step: "machine kind owner", status: "pass", ms: ms ?? 0, detail: `/etc/cmux/vm-kind reads owner (read in the start's exec${ms === null ? "" : `, ${ms} ms on the guest`})` }))
         : firstTextExec(guestTimed(command), 120_000);
+      await loginSeen;
       J.firstText.mark("session_start");
       // The observer follows the session by its name from before the start, as the app subscribes before it sends:
       // started after the start's exec returned, its own trip to the machine fell after the text it waited for (run
@@ -8026,6 +9097,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const r = await startExec(`${GUEST}${launchCredentialStartProgram(session, agent, "CLAUDE_CODE_OAUTH_TOKEN", login, prompt, sendTrace.id)}`);
           const id = /@@session (\S+)/.exec(r.stdout)?.[1];
           if (!id) throw new Error(scrub(r.stdout.slice(-400) || r.stderr.slice(-400), [login]));
+          credentialSessionId = id;
           J.firstText.mark("session_ready");
           if (r.code !== 0 || !/@@prompted/.test(r.stdout)) throw new Error(`session ${session} started, but its first prompt was not taken: ${scrub(r.stdout.slice(-400) || r.stderr.slice(-400), [login])}`);
           promptedWithStart = true;
@@ -8137,6 +9209,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           return { value: null, detail: await sessionModelVerdict(exec, second, other) };
         });
       }
+      if (askedModel && modelStub && harness === "claude") {
+        // The stub echoes whatever model it is asked for, so the transcript proves nothing: the stub's own log says
+        // which model each chat turn asked for.
+        await J.step("session model", async () => {
+          const verdict = stubSessionModelVerdict(await stubTurns(), askedModel);
+          if (verdict.error) throw new Error(verdict.error);
+          return { value: null, detail: verdict.detail };
+        });
+      }
       if (modelStub && provider) {
         await J.step("stub: forwarded login and a tool round trip", async () => {
           const r = await exec(`cat ${shq(stubLog)} 2>/dev/null`);
@@ -8144,9 +9225,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           // Every model request the harness made: streamed or not, count_tokens and title side requests too.
           const route = provider === "codex" ? "/v1/responses" : "/v1/messages";
           const turns = rows.filter((x: any) => x.method === "POST" && String(x.path).startsWith(route));
-          const want = createHash("sha256").update(loginBearer(provider, login)).digest("hex");
+          const want = login ? createHash("sha256").update(loginBearer(provider, login)).digest("hex") : "";
           if (!turns.some((x: any) => x.stream && !x.side)) throw new Error(`${agent} sent the stub no streamed ${route} turn`);
-          const judged = judgeStubCredentials(turns, want, launchCredential);
+          const judged = login ? judgeStubCredentials(turns, want, launchCredential) : judgeStubNoLogin(turns);
           if (judged.error) {
             const procs = (await exec(CREDENTIAL_PROCESSES_PROGRAM).catch(() => null))?.stdout.replace(/\n/g, "; ").slice(0, 900) ?? "unread";
             throw new Error(`${judged.error} (the forwarded credential did not reach ${agent}): ${credentialSeen(turns, want)} (processes: ${procs})`);
@@ -8231,12 +9312,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         // (Restart=always) brings it back. The session must still be listed and take a turn, with no new `acp ensure`.
         await J.step("daemon restart keeps the session", async () => {
           const pidOf = async () => {
-            const r = await exec(`${GUEST}"$c" acp --json daemon status 2>&1`);
+            const r = await namedCall("exec", () => exec(`${GUEST}"$c" acp --json daemon status 2>&1`));
             try { return JSON.parse(r.stdout.slice(r.stdout.indexOf("{"))).pid as number | undefined; } catch { return undefined; }
           };
           const old = await pidOf();
           if (!old) throw new Error("acp daemon status names no pid");
-          const k = await exec(`kill -KILL ${old} 2>&1; echo "@@kill $?"`);
+          const before = describeDaemonUnitFacts((await exec(daemonUnitFactsCommand(old), 30_000)).stdout);
+          const k = await namedCall("exec", () => exec(`kill -KILL ${old} 2>&1; echo "@@kill $?"`));
           if (!/@@kill 0/.test(k.stdout)) throw new Error(`kill ${old}: ${k.stdout.slice(-200)}`);
           const t0 = Date.now();
           let now: number | undefined;
@@ -8245,18 +9327,21 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             now = await pidOf();
             if (now && now !== old) break;
           }
-          if (!now || now === old) throw new Error(`no new daemon within 60 s of killing pid ${old}`);
+          if (!now || now === old) {
+            const after = describeDaemonUnitFacts((await exec(daemonUnitFactsCommand(old), 30_000)).stdout);
+            throw new Error(`no new daemon within 60 s of killing pid ${old}; before the kill: ${before}; after: ${after}`);
+          }
           const back = Math.round((Date.now() - t0) / 100) / 10;
           // A daemon names its pid in `daemon status` before it answers `ls`: on 11-28 prod twice (runs 46093719678,
           // 46098236710) the first ls after the restart stalled ("request step stalled after 4s ... the daemon is not
           // answering", retryable:true). So ls is asked again while the daemon says that answer is retryable, for up to
           // 30 s; an ls that answers without the session fails at once, and the wait shows in the detail.
           const l0 = Date.now();
-          let ls = await exec(`${GUEST}"$c" acp ls --json 2>&1`);
+          let ls = await namedCall("acp ls", () => exec(`${GUEST}"$c" acp ls --json 2>&1`));
           let asks = 1;
           while (!ls.stdout.includes(session) && /"retryable":\s*true/.test(ls.stdout) && Date.now() - l0 < 30_000) {
             await sleep(2_000);
-            ls = await exec(`${GUEST}"$c" acp ls --json 2>&1`);
+            ls = await namedCall("acp ls", () => exec(`${GUEST}"$c" acp ls --json 2>&1`));
             asks++;
           }
           const listed = Math.round((Date.now() - l0) / 100) / 10;
@@ -8267,11 +9352,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       // The agent itself does the GitHub cells, as a person would ask it in the chat: clone, branch, commit, push and a
       // draft PR in the sandbox repository. The journey reads them back on the machine (cloud-github-e2e.sh --agent-pr),
-      // then closes the PR and deletes the branch whatever the turn said. A real model only: the stub answers no prompt.
+      // then closes the PR and deletes the branch whatever the turn said. With the model stub, githubAgentTurnScript plays
+      // the agent's one shell call for this prompt, so the cell judges the machine's git and gh the same way.
       const sandbox = githubSandbox(process.env.CMUX_JOURNEY_GITHUB_REPO);
       if (only.has("github")) J.skip(GITHUB_AGENT_STEP, "--skip github");
       else if (!sandbox) J.skip(GITHUB_AGENT_STEP, "CMUX_JOURNEY_GITHUB_REPO is not set");
-      else if (modelStub || gatewayStub) J.skip(GITHUB_AGENT_STEP, "the stub model answers no prompt (the real model runs this cell)");
+      else if ((modelStub || gatewayStub) && provider !== "claude") J.skip(GITHUB_AGENT_STEP, "the stub plays this cell for Claude only (Codex's shell call waits on the person's approval)");
       else if (!githubScriptOnGuest) J.skip(GITHUB_AGENT_STEP, "cloud-github-e2e.sh is not on the machine");
       else await J.step(GITHUB_AGENT_STEP, async () => {
         const ask = githubAgentAsk(sandbox, tag);
@@ -8353,6 +9439,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
     }
 
+    if (process.env.CMUX_JOURNEY_RESTART_WATCH === "1") {
+      await J.step("guest restart watch", async () => {
+        const r = await exec("cat /tmp/restart-watch 2>/dev/null | head -n 8; true");
+        return { value: null, detail: r.stdout.trim().slice(0, 8000) || "no daemon restart or shutdown process seen" };
+      });
+    }
+
+    // Leo, 2026-11-29: "what's our time until useful work can exist without your computer being up?" From the sign-in
+    // to the first tool call the chat ran on the VM, by the VM's own journal (the stub's turn makes one tool round).
+    const replied = J.steps.some((s) => s.step === "reply" && s.status === "pass");
+    if (!signInStartedAt || !replied) J.skip("useful work: sign-in to first tool call (VM)", !signInStartedAt ? "no sign-in ran in this run (a given bearer)" : "the chat gave no reply");
+    else {
+      const first = await signInToFirstToolCall(exec, GUEST, session, signInStartedAt);
+      J.record({ step: "useful work: sign-in to first tool call (VM)", status: first.ms === null ? "skip" : "pass", ms: first.ms ?? 0, detail: first.detail });
+    }
+
     // --chaos: faults injected into this machine's carrier mid-turn, each a step (cloud-chaos.ts).
     if (chaos) {
       if (!cmux || !lifecycle) J.skip("chaos", !cmux ? "--cmux is required for the chaos leg" : "the chaos leg needs a chat session");
@@ -8371,6 +9473,24 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (outDir) writeFileSync(path.join(outDir, "chaos.json"), `${JSON.stringify({ backend: backend.name, machine: created.id, results }, null, 2)}\n`);
         const chaosOut = argValue("--chaos-probe-out", argv);
         if (chaosOut) writeFileSync(chaosOut, `${JSON.stringify(chaosProbeRow(argValue("--chaos-probe", argv) ?? `cloud-carrier-chaos-${backend.name}`, results, process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : undefined))}\n`);
+      }
+    }
+
+    // --mac-back N: the Mac cut mid-turn, the turn left to the VM, and the reconnect timed to the client holding it.
+    if (macBackN > 0) {
+      if (!cmux || !lifecycle) J.skip("useful work: mac comes back", !cmux ? "--cmux is required for the Mac-comes-back leg" : "the Mac-comes-back leg needs a chat session");
+      else {
+        const { CMUX_CLOUD_TEAM: _inherited, ...inherited } = process.env;
+        const samples = await macComesBack({
+          cmux, machine: created.id, team: api.team, exec, guest: GUEST, session, tag, harness: agent,
+          credentials: launchCredential ? { env: { CLAUDE_CODE_OAUTH_TOKEN: login } } : undefined,
+          env: { ...inherited, CMUX_CLOUD_API_URL: api.origin, CMUX_CLOUD_ACCESS_TOKEN: api.bearer },
+          log: (line) => console.log(scrub(line, J.secrets)),
+        }, macBackN).catch((e: Error) => [{ ok: false, attach_ms: null, caught_up_ms: null, cut_at_step: 0, away_seq: 0, detail: e.message }]);
+        for (const [i, r] of samples.entries()) {
+          J.record({ step: `useful work: mac comes back ${i + 1}/${macBackN}`, status: r.ok ? "pass" : "fail", ms: r.caught_up_ms ?? 0, detail: r.detail });
+        }
+        if (outDir) writeFileSync(path.join(outDir, "mac-back.json"), `${JSON.stringify({ backend: backend.name, machine: created.id, samples }, null, 2)}\n`);
       }
     }
 
@@ -8422,7 +9542,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const writeMatrix = () => {
           if (!outDir) return;
           const scrubbed = (x: unknown) => scrub(JSON.stringify(x, null, 2), J.secrets);
-          writeFileSync(path.join(outDir, "resume-matrix.json"), `${scrubbed({ backend: backend.name, machine: created.id, provider, samples: sofar, stops })}\n`);
+          writeFileSync(path.join(outDir, "resume-matrix.json"), `${scrubbed({ backend: backend.name, machine: created.id, provider, samples: sofar, stops, create_retries: createRetries })}\n`);
           writeFileSync(path.join(outDir, "resume-matrix.md"), resumeMarkdown(sofar, stops, [provider]));
         };
         const samples = await runResumeMatrix({
@@ -8455,6 +9575,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             });
             if (!m?.pause_reason) throw new Error(`the machine read paused with no pause_reason (a person's pause, which no send wakes): ${short(machineStopFields(m))}`);
           },
+          // CMUX_RESUME_MATRIX_PARK=0: hold the dial through the pause, as cmux-tui's carrier does (the resume matrix's
+          // held shards, with and without CMUX_CARRIER_PAUSING_GATE=1), instead of parking on the frame as the app does.
+          pausingFrame: process.env.CMUX_RESUME_MATRIX_PARK === "0" ? undefined : (onFrame) => listenCloudMachinePausing(api, created.id, onFrame),
+          heldClient: process.env.CMUX_CARRIER_PAUSING_GATE === "1" ? "held+gate" : "held",
           platformResume: platformStart,
           resumeRoute,
           platformSync: () => syncRunning(
@@ -8605,6 +9729,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         });
       } else {
         J.skip("carrier dial after resume", "--cmux is required for a carrier dial");
+      }
+      // The app's link to the machine came back: it sends each live chat's credential again
+      // (CloudAgentCredentials.linkReturned), since the resumed machine's acpmux forgot it (memory only, cmux#40159).
+      if (lifecycle && credentialSessionId) {
+        const id = credentialSessionId;
+        await J.step("credential re-sent on the link's return", async () => {
+          const r = await exec(`${GUEST}${launchCredentialResendProgram(id, "CLAUDE_CODE_OAUTH_TOKEN", login)}`, 120_000);
+          const restart = /@@resent (\S+)/.exec(r.stdout)?.[1];
+          if (r.code !== 0 || !restart) throw new Error(scrub(r.stdout.slice(-400) || r.stderr.slice(-400), [login]));
+          return { value: null, detail: `agent/credentials.update: restart ${restart}` };
+        });
       }
       if (lifecycle) await J.step("turn after resume", async () => laterTurn("Back after a pause: answer in one short sentence."));
       else J.skip("turn after resume", only.has("lifecycle") ? "--skip lifecycle" : `agent ${agent}`);

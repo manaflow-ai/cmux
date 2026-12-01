@@ -3,10 +3,11 @@
 // waits and its live clock (never a usual wait), from the same rows the startup checklist shows.
 import { expect, test } from "bun:test";
 import type { CloudStartProgress } from "./cloudStartProgress";
-import { quietStage, stageClock, startupChecklist } from "./cloudStartViewModel";
+import { MACHINE_START_SLOW_MS, quietStage, stageClock, startupChecklist } from "./cloudStartViewModel";
 
 const base: CloudStartProgress = { key: "k", task: "fix the build", state: "starting", folder: "paint" };
-const stage = (start: CloudStartProgress) => quietStage(start, startupChecklist(start, undefined, 20_000, "en"));
+const stage = (start: CloudStartProgress, now = 20_000) =>
+  quietStage(start, startupChecklist(start, undefined, now, "en"), undefined, now);
 
 test("a start just sent is starting its machine, with no usual-wait hint", () => {
   expect(stage(base)).toEqual({
@@ -185,6 +186,19 @@ test("the line's clock goes on from the Send across stages, never back to 0s (cm
   expect(stage({ ...sent, step: "machine" })).toMatchObject({ id: "machine", since: 1_000 });
   expect(stage({ ...sent, step: "folder", machineFinishedAt: 12_000 })).toMatchObject({ id: "clone", since: 1_000 });
   expect(stage({ ...sent, step: "opening", machineFinishedAt: 12_000, harnessStartedAt: 20_000 })).toMatchObject({
+    since: 1_000,
+  });
+});
+
+// Production 2026-12-01: a new machine took up to 198 s to exist. Past a minute the line says the machine is taking
+// longer than usual beside its clock (Leo, 2026-12-01: "normal cloud working is the gate to launch").
+test("a machine still coming past a minute says it is taking longer than usual, and keeps its clock", () => {
+  const sent = { ...base, startedAt: 1_000 };
+  expect(stage(sent, 1_000 + MACHINE_START_SLOW_MS - 1)).not.toHaveProperty("detail");
+  expect(stage(sent, 1_000 + MACHINE_START_SLOW_MS)).toMatchObject({
+    id: "machine",
+    label: "Starting your Cloud machine",
+    detail: "taking longer than usual",
     since: 1_000,
   });
 });

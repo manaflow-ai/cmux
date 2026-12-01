@@ -43,6 +43,7 @@ use ghostty_vt::KittyReplayState;
 use ghostty_vt::{KeyAction, Mods, sys};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(test)]
 use sha2::Digest;
 #[cfg(test)]
 use tungstenite::WebSocket;
@@ -94,7 +95,7 @@ use crate::{
     PairingDecision, PaneId, ScreenId, SplitDir, SplitId, SurfaceId, SurfaceKind,
     ViewportWidthError, WorkspaceId, WorkspaceMutation, ZoomMode,
 };
-// `Node`: only the tests below `server` build layout nodes; `node_json` is in `tree_wire`.
+// `Node`: only tests below `server` build layout nodes; `node_json` is in `tree_wire`.
 #[cfg(test)]
 use crate::Node;
 #[cfg(test)]
@@ -122,7 +123,7 @@ mod window_title;
 use window_title::sanitize_window_title;
 pub use window_title::window_title_osc;
 #[path = "server/loopback_forward.rs"]
-mod loopback_forward;
+pub mod loopback_forward;
 pub use loopback_forward::{
     AuditReporter as LoopbackAuditReporter, LOOPBACK_FORWARD_CAPABILITY, LoopbackForwardPolicy,
 };
@@ -140,13 +141,11 @@ mod agent_cli_job;
 #[cfg(unix)]
 mod agent_inventory;
 #[cfg(unix)]
-pub(crate) mod agent_session_attach;
+pub mod agent_session_attach;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
 mod mobile_chat;
-#[cfg(unix)]
-pub(crate) use agent_session_attach::agent_session_link::chat_marks::ChatMarkError;
 #[cfg(unix)]
 pub use agent_session_attach::{
     AGENT_SESSION_ATTACH_CAPABILITY, AGENT_SESSION_FOLDERS_CAPABILITY,
@@ -176,19 +175,16 @@ mod command_args;
 #[cfg(unix)]
 mod fs_wire;
 mod input_qos;
-#[cfg(unix)]
-mod projection_away;
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) use input_qos::current_thread_qos as current_input_thread_qos;
-pub(crate) use input_qos::raise_this_thread as raise_input_thread_qos;
 mod line_connection;
 mod line_value;
+#[cfg(unix)]
+mod projection_away;
 pub(crate) mod tree_reply_text;
 use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
 };
 mod origin_gate;
-mod orphan_shutdown;
+pub mod orphan_shutdown;
 mod owner_keepers;
 mod page_router;
 pub use orphan_shutdown::stop_orphaned_owner;
@@ -227,10 +223,12 @@ use resource_trust::{
     trusted_local_resource_client,
 };
 mod api_revision_wire;
+#[cfg(unix)]
+mod carrier_role;
 mod conversation_tabs_wire;
 mod conversations;
 mod detached_terminals;
-mod feed_client_ops;
+pub mod feed_client_ops;
 mod feed_local;
 mod feed_places;
 #[cfg(unix)]
@@ -239,11 +237,6 @@ mod frontend_browser_history;
 mod history_search;
 mod icon_assets;
 mod launch_snapshot;
-pub(crate) use launch_snapshot::{
-    LAUNCH_SNAPSHOT_FILE, LaunchSnapshotFlush, MAX_LAUNCH_SNAPSHOT_BYTES,
-};
-#[cfg(unix)]
-mod carrier_role;
 #[cfg(unix)]
 mod native_owner;
 mod new_screen;
@@ -254,7 +247,7 @@ mod personal;
 mod phone_carrier;
 #[cfg(unix)]
 mod remote_entry;
-mod remote_relay;
+pub mod remote_relay;
 mod remote_terminal_tabs_wire;
 #[cfg(test)]
 use remote_relay::handle_connection_message;
@@ -287,7 +280,7 @@ mod command_history;
 mod floating_panes;
 mod page_credential;
 mod page_files;
-mod page_listener;
+pub mod page_listener;
 pub use page_files::page_bundle_dir;
 pub use page_listener::{PageListenerOpener, WS_LISTEN_CAPABILITY, WS_LISTEN_ORIGINS_CAPABILITY};
 mod responses;
@@ -301,7 +294,7 @@ mod tab_create_wire;
 mod tab_park;
 mod tab_restart;
 mod websocket_listener;
-use crate::tree_wire::{node_json, screen_json, tree_json};
+use crate::tree_wire::{node_json, tree_json};
 pub(crate) use cmd_subscribe::AGENT_PRESENCE_REPLAY_CAPABILITY;
 pub(crate) use cmd_subscribe::SCREEN_DEVICE_IDENTITY_CAPABILITY;
 pub(crate) use cmd_subscribe::SUBSCRIBE_SCROLL_ON_ATTACH_CAPABILITY;
@@ -354,7 +347,7 @@ pub use capabilities::{
 mod daemon_build;
 #[cfg(test)]
 use crate::socket_path::default_socket_path_in_runtime_dir;
-#[cfg(unix)]
+#[cfg(all(unix, test))]
 pub(crate) use crate::socket_path::unix_socket_path_fits;
 pub use crate::socket_path::{
     default_socket_path, try_default_socket_path, try_default_socket_path_in_base,
@@ -381,7 +374,7 @@ mod url_open;
 use capabilities::advertised_capabilities;
 use capabilities::identify_capabilities;
 use cmd_panes::LayoutSizeWire;
-/// Maximum JSON payload accepted on the Unix JSON-lines control socket.
+/// Max JSON payload on the Unix JSON-lines control socket.
 const MAX_JSON_LINE_BYTES: usize = crate::REMOTE_CLIENT_MESSAGE_MAX_BYTES;
 const WORKSPACE_REGISTRY_CAPABILITY: &str = "workspace-registry-v1";
 pub const GUARDED_BROWSER_POINTER_CAPABILITY: &str = "browser-pointer-frame-guard-v1";
@@ -766,9 +759,6 @@ pub fn api_revision_compat() -> &'static cmux_api_compat::Compat {
 #[cfg(test)]
 use crate::protocol_key::PROTOCOL_KEY_TEXT_MAX_BYTES;
 pub use crate::protocol_key::ProtocolKeyInput;
-pub(crate) use crate::protocol_key::{
-    decode_terminal_host_clear_history, encode_terminal_host_clear_history,
-};
 
 mod wire_values;
 use wire_values::{default_renderer_capability_ttl_ms, json_line_payload_len, machine_usage_json};
@@ -3137,10 +3127,12 @@ use journal_stream::run_session_journal_stream;
 use session_event_stream::run_session_event_stream;
 
 mod git_lane;
+pub mod hooks;
+pub(crate) use hooks::hooks;
 mod resource_waits;
 use resource_waits::start_resource_wait;
 mod resource_clients;
-pub(crate) use resource_clients::public_client_id;
+pub(crate) use crate::client_public_id::public_client_id;
 use resource_clients::{
     browser_cells_for_pixels, browser_pixels_for_cells, prepare_resource_client_detach,
     resource_browser_surface, resource_browser_viewer_release, resource_browser_viewer_resize,
@@ -3206,7 +3198,7 @@ fn layout_request_to_spec(layout: LayoutRequest) -> anyhow::Result<LayoutSpec> {
     }
 }
 
-use tree_json::{ShortIds, pane_json, tree_delta_json};
+use tree_json::tree_delta_json;
 // Tests below `server` build trees through these; the daemon reaches them via `tree_wire`.
 #[cfg(test)]
 use tree_json::{tree_entity_json, workspaces_json};
