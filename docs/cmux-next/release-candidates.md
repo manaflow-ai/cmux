@@ -1,15 +1,15 @@
 # cmux-next release candidates
 
-A release candidate (RC) is what stable cmux-next would ship: `cmux.app`, bundle id `com.cmuxterm.app`,
+A release candidate (RC) is what stable cmux-next would ship: `cmux.app`, bundle id `com.cmuxterm.app`
+(classic stable's own id: a cmux-next release takes classic's place and updates it in place),
 Developer ID `7WLXT3NR37`, notarized, its appcast signed with the stable Sparkle key. It comes from a
-landed `feat-cmux-next` commit, and only one thing differs from that commit: the build number. Every
+landed `feat-cmux-next` commit, and only its version and build number differ from that commit. Every
 RC goes to the handoff TEST feed, and no shipped build reads it:
 
     https://github.com/manaflow-ai/cmux-next-handoff-test/releases/latest/download/appcast.xml
 
-Production is never touched. Nothing is uploaded to `manaflow-ai/cmux` releases,
-`files.cmux.com/stable` or the Homebrew cask; that is the tag push in the
-[go-live runbook](../../plans/cmux-next/classic-handoff-go-live-RUNBOOK.md).
+`cut` and `publish` never touch production. Only `promote` does: it ships a published RC as
+`v<version>` (below).
 
 ## Cut one
 
@@ -22,9 +22,12 @@ python3 scripts/cmux-next/release_candidate.py cut           # asks once, then p
 #   ... about an hour later, when build-sign-notarize is green:
 python3 scripts/cmux-next/release_candidate.py publish --run <run id cut printed> [--notes "what to test"]
 python3 scripts/cmux-next/release_candidate.py list          # published RCs and their branches
+python3 scripts/cmux-next/release_candidate.py promote --rc <N>   # production; asks you to type the tag
 ```
 
 `cut --sha <commit>` cuts from an older commit on `feat-cmux-next`. `--build N` sets a higher build number.
+`--version X.Y.Z` sets the version (default: the commit's `MARKETING_VERSION`, 1.0.0 today), so a 1.0.1
+needs no pbxproj change.
 
 What `cut` does:
 
@@ -34,8 +37,10 @@ What `cut` does:
    (read from `files.cmux.com/stable/appcast.xml`), and the commit's `CURRENT_PROJECT_VERSION`. That
    makes every RC an update for classic and for every earlier RC. Sparkle compares only the build number.
 3. Writes one commit on top of the source commit, made with git plumbing (no working tree is
-   touched). It sets `CFBundleVersion` in `Resources/Info.plist` to the build number. The pbxproj is
-   left alone (go-live blocker B1 still holds), and so is classic's frozen list. The commit message
+   touched). It sets `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist` to
+   the version and build number. The pbxproj is left alone, so its freeze doesn't apply, and neither
+   does classic's frozen list. `tests/test_ci_sparkle_build_monotonic.sh` reads the pinned build, so the
+   RC commit passes the tag push's guard as is (this closes runbook blocker B1 for promoted RCs). The commit message
    carries `[skip ci]`, so the push starts neither nightly.yml's classic `rc/**` channel nor any other
    push CI.
 4. Pushes it as `rc/cmux-next-rc-<N>`, refusing a branch that already exists. Then it dispatches
@@ -59,6 +64,32 @@ What `publish` does:
    `cmux-macos.dmg` and `appcast.xml`. From that moment, every classic install switched to the test
    feed is offered the RC.
 
+## Promote one to production
+
+```sh
+python3 scripts/cmux-next/release_candidate.py promote --rc <N>
+```
+
+It refuses unless all of these hold:
+
+- RC N was published (`rc<N>-b<B>` exists, so its DMG passed `publish`'s checks).
+- The head of `rc/cmux-next-rc-<N>` is the commit `cut` made, and the commit pins that version and build.
+- `v<version>` doesn't exist yet.
+- The version is above the latest stable release.
+- The build is above the one the stable feed serves now.
+
+It prints the plan, then asks you to type the tag. It makes one release commit with the RC commit's
+exact tree, because GitHub starts no push workflow for a tag on a `[skip ci]` commit. It then pushes
+that commit as the tag (the `release tags` ruleset allows only repo admins). The tag push runs
+`release.yml` for real. It builds and signs the same tree again: the source is the same, but the bits
+are not the RC's DMG. It publishes the GitHub release as Latest, the appcasts on the release and on
+`files.cmux.com/stable`, and the Homebrew cask. Every classic install on the stable feed then updates
+to cmux-next under the same bundle id.
+
+Before the first promotion, go through the go-live preconditions in the
+[runbook](../../plans/cmux-next/classic-handoff-go-live-RUNBOOK.md): open blockers (Intel B6/B6b, phased
+rollout B9), the changelog, and the kill switch. `promote` checks the version and build mechanics only.
+
 ## Try one
 
 - From classic (the update path): [classic-handoff-test.md](classic-handoff-test.md). The switch reads
@@ -78,5 +109,7 @@ What `publish` does:
 ## Not yet
 
 - Intel: the RC is Apple silicon only (runbook B6, B6b).
+- Promoting the RC's exact DMG: `release.yml` rebuilds on the tag. Reusing the dry run's signed DMG
+  would need a publish-only path in `release.yml`.
 - An RC from a GitHub button: a workflow would need the release App on the `rc/**` ruleset's bypass
   list, plus write access to the test repository. Today a repo admin runs the script.
