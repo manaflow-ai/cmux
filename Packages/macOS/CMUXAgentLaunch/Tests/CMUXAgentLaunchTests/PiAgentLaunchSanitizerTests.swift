@@ -6,8 +6,6 @@ struct PiAgentLaunchSanitizerTests {
     @Test(
         "Keeps a Pi value flag's value and the flags after it",
         arguments: [
-            ["-n", "worker", "-t", "read,grep"],
-            ["--name", "worker", "-t", "read"],
             ["--agent-dir", "/Users/me/.pi/work", "-t", "read"],
             ["-xt", "bash", "-e", "./ext.ts"],
             ["--exclude-tools", "bash", "-t", "read"],
@@ -35,6 +33,19 @@ struct PiAgentLaunchSanitizerTests {
         )
     }
 
+    @Test(
+        "Drops the Pi session name with its value, since Pi keeps the name in the session",
+        arguments: [
+            ["-n", "worker", "-t", "read,grep"],
+            ["--name", "worker", "-t", "read,grep"],
+            ["--name=worker", "-t", "read,grep"],
+            ["-t", "read,grep", "-n", "worker"],
+        ]
+    )
+    func dropsSessionName(args: [String]) {
+        #expect(AgentLaunchSanitizer.preservedArguments(kind: "pi", args: args) == ["-t", "read,grep"])
+    }
+
     @Test("Drops Pi --session-id with its value, since the restore passes --session")
     func dropsSessionIDSelector() {
         #expect(
@@ -44,11 +55,17 @@ struct PiAgentLaunchSanitizerTests {
             ) == ["-t", "read"]
         )
         #expect(
+            AgentLaunchSanitizer.preservedArguments(
+                kind: "pi",
+                args: ["--session-id=0199c0de", "-t", "read"]
+            ) == ["-t", "read"]
+        )
+        #expect(
             AgentLaunchSanitizer.sanitizedLaunchArguments(
                 ["pi", "-n", "worker", "--session-id", "0199c0de", "-xt", "bash", "start here"],
                 launcher: "pi",
                 fallbackKind: "pi"
-            ) == ["pi", "-n", "worker", "-xt", "bash"]
+            ) == ["pi", "-xt", "bash"]
         )
     }
 
