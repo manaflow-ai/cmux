@@ -87,6 +87,37 @@ pub fn mint_team(
     Ok(requested.map(str::to_owned).or_else(|| active_stack_team.map(backend)))
 }
 
+/// The `cloud.activeTeam` setting's word for the person's own team, and its default.
+pub const CLOUD_TEAM_PERSONAL: &str = "personal";
+
+/// The backend team new Cloud machines and chats are made in, and the Cloud list reads, from the
+/// `cloud.activeTeam` setting: `None` is the install's own (personal) team, with the install
+/// token as it is, so a person who never picks a team changes nothing. The setting names the
+/// personal team (`personal`, empty or absent), a backend team id, or a Stack team id
+/// ([`team_header`]). A team that is the install token's own is `None` too: no second token is
+/// minted for it. A device restricted to a managed team keeps its own rule ([`mint_team`]) and
+/// never takes the setting.
+///
+/// Only Cloud machines and chats follow it. This Mac's mesh identity (the machine routes) stays
+/// in the personal team: a Mac joined in another team sat in another mesh than its machines'
+/// carrier dialed (2026-11-15, "no mesh").
+pub fn cloud_team(
+    setting: Option<&str>,
+    install_team: Option<&str>,
+    managed_stack_team: Option<&str>,
+    stack_project_id: &str,
+) -> Option<String> {
+    if managed_stack_team.is_some() {
+        return None;
+    }
+    let asked = setting.map(str::trim).filter(|team| !team.is_empty())?;
+    if asked.eq_ignore_ascii_case(CLOUD_TEAM_PERSONAL) {
+        return None;
+    }
+    let team = team_header(stack_project_id, asked);
+    (install_team != Some(team.as_str())).then_some(team)
+}
+
 /// A refusal that is the service's trouble, not the account's: a 5xx or 429 status with no owner
 /// code (`http_503`), or a rate limit. The caller retries those; it never reads them as "not a
 /// member of the team".
