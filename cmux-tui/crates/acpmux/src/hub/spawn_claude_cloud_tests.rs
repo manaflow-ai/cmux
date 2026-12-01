@@ -345,9 +345,137 @@ async fn a_discovered_claude_with_no_sign_in_gets_the_team_plane() {
     assert!(!data.to_string().contains("fixture-file-secret"));
     assert!(!refused.message.contains("fixture-file-secret"));
 
+    // The image's own managed edge route (cmux-vm bake.ts `agentModelRouteFiles`, installed
+    // where the edge resolves) is the team route: the explicit Cloud start takes it. Before, every
+    // explicit start on a gateway team's machine refused `route.unavailable` (production replies
+    // probe, 2026-11-29 00:52Z). Managed settings that route anywhere else still refuse.
+    std::fs::create_dir_all(root.join("etc/claude-code")).unwrap();
+    let managed = root.join("etc/claude-code/managed-settings.json");
+    let image_route = json!({
+        "cleanupPeriodDays": 99999,
+        "env": {"ANTHROPIC_BASE_URL": "https://localhost"},
+        "apiKeyHelper": format!("printf %s '{}'", crate::codex_cloud_auth::PLACEHOLDER_KEY),
+    });
+    std::fs::write(&managed, image_route.to_string()).unwrap();
+    let team = hub
+        .spawn_profile_for(&requested, &personal, &none)
+        .await
+        .unwrap_or_else(|e| panic!("the image's managed team route refused: {e:?}"));
+    assert_eq!(team.env["ANTHROPIC_BASE_URL"], "https://localhost");
+    for foreign in [
+        json!({"env": {"ANTHROPIC_BASE_URL": "https://other.test"}}),
+        json!({"env": {"ANTHROPIC_BASE_URL": "https://localhost", "ANTHROPIC_AUTH_TOKEN": "t"}}),
+        json!({"env": {"ANTHROPIC_BASE_URL": "https://localhost"}, "apiKeyHelper": "cat /k"}),
+        json!({"env": {"ANTHROPIC_BASE_URL": "https://localhost", "CLAUDE_CODE_USE_BEDROCK": "1"}}),
+    ] {
+        std::fs::write(&managed, foreign.to_string()).unwrap();
+        let refused = hub.spawn_profile_for(&requested, &personal, &none).await.err();
+        let reason = refused.and_then(|e| e.data).map(|d| d["reason"].clone());
+        assert_eq!(reason, Some(json!("route.unavailable")), "{foreign}");
+    }
+    std::fs::remove_file(&managed).unwrap();
+
     std::fs::remove_file(root.join("etc/cmux/model-plane.env")).unwrap();
     let refused = hub.spawn_profile_for(&requested, &personal, &none).await.err().unwrap();
     assert_eq!(refused.data.unwrap()["reason"], "route.unavailable");
     assert_eq!(std::fs::read_to_string(choice.join("claude")).unwrap(), "own\n");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A Cloud image whose managed settings carry its gateway login outranks any launch env. A
+/// delivered Claude setup token or Anthropic key, or the machine's own Claude login, then cannot
+/// take effect: the chat starts on that managed route, never refused (cmux#54956's regression,
+/// `credentials.endpoint_unavailable` on a probe's Claude token).
+#[tokio::test]
+async fn managed_provider_settings_start_on_the_machine_route_not_a_refusal() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("etc/claude-code")).unwrap();
+    std::fs::write(
+        root.path().join("etc/claude-code/managed-settings.json"),
+        r#"{"env":{"ANTHROPIC_BASE_URL":"https://localhost"}}"#,
+    )
+    .unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let hub = hub(&home);
+    hub.set_vm_marker_root(root.path().to_owned());
+    let profile = hub.config.read().await.profile("claude").unwrap().clone();
+    let meta = |id: &str| -> SessionMeta {
+        serde_json::from_value(json!({
+            "schema": META_SCHEMA,
+            "id": id,
+            "name": id,
+            "harness": "claude",
+            "cwd": home,
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+        }))
+        .unwrap()
+    };
+    const TOKEN: &str = "sk-ant-oat-fixture-managed-route-token";
+    for (name, secret) in [
+        (crate::byo_endpoint::ANTHROPIC_KEY_ENV, TOKEN),
+        ("ANTHROPIC_API_KEY", "sk-ant-api-fixture-managed-route-key"),
+    ] {
+        let credential =
+            crate::agent_credentials::AgentCredential::parse(&json!({"env": {name: secret}}))
+                .unwrap();
+        let launch = hub
+            .spawn_profile_with(
+                &meta("delivered"),
+                &profile,
+                &Default::default(),
+                Some(&credential),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{name}: refused {e:?}"));
+        assert!(!launch.env.values().any(|v| v == secret), "{name}: delivered value applied");
+    }
+
+    let mut own = meta("own-login");
+    own.session_env.insert("CMUX_CLAUDE_AUTH".into(), "own".into());
+    // Before, `route.unavailable`; the machine login is not applied, the managed route serves it.
+    hub.spawn_profile_for(&own, &profile, &Default::default())
+        .await
+        .unwrap_or_else(|e| panic!("own login: refused {e:?}"));
+}
+
+/// A remote-origin Claude start (a peer's `acpmux new --machine`) on a joined machine: one its
+/// caller put at the VM boundary runs unsandboxed, as a local start does, so it takes the hub's
+/// route by the local rules; a sandboxed one reaches no loopback proxy and stays off it.
+#[tokio::test]
+async fn a_remote_origin_claude_at_the_vm_boundary_takes_the_joined_route_as_a_local_start() {
+    let home = tempfile::tempdir().unwrap();
+    let hub = hub(home.path());
+    let meta = |remote: bool, boundary: bool| -> SessionMeta {
+        let mut m: SessionMeta = serde_json::from_value(json!({
+            "schema": META_SCHEMA,
+            "id": "remote-claude",
+            "name": "remote-claude",
+            "harness": "claude",
+            "cwd": home.path(),
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+        }))
+        .unwrap();
+        m.remote_origin = remote;
+        m.vm_boundary = boundary;
+        m
+    };
+    let sandboxed =
+        |m: &SessionMeta, unsandboxed: bool| sandboxed_remote_chain(m.remote_origin, unsandboxed);
+    let local = meta(false, false);
+    assert!(!sandboxed(&local, hub.vm_boundary_unsandboxed(&local).await));
+    let peer = meta(true, false);
+    assert!(sandboxed(&peer, hub.vm_boundary_unsandboxed(&peer).await));
+    let boundary = meta(true, true);
+    let unsandboxed = hub.vm_boundary_unsandboxed(&boundary).await;
+    // The boundary is taken only on Linux (`Hub::takes_vm_boundary`); elsewhere it stays sandboxed.
+    assert_eq!(unsandboxed, cfg!(target_os = "linux"));
+    assert_eq!(sandboxed(&boundary, unsandboxed), !cfg!(target_os = "linux"));
+    // A guest whose own config says `vmHost: false` keeps every remote chain sandboxed.
+    hub.config.write().await.vm_host = Some(false);
+    assert!(sandboxed(&boundary, hub.vm_boundary_unsandboxed(&boundary).await));
 }
