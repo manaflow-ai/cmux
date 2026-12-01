@@ -1023,7 +1023,6 @@ jobs:
           # Key on the toolchain file and lockfiles only, not the runner's CARGO_*/RUST* env: those hold
           # HOME paths that differ per runner (/home/runner vs /home/runner2), so a pull request missed the
           # base save unless it drew the same runner layout. Cargo's fingerprints check every reused crate.
-          add-rust-environment-hash-key: false
 
       # The GitHub cache is over its 10 GB cap and evicts rust-cache's feat-cmux-next save before pull requests
       # read it (every sampled run on 2026-11-26 found none and built cold, 6-16 min): on a miss the base's build comes
