@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import Foundation
 
 /// A subagent transcript's footer: what the subagent is doing or how it ended, or, while it runs
@@ -22,5 +23,12 @@ struct SubagentFooter: Equatable, Sendable {
         state = agent.state
         action = agent.action
         self.offline = offline
+    }
+
+    /// The footer as the transcript draws it: offline only once the outage has lasted
+    /// ``QuietStatusGate/threshold`` (the chat's own gate), so a blip keeps the running line.
+    @MainActor
+    init(_ agent: AgentSubagent, offline: Bool, quiet: QuietStatusGate) {
+        self.init(agent, offline: offline && quiet.isShown)
     }
 }
