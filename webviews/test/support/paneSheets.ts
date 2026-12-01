@@ -1,44 +1,20 @@
-// Read the same CSS import graph as build-agent-pane-web.sh: dev.tsx's base sheets, then the
-// component sheets it reaches, in cascade order. Keep the bundler as the owner of that order.
-// Repo paths ("webviews/src/..."), as before: the bundler lists them relative to webviews/.
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+// The chat's global sheets in cascade order, as src/chat/paneStyles.ts imports them (the gallery
+// host reads the same list, dev-server/galleryHost.ts). Repo paths ("webviews/src/...").
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const WEBVIEWS = path.resolve(import.meta.dir, "../..");
 const REPO = path.resolve(WEBVIEWS, "..");
+const ENTRY = path.join(WEBVIEWS, "src/chat/paneStyles.ts");
 let cached: string[] | undefined;
 
 export function paneSheets(): string[] {
   if (cached) return [...cached];
-  const work = mkdtempSync(path.join(tmpdir(), "cmux-pane-sheets-"));
-  try {
-    const list = path.join(work, "sheets.txt");
-    const bundle = spawnSync(
-      "bun",
-      [
-        "scripts/agent-pane/bundle.mjs",
-        "src/chat/transcript/dev.tsx",
-        "src/chat/transcript/shiki",
-        path.join(work, "pane/pane.js"),
-        "--split",
-        "--css-inputs",
-        list,
-        "--css-inputs-only",
-      ],
-      { cwd: WEBVIEWS, encoding: "utf8", timeout: 60_000 },
-    );
-    if (bundle.error) throw bundle.error;
-    if (bundle.status !== 0) throw new Error(`pane stylesheet graph failed (${bundle.status}): ${bundle.stderr}`);
-    const sheets = readFileSync(list, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((sheet) => path.relative(REPO, path.resolve(WEBVIEWS, sheet)));
-    if (sheets.length === 0) throw new Error("pane stylesheet graph returned no styles");
-    cached = sheets;
-    return [...cached];
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-  }
+  const text = readFileSync(ENTRY, "utf8");
+  const sheets = [...text.matchAll(/^import "([^"]+\.css)";$/gm)].map((match) =>
+    path.relative(REPO, path.resolve(path.dirname(ENTRY), match[1]!)),
+  );
+  if (sheets.length === 0) throw new Error("src/chat/paneStyles.ts lists no styles");
+  cached = sheets;
+  return [...cached];
 }

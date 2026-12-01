@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import * as ts from "typescript";
 
-export const PANE = path.resolve(import.meta.dir, "../src/agent-session/acpmux");
+export const PANE = path.resolve(import.meta.dir, "../src/chat/transcript");
 
 const TEXT_ATTRIBUTES = new Set(["placeholder", "aria-label", "title", "label", "alt", "aria-description"]);
 const TEXT_FIELDS = new Set([

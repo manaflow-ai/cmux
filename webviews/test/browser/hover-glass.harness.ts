@@ -9,7 +9,7 @@ import { HOVER_SURFACES } from "./hoverSurfaces";
 
 import.meta.glob(
   [
-    "../../src/agent-session/**/*.css",
+    "../../src/chat/**/*.css",
     "../../src/ui/**/*.css",
     "../../src/pages/markdown/**/*.css",
     "../../src/pages/home-messages/**/*.css",
