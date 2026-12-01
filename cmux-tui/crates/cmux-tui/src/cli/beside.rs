@@ -133,6 +133,45 @@ pub(super) fn browser_placement(identity: &Value) -> Option<Placement> {
     Some(Placement::Pane { workspace, pane: chosen.to_owned() })
 }
 
+/// The tab a browser or an agent's terminal placed in a pane goes right after, from that pane's
+/// `tab.list` answer: the caller agent `session`'s latest tab there (its
+/// `extra.created_by.session`), else the pane's selected tab, so the tab
+/// lands next to what the agent already opened, not at the strip's end (Leo,
+/// ask-9a479b69cf: "it'd be nice if you could literally open the tab right
+/// after your existing tab. that would often make a lot of these things much
+/// easier."). `None` for an empty pane: the strip's end is all there is.
+pub(super) fn anchor_tab(tabs: &Value, session: Option<&str>) -> Option<String> {
+    let tabs = tabs.get("value").filter(|value| value.is_array()).unwrap_or(tabs).as_array()?;
+    let index = |tab: &&Value| tab.get("index").and_then(Value::as_u64).unwrap_or(0);
+    let own = session.and_then(|session| {
+        tabs.iter()
+            .filter(|tab| {
+                tab.pointer("/extra/created_by/session").and_then(Value::as_str) == Some(session)
+            })
+            .max_by_key(index)
+    });
+    let selected =
+        || tabs.iter().find(|tab| tab.get("focused").and_then(Value::as_bool) == Some(true));
+    own.or_else(selected)?.get("id").and_then(Value::as_str).map(str::to_owned)
+}
+
+/// The params of the `tab.list` that reads `pane` for [`anchor_tab`].
+pub(super) fn pane_tabs_params(
+    create: &Map<String, Value>,
+    workspace: &str,
+    pane: &str,
+) -> Map<String, Value> {
+    let mut list = Map::new();
+    for key in ["machine", "session"] {
+        if let Some(value) = create.get(key) {
+            list.insert(key.into(), value.clone());
+        }
+    }
+    list.insert("workspace".into(), json!(workspace));
+    list.insert("pane".into(), json!(pane));
+    list
+}
+
 /// The `pane.split` params that open the terminal a `tab.create_terminal`
 /// asked for as a new column right of `chat_pane`: its command, directory
 /// and size carry over; `name` does not (a split has none), so the caller
@@ -201,16 +240,19 @@ pub(super) enum CliOutcome {
 }
 
 /// [`placement`] for `cmux tab create terminal` run by an agent
-/// (`CMUX_AGENT_SESSION`) with no `--workspace`, `--screen` or `--pane`, on
-/// the request's own connection. A person's terminal keeps the daemon's
-/// default, the pane they type in. [`browser_placement`] for `cmux browser
-/// open` / `cmux tab create browser` with no place, run by anyone: a browser
-/// never opens over the terminal that asked for it.
+/// (`CMUX_AGENT_SESSION`, or a Chief turn's `CMUX_CALLER_HOME_CHAT`) with
+/// no `--workspace`, `--screen` or `--pane`, on the request's own
+/// connection, when the app that owns `daemon_socket` places it. A person's
+/// terminal opens it in its own pane instead (command/plan.rs).
+/// [`browser_placement`] for `cmux browser open` / `cmux tab create browser`
+/// with no place, run by anyone: a browser never opens over the terminal that
+/// asked for it.
 #[cfg(unix)]
 pub(super) fn apply_cli(
     global: &super::GlobalArgs,
     plan: &mut super::command::RequestPlan,
     reader: &mut std::io::BufReader<Box<dyn cmux_tui_core::platform::transport::Stream>>,
+    daemon_socket: &std::path::Path,
     idempotency_key: Option<&str>,
 ) -> CliOutcome {
     use cmux_tui_core::resource::ResourceOperation;
@@ -221,18 +263,32 @@ pub(super) fn apply_cli(
         matches!(plan.operation, WireOperation::Typed(ResourceOperation::TabCreateTerminal));
     let creates_browser =
         matches!(plan.operation, WireOperation::Typed(ResourceOperation::TabCreateBrowser));
-    let agent = std::env::var("CMUX_AGENT_SESSION").is_ok_and(|session| !session.is_empty());
+    // An agent chat, or a Chief turn the app places beside the Home chat.
+    let env = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
+    let agent =
+        env("CMUX_AGENT_SESSION").is_some() || env("CMUX_CALLER_HOME_CHAT").as_deref() == Some("1");
     let Some(params) = plan.params.as_object_mut() else { return CliOutcome::Unchanged };
     // A browser with no place goes beside any caller (an agent's or a person's
     // terminal); a terminal only beside an agent's chat.
     if !(creates_browser || creates_terminal && agent) || !names_no_place(params) {
         return CliOutcome::Unchanged;
     }
-    let identity = super::app::socket_path(global)
-        .and_then(|socket| super::app::connect(&socket))
-        .and_then(|mut app| {
-            super::app::request(&mut app, "system.identify", json!({}), super::app::READ_TIMEOUT)
-        });
+    // Only the app that owns this daemon places a terminal in its topology:
+    // a Cloud Chief turn reaches the person's Mac app over a relay while its
+    // daemon is the VM's, where the Mac's ids name nothing.
+    let app = if creates_browser {
+        super::app::socket_path(global).ok()
+    } else {
+        let local = params
+            .get("machine")
+            .and_then(Value::as_str)
+            .is_none_or(|machine| machine == "current");
+        local.then(|| super::frontend_browser::owning_app_socket(global, daemon_socket)).flatten()
+    };
+    let Some(app) = app else { return CliOutcome::Unchanged };
+    let identity = super::app::connect(&app).and_then(|mut app| {
+        super::app::request(&mut app, "system.identify", json!({}), super::app::READ_TIMEOUT)
+    });
     let decide = if creates_browser { browser_placement } else { placement };
     let Some(placed) = identity.ok().and_then(Result::ok).and_then(|identity| decide(&identity))
     else {
@@ -240,8 +296,27 @@ pub(super) fn apply_cli(
     };
     match placed {
         Placement::Pane { workspace, pane } => {
+            // A browser or an agent's terminal goes right after the caller's
+            // own tab there, else the selected one (tab-create-browser-after-v1,
+            // tab-create-terminal-after-v1; an older daemon gets the strip's
+            // end, as before).
+            let capability = if creates_browser {
+                cmux_tui_core::server::TAB_CREATE_BROWSER_AFTER_CAPABILITY
+            } else {
+                cmux_tui_core::server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY
+            };
+            let after = super::launch_credential::advertises(reader, daemon_socket, capability)
+                .then(|| {
+                    let list = pane_tabs_params(params, &workspace, &pane);
+                    super::resolve::call(reader, ResourceOperation::TabList, list, None).ok()
+                })
+                .flatten()
+                .and_then(|tabs| anchor_tab(&tabs, super::wire::agent_session().as_deref()));
             params.insert("workspace".into(), json!(workspace));
             params.insert("pane".into(), json!(pane));
+            if let Some(after) = after {
+                params.insert("after".into(), json!(after));
+            }
             CliOutcome::Placed
         }
         Placement::NewColumn { workspace, chat_pane } => {
@@ -296,6 +371,7 @@ pub(super) fn run_cli(
     plan: &mut super::command::RequestPlan,
     request: &mut Value,
     reader: &mut std::io::BufReader<Box<dyn cmux_tui_core::platform::transport::Stream>>,
+    daemon_socket: &std::path::Path,
     caller_route: bool,
     key_report: &super::wire::KeyReport,
 ) -> Result<Option<Vec<u8>>, i32> {
@@ -303,7 +379,7 @@ pub(super) fn run_cli(
         return Ok(None);
     }
     let key = request.get("idempotency_key").and_then(Value::as_str).map(str::to_owned);
-    match apply_cli(global, plan, reader, key.as_deref()) {
+    match apply_cli(global, plan, reader, daemon_socket, key.as_deref()) {
         CliOutcome::Unchanged => Ok(None),
         CliOutcome::Placed => {
             request["params"] = plan.params.clone();

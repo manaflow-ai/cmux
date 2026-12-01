@@ -72,6 +72,20 @@ fn release_builds_use_the_release_features() {
     }
 }
 
+/// The channel binary ships without DWARF (32.8 MB to 6.0 MB on x86_64, CMUX-570) and keeps
+/// its symbol table; the release profile's `debug = 1` stays for cmux-rd-release.yml.
+#[test]
+fn channel_build_drops_debuginfo() {
+    let script = std::fs::read_to_string(crate_dir().join("scripts/build-channel.sh")).unwrap();
+    assert!(
+        script
+            .lines()
+            .any(|line| line.trim_start().starts_with("CARGO_PROFILE_RELEASE_STRIP=debuginfo ")
+                && line.contains("cargo zigbuild")),
+        "scripts/build-channel.sh must build with CARGO_PROFILE_RELEASE_STRIP=debuginfo"
+    );
+}
+
 #[test]
 fn release_crates_pass_the_license_gate() {
     for target in TARGETS {
@@ -195,6 +209,10 @@ fn the_license_gate_stops_a_third_party_gpl_or_unlicensed_crate() {
             "own-name-from-registry",
             vec![("cmux-rd-core", Some("GPL-3.0-or-later"), REGISTRY, None)],
         ),
+        (
+            "device-kind-from-registry",
+            vec![("cmux-device-kind", Some("GPL-3.0-or-later"), REGISTRY, None)],
+        ),
     ] {
         let out = gate_on(case, &deps);
         assert!(!out.status.success(), "{case}: the gate passed:\n{}", text(&out.stdout));
@@ -206,6 +224,7 @@ fn the_license_gate_stops_a_third_party_gpl_or_unlicensed_crate() {
 fn the_license_gate_passes_own_permissive_and_unlinked_crates() {
     let deps = [
         ("cmux-rd-core", Some("GPL-3.0-or-later"), None, None),
+        ("cmux-device-kind", Some("GPL-3.0-or-later"), None, None),
         ("serde", Some("MIT OR Apache-2.0"), REGISTRY, None),
         ("either-thing", Some("GPL-3.0-or-later OR MIT"), REGISTRY, None),
         ("mpl-thing", Some("MPL-2.0"), REGISTRY, None),
