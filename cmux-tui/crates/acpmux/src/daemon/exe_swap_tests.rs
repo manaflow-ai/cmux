@@ -228,3 +228,30 @@ fn a_start_guard_counts_while_it_lives() {
     drop(guard);
     let _ = before;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_swap_holds_for_a_calm_host_up_to_its_bound() {
+    let look = Duration::from_secs(5);
+    assert!(hold_for_calm(|| false, LOAD_HOLD, look).await, "a calm host held the swap");
+
+    let mut looks = 0;
+    let began = tokio::time::Instant::now();
+    let calm = hold_for_calm(
+        || {
+            looks += 1;
+            looks < 4
+        },
+        LOAD_HOLD,
+        look,
+    )
+    .await;
+    assert!(calm, "the load fell but the hold did not end");
+    assert_eq!(began.elapsed(), look * 3);
+
+    let began = tokio::time::Instant::now();
+    assert!(
+        !hold_for_calm(|| true, LOAD_HOLD, look).await,
+        "a host that never calms held it forever"
+    );
+    assert!(began.elapsed() >= LOAD_HOLD && began.elapsed() < LOAD_HOLD + look);
+}
