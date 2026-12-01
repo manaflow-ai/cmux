@@ -1457,6 +1457,31 @@ class DeeperReachTest(unittest.TestCase):
         _, gallops, _ = self.gallop([self.gallop_probe(63, f"{4:040x}", "", status="in_progress")] + probes)
         self.assertEqual(gallops, [])
 
+    def test_matrix_legs_red_since_one_commit_gallop_as_one(self) -> None:
+        # 11-30: pr-pipeline-linux's six legs, all red since 8d6cb478ee5, each started a 40-108 min gallop probe per batch.
+        legs = [f"cmux-tui-sdks / seven-language live conformance ({i}/3)" for i in (1, 2, 3)]
+        self.jobs[20] = ({leg: ("cmux-tui-sdks", "failure") for leg in legs}, True)
+        for rid in [r["id"] for r in self.reach + self.deep]:
+            got, judged = self.jobs[rid]
+            if self.job in got:
+                self.jobs[rid] = ({**{leg: got[self.job] for leg in legs}}, judged)
+        verdicts = {leg: ("cmux-tui-sdks", "failure") for leg in legs}
+        back = lambda sha, n: f"{n:040x}" if sha == "2" * 40 else ""
+
+        def go():
+            gallops: list = []
+            skipped: dict = {}
+            pmb.stuck_reds("6" * 40, verdicts, self.reach + self.deep, lambda rid: self.jobs[rid], self.suites,
+                           skipped=skipped, back=back, gallops=gallops)
+            return gallops, skipped
+        gallops, skipped = go()
+        self.assertEqual([g[0] for g in gallops], [legs[0]])
+        for leg in legs[1:]:
+            self.assertIn(f"galloping with its leg `{legs[0]}`", skipped[leg])
+        with mock.patch.dict(os.environ, {"POST_MERGE_GALLOP_LEGS_ONE": "0"}):
+            gallops, _ = go()
+        self.assertEqual(len(gallops), 3)
+
     def test_a_green_gallop_is_bisected_like_a_stuck_red(self) -> None:
         probes = [self.gallop_probe(61, f"{1:040x}", "failure"), self.gallop_probe(62, f"{2:040x}", "success")]
         # The bisect's chain starts mid-range (stuck_chain_start), so the gallop probes are no finished bisects of it.
