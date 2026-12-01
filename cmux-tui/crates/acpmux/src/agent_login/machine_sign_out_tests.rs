@@ -31,7 +31,10 @@ fn provider_words() {
     assert_eq!(providers("all").unwrap(), PROVIDERS.to_vec());
     assert_eq!(providers("codex").unwrap(), vec![Agent::Codex]);
     assert_eq!(providers("gemini").unwrap(), vec![Agent::Gemini]);
+    assert_eq!(providers("antigravity").unwrap(), vec![Agent::Antigravity]);
+    assert_eq!(providers("opencode").unwrap(), vec![Agent::OpenCode]);
     assert!(providers("grok").is_none());
+    assert!(providers("github").is_none());
     assert!(providers("").is_none());
 }
 
@@ -140,5 +143,57 @@ async fn a_login_that_stays_is_an_error() {
     let cli = cli(&program.display().to_string(), "CODEX_HOME", &store);
     let err = sign_out(&cli, Agent::Codex).await.unwrap_err();
     assert!(matches!(err.reason, super::super::reason::FAILED | STILL_SIGNED_IN), "{err:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Antigravity: both token files and the saved API key come off, so the readback says signed out
+/// (before the lifecycle audit, the key stayed and the agent kept running signed in). `agy`'s own
+/// token under `~/.gemini` goes too when `GEMINI_HOME` moves the ACP server's store.
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_takes_tokens_and_saved_key_off() {
+    let root = dir("agy");
+    let home = root.join("home");
+    let store = root.join("acp-home");
+    std::fs::create_dir_all(store.join("antigravity-acp")).unwrap();
+    std::fs::create_dir_all(home.join(".gemini/antigravity-cli")).unwrap();
+    std::fs::write(store.join("antigravity-acp/acp_token.json"), "{}").unwrap();
+    std::fs::write(home.join(".gemini/antigravity-cli/antigravity-oauth-token"), "t").unwrap();
+    std::fs::write(store.join(".env"), "FOO=1\nGEMINI_API_KEY=AIzaX\n").unwrap();
+    let mut cli = cli("agy", "GEMINI_HOME", &store);
+    cli.env.insert("HOME".into(), home.display().to_string());
+    assert!(signed_in_at(Agent::Antigravity, &store));
+    let out = sign_out(&cli, Agent::Antigravity).await.expect("signed out");
+    assert_eq!(out.cli_logout, CliLogout::None);
+    assert_eq!(out.removed.len(), 3, "{:?}", out.removed);
+    assert!(!signed_in_at(Agent::Antigravity, &store));
+    assert!(!home.join(".gemini/antigravity-cli/antigravity-oauth-token").exists());
+    assert_eq!(std::fs::read_to_string(store.join(".env")).unwrap(), "FOO=1\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// OpenCode: the Zen and Go entries a sign-in card's key wrote come off; another provider's login
+/// in the same `auth.json` stays and does not count as left.
+#[cfg(unix)]
+#[tokio::test]
+async fn opencode_takes_its_key_entries_off_and_keeps_other_providers() {
+    let root = dir("opencode");
+    let store = root.join("opencode");
+    super::super::merge_opencode_api_key(&store, "sk-oc-0123456789").unwrap();
+    let path = store.join("auth.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    doc["anthropic"] = serde_json::json!({"type": "oauth", "refresh": "r"});
+    std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let cli = cli("opencode", "XDG_DATA_HOME", &root);
+    assert_eq!(cli.store(Agent::OpenCode), store);
+    let out = sign_out(&cli, Agent::OpenCode).await.expect("signed out");
+    assert_eq!(out.cli_logout, CliLogout::None);
+    assert_eq!(out.removed.len(), 2, "{:?}", out.removed);
+    let doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(doc.get("opencode").is_none() && doc.get("opencode-go").is_none());
+    assert!(doc.get("anthropic").is_some(), "other providers stay");
+    assert!(remaining(Agent::OpenCode, &store).is_empty());
+    let again = sign_out(&cli, Agent::OpenCode).await.expect("twice is fine");
+    assert!(again.removed.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }

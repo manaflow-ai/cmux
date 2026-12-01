@@ -1,0 +1,165 @@
+{
+  "rust_src": "cmux-tui/crates/cmux-home-rules/src",
+  "sources_root": "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine",
+  "output": "HomeRulesWire.generated.swift",
+  "imports": [
+    "import CmuxNextHomeModel"
+  ],
+  "types": {
+    "chief_brain::heal::HandoffAction": {
+      "swift": "HomeRules.HandoffAction",
+      "access": "internal"
+    },
+    "chief_brain::heal::HealEffect": {
+      "swift": "HomeRules.HealEffect",
+      "access": "internal"
+    },
+    "chief_brain::heal::HealRequest": {
+      "swift": "HomeRules.HealRequest",
+      "access": "internal"
+    },
+    "chief_brain::heal::HealReply": {
+      "swift": "HomeRules.HealReply",
+      "access": "internal"
+    },
+    "chief_brain::heal::FinishPhase": {
+      "swift": "HomeRules.FinishPhase",
+      "access": "internal"
+    },
+    "chief_brain::heal::FinishEvent": {
+      "swift": "HomeRules.FinishEvent",
+      "access": "internal"
+    },
+    "chief_brain::heal::FinishEffect": {
+      "swift": "HomeRules.FinishEffect",
+      "access": "internal"
+    },
+    "chief_brain::heal::FinishRequest": {
+      "swift": "HomeRules.FinishRequest",
+      "access": "internal"
+    },
+    "chief_brain::heal::FinishReply": {
+      "swift": "HomeRules.FinishReply",
+      "access": "internal"
+    },
+    "chief_brain::keeper::KeeperView": {
+      "swift": "HomeRules.KeeperView",
+      "access": "internal",
+      "fields": {
+        "running_pid": {
+          "type": "Int32?"
+        }
+      }
+    },
+    "chief_brain::keeper::Answer": {
+      "swift": "HomeRules.KeeperAnswer",
+      "access": "internal"
+    },
+    "chief_brain::keeper::KeeperEffect": {
+      "swift": "HomeRules.KeeperEffect",
+      "access": "internal",
+      "cases": {
+        "Watch": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            }
+          }
+        }
+      }
+    },
+    "chief_brain::keeper::EnsureReply": {
+      "swift": "HomeRules.KeeperEnsureReply",
+      "access": "internal"
+    },
+    "chief_brain::keeper::EnsureRequest": {
+      "swift": "HomeRules.KeeperEnsureRequest",
+      "access": "internal"
+    },
+    "chief_brain::keeper::KeeperRequest": {
+      "swift": "HomeRules.KeeperRequest",
+      "access": "internal"
+    },
+    "chief_brain::keeper::Participant": {
+      "swift": "HomeRules.ChiefBrainParticipant",
+      "access": "internal"
+    },
+    "chief_brain::keeper::AskRequest": {
+      "swift": "HomeRules.KeeperAskRequest",
+      "access": "internal"
+    },
+    "chief_brain::keeper::AskReply": {
+      "swift": "HomeRules.KeeperAskReply",
+      "access": "internal"
+    },
+    "chief_brain::keeper::AfterStartRequest": {
+      "swift": "HomeRules.KeeperAfterStartRequest",
+      "access": "internal",
+      "fields": {
+        "pid": {
+          "type": "Int32?"
+        }
+      }
+    },
+    "chief_brain::keeper::AfterStart": {
+      "swift": "HomeRules.KeeperAfterStart",
+      "access": "internal",
+      "cases": {
+        "Terminate": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            }
+          }
+        },
+        "Watch": {
+          "fields": {
+            "pid": {
+              "type": "Int32?"
+            }
+          }
+        },
+        "CreateWatch": {
+          "fields": {
+            "pid": {
+              "type": "Int32?"
+            }
+          }
+        }
+      }
+    },
+    "chief_brain::notices::WatchdogParticipant": {
+      "swift": "HomeRules.WatchdogParticipant",
+      "access": "internal"
+    },
+    "chief_brain::notices::LastMessage": {
+      "swift": "HomeRules.WatchdogLastMessage",
+      "access": "internal",
+      "fields": {
+        "retracted_at": {
+          "type": "String?"
+        }
+      }
+    },
+    "chief_brain::notices::WatchdogSummary": {
+      "swift": "HomeRules.WatchdogSummary",
+      "access": "internal"
+    },
+    "chief_brain::notices::WatchdogRequest": {
+      "swift": "HomeRules.WatchdogRequest",
+      "access": "internal"
+    },
+    "chief_brain::notices::WatchdogReply": {
+      "swift": "HomeRules.WatchdogReply",
+      "access": "internal"
+    }
+  },
+  "codable": {
+    "chief_home::records::Record": {
+      "swift": "HomeChiefRecord"
+    },
+    "compose::directory_flow::Invited": {
+      "swift": "HomeChannelCreation.Invited"
+    }
+  }
+}
