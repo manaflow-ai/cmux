@@ -5915,15 +5915,30 @@ export function gatewayModeAction(body: unknown, gatewayOnly: boolean, stub = fa
  * claim could take. All 10 stub runs 46444054979..46484461974 read "was gateway; set to off ... restored at cleanup",
  * none claimed a spare (`gateway_rule`, `fill_stuck`), and each paid a cold create (6-130 s) after a 165-176 s warm.
  * - A run that set gateway mode itself (its only model route is the gateway) puts back what it found.
- * - A model stub run that set it off puts gateway back only when a gateway was online (another run's route in use);
- *   gateway mode with none online is a leftover, and a run that needs gateway mode sets it itself (gatewayModeAction).
+ * - A model stub run that set it off never puts it back, gateway online or not: the stub legs overlap (Claude hourly,
+ *   Codex every 15 minutes), and one leg's restore at its cleanup put the shared team back in gateway mode while the
+ *   other leg was between its own "set to off" and its create. That leg's machine was made in gateway mode, its
+ *   Claude took the team's route instead of the stub, and the turn met the real account pool (2026-11-30 22:58Z run
+ *   46526655218: "was gateway (gateway online); set to off ... gateway restored at cleanup", then 300 s of HTTP 429
+ *   with the stub logging 0 requests; 4 of a day's 33 red runs). A run that needs gateway mode sets it itself
+ *   (gatewayModeAction), so leaving it off takes nothing from one; and the stub leg sets it off again right before
+ *   its create (stubGatewayRecheck).
  */
-export function gatewayModeRestore(body: unknown, action: "keep" | "off" | "gateway" | "offline", stub = false): string | null {
+export function gatewayModeRestore(body: unknown, action: "keep" | "off" | "gateway" | "offline", _stub = false): string | null {
   const g = (body as { gateway?: { mode?: unknown; online?: unknown } } | null)?.gateway;
   const mode = g && typeof g === "object" && typeof g.mode === "string" ? g.mode : "off";
   if (action === "gateway") return mode;
-  if (action === "off" && stub && mode === "gateway" && g?.online === true) return "gateway";
   return null;
+}
+
+/**
+ * A model stub leg's second look at its team's gateway mode, right before its create (after the minutes the preclaim
+ * wait may take): "off" when something put the team back in gateway mode since the run set it off (the run sets it
+ * off again, so the chat machine is made in off mode and its Claude asks the stub), else "keep".
+ */
+export function stubGatewayRecheck(body: unknown): "keep" | "off" {
+  const g = (body as { gateway?: { mode?: unknown } } | null)?.gateway;
+  return g && typeof g === "object" && g.mode === "gateway" ? "off" : "keep";
 }
 
 export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS, longMs = LONG_JOURNEY_MS, shortMs = SHORT_JOURNEY_MS, dayMs = DAY_JOURNEY_MS): StaleMachine[] {
@@ -7682,6 +7697,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const r = memoryPush(cmux!, platform, install.token, home, record);
         if (!r.ok) throw new Error(scrub(r.detail, J.secrets));
         return { value: null, detail: `${f.detail}; ${r.detail} at ${platform} (user CLAUDE.md, codeword ${memoryCodeword})` };
+      }).catch(() => undefined);
+    }
+    // A model stub leg looks at its team's gateway mode again right before its create: the preclaim wait above can take
+    // minutes, and a machine made in gateway mode sends the chat's Claude to the team's route instead of the stub
+    // (run 46526655218). Something that put the team back in gateway mode meanwhile is undone here (stubGatewayRecheck).
+    if (!gatewayAny && !reuse && modelStub && provider) {
+      await J.step("team gateway mode (right before create)", async () => {
+        const g = await installApi.raw("GET", "/v1/cloud/inference-gateway");
+        if (g.status !== 200) return { value: null, detail: `unread: GET HTTP ${g.status} ${short(g.body?.error ?? g.body)}` };
+        if (stubGatewayRecheck(g.body) === "keep") return { value: null, detail: String(g.body?.gateway?.mode ?? "off") };
+        const r = await installApi.raw("PUT", "/v1/cloud/inference-gateway", { mode: "off", machine: null });
+        if (r.status !== 200) throw new Error(`gateway.put_refused: back in gateway mode since the run set it off; PUT off HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
+        return { value: null, detail: "back in gateway mode since the run set it off; set to off again so the chat machine is made in off mode and its Claude asks the stub" };
       }).catch(() => undefined);
     }
     const created = reuse
