@@ -11,7 +11,9 @@ import {
   EARLY_OPEN_FRESH_MS,
   EARLY_OPEN_GLOBAL,
   EARLY_RPC_ID,
+  COPY_PAINT_REPORTED_GLOBAL,
   askEarlyOpen,
+  reportCopyShown,
 } from "../src/agent-session/acpmux/chatSnapshot/earlyOpen";
 import { OPEN_PAGE_BYTES, plainAttach } from "../src/agent-session/acpmux/attachParams";
 import { initializeParams } from "../src/agent-session/acpmux/initializeParams";
@@ -29,6 +31,7 @@ afterAll(() => {
 afterEach(() => {
   jest.useRealTimers();
   delete scope[EARLY_OPEN_GLOBAL];
+  delete scope[COPY_PAINT_REPORTED_GLOBAL];
   delete scope.__cmuxPageParked;
   delete scope.webkit;
   delete scope.cmuxAcpmuxTransport;
@@ -334,4 +337,23 @@ test("once the bundle took the socket the boot sends nothing more", async () => 
   expect(heard).toEqual([reply(1, INIT)]);
   expect(host.sent).toHaveLength(1);
   socket.close();
+});
+
+// Leo's NIGHTLY, 2026-12-01 04:55Z: after a health reload on a loaded Mac the host's cover stayed 35 s and 70 s
+// (`reload-cover-ended first_paint_ms`), a blank pane and its spinner over a page whose boot script had drawn
+// the chat's copy already, because the only paint report came from the bundle once it loaded. The boot script
+// now tells the host the copy shows, once, on the route the bundle takes.
+test("the drawn copy's paint report goes to the host from the boot script, once, before any bundle", async () => {
+  const host = pageHost();
+  expect(reportCopyShown()).toBe(true);
+  expect(reportCopyShown()).toBe(false);
+  await settle();
+  expect(host.ops).toEqual(["cmux.agent.pane.painted"]);
+});
+
+test("a parked spare or a page the app does not host reports no copy paint", () => {
+  expect(reportCopyShown()).toBe(false);
+  pageHost();
+  scope.__cmuxPageParked = true;
+  expect(reportCopyShown()).toBe(false);
 });

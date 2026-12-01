@@ -17,6 +17,7 @@ import {
   SNAPSHOT_TYPED_ATTRIBUTE,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
+import { COPY_PAINT_REPORTED_GLOBAL } from "./earlyOpen";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
 import { skeletonField } from "./skeleton";
 import { focusRoute } from "../../../ui/focusRoute";
@@ -406,7 +407,9 @@ export function reportChatSnapshot(
   if (typeof window === "undefined") return;
   const shows = () => {
     // `copy`: the inert saved copy, not the page's own paint, which reports again (AgentPaneRequest `painted`).
-    void report("pane.painted", { drewKeptTail: true, copy: true }).catch(() => undefined);
+    // Once: the boot script told the host already when it drew the copy before the bundle ran.
+    if (!(window as unknown as Record<string, unknown>)[COPY_PAINT_REPORTED_GLOBAL])
+      void report("pane.painted", { drewKeptTail: true, copy: true }).catch(() => undefined);
     // The copy is the page's first paint: what moves from here is the launch's settle (launchSettle.ts).
     watchLaunchSettle(report, SNAPSHOT_HOST_TAG);
     // A click or key while the copy shows ends the copy and does nothing else: the live page under
