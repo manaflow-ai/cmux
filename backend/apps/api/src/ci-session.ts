@@ -30,6 +30,13 @@ import { stackServer, type StackServer } from "./stack-server.ts"
  * after the same `ttlSeconds`, so the refresh token cannot outlive the row's ttl either.
  * Every refusal is the same 401: a caller learns nothing about the rows.
  *
+ * Several files of one repository that sign in as the same account under the same subject share one row: instead of
+ * `workflowRef` and `events` it gives `workflows`, a map from each file's workflowRef to that file's own events
+ * (`{ "<owner>/<repo>/.github/workflows/a.yml@refs/heads/main": ["workflow_dispatch"], ... }`). Parsing expands it to one
+ * plain row per file (all with the row's id), so a token still matches only its own file and that file's events. Cloudflare caps a
+ * text var at 5.1 kB (code 10054, "Text binding ... is too large"); a separate row for each of 13 hq files (cmux#70972) ran
+ * staging's var to 6.7 kB and every staging deploy failed, so a shared row is how a list of files fits.
+ *
  * This is not the cmux-vm `ci-product-smoke` principal (workers/cmux-vm/src/auth/ci-trust.ts): that one is
  * a VM-scoped service principal of the cmux-vm Worker and cannot open a Stack session. The verification
  * follows it, minus the `environment` claim (the journey's job runs without an environment).
@@ -84,6 +91,17 @@ const validRow = (value: unknown): value is CiSessionRow => {
   return typeof r.ttlSeconds === "number" && Number.isInteger(r.ttlSeconds) && r.ttlSeconds >= 60 && r.ttlSeconds <= MAX_TTL_SECONDS
 }
 
+/** A row giving `workflows` instead of `workflowRef` and `events`: one plain row per file, or null when any is invalid. */
+const expandRow = (value: unknown): ReadonlyArray<unknown> | null => {
+  if (!value || typeof value !== "object" || Array.isArray(value) || !("workflows" in value)) return [value]
+  const { workflows, ...rest } = value as Record<string, unknown>
+  if ("workflowRef" in rest || "events" in rest) return null
+  if (!workflows || typeof workflows !== "object" || Array.isArray(workflows)) return null
+  const entries = Object.entries(workflows as Record<string, unknown>)
+  if (entries.length === 0) return null
+  return entries.map(([workflowRef, events]) => ({ ...rest, workflowRef, events }))
+}
+
 /**
  * Parses CI_SESSION_TRUST. Absent or blank: no rows. Invalid (any row): none, and `ok` is false.
  * `environment` is the Worker's ENVIRONMENT: in production a `refreshable` row makes the whole list invalid, so a
@@ -100,9 +118,16 @@ export const parseCiSessionTrust = (
   } catch {
     return { ok: false, rows: [] }
   }
-  if (!Array.isArray(json) || !json.every(validRow) || new Set(json.map((r) => r.id)).size !== json.length) return { ok: false, rows: [] }
-  if (environment === "production" && json.some((r) => r.refreshable === true)) return { ok: false, rows: [] }
-  return { ok: true, rows: json }
+  if (!Array.isArray(json)) return { ok: false, rows: [] }
+  // Ids stay unique across the written rows; a shared row's expansion keeps its one id.
+  const ids = json.map((r: unknown) => (r && typeof r === "object" ? (r as Record<string, unknown>).id : undefined))
+  if (new Set(ids).size !== json.length) return { ok: false, rows: [] }
+  const expanded = json.map(expandRow)
+  if (expanded.some((e) => e === null)) return { ok: false, rows: [] }
+  const rows = (expanded as ReadonlyArray<ReadonlyArray<unknown>>).flat()
+  if (!rows.every(validRow)) return { ok: false, rows: [] }
+  if (environment === "production" && rows.some((r) => r.refreshable === true)) return { ok: false, rows: [] }
+  return { ok: true, rows }
 }
 
 /** GitHub's signing keys could not be read (network, HTTP status, timeout, bad JWKS): says nothing about the caller. */

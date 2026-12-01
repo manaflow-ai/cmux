@@ -101,7 +101,32 @@ describe("CI_SESSION_TRUST rows", () => {
     expect(parseCiSessionTrust(JSON.stringify([ROW, ROW])).ok).toBe(false)
     expect(parseCiSessionTrust("{").ok).toBe(false)
   })
+
+  // One row for several files of one account: `workflows` maps each file to its own events and expands to plain rows.
+  it("expands a shared row's workflows to one row per file, and refuses a loose or mixed one", () => {
+    const { workflowRef: _ref, events: _events, ...shared } = ROW
+    const other = "manaflow-ai/cmux/.github/workflows/other.yml@refs/heads/main"
+    const parsed = parseCiSessionTrust(JSON.stringify([{ ...shared, workflows: { [ROW.workflowRef]: ROW.events, [other]: ["workflow_dispatch"] } }]))
+    expect(parsed).toEqual({ ok: true, rows: [ROW, { ...ROW, workflowRef: other, events: ["workflow_dispatch"] }] })
+    for (const bad of [
+      { ...shared, workflows: {} },
+      { ...shared, workflows: [ROW.workflowRef] },
+      { ...shared, workflows: { [ROW.workflowRef]: ["pull_request"] } },
+      { ...shared, workflows: { [ROW.workflowRef]: [] } },
+      // Each file must still live in the row's repository and run from its ref.
+      { ...shared, workflows: { "someone/cmux/.github/workflows/x.yml@refs/heads/main": ["schedule"] } },
+      { ...shared, workflows: { [other.replace("main", "feat-cmux-next")]: ["schedule"] } },
+      // Both forms at once is ambiguous.
+      { ...ROW, workflows: { [other]: ["schedule"] } },
+      { ...shared, events: ["schedule"], workflows: { [other]: ["schedule"] } }
+    ]) {
+      expect(parseCiSessionTrust(JSON.stringify([bad])).ok, JSON.stringify(bad)).toBe(false)
+    }
+    // A shared row's id still counts once against the others.
+    expect(parseCiSessionTrust(JSON.stringify([ROW, { ...shared, workflows: { [other]: ["schedule"] } }])).ok).toBe(false)
+  })
 })
+
 
 describe("matching a GitHub Actions token", () => {
   it("matches main's own cloud-journey-prod.yml run", async () => {
@@ -334,33 +359,35 @@ describe("the staging Worker's CI_SESSION_TRUST", () => {
 
   // Every other hq main workflow that signs in as the capture account has its own row, so no capture job reads the stored
   // password (a rotation broke them all on 11-29; Leo 2026-12-01: use the stub sign-in already designed).
-  const HQ_FILES: ReadonlyArray<[string, string, ReadonlyArray<string>]> = [
-    ["ci-hq-apns-env-measure", "apns-env-measure.yml", ["push", "workflow_dispatch"]],
-    ["ci-hq-cloud-api-perf", "cloud-api-perf.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-capture-reaper", "cloud-capture-reaper.yml", ["schedule", "workflow_dispatch"]],
-    ["ci-hq-cloud-create-latency", "cloud-create-latency.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-idle-wake-e2e", "cloud-idle-wake-e2e.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-platform-probe", "cloud-platform-probe.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-round-trip-e2e", "cloud-round-trip-e2e.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-team-invite-readback", "cloud-team-invite-readback.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-workload-bench", "cloud-workload-bench.yml", ["workflow_dispatch"]],
-    ["ci-hq-screen-share-stage-submit", "fleet-reconciler-screen-share-stage-submit.yml", ["schedule", "workflow_dispatch"]],
-    ["ci-hq-pairing-invite-e2e", "pairing-invite-e2e.yml", ["workflow_dispatch"]],
-    ["ci-hq-pr-capture-cloud", "pr-capture-cloud.yml", ["workflow_dispatch"]],
-    ["ci-hq-secrets-probes", "secrets-probes.yml", ["schedule", "workflow_dispatch"]]
+  const HQ_FILES: ReadonlyArray<[string, ReadonlyArray<string>]> = [
+    ["apns-env-measure.yml", ["push", "workflow_dispatch"]],
+    ["cloud-api-perf.yml", ["workflow_dispatch"]],
+    ["cloud-capture-reaper.yml", ["schedule", "workflow_dispatch"]],
+    ["cloud-create-latency.yml", ["workflow_dispatch"]],
+    ["cloud-idle-wake-e2e.yml", ["workflow_dispatch"]],
+    ["cloud-platform-probe.yml", ["workflow_dispatch"]],
+    ["cloud-round-trip-e2e.yml", ["workflow_dispatch"]],
+    ["cloud-team-invite-readback.yml", ["workflow_dispatch"]],
+    ["cloud-workload-bench.yml", ["workflow_dispatch"]],
+    ["fleet-reconciler-screen-share-stage-submit.yml", ["schedule", "workflow_dispatch"]],
+    ["pairing-invite-e2e.yml", ["workflow_dispatch"]],
+    ["secrets-probes.yml", ["schedule", "workflow_dispatch"]]
   ]
   const hqRef = (file: string) => `manaflow-ai/cmuxterm-hq/.github/workflows/${file}@refs/heads/main`
 
-  it("holds one capture-account row per other hq capture workflow, each its own file and events", () => {
-    expect(parsed.rows.slice(2)).toEqual(HQ_FILES.map(([id, file, events]) => ({ ...CHAOS_ROW, id, workflowRef: hqRef(file), events })))
+  it("holds one shared ci-hq-capture row that expands to each other hq capture workflow, each its own file and events", () => {
+    expect(parsed.rows.slice(2)).toEqual(HQ_FILES.map(([file, events]) => ({ ...CHAOS_ROW, id: "ci-hq-capture", workflowRef: hqRef(file), events })))
+    // pr-capture-cloud.yml's capture job runs PR code: hq refuses it an id-token, and no row trusts it.
+    expect(parsed.rows.some((r) => r.workflowRef === hqRef("pr-capture-cloud.yml"))).toBe(false)
   })
 
   it("matches each hq capture workflow to its own row only, and refuses its pull_request or branch runs", async () => {
-    for (const [id, file, events] of HQ_FILES) {
+    const id = "ci-hq-capture"
+    for (const [file, events] of HQ_FILES) {
       const claims = { ...HQ_CLAIMS, workflow_ref: hqRef(file), job_workflow_ref: hqRef(file), event_name: events[0] }
-      expect(await matchCiSessionToken(await token(claims, { aud: AUD }), parsed.rows, getKey), id).toMatchObject({ ok: true, row: { id } })
+      expect(await matchCiSessionToken(await token(claims, { aud: AUD }), parsed.rows, getKey), file).toMatchObject({ ok: true, row: { id, workflowRef: hqRef(file) } })
       for (const bad of [{ ...claims, event_name: "pull_request" }, { ...claims, ref: "refs/heads/lane/x" }, { ...claims, sub: "repo:manaflow-ai/cmuxterm-hq:ref:refs/heads/main" }]) {
-        expect(await matchCiSessionToken(await token(bad, { aud: AUD }), parsed.rows, getKey), `${id} ${JSON.stringify(bad)}`).toMatchObject({ ok: false })
+        expect(await matchCiSessionToken(await token(bad, { aud: AUD }), parsed.rows, getKey), `${file} ${JSON.stringify(bad)}`).toMatchObject({ ok: false })
       }
     }
     // schedule only where the file has a schedule.
@@ -395,5 +422,24 @@ describe("the staging Worker's CI_SESSION_TRUST", () => {
     }
     // A token minted for production's audience does not sign in on staging.
     expect(await matchCiSessionToken(await token(HQ_CLAIMS), parsed.rows, getKey)).toMatchObject({ ok: false })
+  })
+})
+
+// Cloudflare refuses a Worker whose plain-text var is over 5.1 kB ("Text binding 'CI_SESSION_TRUST' is too large, its size of
+// 6.7 kB exceeds the limit of 5.1 kB", code 10054): cmux#70972's 13 staging rows failed every staging deploy (job 142423498963).
+// Every string var of every environment stays under it, so the PR fails here, not the deploy.
+describe("wrangler.jsonc text vars", () => {
+  const TEXT_VAR_LIMIT = 5 * 1024
+  const config = JSON.parse(stripComments(wranglerText as string)) as { vars?: Record<string, unknown>; env: Record<string, { vars?: Record<string, unknown> }> }
+  const scopes: Array<[string, Record<string, unknown>]> = [["top", config.vars ?? {}], ...Object.entries(config.env).map(([name, e]): [string, Record<string, unknown>] => [name, e.vars ?? {}])]
+
+  it("keeps each string var of each environment under Cloudflare's 5.1 kB text binding limit", () => {
+    expect(scopes.length).toBeGreaterThan(1)
+    for (const [scope, vars] of scopes) {
+      for (const [name, value] of Object.entries(vars)) {
+        if (typeof value !== "string") continue
+        expect(new TextEncoder().encode(value).length, `${scope}.${name}`).toBeLessThan(TEXT_VAR_LIMIT)
+      }
+    }
   })
 })
