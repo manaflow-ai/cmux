@@ -393,6 +393,11 @@ impl AgentCredential {
     }
 
     /// A ChatGPT plan token: it expires, the Mac refreshes it, and its agent restarts on the new one.
+    /// Its ChatGPT plan access token, when it is one ([`CHATGPT_TOKEN`]).
+    pub(crate) fn chatgpt_token(&self) -> Option<&str> {
+        self.env.get(CHATGPT_TOKEN).map(String::as_str)
+    }
+
     pub fn is_chatgpt_plan(&self) -> bool {
         self.env.contains_key(CHATGPT_TOKEN)
     }

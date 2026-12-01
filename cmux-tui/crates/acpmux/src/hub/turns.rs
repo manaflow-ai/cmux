@@ -534,6 +534,10 @@ impl Hub {
             drop(guard);
             return Err(e);
         }
+        // A live Codex agent on a token about to expire takes the home machine's next one and
+        // restarts on it below, before this prompt (`hub/codex_home.rs`).
+        #[cfg(all(unix, feature = "hub-carrier"))]
+        self.codex_home_before_turn(session).await;
         // The preceding turn can install a fallback while this prompt is in the queue.
         // Check after claiming the turn, including for a prompt restored after admission defers.
         if session.respawn_required.load(Ordering::SeqCst) {

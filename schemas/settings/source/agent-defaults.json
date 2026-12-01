@@ -526,6 +526,31 @@
           ]
         },
         {
+          "key": "agents.codexHomeMachine",
+          "name": "codexHomeMachine",
+          "note": "The Codex home machine (cmux-tui/crates/acpmux/src/codex_home.rs; Leo, 2026-12-01: \"as for codecs, can we just do that broker thing?\"). One of your Cloud machines holds your Codex sign-in; your other Cloud machines ask it for a short-lived access token when no Mac is online to carry one, so a second machine shows no device code. Empty (the default): automatic, the machine you signed Codex in on answers. A machine name: only that machine answers and only it is asked. off: this machine neither asks nor answers. The acpmux daemon on each machine reads the key from its own settings file at each ask. The refresh token never leaves the home machine, and only that machine's own codex CLI talks to the provider.",
+          "title": {
+            "key": "settings.agents.codexHomeMachine",
+            "text": "Codex Home Machine"
+          },
+          "help": {
+            "key": "settings.agents.codexHomeMachine.help",
+            "text": "Your other Cloud machines borrow a short-lived Codex sign-in from this one. Empty picks it for you; off turns it off."
+          },
+          "kind": "text",
+          "default": "",
+          "keywords": [
+            "codex",
+            "home machine",
+            "sign in",
+            "device code",
+            "login",
+            "cloud",
+            "broker",
+            "chatgpt"
+          ]
+        },
+        {
           "key": "agents.defaults.codex.model",
           "name": "codexDefaultModel",
           "note": "The model a new Codex chat starts on when the chat names none. acpmux reads it at each new chat (cmux-tui/crates/acpmux/src/model_settings.rs, hub/start_defaults.rs): above config.json defaults (a pick in a chat), below a per-chat pick, a preset, a folder profile or a profile's own model. Empty: today's chain (the last pick, the CLI's own config, the catalog default).",

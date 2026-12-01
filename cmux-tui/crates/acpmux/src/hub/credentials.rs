@@ -101,7 +101,7 @@ impl Hub {
         Ok(())
     }
 
-    async fn credential_family(&self, harness: &str) -> String {
+    pub(super) async fn credential_family(&self, harness: &str) -> String {
         let cfg = self.config.read().await;
         cfg.harnesses
             .get(harness)
@@ -472,7 +472,8 @@ impl Hub {
     /// chat on a machine of the person's own goes on with the machine's own Codex sign-in when it
     /// has one, waits on a device code sign-in already pending there, and is else refused naming
     /// that sign-in (`codex_device_sign_in.rs`): one device step per machine, never one per
-    /// launch. Any other chat, and every chat on a team machine, is refused as before
+    /// launch. Before it is named, the person's home machine is asked for a short-lived token
+    /// (`hub/codex_home.rs`): a second machine shows no device step while the home can serve it. Any other chat, and every chat on a team machine, is refused as before
     /// ([`needs_mac`]).
     async fn start_with_nothing_carried(&self, session: &Session) -> Result<(), RpcError> {
         use crate::agent_login::{self as login, Agent};
@@ -497,6 +498,12 @@ impl Hub {
         let stops = session.stops.load(Ordering::SeqCst);
         let deadline = tokio::time::Instant::now() + crate::codex_device_sign_in::WAIT;
         let mut waited = false;
+        // Asked once, before any device step is named: the person's home machine, when one of
+        // their other Cloud machines holds the sign-in (`crate::codex_home`).
+        #[cfg(all(unix, feature = "hub-carrier"))]
+        if !login::signed_in_at(Agent::Codex, &store) && self.codex_home_take(session).await {
+            return Ok(());
+        }
         loop {
             let set = session.credential_set.notified();
             // The Mac came back meanwhile: the carry is still the default.

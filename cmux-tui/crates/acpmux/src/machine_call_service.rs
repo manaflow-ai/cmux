@@ -59,9 +59,15 @@ pub const PORTS_LIST: &str = "ports_list";
 /// One send for a session here, carried directly while the team hub is down
 /// (`server/mesh_direct.rs`): answered only with `meshRelay.directSend` on here.
 pub const MESH_SEND: &str = crate::server::mesh_direct::METHOD;
+/// This machine's short-lived Codex access token, for another of the person's own machines
+/// (`codex_home.rs`): answered without the control grant, by that module's own rules.
+#[cfg(unix)]
+pub const HOME_TOKEN: &str = crate::codex_home::METHOD;
+#[cfg(not(unix))]
+pub const HOME_TOKEN: &str = "codex_home_token";
 /// Every method the service answers.
 pub const METHODS: &[&str] =
-    &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL, MESH_SEND, PORTS_LIST];
+    &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL, MESH_SEND, PORTS_LIST, HOME_TOKEN];
 
 /// The longest request line: a tool's name and arguments, or one file's new text.
 const MAX_REQUEST_BYTES: usize = 16 << 20;
@@ -269,7 +275,13 @@ impl MachineCallGate for ConfiguredGate {
         // With direct sends on here, a circuit opens without the control grant: its one
         // request that needs none is a direct send (`MESH_SEND`), which checks the switch and
         // the book again itself. Every other request still needs the grant, read below.
-        if !crate::server::mesh_direct::switch_on(&hub).await {
+        // So does a home machine's token request (`HOME_TOKEN`), which is judged by its own
+        // rules (`codex_home::run_from`): the same person's machine, never the control grant.
+        #[cfg(unix)]
+        let home = crate::codex_home::serves(&hub).await;
+        #[cfg(not(unix))]
+        let home = false;
+        if !home && !crate::server::mesh_direct::switch_on(&hub).await {
             granted(host.clone()).await?;
         }
         let (near, far) = tokio::io::duplex(PIPE_BYTES);
@@ -284,6 +296,15 @@ impl MachineCallGate for ConfiguredGate {
                 if method == MESH_SEND {
                     let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
                     return crate::server::mesh_direct::run_from(&hub, &from, &params).await;
+                }
+                #[cfg(unix)]
+                if method == HOME_TOKEN {
+                    let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
+                    return crate::codex_home::run_from(&hub, &from).await;
+                }
+                #[cfg(not(unix))]
+                if method == HOME_TOKEN {
+                    return Err(RpcError::method_not_found(HOME_TOKEN));
                 }
                 // The grant is read again for every request, so one taken back stops a circuit
                 // that was opened while it held.

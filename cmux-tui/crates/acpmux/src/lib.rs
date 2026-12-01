@@ -105,6 +105,10 @@ pub mod codex_cmux_entry;
 pub mod codex_dedupe;
 pub mod codex_desktop;
 mod codex_device_sign_in;
+/// The Codex home machine: a person's other Cloud machines take a short-lived token from the one
+/// that holds the sign-in (`codex_home.rs`).
+#[cfg(all(unix, feature = "hub-carrier"))]
+pub mod codex_home;
 pub mod codex_repo_gate;
 mod codex_signed_out;
 pub mod complete;

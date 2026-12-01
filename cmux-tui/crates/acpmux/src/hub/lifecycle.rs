@@ -1432,6 +1432,10 @@ impl Hub {
         self.wait_spawn_ready().await;
         // A chat on the owner's Cloud credential this daemon no longer holds (it restarted)
         // waits for the owner's Mac to send it again, and never starts on the machine's route.
+        // A held ChatGPT token close to its expiry: the person's home machine gives the next one
+        // first, so a long session's next start needs nothing from the person (`codex_home.rs`).
+        #[cfg(all(unix, feature = "hub-carrier"))]
+        self.codex_home_before_start(session).await;
         self.owner_credential_ready(session).await?;
         let meta = session.meta();
         let agent = meta.harness.clone();
@@ -1443,6 +1447,23 @@ impl Hub {
             (profile, cfg.defaults_for(&agent))
         };
         let digest = profile.launch_digest();
+        #[cfg(all(unix, feature = "hub-carrier"))]
+        {
+            let started =
+                self.ensure_child(session, (&profile, digest.clone(), &defaults.env), stops).await;
+            // Refused naming the device code sign-in (no credential carried, no sign-in here):
+            // the home machine is asked first, and the start goes on once on its token.
+            match started {
+                Err(refusal)
+                    if super::codex_home::names_device_sign_in(&refusal)
+                        && self.codex_home_take(session).await =>
+                {
+                    self.ensure_child(session, (&profile, digest, &defaults.env), stops).await
+                }
+                started => started,
+            }
+        }
+        #[cfg(not(all(unix, feature = "hub-carrier")))]
         self.ensure_child(session, (&profile, digest, &defaults.env), stops).await
     }
 }

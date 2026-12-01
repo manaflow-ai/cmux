@@ -199,6 +199,13 @@ fn opencode_launch(argv: &[String]) -> bool {
     program.and_then(|p| p.to_str()) == Some("opencode") && argv.get(1).is_some_and(|a| a == "acp")
 }
 
+/// This machine's own Codex CLI, as its sign-in card runs it ([`cli_for`]): the home machine's
+/// renewal runs the same program on the same store (`codex_home.rs`).
+#[cfg(feature = "hub-carrier")]
+pub(crate) fn codex_cli(cfg: &Config) -> Option<Cli> {
+    cli_for(cfg, Agent::Codex, None)
+}
+
 async fn cli(hub: &Hub, agent: Agent, params: &Value) -> Result<(Cli, Option<String>), RpcError> {
     let (selected, route) = match text(params, "sessionId") {
         Some(key) => {
