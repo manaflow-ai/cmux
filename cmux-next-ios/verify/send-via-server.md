@@ -69,8 +69,8 @@ hours) rather than typed late into a shell.
    look, the chat source driving `MailboxTracker` for each held prompt (HTTP and Secure Enclave signing stay
    in Swift, as the reply mailbox does), and polling held prompts at once when the link comes back. Test:
    offline send then the Mac returns, the same through a 200 kbps link (`upload_netem.rs`'s shaping).
-3. The server: a delete of one held item by the phone that posted it (Stop and Delete reach the server), in
-   the private backend repository.
+3. The server: a delete of one held item by the phone that posted it (Stop and Delete reach the server), and
+   the plan-keyed limit lookup ("Plans and limits"), in the private backend repository.
 4. Terminal sends, as above.
 
 ## App Review and privacy
@@ -102,6 +102,27 @@ authentication. It adds nothing to the app's existing reading in `verify/testfli
 ("Encryption: why YES"): mass-market, standard algorithms, no proprietary ones. Note for whoever submits:
 `project.yml` currently sets `ITSAppUsesNonExemptEncryption: false`, while that reading says `YES`; settle
 which one App Store Connect gets before the next submission.
+
+## Plans and limits
+
+Leo, 2026-11-30: "Ok and how's the 'we host server' thing going? Should that be behind premium sub?" Decided:
+the queued send is free for every signed-in account, because sending is the core act and must not fail. The
+paid plan carries the heavier hosted tier: long retention, large attachments, the hosted session cache and
+history, and anything that keeps working with the Mac off for long.
+
+| Limit | Free (the default) | Paid plan |
+| --- | --- | --- |
+| Hold per message | up to 24 hours | longer (set server-side) |
+| Messages a day, per account | a modest daily count | higher |
+| One message | text, at most 16,384 sealed characters | attachments too (later piece) |
+| Queued per Mac and phone | 64 messages, 524,288 sealed characters | higher |
+
+How it is checked: one server-side lookup keyed by the account's plan returns these limits, with the free
+limits as the default for any plan it does not know. The server clamps each post's `hold` to the plan's
+longest and answers its `expiresAt`, and refuses a post past a count or size with `429 rate_limited`. No
+client code branches on plan: the phone already takes `expiresAt` from the server's answer and shows a refused
+post as full, so a plan change needs no app release. The lookup is server code (the private backend
+repository).
 
 ## Trust policy
 
