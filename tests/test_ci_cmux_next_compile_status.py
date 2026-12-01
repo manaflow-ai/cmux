@@ -827,9 +827,13 @@ def assert_only_step_scripts_checked_out(case: unittest.TestCase, j: dict) -> No
     """#69420: the job reads its step scripts from a sparse scripts/ci checkout, no credentials kept; nothing else."""
     case.assertEqual(j["permissions"], {"contents": "read"})
     checkouts = [step for step in j["steps"] if "actions/checkout" in str(step.get("uses", ""))]
-    case.assertEqual(len(checkouts), 1)
-    case.assertEqual(checkouts[0]["with"]["sparse-checkout"].split(), ["scripts/ci"])
-    case.assertIs(checkouts[0]["with"]["persist-credentials"], False)
+    # One checkout, plus at most its retry, which runs only when that checkout failed and takes the same paths.
+    case.assertIn(len(checkouts), (1, 2))
+    for retry in checkouts[1:]:
+        case.assertEqual(retry.get("if"), f"steps.{checkouts[0]['id']}.outcome == 'failure'")
+    for checkout in checkouts:
+        case.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci"])
+        case.assertIs(checkout["with"]["persist-credentials"], False)
 
 
 # Our own endpoints: a cmux.com host, named in the curl or through a variable this workflow sets to one.
