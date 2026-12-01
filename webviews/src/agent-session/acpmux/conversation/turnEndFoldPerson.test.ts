@@ -9,7 +9,7 @@
 // transition animations".
 import { expect, test } from "bun:test";
 import type { AcpmuxRow } from "../model";
-import { foldCrossesPerson, type TurnEndCapture } from "./turnEndFold";
+import { foldCrossesPerson, TURN_END_PACE_MS, type TurnEndCapture } from "./turnEndFold";
 import { LIVE_THINKING } from "./turns";
 
 const drawn = (id: string, top: number, extra: { person?: boolean; gone?: boolean } = {}) => ({
@@ -144,9 +144,15 @@ for (const [steered, snap] of [
       if (steered && !snap) {
         expect(fold).toBeDefined();
         expect(animations).toBeGreaterThan(0);
-        // The copies fade over 120 ms, and the rows that stay start moving once they are gone, for 180 ms.
-        expect(timings.some((timing) => timing.duration === 120)).toBe(true);
-        expect(timings.some((timing) => timing.duration === 180 && Number(timing.delay) >= 100)).toBe(true);
+        // The copies fade over the micro step at the fold's pace (120 ms at 180), and the rows that stay
+        // start moving once they are gone, for the pace (turnEndFold.ts `TURN_END_PACE_MS`).
+        const fade = (120 * TURN_END_PACE_MS) / 180;
+        expect(timings.some((timing) => Math.abs(Number(timing.duration) - fade) < 0.5)).toBe(true);
+        expect(
+          timings.some(
+            (timing) => Math.abs(Number(timing.duration) - TURN_END_PACE_MS) < 0.5 && Number(timing.delay) >= fade - 20,
+          ),
+        ).toBe(true);
       } else if (steered) {
         expect(fold).toBeUndefined();
         expect(animations).toBe(0);
@@ -215,4 +221,32 @@ test("a kept row the swap draws across the person's message goes with the copies
   } finally {
     dom.window.close();
   }
+});
+
+// One motion token times the crossing fold: the shipped `quick` is the house settle read from the page
+// (its move, its curve) with the micro step's fade, so a faster or slower ui.animationSpeed moves every
+// arm with every other fold, and `snap` has no clock.
+test("the crossing fold's clocks are the page's settle token", async () => {
+  const { JSDOM } = await import("jsdom");
+  const { turnEndCrossTiming } = await import("./turnEndFold");
+  const { MOTION_MS, MOTION_SETTLE_MS } = await import("../../../motion/scale.generated");
+  const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
+  const thread = dom.window.document.querySelector<HTMLElement>("main")!;
+  // The shipped pace (120 ms) scales the settle's clocks; the settle's own pace (180) reads them as set.
+  expect(turnEndCrossTiming(thread)).toMatchObject({
+    fadeMs: (MOTION_MS.micro * TURN_END_PACE_MS) / MOTION_SETTLE_MS,
+    moveMs: TURN_END_PACE_MS,
+  });
+  thread.setAttribute("data-turn-end-pace", String(MOTION_SETTLE_MS));
+  thread.style.setProperty("--cmux-motion-settle", `${MOTION_SETTLE_MS / 2}ms`);
+  thread.style.setProperty("--cmux-ease-settle", "linear");
+  expect(turnEndCrossTiming(thread)).toEqual({
+    fadeMs: MOTION_MS.micro / 2,
+    moveMs: MOTION_SETTLE_MS / 2,
+    easing: "linear",
+  });
+  thread.setAttribute("data-turn-end-cross", "even");
+  expect(turnEndCrossTiming(thread)).toMatchObject({ fadeMs: 70, moveMs: 100, easing: "linear" });
+  thread.setAttribute("data-turn-end-cross", "snap");
+  expect(turnEndCrossTiming(thread)).toBeUndefined();
 });

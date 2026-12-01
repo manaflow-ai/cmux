@@ -140,7 +140,6 @@ export async function mountAgentPane(variant: AgentPaneVariant, context: StageCo
     if (!bridge) return;
     bridge.applyTheme({ ...context.agentTheme, ...state.theme });
     bridge.applyCustomization({ themeCSS: state.userCSS });
-    bridge.applySessionStatus?.(state.sessionStatus === true);
     // The chat's look as the app's `display` push sends it (none: the default look).
     setChatDisplay(state.display ?? {});
     bridge.applyWorkflowLabs?.(state.workflowLabs !== false);
@@ -183,6 +182,12 @@ export async function mountAgentPane(variant: AgentPaneVariant, context: StageCo
       default: {
         const staged = stageUpload(message);
         if (staged !== undefined) return answer(staged);
+        // A New Tab page's host answers its context at once, before `ready` (AgentPaneNavigation,
+        // adoption.ts `useEarlyNewTabContext`), so the page's first screen is New Tab. Answering
+        // nothing here settled the page as a chat: it drew the chat composer until `ready` carried
+        // `newTab`, then the composer jumped 406 px down (gallery-health load move, every New Tab state).
+        if (message.method === "newTab.context" && !Object.hasOwn(state.native ?? {}, "newTab.context"))
+          return answer(state.ready && "newTab" in state.ready ? { newTab: state.ready.newTab } : null);
         const fixture = state.native?.[message.method ?? ""];
         const value = (typeof fixture === "function" ? fixture(message.params) : fixture) ?? null;
         // `{ nativeError: {code, userMessage?} }` answers as the app's refusal of the call.
@@ -243,10 +248,8 @@ export async function mountAgentPane(variant: AgentPaneVariant, context: StageCo
       : undefined;
   if (initialChat) {
     const { applyPaneTheme, applyPaneThemeCSS } = await import("../../agent-session/acpmux/paneTheme");
-    const { setSessionStatus } = await import("../../agent-session/acpmux/sessionStatus");
     applyPaneTheme({ ...context.agentTheme, ...state.theme });
     applyPaneThemeCSS(state.userCSS);
-    setSessionStatus(state.sessionStatus === true);
     setChatDisplay(state.display ?? {});
   }
   // mount.tsx imports some pane sheets itself (styles.css, diffTokens.css, composerFooterShared.css,

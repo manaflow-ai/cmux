@@ -71,7 +71,7 @@ impl Report {
         self.total.dropped += stats.dropped;
         self.total.trimmed += stats.trimmed;
         let freed = stats.bytes_before.saturating_sub(stats.bytes_after);
-        let name = session.meta().name;
+        let name = session.read_meta(|m| m.name.clone());
         self.largest.push((
             freed,
             json!({"sessionId": session.id, "name": name, "bytesBefore": stats.bytes_before, "bytesAfter": stats.bytes_after}),
@@ -123,6 +123,8 @@ impl Hub {
                         // setting is a number of days: before the cold archive, which would
                         // compress chats about to go.
                         hub.history_delete_pass().await;
+                        // Deleted chats whose grace ended go (`soft_delete.rs`).
+                        hub.purge_deleted_chats().await;
                         // The cold archive of idle chats (`cold_archive.rs`), when its setting
                         // is on: after the rewrite, which leaves archived chats alone.
                         let cold = hub.clone();
@@ -130,6 +132,12 @@ impl Hub {
                         {
                             tracing::warn!("cold archive pass: {e}");
                         }
+                        // Cloud history (`cloud_offload.rs`), when its setting is on: after the
+                        // cold archive, whose archives it moves.
+                        hub.history_offload_pass().await;
+                        // Read-only cloud copies of Claude's and Codex's own transcripts
+                        // (`transcript_offload.rs`), when their setting is on.
+                        hub.transcript_offload_pass().await;
                     }
                 }
                 // Size pressure (`store_pressure.rs`): measured at every wake and at least every
@@ -211,7 +219,7 @@ impl Hub {
             CompactMode::Write { archive: req.archive.as_deref() }
         };
         let mut sessions = only.map_or_else(|| self.sessions(), |s| vec![s]);
-        sessions.sort_by_key(|s| s.meta().updated_at);
+        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
         let mut report = Report::default();
         for session in sessions {
             // A daemon shutting down ends the pass between two chats.
@@ -256,6 +264,7 @@ impl Hub {
             };
             match committed {
                 Ok(true) => {
+                    self.forget_history_fold(&session);
                     report.add(&session, stats);
                     if let Some(chat) = read_back {
                         report.read_back.push(json!({"sessionId": session.id,
@@ -399,6 +408,6 @@ impl Drop for Release {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "retention_tests.rs"]
 mod tests;

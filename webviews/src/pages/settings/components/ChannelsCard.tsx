@@ -1,7 +1,7 @@
 // Settings > Updates' Channels card: every release channel's recent builds from the host's
 // `cmux.settings.channels.state` (the feed's notes index, canary verdicts and pulls), read once
 // when the card shows. Following tracks the Channel row above it at once. Each build says how it fared, whether this Mac runs or kept it, and links
-// to its commit, its PRs and the changes since the installed build; every text is the host's.
+// to its commit, every PR in it (a count that opens the list of #N and title) and the changes since the installed build; every text is the host's.
 // Picking a slower channel the running build is not on shows the way back: Go Back restarts
 // once into the build this Mac kept from it (the host's rollback path), or a line says the
 // running build stays until that channel passes it. Every other build (older or newer, kept or
@@ -12,7 +12,7 @@
 // runs under its row, and every other Switch and Go Back waits (Leo 2026-11-11: "reverting the app
 // to previous nightly is really slow/doesn't work very well sometimes?/needs less shitty ui").
 import { Button } from "../../../ui/Button";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode, useLayoutEffect } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useSettingsSelector, useStore } from "../context";
@@ -73,9 +73,10 @@ function RunBar({ progress }: { progress: ChannelsProgress | null }) {
 }
 
 /** One build, a memo row: its build (a read that did not change it keeps the object), whether its
- * Switch runs (with the host's stage only then), its refusal, whether another switch runs, and one
- * stable `onStart`, so a stage of a running switch draws that row alone and a new read only the rows
- * it changed. */
+ * Switch runs (with the host's stage only then), its refusal and one stable `onStart`, so a stage of
+ * a running switch draws that row alone and a new read only the rows it changed. Whether another
+ * switch runs is not a prop: its Switch sits in a fieldset Track disables in the DOM, so a switch
+ * starting or ending draws no row but the one that runs it. */
 const BuildRow = memo(function BuildRow({
   build,
   ring,
@@ -83,7 +84,6 @@ const BuildRow = memo(function BuildRow({
   running,
   progress,
   failure,
-  waiting,
   onStart,
 }: {
   build: ChannelBuild;
@@ -92,10 +92,12 @@ const BuildRow = memo(function BuildRow({
   running: boolean;
   progress: ChannelsProgress | null;
   failure: string | null;
-  waiting: boolean;
   onStart: (target: Target) => void;
 }) {
   const target: Target = { kind: "switch", ring, build: build.build };
+  // Which PRs went into this build (Leo: "hm do we display which prs go into which nightly maybe
+  // that'd be useful per thing?"): the host's count toggles the whole list, each "#N title".
+  const [prsOpen, setPrsOpen] = useState(false);
   return (
     <div
       className="row channel-build"
@@ -120,12 +122,27 @@ const BuildRow = memo(function BuildRow({
                 </WithFacts>
               </>
             )}
-            {build.prs.map((pr) => (
-              <span key={pr.number}>
+            {build.prs_label === undefined ? (
+              build.prs.map((pr) => (
+                <span key={pr.number}>
+                  {" · "}
+                  <a href={pr.url} className="channel-link" data-channel-pr={pr.number}>{`#${pr.number}`}</a>
+                </span>
+              ))
+            ) : build.prs_label && build.prs.length > 0 ? (
+              <>
                 {" · "}
-                <a href={pr.url} className="channel-link" data-channel-pr={pr.number}>{`#${pr.number}`}</a>
-              </span>
-            ))}
+                <button
+                  type="button"
+                  className="channel-link channel-prs-toggle"
+                  data-channel-prs-toggle=""
+                  aria-expanded={prsOpen}
+                  onClick={() => setPrsOpen((open) => !open)}
+                >
+                  {build.prs_label}
+                </button>
+              </>
+            ) : null}
             {build.compare_url && (
               <>
                 {" · "}
@@ -135,25 +152,39 @@ const BuildRow = memo(function BuildRow({
               </>
             )}
           </div>
+          {prsOpen && build.prs_label && (
+            <ul className="row-help channel-prs" data-channel-prs="">
+              {build.prs.map((pr) => (
+                <li key={pr.number}>
+                  <a href={pr.url} className="channel-link" data-channel-pr={pr.number}>
+                    <span className="font-mono">{`#${pr.number}`}</span>
+                  </a>
+                  {pr.title && <span className="selectable">{` ${pr.title}`}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
           {build.pulled_reason && <div className="row-error">{build.pulled_reason}</div>}
           {failure && <div className="row-error">{failure}</div>}
         </div>
         <div className="row-control">
           {/* First, so the badges keep the card's control edge while it is hidden (it keeps its
               place, transparent) and nothing moves when it shows. While it runs it stays shown
-              (data-busy) with the host's stage, and every other one waits. */}
+              (data-busy) with the host's stage, and every other one waits: Track disables its
+              fieldset while any switch runs. */}
           {build.switch && labels.switch && (
-            <Button
-              type="button"
-              className="button channel-switch"
-              data-channel-switch-build={build.build}
-              data-busy={running ? "" : undefined}
-              aria-busy={running || undefined}
-              disabled={waiting}
-              onClick={() => onStart(target)}
-            >
-              {running ? <RunLabel progress={progress} idle={labels.switch} /> : labels.switch}
-            </Button>
+            <SwitchWaits>
+              <Button
+                type="button"
+                className="button channel-switch"
+                data-channel-switch-build={build.build}
+                data-busy={running ? "" : undefined}
+                aria-busy={running || undefined}
+                onClick={() => onStart(target)}
+              >
+                {running ? <RunLabel progress={progress} idle={labels.switch} /> : labels.switch}
+              </Button>
+            </SwitchWaits>
           )}
           {build.installed && (
             <span className="badge" data-channel-here="">
@@ -173,6 +204,17 @@ const BuildRow = memo(function BuildRow({
   );
 });
 
+/** A build row's Switch waits in this fieldset while any switch runs: Track sets its `disabled` in
+ * the DOM, so the browser disables the Switch with no row render. It holds the Switch alone (a
+ * row's links never wait), has no box (`.card-busy`, display: contents) and no role. */
+function SwitchWaits({ children }: { children: ReactNode }) {
+  return (
+    <fieldset className="card-busy" role="none" data-channel-waits="">
+      {children}
+    </fieldset>
+  );
+}
+
 /** A channel and its builds; each build gets only its own part of the card's one running switch. */
 const Track = memo(function Track({
   track,
@@ -191,8 +233,25 @@ const Track = memo(function Track({
   failure: Run["failure"];
   onStart: (target: Target) => void;
 }) {
+  // A switch starting or ending disables or enables every build's Switch at once, straight in the
+  // DOM, so only the row that runs it draws. A Switch mounts only with new builds or labels.
+  const waiting = active !== null;
+  const rows = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    for (const waits of rows.current?.querySelectorAll<HTMLFieldSetElement>("fieldset[data-channel-waits]") ?? []) {
+      waits.disabled = waiting;
+      // Chromium's accessibility tree does not refresh a control's `focusable` when only its fieldset
+      // changes, so a screen reader already running would hear a waiting Switch as focusable (and an
+      // enabled one as not). Marking the control itself refreshes it. Base UI sets no aria-disabled
+      // on an enabled native button, so React never writes this attribute.
+      for (const control of waits.querySelectorAll("button")) {
+        if (waiting) control.setAttribute("aria-disabled", "true");
+        else control.removeAttribute("aria-disabled");
+      }
+    }
+  }, [waiting, track.builds, labels]);
   return (
-    <div className="rows" data-channel={track.ring}>
+    <div className="rows" data-channel={track.ring} ref={rows}>
       <div className="row">
         <div className="row-main">
           <div className="row-label">
@@ -225,7 +284,6 @@ const Track = memo(function Track({
             running={running}
             progress={running ? progress : null}
             failure={same(failure?.target, target) ? failure!.message : null}
-            waiting={active !== null}
             onStart={onStart}
           />
         );
@@ -344,8 +402,10 @@ const channelValue = (state: SettingsState) => state.rows.get("updates.channel")
  * `#/settings/updates?focus=channels:N`, a new N each time, so a second open scrolls back to it. */
 export const CHANNELS_FOCUS = "channels";
 
+// A bare `channels` link resolves to the card's own focus, `card.channels` (settingsLinks.ts, #56227);
+// `channels:N` reaches the card as written.
 const revealsCard = (focus: string | null) =>
-  focus === CHANNELS_FOCUS || (focus?.startsWith(`${CHANNELS_FOCUS}:`) ?? false);
+  focus === CHANNELS_FOCUS || focus === `card.${CHANNELS_FOCUS}` || (focus?.startsWith(`${CHANNELS_FOCUS}:`) ?? false);
 
 export function ChannelsCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();

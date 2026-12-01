@@ -34,20 +34,23 @@ import { automationHookPath, automationHookSecret } from "./ingress/automation-h
 import { codeRefOf } from "./code-check.ts"
 import { chiefJobGate, isChiefJobCreate } from "./chief-job-gate.ts"
 import type { CodeStorageError } from "./code-storage.ts"
-import { isProvider, providers, scopesToRequest } from "./integrations/providers.ts"
+import { isProvider, providers, scopesToRequest, ProviderError } from "./integrations/providers.ts";
 import { integrationCallbackUrl, signState, verifyState, type ConnectState } from "./integrations/state.ts"
 import { configureAfterLink, githubConnectUrl, type GithubConnectTarget } from "./integrations/github-connect.ts"
 import type { ReadResult, SubmitResult } from "./owner-do.ts"
 import type { RedeemResult } from "./user-do.ts"
+import { vmEdgeMintCheck } from "./vm-edge-mint.ts"
 import { pairApprove, pairPreview } from "./pair-routes.ts"
 import { pairInvite } from "./pair-invite-routes.ts"
 import { avatarGetRoute, avatarSetRoute, conversationMutate, conversationRead } from "./home-routes.ts"
 import { linkVerifiedAddress } from "./home-requests.ts"
 import { homeSearch, type SearchParams } from "./home-search.ts"
 import { gateUnreachable, signInRules, ssoGate, versionRefusal, withAnySsoSession } from "./policy-gate.ts"
+import { floorRefusal, noteClient } from "./client-census.ts"
 import { platformCloud } from "./platform-cloud.ts"
 import { forwardIntegrationPolicy, type PolicyFields } from "./integration-policy-forward.ts"
 import { answerPrincipal, approvalRoute } from "./integrations/approval-route.ts"
+import { approveInOneCall, liveApproveDeps, type ApproveOutcome, type ApproveParams } from "./integrations/approve-one-call.ts"
 import { isMachineInstallKind, machineRefused } from "./machine-installs.ts"
 import { listUserTeams, personalPrincipal, principalForOwner, selectTeam, TEAM_HEADER } from "./team-select.ts"
 
@@ -120,7 +123,7 @@ const ownerRoute = (owner: string, p: Principal): { stub: OwnerStub; entity: str
 
 /** The stream a read answers from (Home conversations are keyed by params, inbox reads by the user). */
 const readStream = (owner: string, op: string, p: Principal, params: unknown) =>
-  op.startsWith("inbox.") ? `inbox:${p.user}` : op === "home.requests.list" ? `requests:${p.user}` : owner === "cloud:ConversationDO" ? `conv:${String((params as { conversation?: unknown } | null)?.conversation ?? "")}` : owner === "cloud:UserDO" ? `user:${p.user}` : ownerRoute(owner, p).stream
+  op.startsWith("appkv.") ? `appkv:${p.user}` : op.startsWith("inbox.") ? `inbox:${p.user}` : op === "home.requests.list" ? `requests:${p.user}` : owner === "cloud:ConversationDO" ? `conv:${String((params as { conversation?: unknown } | null)?.conversation ?? "")}` : owner === "cloud:UserDO" ? `user:${p.user}` : ownerRoute(owner, p).stream
 
 /**
  * NEXT Cloud's ops (owner cloud:CloudDO) are cmux-platform's: platformForward (platform-forward.ts) sends every one of
@@ -130,13 +133,40 @@ const readStream = (owner: string, op: string, p: Principal, params: unknown) =>
 const cloudNotHere = (owner: string) =>
   owner === "cloud:CloudDO" ? new OwnerUnreachable({ code: "owner.unreachable", message: "NEXT Cloud is served by cmux-platform", retryable: true }) : undefined
 
-const unreachable = (e: unknown) => new OwnerUnreachable({ code: "owner.unreachable", message: String(e), retryable: true })
+/**
+ * What a call's exception was, as a short token the prod log reader prints (never the free-text message): a
+ * Durable Object reset or overload, a lost connection, a missing binding, a deadline, a TypeError, or `error`.
+ */
+export const unreachableKind = (e: unknown): string => {
+  const text = String(e)
+  const flags = (typeof e === "object" && e !== null ? e : {}) as { overloaded?: unknown; retryable?: unknown }
+  if (text.includes("no CLOUD_DO binding")) return "unbound"
+  if (flags.overloaded === true) return "do_overloaded"
+  if (/reset because its code was updated|Durable Object reset/i.test(text)) return "do_reset"
+  if (/overloaded|too many requests queued/i.test(text)) return "do_overloaded"
+  if (/network connection lost|connection (?:was )?(?:closed|reset)/i.test(text)) return "network_lost"
+  if (/exceeded/i.test(text)) return "limit_exceeded"
+  if (/timed? ?out|deadline/i.test(text)) return "timeout"
+  if (e instanceof TypeError) return "type_error"
+  return flags.retryable === true ? "do_retryable" : "error"
+}
+
+/**
+ * The retryable owner.unreachable a call's exception becomes, logged with the call site (`step`) and the exception's
+ * kind: cmux-api answered it with no log line at all, so a person's "Approve this machine in your cmux feed, then try
+ * again. (owner.unreachable)" (2026-11-29) could not be traced to the call that threw.
+ */
+const unreachableAt = (step: string) => (e: unknown) => {
+  console.error(JSON.stringify({ msg: "owner unreachable", step, type: unreachableKind(e) }))
+  return new OwnerUnreachable({ code: "owner.unreachable", message: String(e), retryable: true })
+}
+const unreachable = unreachableAt("owner_call")
 
 /** Principal for a given owner: TeamDO calls carry the grant classes UserDO resolved. */
 const principalFor = (owner: string, p: Principal) =>
   owner === "cloud:UserDO"
     ? Effect.succeed(p)
-    : Effect.tryPromise({ try: () => principalForOwner(requestEnv(), owner, p), catch: unreachable }).pipe(
+    : Effect.tryPromise({ try: () => principalForOwner(requestEnv(), owner, p), catch: unreachableAt("principal_for") }).pipe(
         Effect.flatMap((q) => (q && !("refused" in q) ? Effect.succeed(q) : Effect.fail(new Forbidden({ code: "auth.forbidden", message: q?.refused ?? "install revoked or grant invalid" }))))
       )
 
@@ -146,7 +176,7 @@ const submitTo = (owner: string, principalIn: Principal, frame: { op: string; pa
       const route = ownerRoute(owner, principal)
       return rpc<SubmitResult>(route.stub.submit(route.entity, principal, { t: "op" as const, ...frame }))
     },
-    catch: unreachable
+    catch: unreachableAt("owner_submit")
   }))
 
 const callbackUrl = () => integrationCallbackUrl(requestEnv())
@@ -286,9 +316,14 @@ const AuthLive = HttpApiBuilder.group(CloudApi, "auth", (handlers) =>
           })
         )
         const { r, rules, gate } = checked
-        const refusedMint = gate.refusal ?? versionRefusal(request.headers["x-cmux-client-version"] ?? null, rules)
+        const clientVersion = request.headers["x-cmux-client-version"] ?? null
+        const refusedMint = gate.refusal ?? versionRefusal(clientVersion, rules) ?? floorRefusal(requestEnv(), clientVersion)
+        noteClient(requestEnv(), "mint", null, clientVersion, refusedMint?.code === "client.too_old")
         if (refusedMint) return yield* new PolicyRefused(refusedMint)
         const { token, expires_at } = yield* Effect.promise(() => mintAccessToken(requestEnv(), r))
+        // T17: a machine that signs in through its platform edge never mints with its own (copyable) install key.
+        const edge = yield* Effect.promise(() => vmEdgeMintCheck(requestEnv(), requestEnv().CLOUD_API_ORIGIN ?? "https://platform", r, token))
+        if (edge.refused) return yield* new Forbidden({ code: "auth.forbidden", message: edge.message })
         return { access_token: token, token_type: "Bearer" as const, expires_at, user: r.user, team: r.team, install: r.install, grant: r.grant }
       })
     )
@@ -300,7 +335,7 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
       Effect.gen(function* () {
         const shape = yield* CurrentPrincipal
         // G8: a cross-team approval answer carries that team's SSO session (approval-route.ts answerPrincipal).
-        const principal = yield* Effect.tryPromise({ try: () => answerPrincipal(requestEnv(), toPrincipal(shape), payload.op, payload.params), catch: unreachable })
+        const principal = yield* Effect.tryPromise({ try: () => answerPrincipal(requestEnv(), toPrincipal(shape), payload.op, payload.params), catch: unreachableAt("answer_principal") })
         if (vmRefused(principal, payload.op)) return yield* new Forbidden({ code: "auth.forbidden", message: "a machine install may call only its own machine's ops" })
         const def = cloudOpByName.get(payload.op)
         if (!def || def.class !== "mutation") return yield* new BadRequest({ code: "validation.invalid", message: `unknown mutation ${payload.op}` })
@@ -313,6 +348,14 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
           idempotency_key: payload.idempotency_key,
           origin: payload.origin ?? "cli",
           ...(payload.expected_revision ? { expected_revision: payload.expected_revision } : {})
+        }
+        // G8 in one call (approve-one-call.ts): the checks, the feed answer and the approved run's reply; staging flag.
+        if (payload.op === "integration.approval.approve") {
+          const reply = (r: ApproveOutcome) => ({ ok: r.ok, op: payload.op, ...(r.ok ? { value: r.value } : { error: { code: r.code, message: r.message, retryable: r.retryable, ...(r.details === undefined ? {} : { details: r.details }) } }), transaction: "", idempotency_key: frame.idempotency_key, replayed: false, stream: `feed:${principal.user ?? ""}`, sequence: 0 })
+          if (requestEnv().CLOUD_APPROVE_ONE_CALL !== "1") return reply({ ok: false, code: "approval.one_call_off", message: "answer through feed.answer on this deployment", retryable: false })
+          const resolved = yield* principalFor("cloud:ConnectionDO", principal)
+          const p = (payload.params ?? {}) as ApproveParams
+          return reply(yield* Effect.tryPromise({ try: () => approveInOneCall(liveApproveDeps(requestEnv(), resolved), principal, p, frame.idempotency_key), catch: unreachableAt("approve_one_call") }))
         }
         if (payload.op === "participant.avatar.set") return yield* Effect.tryPromise({ try: () => avatarSetRoute(requestEnv(), principal, frame), catch: unreachable }) // Participant avatars (home-avatar-routes.ts).
         // Integration ops with external effects run in the ConnectionDO's own ledger (connection-do.ts).
@@ -345,6 +388,11 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
         if (payload.op === "team.agent_key.set" || payload.op === "team.agent_key.remove") {
           const p = yield* principalFor("cloud:TeamDO", principal)
           return yield* Effect.tryPromise({ try: () => rpc<DomainReply>(requestEnv().TEAM_DO.get(requestEnv().TEAM_DO.idFromName(p.team!)).agentKeyOp(p.team!, p, frame)), catch: unreachable })
+        }
+        // Team sandbox provider keys (team-provider-keys.ts): the key travels only in this request, sealed in TeamDO.
+        if (payload.op === "team.provider_key.set" || payload.op === "team.provider_key.remove" || payload.op === "team.provider_key.test") {
+          const p = yield* principalFor("cloud:TeamDO", principal)
+          return yield* Effect.tryPromise({ try: () => rpc<DomainReply>(requestEnv().TEAM_DO.get(requestEnv().TEAM_DO.idFromName(p.team!)).providerKeyOp(p.team!, p, frame)), catch: unreachable })
         }
         // The members policy for model connections (team-models-policy.ts): a TeamDO side table, outside the reducer like the agent keys.
         if (payload.op === "team.models_policy.set") {
@@ -453,6 +501,12 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
           const mux = yield* Effect.tryPromise({ try: () => rpc<SubmitResult>(stub.submit(agent, p, { t: "op", ...frame })), catch: unreachable })
           return toResponse(payload.op, mux.frames)
         }
+        // Synced app storage (storage:synced) runs on UserDO's `appkv:` stream (user-appkv.ts).
+        if (payload.op.startsWith("appkv.")) {
+          const p = yield* principalFor(def.owner, principal)
+          const r = yield* Effect.tryPromise({ try: () => rpc<SubmitResult>(userStub(p.user!).submitAppKv(p.user!, p, { t: "op", ...frame })), catch: unreachable })
+          return toResponse(payload.op, r.frames)
+        }
         if (def.owner === "cloud:ConversationDO" || payload.op.startsWith("inbox.")) {
           const p = yield* principalFor(def.owner, principal)
           const home = yield* Effect.tryPromise({
@@ -471,6 +525,13 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
           const c = response.value as Connection
           const impl = providers[c.provider]
           const asked = connectAsk(payload.params)
+          const connections = () => requestEnv().CONNECTION_DO.get(requestEnv().CONNECTION_DO.idFromName(c.owner))
+          // An installation that has not accepted the App's updated permissions: Connect opens its page, where an
+          // owner accepts them (GitHub's "Review request"), never the install or authorize page.
+          const accept = c.provider === "github" && (c.status === "active" || !asked.repo)
+            ? yield* Effect.promise(() => rpc<string | null>(connections().githubConnectAccept(c.owner, principal, asked.repo)).catch(() => null))
+            : null
+          if (accept) return { ...response, value: { connection: c, authorize_url: accept, permissions_pending: true as const } }
           // Reuse before asking: the owner answered an active connection that already covers the repository.
           if (asked.repo && c.status === "active") return { ...response, value: { connection: c, connected: true as const } }
           const target = asked.repo && c.provider === "github"
@@ -478,7 +539,9 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
             : undefined
           const state = yield* Effect.promise(() => signState(requestEnv(), { conn: c.id, team: c.owner, user: c.created_by, provider: c.provider, ...(asked.return_to ? { return_to: asked.return_to } : {}), ...(target?.kind === "installed" ? { installation: target.installation, repo: asked.repo!, configure_url: target.configure_url } : {}) }))
           const scopes = scopesToRequest(requestEnv(), impl, c.scopes_requested)
-          const authorizeUrl = target ? githubConnectUrl(requestEnv(), target, state, callbackUrl()) : yield* Effect.promise(() => Promise.resolve(impl.authorizeUrl(requestEnv(), state, scopes, callbackUrl(), c.id)))
+          // GitHub's install URL names the App's slug as GitHub answers it now (providers.ts githubAppSlug), so it is async.
+          const authorizeUrl = yield* Effect.promise(() => Promise.resolve(target ? githubConnectUrl(requestEnv(), target, state, callbackUrl()) : impl.authorizeUrl(requestEnv(), state, scopes, callbackUrl(), c.id)).catch((e: unknown) => e instanceof ProviderError ? e : Promise.reject(e)))
+          if (authorizeUrl instanceof ProviderError) return { ok: false, op: payload.op, error: { code: authorizeUrl.code, message: authorizeUrl.message, retryable: true }, transaction: "", idempotency_key: frame.idempotency_key, replayed: false, stream: `connections:${principal.team}`, sequence: 0 }
           return { ...response, value: { connection: c, authorize_url: authorizeUrl } }
         }
         // A revoked server also loses its install key: TeamDO pushes the revocation to the owner's UserDO now and retries until it lands.
@@ -527,7 +590,7 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
         const avatar = payload.op === "participant.avatar.get" ? yield* Effect.tryPromise({ try: () => avatarGetRoute(requestEnv(), resolved, payload.params), catch: unreachable }) : undefined
         if (avatar) return "invalid" in avatar ? yield* new BadRequest({ code: "validation.invalid", message: avatar.invalid }) : "hidden" in avatar ? yield* new BadRequest({ code: "selector.not_found", message: "no such participant picture" }) : { op: payload.op, value: avatar.value, stream: "avatars", revision: "0" }
         // G8: an approval is read from the team and owner (ConnectionDO, or CloudDO for Cloud) that posted it, for its members (approval-route.ts).
-        const { reader, owner } = payload.op === "integration.approval.get" ? yield* Effect.tryPromise({ try: () => approvalRoute(requestEnv(), resolved, payload.params), catch: unreachable }) : { reader: resolved, owner: def.owner }
+        const { reader, owner } = payload.op === "integration.approval.get" ? yield* Effect.tryPromise({ try: () => approvalRoute(requestEnv(), resolved, payload.params), catch: unreachableAt("approval_route") }) : { reader: resolved, owner: def.owner }
         // Home search reads the PlanetScale projection through the read-only Hyperdrive (home-search.ts).
         if (payload.op === "home.search") {
           const r = yield* Effect.tryPromise({ try: () => homeSearch(requestEnv(), reader, (payload.params ?? {}) as SearchParams), catch: unreachable })
@@ -551,12 +614,13 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
         const r = yield* Effect.tryPromise({
           try: (): Promise<ReadResult> => {
             if (def.owner === "cloud:ConversationDO") return conversationRead(requestEnv(), reader, payload.op, payload.params) as Promise<ReadResult>
+            if (payload.op.startsWith("appkv.")) return rpc<ReadResult>(userStub(reader.user!).readAppKv(reader.user!, reader, payload.op, (payload.params ?? {}) as Record<string, unknown>))
             if (payload.op.startsWith("inbox.")) return rpc<ReadResult>(userStub(reader.user!).readInbox(reader.user!, reader, payload.op, (payload.params ?? {}) as Record<string, unknown>))
             if (payload.op === "user.teams.list") return listUserTeams(requestEnv(), shape.stack_session ? { ...reader, stack_session: shape.stack_session } : reader) // user-teams.ts; the session id answers each team's SSO rule
             const route = ownerRoute(owner, reader)
             return rpc<ReadResult>(route.stub.readOp(route.entity, reader, payload.op, payload.params))
           },
-          catch: unreachable
+          catch: unreachableAt("owner_read")
         })
         if (!r.ok) {
           if (r.code === "automation.moved") return yield* new BadRequest({ code: "selector.not_found", message: r.message })

@@ -30,6 +30,7 @@ export const CATEGORY_CARDS = [
   "chiefPet",
   "density",
   "textSize",
+  "replayIntro",
   "importSuggestions",
   "channels",
   "appUpdate",
@@ -37,14 +38,16 @@ export const CATEGORY_CARDS = [
   "voiceInput",
   "notices",
   "server",
-  "cloudEnvironments",
+  "cloudCompute",
   "cloudModels",
+  "cloudEnvironments",
   "worktreeSetup",
   "extensions",
   "contextMenus",
   "sharedLinks",
   "archivedWorkspaces",
   "customizeLibrary",
+  "looksGallery",
   "customizeProgress",
   "customizeChecklist",
   "tailnet",
@@ -52,6 +55,7 @@ export const CATEGORY_CARDS = [
   "keys",
   "mcpServers",
   "integrationsHub",
+  "developerTokens",
   "automationsCloud",
 ] as const;
 
@@ -155,7 +159,8 @@ export function routeCard(
   focus: string | null | undefined,
   category: string,
 ): CategoryCard | null {
-  const named = focus?.startsWith("card.") ? focus.slice("card.".length) : section;
+  // `card.<card>:<N>` is the same card opened again (settingsLinks.ts resolveFocus).
+  const named = focus?.startsWith("card.") ? focus.slice("card.".length).split(":")[0] : section;
   if (!named || named === category || !isCard(named)) return null;
   const { lead, trail } = categoryById(category);
   return lead.includes(named) || trail.includes(named) ? named : null;

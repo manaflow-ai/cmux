@@ -1,14 +1,5 @@
-// One command in a "Ran N commands" group: the terminal glyph and what the command did, "Searched
-// memory for “x”" (commandActions.ts; Leo, 2026-11-07: "you ran a specific thing"), read off the
-// command itself. A command the table does not know reads as Claude Code's Bash description when it
-// has one, else "Ran <command>" with the command in mono (Lucas, 2026-11-06: the command, as Codex
-// draws it), cut to the row without the setup it starts with (`export PATH=…;`, a leading
-// `cd <folder> &&`, which its Shell block names) and the plumbing after it (`2>/dev/null | head`),
-// how long it has run while it runs (RunningTime.tsx), opening to its Shell block, which says how
-// long it took once it ended. A running command's shimmer and command line carry its state without
-// a "Running" lead (Leo, 2026-11-23: "running" doesn't need text). A command that went on in the
-// background shows how it stands there too (BackgroundMark.tsx); while it serves a page, the
-// page's chip (PreviewChip.tsx).
+// A command row names the work and opens to the full shell input, output and exit status.
+import { tagWord } from "./tagWord";
 import { useToolRowCount } from "./toolRowCount";
 import { useFindReveal } from "./chatFind";
 import { memo, useId, useMemo, useState, useContext } from "react";
@@ -74,8 +65,8 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
   // How long it took, said in its opened Shell card once it ended (RunningTime.tsx says it while it runs).
   const took = running ? undefined : toolDuration(t, tool);
   // Codex marks no command as passed or failed (Lawrence and Lucas, 2026-11-11 standup): the row
-  // draws no check and no time once it ends. A failed call's word ("failed", "Exit 1") stays for
-  // screen readers only (conversation.css clips it away); the opened Shell block says "Exit code N".
+  // draws no check and no time once it ends. A failed call says so in a word ("failed", "Exit 1") on
+  // its row (Leo, 2026-11-29, conversation.css); the opened Shell block says "Exit code N".
   const tag = tool.background
     ? tool.background.state === "failed"
       ? t("tools.failed")
@@ -88,10 +79,10 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
   const whole = short === commandFolder(tool.command ?? "").rest.trim();
   // What the command did, when the table or its description names it (commandActions.ts); the
   // opened Shell block shows the whole line.
-  const said = running ? undefined : commandSaid(t, tool, look);
-  // A finished read of one file (`sed -n …p a.swift`, `cat a.swift`) draws as every harness's read:
+  // A shell read of one file (`sed -n …p a.swift`, `cat a.swift`) draws as every harness's read:
   // the book, "Read <file name>", its full path on hover (ReadLabel.tsx).
-  const read = readPath(tool);
+  const read = tool.description?.trim() || tool.background ? undefined : readPath(tool);
+  const said = read ? undefined : commandSaid(t, tool);
   const cwd = useContext(SessionCwdContext);
   // A live command is its own shimmered line, so it needs no "Running" word (Leo, 2026-11-23:
   // "running" doesn't need text). Finished commands keep the reader's localized "Ran" lead.
@@ -109,13 +100,7 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
     </span>
   ) : said ? (
     <span data-find-skip>
-      <ToolLabel text={said} />
-      {look === "verbs-command" && (
-        <>
-          {" "}
-          <code className="cv-command__line cv-command__dim">{short}</code>
-        </>
-      )}
+      <ToolLabel text={said} whole={Boolean(tool.description?.trim())} />
     </span>
   ) : (
     <ToolLabel verb={after ? undefined : leadingVerb(before)} subject={line} skip>
@@ -124,33 +109,17 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
       {after && <span data-find-skip>{after}</span>}
     </ToolLabel>
   );
-  // A command that finished in the background reads as Claude Code desktop notes it, "Background
-  // command completed" in the rows' muted tone, then what it did in their ink.
-  const words =
-    tool.background?.state === "completed" ? (
-      <>
+  const words = (
+    <>
+      {called}
+      {tool.background && tool.background.state !== "running" && (
         <span className="cv-command__lead" data-find-skip>
-          {t("bgTask.completedLead")}
-        </span>{" "}
-        <span className="cv-command__title">{line}</span>
-      </>
-    ) : (
-      called
-    );
-  // A read does not open, as the Codex app's reads: the book, its name, its path on hover.
-  if (read)
-    return (
-      <div className="cv-tool cv-command is-strong" data-tool-id={tool.id}>
-        <span className="cv-tool__icon">
-          <OpenBook />
+          {" · "}
+          {t(`bgTask.state.${tool.background.state}`)}
         </span>
-        <span className="cv-command__text">{called}</span>
-        <span className="cv-command__meta">
-          <ReactionMark reaction={tool.reaction} />
-          {tool.approved && <ApprovedMark />}
-        </span>
-      </div>
-    );
+      )}
+    </>
+  );
   return (
     <>
       <button
@@ -165,9 +134,7 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
         }}
         onClick={fold.toggle}
       >
-        <span className="cv-tool__icon">
-          <TerminalSquare />
-        </span>
+        <span className="cv-tool__icon">{read ? <OpenBook /> : <TerminalSquare />}</span>
         <span className="cv-command__text">
           {words}
           {/* While it runs, a light band crosses these words (ShimmerText.tsx RowShimmer). */}
@@ -176,7 +143,7 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
         </span>
         {tag && (
           <span className="cv-command__failed" data-find-skip>
-            {tag}
+            {tagWord(tag)}
           </span>
         )}
         <span className="cv-command__meta">

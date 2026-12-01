@@ -5,6 +5,8 @@ use cmux_json::JsonSet as _;
 
 mod host_build;
 mod host_load;
+mod reserve_shadow;
+mod update_turns;
 
 pub(crate) use host_build::{
     host_build_differs, live_host_build, other_build_host_line, other_build_hosts_line,
@@ -128,8 +130,11 @@ fn live_activity_tag<'a>(m: &'a SessionMeta, key: &str, at: u64) -> Option<&'a s
     tag.expires_at.is_none_or(|expires| expires > at).then_some(tag.value.as_str())
 }
 
-/// Whether a session is agent-started and therefore must be explicitly opened before a client
-/// projects it into an automatic sidebar row. The durable `parent` and validated `spawnedBy`
+/// Whether a session is agent-started or ephemeral background work and therefore must be
+/// explicitly opened before a client projects it into an automatic sidebar row. An ephemeral
+/// one-shot (`acpmux exec`, `run --ephemeral`, fs-slot-gate's probes) lives for seconds: drawn,
+/// it is a row that appears and is gone (Leo, 2026-11-30: "the sidebar keeps redrawing adjusting
+/// things keep moving and getting added"). The durable `parent` and validated `spawnedBy`
 /// fields cover current and older daemons; the raw tags preserve the classification when a
 /// parent is gone or a coordinator child predates lineage recording.
 fn sidebar_requires_open(summary: &Value) -> bool {
@@ -137,7 +142,8 @@ fn sidebar_requires_open(summary: &Value) -> bool {
         value.and_then(Value::as_str).is_some_and(|value| !value.is_empty())
     };
     let tags = summary.get("tags");
-    nonempty(summary.get("parent"))
+    summary.get("ephemeral").and_then(Value::as_bool) == Some(true)
+        || nonempty(summary.get("parent"))
         || nonempty(summary.get("spawnedBy"))
         || nonempty(tags.and_then(|tags| tags.get(SPAWNED_BY_TAG)))
         || nonempty(tags.and_then(|tags| tags.get(COORDINATOR_PARENT_TAG)))
@@ -150,7 +156,8 @@ fn sidebar_requires_open(summary: &Value) -> bool {
 /// - `input`: a permission or question waits for the person, here or in an
 ///   open sub-session below it (`subsessionsWaiting`, `asks_below.rs`).
 /// - `working`: a turn runs.
-/// - `failed`: the last turn failed (also when the agent then exited).
+/// - `failed`: the last turn failed (also when the agent then exited), and no work the session
+///   started since it ended runs (`subagentsWorkingSince` later than `lastTurn.endedAt`).
 /// - `lost`: the agent process is gone (`disconnected`, or a peer's
 ///   `unreachable`) and the chat's last turn did not answer. A chat with
 ///   no turn yet has nothing to lose.
@@ -173,27 +180,42 @@ fn sidebar_requires_open(summary: &Value) -> bool {
 ///
 /// Reads only the summary's own fields, so a summary whose `status` changes
 /// afterwards (a peer going unreachable) is re-decided from it.
+/// Work below the turn (`subagentsWorkingSince`) began after the last turn ended, or the last
+/// turn has no end time: that work is newer than the turn.
+fn works_since_last_turn(summary: &Value) -> bool {
+    let Some(since) = summary["subagentsWorkingSince"].as_u64() else { return false };
+    summary["lastTurn"]["endedAt"].as_u64().is_none_or(|ended| since >= ended)
+}
+
 pub fn status_indicator(summary: &Value) -> Option<&'static str> {
     let status = summary["status"].as_str().unwrap_or_default();
     let last = summary["lastTurn"]["status"].as_str();
     let answered = last == Some("completed");
+    // A clean turn after it (a background or trigger turn, `background_turn.rs`) shows the chat
+    // works again: its failure no longer reads `failed` or `lost`.
+    let recovered =
+        summary.get("lastTurn").and_then(|last| last.get("recoveredAt")).is_some_and(Value::is_u64);
     let pending = summary["pendingPermissions"].as_u64().unwrap_or(0) > 0;
     match status {
         "closed" => None,
         "unreachable" if pending || !summary["turn"].is_null() => Some("lost"),
         "disconnected" if !summary["turn"].is_null() => Some("lost"),
+        _ if crate::session_liveness::sandbox_failed(summary) => Some("failed"),
         "waiting" => Some("input"),
         _ if pending => Some("input"),
-        // A sub-session below it waits on the person: its run stalls there until someone answers,
-        // so the parent's own row says so, whatever its own turn does (`asks_below.rs`).
         _ if summary["subsessionsWaiting"].as_u64().unwrap_or(0) > 0 => Some("input"),
         "running" => Some("working"),
+        _ if crate::session_liveness::blocked(summary) => Some("failed"),
         // acpmux holds a turn a capacity error cut and goes on by itself (`row_last_turn`).
         _ if last == Some("capacity") => Some("working"),
-        _ if last == Some("failed") => Some("failed"),
-        "disconnected" | "unreachable" if last.is_some() && !answered => Some("lost"),
-        // A peer gone unreachable takes its work with it; a local chat whose harness stopped
-        // (`disconnected`) still works while a sub-session it started runs.
+        // Work the session started after its failed turn ended, or a clean turn after it (a
+        // background or trigger turn, `background_turn.rs` `recoveredAt`), is newer than the
+        // failure: the chat is working again, not erroring (Leo, 2026-11-27: "this isn't leaving
+        // the tab icon even after you're not erroring anymore").
+        _ if last == Some("failed") && !recovered && !works_since_last_turn(summary) => {
+            Some("failed")
+        }
+        "disconnected" | "unreachable" if last.is_some() && !answered && !recovered => Some("lost"),
         "unreachable" => answered.then_some("done"),
         _ if summary["subagentsWorkingSince"].is_u64() => Some("working"),
         _ if summary["commandsRunning"].as_u64().unwrap_or(0) > 0 => Some("working"),
@@ -204,13 +226,14 @@ pub fn status_indicator(summary: &Value) -> Option<&'static str> {
 
 /// The keys of a turn's result kept as the session's `lastTurn` (its `detail` names why a turn
 /// ended without an answer, e.g. `outcome_unknown`).
-pub(super) const LAST_TURN_KEYS: [&str; 10] = [
+pub(super) const LAST_TURN_KEYS: [&str; 11] = [
     "turnId",
     "promptId",
     "status",
     "stopReason",
     "errorText",
     "errorSource",
+    "errorCode",
     "detail",
     "errorKind",
     "recovery",
@@ -246,7 +269,7 @@ impl Hub {
 /// `step` is what it is doing now (hq#2509), see `lane_step`; `title` is the
 /// session's title, else its latest prompt. The lane's error, step and title
 /// are masked (`secret_scan`), so a view that reads only the lane never shows
-/// a pasted secret. So are the running turn's `activity` and `planStep`
+/// a pasted secret. So is the running turn's `activity`
 /// (`hub/activity.rs`): a tool call's title is often a command with its
 /// arguments. The summary's other fields (`turn.prompt`, `lastPrompt`,
 /// `lastMessage`, `preview`, `title`) carry the raw text, masked only on the
@@ -294,7 +317,7 @@ pub fn lane(summary: &Value) -> Value {
         _ => ("idle", ended),
     };
     let error = match state {
-        "failed" => summary["lastTurn"]["errorText"].clone(),
+        "failed" => crate::session_liveness::failure_error(summary),
         "lost" if !in_turn => summary["lastTurn"]["errorText"].clone(),
         _ => Value::Null,
     };
@@ -389,6 +412,7 @@ pub fn decide(summary: &mut Value) {
     summary.set("indicator", indicator);
     let lane = lane(summary);
     summary.set("lane", lane);
+    super::session_state::set(summary, crate::store::now_ms());
 }
 
 /// Set the summary's `composerStatus` from its own fields (`protocol/composer_status.rs`): a
@@ -513,14 +537,14 @@ impl Hub {
     }
 
     pub fn session_summary(&self, session: &Session) -> Value {
-        self.summary_with_tools(session, true, false)
+        self.summary_with_tools(session, true, None)
     }
 
     /// The whole row of a chat for the `session_changed` that follows one of its records: its
     /// summary, with the time breakdown only when the row owes it
     /// (`time_breakdown::State::row_snapshot`). Built once per record (`HubEvent::row`).
-    pub(crate) fn session_change_summary(&self, session: &Session) -> Value {
-        self.summary_with_tools(session, true, true)
+    pub(crate) fn session_change_summary(&self, session: &Session, seq: u64) -> Value {
+        self.summary_with_tools(session, true, Some(seq))
     }
 
     /// Start restoring a chat's time breakdown off the request path, at most one at a time. Until
@@ -579,6 +603,13 @@ impl Hub {
         self.seed_time_breakdown(session, false);
     }
 
+    /// Whether a time-breakdown seed of the chat is running, for a server test that waits out
+    /// the one an attach started.
+    #[cfg(test)]
+    pub(crate) fn time_breakdown_seeding_for_test(&self, session: &Session) -> bool {
+        session.time_breakdown.lock().unwrap_or_else(|e| e.into_inner()).seeding
+    }
+
     /// Restore a chat's breakdown from its saved copy and fold the records past it, then keep the
     /// reducer current at the append seam. A chat with no usable copy is folded from its whole
     /// log only when `backfill` says so (or its store holds no files to read): an open never
@@ -612,7 +643,7 @@ impl Hub {
         // Only which way to read past the copy: the meta can lag the log (the append seam saves
         // the copy before it counts the record there, and a hard stop or an open before the
         // log's catch-up leaves it behind), so it never decides whether the copy is used.
-        let last = session.meta().last_seq;
+        let last = session.read_meta(|m| m.last_seq);
         let mut seeded = None;
         if let Some(mut copy) = path
             .as_ref()
@@ -748,7 +779,7 @@ impl Hub {
     /// Census rows omit the inventory and cut a long title (`TITLE_CHARS`); `_acpmux/info` and
     /// attach keep both.
     pub(crate) fn session_list_summary(&self, session: &Session) -> Value {
-        self.summary_with_tools(session, false, false)
+        self.summary_with_tools(session, false, None)
     }
 
     /// Whether `fork_through.rs` and `fork.rs` fork this chat through any completed turn: its
@@ -762,9 +793,14 @@ impl Hub {
         Some(cfg.profile(&m.harness).and_then(|p| crate::config::turn_cut(&m.harness, p)).is_some())
     }
 
-    /// `change_row`: the row follows a record (`session_change_summary`), so it carries the
-    /// time breakdown only when owed.
-    fn summary_with_tools(&self, session: &Session, with_tools: bool, change_row: bool) -> Value {
+    /// Everything a row reads from the session and the daemon, owned and comparable: two
+    /// equal gathers render the same row (`render_row`, `live_rows.rs`).
+    pub(crate) fn row_inputs(
+        &self,
+        session: &Session,
+        with_tools: bool,
+        change_row: Option<u64>,
+    ) -> RowInputs {
         use crate::protocol::session::{
             QueuedImage, QueuedPromptSummary, SessionSummary, TurnSummary,
         };
@@ -832,6 +868,7 @@ impl Hub {
             }),
             harness_sandbox_failed: m.harness_sandbox.first_at,
             harness_sandbox_failing: m.harness_sandbox.failing,
+            harness_sandbox_error: m.harness_sandbox.error.clone(),
             agent_session_id: m.agent_session_id.clone(),
             retired_agent_session_ids: m.retired_agent_session_ids.clone(),
             created_at: m.created_at,
@@ -849,7 +886,9 @@ impl Hub {
             root: lineage.as_ref().map_or_else(|| m.id.clone(), |l| l.root.clone()),
             spawn_tool_call_id: lineage.as_ref().and_then(|l| l.tool_call_id.clone()),
             created_by: m.created_by.clone(),
+            ephemeral: crate::session_env::ephemeral(&m.session_env),
             pull_requests: m.pull_requests.clone(),
+            taint: super::taint::letters(&m.taint),
             started_by: m.subsession.as_ref().map(|l| l.started_by.clone()),
             short_name: m.subsession.as_ref().map(|l| l.short_name.clone()),
             depth: lineage.as_ref().map_or(0, |l| l.depth),
@@ -859,14 +898,14 @@ impl Hub {
             last_prompt: m.last_prompt.clone(),
             preview: m.preview.as_deref().map(|p| short_text(p, 160)),
             last_message: last_message(&m),
-            // An expired list is no longer the chat's plan (`task_list.rs`): the row and the hat drop it.
-            task_list: super::task_list::current_task_list(&m),
             approved_plan: m.approved_plan.clone(),
             queued: session.queued(),
             // The person's unsent text (`set_composer_draft`): an idle app update waits for it.
             has_draft: m.composer_draft.as_deref().is_some_and(|d| !d.trim().is_empty()),
+            pinned: m.pinned,
             // Background work no turn shows: an idle app update waits for it too.
             working_below: self.holds_work_below_read(session),
+            residency: serde_json::to_value(self.residency_of(session, m.status)).ok(),
             // A turn failed: the prompts that waited behind it wait for a client to resume them.
             queue_paused: session.queue_paused(),
             // A daemon start holds its queue until a person opens it (`protected_hold.rs`).
@@ -895,23 +934,27 @@ impl Hub {
             steering: session.steering.load(Ordering::SeqCst),
             // Ctrl-B moves its work: by the kind its harness started as (`processes.rs`).
             backgrounds_work: session.backgrounds_work.load(Ordering::SeqCst),
-            turn: turn.map(|t| TurnSummary {
-                stalled_since: super::activity::stalled_since(
-                    t.started_at,
-                    heard_at,
-                    t.doing.tool_in_flight(),
-                    crate::store::now_ms(),
-                    stall_after,
-                ),
-                started_at: t.started_at,
-                client: t.client,
-                // Another agent's message as its sender and words, not its envelope; masked.
-                prompt: t.masked_preview,
-                turn_id: t.turn_id,
-                prompt_id: t.prompt_id,
-                turn_seq: t.turn_seq,
-                activity: t.doing.activity,
-                plan_step: t.doing.plan_step,
+            turn: turn.map(|t| {
+                let now = crate::store::now_ms();
+                TurnSummary {
+                    stalled_since: super::activity::stalled_since(
+                        t.started_at,
+                        heard_at,
+                        t.doing.tool_in_flight(),
+                        now,
+                        stall_after,
+                        t.doing.past_bound_since(now),
+                    ),
+                    started_at: t.started_at,
+                    client: t.client,
+                    // Another agent's message as its sender and words, not its envelope; masked.
+                    prompt: t.masked_preview,
+                    turn_id: t.turn_id,
+                    prompt_id: t.prompt_id,
+                    turn_seq: t.turn_seq,
+                    wchan: t.doing.wchan_row(),
+                    activity: t.doing.activity,
+                }
             }),
             queue: session
                 .queue()
@@ -983,6 +1026,7 @@ impl Hub {
                 .unwrap_or(Value::Null),
             model: current_model(&m),
             effort: current_effort(&m).or_else(|| current_option(&m, "reasoning_effort")),
+            pending_effort: super::start_defaults::pending_effort(session, &m),
             policy: m.permission_policy.clone(),
             enforcement: self.session_enforcement(&m),
             rules: m.permission_rules.is_some(),
@@ -1026,12 +1070,12 @@ impl Hub {
             // A detail/attach read seeds this lazily; census rows never scan journals.
             time_breakdown: match (with_tools, change_row) {
                 (false, _) => None,
-                (true, false) => self.cached_time_breakdown(session),
-                (true, true) => session
+                (true, None) => self.cached_time_breakdown(session),
+                (true, Some(seq)) => session
                     .time_breakdown
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .row_snapshot(crate::store::now_ms()),
+                    .row_snapshot(crate::store::now_ms(), seq),
             },
             // Set from the row's own fields below (`set_composer_status`).
             composer_status: None,
@@ -1042,95 +1086,108 @@ impl Hub {
             m.agent_session_id.clone(),
             self.started_at,
         );
-        let mut summary = serde_json::to_value(summary).unwrap_or(Value::Null);
-        summary.set("qualifiedSessionId", Value::String(receipt.qualified_id()));
-        summary.set("sessionReceipt", receipt.to_value());
+        // Every value the row's own keys take, in the order they are set: `render_row` writes
+        // them, so a list that gathers the same inputs reuses the bytes (`live_rows.rs`).
+        let mut extras: Vec<(&'static str, Value)> = Vec::with_capacity(24);
+        extras.push(("qualifiedSessionId", Value::String(receipt.qualified_id())));
+        extras.push(("sessionReceipt", receipt.to_value()));
         // Where its journal's own recovery at the end begins, while it ends the journal: the
         // owner restores a copy past it from there, however far `lastSeq` is (review of #37284
         // at 8b5f3063, F2: a recovery as long as the copy was past it hid the copy).
         if let Some(from) = m.recovered_after.filter(|from| *from < m.last_seq) {
-            summary.set("recoveredAfter", json!(from));
+            extras.push(("recoveredAfter", json!(from)));
         }
         // The branch its folder has checked out now (`git_watch.rs`); null on
         // a detached HEAD or outside a repository.
-        summary.set("gitBranch", json!(self.git_branch_now(&m)));
+        extras.push(("gitBranch", json!(self.git_branch_now(&m))));
         // A cold-archived chat's preview (`cold_archive.rs`): the list draws it without its log.
         if let Some(cold) = &m.cold {
-            summary.set("coldArchive", json!(cold));
+            extras.push(("coldArchive", json!(cold)));
         }
         // Auto mode (`auto_session/record.rs`): where the chat runs and what the person can do.
         // On every row, so the pane tells Auto off from a daemon without Auto.
-        summary.set(
+        extras.push((
             "autoSession",
             crate::auto_session::record::AutoRecord::row_of(m.auto_session.as_ref()),
-        );
+        ));
         // Who closed it, why, and how its work ended (`close_why.rs`): a fleet tool lists the
         // unfinished closes from `ls --closed --json`.
         if m.status == SessionStatus::Closed
             && let Some(close) = &m.close
         {
-            summary.set("close", json!(close));
+            extras.push(("close", json!(close)));
         }
         if let Some(dirs) = super::additional_dirs::acp_value(&m) {
-            summary.set(super::additional_dirs::FIELD, dirs);
+            extras.push((super::additional_dirs::FIELD, dirs));
         }
         // Since when work it started runs on past its own turn (`work_below.rs`).
-        summary.set("subagentsWorkingSince", json!(self.work_below_since(session)));
+        extras.push(("subagentsWorkingSince", json!(self.work_below_since(session))));
+        // How many of the daemon's background tasks it runs (`bg_tasks.rs`,
+        // `session-bg-facts-v1`): they stay here when it moves, so rebalance holds it.
+        extras.push(("bgTasksRunning", json!(self.bg_running_count(session))));
+        // Those of them that are re-armable waits (`rearm.rs`, `session-bg-waits-v1`): a move
+        // starts each again at the destination, so rebalance moves a session whose every task
+        // is one.
+        extras.push(("bgWaits", json!(self.bg_waits(session))));
         // Other sessions' messages its Claude Code holds (`native_messaging.rs`): `acpmux pending`.
-        summary.set("heldMessages", super::native_messaging::held_messages(session));
+        extras.push(("heldMessages", super::native_messaging::held_messages(session)));
         // Its inbox's held-message deadlines (`inbox.rs`, "Deadlines"): NOW counts a session with
         // a message past its deadline red, from this field in one `ls` call.
-        let (overdue, due_at) = super::inbox::deadline_row(session);
-        summary.set("inboxOverdue", json!(overdue));
-        summary.set("inboxDueAt", json!(due_at));
+        let (overdue, due_at) = super::inbox::deadline_row(session, &m);
+        extras.push(("inboxOverdue", json!(overdue)));
+        extras.push(("inboxDueAt", json!(due_at)));
         // How many open sub-sessions below it wait on the person, and since when (`asks_below.rs`).
         let waiting = self.subsessions_waiting(session);
-        summary.set("subsessionsWaiting", json!(waiting.map_or(0, |(count, _)| count)));
-        summary.set("subsessionsWaitingSince", json!(waiting.map(|(_, since)| since)));
+        extras.push(("subsessionsWaiting", json!(waiting.map_or(0, |(count, _)| count))));
+        extras.push(("subsessionsWaitingSince", json!(waiting.map(|(_, since)| since))));
         // What runs below it now (the sidebar hover card, Leo 2026-11-01: "this hover preview
         // being able to see the # of associated subagents and whatnot"): its running subagents,
         // their first names, and its running background commands (`running_work`).
-        let turn_runs = summary.get("turn").is_some_and(Value::is_object);
+        let turn_runs = summary.turn.is_some();
         let work = running_work(session, turn_runs, self.running_processes_read(session));
-        summary.set("subagentsRunning", json!(work.subagents));
-        summary.set("subagentNames", json!(work.names));
+        extras.push(("subagentsRunning", json!(work.subagents)));
+        extras.push(("subagentNames", json!(work.names)));
         // Its latest subagents, live and finished, and how many it started: the sidebar nests them
         // under the chat's row (`subagents_recent.rs`; Leo 2026-11-19: "the nested sessions").
         // A chat that never started one carries neither key, so its row costs what it did.
         {
             let tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
             if tree.seen() > 0 {
-                summary.set("recentSubagents", json!(tree.recent(turn_runs)));
-                summary.set("subagentsSeen", json!(tree.seen()));
+                extras.push(("recentSubagents", json!(tree.recent(turn_runs))));
+                extras.push(("subagentsSeen", json!(tree.seen())));
             }
         }
-        summary.set("commandsRunning", json!(work.commands));
+        extras.push(("commandsRunning", json!(work.commands)));
         // The build its live agent host runs, and whether it differs from this daemon's: a
         // host that has not hibernated since an update (`views/host_build.rs`).
         let host_build = host_build::live_host_build(session);
-        summary.set("hostBuildDiffers", json!(host_build_differs(host_build.as_deref(), build())));
-        summary.set("hostBuild", json!(host_build));
-        if notice && let Some(turn) = summary.get_mut("turn").and_then(Value::as_object_mut) {
-            // A History of the person's prompts leaves it out (`turn.notice`).
-            turn.insert("notice".into(), Value::Bool(true));
-        }
-        // Its agent restarts on its profile's new launch when the turn ends (`profile_respawn.rs`).
-        summary.set(
-            "respawnPending",
-            json!(
-                session
-                    .profile_respawn
-                    .load(Ordering::SeqCst)
-                    .then_some(super::profile_respawn::PROFILE_CHANGED)
-            ),
-        );
-        // The usage rules it breaks (`usage_warnings.rs`), read from `usageStats` above.
+        extras
+            .push(("hostBuildDiffers", json!(host_build_differs(host_build.as_deref(), build()))));
+        extras.push(("hostBuild", json!(host_build)));
+        // A profile change keeps its specific reason; route, credential, gateway, capacity and
+        // stale-host changes expose the generic quiet wait so a long-lived background task is
+        // visible while it safely finishes (`idle.rs`).
+        let profile_pending = session
+            .profile_respawn
+            .load(Ordering::SeqCst)
+            .then_some(super::profile_respawn::PROFILE_CHANGED);
+        let quiet_pending =
+            session.respawn_when_quiet.load(Ordering::SeqCst).then_some("restart when quiet");
+        extras.push(("respawnPending", json!(profile_pending.or(quiet_pending))));
+        // The usage rules it breaks (`usage_warnings.rs`), read from `usageStats` in `render_row`.
         let limits = *self.usage_limits.lock().unwrap_or_else(|e| e.into_inner());
-        let warnings = super::usage_warnings::usage_warnings(&summary, &limits);
-        summary.set("usageWarnings", json!(warnings));
-        decide(&mut summary);
-        set_composer_status(&mut summary, with_tools);
-        summary
+        RowInputs { summary, extras, notice, with_tools, limits }
+    }
+
+    /// `change_row`: the record the row follows (`session_change_summary`), so it carries the
+    /// time breakdown only when owed.
+    fn summary_with_tools(
+        &self,
+        session: &Session,
+        with_tools: bool,
+        change_row: Option<u64>,
+    ) -> Value {
+        self.live_row_value(session, with_tools, change_row)
     }
 
     pub fn session_detail(&self, session: &Session) -> Value {
@@ -1148,7 +1205,7 @@ impl Hub {
         v.set("usage", m.usage.clone().unwrap_or(Value::Null));
         v.set("goal", m.goal.as_ref().map(crate::goal::GoalState::to_value).unwrap_or(Value::Null));
         // What the context holds by category, as Claude Code's /context says after each turn.
-        v.set("contextBreakdown", m.context_breakdown.clone().unwrap_or(Value::Null));
+        v.set("contextBreakdown", m.context_breakdown.as_deref().cloned().unwrap_or(Value::Null));
         // The account's plan usage limits, as Claude Code's rate_limit_event last said them.
         v.set("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null));
         // The `/status` card's machine, sign-in, route and settings (`session_status.rs`): this
@@ -1190,6 +1247,11 @@ impl Hub {
             p["personInstance"] = Value::String(self.person.instance().to_owned());
         }
         v.set("pending", Value::Array(pending));
+        // A moved chat that runs here while its earlier history still arrives
+        // (`transfer_history.rs`): usable now, not yet fully here.
+        if let Some(following) = self.history_following(&session.id) {
+            v.set("historyFollowing", following);
+        }
         v
     }
 
@@ -1201,6 +1263,21 @@ impl Hub {
     /// every later reader. Before this, one chat whose agent was starting or ending, or a slow
     /// disk walk, held status, and every pane said "Waiting for the agent service" at once
     /// (Leo, 2026-11-12, ask-64cfa32e34).
+    /// The part of [`Hub::status`] a listing reads (`_acpmux/status` with `listCounts`): the
+    /// closed rows the unfiltered list holds, of those the other machines' (decision 213), and
+    /// the peers. Counted, never built, and nothing awaited: under load the full status waits on
+    /// its host, disk and agent reads (up to their 1 s budget each), and `ls --json` read it
+    /// before its list (#58414).
+    pub fn list_counts(&self) -> Value {
+        let (all, live_ids) = self.session_counts();
+        let closed = self.closed_listed(all.saturating_sub(live_ids));
+        json!({
+            "closedListed": closed.all,
+            "closedRemoteListed": closed.remote,
+            "peers": self.peers(),
+        })
+    }
+
     pub async fn status(&self) -> Value {
         let loading = !self.store_loaded() || !self.startup_complete();
         let low = self
@@ -1224,7 +1301,10 @@ impl Hub {
                 if loading {
                     return Value::Null;
                 }
-                tokio::task::spawn_blocking(move || crate::recovery::disk_status(low))
+                // Reused for a second (`qos::Recent`): no blocking hop on most calls.
+                static DISK: crate::qos::Recent<u64, Value> =
+                    crate::qos::Recent::new(crate::qos::STATUS_READ_KEEP);
+                DISK.get(low, move || crate::recovery::disk_status(low))
                     .await
                     .unwrap_or(Value::Null)
             }),
@@ -1253,14 +1333,28 @@ impl Hub {
         let exe_unstable = crate::daemon::exe_path::current_unstable();
         let closed = self.closed_listed(all.saturating_sub(live_ids));
         let (now, evictions, rehydrations) = self.eviction_counts();
-        let evicted = json!({"now": now, "evictions": evictions, "rehydrations": rehydrations});
+        let (samples, p50, p99) = self.evicted.rehydrate_quantiles();
+        let evicted = json!({"now": now, "evictions": evictions, "rehydrations": rehydrations,
+            "residentCap": self.evicted.cap(), "rehydrateSamples": samples,
+            "rehydrateP50Us": p50, "rehydrateP99Us": p99});
         json!({
             "version": VERSION,
             "build": build(),
+            // The wire ABI range this build serves (`protocol/range.rs`), and what the last
+            // update of this host's binary did (`update_inventory.rs`): the version inventory
+            // NOW reads per host through the census (`acpmux_lag`).
+            "abiRange": crate::protocol::range::AbiRange::ours().json(),
+            "updateInventory": crate::update_inventory::read(),
+            // The turns the restarts for updates kept and cut here (`update_turns.rs`): the
+            // `update_turns_lost` a Cloud updater reports, for a Mac relaunch and a package
+            // upgrade too.
+            "updateTurns": crate::update_turns::read_in(&crate::config::home()),
             // The protocol surfaces this build serves (`capabilities.rs`).
             "capabilities": crate::capabilities::ids(),
+            // Its ABI revision and the hellos heard since the start (`abi_hello.rs`).
+            "abi": crate::abi_hello::status(),
             // Chats out of memory as compact rows now, and evictions and rehydrations since the
-            // start (`evict.rs`; all 0 while `ACPMUX_EVICT_IDLE_SECS` is unset).
+            // start (`evict.rs`; all 0 while `ACPMUX_EVICT_IDLE_SECS` is 0).
             "evicted": evicted,
             // The closed rows `_acpmux/sessions` lists with no filter, counted with no row built
             // (`Hub::closed_listed`): `acpmux ls` counts them on its hidden line while it reads
@@ -1282,10 +1376,14 @@ impl Hub {
             "exeStable": exe_unstable.is_none(),
             "exeUnstable": exe_unstable,
             "startedAt": self.started_at,
+            // How many restarts this pid came through as an exec in place (`daemon/handoff.rs`):
+            // 0 on a normal start. `daemon restart` waits for it to grow.
+            "handoffs": crate::daemon::handoffs(),
             // What kind of device this machine is (`cmux-device-kind`), so the app draws This
             // Mac with its own glyph (a Mac mini as a Mac mini) beside the peers' `health.device`.
-            "device": cmux_device_kind::this_device().kind.as_str(),
-            "deviceSymbol": cmux_device_kind::this_device().kind.symbol(),
+            // The kind its person chose, else its hardware's (`cmux-device-kind` shown_kind).
+            "device": cmux_device_kind::shown_kind().as_str(),
+            "deviceSymbol": cmux_device_kind::shown_kind().symbol(),
             // Whether this run holds a person key, and its id (`hub/person.rs`):
             // the app checks that a daemon it started with a key still runs.
             "personKey": self.person.has_key(),
@@ -1312,6 +1410,9 @@ impl Hub {
             "liveAgents": live,
             // Live agent hosts still on another build than this one (`views/host_build.rs`).
             "hostsOnOtherBuilds": other_build,
+            // The idle policy and what the chats cost now: resident, busy, what a lane cap
+            // counts, hibernated (`residency.rs`, versioned `v`).
+            "residency": self.residency_status(&sessions),
             "stuckSessions": stuck,
             "disk": disk,
             // macOS: whether this daemon's agents can read the login keychain
@@ -1367,6 +1468,9 @@ impl Hub {
             // Each session scope's memory, CPU, IO and disk budget and its use, versioned
             // (`session_budget.rs`, `hub/session_budget_watch.rs`).
             "sessionBudgets": super::session_budget_watch::status(),
+            // How typing wakes of a paused peer's machine ended: sent with their lead, or a
+            // draft never sent (`compose_wake.rs`, RFD 0072's parallel start).
+            "composeWakes": crate::compose_wake::status(),
             // The fleet hold while it holds (`session_hold.rs`): who set it, until when, how
             // many chats it holds. A hold nobody saw idled a host's chats (2026-11-25).
             "fleetHold": self.fleet_hold_shown(),
@@ -1418,11 +1522,41 @@ pub(crate) fn runs_as_cmux_tui_acp<A: AsRef<std::ffi::OsStr>>(
         && args.next().is_some_and(|a| a.as_ref() == "acp")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_lane_tests.rs"]
 mod lane_tests;
 
-#[cfg(test)]
+/// A row gathered by `Hub::row_inputs`: what `render_row` turns into the row, compared whole
+/// so a cached row is reused only when every input is the same (`live_rows.rs`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowInputs {
+    summary: crate::protocol::session::SessionSummary,
+    extras: Vec<(&'static str, Value)>,
+    notice: bool,
+    with_tools: bool,
+    limits: crate::config::UsageLimits,
+}
+
+/// The row from its inputs: pure, so equal inputs give equal bytes.
+pub(crate) fn render_row(inputs: &RowInputs) -> Value {
+    let mut summary = serde_json::to_value(&inputs.summary).unwrap_or(Value::Null);
+    for (key, value) in &inputs.extras {
+        summary.set(*key, value.clone());
+    }
+    if inputs.notice
+        && let Some(turn) = summary.get_mut("turn").and_then(Value::as_object_mut)
+    {
+        // A History of the person's prompts leaves it out (`turn.notice`).
+        turn.insert("notice".into(), Value::Bool(true));
+    }
+    let warnings = super::usage_warnings::usage_warnings(&summary, &inputs.limits);
+    summary.set("usageWarnings", json!(warnings));
+    decide(&mut summary);
+    set_composer_status(&mut summary, inputs.with_tools);
+    summary
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
 mod forks_any_turn_tests {
     use serde_json::json;
 
@@ -1471,7 +1605,7 @@ mod forks_any_turn_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_status_tests.rs"]
 mod status_tests;
 
@@ -1488,101 +1622,15 @@ fn daemon_login_session() -> Value {
     Value::Null
 }
 
-#[cfg(test)]
-mod time_breakdown_tests {
-    use super::*;
-    use serde_json::json;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "views_time_breakdown_tests.rs"]
+mod time_breakdown_tests;
 
-    fn test_hub() -> Arc<Hub> {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-        let mut cfg: crate::config::Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", fake]}},
-            "defaultHarness": "fake",
-        }))
-        .unwrap();
-        cfg.store.mode = crate::config::StoreMode::Memory;
-        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-        Hub::new(cfg, store)
-    }
-
-    #[tokio::test]
-    async fn time_breakdown_is_lazy_and_updates_after_append() {
-        let hub = test_hub();
-        let session = hub
-            .new_session(NewRequest {
-                harness: Some("fake".into()),
-                name: Some("time-breakdown".into()),
-                cwd: Some(std::env::temp_dir()),
-                ..NewRequest::default()
-            })
-            .await
-            .unwrap();
-
-        assert!(!session.time_breakdown.lock().unwrap().initialized);
-        assert!(hub.session_list_summary(&session).get("timeBreakdown").is_none());
-        assert!(!session.time_breakdown.lock().unwrap().initialized);
-        assert!(hub.session_summary(&session).get("timeBreakdown").is_none());
-        assert!(!session.time_breakdown.lock().unwrap().initialized);
-
-        hub.append_at(
-            &session,
-            "mux",
-            "turn_started",
-            json!({"turnSeq": 1, "turnId": "turn-1"}),
-            None,
-            Some(100),
-        );
-        hub.append_at(
-            &session,
-            "mux",
-            "turn_result",
-            json!({"turnSeq": 1, "turnId": "turn-1", "totalTokens": 5}),
-            None,
-            Some(200),
-        );
-
-        // Attach answers without waiting on the append lock or the seed's journal read.
-        {
-            let _append = session.append_lock.lock().unwrap();
-            let detail = hub.session_detail(&session);
-            assert!(detail.get("timeBreakdown").is_none());
-            assert!(!session.time_breakdown.lock().unwrap().initialized);
-        }
-        // The seed the detail started in the background, run here so the test need not wait.
-        hub.seed_time_breakdown(&session, false);
-        let detail = hub.session_detail(&session);
-        assert!(session.time_breakdown.lock().unwrap().initialized);
-        assert_eq!(detail["timeBreakdown"]["totalMs"], 100);
-        assert_eq!(detail["timeBreakdown"]["totalTokens"], 5);
-
-        hub.append_at(
-            &session,
-            "mux",
-            "turn_started",
-            json!({"turnSeq": 2, "turnId": "turn-2"}),
-            None,
-            Some(300),
-        );
-        hub.append_at(
-            &session,
-            "mux",
-            "turn_result",
-            json!({"turnSeq": 2, "turnId": "turn-2", "totalTokens": 7}),
-            None,
-            Some(450),
-        );
-
-        let summary = hub.session_summary(&session);
-        assert!(session.time_breakdown.lock().unwrap().initialized);
-        assert_eq!(summary["timeBreakdown"]["totalMs"], 250);
-        assert_eq!(summary["timeBreakdown"]["totalTokens"], 12);
-    }
-}
-
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_status_budget_tests.rs"]
 mod status_budget_tests;
 
-#[cfg(test)]
+// Times thread CPU with clock_gettime, which windows-gnu libc lacks.
+#[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;

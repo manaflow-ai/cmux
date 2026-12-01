@@ -42,13 +42,17 @@ enum CloudHandlers {
         registry.bindUnavailable(registry.unboundActionIDs(in: [.cloud]), ActionFailure(message: MiscHandlerStrings.cloud))
     }
 
-    /// Binds `id` with an availability reason and a throwing body.
+    /// Binds `id` with an availability reason and a throwing body; a thrown `not_found` stays one.
     static func bind(_ id: ActionID, _ registry: ActionRegistry, reason: @escaping @MainActor () -> String?,
                      _ body: @escaping @MainActor (ActionInvocation) throws -> Void) {
         registry.bind(id, unavailable: reason, invoke: { [weak registry] invocation in
-            do { try body(invocation) } catch { registry?.refuse(RefusalStrings.describe(error)) }
+            do { try body(invocation) } catch { registry?.refuse(thrown: error) }
         })
     }
+
+    /// ``CloudMachineConfirm/bind(_:_:_:reason:gone:_:)``: a Cloud run naming a machine the app does not hold is confirmed by its record first.
+    static func bind(_ id: ActionID, _ registry: ActionRegistry, _ context: AppActionContext, reason: @escaping @MainActor () -> String?, gone: (@MainActor (String) -> String)? = nil,
+                     _ body: @escaping @MainActor (ActionInvocation) throws -> Void) { CloudMachineConfirm.bind(id, registry, context, reason: reason, gone: gone, body) }
 
     static func bindMachineCreation(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud
@@ -120,6 +124,7 @@ enum CloudHandlers {
         // The Cloud machine id (`cloud diagnostics`, `new-machine`), or the `machine_…`
         // resource id `cmux machine list` prints for a connected one.
         let found = named.flatMap { id in machines.session(id) ?? machines.cloud.first(where: { $0.daemon.identity?.machineResourceID?.rawValue == id }) }
+        if let named, found == nil { context.services.cloud.confirm.machineMiss = named }
         let active = context.services.windows.active.flatMap { machines.session($0.state.machineID) }
         let lookup: [String: Any] = ["named": named as Any, "namedFound": found != nil, "byUser": origin(of: invocation) == .user,
                                      "activeFound": active != nil, "cloudCount": machines.cloud.count]
@@ -364,12 +369,10 @@ enum CloudHandlers {
         if let reason = CloudStrings.machineChanging(session.machine.shownStatus) { throw ActionFailure(message: reason) }
     }
 
-    /// ``requireAttachableState(_:)`` once the machine settles (Rust's `cloud_move_settle`): a resume (prod, 2026-11-05)
-    /// or a pause in flight (ask-259986a6c4: a leased machine idled out before Send) is waited out up to `limit`, and a
-    /// paused one goes on to the attach, which resumes it. A delete, a change still running at `limit`, or
-    /// `CMUX_CLOUD_SETTLE=0` refuses at once.
+    /// ``requireAttachableState(_:)`` once the machine settles (Rust's `cloud_move_settle`): a resume or pause in flight is waited out
+    /// up to `limit` (ask-259986a6c4), its card told it wakes (`waking`); a paused one goes on to the attach; a delete, the deadline or `CMUX_CLOUD_SETTLE=0` refuses.
     static func requireAttachableState(_ session: CloudMachineSession, waitingOutResume limit: Duration) async throws {
-        let settled = await CloudWait.settle(of: { session.machine.shownStatus }, within: limit) { await session.refresher?(false) }
+        let settled = await CloudWait.settle(of: { session.machine.shownStatus }, within: limit, waking: { [weak session] in session?.waking?($0) }) { await session.refresher?(false) }
         if settled != .proceed { try requireAttachableState(session) }
     }
 }
