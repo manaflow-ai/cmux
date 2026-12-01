@@ -19,7 +19,7 @@ Each pane runs in its own launch of the same build, back to back, with every ges
 resizes a page now (CEFTabContentView.paneResizeGestureDidChange, CEFLayerHosting).
 
 Usage: split-resize-bench.py --app APP --out DIR [--json PATH] [--tag TAG] [--pane=browser,chat,terminal|all]
-       [--gesture=divider,divider-pause,sidebar,window-edge|all] [--seed=ROWS]
+       [--gesture=divider,divider-pause,sidebar,window-edge|all] [--seed=ROWS] [--late-latch=off,on]
 """
 
 from __future__ import annotations
@@ -46,6 +46,9 @@ parser.add_argument("--gesture", default="divider")
 # Rows seeded into the chat before its gestures (`--pane=chat`): 2800 is about a 700-turn chat. With
 # `--pane=terminal`: the transcript's turns are a quarter of it (the same chat; 0: split_resize.TRANSCRIPT_TURNS, 700).
 parser.add_argument("--seed", type=int, default=0)
+# The divider drag's late latch (DividerDrag.lateLatch, CMUX_NEXT_DRAG_LATE_LATCH, default off) in each launch:
+# `off,on` measures every pane twice on the same build, machine and load, the flag's before/after pair.
+parser.add_argument("--late-latch", default="off")
 opts, _ = parser.parse_known_args()
 
 
@@ -60,6 +63,7 @@ def pick(value: str, known: tuple[str, ...], flag: str) -> list[str]:
 
 panes = pick(opts.pane, split_resize.PANES, "--pane")
 gestures = pick(opts.gesture, split_resize.GESTURES, "--gesture")
+latches = pick(opts.late_latch, ("off", "on"), "--late-latch")
 
 out = Path(opts.out)
 out.mkdir(parents=True, exist_ok=True)
@@ -120,13 +124,14 @@ def bring_into_sight(driver, app_path: str) -> dict:
     return {"before": before, "acted": True, "after": sight(driver)}
 
 
-def measure(pane: str, folder: Path) -> dict:
-    """One launch: the harness's gestures on `pane` and its recording drag, judged."""
+def measure(pane: str, folder: Path, latch: str = "off") -> dict:
+    """One launch: the harness's gestures on `pane` and its recording drag, judged (`latch`: the late latch's flag)."""
     folder.mkdir(parents=True, exist_ok=True)
     # The app may activate: its window is key and in front, as a person's is while they drag beside the chat. Only a
     # fleet GUI host runs it (bench_launch refuses a person's Mac for a launch that activates).
-    app = BenchApp(opts.app, out=str(folder), window=(80, 80, 1100, 720), env={"CMUX_NEXT_NO_ACTIVATE": None})
-    report: dict = {"pane": pane, "requested_gestures": gestures}
+    env = {"CMUX_NEXT_NO_ACTIVATE": None, **({"CMUX_NEXT_DRAG_LATE_LATCH": "1"} if latch == "on" else {})}
+    app = BenchApp(opts.app, out=str(folder), window=(80, 80, 1100, 720), env=env)
+    report: dict = {"pane": pane, "late_latch": latch, "requested_gestures": gestures}
     try:
         app.launch()
         driver = golden.Driver(app.socket, folder)
@@ -156,7 +161,7 @@ def measure(pane: str, folder: Path) -> dict:
                             "png": strip_png(folder / shot["path"])} for shot in (data.get("strip") or [])[:20]]
         # One row per gesture (`gestures`: the judge's summary of each), or why nothing was measured.
         for verdict in (report.get("gestures") or {}).values() if report.get("measured") else [report]:
-            print(f"[{pane}] " + split_resize.markdown_row(verdict))
+            print(f"[{pane} latch={latch}] " + split_resize.markdown_row(verdict))
         print("SPLIT-RESIZE " + json.dumps({k: v for k, v in report.items() if k not in ("drags", "strip", "log")}))
     except (Exception, SystemExit) as error:  # one pane's failure (BenchApp's launch error is a SystemExit) still reports the others
         report["error"] = repr(error)
@@ -182,7 +187,7 @@ def measure(pane: str, folder: Path) -> dict:
     return report
 
 
-reports = [measure(pane, out / pane) for pane in panes]
+reports = [measure(pane, out / (pane if latch == "off" else f"{pane}-latch"), latch) for pane in panes for latch in latches]
 result = reports[0] if len(reports) == 1 else {"panes": reports}
 if opts.json:
     Path(opts.json).parent.mkdir(parents=True, exist_ok=True)
