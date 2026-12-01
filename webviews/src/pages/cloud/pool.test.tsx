@@ -147,9 +147,34 @@ describe("pool (RFD 0081 spend limit)", () => {
       expect(html, plan).not.toContain("pool.limitHint");
       expect(html, plan).toContain("pool.overageMaxOnly");
       expect(html, plan).toContain("https://cmux.com/pricing");
+      const near = render(store, standing({ warning: 80, percent: 82 }), plan);
+      expect(near, plan).toContain("pool.nearUpgradeBody");
+      expect(near, plan).not.toContain("pool.nearBody");
       const paused = render(store, standing({ warning: 100, percent: 100, may_run: false }), plan);
       expect(paused, plan).toContain("pool.pausedUpgradeBody");
       expect(paused, plan).not.toContain("pool.pausedBody");
     }
+  });
+
+  test("a plan_required spend-limit refusal shows the upgrade notice with See plans", async () => {
+    const provider = new MockCloudProvider({ signedIn: true, unsupported: [] });
+    provider.pool = standing();
+    const origCall = provider.call.bind(provider);
+    provider.call = async (op, params) => {
+      if ((params as { action?: string } | undefined)?.action === "cmux.cloud.plan.spend_limit.set") {
+        throw Object.assign(new Error("requires Max"), {
+          code: "cmux.cloud.protocol_error",
+          upstream_code: "cloud.spend_limit.plan_required",
+        });
+      }
+      return origCall(op, params);
+    };
+    const store = await open(provider);
+    await store.setSpendLimit(20);
+    expect(store.getSnapshot().spendLimit).toEqual({ saving: false, planRequired: true });
+    const html = render(store, standing());
+    expect(html).toContain("pool.overageMaxOnly");
+    expect(html).toContain("https://cmux.com/pricing");
+    expect(html).not.toContain("error.actionFailed");
   });
 });

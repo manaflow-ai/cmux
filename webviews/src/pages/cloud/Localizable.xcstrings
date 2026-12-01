@@ -41312,6 +41312,138 @@
         }
       }
     },
+    "pool.nearUpgradeBody": {
+      "comment": "Body under the 80% warning on NEXT Plus or Pro (no spend-limit option)",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "عند نفادها تتوقف الأجهزة مؤقتًا مع الاحتفاظ بالذاكرة. اختر خطة أكبر إذا كنت بحاجة إلى ساعات إضافية قبل إعادة التعيين."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kad ih ponestane, mašine se pauziraju uz sačuvanu memoriju. Odaberite veći plan ako trebate više sati prije resetovanja."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Når de slipper op, sættes maskinerne på pause med hukommelsen bevaret. Vælg en større plan, hvis du har brug for flere timer før nulstillingen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sind sie aufgebraucht, pausieren die Maschinen mit erhaltenem Arbeitsspeicher. Wähle einen größeren Plan, wenn du vor dem Zurücksetzen mehr Stunden brauchst."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When they run out, machines pause with memory kept. Choose a larger plan if you need more hours before the reset."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cuando se acaben, las máquinas se pausan y conservan la memoria. Elige un plan mayor si necesitas más horas antes del reinicio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Une fois épuisées, les machines sont mises en pause avec leur mémoire conservée. Choisissez un forfait supérieur si vous avez besoin de plus d’heures avant la réinitialisation."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Quando finiscono, le macchine vanno in pausa conservando la memoria. Scegli un piano più grande se ti servono più ore prima del reset."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使い切るとマシンはメモリを保持したまま一時停止します。リセット前にもっと時間が必要な場合は上位プランを選んでください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ពេលអស់ ម៉ាស៊ីននឹងផ្អាកដោយរក្សាអង្គចងចាំ។ ជ្រើសរើសគម្រោងធំជាងនេះ ប្រសិនបើអ្នកត្រូវការម៉ោងបន្ថែមមុនពេលកំណត់ឡើងវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "모두 쓰면 머신이 메모리를 유지한 채 일시 정지됩니다. 초기화 전에 시간이 더 필요하면 상위 플랜을 선택하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Når de er brukt opp, settes maskinene på pause med minnet bevart. Velg en større plan hvis du trenger flere timer før tilbakestillingen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Gdy się skończą, maszyny zostaną wstrzymane z zachowaną pamięcią. Wybierz większy plan, jeśli potrzebujesz więcej godzin przed odnowieniem."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Quando acabarem, as máquinas pausam com a memória mantida. Escolha um plano maior se precisar de mais horas antes da renovação."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Когда они закончатся, машины приостановятся с сохранением памяти. Выберите тариф побольше, если до обновления нужно больше часов."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เมื่อหมด เครื่องจะหยุดชั่วคราวโดยเก็บหน่วยความจำไว้ เลือกแผนที่ใหญ่ขึ้นหากต้องการชั่วโมงเพิ่มก่อนรีเซ็ต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bittiğinde makineler bellek korunarak duraklatılır. Sıfırlanmadan önce daha fazla saate ihtiyacınız varsa daha büyük bir plan seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Коли вони закінчаться, машини призупиняться зі збереженням пам’яті. Виберіть більший тариф, якщо до оновлення потрібно більше годин."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Khi dùng hết, các máy sẽ tạm dừng và vẫn giữ bộ nhớ. Hãy chọn gói lớn hơn nếu bạn cần thêm giờ trước khi đặt lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用完后，机器将暂停并保留内存。如果在重置前需要更多时长，请选择更大的套餐。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用完後，機器將暫停並保留記憶體。如果在重設前需要更多時數，請選擇更大的方案。"
+          }
+        }
+      }
+    },
     "pool.paused": {
       "comment": "Title when the plan's hours are used up and machines are paused",
       "extractionState": "manual",

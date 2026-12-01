@@ -308,7 +308,11 @@ export function planRefusal(error: unknown, upgradePlan?: string | null): PlanRe
     // limit past them instead), or the month resets, or this week's release comes.
     const periodEnd = finiteNumber(d.period_end);
     const nextReleaseAt = finiteNumber(d.next_release_at);
-    const plan = upgradePlan || undefined;
+    const plan =
+      (typeof d.plan === "string" && d.plan) ||
+      (typeof d.upgrade_plan === "string" && d.upgrade_plan) ||
+      upgradePlan ||
+      undefined;
     return {
       kind,
       ...(periodEnd !== undefined ? { periodEnd } : {}),

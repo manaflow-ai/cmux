@@ -75,7 +75,7 @@ describe("cmux Cloud plans", () => {
     }
     // Only Max sells hours past its pool; Plus and Pro pause or upgrade.
     expect(page.match(/Then \$0\.08 an hour/g)).toHaveLength(1);
-    expect(page.match(/Then machines pause until next month, or upgrade/g)).toHaveLength(2);
+    expect(page.match(/Then machines pause until next month unless you upgrade\./g)).toHaveLength(2);
     expect(page).toContain("Billed by the second, shown by the minute");
     expect(page).toContain("Model usage is not included.");
   });

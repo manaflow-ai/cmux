@@ -64,7 +64,7 @@ export function PoolPanel({
       {status === "near" && (
         <div className="cloud-pool-alert" role="status">
           <strong>{t(L.poolNear)}</strong>
-          <span>{t(L.poolNearBody)}</span>
+          <span>{t(buysOverage ? L.poolNearBody : L.poolNearUpgradeBody)}</span>
         </div>
       )}
       {status === "overage" && (
@@ -132,6 +132,14 @@ export function PoolPanel({
         </div>
       )}
       {state.spendLimit?.forbidden && <output className="cloud-muted">{t(L.poolLimitAdminOnly)}</output>}
+      {state.spendLimit?.planRequired && (
+        <div className="cloud-pool-upgrade" role="alert">
+          <p className="cloud-muted cloud-pool-hint">{t(L.poolOverageMaxOnly)}</p>
+          <a className="cloud-button primary cloud-see-plans" href={PLANS_URL}>
+            {t(L.seePlans)}
+          </a>
+        </div>
+      )}
       {state.spendLimit?.error && (
         <p className="cloud-sheet-error" role="alert">
           {t(L.actionFailed)} <span className="cloud-error-detail">{state.spendLimit.error}</span>

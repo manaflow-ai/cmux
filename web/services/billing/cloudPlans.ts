@@ -5,9 +5,10 @@
  * The numbers are the price book's, copied by name because the price book
  * lives in the private cmux-platform repository, which this package cannot
  * import. Change them only together with it:
- * - cmux-platform src/server/cloud/domain/Plan.ts: NEXT_*_INCLUDED_MACHINE_MINUTES
- *   and NEXT_STANDARD_MACHINE_VCPUS (launch plans, cmuxterm-hq RFD 0081,
- *   "Launch plans: no gate"; Leo, 2026-11-23: "dont gate. just go.").
+ * - cmux-platform src/server/cloud/domain/Plan.ts: NEXT_*_INCLUDED_MACHINE_MINUTES,
+ *   NEXT_STANDARD_MACHINE_VCPUS, UNMETERED_COUNTS (`max_active` ->
+ *   NEXT_PLAN_KEPT_RUNNING), and OVERAGE_PLAN (NEXT_OVERAGE_PLAN) (launch plans,
+ *   cmuxterm-hq RFD 0081, "Launch plans: no gate"; Leo, 2026-11-23: "dont gate. just go.").
  * - cmux-platform src/server/billing/Margin.ts: NEXT_PLAN_PRICES (month_usd)
  *   and NEXT_OVERAGE_STANDARD_MACHINE_HOUR_USD.
  *

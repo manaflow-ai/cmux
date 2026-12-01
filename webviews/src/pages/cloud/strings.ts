@@ -327,6 +327,7 @@ export const L = {
   poolResets: "pool.resets",
   poolNear: "pool.near",
   poolNearBody: "pool.nearBody",
+  poolNearUpgradeBody: "pool.nearUpgradeBody",
   poolPaused: "pool.paused",
   poolPausedBody: "pool.pausedBody",
   poolOverage: "pool.overage",

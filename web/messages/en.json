@@ -7754,7 +7754,7 @@
     "hours": "{hours} hours of your machine a month",
     "machine": "{vcpus} vCPUs, {memory} GB memory",
     "after": "Then {price} an hour",
-    "afterUpgrade": "Then machines pause until next month, or upgrade",
+    "afterUpgrade": "Then machines pause until next month unless you upgrade.",
     "metering": "Billed by the second, shown by the minute",
     "paused": "A paused machine uses no hours",
     "models": "Model usage is not included.",
