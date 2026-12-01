@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Typing into a very long chat that is streaming live, in cmux NEXT builds side by side on one Mac: the multi-second
 # input delays and beachballs of a 7M-event coordinator chat (2026-11-30), as numbers one command reproduces.
-#   cmux-ci run --class exclusive --measurement --display --label bench \
+#   cmux-ci run --class exclusive --measurement --display --label screen-eval-granted \
 #     --script scripts/measure/beachball-long-chat.sh --ref <this script's sha> \
 #     --arg=builds=4650637388201,4653689172001 [--arg=events=7000000] [--arg=rounds=2] [--arg=keys=20] \
 #     --artifact .build/beachball-long-chat/report.json --artifact .build/beachball-long-chat/report.tgz --timeout 7200
@@ -17,12 +17,22 @@
 # Per arm the app starts from a fresh home whose ~/.acpmux/sessions is an APFS clone of the generated chat
 # (scripts/measure/beachball_long_chat.py), the chat opens as a tab and streams while keys are typed. Prints per arm
 # and round:
-#   BEACHBALL <arm> main_busy_pct <%>          main-thread stalls past 50 ms (debug.hangs) over the window
+#   BEACHBALL <arm> main_busy_pct <%>          the main thread's CPU share over the window (app.hangs); main_stall_pct: stalls past 50 ms
 #   BEACHBALL <arm> long_frames_per_min <n>    the chat page's long frames (agent-page-flicker.ndjson)
 #   BEACHBALL <arm> input_to_paint_ms n N p50 .. p95 ..   keypress to the glyph's first painted frame (ScreenCaptureKit)
 #   BEACHBALL <arm> app_cpu_pct / app_rss_mb / daemon_cpu_pct / daemon_rss_mb   median p95 max, ps once a second
 # then BEACHBALL-TABLE rows (build, metric, value, n runs). Exit 0 every arm measured, 1 one failed, 3 none could run.
+# Each arm runs through screen-stream-eval.sh granted-step= (inside CmuxScreenEvalLauncher.app's Screen Recording and
+# Accessibility: a step's own processes hold neither, so keypress-to-paint reads "blocked: no-echo"); on a Mac whose
+# launcher lacks them the arm runs directly and measures everything but the keys.
 set -uo pipefail
+if [[ "${1:-}" == --granted ]]; then
+  # One arm under the grants (screen-stream-eval.sh granted-step= calls this): its arguments, one a line.
+  cd "$(dirname "$0")/../.." || exit 3
+  args=()
+  while IFS= read -r line; do args+=("$line"); done <"${2:?--granted FILE}"
+  exec python3 -I scripts/measure/beachball_long_chat.py ${args[@]+"${args[@]}"} 2>&1
+fi
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$here"
 out="$here/.build/beachball-long-chat"
@@ -110,10 +120,17 @@ for (( round = 1; round <= rounds; round++ )); do
     j=$(( (i + round - 1) % ${#arms[@]} ))
     label="$(basename "${arms[$j]}" .dmg | tr -c 'A-Za-z0-9._\n-' '_')-r$round"
     echo "BEACHBALL-LOG round $round arm ${arms[$j]} ($label)"
-    GITHUB_WORKSPACE="$here" scripts/ci/frame-pacing/console-session.sh python3 -I scripts/measure/beachball_long_chat.py \
-      "$here" "$out" "$work" "$work/bin/keylat" "$sessions" "$label" "${sources[$j]}" "$keys" "$gap_ms" "$rate" \
-      "$chunk" "$quiet_s" 2>&1 | tee -a "$out/run.log"
+    printf '%s\n' "$here" "$out" "$work" "$work/bin/keylat" "$sessions" "$label" "${sources[$j]}" "$keys" "$gap_ms" \
+      "$rate" "$chunk" "$quiet_s" >"$work/$label.args"
+    GITHUB_WORKSPACE="$here" scripts/ci/frame-pacing/console-session.sh bash scripts/measure/screen-stream-eval.sh \
+      granted-step=beachball-long-chat "granted-args=$work/$label.args" 2>&1 | tee -a "$out/run.log"
     rc=${PIPESTATUS[0]}
+    if [ ! -f "$out/$label.json" ]; then
+      echo "BEACHBALL-LOG $label: no grants route here (exit $rc): running it directly, keys unmeasured"
+      GITHUB_WORKSPACE="$here" scripts/ci/frame-pacing/console-session.sh bash scripts/measure/beachball-long-chat.sh \
+        --granted "$work/$label.args" 2>&1 | tee -a "$out/run.log"
+      rc=${PIPESTATUS[0]}
+    fi
     if [ -f "$out/$label.json" ]; then measured=$(( measured + 1 )); else failed=$(( failed + 1 )); fi
     echo "BEACHBALL-LOG $label driver exit $rc"
   done
@@ -132,7 +149,8 @@ num = lambda v: float(v) if isinstance(v, (int, float)) else None
 rows = []
 for arm, arm_runs in by_arm.items():
     version = arm_runs[0].get("version")
-    for name in ("main_busy_pct", "main_stall_max_ms", "long_frames_per_min", "open_tab_ms"):
+    for name in ("main_busy_pct", "main_stall_pct", "main_stalls_per_min", "main_stalls_over_250ms", "main_stall_max_ms",
+                 "long_frames_per_min", "open_tab_ms"):
         values = [num(r.get("metrics", {}).get(name)) for r in arm_runs]
         values = [v for v in values if v is not None]
         if values:

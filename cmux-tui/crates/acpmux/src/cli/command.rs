@@ -446,6 +446,10 @@ pub enum Command {
     /// stdout (`placement/sub_fork_run.rs`; the parent's runner starts it over ssh).
     #[command(name = "sub-fork-job", hide = true)]
     SubForkJob,
+    /// Merge-back from a fork to its parent on a checkout, no daemon: `base`, `pack`, `apply`
+    /// (RFD 0168 row 7, `cli/fork_merge.rs`); the staging run drives it over ssh.
+    #[command(name = "fork-merge", hide = true)]
+    ForkMerge(crate::cli::fork_merge::ForkMergeArgs),
     /// A run-elsewhere task's runner for a Cloud or AutoCloud machine: writes the run's script
     /// there and runs it, both over the hub carrier (`cli/run_elsewhere_carrier.rs`).
     #[command(name = "run-elsewhere-carrier", hide = true)]
@@ -659,6 +663,12 @@ pub enum Command {
         /// 60 for an FYI (a block or a question wakes it at once). This only tightens that.
         #[arg(long, value_name = "DURATION", value_parser = crate::prompt_class::parse_within)]
         within: Option<u64>,
+        /// Send the same text to more than 8 sessions on other machines from outside any chat
+        /// on purpose. Without it, a script's ninth such send of one text in 10 minutes is
+        /// refused: that is a loop over `acpmux ls --json`, which lists every machine, when
+        /// `--machine local` was meant (`server/script_fanout.rs`). `--tag` sends pass it.
+        #[arg(long)]
+        fanout_ok: bool,
     },
     /// Team-scoped durable messages. Needs a team hub (`meshRelay`); on there by default.
     #[command(aliases = aliases::INBOX)]
