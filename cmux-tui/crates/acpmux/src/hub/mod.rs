@@ -3414,14 +3414,8 @@ impl Hub {
                 host_seq,
             }
         } else {
-            let mut record =
-                EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq };
-            // A turn's times ride on its `turn_result`, so a transcript alone (a peer's copy of
-            // this chat) reads them (`history_timing.rs`). A few kinds; the rest skip the lock.
-            if history_timing::times(dir, kind) {
-                session.turn_clock.lock().unwrap_or_else(|e| e.into_inner()).note(&mut record);
-            }
-            record
+            let record = EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq };
+            history_timing::stamp(session, record)
         };
         // The agent message runaway guard reads progress from here, not the store.
         if agent_pairs::progress_record(&record) {
@@ -3673,18 +3667,6 @@ impl Hub {
     /// chat's last read, folded onto what that read kept.
     pub fn history(&self, session: &Session, limit: usize) -> Vec<Value> {
         self.history_folded(session, limit)
-    }
-
-    /// The seq of the log's last `turn_result`; only those records are parsed.
-    pub(super) fn latest_turn_result(&self, id: &str) -> Result<Option<u64>, RpcError> {
-        let mut latest = None;
-        self.store
-            .scan_kinds(id, &["turn_result"], &mut |e: EventRecord| {
-                latest = latest.max(Some(e.seq));
-                true
-            })
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-        Ok(latest)
     }
 
     /// Lists the temporary folders of sessions this daemon no longer has

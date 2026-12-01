@@ -16,6 +16,7 @@
 use serde_json::{Map, Value, json};
 
 use super::{Hub, Session, history_timing, short_text};
+use crate::rpc::RpcError;
 use crate::store::EventRecord;
 
 /// The most turns a chat's fold keeps: `acpmux history` asks for 20 by default.
@@ -214,6 +215,18 @@ impl Hub {
             true
         });
         whole.newest(limit)
+    }
+
+    /// The seq of the log's last `turn_result`; only those records are parsed.
+    pub(super) fn latest_turn_result(&self, id: &str) -> Result<Option<u64>, RpcError> {
+        let mut latest = None;
+        self.store
+            .scan_kinds(id, &["turn_result"], &mut |e: EventRecord| {
+                latest = latest.max(Some(e.seq));
+                true
+            })
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        Ok(latest)
     }
 
     /// Drops chat `session`'s history fold: its log's records changed in place.

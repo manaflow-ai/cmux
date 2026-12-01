@@ -343,6 +343,16 @@ impl TurnClock {
     }
 }
 
+/// Record `record` as the log stores it: a `turn_result` carries its turn's times ([`RECEIPT`]),
+/// so a transcript alone (a peer's copy of this chat) reads them. A few kinds; the rest skip the
+/// lock.
+pub(super) fn stamp(session: &super::Session, mut record: EventRecord) -> EventRecord {
+    if times(&record.dir, &record.kind) {
+        session.turn_clock.lock().unwrap_or_else(|e| e.into_inner()).note(&mut record);
+    }
+    record
+}
+
 /// Fills the times `turn`'s own records did not give from its `turn_result`'s [`RECEIPT`].
 pub(super) fn fill_from_receipt(turn: &mut serde_json::Map<String, Value>, result: &Value) {
     let Some(receipt) = result.get(RECEIPT).and_then(Value::as_object) else { return };
