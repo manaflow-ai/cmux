@@ -40,6 +40,11 @@ public final class LinkController {
     @ObservationIgnored private var machine: LinkMachine
     /// Bumped by every dial, close and wait the machine starts.
     public var dialGeneration: Int { machine.generation }
+    /// ``LinkMachine/restartsStalledAttempt``, set from `restartStalledAttempt` at init (tests set it).
+    var restartsStalledAttempt: Bool {
+        get { machine.restartsStalledAttempt }
+        set { machine.restartsStalledAttempt = newValue }
+    }
     /// The Mac holds the current link while the app is suspended.
     public var isParked: Bool { machine.isParked }
     /// The app is in the background as far as this link knows (`.background` until `.resume`).
