@@ -4,7 +4,7 @@ import CmuxNextCompat
 import os
 
 /// Sends the crash reports macOS writes for this app's helper processes
-/// (cmux-tui daemon and hosts, acpmux, Chromium helpers) to Sentry.
+/// (cmux-tui daemon and hosts, Chromium helpers) to Sentry.
 ///
 /// Decision (cx-urd.58): the Rust daemons carry no Sentry SDK. They run
 /// headless and outlive the app, so they have no consent state of their

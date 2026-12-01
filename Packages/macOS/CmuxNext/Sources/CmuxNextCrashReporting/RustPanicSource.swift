@@ -36,10 +36,6 @@ public struct RustPanicSource: Sendable, Equatable {
     /// Its fingerprint prefix predates this type, so existing issues keep grouping.
     public static let owner = RustPanicSource(process: "cmux-tui", fingerprintPrefix: "owner-panic",
                                               crashSource: "owner_panic_log", label: "cmux-tui owner panic")
-    /// The acpmux daemon (`$ACPMUX_HOME/panics.jsonl`).
-    public static let acpmux = RustPanicSource(process: "acpmux", fingerprintPrefix: "acpmux-panic",
-                                               crashSource: "acpmux_panic_log", label: "acpmux daemon panic")
-
     /// The Chief host (`optchat-chief`, `<mux home>/optchat/panics.jsonl`).
     public static let chief: RustPanicSource = {
         var source = RustPanicSource(process: "optchat-chief", fingerprintPrefix: "chief-panic",
@@ -53,12 +49,5 @@ public struct RustPanicSource: Sendable, Equatable {
     /// - Returns: `<muxHome>/optchat/panics.jsonl`.
     public static func chiefLog(muxHome: URL) -> URL {
         muxHome.appending(path: "optchat/panics.jsonl", directoryHint: .notDirectory)
-    }
-
-    /// The acpmux daemon's panic log under its home (`ACPMUX_HOME`).
-    /// - Parameter acpmuxHome: The daemon's `ACPMUX_HOME`.
-    /// - Returns: `<acpmuxHome>/panics.jsonl`.
-    public static func acpmuxLog(acpmuxHome: URL) -> URL {
-        acpmuxHome.appending(path: "panics.jsonl")
     }
 }

@@ -93,18 +93,10 @@ public final class SidebarPriorityFeed {
         self.chats = chats
     }
 
-    /// The window's Allow and Deny on its answerable rows and Needs You items (``SidebarApprovals``);
-    /// nil: no row answers.
-    var approvals: SidebarApprovals?
-
-    /// Feeds `view` until the task is cancelled (the window's sidebar bridge owns it), with
-    /// `approvals` answering its rows and its Needs You tray.
-    public func start(_ view: SidebarView, approvals: SidebarApprovals? = nil) -> Task<Void, Never> {
-        self.approvals = approvals
-        let feed = observe(view)
-        guard let approvals else { return feed }
-        return feed.cancelling(approvals.followLanes())
-            .cancelling(approvals.followTray(view) { SidebarSessionTreeFeed.shared.workspaces(showing: $0) })
+    /// Feeds `view` until the task is cancelled (the window's sidebar bridge owns it). No row answers a
+    /// permission here: those answers went to acpmux, which this app no longer runs.
+    public func start(_ view: SidebarView) -> Task<Void, Never> {
+        observe(view)
     }
 
     private func observe(_ view: SidebarView) -> Task<Void, Never> {
@@ -142,7 +134,7 @@ public final class SidebarPriorityFeed {
         let visible = Set(built.lanes.filter {
             !$0.sidebarRequiresOpen || opened.contains($0.id) || state.pinned.contains($0.id)
         }.map(\.id))
-        let answerable = approvals?.answerable ?? [:]
+        let answerable: [String: String] = [:]
         let showIdle = settings.showIdle()
         let entries = chats.entries(built, now: Date()).filter { entry in
             guard visible.contains(entry.id) else { return false }
@@ -190,7 +182,7 @@ public final class SidebarPriorityFeed {
         switch action {
         case .open(let id): if let lane = chats.lane(id) { hooks.open(lane) }
         case .markRead, .togglePin, .snooze, .archive: hooks.rowAction(action)
-        case .answer(let id, let request, let allow): approvals?.answer(session: id, request: request, allow: allow)
+        case .answer: break
         case .setCollapsed(let collapsed): marks.setCollapsed(collapsed)
         case .place(let id, let order):
             // Under a filter the shown rows trade the slots they held in the whole list, so each

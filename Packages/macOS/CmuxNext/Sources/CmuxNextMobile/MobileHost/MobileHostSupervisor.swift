@@ -18,8 +18,6 @@ public actor MobileHostSupervisor {
         public var launch: MobileHostLaunch
         /// The account's access token; `true` forces a refresh (hostd's was refused or expiring).
         public var accessToken: @Sendable (_ forceRefresh: Bool) async throws -> String
-        /// The app's acpmux WebSocket and bearer token, nil while it has none.
-        public var acpmux: @Sendable () async -> (url: URL, token: String)?
         /// hostd's stderr log (0600), nil for none.
         public var log: URL?
         /// The environment hostd's `HOME`, `PATH` and `TMPDIR` (and a DEBUG rig's machine id) come from.
@@ -38,7 +36,7 @@ public actor MobileHostSupervisor {
         public var cloudLinks: @Sendable () async -> MobileHostCloudLinks
 
         public init(launch: MobileHostLaunch, accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String,
-                    acpmux: @escaping @Sendable () async -> (url: URL, token: String)?, log: URL?,
+                    log: URL?,
                     inherited: [String: String] = ProcessInfo.processInfo.environment,
                     browserHosts: (any MobileHostBrowserHosting)? = nil, macIdentity: MobileHostMacIdentity? = nil,
                     surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
@@ -50,7 +48,6 @@ public actor MobileHostSupervisor {
             self.cloudLinks = cloudLinks ?? { MobileHostCloudLinks() }
             self.launch = launch
             self.accessToken = accessToken
-            self.acpmux = acpmux
             self.log = log
             self.inherited = inherited
             self.browserHosts = browserHosts
@@ -342,17 +339,14 @@ public actor MobileHostSupervisor {
         }, failed: { error in
             logger.error("no access token for cmux-mobile-host: \(String(describing: type(of: error)), privacy: .public)")
         })
-        let acpmux = MobileHostAcpmuxSupply(fetch: inputs.acpmux, send: { endpoint in
-            child.send(MobileHostLaunch.acpmuxLine(url: endpoint.url, token: endpoint.token))
-        })
         let result = await withTaskGroup(of: Watched.self) { group in
             group.addTask { .exited(await child.waitForExit()) }
             group.addTask {
-                await self.pump(child, inputs: inputs, tokens: tokens, acpmux: acpmux)
+                await self.pump(child, inputs: inputs, tokens: tokens)
                 return .drained
             }
             group.addTask {
-                await self.handOver(child, inputs: inputs, tokens: tokens, acpmux: acpmux)
+                await self.handOver(child, inputs: inputs, tokens: tokens)
                 return .handedOver
             }
             var exit: Int32?
@@ -370,19 +364,19 @@ public actor MobileHostSupervisor {
             return exit
         }
         await tokens.stop()
-        await acpmux.stop()
         return result
     }
 
     /// Reads hostd's status lines until its stdout ends, answering its requests.
-    private func pump(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply, acpmux: MobileHostAcpmuxSupply) async {
+    private func pump(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply) async {
         for await line in child.lines {
             guard let event = MobileHostEvent(line: line) else { continue }
             switch event {
             case .needToken:
                 await tokens.request()
             case .needAcpmux:
-                await acpmux.request()
+                // No agent daemon to hand hostd: the acpmux chat supply is gone.
+                break
             case let .needCloudLinks(request):
                 // task-owner: one bounded hostd request; sends only to the child that asked.
                 // Looking up an install token must not hold up pairing or token control lines.
@@ -421,8 +415,8 @@ public actor MobileHostSupervisor {
         }
     }
 
-    /// Send initial state and start the independent token and acpmux lookups.
-    private func handOver(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply, acpmux: MobileHostAcpmuxSupply) async {
+    /// Send initial state and start the token lookup.
+    private func handOver(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply) async {
         child.send(MobileHostLaunch.siteDataHandoffLine(enabled: siteDataHandoffEnabled && inputs.siteData != nil))
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }
@@ -431,7 +425,6 @@ public actor MobileHostSupervisor {
         if let appearanceLine { child.send(appearanceLine) }
         for line in tabPictureLines.values { child.send(line) }
         await tokens.request()
-        await acpmux.request()
     }
 
     /// The person's explicit opt-in. Defaults off, replays across hostd restarts.

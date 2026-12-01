@@ -429,7 +429,7 @@ public actor SSHMachineLink {
         // No deadline here: the link dials under its own budget until it connects or exits.
         var connected: String?
         for await line in child.lines {
-            if case .connected(let socket) = CloudLinkEvent.parse(line) {
+            if case .connected(let socket) = RemoteLinkEvent.parse(line) {
                 connected = socket
                 break
             }
@@ -549,7 +549,7 @@ public actor SSHMachineLink {
         // task-owner: ends with the child's stdout
         Task { [weak self] in
             for await line in lines {
-                guard let connected = CloudLinkEvent.linkConnected(line) else { continue }
+                guard let connected = RemoteLinkEvent.linkConnected(line) else { continue }
                 await self?.linkReported(child, connected: connected)
             }
         }

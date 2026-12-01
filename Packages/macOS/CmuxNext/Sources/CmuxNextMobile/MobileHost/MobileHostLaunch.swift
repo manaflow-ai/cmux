@@ -43,10 +43,6 @@ public struct MobileHostLaunch: Sendable, Equatable {
     /// (`CMUX_MOBILE_CHIEF_SOCKET`), so a socket outside the app daemon's folder
     /// (cmux-tui's short-path fallback) is still found.
     public var chiefSocket: String?
-    /// The app's acpmux home (`AcpmuxEnvironment.home`): hostd stats its chats' logs there
-    /// (`CMUX_MOBILE_ACPMUX_HOME`) to read an agent tab's last turns only when its log moved.
-    /// Nil: hostd asks acpmux on every look.
-    public var acpmuxHome: String?
     /// This build streams the phone's browser tabs (a bundled remote browser host):
     /// hostd serves `browser` and says `browser-stream-v1` (`CMUX_MOBILE_BROWSER_HOSTS=1`).
     /// Off, phones hide New Browser Tab for this Mac.
@@ -67,7 +63,7 @@ public struct MobileHostLaunch: Sendable, Equatable {
 
     public init(executable: URL, baseURL: URL, teamID: String, userID: String, deviceID: String, deviceName: String,
                 daemonSocket: String, stateDirectory: URL, fileRoots: [String], stackProjectID: String,
-                agentTabHost: String? = nil, acpmuxHome: String? = nil, deviceKind: String? = nil) {
+                agentTabHost: String? = nil, deviceKind: String? = nil) {
         self.executable = executable
         self.baseURL = baseURL
         self.teamID = teamID
@@ -80,7 +76,6 @@ public struct MobileHostLaunch: Sendable, Equatable {
         self.fileRoots = fileRoots
         self.stackProjectID = stackProjectID
         self.agentTabHost = agentTabHost
-        self.acpmuxHome = acpmuxHome
     }
 
     /// The team hostd joins: the selected Stack team, else the personal space.
@@ -134,7 +129,6 @@ public struct MobileHostLaunch: Sendable, Equatable {
         if let agentTabHost, !agentTabHost.isEmpty { environment["CMUX_MOBILE_AGENT_TAB_HOST"] = agentTabHost }
         if let chiefSession, !chiefSession.isEmpty { environment["CMUX_MOBILE_CHIEF_SESSION"] = chiefSession }
         if let chiefSocket, !chiefSocket.isEmpty { environment["CMUX_MOBILE_CHIEF_SOCKET"] = chiefSocket }
-        if let acpmuxHome, !acpmuxHome.isEmpty { environment["CMUX_MOBILE_ACPMUX_HOME"] = acpmuxHome }
         if let buildSpace { environment["CMUX_MOBILE_BUILD_SPACE"] = buildSpace.headerValue }
         if browserHosts { environment["CMUX_MOBILE_BROWSER_HOSTS"] = "1" }
         if surfaceHosts { environment["CMUX_MOBILE_SURFACE_HOSTS"] = "1" }
@@ -146,11 +140,6 @@ public struct MobileHostLaunch: Sendable, Equatable {
     /// The control line that hands hostd an access token (never logged).
     public static func tokenLine(_ token: String) -> Data {
         line(["type": "token", "token": token])
-    }
-
-    /// The control line that tells hostd where the app's acpmux listens.
-    public static func acpmuxLine(url: URL, token: String) -> Data {
-        line(["type": "acpmux", "url": url.absoluteString, "token": token])
     }
 
     /// The control line that hands hostd each paired phone's own acpmux credential, by phone

@@ -12,7 +12,7 @@ import os
 /// - hostd asks (``MobileHostEvent/pairRequest(_:)``) when a phone proved keys this
 ///   Mac has not approved; the user answers "Allow “<phone>” to connect?" once.
 /// - The list (``MobileHostPairedDevices``, a 0600 file per user) goes to hostd as its
-///   `devices` line and, as approval keys, to acpmux (``MobileHostApproverSync``).
+///   `devices` line.
 /// - A phone that signs out asks to be forgotten (``MobileHostEvent/unpaired(phoneDeviceID:)``);
 ///   Settings > Mobile removes one with ``revokePhone(id:)``; the person's own sign-out
 ///   of this Mac forgets them all (``signOutStarted()``), a session that ends by itself does not.
@@ -44,9 +44,6 @@ extension IPhoneHostService {
         paired = pairedStore.current
         // task-owner: one queued read; generation checks discard a superseded account
         Task { [pairedStore] in await pairedStore.reload() }
-        if approverSync == nil, let environment = dependencies?.acpmuxEnvironment {
-            approverSync = makeApproverSync(environment)
-        }
         pushPaired()
     }
 
@@ -358,45 +355,10 @@ extension IPhoneHostService {
         }
     }
 
-    /// The approver sync, which also hands hostd each phone's own acpmux credential.
-    func makeApproverSync(_ environment: AcpmuxEnvironment) -> MobileHostApproverSync {
-        let sync = MobileHostApproverSync(environment: environment)
-        let supervisor = supervisor
-        sync.phoneCredentialsChanged = { credentials in
-            // task-owner: one hop to the supervisor actor; setPhoneCredentials replaces the whole set
-            Task { await supervisor.setPhoneCredentials(credentials) }
-        }
-        return sync
-    }
-
-    /// hostd's `devices` line and acpmux's approvers follow the list.
+    /// hostd's `devices` line follows the list.
     func pushPaired() {
         let list = pairedStore.current ?? MobileHostPairedDevices(userID: "")
         // At once: the next hostd start or restart gets this list, never an older one.
         supervisor.setNewestDevices(list)
-        guard let directory = dependencies?.stateDirectory, let owner = account?.userID else { return }
-        guard let resolved = resolvedDevice, resolved.owner == owner else {
-            // The id is read off the main actor once; the newest list is pushed when it is back.
-            let identity = MobileHostDeviceIdentity(directory: directory, owner: owner)
-            // task-owner: one file read off the main actor, then one push on it
-            Task { [weak self] in
-                guard let id = await Task.detached(priority: .medium, operation: { try? identity.deviceID() }).value,
-                      let self, self.account?.userID == owner else { return }
-                self.resolvedDevice = (owner, id)
-                self.pushPaired()
-            }
-            return
-        }
-        approverSync?.update(list.approversParams(macDevice: resolved.id))
-        pushListedPhones()
-    }
-
-    /// The paired phones the account lists get their own acpmux credential (their Full-access
-    /// setting); every other phone's record is revoked. Until the account's list is read (or
-    /// connections are off), none gets one and none is revoked for being unlisted.
-    func pushListedPhones() {
-        let paired = pairedStore.current ?? MobileHostPairedDevices(userID: "")
-        approverSync?.updatePhones(paired: Set(paired.hostdDevices.map(\.id)),
-                                   listed: phonesKnown ? paired.listed(in: knownPhones) : nil)
     }
 }

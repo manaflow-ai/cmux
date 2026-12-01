@@ -6,9 +6,8 @@ import os
 /// Sends a cmux Rust process's panic log to Sentry (cx-urd.59).
 ///
 /// The cmux-tui owner appends one JSON line per panic to
-/// `owner-panics-<session>.jsonl` at its state root, and the acpmux daemon
-/// to `$ACPMUX_HOME/panics.jsonl` (message, location, thread, backtrace;
-/// the `cmux-panic-log` format). ``RustPanicSource`` labels each. This reads the lines added since the last read (a
+/// `owner-panics-<session>.jsonl` at its state root (message, location,
+/// thread, backtrace; the `cmux-panic-log` format). ``RustPanicSource`` labels each. This reads the lines added since the last read (a
 /// byte offset kept in `stateFile`) and sends each as an event: a panic does
 /// not always end the owner (worker threads, caught panics), so it is not a
 /// crash report. The first run marks the existing log read. Lines from a

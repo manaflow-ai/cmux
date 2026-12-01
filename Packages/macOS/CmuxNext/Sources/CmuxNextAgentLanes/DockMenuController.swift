@@ -9,10 +9,6 @@ import CmuxNextWakeups
 /// controls take (`palette.newAgentChat`, a `cmux://session/<id>` link).
 @MainActor
 public protocol DockMenuHost: AnyObject {
-    /// This app's acpmux harnesses (`_acpmux/harnesses`), read off the main thread.
-    func dockMenuHarnesses() async -> [AcpmuxHarnessRow]
-    /// The machines a new chat can start on (this Mac, acpmux peers, Cloud machines).
-    func dockMenuMachines() async -> [AgentChatDestinations.Destination]
     /// Whether any window is open, and whether the active one shows a pane a row can open in.
     var dockMenuWindow: DockMenuWindow { get }
     /// Brings the last closed window back, else opens a new one (a Dock click's reopen).
@@ -32,8 +28,8 @@ public protocol DockMenuHost: AnyObject {
 /// The menu never waits: `menu()` builds only from values this controller already holds. The
 /// chats are rebuilt off the main thread from a copy of the lane store and the Priority marks
 /// after they change, at most once a second while agents stream (the copy is a copy-on-write
-/// handle; the filter and sort run detached). The harnesses and machines are read at `start()`
-/// and again each time the menu opens, for the next open, never for this one.
+/// handle; the filter and sort run detached). New Chat in ▸ has no harness or machine rows: no
+/// source lists them since the acpmux daemon went away.
 @MainActor
 public final class DockMenuController: NSObject {
     private let lanes: AgentLaneStore
@@ -44,7 +40,6 @@ public final class DockMenuController: NSObject {
     public private(set) var chats = DockMenuChats.empty
     public private(set) var choices = DockMenuChoices.empty
     private var watch: Task<Void, Never>?
-    private var choicesRead: Task<Void, Never>?
     /// A row picked while no window was open: it runs once the window that opened for it mounts
     /// its first pane (`windowDidShowContent`, called by the App's pane mount), with the harness or
     /// machine it named. A later pick replaces it.
@@ -76,34 +71,15 @@ public final class DockMenuController: NSObject {
                 try? await Task.sleep(for: throttle)
             }
         }
-        refreshChoices()
     }
 
     public func stop() {
         watch?.cancel()
         watch = nil
-        choicesRead?.cancel()
-        choicesRead = nil
     }
 
-    /// Reads the harnesses and machines again for the next menu (one read at a time).
-    private func refreshChoices() {
-        guard choicesRead == nil, let host else { return }
-        // task-owner: this controller; one read at a time, cancelled by stop()
-        choicesRead = Task { [weak self, weak host] in
-            guard let host else { return }
-            let harnesses = await host.dockMenuHarnesses()
-            let machines = await host.dockMenuMachines()
-            let made = DockMenuChoices.make(harnesses: harnesses, machines: machines)
-            guard let self else { return }
-            choicesRead = nil
-            if !Task.isCancelled, made != choices { choices = made }
-        }
-    }
-
-    /// The menu from the cached rows; also asks for fresh harnesses and machines for the next open.
+    /// The menu from the cached rows.
     public func menu() -> NSMenu {
-        defer { refreshChoices() }
         return DockMenuBuilder.menu(chats: chats, choices: choices, target: self, action: #selector(pick(_:)))
     }
 
@@ -196,16 +172,6 @@ public nonisolated struct DockMenuChoices: Equatable, Sendable {
     }
 
     public static let empty = DockMenuChoices()
-
-    /// Chat harnesses (not `terminal`) with no known problem, by id; machines that are ready, listed only when there
-    /// is one besides this Mac.
-    @MainActor public static func make(harnesses: [AcpmuxHarnessRow], machines: [AgentChatDestinations.Destination]) -> DockMenuChoices {
-        // A terminal harness opens a terminal, not a chat (#33727).
-        let usable = harnesses.filter { $0.problem == nil && $0.kind != "terminal" }.sorted { $0.id < $1.id }
-            .map { Choice(id: $0.id, title: $0.name ?? harnessTitle($0.id)) }
-        let ready = machines.filter { $0.isReady && $0.route != .pending }.map { Choice(id: $0.id, title: $0.title) }
-        return DockMenuChoices(harnesses: usable, machines: ready.count > 1 ? ready : [])
-    }
 
     /// A harness's name for a row when its profile names none.
     public static func harnessTitle(_ id: String) -> String {

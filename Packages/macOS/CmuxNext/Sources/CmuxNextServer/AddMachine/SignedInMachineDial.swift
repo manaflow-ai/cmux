@@ -3,32 +3,15 @@ public import CmuxNextRemote
 import CmuxNextWakeups
 import Observation
 
-/// One person-proven acpmux line (the app's `AcpmuxPersonLine`): a request's `result`, or nil with the
-/// refusal's `error.data.reason` in ``lastErrorReason``.
-@MainActor
-public protocol JoinedDialLine: AnyObject {
-    func call(_ method: String, _ params: [String: Any]) async -> [String: Any]?
-    var lastErrorReason: String? { get }
-    func close()
-}
-
 /// New Workspace on a joined Mac the app reaches only through the hub (cut 1 of the remote plan,
-/// hq#11046). Leo, 2026-11-14, to option (a): on the new Mac, one click grants control to "your other
-/// Macs signed in to this account"; signing in alone does not count as consent.
-///
-/// Over one acpmux line: the route acpmux keeps for that Mac (`_acpmux/machine_routes`), then the probe
-/// (`_acpmux/machine_route_probe`), which that Mac answers from its person's consent and which records
-/// its one ask there (its consent card shows it). Once it allows, the route's socket becomes a server's
-/// `unix` route (``ServerReach/signedInMachine(daemonID:socket:name:)``, the app's `ServerReachService`),
-/// and the workspace opens on it once its session connects. Nothing here loops: a
-/// caller asks again.
+/// hq#11046). The hub route came from the acpmux agent daemon (`machine_routes`, then a consent probe),
+/// which is gone: ``open(_:)`` now answers unavailable until another route source exists. The connect
+/// wait and the kept routes stay for that source.
 @MainActor
 public struct SignedInMachineDial {
     /// How long the route's session may take to connect after the probe passed.
     public static let connectLimit: Duration = .seconds(20)
 
-    /// A new line, or nil when no acpmux answers.
-    let line: @MainActor () async -> (any JoinedDialLine)?
     /// Shows `reach` as a server for the joined machine `joined` (its id) and connects it; false: not now
     /// (signed out).
     let openRoute: @MainActor (_ reach: ServerReach, _ joined: String) -> Bool
@@ -37,32 +20,16 @@ public struct SignedInMachineDial {
     /// New Workspace on a machine id (`workspace.newOnMachine`); false when it did not run.
     let newWorkspace: @MainActor (_ machineID: String) -> Bool
 
-    public init(line: @escaping @MainActor () async -> (any JoinedDialLine)?,
-                openRoute: @escaping @MainActor (ServerReach, String) -> Bool,
+    public init(openRoute: @escaping @MainActor (ServerReach, String) -> Bool,
                 isConnected: @escaping @MainActor (String) -> Bool?,
                 newWorkspace: @escaping @MainActor (String) -> Bool) {
-        self.line = line
         self.openRoute = openRoute
         self.isConnected = isConnected
         self.newWorkspace = newWorkspace
     }
 
     public func open(_ machine: JoinedMachine) async -> JoinedDialAnswer {
-        guard let line = await line() else { return .unavailable("acpmux") }
-        defer { line.close() }
-        let routes = (await line.call("_acpmux/machine_routes", [:]))?["machines"] as? [[String: Any]] ?? []
-        guard let route = machine.route(in: routes), let daemonID = route["daemonId"] as? String else {
-            return .unavailable("machine.unlisted")
-        }
-        guard await line.call("_acpmux/machine_route_probe", ["daemonId": daemonID]) != nil else {
-            return JoinedDialAnswer(refusal: line.lastErrorReason, platform: machine.platform)
-        }
-        guard let socket = route["socket"] as? String,
-              let reach = try? ServerReach.signedInMachine(daemonID: daemonID, socket: socket, name: machine.name),
-              openRoute(reach, machine.id)
-        else { return .unavailable("route.socket") }
-        guard await connected(reach.machineID, within: Self.connectLimit) else { return .unavailable("route.connect") }
-        return newWorkspace(reach.machineID) ? .opened : .unavailable("workspace")
+        .unavailable("machine.unlisted")
     }
 
     /// Whether the session of `machineID` connects within `limit`: event-driven, on its connection state

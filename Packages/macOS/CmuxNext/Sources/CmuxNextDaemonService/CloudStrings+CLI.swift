@@ -231,16 +231,6 @@ public extension CloudStrings {
         String(localized: "cloud.desktop.untitled", defaultValue: "Desktop", table: "Cloud", bundle: .localizedModule)
     }
 
-    /// `machine`'s desktop workspace and tab name, never a raw id (Leo 2026-11-22, of "chat-800dd580cab0487c Desktop"):
-    /// the machine's own name (cmux-cloud-machine `humanName`, nil for a start-chat machine's generated `chat-<hex>`),
-    /// else the first of `chats` (its workspaces' titles, which name themselves from their chat as a local one does)
-    /// that is no id, else "Desktop". The tab's trailing word says Cloud, so the name never needs to.
-    static func desktopWorkspaceName(_ machine: CloudMachine, chats: [String]) -> String {
-        if let human = machine.facts.humanName { return desktopWorkspaceName(human) }
-        let chat = chats.first { !$0.isEmpty && $0 != machine.title && !AgentTurnStates.isOpaqueName($0) }
-        return chat.map(desktopWorkspaceName) ?? desktopUntitled
-    }
-
     /// A machine made shell-only, or one with no address on its Cloud network yet.
     static func desktopUnavailable(_ machine: String) -> String {
         String(format: String(localized: "cloud.desktop.unavailable", defaultValue: "%@ has no desktop to open.", table: "Cloud", bundle: .localizedModule), machine)

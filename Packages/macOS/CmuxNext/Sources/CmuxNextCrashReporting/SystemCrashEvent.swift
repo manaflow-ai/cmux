@@ -2,7 +2,7 @@ import Foundation
 public import Sentry
 
 /// A Sentry event for a helper process crash that macOS recorded (the
-/// cmux-tui daemon and its terminal, app and browser hosts, acpmux, the
+/// cmux-tui daemon and its terminal, app and browser hosts, the
 /// Chromium helpers). Frames carry instruction addresses and the debug
 /// images their UUIDs, so Sentry symbolicates them from the debug files
 /// the nightly uploads, as for the app's own crashes.

@@ -10,9 +10,7 @@ import Foundation
 import Observation
 
 /// Feeds the sidebar's session tree (`sidebar.sessionTree`, Claude desktop's Code tab) from data the app already
-/// has: each workspace's agent chats (their acpmux sessions), acpmux's `spawnedBy` on those sessions' lanes, the
-/// parents another machine's daemon listed for the chats a chat there started (``RemoteAgentSessionLinks``, a Cloud
-/// VM chat's children), the parent this Mac recorded when an agent opened a session's workspace
+/// has: each workspace's agent chats (their sessions), the `spawnedBy` on those sessions' lanes, the parent this Mac recorded when an agent opened a session's workspace
 /// (``AgentSessionParents``, for a daemon that lists none), the pull request of each session folder's branch
 /// (`gh pr view`, as the chat header's chip reads it) and each pull request a session opened (acpmux
 /// `pullRequests`, `gh pr view <url>`). Off, it leaves `SidebarSessionTree.state` nil. The pull request reads also
@@ -76,7 +74,7 @@ public final class SidebarSessionTreeFeed {
     /// without reading any workspace's fields, and each workspace's chats are their own observation, so one
     /// tab's change re-reads its workspace only and the pass reads the joined chats, never a tab.
     public func start(workspaces: @escaping @MainActor @Sendable () -> [WorkspaceModel], localHost: String?,
-                      lanes: AgentLaneStore = .shared, remote: RemoteAgentSessionLinks = .shared,
+                      lanes: AgentLaneStore = .shared,
                       recorded: AgentSessionParents? = nil, tree: SidebarSessionTree = .shared) {
         guard task == nil else { return }
         self.localHost = localHost
@@ -128,8 +126,7 @@ public final class SidebarSessionTreeFeed {
                         if let session = ref.session, let link = lanes.links(session) { links[session] = link }
                     }
                 }
-                var pass = Self.pass(chats, links: links, remoteParentsByHost: remote.parentsByHost,
-                                     hostAliases: remote.hostAliases, recordedParents: storedParents.parents,
+                var pass = Self.pass(chats, links: links, recordedParents: storedParents.parents,
                                      localHost: localHost, pullRequests: reads ? pullRequests.answers : [:])
                 pass.state.parents = Self.holding(pass.state.parents, saved: held)
                 pass.lanesLive = lanesLive

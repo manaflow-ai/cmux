@@ -15,7 +15,7 @@ public struct CrashReportErrorSource: ErrorHarvestSource {
     /// Makes the source.
     public init(id: String = "crash-reports",
                 directory: URL = FileManager().homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports"),
-                prefixes: [String] = ["cmux", "acpmux", "optchat", "cmux-tui"], firstLookBack: TimeInterval = 7 * 86400) {
+                prefixes: [String] = ["cmux", "optchat", "cmux-tui"], firstLookBack: TimeInterval = 7 * 86400) {
         self.id = id
         self.directory = directory
         self.prefixes = prefixes.map { $0.lowercased() }

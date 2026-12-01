@@ -71,7 +71,8 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
             ?? SessionSettings.lockdownModelsDefault
     }
 
-    /// `_acpmux/chat_settings` params. The daemon persists this device-local projection.
+    /// The device-local projection an agent daemon persists (it was acpmux's `chat_settings` params;
+    /// nothing sends it now that the acpmux daemon is gone).
     public var params: JSONValue {
         ["enabled": .bool(enabled), "discovery": .bool(discovery),
          "roots": .array(roots.map(JSONValue.string)), "managedRoots": .array(managedRoots.map(JSONValue.string)),
@@ -82,14 +83,6 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
          "promptSuggestions": promptSuggestionsManaged.map(JSONValue.bool) ?? .null,
          "promptSuggestionsManaged": .bool(promptSuggestionsManaged != nil),
          "lockdown": lockdown ? ["harnesses": .string(lockdownHarnesses), "models": .string(lockdownModels)] : .null]
-    }
-
-    /// Initialize followed by one request, each terminated by a newline.
-    public var request: Data {
-        let initialize: JSONValue = ["jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": ["protocolVersion": 1, "clientInfo": ["name": "cmux-next-chat-settings", "version": "1"], "clientCapabilities": .object([:])]]
-        let update: JSONValue = ["jsonrpc": "2.0", "id": 2, "method": "_acpmux/chat_settings", "params": params]
-        return Data((initialize.compactText + "\n" + update.compactText + "\n").utf8)
     }
 
     static func strings(_ value: JSONValue?) -> [String] { unique(value?.arrayValue?.compactMap(\.stringValue) ?? []) }

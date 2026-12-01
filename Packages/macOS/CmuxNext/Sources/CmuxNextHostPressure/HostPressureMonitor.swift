@@ -4,46 +4,23 @@ public import Foundation
 import os
 #endif
 
-/// Where a verdict comes from: acpmux's `host_pressure` when the daemon
-/// reports one (the one implementation of the budget), else this Mac's own
-/// numbers through the same formula.
+/// Where a verdict comes from: this Mac's own numbers through the budget formula.
 public protocol HostPressureSource: Sendable {
-    /// acpmux's verdict, nil while the daemon does not report one.
-    func acpmuxVerdict() async -> HostBudgetVerdict?
     /// The local verdict (`HostSampler` through the formula).
     func localVerdict() async -> HostBudgetVerdict
 }
 
-/// The host's own numbers, read through the shared formula, and acpmux's
-/// verdict through `acpmux` (the app runs `acpmux --json daemon status`).
+/// The host's own numbers, read through the shared formula.
 public actor LocalHostPressureSource: HostPressureSource {
     private let sampler = HostSampler()
     private let host: String
     /// Read from the override file on the first local read, off the caller's thread.
     private lazy var formula = HostBudgetFile.loadFormula(host: host)
     private var swap = SwapRate()
-    private let acpmux: (@Sendable () async -> HostBudgetVerdict?)?
-    /// Reads to skip after acpmux reported no verdict (an older daemon, or
-    /// none running): one try every `acpmuxRetryReads` reads, not a process per tick.
-    public static let acpmuxRetryReads = 20
-    private var acpmuxSkips = 0
 
-    /// `host` defaults to kern.hostname (a sysctl, not a name lookup); `acpmux`
-    /// reads its verdict, and nil means there is no acpmux to ask.
-    public init(host: String? = nil, acpmux: (@Sendable () async -> HostBudgetVerdict?)? = nil) {
+    /// `host` defaults to kern.hostname (a sysctl, not a name lookup).
+    public init(host: String? = nil) {
         self.host = HostBudgetFile.shortName(host ?? HostSampler().hostName())
-        self.acpmux = acpmux
-    }
-
-    public func acpmuxVerdict() async -> HostBudgetVerdict? {
-        guard let acpmux else { return nil }
-        guard acpmuxSkips == 0 else {
-            acpmuxSkips -= 1
-            return nil
-        }
-        let verdict = await acpmux()
-        if verdict == nil { acpmuxSkips = Self.acpmuxRetryReads - 1 }
-        return verdict
     }
 
     public func localVerdict() -> HostBudgetVerdict {
@@ -59,7 +36,7 @@ public actor LocalHostPressureSource: HostPressureSource {
 /// only when the level changes (`HostPressureTracker`).
 ///
 /// Memory pressure comes from `DispatchSource.makeMemoryPressureSource`
-/// (event-driven). Load and swap, and acpmux's verdict, are read on one
+/// (event-driven). Load and swap are read on one
 /// timer every `interval` (15 s), never per frame. Stop condition: `stop()`,
 /// which the app calls when its last window closes or it quits; cleanup:
 /// it cancels the dispatch source, the timer and any read in flight, and ends
@@ -175,16 +152,13 @@ public actor HostPressureMonitor {
         running && (generation.map { $0 == self.generation } ?? true)
     }
 
-    /// One timer tick: acpmux's verdict, else the local one.
+    /// One timer tick: the local verdict.
     func read(generation: Int? = nil) async {
         guard isLive(generation), reading == nil else { return }
         let generation = self.generation
         let source = source
         // task-owner: this read; stop() cancels it, and a cancelled read applies nothing
-        let task = Task { () -> HostBudgetVerdict in
-            if let shared = await source.acpmuxVerdict() { return shared }
-            return await source.localVerdict()
-        }
+        let task = Task { () -> HostBudgetVerdict in await source.localVerdict() }
         reading = task
         let verdict = await task.value
         // A stop() and start() during the read may have begun a newer one.

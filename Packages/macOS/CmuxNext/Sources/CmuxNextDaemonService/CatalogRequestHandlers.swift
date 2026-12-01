@@ -1,5 +1,4 @@
 public import CmuxNextActions
-public import CmuxNextAgentPane
 public import CmuxNextControl
 import CmuxNextDaemon
 import Foundation
@@ -12,8 +11,6 @@ public protocol CatalogRequestHost: AnyObject {
     var catalogDaemon: DaemonService { get }
     /// The app's own control router, for an `app` request; nil before it starts.
     var catalogControlRouter: ControlRouter? { get }
-    /// This app's acpmux daemon, for an `acpmux` request; nil when there is none.
-    func catalogAcpmux() async -> AcpmuxEnvironment?
     /// The daemon id of the invocation's workspace, else of the active window's.
     func catalogWorkspace(_ invocation: ActionInvocation) -> String?
     /// The daemon id of the invocation's pane, else of the focused one.
@@ -116,16 +113,8 @@ public struct CatalogRequestHandlers {
                 }
             }
         case .acpmux:
-            let params = values.mapValues(sendable)
-            return {
-                guard let acpmux = await host.catalogAcpmux() else { return .failure(ActionWorkFailure(CatalogRequestStrings.notConnected)) }
-                do {
-                    _ = try await acpmux.catalogCall(operation, params: params)
-                    return .success([:])
-                } catch {
-                    return .failure(ActionWorkFailure(String(describing: error)))
-                }
-            }
+            // No agent daemon serves these rows any more: the lane is never connected.
+            return nil
         }
     }
 
@@ -180,10 +169,8 @@ public struct CatalogRequestHandlers {
                 return try? JSONEncoder().encode(value)
             }
         case .acpmux:
-            rows = {
-                guard let acpmux = await host.catalogAcpmux() else { return nil }
-                return try? await acpmux.catalogCall(operation, params: [:])
-            }
+            // No agent daemon serves these lists any more.
+            return nil
         }
         return { (await rows()).map { cases(from: $0, list) } ?? [] }
     }
@@ -228,15 +215,6 @@ public struct CatalogRequestHandlers {
               let params = try? JSONDecoder().decode(type(of: request.params), from: data) else { return nil }
         request.params = params
         return request
-    }
-
-    nonisolated static func sendable(_ value: ActionCatalogRequest.Value) -> any Sendable {
-        switch value {
-        case .string(let text): text
-        case .int(let number): number
-        case .bool(let flag): flag
-        case .strings(let items): items
-        }
     }
 }
 

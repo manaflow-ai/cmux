@@ -3,14 +3,13 @@ import CmuxNextAgentPane
 public import CmuxNextPalette
 
 extension AgentPriorityChats {
-    /// The app's Priority chats: this Mac's acpmux and the Chief home's, archived over their sockets.
+    /// The app's Priority chats: this Mac's lanes and the Chief home's. No daemon archives a chat
+    /// (the acpmux daemon is gone), so the archive request does nothing and Undo only shows the row again.
     @MainActor public static let app = makeApp()
 
     // A function, not the property's initial value: the archive closure is nonisolated, the stores main-actor.
     private static func makeApp() -> AgentPriorityChats {
-        AgentPriorityChats(marks: .shared, stores: [.shared, .chief],
-                           archive: { try await AcpmuxChatArchive(socketPath: $0).archive(sessionId: $1) },
-                           unarchive: { try await AcpmuxChatArchive(socketPath: $0).unarchive(sessionId: $1) })
+        AgentPriorityChats(marks: .shared, stores: [.shared, .chief], archive: { _, _ in })
     }
 }
 

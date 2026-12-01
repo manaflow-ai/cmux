@@ -207,11 +207,10 @@ public nonisolated enum CloudUpgradeReason: Equatable, Sendable {
 
 public extension CloudStrings {
     /// A Keychain call on one of cmux's own items that Rust's deadline ended (cmux-cloud-config `keychain`), as the
-    /// local ``KeychainTimedOut`` or as the credential relay's refusal back through the Cloud app server (its
-    /// `details.keychain`): the item as Keychain Access lists it, the seconds waited and the next step. Nil for any
+    /// local ``KeychainTimedOut``: the item as Keychain Access lists it, the seconds waited and the next step. Nil for any
     /// other error.
     nonisolated static func keychainTimedOut(_ error: any Error) -> String? {
-        let stall = (error as? KeychainTimedOut)?.stall ?? (error as? CloudAppOpFailure).flatMap { KeychainStall(details: $0.details) }
+        let stall = (error as? KeychainTimedOut)?.stall
         guard let stall else { return nil }
         // retry-prompt-ok: unlocking the Keychain or allowing access is the person's decision
         return String(format: String(localized: "cloud.error.keychainTimedOut",

@@ -2,16 +2,14 @@ public import CmuxNextAgentPane
 public import CmuxNextDaemonService
 public import Foundation
 
-/// The chat on this Mac that opened a diff tab (hq #7563): Send to agent hands it the tab's review
-/// comments as one prompt, through acpmux (``AcpmuxReplySender``, the Feed's reply path).
+/// The chat that opened a diff tab (hq #7563): Send to agent hands it the tab's review comments as
+/// one prompt, through the tab's session host when that host answers `diff.comments.send`.
 public struct DiffTabChat: Sendable {
-    /// The chat's acpmux session.
+    /// The chat's session.
     public let session: String
-    /// Delivers `(text, promptID)` through this Mac's acpmux; true when the chat took it. A resend
-    /// with the same prompt id is delivered once. Nil when the tab's session host sends.
+    /// Delivers `(text, promptID)` itself; true when the chat took it. Nil when the tab's session host sends.
     let deliver: (@Sendable (String, String) async -> Bool)?
-    /// The chat's review brief for a repository root (``AcpmuxReviewBrief``) as JSON; nil when
-    /// there is no acpmux to ask.
+    /// The chat's review brief for a repository root as JSON; nil when nothing can be asked.
     let brief: (@Sendable (String) async throws -> Data?)?
 
     public init(session: String, deliver: (@Sendable (String, String) async -> Bool)? = nil,
@@ -21,33 +19,16 @@ public struct DiffTabChat: Sendable {
         self.brief = brief
     }
 
-    /// The chat whose acpmux session id is `session`, for a diff tab whose session host is `link`'s.
-    public static func of(session: String?, on link: AgentPaneGitLink, replies: AcpmuxReplySender,
-                          environment: AcpmuxEnvironment?) -> DiffTabChat? {
-        of(session: session, hostSends: link.sendsDiffComments, isLocal: link.isLocal, replies: replies,
-           environment: environment)
+    /// The chat whose session id is `session`, for a diff tab whose session host is `link`'s.
+    public static func of(session: String?, on link: AgentPaneGitLink) -> DiffTabChat? {
+        of(session: session, hostSends: link.sendsDiffComments)
     }
 
-    /// The tab's chat: sent to by its session host when that host answers `diff.comments.send`
-    /// (`hostSends`), on any machine; otherwise only when it runs on this Mac (`isLocal`), through
-    /// `replies`. Nil without a session, or for another machine whose host cannot send.
-    public static func of(session: String?, hostSends: Bool, isLocal: Bool, replies: AcpmuxReplySender,
-                          environment: AcpmuxEnvironment?) -> DiffTabChat? {
-        guard let session, !session.isEmpty else { return nil }
-        if hostSends {
-            guard isLocal else { return DiffTabChat(session: session) }
-            let reader = environment.map { AcpmuxReviewBrief(socketPath: $0.socketPath) }
-            return DiffTabChat(session: session, brief: { root in
-                try await reader?.read(session: session, root: root)
-            })
-        }
-        guard isLocal else { return nil }
-        let reader = environment.map { AcpmuxReviewBrief(socketPath: $0.socketPath) }
-        return DiffTabChat(session: session, deliver: { text, promptID in
-            await replies.send(session: session, text: text, promptID: promptID, environment: environment)
-        }, brief: { root in
-            try await reader?.read(session: session, root: root)
-        })
+    /// The tab's chat when its session host answers `diff.comments.send` (`hostSends`), on any machine.
+    /// Nil without a session, or when the host cannot send (the local agent daemon path is gone).
+    public static func of(session: String?, hostSends: Bool) -> DiffTabChat? {
+        guard let session, !session.isEmpty, hostSends else { return nil }
+        return DiffTabChat(session: session)
     }
 
     func send(_ text: String, promptID: String) async -> Bool {

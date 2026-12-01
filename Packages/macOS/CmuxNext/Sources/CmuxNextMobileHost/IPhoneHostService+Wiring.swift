@@ -16,26 +16,21 @@ extension IPhoneHostService {
     static let developmentAPI = URL(string: "https://cmux-mobile-api-dev.debussy.workers.dev")
 
     /// Hands the host what it needs from the app: the bundled hostd, the account's tokens,
-    /// the app's daemon socket and acpmux, the chat roots, the computer name, and the
+    /// the app's daemon socket, the chat roots, the computer name, and the
     /// `mobile.allowIPhoneConnections` and `mobile.siteDataHandoff` settings it follows.
     ///
     /// - Parameters:
     ///   - auth: The app's Stack session; tokens are read per request, never stored here.
     ///   - daemon: The app's local daemon; hostd splices phones to its socket.
-    ///   - acpmuxHost: The agent tabs' acpmux host (started on first use).
     ///   - agentTabHost: This Mac's agent tab host (`install:<id>`), for agent tabs a phone creates.
     ///   - settings: The settings controller (the toggle and the chat roots).
     ///   - bundleID: The app's bundle id: hostd's state folder is per bundle.
     ///   - computerName: How phones list this Mac.
     ///   - processEnvironment: Read for the Debug-only overrides.
-    ///   - acpmuxEnvironment: The app's acpmux, for the phones' approval keys (nil: none).
     ///   - chief: This app's Chief owner (session, and socket once connected), which hostd serves to phones.
     ///   - surfaceHosts: The app's streamed surfaces: phone tabs' simulators and the owner's Cloud desktops (nil: this Mac streams none).
     public func wire(auth: CloudAuth, daemon: DaemonService,
-                     acpmuxHost: @escaping @MainActor @Sendable () -> (any AgentPaneHostProviding)?,
-                     acpmuxEnvironment: AcpmuxEnvironment? = nil,
                      agentTabHost: @escaping @MainActor () -> String? = { nil },
-                     newChatPicks: @escaping @MainActor @Sendable () -> NewChatPicks = { NewChatPicks() },
                      chief: (@MainActor () async -> ChiefPlacement?)? = nil,
                      surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
                      cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil,
@@ -87,11 +82,6 @@ extension IPhoneHostService {
                 self?.autoApproveWaiting()
             }
         }
-        defer {
-            followWorkspaceFolders()
-            followBrowserWorkspaceSource()
-            followNewChatPicks()
-        }
         followAccount { Self.account(of: auth, signedIn: auth.isSignedIn) }
         servesPhones = executable != nil
         wireRemoteControl(auth: auth, settings: settings)
@@ -118,20 +108,12 @@ extension IPhoneHostService {
                     throw DaemonSocketBlocked(reason: reason)
                 }
             },
-            acpmux: {
-                guard let host = await acpmuxHost(),
-                      let connection = try? await host.handshake(sessionId: nil).connection,
-                      connection.remote == nil else { return nil }
-                return (connection.url, connection.dashboardToken)
-            },
             fileRoots: {
                 guard let chats = settings()?.chatSettings else { return [] }
                 let home = FileManager.default.homeDirectoryForCurrentUser.path
                 return (chats.roots + chats.managedRoots).map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
             },
-            workspaces: { [weak daemon] in daemon?.store.workspaces ?? [] },
             agentTabHost: agentTabHost,
-            newChatPicks: newChatPicks,
             // Each build is its own device on the phone: the Stable lane by the computer's name
             // alone, every other build with its lane (`MacBook Pro (NIGHTLY)`), so two builds on one
             // Mac read apart. The rig's override is used as given.
@@ -140,7 +122,6 @@ extension IPhoneHostService {
                 return MobileHostDeviceName(computer: await computerName(), label: instanceLabel).value
             },
             deviceKind: { [weak daemon] in daemon?.identity?.machineDevice },
-            acpmuxEnvironment: acpmuxEnvironment,
             browserHosts: browserHosts,
             surfaceHosts: surfaceHosts,
             siteData: siteData,

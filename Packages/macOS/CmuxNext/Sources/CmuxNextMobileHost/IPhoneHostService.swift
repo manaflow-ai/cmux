@@ -61,23 +61,13 @@ public final class IPhoneHostService {
         var accessToken: @Sendable (_ forceRefresh: Bool) async throws -> String
         /// The app's own cmux-tui daemon socket.
         var daemonSocket: @MainActor () async throws -> String
-        /// The app's acpmux WebSocket, starting acpmux when needed.
-        var acpmux: @Sendable () async -> (url: URL, token: String)?
         /// Folders the phone may preview files from (the chat roots).
         var fileRoots: @MainActor () -> [String]
-        /// The workspaces this Mac's daemon lists now: a phone may start agent chats in their tabs' folders
-        /// (``MobileHostWorkspaceFolders``, ``MobileHostApproverSync/updateWorkspaceRoots(_:)``).
-        var workspaces: @MainActor @Sendable () -> [WorkspaceModel] = { [] }
         /// This Mac's agent tab host (`install:<id>`), for agent tabs a phone creates.
         var agentTabHost: @MainActor () -> String? = { nil }
-        /// The agent and model this Mac's New Tab page picked last (``NewChatPicks``):
-        /// a phone's New Agent Chat starts there (``MobileHostApproverSync/updateNewChatPicks(_:)``).
-        var newChatPicks: @MainActor @Sendable () -> NewChatPicks = { NewChatPicks() }
         var computerName: @Sendable () async -> String
         /// The local daemon hardware model kind for remote device glyphs.
         var deviceKind: @MainActor @Sendable () -> String? = { nil }
-        /// The app's acpmux, for the phones' approval keys; nil without agents.
-        var acpmuxEnvironment: AcpmuxEnvironment?
         /// The app's browser hosts for the phone's streamed browser tabs; nil when this build has none.
         var browserHosts: (any MobileHostBrowserHosting)?
         /// The app's simulator surface sources for the phone's streamed phone tabs; nil when it cannot stream simulators.
@@ -124,7 +114,7 @@ public final class IPhoneHostService {
             executable: executable, baseURL: dependencies.baseURL, teamID: account.teamID, userID: account.userID,
             deviceID: deviceID, deviceName: deviceName, daemonSocket: daemonSocket, stateDirectory: dependencies.stateDirectory,
             fileRoots: dependencies.fileRoots(), stackProjectID: dependencies.stackProjectID,
-            agentTabHost: dependencies.agentTabHost(), acpmuxHome: dependencies.acpmuxEnvironment?.home.path)
+            agentTabHost: dependencies.agentTabHost())
         launch.deviceKind = dependencies.deviceKind()
         launch.browserHosts = dependencies.browserHosts != nil
         launch.surfaceHosts = dependencies.surfaceHosts != nil
@@ -202,11 +192,6 @@ public final class IPhoneHostService {
     @ObservationIgnored public var pairWindow: (@MainActor () -> NSWindow?)?
     /// Observers that show a waiting prompt once a cmux window is on screen.
     @ObservationIgnored var pairWindowWatch: [any NSObjectProtocol] = []
-    @ObservationIgnored var approverSync: MobileHostApproverSync?
-    /// The folders acpmux gets (``followWorkspaceFolders()``).
-    @ObservationIgnored private let folders = MobileHostWorkspaceFolders()
-    @ObservationIgnored private var followingPicks: Task<Void, Never>?
-    @ObservationIgnored private var followingBrowserWorkspaceSource: Task<Void, Never>?
     /// This Mac's theme and wallpaper for the phones (`followAppearance(of:)`).
     @ObservationIgnored var followingAppearance: Task<Void, Never>?
     @ObservationIgnored private var pairingWatch: Task<Void, Never>?
@@ -339,7 +324,7 @@ public final class IPhoneHostService {
             // setting or the account is read, which phones may is not known yet.
             phonesKnown = allowedRead && !allowed && account != nil
             phonesError = nil
-            return pushListedPhones()
+            return
         }
         let directory = MobileHostDeviceDirectory(baseURL: dependencies.baseURL, buildSpace: dependencies.buildSpace)
         // task-owner: stored in `listing`; a newer read cancels it
@@ -350,7 +335,6 @@ public final class IPhoneHostService {
                 self?.knownPhones = phones
                 self?.phonesKnown = true
                 self?.phonesError = nil
-                self?.pushListedPhones()
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.phonesError = IPhoneHostStrings.listFailed
@@ -375,7 +359,6 @@ public final class IPhoneHostService {
             for deviceID in phone.deviceIDs { revokePhone(id: deviceID) }
             knownPhones.removeAll { $0.id == phone.id }
             phonesError = nil
-            pushListedPhones()
         } catch {
             logger.error("iPhone removal failed: \(String(describing: error), privacy: .public)")
             phonesError = IPhoneHostStrings.removeFailed
@@ -409,74 +392,6 @@ public final class IPhoneHostService {
         following = Task { [weak self] in
             for await value in ObservationStream(read) {
                 self?.setAllowed(value)
-            }
-        }
-    }
-
-    /// Hands acpmux the folders of this Mac's workspaces while iPhone connections are allowed
-    /// for a signed-in account (none otherwise), so a phone's agent chat starts there.
-    func followWorkspaceFolders() {
-        folders.follow({ [weak self] in
-            guard let self, allowed, account != nil else { return nil }
-            return dependencies?.workspaces() ?? []
-        }, send: { [weak self] folders in
-            guard let self else { return }
-            if approverSync == nil, !folders.isEmpty, let environment = dependencies?.acpmuxEnvironment {
-                approverSync = makeApproverSync(environment)
-            }
-            approverSync?.updateWorkspaceRoots(folders)
-        })
-    }
-
-    /// Registers this build's daemon while its existing remote-connection setting permits it.
-    /// Projection and authorization stay in Rust; this passes only the captured app endpoint.
-    func followBrowserWorkspaceSource() {
-        followingBrowserWorkspaceSource?.cancel()
-        // task-owner: follows the host's account and existing remote-connection setting.
-        followingBrowserWorkspaceSource = Task { [weak self] in
-            for await enabled in ObservationStream({ [weak self] in
-                guard let self else { return false }
-                return allowed && account != nil
-            }) {
-                guard let self else { return }
-                guard enabled, let dependencies else {
-                    approverSync?.updateBrowserWorkspaceSource(socket: nil, host: nil)
-                    continue
-                }
-                let socket = try? await dependencies.daemonSocket()
-                guard !Task.isCancelled, allowed, account != nil else {
-                    approverSync?.updateBrowserWorkspaceSource(socket: nil, host: nil)
-                    continue
-                }
-                if approverSync == nil, let environment = dependencies.acpmuxEnvironment {
-                    approverSync = makeApproverSync(environment)
-                }
-                approverSync?.updateBrowserWorkspaceSource(socket: socket, host: dependencies.agentTabHost())
-            }
-        }
-    }
-
-    /// Hands acpmux the agent and model this Mac's New Tab page picked last while iPhone
-    /// connections are allowed for a signed-in account, so a phone's New Agent Chat starts
-    /// where this Mac's does (the Mac keeps them locally: `newTab.lastAgent`, `newTab.lastPicks`).
-    func followNewChatPicks() {
-        followingPicks?.cancel()
-        // task-owner: lives as long as the app; re-reads the picks on each remembered pick
-        followingPicks = Task { [weak self] in
-            for await picks in ObservationStream({ [weak self] () -> NewChatPicks? in
-                guard let self, allowed, account != nil else { return nil }
-                return dependencies?.newChatPicks()
-            }) {
-                guard let self else { return }
-                guard let picks, !picks.isEmpty else {
-                    // Off, signed out or nothing picked: acpmux forgets what it holds.
-                    approverSync?.updateNewChatPicks(nil)
-                    continue
-                }
-                if approverSync == nil, let environment = dependencies?.acpmuxEnvironment {
-                    approverSync = makeApproverSync(environment)
-                }
-                approverSync?.updateNewChatPicks(picks.params)
             }
         }
     }
@@ -592,12 +507,8 @@ public final class IPhoneHostService {
         applying?.cancel()
         identityRetry?.cancel()
         pairingWatch?.cancel()
-        folders.stop()
-        followingPicks?.cancel()
-        followingBrowserWorkspaceSource?.cancel()
         followingAppearance?.cancel()
         followingAutoApprove?.cancel()
-        approverSync?.stop()
         quietAttention()
         let supervisor = supervisor
         // task-owner: teardown hop; the supervisor's stop is idempotent
@@ -754,7 +665,7 @@ public final class IPhoneHostService {
                 let launch = Self.launch(dependencies, executable: executable, account: want, deviceID: deviceID,
                                          deviceName: name, daemonSocket: socket, chief: chief)
                 await supervisor.start(.init(
-                    launch: launch, accessToken: dependencies.accessToken, acpmux: dependencies.acpmux,
+                    launch: launch, accessToken: dependencies.accessToken,
                     log: dependencies.stateDirectory.appendingPathComponent("cmux-mobile-host.log", isDirectory: false),
                     browserHosts: dependencies.browserHosts, macIdentity: identity,
                     surfaceHosts: dependencies.surfaceHosts, cloudLinks: dependencies.cloudLinks, siteData: dependencies.siteData))

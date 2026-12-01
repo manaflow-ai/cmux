@@ -1,10 +1,10 @@
 public import CmuxNextSettings
 
 /// The Agents step's in-place sign-in (logins done right; Leo: "great ui/ux for onboarding them"), as
-/// the App hands it to the page: the two state keys (`signInAccounts`, `signInReadiness`, both null
-/// from a daemon without `_acpmux/account/readiness`), a read of both, and the one op's forwarder
-/// (`cmux.onboarding.accounts.run`). Settings > Accounts' forwarder (SettingsHarnesses.runSignIn)
-/// does the work and acpmux owns every rule; this carries values only.
+/// the App hands it to the page: the two state keys (`signInAccounts`, `signInReadiness`, null while
+/// no agent daemon reports them), a read of both, and the one op's forwarder
+/// (`cmux.onboarding.accounts.run`). The acpmux sign-in forwarder that did the work is gone; this
+/// carries values only.
 @MainActor
 public struct OnboardingSignIn {
     public let state: @MainActor () -> (accounts: JSONValue, readiness: JSONValue)

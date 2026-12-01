@@ -1,4 +1,3 @@
-import CmuxNextAgentPane
 public import CmuxNextWindowRules
 import CmuxUpdater
 import CoreGraphics
@@ -8,13 +7,10 @@ public import Foundation
 /// it's idle, it's able to ... update automatically"). The updater's automatic-install hold asks
 /// ``hold(idleMinutes:lastInput:)`` once a second while a staged update waits; the rule is Rust's
 /// (cmux-window-rules `update_idle`). This reads the facts only: the input time first, and this Mac's unsent
-/// drafts only once the person has been away long enough, so a person at the Mac costs no acpmux read. A
-/// running agent turn does not hold it (Leo, 2026-11-22: "auto be de facto able to click the restart
-/// button"): the turn runs in its agent host, which the relaunch leaves running, and acpmux restarts an agent
-/// on the new binary only between turns and with no work below it (`route_switch.rs`).
+/// drafts only once the person has been away long enough. A running agent turn does not hold it (Leo,
+/// 2026-11-22: "auto be de facto able to click the restart button").
 @MainActor
 public final class UpdateIdleGate {
-    private let activity: UpdateAgentActivity
     private weak var daemon: DaemonService?
     private let newChatDrafts: @MainActor () -> Int?
     private let rules = WindowRules()
@@ -25,8 +21,7 @@ public final class UpdateIdleGate {
     private static let waitGap: TimeInterval = 30
 
     /// - Parameter newChatDrafts: new chats' typed text the app keeps before they have a session; nil unknown.
-    public init(activity: UpdateAgentActivity, daemon: DaemonService, newChatDrafts: @escaping @MainActor () -> Int?) {
-        self.activity = activity
+    public init(daemon: DaemonService, newChatDrafts: @escaping @MainActor () -> Int?) {
         self.daemon = daemon
         self.newChatDrafts = newChatDrafts
     }
@@ -65,8 +60,8 @@ public final class UpdateIdleGate {
         default: break
         }
         guard let daemon else { return (.unknown, nil) }
-        let blockers = activity.applying(to: daemon.currentRelaunchBlockers(quietInput: nil))
-        if let drafts = Self.agentFacts(census: activity.census, blockers: blockers, newChatDrafts: newChatDrafts()) {
+        let blockers = daemon.currentRelaunchBlockers(quietInput: nil)
+        if let drafts = Self.agentFacts(blockers: blockers, newChatDrafts: newChatDrafts()) {
             facts.unsentDrafts = drafts
         }
         return rules.updateIdleDecision(facts)
@@ -80,14 +75,10 @@ public final class UpdateIdleGate {
         return (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
     }
 
-    /// This Mac's unsent drafts (acpmux's composers and the New Chat page's), nil when unknown (the rule then
-    /// holds). Drafts are facts only from an acpmux that serves them (`idleFactsKnown`): an older one omits
-    /// them, which is unknown, not none. Turns and background work are not counted: the relaunch's daemon
-    /// handover restarts an agent only between turns with no work below it (`route_switch.rs`), so they
-    /// carry across.
-    nonisolated static func agentFacts(census: AcpmuxSessionCensus?, blockers: UpdateRelaunchBlockers,
-                                       newChatDrafts: Int?) -> Int? {
-        guard let census, census.idleFactsKnown, !blockers.daemonStateUnavailable, let newChatDrafts else { return nil }
-        return census.drafts + newChatDrafts
+    /// This Mac's unsent drafts (the New Chat page's), nil when unknown (the rule then holds). Turns and
+    /// background work are not counted.
+    nonisolated static func agentFacts(blockers: UpdateRelaunchBlockers, newChatDrafts: Int?) -> Int? {
+        guard !blockers.daemonStateUnavailable, let newChatDrafts else { return nil }
+        return newChatDrafts
     }
 }

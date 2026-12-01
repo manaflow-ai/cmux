@@ -75,8 +75,7 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
     }
 
     /// The app's hub as this channel's device: `identity` (from ``identity(renew:)``) signs through
-    /// the channel, and the channel's pushes are the hub's socket. Used for the cmux Remote worker
-    /// and the acpmux daemon's share host (ShareHostDevice.swift) alike.
+    /// the channel, and the channel's pushes are the hub's socket. Used for the cmux Remote worker.
     @MainActor func makeHub(url: URL, identity: DeviceIdentity, bundleID: String, loginKeychain: LoginKeychain,
                             buildSpace: DeviceHubBuildSpace, tokens: @escaping @Sendable () async throws -> String) -> DeviceHub {
         let client = DeviceHubClient(baseURL: url, identity: identity, tokens: DeviceHubAccountToken(tokens), buildSpace: buildSpace)

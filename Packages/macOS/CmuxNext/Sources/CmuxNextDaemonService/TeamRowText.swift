@@ -1,5 +1,4 @@
 public import CmuxNextActions
-public import CmuxNextAgentPane
 public import CmuxNextAccount
 import CmuxNextCompat
 
@@ -34,33 +33,6 @@ import CmuxNextCompat
         auth.activeTeam.rows.map { row in
             let text = TeamRowText(row, email: auth.user?.primaryEmail)
             return ActionEnumCase(value: row.id, title: row.title, subtitle: text.subtitle, symbol: text.symbol)
-        }
-    }
-
-    /// The active team as the agent pane's `cloudMachine.list` reply names it; nil signed out or before membership loads.
-    public static func paneTeam(_ auth: CloudAuth) -> AgentPaneCloudMachines.Team? {
-        guard auth.isSignedIn, let row = auth.activeTeam.activeRow else { return nil }
-        return AgentPaneCloudMachines.Team(id: row.id, name: row.title, personal: row.kind == .personal)
-    }
-
-    /// The account's teams as the agent pane's `cloudMachine.list` reply lists them; none signed out.
-    public static func paneTeams(_ auth: CloudAuth) -> [AgentPaneCloudMachines.Team] {
-        guard auth.isSignedIn else { return [] }
-        return auth.activeTeam.rows.map { AgentPaneCloudMachines.Team(id: $0.id, name: $0.title, personal: $0.kind == .personal) }
-    }
-
-    /// Follows the signed-in account's active team (who, which team, its name and kind): `changed`
-    /// runs on each change after the first read, as long as the task lives.
-    public static func follow(_ auth: CloudAuth, changed: @escaping @MainActor @Sendable () -> Void) -> Task<Void, Never> {
-        let key: @MainActor @Sendable () -> String? = { [weak auth] in
-            auth.map { "\($0.accountKey ?? "")|\(paneTeam($0).map { "\($0.personal)|\($0.name)" } ?? "")" }
-        }
-        // task-owner: the caller (AgentPaneCloudMachines.teamWatch); event-driven (Observation)
-        return Task {
-            var first = true
-            for await _ in ObservationStream(key) {
-                if first { first = false } else { changed() }
-            }
         }
     }
 
