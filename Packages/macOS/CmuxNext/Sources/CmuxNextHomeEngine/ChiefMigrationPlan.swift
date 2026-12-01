@@ -1,4 +1,5 @@
 import CmuxNextDaemon
+import CmuxNextHomeModel
 import Foundation
 
 /// One old per-tag Chief as its build left it: the Chief conversation of the
