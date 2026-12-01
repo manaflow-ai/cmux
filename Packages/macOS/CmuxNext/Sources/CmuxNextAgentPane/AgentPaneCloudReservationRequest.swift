@@ -39,15 +39,39 @@ public nonisolated struct AgentPaneCloudReservationRequest: Equatable, Sendable 
         self.auto = auto as? Bool ?? false
     }
 
+    /// Instance-owned gate limiting speculative `atOpen` reserves to one in flight at a time across panes:
+    /// two New Tab panes opening simultaneously otherwise race the platform's per-user warm pool and stall
+    /// ~33 s on `reservation.unavailable`.
+    @MainActor
+    public final class OpenLeaseGate {
+        private var inFlight = false
+        public init() {}
+        func tryBegin() -> Bool {
+            guard !inFlight else { return false }
+            inFlight = true
+            return true
+        }
+        func end() { inFlight = false }
+    }
+
     /// Supplies only the native client's trusted platform and human-session credentials to Rust. `install` is the
     /// install token: Rust names the reservation in its team, the one the machine list reads and the spare warm uses.
     /// `reserved`: told the machine a reserve answered, so its login copy starts on that exact machine.
     @MainActor
     public func run(allowed: Bool, binary: URL?, configuration: CloudConfiguration, auth: CloudAuth,
+                    openLeaseGate: OpenLeaseGate? = nil,
                     install: () async throws -> String?, reserved: (@MainActor (String) -> Void)? = nil) async -> [String: Any] {
         guard allowed, let binary, let platform = configuration.artifactsAPIBaseURL() else {
             return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled")
         }
+        let gatedOpen = atOpen && !release && openLeaseGate != nil
+        if gatedOpen {
+            guard openLeaseGate?.tryBegin() == true else {
+                Self.log.notice("cloud reserve at open: skipped (another open reserve is already in flight)")
+                return AgentPaneReply.failure(code: "unavailable_now", message: "unavailable_now")
+            }
+        }
+        defer { if gatedOpen { openLeaseGate?.end() } }
         // One line as it begins and one as it ends, with its time and outcome: a Send waits on the reserve
         // (cloudComposeReservation.ts), and a slow one used to leave nothing at all in the app log.
         let verb = release ? "release" : (atOpen ? "reserve at open" : "reserve") + (auto ? " for auto" : "")

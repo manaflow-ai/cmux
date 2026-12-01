@@ -54,13 +54,13 @@ pub(super) mod external;
 mod inbound;
 mod pending;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod delivery_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod inbound_close_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod repo_sync_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod review_policy_tests;
 
 impl Hub {
@@ -1321,6 +1321,8 @@ fn full_access_mode(m: &SessionMeta) -> Option<String> {
 /// deny-all, rules and Web turns ahead of it. `start`: the full-access mode new chats of its
 /// profile start in now, when the chat ran it as the ask began (`Hub::plain_session_is`), which
 /// counts as cmux's own while the chat still runs it and no narrower mode cmux set stands.
+/// `standin`: full access's stand-in the chat ran as the ask began (`Hub::is_start_standin`), on a
+/// harness with no full-access mode; it counts while the chat still runs it.
 fn full_access_allow(
     session: &Session,
     request: &Value,
@@ -1485,7 +1487,7 @@ fn remember_stderr(tail: &mut std::collections::VecDeque<String>, clean: &str) {
     tail.push_back(short_text(clean, STDERR_LINE_CAP));
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod stderr_tests {
     /// Each raw line through one session's stream into its tail, as `Inbound::Stderr` does.
     fn feed(lines: &[String]) -> Vec<String> {
@@ -1656,7 +1658,7 @@ fn probe_env(
     local(own)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod probe_env_tests {
     use std::collections::BTreeMap;
 
