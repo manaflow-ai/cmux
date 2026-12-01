@@ -416,7 +416,9 @@ await requireBrowserLane("composer-chip-press.test.ts", async () => {
       expect(hover.background, "hover draws the pill").not.toBe(idle[0]!.background);
 
       await model.click();
-      await page.locator(".acpmux-quick-menu").first().waitFor();
+      // Every composer opens the one shared model picker (#55848): the columns by default, the
+      // compact menu under Model Picker Style Menu (#58140). Either is the chip's open state.
+      await page.locator(".acpmux-quick-menu, .acpmux-cols").first().waitFor();
       const openModel = await state("Model");
       expect(openModel.background, "open keeps the pill's hover step").not.toBe(idle[0]!.background);
       expect(openModel.boxShadow, "open draws no edge ring (Leo 2026-10-18)").toBe("none");

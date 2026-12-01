@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 pub mod archive;
 pub mod chiefs;
 pub mod edit_echo;
+pub mod gh_lease;
 mod home_ops;
 pub mod lease;
 pub mod link;
@@ -40,6 +41,17 @@ pub const OPS: &[&str] = &[
     "chiefs_tab",
     "cloud_id",
     "echo_step",
+    "gh_lease_account_changed",
+    "gh_lease_account_seq",
+    "gh_lease_backend_team",
+    "gh_lease_claims",
+    "gh_lease_expires_at",
+    "gh_lease_own_token",
+    "gh_lease_renew_wait",
+    "gh_lease_retry_delay",
+    "gh_lease_rules",
+    "gh_lease_stale_seq",
+    "gh_lease_token_fits",
     "jwt_claims",
     "lease_check",
     "link_step",
@@ -163,6 +175,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let req: StackUserRequest = parse(request)?;
             Ok(json!({ "cloudId": lease::cloud_id(&req.stack_user_id) }))
         }
+        name if gh_lease::OPS.contains(&name) => gh_lease::call(name, request),
         "jwt_claims" => reply(&lease::jwt_claims(&parse(request)?)),
         "lease_check" => reply(&lease::check(&parse(request)?)),
         "link_step" => {

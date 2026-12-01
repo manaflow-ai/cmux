@@ -84,7 +84,7 @@ final class SSHService {
         }
     }
 
-    var sessions: [SSHMachineSession] { machines.ssh }
+    var sessions: [SSHMachineSession] { Array(machines.ssh) }
 
     // MARK: Lifecycle
 

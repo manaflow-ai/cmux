@@ -1,7 +1,7 @@
 import type { ChiefBrainDO } from "../chief-brain/brain-do.ts"
 import { writeConfig } from "../chief-brain/brain-store.ts"
 import { CcError, freestyle, vmName } from "./vm.ts"
-import { freestyleCustomer } from "../providers/freestyle/customer.ts"
+import { freestyleCustomer } from "./customer.ts"
 import { freestyleIdleSeconds } from "../auto-pause.ts"
 import type { Env } from "../env.ts"
 import { execAs, grant, LINUX_USERS, revokeGrant, revokeIdentity } from "./sandbox-access.ts"
@@ -368,7 +368,7 @@ export async function ccSandbox(b: ChiefBrainDO, agent: string, raw: unknown, le
     // Sandboxes and a computer are cmux Cloud: the owner's plan first (sandbox-plan.ts).
     const paid = req.action === "create" || req.action === "fork"
     if (paid && !(await ownerEntitled(b, owner))) return PLAN_REQUIRED()
-    // The Chief's own computer, every verb on it (setup, screenshot, click, ...): Plus, Pro or Max only.
+    // The Chief's own computer, every verb on it (setup, screenshot, click, ...): Plus, Pro, Max or Team only.
     if (req.action === "computer" && !(await ownerComputerEntitled(b, owner))) {
       const r = COMPUTER_PLAN_REQUIRED()
       return { status: r.status, json: { code: r.code, error: r.error, details: r.details } }

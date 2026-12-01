@@ -78,7 +78,11 @@ fn harness_name(harness: &str) -> String {
 
 /// The error a request gets when the store refused or did not answer.
 pub(super) fn cloud_error(error: &AutoCloudError) -> RpcError {
-    let reason = error.code().map_or("auto.unreachable", |code| code.as_str());
+    let reason = match error.code() {
+        Some(code) => code.as_str(),
+        None if error.sign_in_problem().is_some() => super::moves::SIGNED_OUT,
+        None => "auto.unreachable",
+    };
     RpcError::new(-32000, format!("{reason}: {error}"))
         .with_data(json!({"reason": reason, "retryable": error.retryable()}))
 }
@@ -361,6 +365,6 @@ pub(super) fn row(hub: &Hub, id: &str) -> Value {
     crate::auto_session::record::AutoRecord::row_of(record.as_ref())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "tasks_tests.rs"]
 mod tests;
