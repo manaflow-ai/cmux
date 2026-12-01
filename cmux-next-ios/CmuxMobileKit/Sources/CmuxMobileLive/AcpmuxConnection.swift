@@ -41,6 +41,9 @@ public actor AcpmuxConnection {
     /// frame heard and every completed write contributes to the Mac's link status.
     nonisolated let progress: LinkProgress
     private var nextID = 1
+    /// Each submitted request's method, while ``RequestBytesLog`` is on, so a reply's bytes are
+    /// told under it.
+    private var methods: [Int: String] = [:]
     private var pending: [Int: CheckedContinuation<JSONValue, any Error>] = [:]
     private var readTask: Task<Void, Never>?
     private var sends: [Int: Task<Void, Never>] = [:]
@@ -218,6 +221,7 @@ public actor AcpmuxConnection {
         let traceStart = PhoneTrace.traceID == nil ? nil : PhoneTrace.Recorder.now()
         defer { if let traceStart { PhoneTrace.roundTrip(method, start: traceStart, args: ["write": true]) } }
         submitted.insert(id)
+        if RequestBytesLog.isOn { methods[id] = method }
         if !AcpmuxHub.steadyMethods.contains(method) {
             writes.insert(id)
             // Bounded by this write's own deadline below, so a recovery it holds off is too.
@@ -274,6 +278,7 @@ public actor AcpmuxConnection {
         submitted.remove(id)
         writes.remove(id)
         answered[id] = nil
+        methods[id] = nil
     }
 
     /// The answer to a ``submit(_:_:)``ed request (one that came before this call was kept).
@@ -403,6 +408,11 @@ public actor AcpmuxConnection {
 
     /// `bytes`: the message's length as read (inflated, for a compressed one).
     private func dispatch(_ value: JSONValue, bytes: Int) {
+        if RequestBytesLog.isOn {
+            let id = value["id"]?.numberValue.map { Int($0) }
+            let method = value["method"]?.stringValue ?? id.flatMap { methods.removeValue(forKey: $0) } ?? "(unpaired reply)"
+            RequestBytesLog.note(method: method, bytes: bytes, reply: value["method"] == nil)
+        }
         if let id = value["id"]?.numberValue, value["method"] == nil {
             let outcome: Result<JSONValue, any Error>
             if let error = value["error"] {
