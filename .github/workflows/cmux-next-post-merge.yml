@@ -79,6 +79,10 @@ on:
         description: "probe: a short hash of states, for the run's title (post_merge_batch.py Probe.states_key)."
         type: string
         default: ""
+      ways:
+        description: "probe: one point of a k-way bisect round of good..bad (post_merge_batch.py bisect_ways); empty: a binary probe."
+        type: string
+        default: ""
   push:
     branches:
       - lane/post-merge-drill-*
@@ -91,8 +95,9 @@ run-name: >-
 permissions: {}
 
 concurrency:
-  # One batch run per branch at a time; probes queue per suite and job, never cancelled.
-  group: cmux-next-post-merge-${{ github.ref_name }}-${{ inputs.mode == 'probe' && format('probe-{0}-{1}{2}', inputs.suite, inputs.only, inputs.confirm) || 'batch' }}
+  # One batch run per branch at a time; probes queue per suite and job. A k-way round's points (ways) run at once, so
+  # each keys by its commit too: in one group a later pending point would replace, and so cancel, the pending one.
+  group: cmux-next-post-merge-${{ github.ref_name }}-${{ inputs.mode == 'probe' && format('probe-{0}-{1}{2}{3}', inputs.suite, inputs.only, inputs.confirm, inputs.ways && format('-{0}', inputs.sha) || '') || 'batch' }}
   cancel-in-progress: false
 
 env:
@@ -556,9 +561,12 @@ jobs:
           # The plan's pick (an earlier run of this probe with a verdict), else the dispatch's own.
           REUSE: ${{ needs.plan.outputs.reuse || inputs.reuse }}
           STATES: ${{ inputs.states }}
+          WAYS: ${{ inputs.ways }}
           GALLERY_REDS_DIR: ${{ runner.temp }}/gallery-reds
           # 0: a new red's bisect does not probe its last green commit first (post_merge_batch.py good_anchor_on).
           POST_MERGE_GOOD_ANCHOR: ${{ vars.POST_MERGE_GOOD_ANCHOR }}
+          # A bisect round's ways (post_merge_batch.py bisect_ways): k-1 commits probed at once a round. 2: the binary bisect.
+          POST_MERGE_BISECT_WAYS: ${{ vars.POST_MERGE_BISECT_WAYS }}
           # 0: a red with no green batch run in reach is named only, not galloped back (post_merge_batch.py gallop_on).
           POST_MERGE_GALLOP: ${{ vars.POST_MERGE_GALLOP }}
           # 0: a culprit's confirm round renders again even when the same round already finished (earlier_confirm_round).
@@ -574,7 +582,7 @@ jobs:
           python3 scripts/ci/post_merge_batch.py judge --branch "$BRANCH" --mode "$MODE" --sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" --suite "$SUITE" --job "$JOB" --only "$ONLY" --probe-sha "$PROBE_SHA" \
             --good "$GOOD" --bad "$BAD" --origin "$ORIGIN" --tries "$TRIES" --pieces "$PIECES" --confirm "$CONFIRM" \
-            --step "$STEP" --reuse "$REUSE" --states "$STATES" --reds-dir "$GALLERY_REDS_DIR"
+            --step "$STEP" --reuse "$REUSE" --states "$STATES" --ways "$WAYS" --reds-dir "$GALLERY_REDS_DIR"
       # post_merge_batch.py DEFER_STEP: a judge rate limited past POST_MERGE_JUDGE_DEFER_SECONDS (default 180) gives
       # its runner back instead of sleeping on it up to 65 min; this step names that, and the tick reruns the judge alone.
       - name: Rerun this judge after the GitHub rate limit resets
