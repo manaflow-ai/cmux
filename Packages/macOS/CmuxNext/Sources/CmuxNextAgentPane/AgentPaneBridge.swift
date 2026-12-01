@@ -52,11 +52,7 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
         // The page's flicker detector (``AgentPageFlickerLog``): short words and numbers for the
         // ring file, answered at once and not logged here.
         if let body = message.body as? [String: Any], body["method"] as? String == AgentPageFlickerLog.method, let view {
-            view.forwardFocusLoss(body["params"] as? [String: Any])
-            view.flickerLog?.recordPage(body["params"] as? [String: Any], page: AgentPageFlickerLog.pageName(view),
-                                        pid: view.flickerPid)
-            // A long frame is the page's thread running: app health holds its reload (`busy`).
-            if AgentPageFlickerLog.hasLongFrame(body["params"] as? [String: Any]) { view.page?.reportBusy() }
+            view.notePageFlicker(body["params"] as? [String: Any])
             return replyHandler(AgentPaneReply.success(), nil)
         }
         // Where a chat rests belongs to the chat, so it is answered here from the one store both
