@@ -40,13 +40,19 @@ runs:
         # 46559667654; 4 of 5 sampled cmux ios verify jobs). Two 5 s tries 1 s apart, so one dropped packet on a
         # tailnet runner is no red. Only exit 7 (no route on every try) stops here; an HTTP error goes on to the fetch,
         # which reports it. A red verify is rerun on another runner by its workflow's catch-up job.
-        python3 -I "$fetch" probe "$CONTROLLER" --timeout 5 --tries 2 --sleep 1
-        probe_rc=$?
+        # `|| probe_rc=$?`: the step's shell is `bash -e`, so a bare failing probe ended the step there, and an HTTP
+        # error (the controller's 503 for a moment) went red in ~11 s without the fetch's retries.
+        probe_rc=0
+        python3 -I "$fetch" probe "$CONTROLLER" --timeout 5 --tries 2 --sleep 1 || probe_rc=$?
         if [[ "$probe_rc" -eq 7 ]]; then
           echo "::error title=fleet client::runner ${RUNNER_NAME:-?} has no route to the controller (probe, ~11 s): failing fast so the job is rerun on a runner with one"
           exit 7
         fi
-        python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1
+        # 5 tries 10, 20, 30, 40 s apart (~100 s of waiting): the probe just reached the controller, so a failure here is
+        # the controller dropping for a moment. 3 tries 5 + 10 s apart went red on 12-01 02:15-03:35Z on three tailnet
+        # guests at once (HTTP 503 on cmux17-glaeda-15, no route on cmux21-glaeda-13 and cmux29-glaeda-20; jobs
+        # 142350350703, 142375836347, 142343806985), each green on rerun: false reds.
+        python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 5 --sleep 10 || exit 1
         if [[ ! -f "$client_dir/ci-client.py" ]]; then
           echo "::error title=fleet client::the controller's client has no ci-client.py"
           exit 1
