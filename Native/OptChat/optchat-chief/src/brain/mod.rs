@@ -2158,7 +2158,10 @@ impl Brain {
     /// (a Codex Chief that compacts on Claude Code) still posts its notice.
     fn compactor_status(&mut self, status: Result<(), String>) {
         let status = match status {
-            Err(text) if crate::harness_gate::turn_agent_missing(&text, self.turn_harness()) => {
+            Err(text)
+                if crate::harness_gate::turn_agent_missing(&text, self.turn_harness())
+                    || crate::harness_gate::turn_agent_signed_out(&text, self.turn_harness()) =>
+            {
                 (self.log)(&text);
                 Ok(())
             }

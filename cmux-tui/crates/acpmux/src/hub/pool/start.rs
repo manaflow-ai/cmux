@@ -549,6 +549,25 @@ impl Hub {
             rt.spawn(end_pooled(p));
         }
     }
+
+    /// A turn failed on a sign-in error (`auth.signed_out`, `auth.expired`): drop pooled entries
+    /// for `harness` (ready, warming or claimed) so a retry after re-authenticating never picks
+    /// up a process warmed under the expired session.
+    pub(crate) fn pool_evict_harness(&self, harness: &str) {
+        let same = |key: &PoolKey| key.harness == harness;
+        self.pool.hint_gen.fetch_add(1, Ordering::SeqCst);
+        let mut ended = lock(&self.pool.pool).remove_keys(same);
+        {
+            let mut claimed = lock(&self.pool.claimed);
+            let ids: Vec<String> = claimed
+                .iter()
+                .filter(|(_, p)| same(&p.key))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ended.extend(ids.iter().filter_map(|id| claimed.remove(id)));
+        }
+        self.pool_discard(ended);
+    }
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

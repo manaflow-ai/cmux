@@ -61,6 +61,19 @@ async fn a_bound_claude_token_is_accepted_and_its_withdrawal_supersedes_the_hint
     }
 }
 
+/// A sign-in failure on a harness evicts its pooled entries and supersedes pending prewarm hints,
+/// so a retry after re-authenticating starts fresh instead of grabbing a stale process.
+#[tokio::test]
+async fn pool_evict_harness_supersedes_pending_hints() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let hub = Hub::new(crate::config::Config::default(), Box::new(store));
+    hub.enable_agent_hosts();
+    let before = hub.pool.hint_gen.load(Ordering::SeqCst);
+    hub.pool_evict_harness("claude");
+    assert_eq!(hub.pool.hint_gen.load(Ordering::SeqCst), before + 1);
+}
+
 /// An immediate prewarm (`immediate: true`, sent by `agent-session-prewarm` for a committed Cloud
 /// start) skips `pool.debounce_ms` so the following `agent-session-start` sees the warming entry
 /// instead of missing the pool.

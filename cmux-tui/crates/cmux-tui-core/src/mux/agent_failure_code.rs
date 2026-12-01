@@ -101,6 +101,7 @@ pub(crate) fn failure_code(error_text: &str) -> FailureCode {
         "invalid x-api-key",
         "authentication_error",
         "authentication failed",
+        "failed to authenticate",
         "unauthorized",
         "token expired",
         "expired token",
@@ -109,6 +110,9 @@ pub(crate) fn failure_code(error_text: &str) -> FailureCode {
         "sign in again",
         "log in again",
         "oauth token has expired",
+        "oauth token expired",
+        "oauth session expired",
+        "oauth session has expired",
         "refresh token",
     ]) || has_status(&text, "401")
     {

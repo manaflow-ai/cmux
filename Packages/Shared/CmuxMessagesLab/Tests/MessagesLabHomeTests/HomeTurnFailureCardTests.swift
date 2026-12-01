@@ -191,11 +191,17 @@ import Testing
         rig.frame()
         let (card, ref) = try #require(payload(try shown(key, in: rig)))
         #expect(card.signedOut)
+        #expect(card.expired)
         #expect(card.local.signIn)
-        #expect(card.title != "The Chief's reply failed.")
+        #expect(card.title == "The Chief's agent sign-in expired.")
         #expect(HomeTurnFailureRowProvider.titles(card).first?.0 == .signIn)
+        #expect(HomeTurnFailureRowProvider.titles(card).first?.1 == "Sign in again")
         rig.view.projection.turnFailureAction(ref, .signIn)
         #expect(signedIn == ["claude"])
         #expect(HomeTurnFailure.agent("turn failed on claude-sr: Failed to authenticate: OAuth session expired") == "claude")
+        #expect(try #require(HomeTurnFailure(text: "(turn failed on claude: HTTP 503: Failed to authenticate: OAuth session expired)")).signedOut == false)
+
+        let narrow = HomeTurnFailureRowProvider.layout(card, width: 180)
+        #expect(narrow.buttons.allSatisfy { $0.2.maxX <= narrow.size.width }, "buttons wrap instead of clipping on narrow cards")
     }
 }

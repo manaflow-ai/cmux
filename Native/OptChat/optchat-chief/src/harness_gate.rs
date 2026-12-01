@@ -214,6 +214,62 @@ pub fn turn_agent_missing(reason: &str, turn_harness: &str) -> bool {
     missing_harness(reason) == Some(turn_harness)
 }
 
+/// Whether `reason` says the turns' own agent is signed out or has an expired sign-in. Like
+/// [`turn_agent_missing`], a Chief whose turns share that agent cannot answer either, so showing
+/// "Chief memory summaries are paused. The Chief still answers." is false and noisy; the turn's
+/// own sign-in card surfaces the sign-in action instead.
+pub fn turn_agent_signed_out(reason: &str, turn_harness: &str) -> bool {
+    let lower = reason.to_ascii_lowercase();
+    if lower.contains("(api route:") {
+        return false;
+    }
+    if [
+        "connection error",
+        "econnrefused",
+        "econnreset",
+        "etimedout",
+        "timed out",
+        "http 502",
+        "http 503",
+        "http 504",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+    {
+        return false;
+    }
+    let auth = [
+        "claude is not signed in",
+        "codex is not signed in",
+        "not logged in",
+        "please run /login",
+        "failed to authenticate",
+        "oauth session expired",
+        "oauth session has expired",
+        "oauth token has expired",
+        "oauth token expired",
+        "oauth token revoked",
+        "token has been revoked",
+        "authentication_error",
+        "authentication_failed",
+        "invalid api key",
+    ]
+    .iter()
+    .any(|word| lower.contains(word));
+    if !auth {
+        return false;
+    }
+    let is_claude = turn_harness == "claude" || turn_harness.starts_with("claude-");
+    let is_codex = turn_harness == "codex" || turn_harness.starts_with("codex-");
+    if lower.contains("claude is not signed in") {
+        return is_claude;
+    }
+    if lower.contains("codex is not signed in") {
+        return is_codex;
+    }
+    is_claude
+}
+
 /// The text the Chief gives for a refused turn: plain sentences a person can act on, never the
 /// parts it is built from (first-run findings row 1: a fresh Mac's first reply named acpmux,
 /// claude-stdio, the CodeRouter CLI and `sr claude proxy`). `reason` stays in the host log and the
