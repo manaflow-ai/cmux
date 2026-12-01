@@ -55,6 +55,9 @@ export interface PlaceState {
   readonly move?: MoveView;
   /// Why the cloud control cannot change the place now (Rust `priority::control`); none when it can.
   readonly blocked?: HybridBlocked;
+  /// The account-wide subscription gate (Rust `priority::Control::gate`): signed out or no plan, so AutoCloud,
+  /// Cloud and the AutoCloud share slider are off for this chat wherever it runs; Local stays open.
+  readonly gate?: HybridBlocked;
   /// Every slot is held: the chats holding them (Rust `priority::control`, `Admit::Full`).
   readonly holders?: readonly SlotHolder[];
   /// A hybrid start under way or just ended (RFD 0078): the chat started here while its Cloud
@@ -197,6 +200,12 @@ function blockedOf(value: unknown): HybridBlocked | undefined {
   return (BLOCKED_WHYS as readonly unknown[]).includes(why) ? { why: why as HybridBlockedWhy } : undefined;
 }
 
+/// The gate names only the two account reasons Rust sends for it.
+function gateOf(value: unknown): HybridBlocked | undefined {
+  const gate = blockedOf(value);
+  return gate && (gate.why === "signed-out" || gate.why === "no-plan") ? gate : undefined;
+}
+
 function holdersOf(value: unknown): SlotHolder[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const holders = value.flatMap((entry: unknown): SlotHolder[] => {
@@ -228,6 +237,7 @@ export function placeOf(value: unknown): PlaceState | undefined {
   if (!(MODES as readonly unknown[]).includes(raw.mode)) return undefined;
   const move = moveOf(raw.move);
   const blocked = blockedOf(raw.blocked);
+  const gate = gateOf(raw.gate);
   const holders = holdersOf(raw.holders);
   const start = hybridStartOf(raw.start);
   const keep = keepOf(raw.keep);
@@ -242,6 +252,7 @@ export function placeOf(value: unknown): PlaceState | undefined {
     ...(typeof raw.cloudName === "string" && raw.cloudName ? { cloudName: raw.cloudName } : {}),
     ...(move ? { move } : {}),
     ...(blocked ? { blocked } : {}),
+    ...(gate ? { gate } : {}),
     ...(holders ? { holders } : {}),
     ...(start ? { start } : {}),
     ...(keep ? { keep } : {}),

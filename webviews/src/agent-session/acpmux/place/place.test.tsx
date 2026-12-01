@@ -813,3 +813,10 @@ test("the dock's Upgrade asks for the row's plan, and a refusal is said", async 
   expect(said).toEqual(["Checkout isn't available for this team."]);
   await act(async () => setExperimentSwitches({}));
 });
+
+test("place carries Rust's subscription gate for the two account reasons only", () => {
+  expect(placeOf({ mode: "local", at: "cloud", gate: { why: "no-plan" } })?.gate).toEqual({ why: "no-plan" });
+  expect(placeOf({ mode: "auto", at: "local", gate: { why: "signed-out" } })?.gate).toEqual({ why: "signed-out" });
+  expect(placeOf({ mode: "auto", at: "local", gate: { why: "offline" } })?.gate).toBeUndefined();
+  expect(placeOf({ mode: "auto", at: "local" })?.gate).toBeUndefined();
+});

@@ -13,7 +13,7 @@ import { SessionInfoPanel } from "../session-info/SessionInfo";
 import { CloudToggle } from "./CloudToggle";
 import { clicked, type HybridLook, type HybridView } from "./hybridModel";
 import type { MachinePlaceLook } from "./machinePlace";
-import type { SessionInfoCloudLook } from "./SessionInfoCloud";
+import type { SessionInfoCloudGateLook, SessionInfoCloudLook } from "./SessionInfoCloud";
 
 type Props =
   | {
@@ -21,6 +21,8 @@ type Props =
       look: SessionInfoCloudLook;
       state: "off" | "on" | "waiting";
       toggleLook?: HybridLook;
+      gate?: "no-plan" | "signed-out";
+      gateLook?: SessionInfoCloudGateLook;
       /// AutoCloud on: the machine row picks the place, in this look.
       machinePlace?: MachinePlaceLook;
       pin?: HybridView["pin"];
@@ -33,7 +35,7 @@ const VIEWS: Record<"off" | "on" | "waiting", HybridView> = {
   waiting: { lit: false, waiting: true, pin: "auto", at: "local", used: 3, total: 3 },
 };
 
-function Info({ look, state, toggleLook, machinePlace, pin }: Extract<Props, { stage: "info" }>) {
+function Info({ look, state, toggleLook, gate, gateLook, machinePlace, pin }: Extract<Props, { stage: "info" }>) {
   const [view, setView] = useState<HybridView>(pin ? { ...VIEWS[state], pin } : VIEWS[state]);
   return (
     <div className="acpmux-shell" style={{ height: "100%" }}>
@@ -53,11 +55,13 @@ function Info({ look, state, toggleLook, machinePlace, pin }: Extract<Props, { s
             view,
             setLit: () => setView(clicked),
             setPin: (pin) => setView((now) => ({ ...now, pin })),
+            ...(gate ? { gate: { why: gate } } : {}),
             ...(machinePlace ? { modes: ["local", "cloud", "auto"] as const } : {}),
           }}
           machinePlaceLook={machinePlace}
           cloudLook={look}
           cloudToggleLook={toggleLook}
+          cloudGateLook={gateLook}
         />
       </SessionInfoPanel>
     </div>
@@ -157,6 +161,22 @@ export default componentEntry<Props>({
     "info-button-sky": {
       note: "The button alternative in the Sky look.",
       props: { stage: "info", look: "button", state: "on", toggleLook: "sky" },
+    },
+    "gate-row": {
+      note: 'Chosen: the subscription gate (Leo, 2026-11-29: "these features can only be enabled if you have a subscription with us"). Keep Running is gone, Runs On keeps Local and disables AutoCloud and Cloud, and one row under it names why with Upgrade at its end.',
+      props: { stage: "info", look: "where", state: "off", gate: "no-plan", gateLook: "row" },
+    },
+    "gate-row-signed-out": {
+      note: "The chosen gate signed out: the same row says sign in, and its click signs in.",
+      props: { stage: "info", look: "where", state: "off", gate: "signed-out", gateLook: "row" },
+    },
+    "gate-note": {
+      note: "Alternative: one muted detail-size line under Runs On, the whole line the link. Quieter, but the action has no name.",
+      props: { stage: "info", look: "where", state: "off", gate: "no-plan", gateLook: "note" },
+    },
+    "gate-menu": {
+      note: "Alternative: nothing outside; open Runs On to see AutoCloud and Cloud disabled with the reason and an Upgrade item. Clean pane, but the gate is invisible until a click.",
+      props: { stage: "info", look: "where", state: "off", gate: "no-plan", gateLook: "menu" },
     },
     "sidebar-cloud": {
       note: "Chosen: the lit cloud at the end of kept-running rows only. Rows that are off draw nothing, so it never says where a chat runs (design/sidebar.md: no machine glyph).",

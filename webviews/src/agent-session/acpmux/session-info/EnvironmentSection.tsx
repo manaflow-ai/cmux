@@ -29,10 +29,11 @@ import { type Summary, REMOTE_CONTROL_ICON, MACHINE_KIND_LABELS } from "./enviro
 import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./screenSharing";
 import { WithFacts } from "../chips/FactsHoverCard";
 import {
-  MachinePlace,
   SessionInfoCloudRows,
   type SessionInfoCloudControl,
+  type SessionInfoCloudGateLook,
   type SessionInfoCloudLook,
+  MachinePlace,
 } from "../hybrid/SessionInfoCloud";
 import type { MachinePlaceLook } from "../hybrid/machinePlace";
 import type { HybridLook } from "../hybrid/hybridModel";
@@ -113,6 +114,7 @@ export function EnvironmentSection({
   cloud,
   cloudLook = "where",
   cloudToggleLook = "rainbow",
+  cloudGateLook,
   machinePlaceLook = "menu",
   onSave,
   onOpenFolder,
@@ -139,6 +141,8 @@ export function EnvironmentSection({
   cloud?: SessionInfoCloudControl;
   cloudLook?: SessionInfoCloudLook;
   cloudToggleLook?: HybridLook;
+  /// The subscription gate's upsell look (SessionInfoCloud `gateLook`); the gallery picks, the app takes the default.
+  cloudGateLook?: SessionInfoCloudGateLook;
   /// How the machine row offers the chat's place when AutoCloud's choices come (`cloud.modes`).
   machinePlaceLook?: MachinePlaceLook;
   /// Saves this machine and folder as a reusable environment, when the App offers it.
@@ -373,7 +377,9 @@ export function EnvironmentSection({
         </Row>
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
-      {cloud && <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />}
+      {cloud && (
+        <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} gateLook={cloudGateLook} />
+      )}
       {!cloud && remoteControl && (
         <li className="acpmux-session-info-row">
           <Icon name={remoteControlIcon} size={ROW_ICON} row fit />
