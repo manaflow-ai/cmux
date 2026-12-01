@@ -21,7 +21,10 @@ esac; done
 export PATH="$HOME/.cargo/bin:$PATH"
 out="$(mktemp -d /tmp/acpmux-storm.XXXXXX)"
 target="${STORM_TARGET_DIR:-$out/target}"
-build() { (cd cmux-tui && CARGO_TARGET_DIR="$target" cargo build --locked --release -p acpmux --bin acpmux 2>&1 | tail -n 2); }
+build() { # full log kept; a failure prints its errors, not just the last lines
+  (cd cmux-tui && CARGO_TARGET_DIR="$target" cargo build --locked --release -p acpmux --bin acpmux) >"$out/build.log" 2>&1 \
+    || { grep -E -A12 "^error" "$out/build.log" | head -n 80 >&2; tail -n 5 "$out/build.log" >&2; return 1; }
+}
 build; cp "$target/release/acpmux" "$out/acpmux-A"
 git apply "$patch"
 trap 'git apply -R "$patch" 2>/dev/null || true' EXIT
