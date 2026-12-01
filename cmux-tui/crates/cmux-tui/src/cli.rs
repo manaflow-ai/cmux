@@ -313,6 +313,9 @@ pub(crate) fn remote_host_requested(raw_args: &[String]) -> bool {
     Surface::current() == Surface::Cmux && crate::remote_host::handles(raw_args)
 }
 mod agent_card_cmd;
+mod cloud_scope;
+mod idempotency;
+use idempotency::{apply_idempotency_key, idempotency_key};
 #[cfg(unix)]
 mod machine_doctor;
 #[cfg(unix)]
@@ -323,6 +326,7 @@ mod machine_keep_warm;
 mod machine_link;
 #[cfg(unix)]
 mod machine_list_reads;
+mod machine_preview;
 mod machine_request;
 #[cfg(unix)]
 mod mobile_pair_requests;
@@ -999,6 +1003,10 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = completion::run_if_requested(args) {
         return code;
     }
+    // An agent chat on a cmux Cloud machine: only what cmux-host's `cloud/agent_scope.rs` lists.
+    if let Some(code) = cloud_scope::run_if_refused(args) {
+        return code;
+    }
     // `cmux capabilities` and `cmux machine info`: what cmux lets an agent do in a chat here and
     // this machine's numbers, the card a new chat gets in its system context (acpmux agent_card.rs).
     if let Some(code) = agent_card_cmd::run_if_requested(args) {
@@ -1242,6 +1250,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
         .or_else(|| machine_keep_warm::run_if_requested(args))
+        .or_else(|| machine_preview::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
         .or_else(|| mobile_pair_requests::run_if_requested(args))
         .or_else(|| machine_join::run_if_requested(args))
@@ -1847,31 +1856,6 @@ fn has_help_option(args: &[String]) -> bool {
         index += if option_takes_value(value) { 2 } else { 1 };
     }
     false
-}
-
-fn idempotency_key(value: &str) -> Result<String, UsageError> {
-    cmux_tui_core::resource::validate_idempotency_key(value)
-        .map_err(|error| UsageError::new(error.message))?;
-    Ok(value.to_owned())
-}
-
-/// Moves a global `--idempotency-key` onto the one daemon mutation the
-/// command sends. Anything else has no key to reuse.
-fn apply_idempotency_key(plan: &mut CommandPlan, key: Option<&str>) -> Result<(), UsageError> {
-    let Some(key) = key else { return Ok(()) };
-    match plan {
-        CommandPlan::Protocol(request)
-            if request.operation.class() == cmux_tui_core::resource::OperationClass::Mutation =>
-        {
-            request.idempotency_key = Some(key.to_owned());
-            Ok(())
-        }
-        CommandPlan::AgentMessage(message) => {
-            message.idempotency_key = Some(key.to_owned());
-            Ok(())
-        }
-        _ => Err(UsageError::new("--idempotency-key is accepted only for mutations")),
-    }
 }
 
 fn global_value(args: &[String], index: usize, flag: &str) -> Result<String, UsageError> {

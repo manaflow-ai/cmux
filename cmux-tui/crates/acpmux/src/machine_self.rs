@@ -34,7 +34,7 @@ fn gib(mb: i64) -> String {
     if gib.fract() == 0.0 { format!("{gib:.0}") } else { format!("{gib:.1}") }
 }
 
-/// One line for a person or an agent: "This Cloud machine: dev (vm_1), 8 vCPU, 16 GiB RAM,
+/// One line for a person or an agent: "This Cloud machine: dev (vm_1), hostname cmux-1, 8 vCPU, 16 GiB RAM,
 /// 64 GiB disk, running; pauses after 15 min idle; $0.40/h while it runs."
 pub fn line(part: &Value) -> String {
     if let Some(why) = part.get("unavailable").and_then(Value::as_str) {
@@ -46,6 +46,10 @@ pub fn line(part: &Value) -> String {
         _ => id.to_owned(),
     };
     let mut parts = vec![named];
+    // Each machine's own hostname (cmux-host `cloud/hostname.rs`), so machines tell apart.
+    if let Some(host) = part.get("hostname").and_then(Value::as_str).filter(|h| !h.is_empty()) {
+        parts.push(format!("hostname {host}"));
+    }
     let size = |k: &str| part.pointer(&format!("/size/{k}")).and_then(Value::as_i64);
     if let Some(cpu) = size("cpu") {
         parts.push(format!("{cpu} vCPU"));

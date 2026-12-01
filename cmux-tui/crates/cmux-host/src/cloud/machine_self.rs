@@ -1,4 +1,4 @@
-//! `cmux machine info` on a Cloud machine (sans I/O): the agent socket line `{"machine_self": {}}`,
+//! `cmux machine info` on a Cloud machine (sans I/O but the hostname): the agent socket line `{"machine_self": {}}`,
 //! the op it becomes (`cloud.vm.self.get` as this machine's `vm` install, the machine filled in
 //! here, never by the caller) and the one reply line.
 //!
@@ -49,7 +49,15 @@ pub fn request(machine: &str) -> OpRequest {
 /// The read as this machine's `vm` install: the op names the bound machine, never the caller's.
 pub fn read<H: super::client::Http>(client: &mut super::client::CloudClient<H>, now: u64) -> Value {
     let answer = client.op(&request(&client.bound().machine), now);
-    reply_for(&answer)
+    let mut reply = reply_for(&answer);
+    // The machine's own hostname (`hostname.rs`): the platform record does not carry it.
+    #[cfg(unix)]
+    if let (Some(machine), Some(name)) =
+        (reply.get_mut("machine").and_then(Value::as_object_mut), super::hostname::current())
+    {
+        machine.insert("hostname".to_owned(), Value::String(name));
+    }
+    reply
 }
 
 /// The reply line: `{ok: true, machine: {id, team, name, size, status, ...}}`, or a refusal with

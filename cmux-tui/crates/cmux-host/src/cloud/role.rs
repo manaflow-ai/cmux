@@ -1238,6 +1238,8 @@ impl Worker {
         if restarted {
             log("the restart a flip or rollback queued: degraded until the session host answers");
         }
+        // Each machine its own hostname (it was `cmux` on every one), before anything reads it.
+        super::hostname::apply_logged(&self.paths, &bound.machine, log);
         let mut session = Session::new(&bound.machine, daemon, heartbeat)
             .with_updater(crate::updater::look::report(&self.paths))
             .after_restart(restarted);
@@ -1593,15 +1595,8 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     if let Some(ask) = msg.get(super::apps_call::CALL_KEY) {
         return Some(Ask::AppsCall(Box::new(super::apps_call::check_call(ask))));
     }
-    if let Some(ask) = msg.get(super::machine_self::REQUEST_KEY) {
-        return Some(Ask::MachineSelf(super::machine_self::check_ask(ask)));
-    }
-    if let Some(ask) = msg.get(super::keep_warm::REQUEST_KEY) {
-        return Some(Ask::MachineKeepWarm(Box::new(super::keep_warm::check_ask(ask))));
-    }
-    if let Some(ask) = msg.get(super::machine_request::REQUEST_KEY) {
-        let ask = super::machine_request::check_ask(ask);
-        return Some(Ask::MachineRequest(Box::new(ask)));
+    if let Some(ask) = super::github_minter::machine_ask(&msg) {
+        return Some(ask);
     }
     if let Some(ask) = msg.get(super::mcp_call::CALL_KEY) {
         return Some(Ask::McpCall(Box::new(super::mcp_call::check_call(ask))));

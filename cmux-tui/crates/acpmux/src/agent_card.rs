@@ -403,13 +403,26 @@ pub struct Enabled {
 
 /// The capabilities enabled for a chat at `place` whose tool servers are `servers` (none when
 /// the chat gets no tools).
+///
+/// On a Cloud machine the `cmux` commands it names come from one table, cmux-host's agent scope
+/// (`cloud/agent_scope.rs`), which also scopes the `cmux` CLI and MCP server there: the lines
+/// that name a command (no tool server) and the browser pane's (the `cmux` server's own tools,
+/// which a Cloud machine does not offer) give way to the table's verbs, so the card never names
+/// a command the machine refuses.
 pub fn enabled(place: Place, servers: &[String]) -> Vec<Enabled> {
-    CAPABILITIES
+    let cloud = CLOUD.contains(&place);
+    let mut out: Vec<Enabled> = CAPABILITIES
         .iter()
         .filter(|c| c.places.is_empty() || c.places.contains(&place))
+        .filter(|c| !cloud || (c.server.is_some() && c.id != "browser"))
         .filter(|c| c.server.is_none_or(|s| servers.iter().any(|n| n == s)))
         .map(|c| Enabled { id: c.id, line: c.line, detail: c.detail })
-        .collect()
+        .collect();
+    if cloud {
+        let verbs = cmux_host::cloud::agent_scope::working();
+        out.extend(verbs.map(|v| Enabled { id: v.id, line: v.line, detail: v.line }));
+    }
+    out
 }
 
 /// The tool servers a new chat with profile env `env` gets, read now: none for a remote origin

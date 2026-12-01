@@ -100,6 +100,8 @@ mod keep_warm;
 mod look;
 #[path = "acpmux_mcp_machine.rs"]
 mod machine;
+#[path = "acpmux_mcp_machine_preview.rs"]
+mod machine_preview;
 #[path = "acpmux_mcp_machine_request.rs"]
 mod machine_request;
 #[path = "acpmux_mcp_race.rs"]
@@ -144,6 +146,7 @@ pub(crate) fn tools() -> Value {
         list.extend(machine::tools());
         list.push(machine_request::tool());
         list.push(keep_warm::tool());
+        list.push(machine_preview::tool());
         for tool in list.iter_mut() {
             let named = tool.get("name").and_then(Value::as_str);
             if named.is_some_and(|n| ALWAYS_LOADED.contains(&n)) {
@@ -497,7 +500,7 @@ fn served_with(
                     return start::call(&daemon, name, &args).await;
                 }
                 if name == "machine_info" {
-                    return machine_info(&daemon, &session).await;
+                    return machine_request::machine_info(&daemon, &session).await;
                 }
                 if control::TOOLS.contains(&name) {
                     return control::call(&daemon, &session, name, &args).await;
@@ -506,16 +509,6 @@ fn served_with(
             }
         },
     )
-}
-
-async fn machine_info(daemon: &Arc<Client>, session: &str) -> Value {
-    match daemon.request(method::MUX_MACHINE_INFO, json!({"sessionId": session})).await {
-        Ok(mut result) => {
-            machine_request::add_cloud_record(&mut result).await;
-            ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()), result)
-        }
-        Err(error) => refusal(error),
-    }
 }
 
 fn ok(text: String, structured: Value) -> Value {
@@ -554,6 +547,7 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
         name if machine::TOOLS.contains(&name) => machine::call(daemon, name, &args).await,
         machine_request::NAME => machine_request::call(&args).await,
         keep_warm::NAME => keep_warm::call(&args).await,
+        machine_preview::NAME => machine_preview::call(&args).await,
         "last" => {
             let Some(name) = arg(&args, "name") else {
                 return error_result("name is required".to_owned());

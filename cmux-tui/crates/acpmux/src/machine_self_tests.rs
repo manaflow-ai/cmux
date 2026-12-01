@@ -25,3 +25,12 @@ fn a_refusal_says_why() {
     assert!(line(&part).contains("could not be read (vm.unbound: not bound yet)"));
     assert_eq!(ask_line(), json!({"machine_self": {}}));
 }
+
+#[test]
+fn the_line_names_the_hostname() {
+    let part =
+        serde_json::json!({"id": "vm_1", "name": "dev", "hostname": "cmux-1", "size": {"cpu": 8}});
+    assert!(
+        super::line(&part).starts_with("This Cloud machine: dev (vm_1), hostname cmux-1, 8 vCPU")
+    );
+}
