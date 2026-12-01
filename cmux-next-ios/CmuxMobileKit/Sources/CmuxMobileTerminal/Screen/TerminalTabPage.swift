@@ -166,10 +166,11 @@ public struct TerminalTabPage: View {
                         // saved copy at all does the page, past its bound, draw no gray bars:
                         // words and Retry instead.
                         TerminalConnectingView(topInset: insets.top,
-                                               lastFrame: model.cardScreenText == nil ? model.coldFrame : nil,
+                                               lastFrame: Self.coverFrame(coldFrame: model.coldFrame, screenText: model.cardScreenText),
                                                showsPlaceholder: !warm && (stage == .loading || hasSavedCopy),
                                                screenText: model.cardScreenText,
-                                               rowsLift: rowsLift)
+                                               rowsLift: rowsLift,
+                                               theme: model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))
                             .ignoresSafeArea()
                             .padding(.bottom, insets.bottom)
                             .transition(.identity)
@@ -225,6 +226,17 @@ extension TerminalTabPage {
     /// (its kept frame) until the Mac's rows are drawn; else, while not attached, the Mac's
     /// screen text or a skeleton. A warm surface (reattaching, its Mac offline) keeps its own
     /// rows under nothing but a kept frame.
+    /// The frame the cover draws: the page's own last frame whenever it has one. That frame is a
+    /// Ghostty render of this page, in its Mac's terminal theme, font and grid; the Mac's screen
+    /// as plain text (`read-screen`) only stands in where the page has none
+    /// (``TerminalConnectingView/content(hasLastFrame:showsPlaceholder:hasScreenText:)``).
+    /// #56636 passed nil here whenever the screen text existed, so a page waiting on its Mac drew
+    /// that uncolored text in place of its real terminal (Leo, 2026-11-30: "this is still the
+    /// fucked up version of the terminal though").
+    static func coverFrame(coldFrame: UIImage?, screenText: String?) -> UIImage? {
+        coldFrame
+    }
+
     static func showsCover(attached: Bool, keepsWarmFrame: Bool, heldFrame: Bool) -> Bool {
         if keepsWarmFrame { return heldFrame }
         return !attached || heldFrame
@@ -273,7 +285,8 @@ public struct TerminalTabCard: View {
                     TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)
                         .placeholderBound("tabgrid.terminal.connecting", .milliseconds(1000))
                 case .screenText:
-                    TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width)
+                    TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
+                                           theme: model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))
                 case .snapshot, .savedFrame:
                     if let image = model.snapshot {
                     let scale = geo.size.width / max(1, image.size.width)
@@ -335,6 +348,17 @@ struct TerminalCardScreenText: View {
     let width: CGFloat
     /// The height the rows may fill: a page's room above its composer. Nil: a grid card's crop.
     var visibleHeight: CGFloat? = nil
+    /// The terminal theme of the tab's Mac: the rows draw in its foreground color and terminal
+    /// font, as the page's Ghostty surface does. Nil (no Mac ever sent one): light gray in the
+    /// system monospaced face.
+    var theme: CmuxMobileTerminalTheme? = nil
+
+    /// The rows' color and font family: the Mac's terminal foreground and its font when this
+    /// phone has it (``CmuxMobileTerminalTheme/installedFontFamily``).
+    static func style(_ theme: CmuxMobileTerminalTheme?) -> (foreground: UIColor, fontFamily: String?) {
+        guard let theme else { return (UIColor.white.withAlphaComponent(0.88), nil) }
+        return (theme.foregroundColor, theme.installedFontFamily)
+    }
 
     var body: some View {
         let all = TerminalCardScreenLines.shown(text, capacity: .max)
@@ -342,7 +366,10 @@ struct TerminalCardScreenText: View {
         // A Menlo cell is about 0.6 em wide.
         let size = min(13, max(5, (width - 12) / (CGFloat(columns) * 0.6)))
         // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
-        let lineHeight = UIFont.monospacedSystemFont(ofSize: size, weight: .regular).lineHeight
+        let style = Self.style(theme)
+        let uiFont = style.fontFamily.flatMap { UIFont(name: $0, size: size) }
+            ?? UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let lineHeight = uiFont.lineHeight
         let shown = TerminalCardScreenLines.shown(text, capacity: TerminalCardScreenLines.capacity(
             visibleHeight: visibleHeight ?? width * TerminalCardCrop.cardAspect, topInset: topInset, lineHeight: lineHeight))
         VStack(alignment: .leading, spacing: 0) {
@@ -352,8 +379,8 @@ struct TerminalCardScreenText: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .font(.system(size: size, design: .monospaced))
-        .foregroundStyle(Color.white.opacity(0.88))
+        .font(Font(uiFont as CTFont))
+        .foregroundStyle(Color(uiColor: style.foreground))
         .padding(.horizontal, 6)
         .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
