@@ -89,7 +89,7 @@ public final class HomeStore {
     @ObservationIgnored var agentSessionStarts: [String: Date] = [:]
     /// The Feed rows the main Chief's transcript shows, and that conversation (``setFeedRows(_:in:)``).
     @ObservationIgnored var feedRows: (conversation: ConversationID, rows: [HomeFeedRow])?
-    @ObservationIgnored var liveBook = HomeLiveBook()
+    @ObservationIgnored var liveBook: HomeLiveBook
     /// Conversations whose `run.live` request is out (one at a time).
     @ObservationIgnored var liveRequests: Set<ConversationID> = []
     /// My own typing per conversation (`HomeStore+Typing.swift`): where an `on` went out, where
@@ -159,7 +159,7 @@ public final class HomeStore {
     /// for a running pass, and a pass skips while a prepare runs, so a
     /// prune never deletes a blob a prepare is reusing.
     @ObservationIgnored private var pruneLoop: Task<Void, Never>?
-    /// Whether `start` runs the prune loop (``init(source:blobCacheDirectory:clock:cache:cacheWriteDelay:prunesBlobCache:)``).
+    /// Whether `start` runs the prune loop (``init(source:rules:blobCacheDirectory:clock:cache:cacheWriteDelay:prunesBlobCache:)``).
     @ObservationIgnored private let prunesBlobCache: Bool
     @ObservationIgnored var pruning: Task<Void, Never>?
     @ObservationIgnored var preparing = 0
@@ -228,10 +228,11 @@ public final class HomeStore {
     ///   store over a local conversation of its own (New Message's blank page, a bare launch's message box) passes
     ///   false: it keeps none of the folder's blobs, so its pass would delete the drafts' and pending sends' blobs of
     ///   the store that owns the folder (its keep set is empty).
-    public init(source: any HomeSource, blobCacheDirectory: URL = HomeStore.ownBlobCacheDirectory(),
+    public init(source: any HomeSource, rules: HomeChatRules = .process(), blobCacheDirectory: URL = HomeStore.ownBlobCacheDirectory(),
                 clock: any Clock<Duration> = ContinuousClock(), cache: HomeCache? = nil,
                 cacheWriteDelay: Duration = .milliseconds(250), prunesBlobCache: Bool = true) {
         self.source = source
+        self.liveBook = HomeLiveBook(rules: rules)
         self.prunesBlobCache = prunesBlobCache
         self.blobCacheDirectory = blobCacheDirectory
         self.clock = clock

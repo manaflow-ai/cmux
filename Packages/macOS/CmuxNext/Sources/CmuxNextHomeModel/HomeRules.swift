@@ -1,4 +1,5 @@
 internal import CCmuxHomeFFI
+internal import CmuxHomeCore
 internal import CmuxNextCompat
 internal import Foundation
 
@@ -39,6 +40,9 @@ public nonisolated struct HomeRules {
         }
         return text
     }
+
+    /// CmuxHomeCore's chat rules (``HomeChatRules``: thought headlines, the Chiefs that answer) over this library.
+    public static let chatRules = HomeChatRules { op, json in try callJSON(op, json) }
 
     /// `CMUX_HOME_ABI_VERSION` of the linked library.
     public static var abiVersion: UInt32 { cmux_home_abi_version() }

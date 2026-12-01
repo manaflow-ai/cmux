@@ -34,7 +34,7 @@ struct HomeTurnProgress: Equatable {
     /// Lines the owner sends for its own writing, not a step of the turn's work.
     static var notSteps: Set<String> { HomeLiveActivity.modelLines }
     /// Most characters a narration row keeps.
-    static var narrationLimit: Int { String.thoughtHeadlineLimit }
+    static var narrationLimit: Int { HomeChatRules.thoughtHeadlineLimit }
 
     init(summary: String?, narration: String?, current: String) {
         self.summary = summary
@@ -54,7 +54,7 @@ struct HomeTurnProgress: Equatable {
         }
         let finished = steps.filter { $0.end != nil }.map(\.line).filter { !Self.notSteps.contains($0) }
         let summary = Self.summary(finished)
-        // `thought` is already the headline (the live book publishes `String.thoughtHeadline`).
+        // `thought` is already the headline (the live book publishes `HomeChatRules.thoughtHeadline`).
         var narration = style == .narrated ? thought.flatMap(Self.withoutMessageIDs) : nil
         var current = line
         if let told = narration, activity.line == "Thinking" {
@@ -127,9 +127,6 @@ struct HomeTurnProgress: Equatable {
     }
 
     // MARK: Narration
-
-    /// A thought's headline (`String.thoughtHeadline`): the store already publishes it this way.
-    static func headline(_ thought: String) -> String? { thought.thoughtHeadline }
 
     /// The Chief's chat message ids ("the thread for 25415", "message 25415", "msg 25415's", "#25415") with the word
     /// that leads to them, so the line names things in words (user 2026-11-09: "I'll post it in the thread for 25415"

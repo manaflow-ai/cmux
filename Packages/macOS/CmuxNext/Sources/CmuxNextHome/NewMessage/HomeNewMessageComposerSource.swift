@@ -28,7 +28,7 @@ public struct HomeNewMessageComposerSource: HomeSource {
     /// The blank page's store, over Home's own attachment folder (`blobs`): it keeps no blobs of its own, so it
     /// never prunes that folder, whose drafts and pending sends Home's store keeps.
     @MainActor public func store(blobs: URL) -> HomeStore { // HomeStore is main-actor: both callers (HomeNewMessageView, its test) are
-        HomeStore(source: self, blobCacheDirectory: blobs, prunesBlobCache: false)
+        HomeStore(source: self, rules: HomeRules.chatRules, blobCacheDirectory: blobs, prunesBlobCache: false)
     }
 
     private var summary: ConversationSummary {

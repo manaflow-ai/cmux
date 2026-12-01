@@ -17,6 +17,9 @@
 //!
 //! [`screen`] binds the screen stream's rules (`cmux-rd-screen`) as one JSON
 //! call, the same `screen_*` ops the Mac reaches over its C ABI.
+//!
+//! [`home`] binds the Home rules (`cmux-home-rules`) as one JSON call,
+//! `home_json`, the same `AREA.NAME` ops the Mac asks through `cmux_home_call`.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,6 +33,7 @@ use cmux_mobile_core::sizing::{
 uniffi::setup_scaffolding!();
 
 pub mod feed_push;
+pub mod home;
 pub mod install_auth;
 pub mod ownership;
 pub mod screen;

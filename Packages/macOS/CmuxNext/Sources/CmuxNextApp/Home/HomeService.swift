@@ -170,7 +170,7 @@ final class HomeService {
     /// another build shows the same history before the owner answers (home-state-ownership.md section 4).
     /// The local owner also tells it which of the Chief's agents started (``DaemonHomeSource/startedAgents``).
     @ObservationIgnored private(set) lazy var homeStore = HomeStore(
-        source: homeRouter,
+        source: homeRouter, rules: CmuxNextHomeModel.HomeRules.chatRules,
         blobCacheDirectory: homeCaches.appending(path: "cmux-home-blobs", directoryHint: .isDirectory),
         cache: HomeCache.standard(owner: chief.home.session, caches: homeCaches))
     @ObservationIgnored var cloudLink: Task<Void, Never>?

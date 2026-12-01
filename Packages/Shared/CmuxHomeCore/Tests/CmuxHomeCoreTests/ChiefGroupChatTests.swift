@@ -9,6 +9,8 @@ import CmuxHomeCoreTestSupport
 /// (agent_release) and "Infra Chief"; Aziz is a person.
 @MainActor
 @Suite struct ChiefGroupChatTests {
+    /// The Rust rules over `cmux-home-rules-call`.
+    let rules = HomeChatRules.process()
     let me = Participant(id: ParticipantID("user_me"), kind: .human, displayName: "Lawrence")
     let aziz = Participant(id: ParticipantID("user_aziz"), kind: .human, displayName: "Aziz")
     let chief = Participant(id: ParticipantID("agent_chief"), kind: .agent, displayName: "Chief", agentClass: .chief)
@@ -17,35 +19,35 @@ import CmuxHomeCoreTestSupport
     // MARK: The rule
 
     @Test func automaticAnswersEveryMessageWithOnePersonAndOneChief() {
-        let who = ChiefReplyPolicy.auto.responders(among: [me, chief], author: me.id)
+        let who = rules.chiefResponders(.auto, among: [me, chief], author: me.id)
         #expect(who == [chief.id])
     }
 
     @Test func automaticAnswersOnlyAMentionWithSeveralChiefs() {
         let people = [me, chief, release]
-        #expect(ChiefReplyPolicy.auto.responders(among: people, author: me.id).isEmpty)
-        #expect(ChiefReplyPolicy.auto.responders(among: people, author: me.id, mentioned: [release.id]) == [release.id])
+        #expect(rules.chiefResponders(.auto, among: people, author: me.id).isEmpty)
+        #expect(rules.chiefResponders(.auto, among: people, author: me.id, mentioned: [release.id]) == [release.id])
     }
 
     @Test func automaticAnswersOnlyAMentionWithSeveralPeople() {
-        #expect(ChiefReplyPolicy.auto.responders(among: [me, aziz, chief], author: me.id).isEmpty)
+        #expect(rules.chiefResponders(.auto, among: [me, aziz, chief], author: me.id).isEmpty)
     }
 
     @Test func aReplyToAChiefWakesThatChief() {
-        let who = ChiefReplyPolicy.auto.responders(among: [me, aziz, chief, release], author: aziz.id, repliedTo: release.id)
+        let who = rules.chiefResponders(.auto, among: [me, aziz, chief, release], author: aziz.id, repliedTo: release.id)
         #expect(who == [release.id])
     }
 
     @Test func mentionsOnlyIgnoresTheOneToOneRule() {
-        #expect(ChiefReplyPolicy.mentions.responders(among: [me, chief], author: me.id).isEmpty)
+        #expect(rules.chiefResponders(.mentions, among: [me, chief], author: me.id).isEmpty)
     }
 
     @Test func everyMessageWakesEveryChiefButNotOnAChiefsOwnMessage() {
         let people = [me, aziz, chief, release]
-        #expect(ChiefReplyPolicy.all.responders(among: people, author: aziz.id) == [chief.id, release.id])
+        #expect(rules.chiefResponders(.all, among: people, author: aziz.id) == [chief.id, release.id])
         // A Chief's message never wakes Chiefs by the policy (no loops); a mention still does.
-        #expect(ChiefReplyPolicy.all.responders(among: people, author: chief.id).isEmpty)
-        #expect(ChiefReplyPolicy.all.responders(among: people, author: chief.id, mentioned: [release.id]) == [release.id])
+        #expect(rules.chiefResponders(.all, among: people, author: chief.id).isEmpty)
+        #expect(rules.chiefResponders(.all, among: people, author: chief.id, mentioned: [release.id]) == [release.id])
     }
 
     @Test func theWireNamesAreTheOwners() {

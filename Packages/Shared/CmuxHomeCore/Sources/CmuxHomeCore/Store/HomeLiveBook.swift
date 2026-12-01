@@ -23,6 +23,9 @@ import Foundation
 ///   once. Late frames of an ended run never bring it back; activity frames
 ///   never end a run.
 struct HomeLiveBook {
+    /// Asks the Rust chat rules for a thought's headline (``HomeChatRules/thoughtHeadline(_:)``).
+    let rules: HomeChatRules
+
     enum Outcome: Equatable {
         case ignored
         case changed
@@ -267,7 +270,7 @@ struct HomeLiveBook {
             .sorted { (Self.place(run.steps[$0.element]), $0.offset) < (Self.place(run.steps[$1.element]), $1.offset) }
             .compactMap { run.steps[$0.element]?.text }
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        let thought = run.lastThought?.thoughtHeadline
+        let thought = run.lastThought.flatMap(rules.thoughtHeadline)
         return HomeLiveRun(participant: key.author, run: key.run, turn: turn(of: key),
                            text: talk.joined(separator: "\n\n"), activity: run.activity, thought: thought)
     }

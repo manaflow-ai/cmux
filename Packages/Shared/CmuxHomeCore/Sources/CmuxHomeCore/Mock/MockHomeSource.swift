@@ -45,6 +45,8 @@ public actor MockHomeSource: HomeSource {
     private var agentStartReaders: [UUID: AsyncStream<HomeAgentStarts>.Continuation] = [:]
 
     private let options: Options
+    /// Picks the Chiefs that answer (``HomeChatRules/chiefResponders(_:among:author:mentioned:repliedTo:)``).
+    private let rules: HomeChatRules
     private let clock: any Clock<Duration>
     private var online: Bool
     private var inboxRev: Revision = 1
@@ -110,8 +112,10 @@ public actor MockHomeSource: HomeSource {
     public let chief: Participant
     private let epoch: Date
 
-    public init(options: Options = Options(), clock: any Clock<Duration> = ContinuousClock(), now: Date = Date()) {
+    public init(options: Options = Options(), rules: HomeChatRules = .process(), clock: any Clock<Duration> = ContinuousClock(),
+                now: Date = Date()) {
         self.options = options
+        self.rules = rules
         self.clock = clock
         self.online = options.startsOnline
         self.hostedChiefBrain = options.hostedChiefBrain
@@ -862,7 +866,8 @@ public actor MockHomeSource: HomeSource {
         for case .text(_, let mentions) in parts { mentioned.formUnion(mentions.map(\.participant)) }
         let repliedTo = answering.flatMap { id in stored[conversation]?.first { $0.id == id }?.author }
         let policy = summary.chiefReplies ?? .default
-        let ids = policy.responders(among: summary.participants, author: me.id, mentioned: mentioned, repliedTo: repliedTo)
+        let ids = rules.chiefResponders(policy, among: summary.participants, author: me.id, mentioned: mentioned,
+                                         repliedTo: repliedTo)
         let responders = ids.compactMap { id in summary.participants.first { $0.id == id } }
         guard !responders.isEmpty else { return }
         let delay = options.replyDelay

@@ -2709,6 +2709,7 @@ dependencies = [
  "cmux-cloud-config",
  "cmux-conversation",
  "cmux-feed-push-core",
+ "cmux-home-rules",
  "cmux-mobile-core",
  "cmux-rd-screen",
  "serde",

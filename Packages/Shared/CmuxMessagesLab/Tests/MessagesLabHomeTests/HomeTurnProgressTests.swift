@@ -21,7 +21,7 @@ import Testing
     static func progress(_ lines: [String], thought: String? = nil, style: HomeTurnProgressStyle = .narrated) -> HomeTurnProgress {
         let steps = steps(lines)
         let current = HomeLiveActivity(line: lines.last ?? "Thinking", since: t0.addingTimeInterval(Double(lines.count - 1) * 10))
-        return HomeTurnProgress(steps: steps.steps, current: current, thought: thought?.thoughtHeadline,
+        return HomeTurnProgress(steps: steps.steps, current: current, thought: thought.flatMap(HomeChatRules.thoughtHeadline),
                                 now: current.since.addingTimeInterval(5), style: style)
     }
 
@@ -116,10 +116,10 @@ import Testing
     }
 
     @Test func headlinesArePlainAndShort() {
-        #expect(HomeTurnProgress.headline("**First**\n\nbody\n\n**Second `step`**") == "Second step")
-        #expect(HomeTurnProgress.headline("  \n ") == nil)
+        #expect(HomeChatRules.process().thoughtHeadline("**First**\n\nbody\n\n**Second `step`**") == "Second step")
+        #expect(HomeChatRules.process().thoughtHeadline("  \n ") == nil)
         let long = String(repeating: "word ", count: 40)
-        let cut = try? #require(HomeTurnProgress.headline(long))
+        let cut = try? #require(HomeChatRules.process().thoughtHeadline(long))
         #expect((cut?.count ?? 0) <= HomeTurnProgress.narrationLimit)
         #expect(cut?.hasSuffix("…") == true)
     }

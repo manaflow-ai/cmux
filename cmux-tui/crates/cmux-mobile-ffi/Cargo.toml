@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "uniffi bindings of cmux-mobile-core, the screen stream's rules (cmux-rd-screen) and the install token mint (cmux-cloud-config install_auth) for the iOS (Swift) and Android (Kotlin) apps"
+description = "uniffi bindings of cmux-mobile-core, the screen stream's rules (cmux-rd-screen), the Home rules (cmux-home-rules) and the install token mint (cmux-cloud-config install_auth) for the iOS (Swift) and Android (Kotlin) apps"
 
 [lints]
 workspace = true
@@ -32,6 +32,8 @@ bindgen = ["uniffi/cli"]
 cmux-cloud-config.workspace = true
 # The feed push rules (src/feed_push.rs: `feed_push_json`), shared with the Mac.
 cmux-feed-push-core = { path = "../cmux-feed-push-core" }
+# The Home rules (src/home.rs: `home_json`), shared with the Mac (`cmux_home_call`).
+cmux-home-rules = { path = "../cmux-home-rules" }
 cmux-mobile-core.workspace = true
 # The screen stream's rules (src/screen.rs: `screen_json`), shared with the Mac.
 cmux-rd-screen = { path = "../cmux-rd-screen" }

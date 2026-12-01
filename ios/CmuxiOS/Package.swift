@@ -68,7 +68,7 @@ let package = Package(
                 .product(name: "CmuxPhonePush", package: "CmuxPhonePush"),
                 .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
                 .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport"),
-            ],
+            ] + mobileFFIProduct, // homeJson: CmuxHomeCore's chat rules (HomeChatRules)
             resources: [.process("Resources")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),

@@ -1,0 +1,538 @@
+{
+  "_comment": "Shared cases for the Home chat rules (cmux-home-rules area `chat`): Rust replays them in cmux-tui/crates/cmux-home-rules/tests/chat_fixtures.rs, Swift (CmuxHomeCore) in ChatRulesFixtureTests.swift, and the phones' binding in cmux-mobile-ffi's Swift tests.",
+  "thoughtHeadline": [
+    {
+      "name": "a rule line '*****' is not a heading",
+      "text": "**Checking the tests**\n\nThe suite is slow.\n\n*****",
+      "headline": "Checking the tests"
+    },
+    {
+      "name": "a rule line '******' is not a heading",
+      "text": "**Checking the tests**\n\nThe suite is slow.\n\n******",
+      "headline": "Checking the tests"
+    },
+    {
+      "name": "a rule line '** **' is not a heading",
+      "text": "**Checking the tests**\n\nThe suite is slow.\n\n** **",
+      "headline": "Checking the tests"
+    },
+    {
+      "name": "a rule line '*** ***' is not a heading",
+      "text": "**Checking the tests**\n\nThe suite is slow.\n\n*** ***",
+      "headline": "Checking the tests"
+    },
+    {
+      "name": "a rule line '---' is not a heading",
+      "text": "**Checking the tests**\n\nThe suite is slow.\n\n---",
+      "headline": "Checking the tests"
+    },
+    {
+      "name": "a rule line '* * *' is not a heading",
+      "text": "**Checking the tests**\n\nThe suite is slow.\n\n* * *",
+      "headline": "Checking the tests"
+    },
+    {
+      "name": "only a rule has no headline",
+      "text": "*****",
+      "headline": null
+    },
+    {
+      "name": "a rule under a sentence",
+      "text": "Reading the logs.\n\n*****",
+      "headline": "Reading the logs"
+    },
+    {
+      "name": "the last heading wins",
+      "text": "**First**\n\nbody\n\n**Second step**",
+      "headline": "Second step"
+    },
+    {
+      "name": "a heading keeps inner marks",
+      "text": "**Fix *the* bug**",
+      "headline": "Fix *the* bug"
+    },
+    {
+      "name": "a heading above a sentence still wins",
+      "text": "Looking.\n**Heading here**\nafter text.",
+      "headline": "Heading here"
+    },
+    {
+      "name": "a heading with spaces around it",
+      "text": "  **Spaced**  ",
+      "headline": "Spaced"
+    },
+    {
+      "name": "four asterisks are a rule",
+      "text": "****",
+      "headline": null
+    },
+    {
+      "name": "empty",
+      "text": "",
+      "headline": null
+    },
+    {
+      "name": "only blank lines",
+      "text": "   \n\t\n",
+      "headline": null
+    },
+    {
+      "name": "the last sentence after any end",
+      "text": "I read the file. Then I ran the tests! Now checking? the output",
+      "headline": "the output"
+    },
+    {
+      "name": "a final period goes",
+      "text": "First. Second.",
+      "headline": "Second"
+    },
+    {
+      "name": "a trailing space after the period",
+      "text": "Done. ",
+      "headline": "Done"
+    },
+    {
+      "name": "quote marks and code ticks go",
+      "text": "> `cargo test` passed.",
+      "headline": "cargo test passed"
+    },
+    {
+      "name": "a Markdown heading's hashes go",
+      "text": "## Plan",
+      "headline": "Plan"
+    },
+    {
+      "name": "only periods",
+      "text": "...",
+      "headline": ".."
+    },
+    {
+      "name": "CRLF lines",
+      "text": "Line one.\r\n**Head**",
+      "headline": "Head"
+    },
+    {
+      "name": "accented letters",
+      "text": "**Café résumé**",
+      "headline": "Café résumé"
+    },
+    {
+      "name": "a long line is cut at the limit",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headline": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"
+    },
+    {
+      "name": "exactly the limit is kept",
+      "text": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "headline": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "name": "the cut drops a trailing space",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yyyyyyyyyyyyyyyyyyyy",
+      "headline": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    {
+      "name": "emoji count as one character each",
+      "text": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽",
+      "headline": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽…"
+    }
+  ],
+  "chiefResponders": [
+    {
+      "name": "auto, one person and one Chief: the Chief answers",
+      "request": {
+        "policy": "auto",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "me"
+      },
+      "responders": [
+        "c1"
+      ]
+    },
+    {
+      "name": "auto, two people: nobody unless named",
+      "request": {
+        "policy": "auto",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "bob",
+            "kind": "human",
+            "displayName": "Bob",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "me"
+      },
+      "responders": []
+    },
+    {
+      "name": "auto, two people, a mention wakes it",
+      "request": {
+        "policy": "auto",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "bob",
+            "kind": "human",
+            "displayName": "Bob",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "me",
+        "mentioned": [
+          "c1"
+        ]
+      },
+      "responders": [
+        "c1"
+      ]
+    },
+    {
+      "name": "mentions, one to one: only a mention",
+      "request": {
+        "policy": "mentions",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "me"
+      },
+      "responders": []
+    },
+    {
+      "name": "all: every Chief, in order",
+      "request": {
+        "policy": "all",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "bob",
+            "kind": "human",
+            "displayName": "Bob",
+            "membership": "active"
+          },
+          {
+            "id": "c2",
+            "kind": "agent",
+            "displayName": "C2",
+            "membership": "active",
+            "agentClass": "chief"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "me"
+      },
+      "responders": [
+        "c2",
+        "c1"
+      ]
+    },
+    {
+      "name": "all, a Chief's message wakes no Chief by policy",
+      "request": {
+        "policy": "all",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          },
+          {
+            "id": "c2",
+            "kind": "agent",
+            "displayName": "C2",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "c1"
+      },
+      "responders": []
+    },
+    {
+      "name": "a Chief's mention of another still wakes it",
+      "request": {
+        "policy": "all",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          },
+          {
+            "id": "c2",
+            "kind": "agent",
+            "displayName": "C2",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "c1",
+        "mentioned": [
+          "c2"
+        ]
+      },
+      "responders": [
+        "c2"
+      ]
+    },
+    {
+      "name": "a reply to a Chief wakes it",
+      "request": {
+        "policy": "mentions",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "bob",
+            "kind": "human",
+            "displayName": "Bob",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          },
+          {
+            "id": "c2",
+            "kind": "agent",
+            "displayName": "C2",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "bob",
+        "repliedTo": "c2"
+      },
+      "responders": [
+        "c2"
+      ]
+    },
+    {
+      "name": "an invited Chief does not answer",
+      "request": {
+        "policy": "all",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          },
+          {
+            "id": "c2",
+            "kind": "agent",
+            "displayName": "C2",
+            "membership": "invited",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "me"
+      },
+      "responders": [
+        "c1"
+      ]
+    },
+    {
+      "name": "a worker agent breaks one to one",
+      "request": {
+        "policy": "auto",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          },
+          {
+            "id": "w1",
+            "kind": "agent",
+            "displayName": "W1",
+            "membership": "active",
+            "agentClass": "agent"
+          }
+        ],
+        "author": "me"
+      },
+      "responders": []
+    },
+    {
+      "name": "an invited person keeps it one to one",
+      "request": {
+        "policy": "auto",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "bob",
+            "kind": "human",
+            "displayName": "Bob",
+            "membership": "invited"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "me"
+      },
+      "responders": [
+        "c1"
+      ]
+    },
+    {
+      "name": "an author who is not a member wakes nobody by policy",
+      "request": {
+        "policy": "all",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "stranger"
+      },
+      "responders": []
+    },
+    {
+      "name": "a Chief never answers itself",
+      "request": {
+        "policy": "all",
+        "participants": [
+          {
+            "id": "me",
+            "kind": "human",
+            "displayName": "Me",
+            "membership": "active"
+          },
+          {
+            "id": "c1",
+            "kind": "agent",
+            "displayName": "C1",
+            "membership": "active",
+            "agentClass": "chief"
+          }
+        ],
+        "author": "c1",
+        "mentioned": [
+          "c1"
+        ]
+      },
+      "responders": []
+    }
+  ]
+}
