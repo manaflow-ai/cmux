@@ -54,6 +54,77 @@ pub(super) fn this_start_stands_by(take_over: bool) -> bool {
     }
 }
 
+/// The build a standing-by start runs, read when it begins to stand by: its installed path and the
+/// identity of that file and every folder above it (`home_watch::Owned`, as the serving daemon's
+/// own update watch reads them in `exe_swap.rs`).
+///
+/// Leo, 2026-11-30: "clearly our restart to update is just retarded and we have no sense of garbage
+/// collcetion". cosmic-gray: a `com.cmux.acpmux.daemon.<hash>` login job started at 11-26 18:55Z
+/// found `~/.acpmux` held by the app's daemon and stood by. A standby holds no lock and serves
+/// nothing, so the update watch that swaps a serving daemon never ran in it: ten updates later it
+/// still stood by, four days on, from a bundle `nightly-update` had moved to `backup/retired/`
+/// (749 MB held), beside the app's current daemon for the same home, and any start that read the
+/// job as running took it for that home's daemon. A standby whose build an update replaced now
+/// exits within one [`STANDBY_LOOK`]: a `KeepAlive` job's next start runs the installed build, a
+/// one-shot login job ends and the home's next start replaces its plist.
+pub(super) struct Build {
+    installed: std::path::PathBuf,
+    owned: super::home_watch::Owned,
+}
+
+impl Build {
+    /// This process's build now; `None` when its path cannot be read (then it is never judged
+    /// superseded: a path never read is never a loss).
+    pub(super) fn now() -> Option<Self> {
+        Self::of(std::env::current_exe().ok()?)
+    }
+
+    /// The build at `installed` now.
+    pub(super) fn of(installed: std::path::PathBuf) -> Option<Self> {
+        let owned = super::home_watch::Owned::now(&[&installed])?;
+        Some(Self { installed, owned })
+    }
+
+    /// Why an update superseded this build: its installed path, or a folder above it, is no longer
+    /// the file this process runs, and a runnable file is there again. `None` while it still is,
+    /// or while the update has not put a build there yet.
+    pub(super) fn superseded(&self) -> Option<String> {
+        let why = self.owned.lost()?;
+        runnable(&self.installed).then_some(why)
+    }
+}
+
+/// A regular file this user may run.
+fn runnable(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// A standing-by start whose build an update replaced ([`Build::superseded`]): it exits 0 instead
+/// of standing by on, or taking the home with, the old build.
+#[derive(Debug)]
+pub(super) struct SupersededStandby(pub String);
+
+impl std::fmt::Display for SupersededStandby {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "this standing-by start's build was replaced ({}): it exits so the installed build \
+             serves this home next",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for SupersededStandby {}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "launchd_standby_tests.rs"]
 mod tests;
