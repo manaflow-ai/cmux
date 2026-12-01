@@ -78,7 +78,7 @@ test("a running card draws the helper's cursor at the window's scale", () => {
     'class="acpmux-cu-preview__frame" style="--cu-pointer-x:0.25;--cu-pointer-y:0.75;--cu-pointer-width:max(8px, 10.000%)"',
   );
   expect(html).toContain("acpmux-cu-preview__ripple");
-  expect(html).toContain('<stop offset="0" stop-color="#12c7f5"></stop>');
+  expect(html).toContain('<stop offset="0" stop-color="#62d8fb"></stop>');
 });
 
 test("with no window width the cursor keeps a fixed size", () => {
