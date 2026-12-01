@@ -400,6 +400,9 @@ type Props = {
   /// that part and the card (Lucas, 2026-11-12: "its completely detached"). The part's arrival
   /// moves rows anyway, so no extra move.
   stackAbove?: boolean;
+  /// Whether this chat has subagents actively running right now; passed to the queue so a
+  /// non-steering harness's "Stop & send" tooltip warns that stopping the turn cancels them too.
+  hasRunningSubagents?: boolean;
   /// The bar's left button, e.g. attach; default + opens the agent's commands. `null` leaves it empty.
   leading?: React.ReactNode;
   /// Buttons before Send, such as the dictation mic.
@@ -782,6 +785,7 @@ function ComposerFrame({
   draft,
   chatKnown = true,
   stackAbove = false,
+  hasRunningSubagents = false,
   leading,
   accessory,
   dictating = false,
@@ -3396,6 +3400,9 @@ function ComposerFrame({
         chat={snapshot.summary?.sessionId || sessionId}
         queue={snapshot.queue}
         paused={snapshot.summary?.queuePaused === true}
+        running={running}
+        canSteer={snapshot.summary?.steering !== false}
+        hasRunningSubagents={hasRunningSubagents}
         {...(snapshot.summary?.rateLimitedUntil ? { heldUntil: snapshot.summary.rateLimitedUntil } : {})}
         {...(pauseReason ? { pauseReason } : {})}
         t={t}
