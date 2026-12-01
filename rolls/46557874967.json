@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46557874967",
+  "recorded_at": "2026-12-01T02:50:06Z",
+  "reason": "cmux-tui d312589f7655 changes the image's cmux-tui (pinned 8c859f0ae7c6)",
+  "dry_run": false,
+  "cmux_tui": "d312589f765549c0cd85277fbd27e25d7f93324c",
+  "fixes": [
+    {
+      "sha": "087be95fe8551c0578a3878234749454316165d7",
+      "mergedAt": "2026-12-01T01:16:59Z",
+      "subject": "acpmux hub carrier: a dial's Connect reuses the ticket in hand, not a fresh platform ask (#70359)"
+    },
+    {
+      "sha": "c5aecba916df839c551cc51d7e128666ccb62f32",
+      "mergedAt": "2026-12-01T01:02:48Z",
+      "subject": "acpmux: reuse status's blocking reads for a second (status wall 16.6 -> 1.7 ms at 100 chats) (#69731)"
+    },
+    {
+      "sha": "3cb60367bfe4e321cbbef958a16d035d0f0401d6",
+      "mergedAt": "2026-12-01T01:01:04Z",
+      "subject": "acpmux: sr2 plan keeps acpmux's own --disallowedTools NAME (#68727)"
+    },
+    {
+      "sha": "3e4d2b241af1938b88205f2dd2d6eb3b94ac2a7c",
+      "mergedAt": "2026-12-01T00:56:54Z",
+      "subject": "scripts, tests: wait with poll(), not select.select(), so an fd at 1024 or above no longer raises (#41473)"
+    },
+    {
+      "sha": "88f837100af004bcd0b89f7d166800ba86b9f5c4",
+      "mergedAt": "2026-12-01T00:53:35Z",
+      "subject": "wire manifests: regen acpmux.json and cmux-remote.json (rewound notify, unknown frame) (#70429)"
+    },
+    {
+      "sha": "f48e39ec7f0fe4fb0521bcf480689c26b058f3d1",
+      "mergedAt": "2026-12-01T00:50:56Z",
+      "subject": "acpmux: hold a watch-started exe swap while the host is overloaded (#70361)"
+    },
+    {
+      "sha": "19645067dd2b795383d9153cfbf5bf36269ddb8f",
+      "mergedAt": "2026-12-01T00:49:23Z",
+      "subject": "acpmux: wait out every relay refusal it marks retryable, not two codes (#69947)"
+    },
+    {
+      "sha": "c3cc2a6905caeb02857d4baf18a47507cb42ea1b",
+      "mergedAt": "2026-12-01T00:48:33Z",
+      "subject": "cmux NEXT: group horizontal tabs from Add Tab to Group, always (#69427)"
+    },
+    {
+      "sha": "49f54be0485cefba7c01254d0360b8295573efe3",
+      "mergedAt": "2026-12-01T00:35:25Z",
+      "subject": "cmux app perf doctor: frames, stalls, layout work and top callers, per-process CPU/RAM, opt-in log (#69337)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T02:50:06Z",
+    "snapshot_id": "sh-a5d4018783014f07a8579858004f4105",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46557874967): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "01ea461c0c7cc284a2ca35c22c05b9423ee9e312",
+    "image": "cloud-native-auto-d312589f-46557874967-1",
+    "revision": "ci-46557874967-1",
+    "at": "2026-12-01T02:50:06Z"
+  },
+  "rolled_back": false
+}
