@@ -559,7 +559,7 @@ pub enum Command {
     Send {
         /// The session: a name, `HOST/NAME`, an id or an id prefix. A bare name or prefix names
         /// the one live session that has it on this host or its peers; several are refused.
-        #[arg(required_unless_present_any = ["status", "tag"])]
+        #[arg(required_unless_present_any = ["status", "tag", "cancel", "expire_older_than"])]
         session: Option<String>,
         /// Prompt text. Reads stdin when omitted or "-".
         prompt: Vec<String>,
@@ -567,24 +567,22 @@ pub enum Command {
         /// and is not closed, as `--no-wait` messages: one delivery each, one line each. The
         /// sender's own session is skipped. Give the prompt without a SESSION. Exit 1 when any
         /// send failed, 4 when no live session carries the tag.
-        #[arg(long, value_name = "TAG", conflicts_with_all = ["status", "prompt_id", "timeout", "quiet"])]
+        #[arg(long, value_name = "TAG", conflicts_with_all = ["status", "cancel", "expire_older_than", "prompt_id", "timeout", "quiet"])]
         tag: Option<String>,
         /// With --tag: print the sessions it would go to and send nothing.
         #[arg(long, requires = "tag")]
         dry_run: bool,
-        /// Send this message into the running turn when the agent supports steering. On by
-        /// default for an agent's send (--from, or one in an acpmux session) and with
-        /// --no-wait; the person's send that waits for the reply queues unless given this. A
-        /// send that waits and steers prints the reply of the turn it went into.
+        /// Send this message into the running turn when the agent supports steering. On by default
+        /// for an agent's send (--from, or in an acpmux session) and with --no-wait; a waiting
+        /// person send queues unless given this, and prints the reply of the turn it went into.
         #[arg(long, conflicts_with = "no_steer")]
         steer: bool,
         /// Queue behind the running turn, even an agent's send or one with --no-wait.
         #[arg(long)]
         no_steer: bool,
-        /// Hand the message to this daemon and return at once, for a session here or on a
-        /// peer: it prints the delivery id, and the daemon delivers it in the background,
-        /// trying again while the peer is down (`acpmux send --status ID`). The default for an
-        /// agent's send and for one with --class; the person's own send waits for the reply.
+        /// Hand the message to this daemon and return at once, for a session here or on a peer: it
+        /// prints the delivery id and delivers in the background (`acpmux send --status ID`).
+        /// Default for an agent's send and for --class; the person's own send waits for a reply.
         #[arg(long, conflicts_with = "wait")]
         no_wait: bool,
         /// Wait for the reply and stream it, even for an agent's send or one with --class,
@@ -595,6 +593,8 @@ pub enum Command {
         /// held or failed. With no ID, every message this daemon was handed, newest first.
         #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["session", "no_wait", "wait"])]
         status: Option<String>,
+        #[command(flatten)]
+        cancel_args: crate::cli::command_send_cancel::SendCancelArgs,
         /// Do not stream; print only the final assistant text.
         #[arg(long, short)]
         quiet: bool,

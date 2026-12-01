@@ -95,3 +95,39 @@ mod fanout_ok_tests {
         assert!(crate::server::script_fanout::fanout_ok(&on));
     }
 }
+
+mod send_cancel_tests {
+    use crate::cli::command::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn cancel_and_expire_older_than_parse_and_conflict() {
+        let Ok(Cli { command: Some(Command::Send { cancel_args, .. }), .. }) =
+            Cli::try_parse_from(["acpmux", "send", "--cancel", "d-123"])
+        else {
+            panic!("expected send --cancel");
+        };
+        assert_eq!(cancel_args.cancel.as_deref(), Some("d-123"));
+        assert_eq!(cancel_args.expire_older_than, None);
+
+        let Ok(Cli { command: Some(Command::Send { cancel_args, .. }), .. }) =
+            Cli::try_parse_from(["acpmux", "send", "--expire-older-than", "30m"])
+        else {
+            panic!("expected send --expire-older-than");
+        };
+        assert_eq!(cancel_args.cancel, None);
+        assert_eq!(cancel_args.expire_older_than, Some(1_800_000));
+
+        assert!(
+            Cli::try_parse_from([
+                "acpmux",
+                "send",
+                "--cancel",
+                "d-1",
+                "--expire-older-than",
+                "30m"
+            ])
+            .is_err()
+        );
+    }
+}

@@ -774,16 +774,9 @@ impl OutboxState {
             let seen = self.stats_seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
             return seen.unwrap_or_else(|| book_free_stats(self.unsettled_seen.load(Relaxed)));
         };
-        let now = crate::store::now_ms();
-        let (mut depth, mut oldest) = (0usize, None::<u64>);
-        for d in book.deliveries.values().filter(|d| !d.settled()) {
-            depth += 1;
-            if !d.projection_only() && !d.is_team_receipt() {
-                oldest = Some(oldest.map_or(d.created_at, |o| o.min(d.created_at)));
-            }
-        }
+        let (depth, value) =
+            fail::stats_snapshot(&book.deliveries, &book.stats, crate::store::now_ms());
         self.unsettled_seen.store(depth, Relaxed);
-        let value = book.stats.status(depth, oldest.map(|c| now.saturating_sub(c)));
         drop(book);
         *self.stats_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(value.clone());
         value
@@ -1429,7 +1422,7 @@ fn projected_message(d: &Delivery) -> Option<&Value> {
 #[path = "outbox_cap.rs"]
 mod cap;
 #[path = "outbox_fail.rs"]
-mod fail;
+pub(crate) mod fail;
 #[path = "outbox_sweep.rs"]
 mod sweep;
 #[cfg(test)]
