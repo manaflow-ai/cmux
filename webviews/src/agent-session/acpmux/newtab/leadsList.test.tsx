@@ -113,6 +113,6 @@ test("a leader is shown once, with its machine and direct-report attention, with
   expect(lead?.querySelector(".nt-all-project")?.textContent).toBe("huge-blue");
   expect(lead?.querySelector(".nt-all-state")?.textContent).toContain("Needs input (2)");
   expect(lead?.getAttribute("data-needs-input")).toBe("true");
-  const activeRows = [...container.querySelectorAll('.nt-all-active:not(.nt-all-leads) .nt-all-title')];
+  const activeRows = [...container.querySelectorAll(".nt-all-active:not(.nt-all-leads) .nt-all-title")];
   expect(activeRows.map((row) => row.textContent)).toEqual(["local-owner", "other"]);
 });

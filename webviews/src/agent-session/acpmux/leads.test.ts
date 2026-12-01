@@ -55,9 +55,7 @@ test("a chat tagged as reporting to itself leads nothing", () => {
 });
 
 test("thousands of reports to one leader stay complete and ordered", () => {
-  const lanes = Array.from({ length: 3_000 }, (_, index) =>
-    row(`lane-${index}`, reportsTo("owner")),
-  );
+  const lanes = Array.from({ length: 3_000 }, (_, index) => row(`lane-${index}`, reportsTo("owner")));
   const found = leaders([row("owner"), ...lanes]);
   expect(found).toHaveLength(1);
   expect(found[0]!.reports).toHaveLength(3_000);
