@@ -50,7 +50,14 @@ function fakeDaemon(history: Event[], listed: Record<string, unknown>) {
       case "_acpmux/watch":
         return { sessions: [session] };
       case "_acpmux/attach":
-        return { session, lastSeq, events: history, hasMore: false };
+        // The seen cursor rides on the attach reply (`readThrough`, hub/seen.rs), as the hub sends it.
+        return {
+          session,
+          lastSeq,
+          events: history,
+          hasMore: false,
+          ...(typeof listed.seenSeq === "number" && { readThrough: listed.seenSeq }),
+        };
       case "_acpmux/events":
         return { events: [], hasMore: false, more: false, lastSeq };
       default:
