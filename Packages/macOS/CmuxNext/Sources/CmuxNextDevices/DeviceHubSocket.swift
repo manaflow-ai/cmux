@@ -62,7 +62,8 @@ public struct URLSessionDeviceHubConnector: DeviceHubSocketConnector {
     /// connection's first receive.
     static func open(_ task: URLSessionWebSocketTask) async throws -> URLSessionSocketConnection {
         task.resume()
-        let first = FirstReceive(task)
+        // SCRATCH (not for merge): the shipped logic, the wait on the pong only and nothing reading.
+        let first: FirstReceive? = nil
         do { try await upgraded(task, first: first) } catch {
             let status = (task.response as? HTTPURLResponse)?.statusCode
             task.cancel(with: .goingAway, reason: nil)
@@ -72,7 +73,7 @@ public struct URLSessionDeviceHubConnector: DeviceHubSocketConnector {
         return URLSessionSocketConnection(task: task, first: first)
     }
 
-    private static func upgraded(_ task: URLSessionWebSocketTask, first: FirstReceive) async throws {
+    private static func upgraded(_ task: URLSessionWebSocketTask, first: FirstReceive?) async throws {
         // URLSession may call a ping's handler twice during teardown, and the frame may end the wait first:
         // the continuation resumes once.
         // lint:allow lock -- the URLSession callbacks are synchronous; they claim the one resume without an async hop.
@@ -84,9 +85,6 @@ public struct URLSessionDeviceHubConnector: DeviceHubSocketConnector {
                     if let error { done.resume(throwing: error) } else { done.resume() }
                 }
                 task.sendPing(pongReceiveHandler: finish)
-                first.whenArrived { result in
-                    if case let .failure(error) = result { finish(error) } else { finish(nil) }
-                }
             }
         } onCancel: {
             // Cancelling the task fails the ping and the receive, which resumes the wait.
