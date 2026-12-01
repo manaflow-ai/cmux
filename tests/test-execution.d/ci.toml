@@ -1316,6 +1316,10 @@ path = "tests/test_ci_rust_workspaces_test_stall.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_same_head_compile_wait.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_same_head_job.py"
 lane = "linux-guard"
 
