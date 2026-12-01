@@ -56,6 +56,10 @@ public final class AcpmuxHub {
     /// The Mac link's last progress (``MacSession/progress``), told by every channel bound here;
     /// nil: each channel keeps its own.
     @ObservationIgnored public var linkProgress: LinkProgress?
+    #if canImport(CmuxMobileLinkFFI)
+    /// Where a chat's held sends can wait for this Mac (``HeldSendMailbox``); nil: nowhere.
+    @ObservationIgnored weak var heldSendMailbox: (any HeldSendMailbox)?
+    #endif
 
     @ObservationIgnored var connection: AcpmuxConnection?
     /// Recovers this hub's channel when a read stalls on it (`AcpmuxHub+Steady.swift`): the live
@@ -958,6 +962,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         self.summary = summary
         records = AcpmuxRecords(sessionID: sessionID)
         restoreKept()
+        #if canImport(CmuxMobileLinkFFI)
+        openPromptStore()
+        #endif
         if hub.isReady { linkUp() }
     }
 
@@ -1368,6 +1375,56 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         promptOutbox.unwritten().compactMap { promptPayloads[$0] }
     }
 
+    /// The file this chat's held sends are kept in across an app kill ("Keep Sends While
+    /// Offline"): beside the kept transcripts, one per chat; nil without an account.
+    static func promptStorePath(summary: AgentSessionSummary) -> String? {
+        guard let key = AgentTranscriptCache.key(accountID: summary.accountID, macID: summary.macID, tabID: summary.id),
+              let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let name = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key
+        return base.appendingPathComponent("HeldSends", isDirectory: true).appendingPathComponent(name + ".json").path
+    }
+
+    /// What is kept of a held prompt on disk: its text and the blocks it writes (a photo kept is
+    /// its upload's reference on the Mac, never its bytes).
+    private struct StoredPayload: Codable {
+        var steer: Bool
+        var blocks: [JSONValue]
+    }
+
+    /// With "Keep Sends While Offline" on, the outbox holds sends while the Mac is out of reach
+    /// and keeps them on disk; the sends a previous run kept come back, in tap order, and go
+    /// once (acpmux runs a `promptId` once) when the link is up. Their rows show as the Mac's
+    /// echo, as any send.
+    private func openPromptStore() {
+        guard CmuxMobilePreferences.keepSendsOffline() else { return }
+        promptOutbox.setWaitOffline(on: true)
+        guard let path = Self.promptStorePath(summary: summary) else { return }
+        let nowInstant = now()
+        let restored = promptOutbox.openStore(path: path, nowMs: ChatPromptClock.milliseconds(nowInstant),
+                                              wallNowMs: UInt64(max(Date().timeIntervalSince1970 * 1000, 0)))
+        for prompt in restored {
+            guard let data = prompt.payload.data(using: .utf8),
+                  let stored = try? JSONDecoder().decode(StoredPayload.self, from: data) else {
+                _ = promptOutbox.delete(promptId: prompt.promptId)
+                continue
+            }
+            let back = Int64(clamping: ChatPromptClock.milliseconds(nowInstant)) - Int64(clamping: prompt.tappedMs)
+            promptPayloads[prompt.promptId] = HeldPrompt(text: prompt.text, attachments: [], promptID: prompt.promptId,
+                                                         steer: stored.steer, resend: prompt.resend, blocks: stored.blocks,
+                                                         at: nowInstant - .milliseconds(max(back, 0)))
+        }
+        if !restored.isEmpty {
+            log.notice("\(restored.count, privacy: .public) held send(s) of \(self.sessionID, privacy: .public) restored from disk")
+        }
+    }
+
+    /// Keeps the prompt's blocks beside it on disk, once they are final (``openPromptStore()``).
+    private func keepPayload(_ prompt: HeldPrompt) {
+        guard let data = try? JSONEncoder().encode(StoredPayload(steer: prompt.steer, blocks: prompt.blocks)),
+              let text = String(data: data, encoding: .utf8) else { return }
+        promptOutbox.setPayload(promptId: prompt.promptID, payload: text)
+    }
+
     /// Preparation just completed. The outbox starts its hold here; the original tap still
     /// orders it among the other prompts.
     private func sendPrompt(_ prompt: HeldPrompt) async {
@@ -1376,6 +1433,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         promptPayloads[prompt.promptID] = prompt
         _ = promptOutbox.push(promptId: prompt.promptID, text: prompt.text, uploadIds: [], resend: prompt.resend,
                               tappedMs: ChatPromptClock.milliseconds(prompt.at), nowMs: nowMs)
+        keepPayload(prompt)
         pumpPrompts()
     }
 
@@ -1402,6 +1460,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                                               at: sentAt)
         _ = promptOutbox.push(promptId: promptID, text: text, uploadIds: keys, resend: resend,
                               tappedMs: ChatPromptClock.milliseconds(sentAt), nowMs: ChatPromptClock.milliseconds(now()))
+        if let held = promptPayloads[promptID], attachments.isEmpty { keepPayload(held) }
         pumpPrompts()
         guard !attachments.isEmpty else { return }
         let prestaged = prestager.claim(attachments, directory: baseDirectory)
@@ -1429,6 +1488,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     // What is written once the outbox hands it out: the text, then each photo's reference.
                     held.blocks = (text.isEmpty ? [] : Self.promptBlocks(text: text, attachments: [])) + references
                     self.promptPayloads[promptID] = held
+                    self.keepPayload(held)
                 }
                 self.promptOutbox.uploaded(uploadId: key, macPath: "", nowMs: ChatPromptClock.milliseconds(self.now()))
             }
@@ -1473,6 +1533,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard let hub else { return }
         let nowMs = ChatPromptClock.milliseconds(now())
         promptOutbox.setLink(up: hub.isReady, nowMs: nowMs)
+        holdInMailbox(hub: hub, nowMs: nowMs)
         if let write = promptWrite, write.connection === hub.connection,
            let bytes = write.connection.sentBytes, bytes > write.bytes {
             promptWrite = (write.connection, bytes)
@@ -1488,6 +1549,43 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             }
         }
         schedulePromptWake(nowMs)
+    }
+
+    /// How long a held send waits for the link before it also goes to the Mac's mailbox (at once
+    /// while the link is down).
+    static let mailboxAfter: Duration = .seconds(10)
+
+    /// Each held send's mailbox post until the mailbox settles it, by prompt id.
+    private var mailboxPosts: [String: Task<Void, Never>] = [:]
+
+    /// With "Keep Sends While Offline" on and a Mac whose mailbox takes sends, the sends the Rust
+    /// outbox says are due go there, in order, each once; the Mac applying one ends it as sent,
+    /// and one that ends unapplied goes over the link again as a resend.
+    private func holdInMailbox(hub: AcpmuxHub, nowMs: UInt64) {
+        let mailbox = CmuxMobilePreferences.keepSendsOffline() ? hub.heldSendMailbox : nil
+        let on = mailbox?.holdsSends(macID: summary.macID) ?? false
+        promptOutbox.setMailboxAfterMs(afterMs: on ? UInt64(Self.mailboxAfter.components.seconds) * 1000 : nil)
+        guard on, let mailbox else { return }
+        for id in promptOutbox.mailboxDue(nowMs: nowMs) {
+            // Text alone: a photo's reference or a file waits for the link (as does all behind it).
+            guard mailboxPosts[id] == nil, let held = promptPayloads[id], held.attachments.isEmpty,
+                  !held.text.isEmpty, held.blocks == Self.promptBlocks(text: held.text, attachments: []),
+                  promptOutbox.toMailbox(promptId: id) else { break }
+            let age = now() - held.at
+            let send = HeldSend(macID: summary.macID, sessionID: sessionID, promptID: id, text: held.text, steer: held.steer,
+                                tappedAt: Date().addingTimeInterval(-Double(age.components.seconds)))
+            log.notice("held send \(id, privacy: .public) of \(self.sessionID, privacy: .public) to the Mac's mailbox")
+            mailboxPosts[id] = Task { [weak self] in
+                let applied = await mailbox.holdSend(send)
+                guard let self else { return }
+                self.mailboxPosts[id] = nil
+                if self.promptOutbox.mailboxSettled(promptId: id, applied: applied,
+                                                    nowMs: ChatPromptClock.milliseconds(self.now())) != nil {
+                    self.promptPayloads[id] = nil
+                }
+                self.pumpPrompts()
+            }
+        }
     }
 
     private func writePrompt(_ prompt: HeldPrompt, hub: AcpmuxHub) async {
