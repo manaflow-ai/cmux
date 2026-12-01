@@ -46,14 +46,13 @@
   min-width: 0;
   gap: 0;
   padding: var(--grid-half-step);
-  /* Concentric with its buttons, which round as tabs: the button corner plus the track's padding. */
-  border-radius: calc(var(--ds-radius-control) + var(--grid-half-step));
+  border-radius: var(--ds-radius-lg);
   background: var(--page-hover);
 }
 
 .cu-segment-button {
   border: 0;
-  border-radius: var(--ds-radius-control);
+  border-radius: var(--ds-radius-md);
   height: var(--ds-control-compact);
   padding: 0 var(--ds-space-3);
   background: transparent;
@@ -110,7 +109,8 @@
   gap: var(--ds-space-2);
 }
 
-.cu-tile {
+.cu-tile,
+.cu-card {
   padding: var(--ds-space-3);
   border: 1px solid var(--page-separator);
   border-radius: var(--ds-radius-lg);
@@ -150,6 +150,16 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   column-gap: var(--ds-space-5);
+}
+
+.cu-multiples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--ds-space-2);
+}
+
+.cu-card .cu-chart {
+  margin-top: var(--ds-space-2);
 }
 
 /* Charts */
@@ -356,6 +366,33 @@
   background: var(--cu-ink);
   opacity: 0.45;
 }
+
+.cu-receipt td {
+  min-width: 110px;
+}
+
+.cu-receipt td .cu-num {
+  display: block;
+  text-align: start;
+}
+
+.cu-inline-track {
+  display: block;
+  height: 4px;
+  margin-top: var(--ds-space-1);
+  border-radius: 2px;
+  background: var(--page-hover);
+  overflow: hidden;
+}
+
+.cu-inline-bar {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.cu-inline-bar.cu-cost { background: var(--cu-ink); }
+.cu-inline-bar.cu-hit-line { background: var(--cu-hit); }
 
 .cu-top {
   margin: 0;

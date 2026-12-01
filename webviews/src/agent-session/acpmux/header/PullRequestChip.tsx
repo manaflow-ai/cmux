@@ -11,9 +11,6 @@ import { usePopoverTrigger } from "../../../ui/popoverTrigger";
 import type { HeaderPullRequest } from "./headerState";
 import { PullRequestMerge, type MergeResult } from "./PullRequestMerge";
 import { pullRequestStatus, usePullRequestOps, type PullRequestOps } from "./pullRequestOps";
-import { FinishBurst } from "../finish/FinishBurst";
-import { usePullRequestFinish } from "../finish/finishMoments";
-import { PullRequestActions } from "./PullRequestActions";
 
 const BADGES: Record<string, StringKey> = {
   open: "header.prBadge.open",
@@ -28,7 +25,7 @@ const REVIEWS: Record<string, StringKey> = {
 };
 
 export function PullRequestChip({
-  pullRequest: initialPullRequest,
+  pullRequest,
   onMerge,
   ops,
 }: {
@@ -39,17 +36,14 @@ export function PullRequestChip({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const fallbackOps = usePullRequestOps(ops ? undefined : initialPullRequest, onMerge);
+  const fallbackOps = usePullRequestOps(ops ? undefined : pullRequest, onMerge);
   const mergedOps = ops ?? fallbackOps;
-  const pullRequest = mergedOps.displayed ?? initialPullRequest;
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const trigger = usePopoverTrigger(open, setOpen);
   const { number, checks } = pullRequest;
   const { label } = pullRequestStatus(pullRequest, t);
   const review = REVIEWS[pullRequest.review];
-  // Green checks or a merge that just happened (finish/finishMoments.ts).
-  const finish = usePullRequestFinish(pullRequest.url);
   return (
     <>
       <button
@@ -61,15 +55,14 @@ export function PullRequestChip({
         className="acpmux-header-tool acpmux-header-pr"
         data-state={pullRequest.state}
         data-checks={checks.state}
-        data-finish={finish}
         aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         {...trigger}
       >
         <Icon name="git.pullrequest" size={14} />#{number}
-        {finish === "merged" && <FinishBurst />}
       </button>
       <Popover
-        id={trigger["aria-controls"]}
         fade
         open={open}
         // The chip owns opening; Base UI only reports dismissals (Escape and outside press).
@@ -118,7 +111,6 @@ export function PullRequestChip({
           </ul>
         )}
         <PullRequestMerge ops={mergedOps} />
-        <PullRequestActions ops={mergedOps} />
       </Popover>
     </>
   );

@@ -14,9 +14,9 @@
 .stash-header {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-fixed-3);
+  gap: 12px;
   min-width: 0;
-  padding: var(--ds-space-fixed-4) var(--page-edge) var(--ds-space-fixed-3);
+  padding: 16px var(--page-edge) 12px;
   border-bottom: 1px solid var(--page-separator);
 }
 
@@ -24,8 +24,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  column-gap: var(--ds-space-fixed-3);
-  row-gap: var(--ds-space-fixed-1);
+  column-gap: 12px;
+  row-gap: 4px;
   min-width: 0;
 }
 
@@ -46,8 +46,8 @@
   border: 0;
   background: transparent;
   color: var(--page-text-2);
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
-  border-radius: var(--ds-radius-control);
+  padding: 4px 8px;
+  border-radius: 6px;
   cursor: default;
 }
 
@@ -73,8 +73,8 @@
   width: 100%;
   font: inherit;
   font-size: var(--text-title);
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
-  border-radius: var(--ds-radius-lg);
+  padding: 4px 8px;
+  border-radius: 8px;
   border: 1px solid var(--page-separator);
   background: transparent;
   color: inherit;
@@ -94,7 +94,7 @@
 .stash-import {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
 }
 
 .stash-import-hint,
@@ -114,41 +114,26 @@
 .stash-import-actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--ds-space-fixed-3);
+  gap: 12px;
 }
 
 .stash-list {
   flex: 1;
   overflow-y: auto;
-  /* Rows pad their hover pill by 8 px: their text starts on the page edge. The top and bottom space
-     is the virtualizer's (StashPage.tsx `paddingStart`, `paddingEnd`). */
-  padding: 0 calc(var(--page-edge) - var(--ds-space-fixed-2));
+  /* Rows pad their hover pill by 8 px: their text starts on the page edge. */
+  padding: 4px calc(var(--page-edge) - 8px) 16px;
 }
 
-/* Windowed: only the headers and rows near the viewport are mounted, each placed at its offset. */
-.stash-list-space {
-  position: relative;
-  width: 100%;
-}
-
-.stash-list-space > * {
-  position: absolute;
-  top: 0;
-  inset-inline-start: 0;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-/* Its own block, so the header's margins count in its measured height. */
 .stash-group {
-  display: flow-root;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }
 
 .stash-group-header {
   display: flex;
   align-items: baseline;
-  gap: var(--ds-space-fixed-3);
-  margin: var(--ds-space-fixed-3) var(--ds-space-fixed-2) var(--ds-space-fixed-1);
+  gap: 12px;
+  margin: 12px 8px 4px;
   min-width: 0;
 }
 
@@ -185,7 +170,7 @@
   align-items: center;
   gap: 4px;
   height: 28px;
-  border-radius: var(--ds-radius-md);
+  border-radius: 6px;
 }
 
 /* A row lights under the pointer and while its menu is open (the row the menu acts on). */
@@ -198,13 +183,13 @@
 .stash-row-main {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   flex: 1;
   min-width: 0;
   height: 100%;
-  padding: 0 var(--ds-space-fixed-2);
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--ds-radius-md);
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -250,6 +235,6 @@
   display: grid;
   place-items: center;
   color: var(--page-text-3);
-  padding: var(--ds-space-fixed-5);
+  padding: 24px;
   text-align: center;
 }

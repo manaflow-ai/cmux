@@ -21,7 +21,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
 from nightly_workflow_text import nightly_text  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -35,8 +34,6 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 if str(ROOT / "scripts/ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
 import pr_media_privacy as privacy  # noqa: E402
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
@@ -622,25 +619,16 @@ class WriterInventoryTests(unittest.TestCase):
     # Writes only through scripts/pr-media.py, which checks.
     THROUGH_PR_MEDIA_PY = {"scripts/cmux-next/media/publish.py", "scripts/cmux-next/media/reel.py",
                            "scripts/cmux-next/media/whats-new-clips.py", "scripts/cmux-next/media/whats-new-gallery.py",
-                           ".github/workflows/cmux-next-media.yml", ".github/workflows/cmux-next-iphone-clips.yml",
-                           ".github/workflows/nightly.yml",
-                           ".github/workflows/whats-new-gallery.yml", ".github/workflows/cmux-next-hot-verify.yml",
+                           ".github/workflows/cmux-next-media.yml", ".github/workflows/nightly.yml",
+                           ".github/workflows/whats-new-gallery.yml",
                            ".github/actions/pr-media-publish/action.yml"}
-    # Write only through the lane broker's `lane-gh call media`, which runs pr_media_privacy.check_upload on the broker
-    # host before its PUT (leo-workspace tools/pr_media_check.py); the file itself never PUTs, pushes or moves a ref.
-    THROUGH_BROKER = {"scripts/cmux-next/ui-preview-worker.py"}
-    BROKER_CALL = re.compile(r'"call", "media"')
-    # DIRECT without `.put(`: the worker's queue.put() calls are not uploads.
-    BROKER_DIRECT = re.compile(r"""\bPUT\b|(?i:-xput\b|--method[\s"',=]+put\b)|\bgit\b(?:[^\n]|\\\n){0,120}?\bpush\b|"push",|git/refs|createCommitOnBranch""")
     # Remove files or rewrite the retention index; they add no capture.
-    REMOVES_ONLY = {"scripts/ci/pr_media_privacy.py", "scripts/ci/prune_pr_media.py"}
+    REMOVES_ONLY = {"scripts/ci/pr_media_privacy.py", "scripts/ci/prune_pr_media.py",
+                    ".github/workflows/pr-media-prune.yml"}
     # Name the branch or pr-media.py's file names for links; write nothing.
     # Name pr-media URLs and push words but write nothing there (release-notes.py reads clip URLs).
     NOT_WRITERS = {"scripts/gallery-matrix/report.ts", "scripts/gallery-matrix/compare.test.ts",
-                   "scripts/cmux-next/hot-verify-ci.py",
-                   "scripts/cmux-next/release-notes.py",
-                   # Names pr-media.py's GIF encoder and its upload check in help text; writes local files only.
-                   "scripts/media/media_polish.py"}
+                   "scripts/cmux-next/release-notes.py"}
     SKIP_SUFFIXES = (".md", ".json", ".xcstrings", ".txt", ".png", ".gif", ".mp4", ".webp", ".jpg", ".svg")
 
     @classmethod
@@ -667,8 +655,7 @@ class WriterInventoryTests(unittest.TestCase):
         return found
 
     def test_every_writer_is_listed(self) -> None:
-        listed = (self.CHECKS_ITSELF | self.THROUGH_PR_MEDIA_PY | self.THROUGH_BROKER | self.REMOVES_ONLY
-                  | self.NOT_WRITERS)
+        listed = self.CHECKS_ITSELF | self.THROUGH_PR_MEDIA_PY | self.REMOVES_ONLY | self.NOT_WRITERS
         found = set(self.found)
         self.assertEqual(found - listed, set(), "a new pr-media writer: run pr_media_privacy.check_upload "
                                                 "before it pushes (or upload with scripts/pr-media.py), then list it here")
@@ -684,10 +671,6 @@ class WriterInventoryTests(unittest.TestCase):
             for part in self.media_parts(path, found[path]):
                 with self.subTest(path=path, part=part[:40]):
                     self.assertIsNone(self.DIRECT.search(part), f"{path} writes without scripts/pr-media.py")
-        for path in sorted(self.THROUGH_BROKER):
-            with self.subTest(path=path):
-                self.assertRegex(found[path], self.BROKER_CALL)
-                self.assertIsNone(self.BROKER_DIRECT.search(found[path]), f"{path} writes without the broker's check")
 
     def media_parts(self, path: str, text: str) -> list[str]:
         """A script whole; a workflow's jobs that name the branch or run a writer
@@ -836,9 +819,6 @@ FAKE_TESSERACT = """#!/bin/sh
 # Reads the picture on stdin; mode 3 and mode 11 each see part of it.
 picture="$(cat)"
 case "$picture" in *BROKEN*) exit 1 ;; esac
-# SLOW: each mode's first read stalls past the test's short bound; the second read answers.
-case "$picture" in *SLOW*) [ -e "$HOME/slow-$4" ] || { : > "$HOME/slow-$4"; sleep 5; } ;; esac
-case "$picture" in *STUCK*) sleep 5 ;; esac
 case "$4" in
   3) printf 'Workspace\\nshared line\\n' ;;
   11) printf 'shared line\\nlabel %s\\n' "$picture" ;;
@@ -898,30 +878,6 @@ class TesseractToolTests(unittest.TestCase):
         self.assertEqual(self.run_tool(self.root / "missing.png").returncode, 2)
         with self.assertRaises(RuntimeError):
             self.ocr_through_module(shot)
-
-    def test_a_frame_past_the_bound_is_read_again_before_the_file_is_held(self) -> None:
-        # Finish run 46154524454 (2026-11-28): one slow frame failed a whole nightly reel after 31 min of reading.
-        shot = self.root / "shot.png"
-        shot.write_text("SLOW")
-        env = {**self.env, "HOME": str(self.root), "PR_MEDIA_OCR_TIMEOUT_SECONDS": "1",
-               "PR_MEDIA_OCR_RETRY_TIMEOUT_SECONDS": "20"}
-        done = subprocess.run([sys.executable, str(TESSERACT_TOOL), str(shot)], capture_output=True, text=True,
-                              env=env, timeout=60)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.splitlines(), ["Workspace", "shared line", "label SLOW"])
-        self.assertIn("reading it again", done.stderr)
-
-    def test_a_frame_past_both_bounds_is_held_and_the_gate_says_why(self) -> None:
-        shot = self.root / "shot.png"
-        shot.write_text("STUCK")
-        env = {"PATH": self.env["PATH"], "HOME": str(self.root), "PR_MEDIA_OCR_TIMEOUT_SECONDS": "1",
-               "PR_MEDIA_OCR_RETRY_TIMEOUT_SECONDS": "1"}
-        stderr = io.StringIO()
-        with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(stderr):
-            # The tool reads its bounds at import: run it as the gate does, a fresh process.
-            with self.assertRaises(RuntimeError):
-                privacy.ocr_file(str(TESSERACT_TOOL), shot)
-        self.assertIn("pr-media privacy: pr-media-ocr: could not read shot.png (TimeoutExpired)", stderr.getvalue())
 
     def ocr_through_module(self, local: Path) -> list[str]:
         with mock.patch.dict(os.environ, {"PATH": self.env["PATH"]}):
@@ -991,13 +947,11 @@ class FeatWorkflowTests(unittest.TestCase):
     WRITER_JOBS = {
         ".github/workflows/cmux-next-media.yml": {"publish": "scripts/cmux-next/media/publish.py",
                                                   "whats-new-clips": "scripts/cmux-next/media/whats-new-clips.py"},
-        ".github/workflows/cmux-next-iphone-clips.yml": {"publish": "scripts/cmux-next/media/whats-new-clips.py"},
         ".github/workflows/nightly.yml": {"publish-nightly-reel": "scripts/cmux-next/media/reel.py"},
         ".github/workflows/whats-new-gallery.yml": {"publish": "scripts/cmux-next/media/whats-new-gallery.py"},
-        ".github/workflows/cmux-next-hot-verify.yml": {"publish": "scripts/pr-media.py"},
     }
-    # Keep removal exceptions job-scoped inside the shared dispatcher.
-    REMOVES_ONLY_JOBS = {(".github/workflows/storage-maintenance.yml", "pr-media")}
+    # Remove files or rewrite the retention index; they add no capture.
+    REMOVES_ONLY = {".github/workflows/pr-media-prune.yml"}
     ACTION_USE = "./.github/actions/pr-media-publish"
     NEEDED = (".github/actions/pr-media-publish", "scripts/pr-media.py", "scripts/ci/pr_media_privacy.py",
               "scripts/ci/pr_media_gate.py", "scripts/ci/pr_media_ocr_tesseract.py", "scripts/ci/pr_media_ocr.swift")
@@ -1078,14 +1032,14 @@ class FeatWorkflowTests(unittest.TestCase):
     def test_every_job_that_writes_pr_media_publishes_through_the_action(self) -> None:
         found = {}
         for workflow, loaded in self.workflows():
+            if workflow in self.REMOVES_ONLY:
+                continue
             for job_id, job in (loaded.get("jobs") or {}).items():
-                if (workflow, job_id) in self.REMOVES_ONLY_JOBS:
-                    continue
                 if not self.writes_pr_media(job):
                     continue
                 found.setdefault(workflow, set()).add(job_id)
                 with self.subTest(workflow=workflow, job=job_id):
-                    self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "pr-media"},
+                    self.assertEqual(job.get("environment"), "pr-media",
                                      "a pr-media writer runs in the pr-media environment (the terms list lives there)")
                     for step in job.get("steps") or []:
                         self.assertFalse(self.runs_a_writer(str(step.get("run", ""))),
@@ -1112,14 +1066,7 @@ class FeatWorkflowTests(unittest.TestCase):
                 with self.subTest(workflow=workflow, job=job_id):
                     steps = loaded["jobs"][job_id]["steps"]
                     checkouts = [step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@")]
-                    # One checkout, or one plus its retry after a stalled clone (#57304): the retry runs only when the
-                    # first failed and checks out exactly what the first does.
-                    first, retries = checkouts[0], checkouts[1:]
-                    self.assertLessEqual(len(retries), 1)
-                    for retry in retries:
-                        self.assertEqual(retry.get("with"), first.get("with"))
-                        self.assertEqual(str(retry.get("if", "")).replace(" ", ""),
-                                         f"${{{{steps.{first.get('id')}.outcome=='failure'}}}}")
+                    self.assertEqual(len(checkouts), 1)
                     sparse = checkouts[0].get("with", {}).get("sparse-checkout", "")
                     for path in (*self.NEEDED, script):
                         self.assertTrue(self.covers(sparse, path), f"{workflow} {job_id} does not check out {path}")
@@ -1143,8 +1090,8 @@ class FeatWorkflowTests(unittest.TestCase):
 
     @staticmethod
     def environment(job: dict) -> str:
-        spec = workflow_jobs.environment_spec(job)
-        return str((spec or {}).get("name") or "")
+        env = job.get("environment")
+        return str((env.get("name") if isinstance(env, dict) else env) or "")
 
     @staticmethod
     def split_top(text: str, op: str) -> list[str]:
@@ -1185,7 +1132,7 @@ class FeatWorkflowTests(unittest.TestCase):
         """The environment can be pr-media: GitHub matches names without case, and an expression whose value
         comes from outside it could be anything."""
         names = [""]
-        for i, piece in enumerate(gh_expressions.EXPRESSION.split(name)):
+        for i, piece in enumerate(re.split(r"\$\{\{(.*?)\}\}", name, flags=re.S)):
             values = self.outcomes(piece) if i % 2 else [piece]
             if values is None:
                 return True
@@ -1250,12 +1197,12 @@ class FeatWorkflowTests(unittest.TestCase):
     def test_only_the_action_in_the_pr_media_environment_reads_the_terms_secret(self) -> None:
         for workflow, loaded in self.workflows():
             for job_id, job in (loaded.get("jobs") or {}).items():
-                if not workflow_jobs.reads_secret(job, "PR_MEDIA_PRIVATE_TERMS"):
+                if "secrets.PR_MEDIA_PRIVATE_TERMS" not in yaml.dump(job):
                     continue
                 with self.subTest(workflow=workflow, job=job_id):
-                    self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "pr-media"})
+                    self.assertEqual(job.get("environment"), "pr-media")
                     for step in job.get("steps") or []:
-                        if workflow_jobs.reads_secret(step, "PR_MEDIA_PRIVATE_TERMS"):
+                        if "secrets.PR_MEDIA_PRIVATE_TERMS" in yaml.dump(step):
                             self.assertEqual(step.get("uses"), self.ACTION_USE)
 
     def test_a_pull_request_run_never_holds_the_secret_or_the_write_token(self) -> None:
@@ -1267,7 +1214,7 @@ class FeatWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", hand_off["if"])
         self.assertEqual(hand_off["permissions"], {"actions": "write"})
         self.assertNotIn("environment", hand_off)
-        self.assertEqual(workflow_jobs.secret_names(hand_off), set())
+        self.assertNotIn("secrets.", yaml.dump(hand_off))
         dispatch = "\n".join(str(step.get("run", "")) for step in hand_off["steps"])
         self.assertRegex(dispatch, r"gh workflow run cmux-next-media\.yml .*--ref feat-cmux-next")
         self.assertIn('publish_run="$GITHUB_RUN_ID"', dispatch)

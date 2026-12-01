@@ -30,7 +30,7 @@ fn splits_sent_on_one_connection_commit_in_one_group_and_reply_in_order() {
     let (writer, outbound) = captured_writer();
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     // The first split stops right before its effect, inside its creation
     // group, until the other three wait in that group.
     let (entered_tx, entered_rx) = mpsc::channel();
@@ -94,7 +94,7 @@ fn a_split_that_panics_still_ends_its_slot() {
     let (writer, _outbound) = captured_writer();
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     // crash-allow: unit test only; the panic stands in for a defect inside a create.
     mux.set_creation_before_effect_hook_for_test(Box::new(|| panic!("a create panics")));
     for id in 20..22 {
@@ -128,7 +128,7 @@ fn a_create_that_panics_still_starts_the_next_one() {
     let (writer, outbound) = captured_writer();
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     // The new-pane-right panics once the split behind it is launched and
     // waits to start.
     let waiting = scheduler.clone();
@@ -182,7 +182,7 @@ fn a_split_that_leads_the_next_group_commits_after_the_open_group() {
     let (writer, outbound) = captured_writer();
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     // The first group's leader stops after it joined and before it takes
     // the creation fence, until its 7 other members wait in the group.
     let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -246,7 +246,7 @@ fn a_create_that_panics_gives_queued_input_back_at_once() {
     let (writer, _outbound) = captured_writer();
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let terminal_id = "5d0000000000400080000000000000a1";
     let (notice_tx, notice_rx) = mpsc::channel::<String>();
     let notice_tx = Mutex::new(notice_tx);

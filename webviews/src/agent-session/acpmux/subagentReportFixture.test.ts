@@ -3,7 +3,6 @@
 // whole reply while its card keeps acpmux's capped `lastMessage`.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -17,8 +16,7 @@ beforeAll(() => {
   scope.window = dom.window;
   scope.document = dom.window.document;
 });
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   for (const key of ["window", "document"] as const)
     if (saved[key]) scope[key] = saved.values[key];
     else delete scope[key];
@@ -54,41 +52,6 @@ test("the capped subagent's own log in the mock daemon reads back its whole repo
     const capped = group.subagents.find((agent) => agent.id === CAPPED_ID)!;
     expect(capped.result).toBeUndefined();
     expect(capped.lastMessage).toBe(PREVIEW);
-  } finally {
-    client.close();
-  }
-});
-
-// A subagent pane reads its newest page first (direct.ts `readSubagentLog`): a log that fits one
-// page is one ask, and a longer one hands that page over to draw before its older pages are read,
-// then answers every record once, oldest first (Leo, 2026-11-27: "these needs to be faster").
-test("a long subagent log draws its newest page first, then reads back whole", async () => {
-  const { AcpmuxDirectClient } = await import("./direct");
-  const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { WORKED_SESSION } = await import("./mockFixture");
-  const { CAPPED_ID, subagentReportLog } = await import("./subagentReportFixture");
-  const client = await AcpmuxDirectClient.connect(
-    mockHost,
-    () => undefined,
-    undefined,
-    () => new MockAcpmuxSocket(() => Promise.resolve()) as unknown as WebSocket,
-  );
-  try {
-    await client.select(WORKED_SESSION);
-    const socket = MockAcpmuxSocket.live!;
-    socket.seedSubagentLog(WORKED_SESSION, CAPPED_ID, subagentReportLog());
-    const short: number[] = [];
-    expect(await client.readSubagentLog(CAPPED_ID, (page) => short.push(page.length))).toHaveLength(3);
-    expect(short).toEqual([]);
-    socket.seedSubagentLog(WORKED_SESSION, CAPPED_ID, Array.from({ length: 300 }, subagentReportLog).flat());
-    const first: number[][] = [];
-    const records = await client.readSubagentLog(CAPPED_ID, (page) => first.push(page.map((r) => r.seq)));
-    expect(records).toHaveLength(900);
-    const seqs = records.map((record) => record.seq);
-    expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
-    expect(new Set(seqs).size).toBe(900);
-    expect(first).toHaveLength(1);
-    expect(first[0]!.at(-1)).toBe(seqs.at(-1));
   } finally {
     client.close();
   }

@@ -17,8 +17,8 @@ pub static ACTIONS: &[Action] = &[
         category: "remote",
         symbol: "cable.connector",
         surfaces: PALETTE | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::DESTINATION, args::SESSION_2.optional(), args::BINARY.optional(), args::STATE_DIR.optional(), args::NAME.optional()],
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "create", 201).folder("new")], ..SurfacePlan::DEFAULT },
+        arguments: &[args::DESTINATION, args::SESSION_2.optional(), args::BINARY.optional(), args::STATE_DIR.optional()],
         cli_name: "remote connect",
         main_menu: Some("file"),
         ..Action::DEFAULT
@@ -31,7 +31,7 @@ pub static ACTIONS: &[Action] = &[
         category: "remote",
         symbol: "ipad.and.iphone",
         surfaces: PALETTE | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "create", 202).folder("new")], ..SurfacePlan::DEFAULT },
         arguments: &[args::WAY.optional()],
         cli_name: "device add",
         main_menu: Some("file"),
@@ -58,78 +58,8 @@ pub static ACTIONS: &[Action] = &[
         symbol: "stethoscope",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "connection", 103)], ..SurfacePlan::DEFAULT },
-        palette_target_source: Some("ssh"),
-        palette_target: Some("machine"),
         targets: &["machine"],
         cli_name: "machine doctor",
-        waits_for_result: true,
-        ..Action::DEFAULT
-    },
-    // Storage on This Mac: the card with this Mac's disk, what worktree cleanup could free and
-    // Clean up now (acpmux `_acpmux/worktree/report` and `_acpmux/worktree/clean`). A card the
-    // person reads and clicks; agents call the daemon's worktree methods instead.
-    Action {
-        id: "machine.storage",
-        group: GROUP,
-        title: t("RemoteActions", "action.machine.storage", "Storage on This Mac"),
-        keywords: &["storage", "disk", "space", "free", "clean", "cleanup", "clean up", "reclaim", "reclaimable", "worktree", "worktrees", "machine", "this mac"],
-        category: "remote",
-        symbol: "internaldrive",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        cli_name: "action machine-storage",
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "machine.portForward",
-        group: GROUP,
-        title: t("RemoteActions", "action.machine.portForward", "Forward Port…"),
-        description: Some("Forwards --port N of the SSH machine's localhost (--target machine:<id>) to 127.0.0.1 and a port on this Mac, through the machine's link, and returns port, local_port and url (http://127.0.0.1:<local_port>/). A second run for the same port returns the same forward. Stop it with `cmux machine port-close --target machine:<id> --port <port>`."),
-        keywords: &["ssh", "remote", "machine", "port", "forward", "tunnel", "localhost", "dev server"],
-        category: "remote",
-        symbol: "arrow.left.arrow.right",
-        surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "connection", 104)], ..SurfacePlan::DEFAULT },
-        arguments: &[args::PORT],
-        palette_target_source: Some("ssh"),
-        palette_target: Some("machine"),
-        targets: &["machine"],
-        cli_name: "machine port-forward",
-        waits_for_result: true,
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "machine.portList",
-        group: GROUP,
-        title: t("RemoteActions", "action.machine.portList", "List Forwarded Ports"),
-        description: Some("Lists the SSH machine's (--target machine:<id>) ports forwarded to this Mac: forwards, each with port, host, local_port and url."),
-        keywords: &["ssh", "remote", "machine", "port", "forward", "list"],
-        category: "remote",
-        symbol: "list.bullet",
-        surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "connection", 105)], ..SurfacePlan::DEFAULT },
-        palette_target_source: Some("ssh"),
-        palette_target: Some("machine"),
-        targets: &["machine"],
-        cli_name: "machine port-list",
-        waits_for_result: true,
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "machine.portClose",
-        group: GROUP,
-        title: t("RemoteActions", "action.machine.portClose", "Stop Forwarding Port…"),
-        description: Some("Stops forwarding --port N of the SSH machine (--target machine:<id>) to this Mac and returns closed: true; a port with no forward is refused. `cmux machine port-list --target machine:<id>` lists the forwards."),
-        keywords: &["ssh", "remote", "machine", "port", "forward", "close", "stop"],
-        category: "remote",
-        symbol: "xmark.circle",
-        surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "connection", 106)], ..SurfacePlan::DEFAULT },
-        arguments: &[args::PORT],
-        palette_target_source: Some("ssh"),
-        palette_target: Some("machine"),
-        targets: &["machine"],
-        cli_name: "machine port-close",
-        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {
@@ -140,7 +70,7 @@ pub static ACTIONS: &[Action] = &[
         category: "remote",
         symbol: "rectangle.stack.badge.plus",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "create", 200).folder("new")], ..SurfacePlan::DEFAULT },
         arguments: &[args::DESTINATION_2, args::NAME.optional()],
         cli_name: "remote new-group",
         ..Action::DEFAULT
@@ -154,8 +84,6 @@ pub static ACTIONS: &[Action] = &[
         symbol: "rectangle.stack.badge.minus",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("machineSection", "close", 200)], ..SurfacePlan::DEFAULT },
-        palette_target_source: Some("remote"),
-        palette_target: Some("machine"),
         targets: &["machine"],
         cli_name: "remote remove-group",
         ..Action::DEFAULT
@@ -169,29 +97,8 @@ pub static ACTIONS: &[Action] = &[
         symbol: "arrow.clockwise",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("machineSection", "connection", 100)], ..SurfacePlan::DEFAULT },
-        palette_target: Some("machine"),
-        palette_target_source: Some("remote"),
         targets: &["machine"],
         cli_name: "machine reconnect",
-        ..Action::DEFAULT
-    },
-    // Switch Host…: the palette lists every host the sidebar's Hosts section and Settings > Machines
-    // list (`palette_target_source` `hosts`: the app's `MachineSectionRow.rows`, this Mac, linked, Cloud,
-    // SSH and joined machines, connected or not) and opens the chosen one: its newest workspace when one
-    // is open, else a new workspace on it, else its connect or sign-in path. Rex parity (Host > Session).
-    Action {
-        id: "machine.switch",
-        group: GROUP,
-        title: t("RemoteActions", "action.machine.switch", "Switch Host…"),
-        keywords: &["host", "machine", "switch", "go to", "remote", "ssh", "cloud", "server", "mac", "session"],
-        category: "remote",
-        symbol: "server.rack",
-        surfaces: PALETTE | KEYBOARD,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        palette_target: Some("machine"),
-        palette_target_source: Some("hosts"),
-        targets: &["machine"],
-        cli_name: "machine switch",
         ..Action::DEFAULT
     },
     Action {
@@ -203,8 +110,6 @@ pub static ACTIONS: &[Action] = &[
         symbol: "plus.rectangle.on.rectangle",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "create", 0)], ..SurfacePlan::DEFAULT },
-        palette_target: Some("machine"),
-        palette_target_source: Some("ssh"),
         targets: &["machine"],
         cli_name: "remote new-workspace",
         starts_terminal: true,
@@ -248,8 +153,6 @@ pub static ACTIONS: &[Action] = &[
         symbol: "arrow.clockwise",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "connection", 100)], ..SurfacePlan::DEFAULT },
-        palette_target_source: Some("ssh"),
-        palette_target: Some("machine"),
         targets: &["machine"],
         cli_name: "remote reconnect",
         ..Action::DEFAULT
@@ -263,8 +166,6 @@ pub static ACTIONS: &[Action] = &[
         symbol: "bolt.horizontal.circle",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "connection", 101)], ..SurfacePlan::DEFAULT },
-        palette_target_source: Some("ssh"),
-        palette_target: Some("machine"),
         targets: &["machine"],
         cli_name: "remote disconnect",
         ..Action::DEFAULT
@@ -278,15 +179,10 @@ pub static ACTIONS: &[Action] = &[
         symbol: "arrow.down.circle",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "connection", 102)], ..SurfacePlan::DEFAULT },
-        // Not destructive: installing or updating cmux-tui on the person's own machine loses
-        // nothing (its terminals keep running), so a click runs it. `--confirm` is still taken
-        // and changes nothing, for scripts written when it asked.
         arguments: &[args::CONFIRM.optional()],
-        palette_target_source: Some("ssh"),
-        palette_target: Some("machine"),
         targets: &["machine"],
         cli_name: "remote install",
-        waits_for_result: true,
+        is_destructive: true,
         ..Action::DEFAULT
     },
     Action {
@@ -313,8 +209,6 @@ pub static ACTIONS: &[Action] = &[
         symbol: "exclamationmark.bubble",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menus: &[Placement::at("sshMachine", "inspect", 300).folder("copy")], ..SurfacePlan::DEFAULT },
-        palette_target_source: Some("ssh"),
-        palette_target: Some("machine"),
         targets: &["machine"],
         cli_name: "action remote-copy-error",
         ..Action::DEFAULT
@@ -329,12 +223,9 @@ pub static ACTIONS: &[Action] = &[
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "close", 200)], ..SurfacePlan::DEFAULT },
         arguments: &[args::CONFIRM.optional()],
-        palette_target_source: Some("ssh"),
-        palette_target: Some("machine"),
         targets: &["machine"],
         cli_name: "remote forget",
         is_destructive: true,
-        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {

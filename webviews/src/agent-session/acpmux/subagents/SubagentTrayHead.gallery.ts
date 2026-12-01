@@ -12,7 +12,6 @@ import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
 import { SUBAGENTS, type Subagent } from "./subagentFold";
 import { trayHeadLook } from "./trayHead.experiment";
-import { RUNNING_TRAY_LIST_LINE } from "./subagentSelectors";
 
 const running = (name: string, minutes: number, action: string): Subagent => ({
   id: `agent-${name.toLowerCase().replaceAll(" ", "-")}`,
@@ -58,15 +57,8 @@ const head = (ctx: PlayContext) => ctx.document.querySelector<HTMLElement>(".acp
 const open = async (ctx: PlayContext) => {
   await ctx.waitFor(() => head(ctx));
   if (head(ctx)!.getAttribute("aria-expanded") !== "true") await ctx.click({ selector: ".acpmux-running-tray__head" });
-  await ctx.waitFor(() => ctx.document.querySelectorAll(RUNNING_TRAY_LIST_LINE).length >= 3);
+  await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-running-tray__list .acpmux-agent-line").length >= 3);
 };
-
-// Both variants check the carded head's columns (its mark, time and chevron); the one-line head
-// (trayFoldHead `line`, the default since #56287) draws none while tucked, so they pin the carded
-// `groups` head, as SubagentTray.gallery.ts does. They also check the header's time after its counts,
-// which a several-item header draws only off the `none` clock (trayHeadClock, `none` the default
-// since #51151), so they pin the run's clock, as SubagentTray.gallery.ts's timed variant does.
-const CARD_HEAD = { "subagent-tray-fold-head": "groups", "subagent-tray-head-clock": "run" } as const;
 
 export default agentPaneEntry({
   id: "agent-pane.subagent-tray-head",
@@ -98,13 +90,11 @@ export default agentPaneEntry({
         await ctx.waitFor(() => head(ctx));
       },
       snapshot: betweenTurns,
-      experiments: CARD_HEAD,
     },
     open: {
       note: "Open: every Stop sits inside its line on the line's centre, before the chevron; the header's and every line's chevrons end on one x.",
       play: open,
       snapshot: betweenTurns,
-      experiments: CARD_HEAD,
     },
   },
 });

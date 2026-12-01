@@ -65,7 +65,6 @@ pub(super) const CARD: CardKind = CardKind {
     declined: "denied",
     signed: true,
     one_line: Some(1024),
-    wait: crate::store::WaitReason::Elevation,
 };
 
 /// The sudo this daemon runs: [`SUDO`], or in a debug build `ACPMUX_ELEVATION_SUDO`, the tests'
@@ -201,7 +200,7 @@ impl Hub {
         params: &Value,
     ) -> Result<Value, RpcError> {
         let ask = check(params)?;
-        if session.read_meta(|m| m.remote_origin) {
+        if session.meta().remote_origin {
             return Err(RpcError::invalid_params(
                 "a chat a remote device started runs nothing as root",
             ));
@@ -218,7 +217,7 @@ impl Hub {
             "host": super::start_gate::host_label(),
             "timeoutSecs": ask.timeout.as_secs(),
         });
-        let (outcome, password, _) = self.ask_person(session, CARD, card, ASK_TTL).await;
+        let (outcome, password) = self.ask_person(session, CARD, card, ASK_TTL).await;
         let Some(password) = password else {
             return Ok(json!({"outcome": outcome}));
         };
@@ -615,6 +614,6 @@ async fn forget_timestamp(sudo: &Path) {
     let _ = tokio::time::timeout(Duration::from_secs(10), forget).await;
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "elevation_tests.rs"]
 mod tests;

@@ -3,7 +3,6 @@
 // stylesheets stop their loops under (static-status-loops.test.ts checks the rules).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const saved = ["window", "document"].map((key) => [key, key in scope, scope[key]] as const);
@@ -12,8 +11,11 @@ beforeAll(() => {
   const { window } = new JSDOM("<!doctype html><html><body></body></html>");
   Object.assign(scope, { window, document: window.document });
 });
-afterAll(async () => {
-  await teardownDom(saved, { scope });
+afterAll(() => {
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const theme = {
@@ -69,6 +71,6 @@ test("Reduce Motion's zero move duration marks the root, so the fold's chevron s
     new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
   ).text();
   expect(css).toMatch(
-    /:root:is\(\s*\[data-agent-move="instant"\],\s*\[data-agent-motion="off"\][^)]*\)\s*\.cv-rotor \{\s*transition: none;/,
+    /:root:is\(\[data-agent-move="instant"\], \[data-agent-motion="off"\]\) \.cv-rotor \{\s*transition: none;/,
   );
 });

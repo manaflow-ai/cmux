@@ -84,8 +84,8 @@ ${tooltips}
 <div class="ui-glass icon-bar-pill" id="icon-bar-pill">Icons</div>
 <div class="md-link-bubble" id="md-link-bubble">https://example.com</div>
 <div class="ui-popup ui-glass ui-popover md-link-popover" id="md-link-popover">Edit link</div>
-<div class="hc-msg-toolbar ui-glass ui-glass-floats ui-glass-transient" id="hc-msg-toolbar">React</div>
-<div class="ui-dialog lg-palette ui-glass ui-glass-floats ui-glass-transient" id="lg-palette">Search conversations</div>
+<div class="hc-msg-toolbar" id="hc-msg-toolbar">React</div>
+<div class="lg-palette" id="lg-palette">Search conversations</div>
 <div class="ui-dialog ui-glass ui-glass-floats lg-form" id="lg-form">New message</div>
 <div id="editor-widget" style="background: var(--cmux-editor-widget-background)">Suggest</div>`,
     // Tooltips are frosted glass (tooltip-surface.test.ts).
@@ -93,7 +93,7 @@ ${tooltips}
     // (pages/shared/PageMenu.tsx) is the menu glass too (Leo 2026-10-21: "STOP DOING SOLID. WE HAVE
     // GLASS, SO JUST USE GLASS.").
     // Home's form dialogs are the sheet role's glass (ui/popupSurface.css .ui-dialog.ui-glass).
-    glass: ["menu", "page-menu", "icon-bar-pill", "md-link-popover", "lg-form", "hc-msg-toolbar", "lg-palette"],
+    glass: ["menu", "page-menu", "icon-bar-pill", "md-link-popover", "lg-form"],
     surfaces: [
       "menu",
       "page-menu",
@@ -142,7 +142,8 @@ ${tooltips}
 <div class="acpmux-shell"><div class="ui-glass ui-glass-floats acpmux-summary-card" data-placement="popover" id="summary">Summary</div></div>
 <div class="ui-positioner"><div class="ui-popup ui-glass ui-popover nt-popover" id="new-tab-suggestions">reddit.com</div></div>
 <div class="ui-positioner"><div class="ui-popup ui-glass ui-popover acpmux-needs-you" id="needs-you">Needs you</div></div>
-<div class="ui-positioner"><div class="ui-popup ui-glass ui-popover acpmux-add-project-palette" id="add-project">Add project</div></div>
+<div class="acpmux-shell"><dialog open class="ui-popup ui-glass acpmux-agents-list" id="agents-list">Agents</dialog></div>
+<dialog open class="ui-dialog ui-glass ui-glass-floats acpmux-add-project-dialog" id="add-project">Add project</dialog>
 <div class="ui-dialog ui-glass ui-glass-floats share-dialog-popup" id="share">Share</div>
 ${tooltips}`,
     glass: [
@@ -160,11 +161,12 @@ ${tooltips}`,
       "pr-status",
       "new-tab-suggestions",
       "needs-you",
+      "agents-list",
       // The Summary popover (Outputs, Subagents, Sources, Background tasks) floats over the chat
       // (Leo 2026-10-30: "I don't like the non-glassness").
       "summary",
+      // Dialogs, not popups (no popup elevation), but glass all the same: the sheet role.
       "add-project",
-      // Share uses the glass sheet role.
       "share",
     ],
     surfaces: [
@@ -183,7 +185,7 @@ ${tooltips}`,
       // Leo 10-13: the New Tab suggestions showed the page's rows through them on a wallpaper theme.
       "new-tab-suggestions",
       "needs-you",
-      "add-project",
+      "agents-list",
     ],
   };
 
@@ -281,10 +283,7 @@ ${tooltips}`,
         const ids = pane.surfaces;
         const seen: Record<string, { border: string; radius: string; shadow: string }> = {};
         for (const id of ids) seen[id] = await look(id);
-        // One elevation, not one corner: the New Tab suggestions take the field's corner (#47587, --nt-box-radius,
-        // 20 px at Default, newtab/screen.css) so their rows stay concentric with the box they serve.
-        const corner = (id: string) => (id === "new-tab-suggestions" ? "20px" : want.radius);
-        expect(seen).toEqual(Object.fromEntries(ids.map((id) => [id, { ...want, radius: corner(id) }])));
+        expect(seen).toEqual(Object.fromEntries(ids.map((id) => [id, want])));
         await page.close();
       });
 
@@ -328,14 +327,13 @@ ${tooltips}`,
                 width: Math.round(node.getBoundingClientRect().width),
               };
             });
-            // TooltipMetrics.swift: radius 8, 12/16 text, padding 4 x 8 from the box's edge (the 1px rim inside it).
             expect({ id, ...look }).toEqual({
               id,
               ink: TEXT,
-              radius: "8px",
-              padding: "3px 7px",
+              radius: "5px",
+              padding: "2px 8px",
               border: `1px solid ${SEPARATOR}`,
-              font: "12px/16px",
+              font: "11px/14px",
               shadow: true,
               width: 320,
             });

@@ -12,7 +12,6 @@ import path from "node:path";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -80,8 +79,12 @@ afterEach(() => {
   dom.window.localStorage.clear();
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 type Mode = { id: string; name: string; description?: string };

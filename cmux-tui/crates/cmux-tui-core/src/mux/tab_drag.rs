@@ -597,14 +597,12 @@ impl Mux {
                     .get(&surface)
                     .cloned()
                     .context("dragged tab has no public identity")?;
-                let mut projection = mux.changed_state_projection_locked(
+                let mut projection = mux.resource_effect_projection_locked(
                     registry,
-                    state,
                     &mut projected,
                     serde_json::json!({"tab": tab_id, "pane": ids.pane_public}),
                 )?;
-                let moved_between_workspaces = source_key.as_deref() != Some(target_key.as_str());
-                if moved_between_workspaces
+                if source_key.as_deref() != Some(target_key.as_str())
                     && let Some(terminal) = projected
                         .surfaces
                         .get(&surface)
@@ -612,8 +610,14 @@ impl Mux {
                 {
                     retarget_terminal_workspace(&mut projection.patch, terminal, &target_key);
                 }
-                committed = Some((outcome, target_key, moved_between_workspaces));
-                let plan = resource_effects::replacing_projection_plan(projection, projected);
+                committed = Some((outcome, target_key));
+                let plan = ResourceMutationPlan::replacing(
+                    projection.patch,
+                    projection.result,
+                    projection.changes,
+                    projected,
+                )
+                .projected(projection.restates_all);
                 // The reducer models no pins, so it has no op for a pane's only tab
                 // becoming a lone pinned column (`pinned-dock-alone-v1`); the I1-I3
                 // checks of the live result still run.
@@ -624,11 +628,7 @@ impl Mux {
                 })
             },
         )?;
-        let (outcome, target_key, moved_between_workspaces) =
-            committed.context("tab drag committed no outcome")?;
-        if moved_between_workspaces {
-            self.refresh_terminal_size_policy(surface);
-        }
+        let (outcome, target_key) = committed.context("tab drag committed no outcome")?;
         if commit.replayed {
             return Ok(outcome);
         }
@@ -767,7 +767,7 @@ impl KeptFocus {
         {
             target.active_screen = index;
         }
-        target.screens[screen].set_active_pane(self.pane);
+        target.screens[screen].active_pane = self.pane;
         if let Some(active) = active {
             state.active_workspace = active;
         }

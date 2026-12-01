@@ -9,7 +9,7 @@
 .history-header {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-fixed-3);
+  gap: 12px;
   min-width: 0;
   padding: 18px var(--page-edge) 0;
   border-bottom: 1px solid var(--page-separator);
@@ -19,8 +19,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  column-gap: var(--ds-space-fixed-3);
-  row-gap: var(--ds-space-fixed-1);
+  column-gap: 12px;
+  row-gap: 4px;
   min-width: 0;
 }
 
@@ -39,7 +39,7 @@
 .history-title-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-3);
+  gap: 4px 12px;
   min-width: 0;
 }
 
@@ -49,7 +49,7 @@
   background: transparent;
   color: var(--page-text-2);
   padding: 2px 6px;
-  border-radius: var(--ds-radius-control);
+  border-radius: 5px;
   cursor: default;
 }
 
@@ -80,20 +80,13 @@
   color: var(--page-text-3);
 }
 
-.history-error,
-.history-pending {
+.history-error {
   flex: none;
   margin: 0;
-  padding: var(--ds-space-fixed-2) var(--page-edge);
+  padding: 8px var(--page-edge);
   border-bottom: 1px solid var(--page-separator);
   color: var(--page-text-2);
   overflow-wrap: anywhere;
-}
-
-/* The list is not complete yet (`pending_kinds`): one quiet line above the rows that came. */
-.history-pending {
-  display: block;
-  color: var(--page-text-3);
 }
 
 /* Narrow panes wrap the filters onto a second row; none is ever hidden. */
@@ -123,29 +116,9 @@
 .history-list {
   flex: 1;
   overflow-y: auto;
-  /* Rows pad their hover pill by 8 px: their text starts on the page edge. The top and bottom space
-     is the virtualizer's (HistoryPage.tsx `paddingStart`, `paddingEnd`). */
-  padding: 0 calc(var(--page-edge) - var(--ds-space-fixed-2));
+  /* Rows pad their hover pill by 8 px: their text starts on the page edge. */
+  padding: 4px calc(var(--page-edge) - 8px) 18px;
   outline: none;
-}
-
-/* Windowed: only the headers and rows near the viewport are mounted, each placed at its offset. */
-.history-list-space {
-  position: relative;
-  width: 100%;
-}
-
-.history-list-space > * {
-  position: absolute;
-  top: 0;
-  inset-inline-start: 0;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-/* Its own block, so the title's margins count in the header's measured height. */
-.history-group {
-  display: flow-root;
 }
 
 .history-group-title {
@@ -159,8 +132,10 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
-  border-radius: var(--ds-radius-md);
+  padding: 4px 8px;
+  border-radius: 6px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 36px;
 }
 
 .history-row:hover {
@@ -219,7 +194,7 @@
   display: grid;
   place-items: center;
   color: var(--page-text-3);
-  padding: var(--ds-space-fixed-5);
+  padding: 24px;
   text-align: center;
 }
 
@@ -229,7 +204,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  padding: var(--ds-space-fixed-5);
+  padding: 24px;
   background: color-mix(in srgb, var(--page-text) 12%, transparent);
 }
 
@@ -244,11 +219,11 @@
   color: inherit;
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-fixed-3);
+  gap: 12px;
   width: min(480px, calc(100% - 48px));
   max-width: none;
   max-height: min(440px, calc(100% - 48px));
-  padding: var(--ds-space-fixed-4);
+  padding: 16px;
   border-radius: 12px;
   background: var(--glass-tint);
   box-shadow: var(--glass-rim-shadow), var(--elevation-2);
@@ -274,12 +249,12 @@
 .history-sheet-row:focus-visible {
   outline: 2px solid var(--cmux-focus-ring-color, var(--page-selection));
   outline-offset: -2px;
-  border-radius: var(--ds-radius-md);
+  border-radius: 6px;
 }
 
 .history-sheet-row[data-popup-open] {
   background: var(--page-hover);
-  border-radius: var(--ds-radius-md);
+  border-radius: 6px;
 }
 
 .history-sheet-title {
@@ -298,7 +273,7 @@
 .history-sheet-empty {
   display: grid;
   place-items: center;
-  padding: var(--ds-space-fixed-5);
+  padding: 24px;
   color: var(--page-text-3);
 }
 
@@ -313,8 +288,8 @@
 .history-sheet-row {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  gap: 8px;
+  padding: 4px 8px;
 }
 
 .history-row-title.unreadable {
@@ -324,7 +299,7 @@
 .history-sheet-actions {
   display: flex;
   justify-content: space-between;
-  gap: var(--ds-space-fixed-3);
+  gap: 12px;
 }
 
 .history-menu-button.destructive:not(:disabled) {
@@ -333,16 +308,10 @@
 
 .history-sheet-done {
   border: 0;
-  border-radius: var(--ds-radius-md);
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-3);
+  border-radius: 6px;
+  padding: 4px 12px;
   background: var(--page-selection);
   color: var(--page-text);
   font-weight: var(--weight-emphasis);
   cursor: default;
-}
-
-/* A narrowed time range reads as on, like a selected chip. */
-.history-menu-button.history-range.selected,
-.history-menu-button.history-actor.selected {
-  color: var(--page-text);
 }

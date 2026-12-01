@@ -3,7 +3,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { teardownDom } from "./support/domTeardown";
+import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 // These tests drive the compact (Codex) rail; the default arm draws no minimap (layout.experiment.ts).
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
@@ -44,7 +44,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -62,18 +61,6 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
     offsets.set(this, value);
   },
 });
-// The scroller's content height, which jsdom leaves at 0: the transcript's spacer, at least the
-// viewport. Its scroll handler reads the scroller's own end (VirtualTranscript.tsx `sprangBack`,
-// #48114): at 0 every offset rests past the end, so a step up read as a spring back and the
-// followed view went back to the latest row.
-Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
-  configurable: true,
-  get(this: HTMLElement) {
-    if (!this.classList.contains("acpmux-scroll")) return 0;
-    const spacer = this.querySelector<HTMLElement>(".acpmux-spacer");
-    return Math.max(this.clientHeight, Number.parseFloat(spacer?.style.height ?? "") || 0);
-  },
-});
 dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options?: ScrollToOptions | number) {
   this.scrollTop = typeof options === "number" ? 0 : (options?.top ?? 0);
 } as typeof HTMLElement.prototype.scrollTo;
@@ -82,8 +69,12 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const row = (id: string, kind: string, text?: string): AcpmuxRow => ({ id, kind, text, version: 1, at: 1 });

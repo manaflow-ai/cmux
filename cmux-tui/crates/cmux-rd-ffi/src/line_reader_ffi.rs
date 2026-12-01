@@ -25,7 +25,6 @@ pub const CMUX_RD_LINE_PATH_RTT: u32 = 1 << 8;
 pub const CMUX_RD_LINE_DISPLAYS: u32 = 1 << 9;
 pub const CMUX_RD_LINE_CURRENT: u32 = 1 << 10;
 pub const CMUX_RD_LINE_ERROR: u32 = 1 << 11;
-pub const CMUX_RD_LINE_FALLBACK_WEBRTC: u32 = 1 << 12;
 
 /// One typed line (`CmuxRdLine`). A text field is UTF-8 bytes, not
 /// NUL-terminated; it and `displays` point into the reader and stay valid
@@ -132,17 +131,6 @@ fn view(line: &AppLine, displays: &[u32]) -> CmuxRdLine {
         out.fields |= CMUX_RD_LINE_CURRENT;
         out.current = u64::try_from(current).unwrap_or(u64::MAX);
     }
-    // An ended/failed/already-connected line never permits a carrier retry,
-    // even if a producer mistakenly combines it with a fallback decision.
-    if !line.connected
-        && line.ended.is_none()
-        && line.error.is_none()
-        && line.fallback.as_ref().is_some_and(|fallback| {
-            matches!(fallback.retry, cmux_rd_proto::app_line::RetryCarrier::WebRtc)
-        })
-    {
-        out.fields |= CMUX_RD_LINE_FALLBACK_WEBRTC;
-    }
     out
 }
 
@@ -169,16 +157,11 @@ pub unsafe extern "C" fn cmux_rd_line_reader_free(reader: *mut CmuxRdLineReader)
 }
 
 /// Runs `f` on a live reader; maps NULL, a poisoned reader and panics to codes.
-///
-/// # Safety
-/// `ptr` is NULL or came from [`cmux_rd_line_reader_new`] and has not been freed, so a
-/// non-NULL `ptr` is aligned and points to a live reader. Nothing else reads or
-/// writes that reader until this returns: `f` gets it as `&mut`.
-pub(crate) unsafe fn with_reader(
+pub(crate) fn with_reader(
     ptr: *mut CmuxRdLineReader,
     f: impl FnOnce(&mut CmuxRdLineReader) -> i32,
 ) -> i32 {
-    // SAFETY: NULL or live, aligned and unaliased, by this function's contract.
+    // SAFETY: the caller passes NULL or a live reader and does not call into it concurrently.
     let Some(handle) = (unsafe { ptr.as_mut() }) else { return CMUX_RD_ERR_NULL };
     if handle.poisoned {
         return CMUX_RD_ERR_PANIC;
@@ -209,16 +192,14 @@ pub unsafe extern "C" fn cmux_rd_line_reader_push(
 ) -> i32 {
     // SAFETY: readable for `len` bytes by contract.
     let Some(bytes) = (unsafe { bytes_in(bytes, len) }) else { return CMUX_RD_ERR_NULL };
-    let run = |handle: &mut CmuxRdLineReader| {
+    with_reader(reader, |handle| {
         for line in handle.splitter.push(bytes) {
             if let Some(line) = AppLine::decode(&line) {
                 handle.ready.push_back(line);
             }
         }
         i32::try_from(handle.ready.len()).unwrap_or(i32::MAX)
-    };
-    // SAFETY: `reader` is NULL or live and not used concurrently, by this function's contract.
-    unsafe { with_reader(reader, run) }
+    })
 }
 
 /// Takes the next ready line into `*out`: 1 when it wrote one, `CMUX_RD_OK`
@@ -235,7 +216,7 @@ pub unsafe extern "C" fn cmux_rd_line_reader_next(
     if out.is_null() {
         return CMUX_RD_ERR_NULL;
     }
-    let run = |handle: &mut CmuxRdLineReader| {
+    with_reader(reader, |handle| {
         let Some(line) = handle.ready.pop_front() else {
             handle.current = None;
             return CMUX_RD_OK;
@@ -247,7 +228,5 @@ pub unsafe extern "C" fn cmux_rd_line_reader_next(
         // SAFETY: checked non-NULL; writable by contract.
         unsafe { *out = typed };
         1
-    };
-    // SAFETY: `reader` is NULL or live and not used concurrently, by this function's contract.
-    unsafe { with_reader(reader, run) }
+    })
 }

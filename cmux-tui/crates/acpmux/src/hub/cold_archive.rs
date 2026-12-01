@@ -30,44 +30,13 @@
 //! (`hub/retention.rs`, same wakes and stop condition) also archives every chat idle for
 //! `agents.chats.coldArchiveAfterDays` (default 30): no record logged and no metadata change in
 //! that long. The settings are read from the settings file at each pass.
-//!
-//! A chat brought back is not archived again by an automatic pass (this one or the store
-//! pressure pass, `store_pressure.rs`) for [`REARCHIVE_HOLD_MS`] after ([`Recent`]). A read
-//! leaves `updated_at` as it was, so the 30-day pass took the same chat again at its next
-//! wake, and the next read brought it back: on a lane VM, 2026-11-26 20:10Z to
-//! 2026-11-27 01:34Z, 2,249 rehydrates of 453 chats (one 14 times), 11.0 GB decompressed, and
-//! passes archiving 391, 305 and 289 chats each, beside the 1 h when the daemon grew 752 MB.
-//! `_acpmux/cold_archive` still archives a chat when asked. `daemon status` shows the churn
-//! as `gauges.coldRehydrates`.
 
 use super::*;
 use crate::store::{ColdPreview, PreviewMessage};
 
 /// The `dir` and `kind` of the unlogged hub event that says a chat's archive came or went
-/// (`cold_changed`); `server::deliver` sends it as a `session_changed`. Its `dir` also routes
-/// any other unlogged row change (`row_notice`), whose `kind` names it.
+/// (`cold_changed`); `server::deliver` sends it as a `session_changed`.
 pub(crate) const COLD_CHANGED: &str = "cold_archive";
-
-/// An unlogged event of `session`'s row: `dir` routes it (`server::deliver`), `kind` names it.
-fn unlogged_row_event(session: &Session, kind: &str) -> HubEvent {
-    HubEvent {
-        session_id: session.id.clone(),
-        record: Arc::new(EventRecord {
-            seq: 0,
-            at: now_ms(),
-            dir: COLD_CHANGED.into(),
-            kind: kind.into(),
-            msg: json!({}),
-            host_seq: None,
-        }),
-        remote: None,
-        update_line: Default::default(),
-        event_params: Default::default(),
-        row: Default::default(),
-        list_seq: 0,
-        peer_batch: false,
-    }
-}
 
 /// The messages a preview keeps.
 const PREVIEW_MESSAGES: usize = 3;
@@ -81,62 +50,6 @@ pub(crate) const SETTING_ON: &str = "agents.chats.coldArchive";
 /// After how many idle days.
 pub(crate) const SETTING_DAYS: &str = "agents.chats.coldArchiveAfterDays";
 const DEFAULT_DAYS: u64 = 30;
-
-/// How long a chat brought back from its archive stays out of the automatic passes.
-pub(crate) const REARCHIVE_HOLD_MS: u64 = 6 * 60 * 60 * 1000;
-
-/// The most chats [`Recent`] remembers; past it the oldest go first (counted as `evicted`).
-pub(crate) const RECENT_CAP: usize = 4096;
-
-/// The chats brought back from their cold archive lately (`Hub::cold_recent`), each with when:
-/// at most [`RECENT_CAP`], none older than [`REARCHIVE_HOLD_MS`] once a newer one comes.
-#[derive(Default)]
-pub(crate) struct Recent {
-    at: std::collections::HashMap<String, u64>,
-    /// `(when, id)` in the order they came; an entry whose `when` is no longer the chat's own
-    /// in `at` was replaced by a later rehydrate and is skipped.
-    order: std::collections::VecDeque<(u64, String)>,
-}
-
-impl Recent {
-    /// Notes `id` brought back at `now`, and lets go what is past the hold or over the cap:
-    /// how many it let go while still inside the hold.
-    pub(crate) fn note(&mut self, id: &str, now: u64) -> u64 {
-        self.at.insert(id.to_owned(), now);
-        self.order.push_back((now, id.to_owned()));
-        let mut evicted = 0;
-        while let Some((when, front)) = self.order.front() {
-            let current = self.at.get(front) == Some(when);
-            let old = now.saturating_sub(*when) >= REARCHIVE_HOLD_MS;
-            if current && !old && self.at.len() <= RECENT_CAP {
-                break;
-            }
-            if current {
-                self.at.remove(front);
-                evicted += u64::from(!old);
-            }
-            self.order.pop_front();
-        }
-        // One chat brought back again and again leaves replaced entries mid-queue: rebuild
-        // the queue from the map before it holds more than twice the cap.
-        if self.order.len() > 2 * RECENT_CAP {
-            let mut order: Vec<(u64, String)> =
-                self.at.iter().map(|(id, when)| (*when, id.clone())).collect();
-            order.sort();
-            self.order = order.into();
-        }
-        evicted
-    }
-
-    /// Whether `id` came back less than [`REARCHIVE_HOLD_MS`] before `now`.
-    pub(crate) fn lately(&self, id: &str, now: u64) -> bool {
-        self.at.get(id).is_some_and(|when| now.saturating_sub(*when) < REARCHIVE_HOLD_MS)
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.at.len()
-    }
-}
 
 /// How long a chat stays idle before a pass archives it, from the settings document; None when
 /// automatic archiving is off.
@@ -313,44 +226,31 @@ impl Hub {
     /// Tells the watchers `session`'s row changed: its `coldArchive` came or went. Not a logged
     /// record (an append would bring the archive back), so it has no seq.
     pub(super) fn cold_changed(&self, session: &Session) {
-        let _ = self.events.send(unlogged_row_event(session, COLD_CHANGED));
+        let _ = self.events.send(HubEvent {
+            session_id: session.id.clone(),
+            record: Arc::new(EventRecord {
+                seq: 0,
+                at: now_ms(),
+                dir: COLD_CHANGED.into(),
+                kind: COLD_CHANGED.into(),
+                msg: json!({}),
+                host_seq: None,
+            }),
+            remote: None,
+            update_line: Default::default(),
+            row: Default::default(),
+        });
     }
 
-    /// Tells the watchers `session`'s own row changed with no logged record (`kind` says what,
-    /// e.g. its time breakdown was seeded): only its cached row goes stale.
-    pub(super) fn row_notice(&self, session: &Session, kind: &str) {
-        let _ = self.events.send_row(session, unlogged_row_event(session, kind));
-    }
-
-    /// Installs the store's rehydrate hook: the chat's id goes in `cold_rehydrated` and in
-    /// `cold_recent`, and the worker wakes. The hook runs inside the store's locks (an append's,
-    /// a read's), so it takes only those two leaf locks, which nothing else holds across a call.
+    /// Installs the store's rehydrate hook: the chat's id goes in `cold_rehydrated` and the
+    /// worker wakes. The hook runs inside the store's locks (an append's, a read's), so it takes
+    /// only that set's lock, which nothing else holds across a call.
     pub(super) fn watch_rehydrates(&self) {
         let (set, wake) = (self.cold_rehydrated.clone(), self.cold_wake.clone());
-        let recent = self.cold_recent.clone();
         self.store.on_rehydrate(Arc::new(move |id: &str| {
             set.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned());
-            {
-                let mut recent = recent.lock().unwrap_or_else(|e| e.into_inner());
-                let evicted = recent.note(id, now_ms());
-                crate::gauges::cold_rehydrates().rehydrated(recent.len(), RECENT_CAP, evicted);
-            }
             wake.notify_one();
         }));
-    }
-
-    /// Whether an automatic pass leaves `session` alone: it came back from its archive less
-    /// than [`REARCHIVE_HOLD_MS`] ago (counted as `heldBack`).
-    pub(super) fn rehydrated_lately(&self, session: &Session) -> bool {
-        let lately = self
-            .cold_recent
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .lately(&session.id, now_ms());
-        if lately {
-            crate::gauges::cold_rehydrates().held_back(1);
-        }
-        lately
     }
 
     /// Drops the preview of every chat the store brought back since the last call, in memory and
@@ -426,7 +326,7 @@ impl Hub {
 
     /// [`Self::warm_chat`] by id, for a chat the hub holds.
     pub(super) fn warm_chat_id(&self, id: &str) {
-        let live = self.session_get(id);
+        let live = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
         if let Some(session) = live {
             self.warm_chat(&session);
         }
@@ -511,19 +411,16 @@ impl Hub {
         let cutoff = now_ms().saturating_sub(u64::try_from(after.as_millis()).unwrap_or(u64::MAX));
         let hosted = Self::live_host_sessions();
         let mut sessions = self.sessions();
-        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+        sessions.sort_by_key(|s| s.meta().updated_at);
         let (mut archived, mut before, mut after_bytes) = (0u64, 0u64, 0u64);
         for session in sessions {
             if self.shutting_down() {
                 break;
             }
-            if session.read_meta(|m| m.cold.clone()).is_some() {
+            if session.meta().cold.is_some() {
                 if !self.store.is_cold(&session.id) {
                     self.warm_chat(&session);
                 }
-                continue;
-            }
-            if self.rehydrated_lately(&session) {
                 continue;
             }
             if let Ok(preview) = self.cold_archive_chat(&session, Some(cutoff), &hosted) {
@@ -555,6 +452,6 @@ fn after_cold_commit(hub: &Hub, session: &Session) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "cold_archive_tests.rs"]
 mod tests;

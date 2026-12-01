@@ -132,27 +132,14 @@ pub(crate) fn dispatch(
     Ok(reply)
 }
 
-/// `history.entries.list` for a test, with no request envelope. The answer
-/// passes the router's catalog check, so a test of the handler alone also
-/// fails on an answer that the router refuses to send.
+/// `history.entries.list` for a test, with no request envelope.
 #[cfg(test)]
 pub(crate) fn list_for_test(
     mux: &Arc<Mux>,
     fields: &Map<String, Value>,
 ) -> Result<Value, ResourceError> {
     let now_ms = now_ms();
-    crate::resource_router::validate_operation_outcome(
-        ResourceOperation::HistoryEntriesList,
-        merged::list(mux, fields, now_ms, local_day_start_ms(now_ms)),
-    )
-}
-
-/// Sets how long `history.entries.list` folds before it answers (`None`: the
-/// daemon's own budget). With zero the list answers while its fold is behind
-/// the journal head, as it does after a start on a large journal.
-#[cfg(test)]
-pub(crate) fn set_list_fold_budget_for_test(mux: &Mux, budget: Option<std::time::Duration>) {
-    mux.history.set_list_fold_budget_for_test(budget);
+    merged::list(mux, fields, now_ms, local_day_start_ms(now_ms))
 }
 
 /// One `history.*` mutation for a test, with no request envelope.
@@ -218,7 +205,7 @@ fn day_start_ms(fields: &Map<String, Value>, now_ms: i64) -> Result<i64, Resourc
 
 /// Local midnight of today in the daemon's time zone.
 #[cfg(unix)]
-pub(crate) fn local_day_start_ms(now_ms: i64) -> i64 {
+fn local_day_start_ms(now_ms: i64) -> i64 {
     let secs = now_ms.div_euclid(1000) as libc::time_t;
     // SAFETY: localtime_r writes only into `tm`, which outlives the call.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -232,7 +219,7 @@ pub(crate) fn local_day_start_ms(now_ms: i64) -> i64 {
 
 /// UTC midnight: no local time zone lookup on this platform yet.
 #[cfg(not(unix))]
-pub(crate) fn local_day_start_ms(now_ms: i64) -> i64 {
+fn local_day_start_ms(now_ms: i64) -> i64 {
     now_ms - now_ms.rem_euclid(86_400_000)
 }
 

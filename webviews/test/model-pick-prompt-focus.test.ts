@@ -20,7 +20,6 @@ import {
   highlightOtherModel,
   finishModelClick,
 } from "./support/compactModelMenu";
-import { COMPOSER_MD, MODEL_PICKER } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("model-pick-prompt-focus.test.ts", async () => {
   setDefaultTimeout(280_000);
@@ -54,7 +53,7 @@ await requireBrowserLane("model-pick-prompt-focus.test.ts", async () => {
       name: "chat composer",
       entry: "agent-pane.composer",
       variant: "quiet-chips",
-      prompt: COMPOSER_MD,
+      prompt: ".acpmux-composer-box .acpmux-md",
     },
     { name: "New Tab composer", entry: "agent-pane.new-tab", variant: "reasoning-chip", prompt: ".nt-field" },
   ];
@@ -80,7 +79,7 @@ await requireBrowserLane("model-pick-prompt-focus.test.ts", async () => {
     await vite?.close();
   });
 
-  const MODEL = MODEL_PICKER;
+  const MODEL = ".acpmux-model .acpmux-picker-button";
   const QUICK = COMPACT_MODEL_MENU;
   const QUICK_ROW = OTHER_MODEL_ROW;
 
@@ -143,10 +142,7 @@ await requireBrowserLane("model-pick-prompt-focus.test.ts", async () => {
   const expectPickedModel = async (page: Page, stage: Stage, name: string) => {
     // New Tab owns its selection locally. The chat fixture uses a static preview snapshot;
     // model-menu-compact.test.tsx separately asserts the model dispatch for a live chat.
-    // The page also keeps the chat view built and hidden under it (#44638), with its own model
-    // button: read the New Tab composer's.
-    if (stage.entry === "agent-pane.new-tab")
-      expect(await page.locator(`.nt-composer ${MODEL}`).textContent()).toContain(name);
+    if (stage.entry === "agent-pane.new-tab") expect(await page.locator(MODEL).textContent()).toContain(name);
   };
 
   for (const [engine] of engines)

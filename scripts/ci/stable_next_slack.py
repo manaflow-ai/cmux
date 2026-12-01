@@ -29,15 +29,6 @@ import os
 import sys
 import urllib.error
 import urllib.request
-from pathlib import Path
-
-# stable-next.yml may run this with -I, which leaves its own directory off sys.path.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import deadline_http  # noqa: E402  - every call's transport: a call ends within its bound, whatever the peer does
-
-# The whole-call bound of one GitHub or Slack call. Slack is a report, never a gate: a stalled peer costs the
-# job this long and no longer (urlopen's timeout bounded each read, not the call).
-HTTP_BOUND = 30
 
 # Gate order and plain names, as people read them in Slack.
 LANES = [
@@ -159,8 +150,8 @@ def github(path: str) -> object:
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     request = urllib.request.Request(f"{api}{path}", headers={
         "Authorization": f"Bearer {os.environ.get('GITHUB_TOKEN', '')}", "Accept": "application/vnd.github+json"})
-    _, body, _ = deadline_http.request(request, HTTP_BOUND, raise_errors=True)
-    return json.loads(body)
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
 
 
 def job_reasons(job: str, level: str = "failure") -> str:
@@ -175,8 +166,7 @@ def job_reasons(job: str, level: str = "failure") -> str:
             return ""
         return reasons(github(f"/repos/{repo}/check-runs/{found[-1]['id']}/annotations?per_page=50"), level)
     except Exception as error:  # noqa: BLE001 - a report never fails the run
-        from github_refusal import describe  # noqa: PLC0415 - a log line only
-        warn(f"annotations of {job}: {describe(error)}")
+        warn(f"annotations of {job}: {error}")
         return ""
 
 
@@ -186,8 +176,8 @@ def call(method: str, token: str, body: dict) -> dict:
     request = urllib.request.Request(
         f"{os.environ.get('SLACK_API_URL', 'https://slack.com/api')}/{method}", data=json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=utf-8"})
-    _, raw, _ = deadline_http.request(request, HTTP_BOUND, raise_errors=True)
-    answer = json.loads(raw)
+    with urllib.request.urlopen(request, timeout=30) as response:
+        answer = json.load(response)
     if not answer.get("ok"):
         raise RuntimeError(f"{method}: {answer.get('error', 'not ok')}")
     return answer

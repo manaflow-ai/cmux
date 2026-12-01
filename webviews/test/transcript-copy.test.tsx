@@ -2,7 +2,6 @@ import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { until } from "./support/until";
-import { settleReact } from "./support/domTeardown";
 
 // VirtualTranscript reaches into browser layout and the Pierre web components while rendering. Keep
 // this focused test's DOM harness local so it can exercise the real transcript without restoring the
@@ -25,7 +24,6 @@ const globalKeys = [
   "ResizeObserver",
   "requestAnimationFrame",
   "cancelAnimationFrame",
-  "CSS",
   "IS_REACT_ACT_ENVIRONMENT",
 ] as const;
 const saved = globalKeys.map((key) => [key, key in globals, globals[key]] as const);
@@ -50,9 +48,6 @@ Object.assign(globals, {
   },
   requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0) as unknown as number,
   cancelAnimationFrame: (handle: number) => clearTimeout(handle),
-  // The transcript's motion owner finds a row by CSS.escape(rowId) (#50251) when a fold opens; jsdom has no
-  // CSS namespace, so this harness lends the browser's escape for the ids it draws.
-  CSS: { escape: (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, (char) => `\\${char}`) },
   IS_REACT_ACT_ENVIRONMENT: true,
 });
 const domClasses = Object.getOwnPropertyNames(dom.window).filter(
@@ -144,8 +139,7 @@ const conversation: AcpmuxRow[] = [
 ];
 const expectedCopy = "first prompt\n\nsecond reply\n\nRun tests\nok";
 
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   for (const [key, had, value] of saved) {
     if (had) globals[key] = value;
     else delete globals[key];

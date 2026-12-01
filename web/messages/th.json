@@ -200,10 +200,7 @@
     "signupPendingBody": "หากคุณมีบัญชีอยู่แล้ว ให้เข้าสู่ระบบด้วยวิธีที่คุณใช้ก่อนหน้านี้ หากเพิ่งสร้างบัญชี ให้ยืนยันอีเมลก่อนเข้าสู่ระบบ",
     "genericTitle": "ไม่สามารถลงชื่อเข้าใช้ได้",
     "genericBody": "โปรดลองอีกครั้ง หากยังมีปัญหา โปรดติดต่อฝ่ายสนับสนุน",
-    "backToSignIn": "กลับไปที่การลงชื่อเข้าใช้",
-    "chatgptLinkTitle": "ลงชื่อเข้าใช้หนึ่งครั้งเพื่อเชื่อมต่อ ChatGPT",
-    "chatgptLinkBody": "อีเมลนี้มีบัญชี cmux อยู่แล้ว ลงชื่อเข้าใช้ด้วยวิธีที่คุณเคยใช้ แล้ว ChatGPT จะเชื่อมต่อกับบัญชีนั้น",
-    "chatgptEmailUnverifiedBody": "อีเมลในบัญชี ChatGPT ของคุณยังไม่ได้รับการยืนยัน โปรดยืนยันกับ OpenAI หรือลงชื่อเข้าใช้ด้วยวิธีอื่น"
+    "backToSignIn": "กลับไปที่การลงชื่อเข้าใช้"
   },
   "cloudPublicationAccess": {
     "title": "คุณไม่มีสิทธิ์เข้าถึง",
@@ -2510,7 +2507,7 @@
       "socketModeDesc": "Override โหมดการเข้าถึง (cmuxOnly, allowAll, off) รับ cmux-only/cmux_only และ allow-all/allow_all ด้วย",
       "workspaceIdDesc": "ตั้งอัตโนมัติ: workspace ID ปัจจุบัน",
       "surfaceIdDesc": "ตั้งอัตโนมัติ: surface ID ปัจจุบัน",
-      "termProgramDesc": "ตั้งเป็น cmux",
+      "termProgramDesc": "ตั้งเป็น ghostty",
       "termDesc": "ตั้งเป็น xterm-ghostty",
       "envCallout": "ค่า CMUX_SOCKET_MODE แบบเก่า full และ notifications ยังรับได้เพื่อความเข้ากันได้",
       "detectingCmux": "การตรวจจับ cmux",
@@ -3416,8 +3413,7 @@
       "darkArt": "ศิลปะโทนมืด",
       "museumIcons": "ผลงานชิ้นเอกในพิพิธภัณฑ์",
       "calm": "สงบ",
-      "dore": "โดเร",
-      "eastAsian": "จิตรกรรมเอเชียตะวันออก"
+      "dore": "โดเร"
     }
   },
   "deeplink": {
@@ -5503,9 +5499,7 @@
     "errorInvalidTotp": "รหัสยืนยันสองขั้นตอนนี้ไม่ถูกต้อง",
     "errorSignUpNotAllowed": "ขณะนี้ไม่สามารถสร้างบัญชีใหม่ได้",
     "errorPasskey": "การลงชื่อเข้าใช้ด้วยพาสคีย์ไม่สำเร็จ ลองอีกครั้งหรือใช้วิธีอื่น",
-    "errorGeneric": "เกิดข้อผิดพลาด โปรดลองอีกครั้ง",
-    "errorRedirectNotAllowed": "ที่อยู่ลงชื่อเข้าใช้ของบิลด์นี้ไม่ได้รับอนุญาตบน {backend}",
-    "backendDevelopment": "แบ็กเอนด์สำหรับพัฒนา"
+    "errorGeneric": "เกิดข้อผิดพลาด โปรดลองอีกครั้ง"
   },
   "MobileRelease106": {
     "title": "มีอะไรใหม่ใน 1.0.6",
@@ -5541,15 +5535,5 @@
     "unavailableTitle": "ไม่สามารถยืนยันการลงชื่อเข้าใช้ของคุณได้",
     "unavailableBody": "ผู้ให้บริการลงชื่อเข้าใช้ของเรามีผู้ใช้จำนวนมาก โปรดรอสักครู่แล้วเปิดคำเชิญอีกครั้ง คุณไม่ต้องลงชื่อเข้าใช้ใหม่",
     "retry": "ลองอีกครั้ง"
-  },
-  "connected": {
-    "title": "คุณลงชื่อเข้าใช้ {app} แล้ว",
-    "titleGeneric": "คุณลงชื่อเข้าใช้แล้ว",
-    "errorTitle": "ลงชื่อเข้าใช้ {app} ไม่สำเร็จ",
-    "errorTitleGeneric": "การลงชื่อเข้าใช้ยังไม่เสร็จสิ้น",
-    "body": "กลับไปที่ cmux เพื่อทำต่อ",
-    "errorBody": "กลับไปที่ cmux แล้วลองอีกครั้ง",
-    "button": "กลับไปที่ cmux",
-    "closeHint": "คุณปิดแท็บนี้ได้"
   }
 }

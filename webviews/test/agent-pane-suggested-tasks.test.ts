@@ -23,7 +23,6 @@
 //   chat. A Claude Code envelope has no chat to answer: no Reply.
 //
 // Real Chromium from Playwright; skipped where it is not installed (the hosted webviews job).
-import { ROW_METRIC } from "../src/agent-session/acpmux/rowMetric";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
@@ -217,7 +216,8 @@ await requireBrowserLane("agent-pane-suggested-tasks.test.ts", async () => {
     extra?: () => Record_[];
     width?: number;
   };
-  /// Inline Retry controls, which completed turns and received-message rows no longer expose.
+  /// The Retry buttons a page shows: under the person's prompts (the Messages view's), and anywhere
+  /// else (a turn's reply footer, where the transcript's Retry is).
   async function retryButtons(page: Page): Promise<{ prompts: number; elsewhere: number }> {
     return page.evaluate(() => {
       const shown = [...document.querySelectorAll('button[aria-label="Retry"]')].filter(
@@ -526,11 +526,6 @@ await requireBrowserLane("agent-pane-suggested-tasks.test.ts", async () => {
       emit(socket!, record("dequeued", { promptId }));
       emit(socket!, record("user_message", { text, client: "acpmux", promptId, _meta: { provenance } }));
       await drawn(page);
-      // The turn's end folds once (turnEndFold.ts): until that motion settles, an inert copy of the
-      // queued line fades out where it was (`acpmux-row--fold-ghost`). Read the chat at rest, as
-      // agent-pane-steer.test.ts does; counting during the fold saw that copy as a second line.
-      await page.locator("[data-turn-end-folding]").waitFor({ state: "detached", timeout: 5_000 });
-      expect(await page.locator(".acpmux-row--fold-ghost").count()).toBe(0);
       expect(await line.count()).toBe(1);
       expect(await page.locator("body").innerText()).not.toContain("Result from the suggested task");
       await page.close();
@@ -626,7 +621,7 @@ await requireBrowserLane("agent-pane-suggested-tasks.test.ts", async () => {
       expect(await card.locator(".cv-received__preview").innerText()).toBe("Step 1 of the landing report.");
       expect(
         await card.locator(":scope > .cv-agentmsg__line").evaluate((el) => el.getBoundingClientRect().height),
-      ).toBe(ROW_METRIC.height);
+      ).toBe(22);
       expect(await page.locator(".cv-received__body, .cv-received__show, [data-cut]").count()).toBe(0);
       const toggle = card.getByRole("button", { name: /Message from Grid fix/ });
       expect(await toggle.getAttribute("aria-expanded")).toBe("false");
@@ -971,12 +966,14 @@ await requireBrowserLane("agent-pane-suggested-tasks.test.ts", async () => {
       expect(order.first).toBeGreaterThanOrEqual(0);
       expect(order.footers.some((index) => index > order.first && index < order.second)).toBe(true);
       expect(await page.locator("body").innerText()).not.toContain("The date changed.");
-      // Resend belongs to the message menu; neither the person's footer nor the reminder adds it inline.
-      expect(await retryButtons(page)).toEqual({ prompts: 0, elsewhere: 0 });
+      // The last turn is the reminder's, which has no prompt of the person's to send again, so its
+      // footer offers no Retry. The person's one prompt keeps one, on its own turn's footer
+      // (cmux#34779: Retry is the reply footer's, never the prompt bubble's).
+      expect(await retryButtons(page)).toEqual({ prompts: 0, elsewhere: 1 });
       await page.close();
     });
 
-    test("another agent's message and the person's own prompt offer no inline Retry", async () => {
+    test("another agent's message offers no Retry: the person's own prompt keeps the chat's one", async () => {
       const text = [
         '<cross-session-message from="uds:/tmp/cc-socks/72618.sock" from-name="leoli-fb" from-mode="bypass">',
         "Please review #123.",
@@ -994,9 +991,10 @@ await requireBrowserLane("agent-pane-suggested-tasks.test.ts", async () => {
       });
       await page.getByText("Reviewing #123 now.").first().waitFor({ timeout: 10_000 });
       await hoverLine(incoming(page).last());
-      // A received message must not introduce an inline resend control on either turn.
+      // Only a prompt of the person's own draws Retry (turns.ts isRetryablePrompt, cmux#34779): the
+      // message line and its turn's footer draw none, and the person's prompt keeps the one Retry.
       expect(await incoming(page).last().getByRole("button", { name: "Retry", exact: true }).count()).toBe(0);
-      expect(await retryButtons(page)).toEqual({ prompts: 0, elsewhere: 0 });
+      expect(await retryButtons(page)).toEqual({ prompts: 1, elsewhere: 0 });
       await page.close();
     });
 
@@ -1015,8 +1013,9 @@ await requireBrowserLane("agent-pane-suggested-tasks.test.ts", async () => {
         ],
       });
       await page.getByText("The build is done.").first().waitFor({ timeout: 10_000 });
-      // The notification is not a resend target, and the person's prompt has no inline fallback.
-      expect(await retryButtons(page)).toEqual({ prompts: 0, elsewhere: 0 });
+      // Only the person's one prompt has a Retry; the notification's turn offers none. Its turn's
+      // footer draws nothing at rest here, so the prompt keeps it (turns.ts retryPlacement, cmux#34779).
+      expect(await retryButtons(page)).toEqual({ prompts: 1, elsewhere: 0 });
       await page.close();
     });
 

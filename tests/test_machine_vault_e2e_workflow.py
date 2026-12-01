@@ -3,10 +3,10 @@
 
 The workflow holds the repo's dev stack account and the team's Claude subscription login, adds a macOS
 user and opens ssh to it, so these hold for good: manual dispatch only; feat-cmux-next only; top-level
-`permissions: contents: read` and nothing else; the two stack secrets reach exactly one step, through `env`;
+`permissions: contents: read` and nothing else; the three secrets reach exactly one step, through `env`;
 no Anthropic API key at all, and the Claude login never goes to the vault (only to the user's ssh stdin);
-no `set -x`; the platform origin is development's; the runner is an ephemeral Blacksmith macOS VM named
-as a literal label (never a runner variable or a RUNNER_POOLS pool, which can name a persistent Mac); the channel must contain the
+no `set -x`; the platform origin is development's; the runner is an ephemeral Blacksmith macOS VM read
+from RUNNER_POOLS (never a runner variable that can name a persistent Mac); the channel must contain the
 vault's merge before any secret is in reach; the user, its keychain and its ssh key are made before the
 secrets and removed under `always()`; the evidence check and upload run under `always()`, the upload only
 when the check found the evidence clean; nothing else is uploaded.
@@ -22,13 +22,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
-
 WORKFLOW = ROOT / ".github/workflows/machine-vault-e2e.yml"
 SCRIPT = ROOT / "scripts/cmux-next/machine-vault-e2e.ts"
 DEV = "https://cmux-platform-development.debussy.workers.dev"
-RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}"
+RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}"
 RUN_STEP = "Vault, join, agent and cleanup"
 VAULT_MERGE = "4cfaaa8d3891d43b3e237c70b0dbf701feb92de2"
 MACHINE_ADD_MERGE = "657906ec79ebd3704cdf6be709e3a206be438754"
@@ -56,15 +53,15 @@ class MachineVaultE2EWorkflow(unittest.TestCase):
     def test_manual_dispatch_only(self) -> None:
         self.assertEqual(list(load()["on"].keys()), ["workflow_dispatch"])
         inputs = load()["on"]["workflow_dispatch"]["inputs"]
-        self.assertEqual(sorted(inputs), ["acpmux_ref", "bench", "calls", "join_channel", "name", "share", "share_install", "suite"])
-        # Always the model stub: no input brings back a real model (Leo, 11-30: "remove all the true calls to models").
+        self.assertEqual(sorted(inputs), ["join_channel", "model"])
+        # The model stub by default; the team's login only on a model: real dispatch (the canary).
+        self.assertEqual((inputs["model"]["default"], inputs["model"]["options"]), ("stub", ["stub", "real"]))
         self.assertEqual(inputs["join_channel"]["default"], "feat-cmux-next")
-        self.assertEqual((inputs["suite"]["default"], inputs["suite"]["options"]), ("machine-vault", ["billing", "machine-join", "machine-vault"]))
 
     def test_feat_cmux_next_only(self) -> None:
         job = load()["jobs"]["e2e"]
-        self.assertEqual(job["if"], "github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault'")
-        self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "cmux-next-vm-image-dev", "deployment": "false"})
+        self.assertEqual(job["if"], "github.ref == 'refs/heads/feat-cmux-next'")
+        self.assertEqual(job["environment"], {"name": "cmux-next-vm-image-dev", "deployment": "false"})
         self.assertIn("refs/heads/feat-cmux-next", steps()[0]["run"])
         self.assertIn("exit 1", steps()[0]["run"])
 
@@ -80,7 +77,7 @@ class MachineVaultE2EWorkflow(unittest.TestCase):
         self.assertIn('"$got" != "$want"', cli["run"])
         self.assertIn("ahead", cli["run"])
         self.assertLess(names().index("Download the published cmux CLI"), names().index(RUN_STEP))
-        text = str(load()["jobs"]["e2e"])
+        text = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("cargo build", text)
         self.assertNotIn("setup-cmux-tui-rust", text)
 
@@ -91,20 +88,15 @@ class MachineVaultE2EWorkflow(unittest.TestCase):
             self.assertNotIn("permissions", job, name)
 
     def test_secrets_reach_one_step_through_env(self) -> None:
-        self.assertEqual(len(re.findall(r"\bsecrets\.[A-Z]", str(load()["jobs"]["e2e"]))), 2)
-        self.assertEqual(workflow_jobs.secret_names(load()["jobs"]["e2e"]),
-                         {"CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD"})
-        selected = workflow_jobs.copy_job(load()["jobs"]["e2e"], {"steps": workflow_jobs.DROP})
-        self.assertEqual(workflow_jobs.secret_names(selected), set())
-        holders = [s for s in steps() if workflow_jobs.secret_names(s)]
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r"\bsecrets\.[A-Z]", text)), 3)
+        holders = [s for s in steps() if re.search(r"\$\{\{\s*secrets\.", str(s))]
         self.assertEqual([s["name"] for s in holders], [RUN_STEP])
         run = holders[0]
         self.assertEqual(run["env"]["CMUX_UITEST_STACK_EMAIL"], "${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}")
         self.assertEqual(run["env"]["CMUX_UITEST_STACK_PASSWORD"], "${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}")
-        # No model login reaches the run: the stub always answers, with a login the script makes up.
-        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", run["env"])
-        self.assertEqual(run["env"]["MODEL_STUB_URL"], "${{ steps.stub.outputs.url }}")
-        self.assertNotIn("if", next(s for s in steps() if s.get("id") == "stub"))
+        # The subscription login reaches the run only on a model: real dispatch (the canary).
+        self.assertEqual(run["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "${{ inputs.model == 'real' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}")
         self.assertNotIn("secrets", run["run"])
         self.assertNotIn("CMUX_UITEST_STACK", run["run"])
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", run["run"])
@@ -133,37 +125,24 @@ class MachineVaultE2EWorkflow(unittest.TestCase):
         self.assertIn('"the output holds the Claude login"', script)
 
     def test_one_run_at_a_time(self) -> None:
-        self.assertNotIn("concurrency", load())
-        self.assertEqual(load()["jobs"]["e2e"]["concurrency"], {"group": "machine-vault-e2e", "cancel-in-progress": "false"})
+        self.assertEqual(load()["concurrency"], {"group": "machine-vault-e2e", "cancel-in-progress": "false"})
         self.assertIn("is already in this account's vault", SCRIPT.read_text(encoding="utf-8"))
-
-    def test_suite_gates_are_disjoint(self) -> None:
-        jobs = load()["jobs"]
-        self.assertEqual(
-            {name: job["if"] for name, job in jobs.items()},
-            {
-                "e2e": "github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault'",
-                "billing": "github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'billing'",
-                "machine_join": "github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-join'",
-            },
-        )
 
     def test_no_xtrace(self) -> None:
         for s in steps():
             self.assertNotRegex(s.get("run", ""), r"set -[a-z]*x|set -o xtrace|bash -x")
 
     def test_development_origin_only(self) -> None:
-        document = load()
-        self.assertEqual(workflow_jobs.effective_env(document, document["jobs"]["e2e"])["HUB_ORIGIN"], DEV)
+        job = load()["jobs"]["e2e"]
+        self.assertEqual(job["env"]["HUB_ORIGIN"], DEV)
         script = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(f'export const DEV_PLATFORM = "{DEV}"', script)
         self.assertIn("if (opts.origin !== DEV_PLATFORM)", script)
 
     def test_ephemeral_macos_runner(self) -> None:
         job = load()["jobs"]["e2e"]
-        cells = workflow_jobs.runs_on_cells(job)
-        self.assertEqual(cells, [RUNS_ON])
-        self.assertNotRegex("\n".join(cells), r"vars\.")
+        self.assertEqual(job["runs-on"], RUNS_ON)
+        self.assertNotRegex(job["runs-on"], r"vars\.(?!RUNNER_POOLS)")
         self.assertIn("timeout-minutes", job)
 
     def test_channel_must_carry_the_vault_before_secrets(self) -> None:

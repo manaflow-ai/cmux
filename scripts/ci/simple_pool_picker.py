@@ -16,13 +16,6 @@ a busy mini waits for the rescue (two rounds of CI_PR_POOL_QUEUE_ROUNDS).
 
 A run placed on an owned pool names a Blacksmith `retry_runner`, the pool
 github-actions[bot]'s rescue attempt 3 moves its jobs to (ci-macos.yml).
-
-Admission by expected wait (cmuxterm-hq#16113 step 3): an owned pool the
-overflow probe's verdict in RUNNER_POOLS `_admission` (scripts/ci/expected_wait.py)
-calls saturated, (queued + running) / runners x p50 run time over 5 minutes, is
-skipped and the run takes the next rung. Only a verdict at most VERDICT_MAX_MINUTES
-old counts; none, a stale one or an unreadable RUNNER_POOLS changes nothing.
-Nightly and promote runs never skip (they never take Blacksmith).
 """
 
 from __future__ import annotations
@@ -105,10 +98,6 @@ RESERVED = re.compile(r"(?:release|nightly)", re.IGNORECASE)
 # running count says. 2026-10-27: blacksmith-12vcpu-macos-26 had 44 jobs queued (oldest 396 min)
 # and 0 running, so it read as 5 free slots, and nightly 40452273751's verify jobs went there.
 BLACKSMITH_STALL_MINUTES = 10
-# An expected-wait verdict older than this (the probe runs every 10 minutes) decides nothing.
-VERDICT_MAX_MINUTES = 30
-# Bands an admission verdict never moves off an owned pool: the nightly and promote paths never use Blacksmith.
-ADMISSION_EXEMPT_BANDS = frozenset({PRIORITY_NIGHTLY, PRIORITY_PROMOTE})
 # Owned classes in preference order, as pr_runner_pool.RUN_CLASSES.
 RUN_CLASSES = ("std", "light", "xl")
 # glaeda-[root-|side-|gui-]<class>-xcode-<version>: one family of labels on the same machines.
@@ -220,8 +209,6 @@ class State:
     fallback: str = BLACKSMITH[1]
     gui_required: bool = False
     band: str = PRIORITY_SIDE_JOB
-    # Owned labels whose expected wait is over the admission target (saturated_labels()).
-    saturated: frozenset[str] = frozenset()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -269,8 +256,6 @@ def pick(state: State | Mapping[str, Any]) -> Choice:
             # AWS is deliberately compile-only until its console login is
             # reliable. Keep GUI suites on a pool that advertises a GUI token.
             if state.gui_required and _owned_namespace(pool.label) == "aws":
-                continue
-            if pool.label in state.saturated and state.band not in ADMISSION_EXEMPT_BANDS:
                 continue
             if fits(pool):
                 retry = _retry_label(state, pool)
@@ -420,32 +405,6 @@ class LiveState:
         return snapshot
 
 
-def routable_xcode_app(xcode_app: str, raw_slots: str | None) -> tuple[str, str]:
-    """The PR Xcode pin to route on, and a warning when it differs from the configured one.
-
-    Mirrors pr_runner_pool.routable_xcode_app(): when CI_OWNED_POOL_SLOTS names owned pools and none
-    carries the pin's Xcode, the version with the most machines (newest on a tie) wins, so a stale
-    vars.CMUX_CI_XCODE_APP_PR cannot leave every owned pool unroutable (2026-11-28: pin 27.2, slots 26.6).
-    """
-    configured = XCODE_VERSION.search(xcode_app or "")
-    if not configured:
-        return xcode_app, ""
-    machines: dict[str, int] = {}
-    for label, count in _slots(raw_slots).items():
-        match = OWNED_FAMILY.fullmatch(label)
-        if match:
-            version = match.group("version")
-            machines[version] = machines.get(version, 0) + count
-    wanted = _version_key(configured.group("version"))
-    if not machines or any(_version_key(version) == wanted for version in machines):
-        return xcode_app, ""
-    version = max(machines, key=lambda item: (machines[item], _version_key(item)))
-    routed = f"/Applications/Xcode_{version}.app"
-    return routed, (f"CMUX_CI_XCODE_APP_PR pins Xcode {configured.group('version')}, but CI_OWNED_POOL_SLOTS "
-                    f"names owned pools only for Xcode {', '.join(sorted(machines, key=_version_key))}; "
-                    f"routing on {routed} (the pools' labels) until the variable is moved")
-
-
 def _slots(raw: str | None) -> dict[str, int]:
     """Parse positive, valid owned-pool capacities from CI configuration."""
     try:
@@ -511,9 +470,7 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
 
     owned: list[Pool] = []
     if runners is not None:
-        xcode_app, drift = routable_xcode_app(env.get("CMUX_CI_XCODE_APP_PR", ""), env.get("CI_OWNED_POOL_SLOTS"))
-        if drift:
-            print(f"::warning title=CMUX_CI_XCODE_APP_PR::{drift}", file=sys.stderr)
+        xcode_app = env.get("CMUX_CI_XCODE_APP_PR", "")
         labels = {label for label in _slots(env.get("CI_OWNED_POOL_SLOTS"))
                   if owned_matches_xcode(label, xcode_app)}
         # Only the configured class pools: a runner can carry an owned-looking
@@ -532,14 +489,14 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
             owned_entry = pools.get(label) if isinstance(pools, Mapping) else {}
             queued_bands = owned_entry.get("queued_bands", {}) if isinstance(owned_entry, Mapping) else {}
             owned.append(Pool(label, len(online), len(online) - idle, queued, free=free,
-                               xcode_app=owned_xcode_app(label, xcode_app),
+                               xcode_app=owned_xcode_app(label, env.get("CMUX_CI_XCODE_APP_PR", "")),
                                queued_bands=queued_bands if isinstance(queued_bands, Mapping) else {}))
     age = snapshot_age(snapshot)
     gone = dead_macos_26(snapshot)
     counts = {label: {"running": count(label, "running"), "queued": count(label, "queued"),
                       "reserved": count(label, "reserved_queued"),
                       "stalled": blacksmith_stalled(count(label, "queued"), count(label, "oldest_queued_minutes"), age)
-                      or label in gone or large_backed_up(label, count(label, "queued"))}
+                      or label in gone}
               for label in BLACKSMITH}
     blacksmith = tuple(Pool(label, CAPACITY[label], **counts[label],
                             xcode_app=env.get("CMUX_CI_XCODE_APP_MACOS_15", "") if label == BLACKSMITH[2] else "",
@@ -553,31 +510,7 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
                  (env.get("CI_PR_POOL_OVERFLOW") or "1") != "0", fallback,
                  gui_required=(env.get("CMUX_CI_GUI_REQUIRED") == "true"
                                or env.get("RUN_FULL_SUITE") == "true" or env.get("RUN_UNIT_SUITE") == "true"),
-                 band=band, saturated=saturated_labels(env.get("RUNNER_POOLS")))
-
-
-def saturated_labels(raw: str | None, now: Any = None) -> frozenset[str]:
-    """The labels RUNNER_POOLS' `_admission` verdict calls saturated, when it is at most VERDICT_MAX_MINUTES old.
-
-    Missing, malformed, undated, stale or future verdicts name none: the pick is as it was without one."""
-    import datetime as dt
-
-    try:
-        value = json.loads(raw or "{}")
-    except (TypeError, ValueError):
-        return frozenset()
-    verdict = value.get("_admission") if isinstance(value, dict) else None
-    if not isinstance(verdict, dict) or not isinstance(verdict.get("pools"), dict):
-        return frozenset()
-    try:
-        at = dt.datetime.fromisoformat(str(verdict.get("at") or "").replace("Z", "+00:00"))
-    except ValueError:
-        return frozenset()
-    now = now or dt.datetime.now(dt.timezone.utc)
-    if at.tzinfo is None or not (now - dt.timedelta(minutes=VERDICT_MAX_MINUTES) <= at <= now + dt.timedelta(minutes=1)):
-        return frozenset()
-    return frozenset(label for label, entry in verdict["pools"].items()
-                     if isinstance(label, str) and isinstance(entry, dict) and entry.get("saturated") is True)
+                 band=band)
 
 
 def snapshot_age(snapshot: Mapping[str, Any] | None) -> float:
@@ -658,45 +591,12 @@ def blacksmith_dead(snapshot: Mapping[str, Any] | None, label: str, now: Any = N
 
 
 def dead_macos_26(snapshot: Mapping[str, Any] | None, now: Any = None) -> set[str]:
-    """The Blacksmith macOS 26 labels (BLACKSMITH's first two) the snapshot shows dead (blacksmith_dead()). A dead
-    label counts as stalled (Pool.stalled): the stall rule alone reads a dead label whose queue was cleared as free
-    slots.
-
-    While one label shows life, the other's showing nothing is enough. With both showing nothing, an idle healthy
-    label looks dead too (blacksmith_dead()), so only a label holding a job left waiting (stuck_queue()) is dead:
-    in a quiet hour both labels stay usable, and with both labels stuck every job stays on the owned route. Until
-    2026-11-17 both dead read as none dead, and a dead label's free-looking slots took jobs and the retry label."""
+    """The Blacksmith macOS 26 labels (BLACKSMITH's first two) the snapshot shows dead (blacksmith_dead()), or none
+    when it shows both dead: with no label showing life it says nothing to choose by. A dead label counts as
+    stalled (Pool.stalled): the stall rule alone reads a dead label whose queue was cleared as free slots."""
     labels = set(BLACKSMITH[:2])
     out = {label for label in labels if blacksmith_dead(snapshot, label, now)}
-    return out if out < labels else {label for label in out if stuck_queue(snapshot, label)}
-
-
-def stuck_queue(snapshot: Mapping[str, Any] | None, label: str) -> bool:
-    """Whether the snapshot shows `label` holding a queued job that waited BLACKSMITH_STALL_MINUTES when the
-    snapshot was made (its own figure, not aged by now: the wait it saw went unserved then). A job queued a minute
-    before the snapshot says nothing yet; a moving label starts one in a few minutes."""
-    pools = snapshot.get("pools") if isinstance(snapshot, Mapping) else None
-    entry = pools.get(label) if isinstance(pools, Mapping) else None
-    if not isinstance(entry, Mapping):
-        return False
-    try:
-        return int(entry.get("queued", 0)) > 0 and float(entry.get("oldest_queued_minutes", 0)) >= BLACKSMITH_STALL_MINUTES
-    except (TypeError, ValueError):
-        return False
-
-
-# One job queued on the 12vcpu label already means it has no idle host: it is served by one Blacksmith macOS host
-# (single-host-fallbacks.json), the capacity of 5 above is a count the picker assumes, not one the vendor grants.
-# 2026-11-29: compile admission 141274494514 (run 46239994547) waited 19.6 min there while a 6vcpu job of the same
-# run started in 49 s, and the 10 jobs fanned out behind it waited up to 18 min. The picker counted a free slot
-# (capacity - running, queued ignored) and gave it the whole run or the borrowed compile.
-LARGE_BACKED_UP_QUEUED = 1
-
-
-def large_backed_up(label: str, queued: int) -> bool:
-    """Whether `label` is the 12vcpu one and has a queued job: no room for a new run, a last resort only (the pool is
-    routed around, never switched off: an all-backed-up snapshot still picks it, as for any stalled label)."""
-    return label == BLACKSMITH[0] and queued >= LARGE_BACKED_UP_QUEUED
+    return set() if out >= labels else out
 
 
 def blacksmith_stalled(queued: int, oldest_queued_minutes: float, age: float = 0.0) -> bool:

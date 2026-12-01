@@ -50,20 +50,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import cmux_next_route as route_mod  # noqa: E402
 
 CMUX_CI = "~/.local/bin/cmux-ci"  # unquoted in the step line, so bash expands ~
-
-
-def _pinned_xcode_app(pins: Path = ROOT / "scripts" / "ci" / "xcode-pins.txt") -> str:
-    """The Xcode the newest macOS row of scripts/ci/xcode-pins.txt names (27.2 fleet-wide since 2026-11-27), as an app
-    path. A literal version here once held every gate step on workers that no longer carry it."""
-    rows = []
-    for line in pins.read_text().splitlines() if pins.is_file() else []:
-        parts = line.split("#", 1)[0].split()
-        if len(parts) == 2 and parts[0].isdigit():
-            rows.append((int(parts[0]), parts[1]))
-    return f"/Applications/Xcode_{max(rows)[1]}.app" if rows else "/Applications/Xcode_27.2.app"
-
-
-XCODE_APP = _pinned_xcode_app()
+XCODE_APP = "/Applications/Xcode_26.6.app"
 CMUXNEXT_DIR = "Packages/macOS/CmuxNext"
 RUST_WORKSPACE_FILES = ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml")
 # The cmux-ci controller's ci-step limits (hq build-fleet/cmd/controller/ci_step.go): at most
@@ -103,24 +90,6 @@ def suite_steps(names: list[str], head: str, lane: str) -> list[str]:
 
 def git(*args: str) -> str:
     return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True, text=True).stdout.strip()
-
-
-def refresh_base(root, ref: str) -> str:
-    """Fetch REF (origin/feat-cmux-next) before this branch's own change is measured from where HEAD meets it: a clone's
-    copy older than a base the branch merged counts that base's files as the branch's own. One shared fetch
-    (scripts/cmux-next/push_range.py refresh_base, the pre-push gate's); a failed fetch is said on stderr."""
-    import importlib.util
-    push_range = Path(__file__).resolve().parent / "push_range.py"
-    spec = importlib.util.spec_from_file_location("cmux_next_push_range_fresh", push_range)
-    module = sys.modules.get(spec.name)
-    if module is None:
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-    note = module.refresh_base(Path(root), ref)
-    if note:
-        print(f"gate-plan: {note.lstrip('; ')}", file=sys.stderr)
-    return note
 
 
 # A test target with more test files than this runs only the suites the change names: a whole
@@ -208,13 +177,6 @@ def pushed(head: str) -> bool:
                for ref in refs)
 
 
-def own_change(base_ref: str) -> tuple[str, list[str]]:
-    """(where HEAD meets BASE_REF, the paths HEAD changes since), BASE_REF fetched first (refresh_base)."""
-    refresh_base(ROOT, base_ref)
-    base = git("merge-base", base_ref, "HEAD")
-    return base, [p for p in git("diff", "--name-only", "--no-renames", base, "HEAD").splitlines() if p]
-
-
 def hq_root() -> Path:
     if os.environ.get("HQ_ROOT"):
         return Path(os.environ["HQ_ROOT"])
@@ -248,7 +210,8 @@ def main(argv: list[str]) -> int:
     if git("status", "--porcelain", "--untracked-files=no"):
         print("gate-plan: tracked changes are not committed; the plan covers HEAD only", file=sys.stderr)
     head = git("rev-parse", "HEAD")
-    base, changed = own_change(args.base)
+    base = git("merge-base", args.base, "HEAD")
+    changed = [p for p in git("diff", "--name-only", "--no-renames", base, "HEAD").splitlines() if p]
     if not changed:
         raise SystemExit(f"gate-plan: HEAD has no change against {args.base}")
 

@@ -8,18 +8,11 @@
 // An update that needs sudo shows its exact command instead of a button.
 // Accounts (`_acpmux/accounts`, when the daemon has it): a provider row says "Authenticated · <plan>"
 // for the CLI's own login and lists every account routing may use under it (ProviderAccounts).
-// Logins done right (Leo, 2026-11-22: "we want that for anywhere and everywhere we have codex stuff,
-// and extremely convieniently tightly integrated claude stuff ... this is simply logins, done
-// righr."): on a host that signs in in place (useSettingsSignIn), a Codex or Claude row's Sign In
-// and its accounts' Sign In and Add account show the sign-in card under the row (the code, the
-// provider's page beside the window) instead of a terminal tab; an older daemon still gets the tab.
 import { useCallback, useEffect, useId } from "react";
 import { Button } from "../../../ui/Button";
-import { Switch } from "../../../ui/Switch";
 import { agentDisplayName } from "../../../agent-session/acpmux/agents";
-import { installName, oneRowPerInstall } from "../../../agent-session/acpmux/harnessInstalls";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useRowState, useSettingsState, useStore } from "../context";
+import { useSettingsState, useStore } from "../context";
 import {
   accountRows,
   accountsFor,
@@ -34,11 +27,6 @@ import {
 import type { HarnessRow, HarnessesState, ProviderAccount } from "../ops";
 import { locale, t } from "../strings";
 import { ProviderAccounts } from "./ProviderAccounts";
-import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
-import { useSettingsSignIn } from "./useSettingsSignIn";
-
-/** The account families the in-place card signs a harness row in to. */
-const CARD_FAMILIES = new Set(["codex", "claude"]);
 
 const SOURCES = new Set(["managed", "user-file", "cmux-json", "registry", "path", "config"]);
 
@@ -56,13 +44,9 @@ function jobText(job: NonNullable<HarnessesState["jobs"]>[number]): string {
   return t("settingsWindow.harnesses.jobUnknown");
 }
 
-/** Whether a row has an update card: outdated, both versions known, and a way to update it. */
-const hasUpdate = (row: HarnessRow): boolean => !!row.outdated && !!row.version && !!row.latest && !!row.update;
-
 function HarnessUpdateCard({ row, harnesses }: { row: HarnessRow; harnesses: HarnessesState | null }) {
   const store = useStore();
-  // A profile that runs another agent's binary (acpmux's `cmux` runs `claude`) is named for it.
-  const name = installName(row, (id) => row.name ?? agentDisplayName(id));
+  const name = row.name ?? agentDisplayName(row.id);
   const safeUpdate = offersUpdate(row);
   const titleId = useId();
   const unsettled = updateUnsettled(harnesses, row.id);
@@ -114,15 +98,6 @@ function Row({ row, family }: { row: HarnessRow; family: string | null }) {
   const terminal = row.kind === "terminal";
   // Every row has a Check and a Sign In: each names its harness for assistive tech.
   const titleId = useId();
-  // A finished sign-in reads the row's health again, so "Signed out" goes with it.
-  const signIn = useSettingsSignIn(() => void store.runHarnesses({ action: "refresh", recheck: true }));
-  const cardFamily = signIn.inPlace && family && CARD_FAMILIES.has(family) ? (family as "codex" | "claude") : null;
-  const signInRow = () => {
-    const inTerminal = () => void store.runHarnesses({ action: "signIn", id: row.id });
-    // The CLI's own login is the row's: the card signs that account in, where the CLI keeps it.
-    if (cardFamily && primary) signIn.begin(cardFamily, primary.id, inTerminal);
-    else inTerminal();
-  };
   return (
     <div className="row accounts-row" data-harness={row.id}>
       <div className="row-main">
@@ -161,14 +136,16 @@ function Row({ row, family }: { row: HarnessRow; family: string | null }) {
           )}
           {row.update && !row.update.elevated && (
             <label className="row-help harness-auto">
-              <Switch
-                size="sm"
+              <input
+                type="checkbox"
                 data-harness-auto=""
                 aria-label={t("settingsWindow.harnesses.autoUpdate")}
                 checked={row.autoUpdate ?? false}
                 aria-describedby={titleId}
-                onCheckedChange={(on) => void store.runHarnesses({ action: "autoUpdate", id: row.id, on })}
-              />
+                onChange={(event) =>
+                  void store.runHarnesses({ action: "autoUpdate", id: row.id, on: event.currentTarget.checked })
+                }
+              />{" "}
               {t("settingsWindow.harnesses.autoUpdate")}
             </label>
           )}
@@ -215,7 +192,7 @@ function Row({ row, family }: { row: HarnessRow; family: string | null }) {
                 className="button"
                 data-harness-action="signIn"
                 aria-describedby={titleId}
-                onClick={signInRow}
+                onClick={() => void store.runHarnesses({ action: "signIn", id: row.id })}
               >
                 {t("settingsWindow.harnesses.signIn")}
               </Button>
@@ -223,14 +200,7 @@ function Row({ row, family }: { row: HarnessRow; family: string | null }) {
           )}
         </div>
       </div>
-      {signIn.running && (
-        <div className="harness-sign-in" data-harness-sign-in={signIn.running.family}>
-          <DeviceSignInCard family={signIn.running.family} view={signIn.running.view} look="inline" {...signIn.card} />
-        </div>
-      )}
-      {family && accounts && accounts.length > 0 && (
-        <ProviderAccounts family={family} accounts={accounts} {...(cardFamily ? { signIn } : {})} />
-      )}
+      {family && accounts && accounts.length > 0 && <ProviderAccounts family={family} accounts={accounts} />}
     </div>
   );
 }
@@ -238,8 +208,6 @@ function Row({ row, family }: { row: HarnessRow; family: string | null }) {
 export function HarnessesCard() {
   const store = useStore();
   const { harnesses } = useSettingsState();
-  const { value: previewFeatures } = useRowState("labs.previewFeatures");
-  const showUpdateCard = previewFeatures === true;
   const outdated = updatable(harnesses);
   const families = accountRows(harnesses);
   const checked = newestCheck(harnesses);
@@ -248,10 +216,7 @@ export function HarnessesCard() {
   // a harness installed since the last visit shows.
   const mounted = useCallback(
     (node: HTMLElement | null) => {
-      if (!node) return;
-      void store.runHarnesses({ action: "refresh" });
-      // Whether the host signs in in place (`accounts.signInAccounts`): the rows' Sign In use the card.
-      void store.refreshAccounts();
+      if (node) void store.runHarnesses({ action: "refresh" });
     },
     [store],
   );
@@ -306,10 +271,9 @@ export function HarnessesCard() {
           </Button>
         )}
       </div>
-      {showUpdateCard && harnesses && !harnesses.problem && (
+      {harnesses && !harnesses.problem && (
         <div className="harness-update-cards" data-harness-update-cards="">
-          {/* One card per installed binary: two profiles that run one are one update (msg 42278). */}
-          {oneRowPerInstall(harnesses.harnesses.filter(hasUpdate)).map((row) => (
+          {harnesses.harnesses.map((row) => (
             <HarnessUpdateCard key={row.id} row={row} harnesses={harnesses} />
           ))}
         </div>

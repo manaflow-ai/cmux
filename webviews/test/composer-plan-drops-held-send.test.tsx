@@ -7,13 +7,10 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
+import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import type { UploadResult } from "../src/agent-session/acpmux/cloudUploads";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
 const MIB = 1024 * 1024;
 /// Each screenshot's preview: under the 1.5 MiB image budget, so twenty of them exceed the prompt's.
@@ -95,7 +92,11 @@ afterEach(() => {
 
 afterAll(async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 function Chips() {
@@ -171,10 +172,7 @@ test("a bare /plan drops a send waiting for originals: it never goes on its own 
   const field = host.querySelector<HTMLElement>('[role="combobox"]')!;
 
   // Twenty screenshots pasted: each is its preview chip at once while its original still uploads.
-  const files = Array.from(
-    { length: 20 },
-    (_, index) => new File([`png ${index}`], `Shot ${index}.png`, { type: "image/png" }),
-  );
+  const files = Array.from({ length: 20 }, (_, index) => new File(["png"], `Shot ${index}.png`, { type: "image/png" }));
   const event = new dom.window.Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", {
     value: { files, types: ["Files"], getData: () => "" },

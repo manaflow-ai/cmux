@@ -42,8 +42,7 @@ div.cv-agent-activity__control:has(> .cv-agent-activity__sentence > .cv-agent-ta
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A sender icon's badge hangs past its box (senderBadge.ts): the icon is never cut to its box. */
-.cv-agent-activity__sentence > :not(.cv-agent-tag):not(.cv-sender-icon) {
+.cv-agent-activity__sentence > :not(.cv-agent-tag) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -58,6 +57,11 @@ div.cv-agent-activity__control:has(> .cv-agent-activity__sentence > .cv-agent-ta
   order: 2;
   flex: none;
   cursor: default;
+}
+.cv-agent-activity-row > .cv-subagent-retry,
+.cv-agent-activity-row > .cv-subagent-done__actions {
+  order: 2;
+  flex: none;
 }
 
 /* A disclosure line (DisclosureRow: subagent, inbox and subsession lines) keeps its words at one

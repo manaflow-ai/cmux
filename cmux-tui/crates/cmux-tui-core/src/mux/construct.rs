@@ -147,8 +147,6 @@ impl Mux {
         provider_workspace: ProviderWorkspaceState,
         #[cfg_attr(not(test), allow(unused_variables))] test_surface_runtime: bool,
     ) -> anyhow::Result<Arc<Self>> {
-        use crate::restore_progress::{RestorePhase, enter};
-        enter(RestorePhase::Snapshot);
         // Continues the registry open's laps: the owner logs them (startup_timings).
         let mut timings = registry.take_open_timings();
         // Warm the pages the adoption's terminal ends write while the restore
@@ -167,7 +165,6 @@ impl Mux {
         );
         let RestoredResourceState { mut state, next_id, contents } =
             restore_resource_state(snapshot, topology)?;
-        let route_generations = state.surfaces.generations().clone();
         let RestoredPublicProjections {
             default_colors,
             has_terminal_defaults,
@@ -185,7 +182,6 @@ impl Mux {
             rebuild: agent_roster_rebuild,
             unmarked_from: agent_roster_unmarked_from,
         } = agent_roster_restore::restore_agent_roster(&registry)?;
-        enter(RestorePhase::MuxBuild);
         let feed_local = Mutex::new(registry.open_feed_local()?);
         let presentation = registry.presentation_snapshot()?;
         let journal_producers = registry.journal_producer_manifests()?;
@@ -206,9 +202,6 @@ impl Mux {
         );
         Self::rebuild_split_screen_index(&mut state);
         timings.lap("restore.snapshot");
-        // The parts of `mux.build` that the start log names on their own; the
-        // entry `mux.build` is the rest of the step (startup_timings).
-        let mut parts = crate::startup_timings::StartupTimings::start();
         let resource_projection_stats = registry.resource_projection_stats().clone();
         let launch_identity = crate::launch_credential::LaunchIdentity::load(
             registry.session_journal_database_path().as_deref().and_then(Path::parent),
@@ -216,20 +209,14 @@ impl Mux {
         // One stage S1 switch for the mux (R-DAEMON-STATE): on, the values a person's key reads are published (the
         // state's routes, the client registry's facts, the link peers, the host proxy authors) and the surface
         // admission budget reserves with atomics.
-        let input_lane = Arc::new(crate::rds_switch::InputLaneSwitch::from_env());
+        let input_lane = crate::rds_switch::InputLaneSwitch::from_env();
         let lane_on = input_lane.on();
-        let apps = Arc::<crate::apps::AppsSlot>::default();
-        let scripts = Arc::<crate::scripts::ScriptsSlot>::default();
-        // Opened before the struct build so that the open has its own entry.
-        let opening = Instant::now();
-        let committed_snapshots = crate::resource_api::CommittedSnapshots::open(
-            registry.session_journal_database_path().as_deref(),
-        );
-        parts.record("mux.build.committed_snapshots_open", opening.elapsed());
         let mux = Arc::new(Mux {
             launch_identity,
             registry_connection: registry.connection.clone(),
-            committed_snapshots,
+            committed_snapshots: crate::resource_api::CommittedSnapshots::open(
+                registry.session_journal_database_path().as_deref(),
+            ),
             bound_socket_path: OnceLock::new(),
             workspace_registry: SignaledMutex::new(registry),
             session_public_id,
@@ -238,7 +225,6 @@ impl Mux {
             registry_identity,
             resource_projection_stats,
             started_at: Instant::now(),
-            route_generations,
             state: signaled_mutex::StateMutex::new(state, lane_on),
             subscribers: MuxEventBroadcaster::default(),
             config_reload: Mutex::new(ConfigReloadState::default()),
@@ -364,7 +350,6 @@ impl Mux {
             durable_terminal_defaults: AtomicBool::new(has_terminal_defaults),
             sidebar_plugin: Mutex::new(SidebarPluginRuntime::default()),
             journal_plugin: crate::journal_plugin::JournalPluginRuntime::default(),
-            journal_plugin_demand: Default::default(),
             machine_usage: Mutex::new(None),
             agent_records: Mutex::new(agent_records),
             agent_hook_fences: Mutex::new(agent_hook_fences),
@@ -379,13 +364,10 @@ impl Mux {
             agent_roster: Mutex::new(agent_roster),
             agent_roster_worker: Default::default(),
             agent_message_pump: Default::default(),
-            terminal_warm_compact: Default::default(),
             #[cfg(unix)]
             agent_chat_notices: Default::default(),
             #[cfg(unix)]
             project_chats: Default::default(),
-            chat_index: Default::default(),
-            project_watch: Default::default(),
             placement_notifications: Mutex::new(HashMap::new()),
             terminal_notifications: Mutex::new(terminal_notifications),
             terminal_command_history: AtomicBool::new(false),
@@ -394,15 +376,13 @@ impl Mux {
             terminal_publisher: Default::default(),
             terminal_live: Default::default(),
             terminal_tail_pins: Default::default(),
-            terminal_port_watch: Default::default(),
             notification_ledger: Mutex::new(notification_ledger),
             notification_reads: Mutex::new(notification_reads),
             notification_read_prunes: Mutex::new(Vec::new()),
             notification_posts: Mutex::new(HashMap::new()),
             feed_local,
             presentation: Mutex::new(Arc::new(presentation)),
-            git_heads: Arc::default(),
-            tree_revision: tree_revision::TreeRevision::new(),
+            git_heads: Mutex::new(HashMap::new()),
             resource_machine_service: OnceLock::new(),
             journal_kernel,
             journal_ingress,
@@ -444,8 +424,7 @@ impl Mux {
             terminal_adoptions_now: Mutex::new(HashSet::new()),
             restored_tab_names: Mutex::new(HashMap::new()),
             startup_adoptions_released: AtomicBool::new(false),
-            late_holder_terminals: Mutex::new(HashSet::new()),
-            startup_timings: Default::default(),
+            startup_timings: Mutex::new(None),
             pending_terminals: Mutex::new(HashMap::new()),
             terminal_ends: Mutex::new(HashMap::new()),
             terminal_loss_causes: Mutex::new(loss_causes::LossCauses::default()),
@@ -468,21 +447,8 @@ impl Mux {
             exit_settles: Arc::default(),
             terminal_respawns: terminal_respawn::TerminalRespawns::from_env(),
             daemon_shutdown_waker: Mutex::new(None),
-            clients: (crate::server_hooks::server_hooks().new_clients)(
-                Arc::clone(&input_lane),
-                Arc::clone(&apps),
-                Arc::clone(&scripts),
-            ),
-            apps,
-            tasks: Default::default(),
-            scripts,
-            browser_host: Default::default(),
-            remote_host: Default::default(),
-            remote_agents: Default::default(),
-            computer_use: Default::default(),
-            input_lane,
+            control_clients: crate::server::ClientRegistry::new(input_lane),
             tree_reply_flight: Default::default(),
-            workspace_delta: Default::default(),
             #[cfg(unix)]
             agent_transfers: Default::default(),
             #[cfg(unix)]
@@ -491,7 +457,6 @@ impl Mux {
             idle_close: Mutex::new(idle_close::IdleCloseTracker::default()),
             idle_close_waker: Mutex::new(None),
             pty_reclaim_forced: AtomicBool::new(false),
-            idle_freeing: Default::default(),
             terminal_host_closes: Arc::new(host_close::TerminalHostCloses::default()),
             creating_inputs: Default::default(),
             terminal_reap_grace_ms: AtomicU64::new(
@@ -499,7 +464,6 @@ impl Mux {
             ),
             terminal_reaper: Mutex::default(),
             launch_snapshot_path: Mutex::new(None),
-            launch_snapshot_flush: Mutex::new(None),
             settings: settings::SettingsSlot::default(),
             keybindings: keybindings::KeybindingsSlot::default(),
             terminal_work: terminal_work::TerminalWorkPool::default(),
@@ -511,7 +475,7 @@ impl Mux {
             shell_runs: crate::shell_runs::ShellRuns::default(),
             history: crate::history_ops::HistoryHost::default(),
             surface_operation_admission: Arc::new(
-                crate::worker_admission::ServerSurfaceOperationAdmission::new(lane_on),
+                crate::server::ServerSurfaceOperationAdmission::new(lane_on),
             ),
             pairing: PairingBroker::new(),
             #[cfg(test)]
@@ -521,13 +485,6 @@ impl Mux {
         mux.exit_settles.bind(Arc::downgrade(&mux));
         if let Some(from_version) = agent_roster_unmarked_from {
             mux.agent_roster_worker.unmarked_from.store(from_version, Ordering::Release);
-        }
-        // A migrated roster is stale before its owner takes any of its work:
-        // the replay of its tail below reconciles projections only from a
-        // roster that is not, and a short replay can finish before the
-        // rebuild starts.
-        if agent_roster_rebuild {
-            mux.agent_roster_worker.stale.store(true, Ordering::Release);
         }
         // The agent roster's one owner: every fold and snapshot save runs there.
         mux.start_agent_roster_worker()?;
@@ -545,21 +502,13 @@ impl Mux {
                         .with(|gate| gate.borrow_mut().take());
             }
             mux.continue_agent_roster_replay(replay);
-            #[cfg(test)]
-            if let Some(seam) = agent_roster_restore::AFTER_REPLAY_SCHEDULED_FOR_TEST
-                .with(|seam| seam.borrow_mut().take())
-            {
-                seam(&mux);
-            }
         }
         // A stale roster (a reducer version bump) is served now and rebuilt
         // from the whole journal in the owner while the daemon serves.
         if agent_roster_rebuild {
             mux.start_agent_roster_rebuild();
         }
-        let history = Instant::now();
         mux.start_command_history_for_persistent_registry();
-        parts.record("mux.build.command_history", history.elapsed());
         let weak_mux = Arc::downgrade(&mux);
         mux.journal_plugin.set_exit_handler(Some(Arc::new(move |plugin_id, generation| {
             let Some(mux) = weak_mux.upgrade() else { return };
@@ -567,20 +516,12 @@ impl Mux {
             // child generation to fence a replacement process.
             mux.record_journal_plugin_exit(plugin_id, generation);
         })));
-        let weak_mux = Arc::downgrade(&mux);
-        mux.journal_plugin.set_restart_handler(Some(Arc::new(move |restart| {
-            if let Some(mux) = weak_mux.upgrade() {
-                mux.record_journal_plugin_restart(restart);
-            }
-        })));
         crate::journal_ingress::start(&mux, journal_ingress_receiver)?;
-        mux.output_store.start(&mux, &mut parts)?;
-        timings.absorb(parts, "mux.build");
-        enter(RestorePhase::Browsers);
+        mux.output_store.start(&mux)?;
+        timings.lap("mux.build");
         mux.materialize_interrupted_resource_workspaces()?;
         mux.materialize_restored_browsers(&contents)?;
         timings.lap("restore.browsers");
-        enter(RestorePhase::HostAdoption);
         // Set before adoption: a host that adopts on its own thread names its
         // surfaces from here (finish_terminal_adoption).
         mux.restored_tab_names.lock().unwrap_or_else(PoisonError::into_inner).extend(
@@ -589,7 +530,6 @@ impl Mux {
         #[cfg(any(unix, windows))]
         mux.adopt_terminal_hosts()?;
         timings.lap("terminal.adopt_hosts");
-        enter(RestorePhase::Reconcile);
         {
             let mut state = mux.state.lock().unwrap();
             state.rebuild_resource_indexes();
@@ -622,7 +562,6 @@ impl Mux {
             std::thread::sleep(Duration::from_millis(25));
         }
         timings.lap("restore.reconcile");
-        enter(RestorePhase::Finish);
         mux.close_ephemeral_workspaces()?;
         timings.lap("workspace.close_ephemeral");
         // cx-6so.49: host losses whose respawn an earlier owner never ran
@@ -633,16 +572,13 @@ impl Mux {
         mux.retry_pending_agent_hooks()?;
         crate::journal_hooks::start(&mux)?;
         timings.lap("agent.hooks");
-        // After each restore step. It does not wait: the parts run after ready
-        // (startup_restore/restate_parts.rs).
-        mux.start_session_restate();
         mux.start_journal_maintenance()?;
         if let Err(error) = mux.start_output_cleanup() {
             eprintln!("cmux-tui: output cleanup: not started: {error:#}");
         }
         crate::state::project_watch::start(&mux);
         timings.lap("journal.maintenance_start");
-        *mux.startup_timings.open.lock().unwrap_or_else(PoisonError::into_inner) = Some(timings);
+        *mux.startup_timings.lock().unwrap_or_else(PoisonError::into_inner) = Some(timings);
         Ok(mux)
     }
 

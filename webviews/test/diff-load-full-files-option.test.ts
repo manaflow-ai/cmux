@@ -7,15 +7,7 @@ import { NO_HOST_CAPABILITIES, overflowMenuItems } from "../src/toolbar-model";
 
 const row = (loadFullFiles: boolean, fullFiles = true) =>
   overflowMenuItems(
-    {
-      collapsed: false,
-      hideImports: false,
-      hideWhitespace: false,
-      loadFullFiles,
-      richPreview: false,
-      wordDiffs: true,
-      wordWrap: false,
-    },
+    { hideImports: false, hideWhitespace: false, loadFullFiles, richPreview: false, wordDiffs: true },
     { ...NO_HOST_CAPABILITIES, fullFiles },
   ).find((item) => item.id === "load-full-files")!;
 

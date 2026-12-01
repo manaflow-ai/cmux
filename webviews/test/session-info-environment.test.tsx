@@ -9,25 +9,14 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
-const { chatProject, internalFolder } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/chatFolders"),
-);
-const { EnvironmentSection } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/EnvironmentSection"),
-);
-const { environmentToSave } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/environmentSectionModel"),
-);
-const { resetSessionInfoState } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
-);
-const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
-const { activity, chat, tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+import { SessionInfo } from "../src/agent-session/acpmux/session-info/SessionInfo";
+import { chatProject, internalFolder } from "../src/agent-session/acpmux/session-info/chatFolders";
+import { EnvironmentSection } from "../src/agent-session/acpmux/session-info/EnvironmentSection";
+import { environmentToSave } from "../src/agent-session/acpmux/session-info/environmentSectionModel";
+import { resetSessionInfoState } from "../src/agent-session/acpmux/session-info/sessionInfoState";
+import { setNativeHost } from "../src/agent-session/acpmux/native";
+import { translate } from "../src/agent-session/acpmux/i18n";
+import { activity, chat, tool } from "../src/gallery/fixtures/acpmux";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 
@@ -64,7 +53,6 @@ beforeEach(() => resetSessionInfoState());
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -185,7 +173,7 @@ test("a repository's chat lists its project by name, its path only in the toolti
     },
   });
   // One project row: no folder the tool calls touched, and no path text.
-  const buttons = [...environment.querySelectorAll<HTMLButtonElement>("button.acpmux-session-info-row[title]")];
+  const buttons = [...environment.querySelectorAll<HTMLButtonElement>("button.acpmux-session-info-row")];
   expect(buttons.map((button) => button.textContent)).toEqual(["cmux"]);
   expect(environment.textContent).not.toContain("~/Projects");
   for (const touched of ["cmux-app-screenshots", "leo-workspace", "glaeda", "scratch"])
@@ -221,11 +209,8 @@ test("a scratchpad chat lists only its machine: no folder row and no Save", asyn
     onOpenFolder: () => undefined,
     onSaveEnvironment: () => undefined,
   });
-  expect(environment.querySelector("[data-machine]")?.textContent).toBe(`studio-mac${translate("composer.envLocal")}`);
-  expect(environment.querySelector(".acpmux-session-info-row[title]")).toBeNull();
-  expect([...environment.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-    translate("sessionInfo.environment.shareScreen"),
-  ]);
+  expect(environment.textContent).toBe(`studio-mac${translate("composer.envLocal")}`);
+  expect(environment.querySelector("button")).toBeNull();
 });
 
 // Leo, 2026-10-31: "WHY IS THERE NOTHING THAT TELLS ME IF IT'S LOCAL OR IF". The
@@ -379,16 +364,14 @@ test("an attached repository matching the folder repository is the project row, 
   expect(container.textContent).toContain("other/tools");
 });
 
-test("without folder actions the project is plain text; sharing still has its session-bound action", async () => {
+test("without the App's actions the rows are plain text, and no Remote Control row is drawn", async () => {
   const base = chat(projectsRows);
   const environment = await renderSessionInfo({
     summary: { ...base.summary!, cwd: `${HOME}/Projects`, branch: undefined },
     machineName: "studio-mac",
     rows: projectsRows,
   });
-  expect([...environment.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-    translate("sessionInfo.environment.shareScreen"),
-  ]);
+  expect(environment.querySelector("button")).toBeNull();
   expect(environment.querySelector("a")).toBeNull();
   expect(environment.querySelector("li[title]")?.getAttribute("title")).toBe(`${HOME}/Projects`);
   expect(environment.textContent).not.toContain("glaeda");

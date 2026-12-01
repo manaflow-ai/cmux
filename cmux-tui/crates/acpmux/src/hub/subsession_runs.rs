@@ -97,38 +97,29 @@ impl Runs {
         self.wake();
     }
 
-    /// Whether this is the first wait for this child.
-    fn mark(&self, parent: &str, child: &str) -> bool {
-        let mut state = self.lock();
-        let count = state
+    fn mark(&self, parent: &str, child: &str) {
+        *self
+            .lock()
             .waiting
             .entry(parent.to_owned())
             .or_default()
             .entry(child.to_owned())
-            .or_default();
-        let edge = *count == 0;
-        *count += 1;
-        edge
+            .or_default() += 1;
     }
 
-    /// Whether this removed the child's last wait. The guard is released
-    /// before a caller marks the v1 row.
-    fn unmark(&self, parent: &str, child: &str) -> bool {
-        let mut state = self.lock();
-        let mut edge = false;
-        if let Some(map) = state.waiting.get_mut(parent) {
-            if let Some(count) = map.get_mut(child) {
-                *count = count.saturating_sub(1);
-                if *count == 0 {
+    fn unmark(&self, parent: &str, child: &str) {
+        let mut s = self.lock();
+        if let Some(map) = s.waiting.get_mut(parent) {
+            if let Some(n) = map.get_mut(child) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
                     map.remove(child);
-                    edge = true;
                 }
             }
             if map.is_empty() {
-                state.waiting.remove(parent);
+                s.waiting.remove(parent);
             }
         }
-        edge
     }
 
     /// The workspace's own `maxRunning`, if the person set one.
@@ -150,7 +141,7 @@ impl Runs {
             let bytes = serde_json::to_vec_pretty(&*map)?;
             let path = crate::config::home().join(WORKSPACES_FILE);
             if let Some(dir) = path.parent() {
-                crate::home_fs::create_dirs(dir)?;
+                std::fs::create_dir_all(dir)?;
             }
             crate::config::write_atomic(&path, &bytes)?;
         }
@@ -186,18 +177,15 @@ impl Drop for RunSlot {
 }
 
 /// A sub-session counted as waiting for a slot while this lives.
-pub(super) struct WaitMark<'a> {
+pub(super) struct WaitMark {
     runs: Arc<Runs>,
     parent: String,
-    child: &'a Session,
-    events: &'a super::list_guard::Events,
+    child: String,
 }
 
-impl Drop for WaitMark<'_> {
+impl Drop for WaitMark {
     fn drop(&mut self) {
-        if self.runs.unmark(&self.parent, &self.child.id) {
-            self.events.row_changed(self.child);
-        }
+        self.runs.unmark(&self.parent, &self.child);
     }
 }
 
@@ -254,7 +242,7 @@ impl Hub {
         if !family {
             return None;
         }
-        let link = session.read_meta(|m| m.subsession.clone()).filter(|l| !l.offered)?;
+        let link = session.meta().subsession.filter(|l| !l.offered)?;
         let parent = self
             .sessions
             .lock()
@@ -282,19 +270,12 @@ impl Hub {
     }
 
     /// Counts `session` as waiting for a slot of `parent` until the mark is dropped.
-    pub(super) fn mark_waiting_for_slot<'a>(
-        &'a self,
-        parent: &str,
-        session: &'a Session,
-    ) -> WaitMark<'a> {
-        if self.subsession_runs.mark(parent, &session.id) {
-            self.events.row_changed(session);
-        }
+    pub(super) fn mark_waiting_for_slot(&self, parent: &str, session: &Session) -> WaitMark {
+        self.subsession_runs.mark(parent, &session.id);
         WaitMark {
             runs: self.subsession_runs.clone(),
             parent: parent.to_owned(),
-            child: session,
-            events: &self.events,
+            child: session.id.clone(),
         }
     }
 

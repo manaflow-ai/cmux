@@ -5,10 +5,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { LastKnown } = await importWithDom(() => import("../src/lastKnown"));
+import { LastKnown } from "../src/lastKnown";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -30,15 +27,9 @@ const KEYS = [
 ];
 
 beforeEach(() => {
-  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
-    url: "http://localhost/",
-    // The window draws frames (requestAnimationFrame): the windowed lists (ui/VirtualList) ask it.
-    pretendToBeVisual: true,
-  });
+  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
   for (const key of KEYS) saved.set(key, scope[key]);
   const w = dom.window as unknown as Record<string, unknown>;
-  // A list viewport tall enough for every row here: the base picker's list is windowed.
-  Object.defineProperty(dom.window.HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 800 });
   Object.assign(scope, {
     window: dom.window,
     document: dom.window.document,
@@ -59,16 +50,11 @@ beforeEach(() => {
       },
     IS_REACT_ACT_ENVIRONMENT: true,
   });
-  // The cloud repository list is windowed (ui/VirtualList): jsdom has no layout, so its viewport
-  // gets a height and width, or no row would be in view.
-  Object.defineProperty(dom.window.HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 260 });
-  Object.defineProperty(dom.window.HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 344 });
 });
 
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -198,8 +184,8 @@ test("the base picker opened after a base change lists the last refs at once and
 });
 
 test("the cloud repository picker opened again lists the last repositories without Searching", async () => {
-  const { CloudRepositoryPicker } = await import("../src/agent-session/acpmux/session-info/CloudRepositoryPicker");
-  const { resetLastKnownReposForTests } = await import("../src/agent-session/acpmux/session-info/lastKnownRepos");
+  const { CloudRepositoryPicker, resetLastKnownReposForTests } =
+    await import("../src/agent-session/acpmux/session-info/CloudRepositoryPicker");
   resetLastKnownReposForTests();
   const answers: ReturnType<typeof deferred<unknown>>[] = [];
   const request = <T,>(method: string): Promise<T> => {

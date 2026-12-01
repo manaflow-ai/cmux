@@ -10,7 +10,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/git-fixture.sh"  # turns off git's ba
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/../base-autofix-settings-landed.sh"
 tmp="$(mktemp -d)"
-git_fixture_trap_exit 'rm -rf "$tmp"'
+trap 'rm -rf "$tmp"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 fail() { echo "FAIL: $*" >&2; exit 1; }
 schema=schemas/settings/settings-schema.json
@@ -42,7 +42,7 @@ PY
   mkdir -p "$tmp/exports/schemas/settings" && echo "schema new" > "$tmp/exports/$schema"
   git init -q "$tmp/bot"
   git -C "$tmp/bot" remote add origin "file://$tmp/remote.git"
-  git -C "$tmp/bot" fetch --no-recurse-submodules -q --depth=1 origin "+$run:refs/remotes/origin/feat"
+  git -C "$tmp/bot" fetch -q --depth=1 origin "+$run:refs/remotes/origin/feat"
   git -C "$tmp/bot" checkout -q -B feat refs/remotes/origin/feat
 }
 lane_commit() { # <file> <text>

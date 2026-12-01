@@ -16,7 +16,6 @@ import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
 import type { HomeInboxOutcome } from "../src/agent-session/acpmux/homeInboxModel";
 import type { NeedsYouItem, WatchedAsk } from "../src/agent-session/acpmux/needsYou/model";
 import type { AttentionTab } from "../src/agent-session/acpmux/needsYou/attentionTabs";
-import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -38,8 +37,7 @@ const domClasses = Object.getOwnPropertyNames(dom.window).filter(
   (key) => /^(HTML|SVG|CSS|Document|Event|KeyboardEvent)/.test(key) && !(key in globals),
 );
 for (const key of domClasses) globals[key] = (dom.window as unknown as Record<string, unknown>)[key];
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   for (const [key, had, value] of saved) {
     if (had) globals[key] = value;
     else delete globals[key];

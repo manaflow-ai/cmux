@@ -1,7 +1,6 @@
 // l10n-allow-file: test fixture commands, not shipped UI.
-import { afterAll, describe, expect, jest, setSystemTime, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -48,28 +47,22 @@ const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/Sub
 const { TrayPullTab } = await import("../src/agent-session/acpmux/subagents/TrayPullTab");
 const { pullTabCounts, tuckTray } = await import("../src/agent-session/acpmux/subagents/trayPullTabModel");
 const { resetTrayOpenMemory } = await import("../src/agent-session/acpmux/subagents/trayFoldMemory");
-const {
-  changeChatDisplay,
-  chatDisplayValues,
-  registerChatDisplayHost,
-  resetChatDisplayForTests,
-  setChatDisplay,
-  setTrayTucked,
-  useTrayHandle,
-  useTrayTucked,
-  TRAY_HANDLE_KEY,
-  TRAY_TUCKED_KEY,
-} = await import("../src/agent-session/acpmux/chatDisplay");
+const { registerChatDisplayHost, setChatDisplay, useTrayHandle, useTrayTucked, TRAY_HANDLE_KEY, TRAY_TUCKED_KEY } =
+  await import("../src/agent-session/acpmux/chatDisplay");
 type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
 type BackgroundCommand = import("../src/agent-session/acpmux/session-info/processes").BackgroundCommand;
 
 // The composer hat tucks away (Leo, 2026-11-04: "what if you wanted to collapse that one line?"):
 // a chevron at the hat's top middle tucks it, `agentPane.display.trayTucked` holds it, and tucked
 // only a pull tab at the composer's top middle stays, whose click brings the hat back (App.tsx).
-afterAll(async () => {
+afterAll(() => {
   registerChatDisplayHost(undefined);
   setChatDisplay({});
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 setPaneLanguage("en");
 
@@ -95,7 +88,7 @@ function Stack({ agents = [], waiting = new Set<string>() }: { agents?: Subagent
   const side = useTrayHandle();
   const items = trayItems(agents, commands, [], true);
   return tucked
-    ? createElement(TrayPullTab, { chat: CHAT, ...pullTabCounts(items, waiting), side })
+    ? createElement(TrayPullTab, { chat: CHAT, ...pullTabCounts(items, waiting), working: false, side })
     : createElement(SubagentTray, {
         chat: CHAT,
         items,
@@ -131,7 +124,7 @@ describe("the composer hat tucks away and comes back", () => {
       await act(async () => tuck.click());
       expect(host.querySelector(".acpmux-running-tray")).toBeNull();
       const tab = host.querySelector<HTMLButtonElement>(".acpmux-tray-pull__tab")!;
-      expect(tab.getAttribute("aria-label")).toBe("Show Running Work · 2 subagents");
+      expect(tab.getAttribute("aria-label")).toBe("Show Running Work · 2 running");
       await act(async () => tab.click());
       expect(host.querySelector(".acpmux-running-tray")).not.toBeNull();
       // The page sends the host one write 250 ms after the last change (chatDisplay.ts WRITE_DELAY_MS):
@@ -142,68 +135,6 @@ describe("the composer hat tucks away and comes back", () => {
       expect(writes).toEqual([[TRAY_TUCKED_KEY, null]]);
     } finally {
       await act(async () => root.unmount());
-    }
-  });
-
-  test("a late echo of the tuck never tucks the hat again once it is back", async () => {
-    // The host echoes a write a second or more later, and the tuck's echo can land after the click
-    // that brought the hat back: it tucked the hat again, the next echo untucked it, and the hat's
-    // entrance played twice. The page's own change holds until the host's echoes catch up.
-    resetTrayOpenMemory();
-    registerChatDisplayHost(undefined);
-    setChatDisplay({});
-    registerChatDisplayHost(() => {});
-    const host = dom.window.document.getElementById("root")!;
-    const root = createRoot(host);
-    await act(async () => root.render(createElement(Stack)));
-    try {
-      await act(async () => host.querySelector<HTMLButtonElement>(".acpmux-running-tray__tuck")!.click());
-      await act(async () => host.querySelector<HTMLButtonElement>(".acpmux-tray-pull__tab")!.click());
-      const hat = host.querySelector(".acpmux-running-tray");
-      expect(hat).not.toBeNull();
-      // The tuck's echo, then the untuck's: the hat stays, the same node (never mounted again).
-      await act(async () => setChatDisplay({ [TRAY_TUCKED_KEY]: true }));
-      expect(host.querySelector(".acpmux-tray-pull")).toBeNull();
-      expect(host.querySelector(".acpmux-running-tray")).toBe(hat);
-      await act(async () => setChatDisplay({}));
-      expect(host.querySelector(".acpmux-running-tray")).toBe(hat);
-      // Once the hold ends, the host's value counts again: a tuck from the palette or the CLI tucks it.
-      setSystemTime(new Date(Date.now() + 6_000));
-      await act(async () => setChatDisplay({ [TRAY_TUCKED_KEY]: true }));
-      expect(host.querySelector(".acpmux-running-tray")).toBeNull();
-      expect(host.querySelector(".acpmux-tray-pull")).not.toBeNull();
-    } finally {
-      setSystemTime();
-      await act(async () => root.unmount());
-      registerChatDisplayHost(undefined);
-      setChatDisplay({});
-    }
-  });
-
-  test("when the hold ends with no new host event, only the tuck takes the host's last value", () => {
-    resetChatDisplayForTests();
-    registerChatDisplayHost(() => {});
-    jest.useFakeTimers();
-    const start = Date.now();
-    try {
-      setChatDisplay({ [TRAY_TUCKED_KEY]: true });
-      setTrayTucked(false);
-      // The tuck's late echo, with another pane's value: the tuck holds, the other value shows.
-      setChatDisplay({ [TRAY_TUCKED_KEY]: true, "agentPane.display.otherPane": 1 });
-      expect(chatDisplayValues()[TRAY_TUCKED_KEY]).toBeUndefined();
-      expect(chatDisplayValues()["agentPane.display.otherPane"]).toBe(1);
-      // An edit of another key just before the hold ends stays as shown when it ends.
-      setSystemTime(new Date(start + 4_900));
-      changeChatDisplay("agentPane.display.pageEdit", 20);
-      setSystemTime(new Date(start + 6_000));
-      jest.advanceTimersByTime(6_000);
-      expect(chatDisplayValues()[TRAY_TUCKED_KEY]).toBe(true);
-      expect(chatDisplayValues()["agentPane.display.pageEdit"]).toBe(20);
-      expect(chatDisplayValues()["agentPane.display.otherPane"]).toBe(1);
-    } finally {
-      jest.useRealTimers();
-      setSystemTime();
-      resetChatDisplayForTests();
     }
   });
 
@@ -256,14 +187,14 @@ describe("the composer hat tucks away and comes back", () => {
     const root = createRoot(host);
     await act(async () => root.render(createElement(Stack, { agents: [reviewer] })));
     try {
-      expect(host.querySelector<HTMLElement>(".acpmux-tray-pull__count")?.dataset.count).toBe("3");
+      expect(host.querySelector(".acpmux-tray-pull__count")?.textContent).toBe("3");
       expect(host.querySelector(".acpmux-tray-pull__dot")).toBeNull();
       await act(async () => root.render(createElement(Stack, { agents: [reviewer], waiting: new Set([reviewer.id]) })));
       expect(host.querySelector(".acpmux-tray-pull__dot")).not.toBeNull();
       expect(host.querySelector(".acpmux-tray-pull__count")).toBeNull();
       expect(host.querySelector(".acpmux-tray-pull")?.hasAttribute("data-waiting")).toBe(true);
       expect(host.querySelector(".acpmux-tray-pull__tab")?.getAttribute("aria-label")).toBe(
-        "Show Running Work · 1 waiting · 2 subagents",
+        "Show Running Work · 1 waiting · 2 running",
       );
     } finally {
       await act(async () => root.unmount());

@@ -6,13 +6,10 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -80,8 +77,12 @@ afterEach(() => {
   host.replaceChildren();
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 function Chips() {
@@ -149,19 +150,19 @@ async function press(field: HTMLElement, key: string) {
 
 test("a `/` at the start lists every command, cmux's own and the harness's built-ins included", async () => {
   await composer(chat(), "/");
-  // The skills first, A to Z, then every other command in its own order (#65999, skillsFirst).
-  expect(names()).toEqual(["/release", "/review-pr", "/model", "/compact"]);
-  // With no match there, no menu: it opens only on a match, as the New Tab's (#65999).
+  expect(names()).toEqual(["/model", "/compact", "/review-pr", "/release"]);
+  // With no match there, the empty state, as before.
   await composer(chat(), "/zzz");
-  expect(menu()).toBeNull();
+  expect(menu()).not.toBeNull();
+  expect(names()).toEqual([]);
 });
 
 test("mid-prompt the menu lists only skills and prompts, and opens only on a match", async () => {
   const { field } = await composer(chat(), "fix it /");
-  expect(names()).toEqual(["/release", "/review-pr"]);
+  expect(names()).toEqual(["/review-pr", "/release"]);
   expect(field.getAttribute("aria-activedescendant")).toBe("acpmux-slash-0");
   await composer(chat(), "fix it /re");
-  expect(names()).toEqual(["/release", "/review-pr"]);
+  expect(names()).toEqual(["/review-pr", "/release"]);
   // cmux's own command and the built-in run only from the start: nothing to offer, no menu.
   await composer(chat(), "fix it /mod");
   expect(menu()).toBeNull();
@@ -182,7 +183,7 @@ test("an input method's text opens the menu once it is committed, not while it c
   await act(async () => {
     editor.dispatchEvent(new window.CompositionEvent("compositionend", { bubbles: true, data: "/re" }));
   });
-  expect(names()).toEqual(["/release", "/review-pr"]);
+  expect(names()).toEqual(["/review-pr", "/release"]);
 });
 
 test("a `/` inside a word, a path or a URL opens nothing", async () => {
@@ -197,11 +198,11 @@ test("a `/` inside a word, a path or a URL opens nothing", async () => {
 test("Return writes the pick in place, keeps the text around it, and one undo takes it back", async () => {
   const { field, prompt } = await composer(chat(), "fix the build then /re it");
   await act(async () => prompt.setCaret("fix the build then /re".length));
-  expect(names()).toEqual(["/release", "/review-pr"]);
+  expect(names()).toEqual(["/review-pr", "/release"]);
   await press(field, "Enter");
   expect(menu()).toBeNull();
-  expect(prompt.plainText()).toBe("fix the build then /release it");
-  expect(prompt.caret()).toBe("fix the build then /release ".length);
+  expect(prompt.plainText()).toBe("fix the build then /review-pr it");
+  expect(prompt.caret()).toBe("fix the build then /review-pr ".length);
   await act(async () => prompt.undo());
   expect(prompt.plainText()).toBe("fix the build then /re it");
 });
@@ -272,8 +273,8 @@ test("where a command shares a Codex skill's name, the first word goes as the sk
     return { ...snapshot, commands: [{ name: "emil-color", description: "", source: "agent" }, ...snapshot.commands!] };
   };
   const picked = await composer(both(), "/emil-c");
-  // The skill's row comes first (#65999, skillsFirst), the command's second.
   expect(names()).toEqual(["/emil-color", "/emil-color"]);
+  await press(picked.field, "ArrowDown");
   await press(picked.field, "Enter");
   expect(picked.prompt.plainText()).toBe("/emil-color ");
   await press(picked.field, "Enter");
@@ -334,67 +335,24 @@ test("Return sends a path or a short word at the prompt's end instead of rewriti
   }
 });
 
-test("Return takes the highlighted row whenever the list shows; Esc keeps the word, then Return sends", async () => {
-  // Leo, 2026-11-20: "i click enter and it should do it".
-  const picked = await composer(chat(), "fix it /pr");
+test("Return sends a word that only starts a later part of a name; the arrows or Tab still pick it", async () => {
+  const sending = await composer(chat(), "fix it /pr");
   expect(names()).toEqual(["/review-pr"]);
+  await press(sending.field, "Enter");
+  expect(sending.sent).toEqual(["fix it /pr"]);
+  const arrowed = await composer(chat(), "fix it /pr");
   // The caret where typing left it (jsdom keeps no selection of its own).
-  await act(async () => picked.prompt.setCaret("fix it /pr".length));
-  await press(picked.field, "Enter");
-  expect(picked.sent).toEqual([]);
-  expect(picked.prompt.plainText()).toBe("fix it /review-pr ");
+  await act(async () => arrowed.prompt.setCaret("fix it /pr".length));
+  await press(arrowed.field, "ArrowDown");
+  await press(arrowed.field, "Enter");
+  expect(arrowed.prompt.plainText()).toBe("fix it /review-pr ");
   const tabbed = await composer(chat(), "fix it /pr");
   await act(async () => tabbed.prompt.setCaret("fix it /pr".length));
   await press(tabbed.field, "Tab");
   expect(tabbed.prompt.plainText()).toBe("fix it /review-pr ");
-  const escaped = await composer(chat(), "fix it /pr");
-  await act(async () => escaped.prompt.setCaret("fix it /pr".length));
-  await press(escaped.field, "Escape");
-  expect(menu()).toBeNull();
-  await press(escaped.field, "Enter");
-  expect(escaped.sent).toEqual(["fix it /pr"]);
 });
 
-test("the @ list showing no row yet never lets Return send; Esc closes it and Return sends", async () => {
-  // While files are still being searched the @ list shows no row. Return waits; it does not send.
-  const snapshot = chat();
-  const sent: string[] = [];
-  let handle: ComposerHandle | null = null;
-  const { createRoot } = await import("react-dom/client");
-  const { Composer } = await import("../src/agent-session/acpmux/Composer");
-  root ??= createRoot(host);
-  await act(async () =>
-    root!.render(
-      <Composer
-        handle={(value) => void (handle = value)}
-        snapshot={snapshot}
-        sessionId={snapshot.sessionId ?? snapshot.summary?.sessionId}
-        chips={Chips}
-        searchFiles={() => new Promise(() => {})}
-        onSend={(text) => {
-          sent.push(text);
-          return true;
-        }}
-        onStop={() => {}}
-        localName="studio"
-      />,
-    ),
-  );
-  await act(async () => handle!.restore("fix @zz", []));
-  const field = host.querySelector<HTMLElement>("[role=combobox]")!;
-  const prompt = host.querySelector<MarkdownFieldElement>(".acpmux-md-field")!.acpmuxMarkdownField!;
-  await act(async () => prompt.setCaret("fix @zz".length));
-  expect(host.querySelector("#acpmux-mention-menu")).not.toBeNull();
-  await press(field, "Enter");
-  expect(sent).toEqual([]);
-  expect(prompt.plainText()).toBe("fix @zz");
-  await press(field, "Escape");
-  expect(host.querySelector("#acpmux-mention-menu")).toBeNull();
-  await press(field, "Enter");
-  expect(sent).toEqual(["fix @zz"]);
-});
-
-test("a list that closes and comes back highlights its first row again, and Return takes it", async () => {
+test("a list that closes forgets the row the arrows chose: the same word, back, and Return sends", async () => {
   const snapshot = chat();
   const { field, prompt, sent } = await composer(snapshot, "fix it /pr");
   await act(async () => prompt.setCaret("fix it /pr".length));
@@ -423,8 +381,6 @@ test("a list that closes and comes back highlights its first row again, and Retu
   await draw(snapshot.commands);
   expect(names()).toEqual(["/review-pr"]);
   expect(prompt.plainText()).toBe("fix it /pr");
-  await act(async () => prompt.setCaret("fix it /pr".length));
   await press(field, "Enter");
-  expect(sent).toEqual([]);
-  expect(prompt.plainText()).toBe("fix it /review-pr ");
+  expect(sent).toEqual(["fix it /pr"]);
 });

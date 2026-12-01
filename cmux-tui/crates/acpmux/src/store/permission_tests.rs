@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
@@ -24,40 +23,6 @@ impl Drop for TempDir {
 
 fn mode(path: &Path) -> u32 {
     std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
-}
-
-#[test]
-fn loading_an_absent_chat_needs_only_search_access_to_the_sessions_root() {
-    let temp = TempDir::new();
-    let root = temp.0.join("sessions");
-    let store = LocalStore::new(root.clone(), 64 * 1024).unwrap();
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o300)).unwrap();
-    if std::fs::read_dir(&root).is_ok() {
-        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        eprintln!("skipped: this user reads a directory without its read bit");
-        return;
-    }
-    let loaded = store.load("absent");
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(matches!(loaded, Ok(None)), "an absent chat failed to load: {loaded:?}");
-}
-
-#[test]
-fn listing_an_absent_sessions_root_needs_only_search_access_to_its_parent() {
-    let temp = TempDir::new();
-    let parent = temp.0.join("state");
-    let root = parent.join("sessions");
-    let store = LocalStore::new(root.clone(), 64 * 1024).unwrap();
-    std::fs::remove_dir(&root).unwrap();
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o300)).unwrap();
-    if std::fs::read_dir(&parent).is_ok() {
-        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
-        eprintln!("skipped: this user reads a directory without its read bit");
-        return;
-    }
-    let listed = store.list();
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(listed.unwrap().is_empty(), "an absent sessions root listed chats");
 }
 
 #[test]

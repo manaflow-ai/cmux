@@ -1,30 +1,12 @@
 import { useT } from "./i18n";
 import { isAgentHome, projectLabel } from "./sessionList";
 import { type FolderAsk } from "./startFolderModel";
-/// New Worktree's refusal above the composer: what happened in plain words, Retry (when the folder
-/// is known, the same ask again) and Dismiss. The host's own words are in the log.
-/// `message`: the host's own words for the failure (a GitHub repository's clone), in place of the plain one.
-export function WorktreeFailure({
-  message,
-  onRetry,
-  onDismiss,
-}: {
-  message?: string;
-  onRetry?(): void;
-  onDismiss(): void;
-}) {
+/// New Worktree's refusal above the composer: the host's reason, and Dismiss.
+export function WorktreeFailure({ error, onDismiss }: { error: string; onDismiss(): void }) {
   const t = useT();
   return (
     <output className="acpmux-switch-notice acpmux-folder-choice">
-      <span role="alert">{message ?? t("worktree.failedPlain")}</span>{" "}
-      {/* retry-prompt-ok: makes the worktree again (a new branch and checkout on disk, a clone for a GitHub repository). */}
-      {onRetry && (
-        <>
-          <button type="button" className="acpmux-folder-choice-button" onClick={onRetry}>
-            {t("project.retry")}
-          </button>{" "}
-        </>
-      )}
+      <span role="alert">{t("worktree.failedBecause", { reason: error })}</span>{" "}
       <button type="button" className="acpmux-folder-choice-button" onClick={onDismiss}>
         {t("worktree.dismiss")}
       </button>
@@ -34,7 +16,7 @@ export function WorktreeFailure({
 
 /// The question above the composer, in the place of the private-folder line: what the home
 /// folder means for the agent, Use Home Folder, and the way back (the private folder, or the
-/// workspace's folder the chat keeps). `/` gets no Use button. `error` is the refusal in plain words.
+/// workspace's folder the chat keeps). `/` gets no Use button. `error` is the host's refusal.
 export function StartFolderAsk({
   ask,
   current,

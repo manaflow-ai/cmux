@@ -1,5 +1,4 @@
-//! The output store's writer thread: it sleeps until a terminal prints or asks for a measurement
-//! (or until the tail files written since their last sync are due for it, `snapshot.rs` `sync_due_tails`),
+//! The output store's writer thread: it sleeps until a terminal prints or asks for a measurement,
 //! then runs the turn that is due: the measurement of the terminals whose history grew
 //! (`memory_budget.rs`), the snapshot and tail pass (`snapshot.rs`), or both.
 
@@ -126,12 +125,6 @@ fn run(mux: &Weak<Mux>, state: &(Mutex<WriterState>, Condvar)) {
             }
         };
         let Some(mux) = mux.upgrade() else { return };
-        if crate::workspace_registry::wal_durability::log_commit_threads() {
-            eprintln!(
-                "cmux-tui: idle-wake output-store turn memory={} write={}",
-                turn.memory, turn.write
-            );
-        }
         for pass in turn.passes() {
             match pass {
                 Pass::Memory => memory_pass(&mux, &mux.output_store),

@@ -6,7 +6,6 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { settleReact } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -27,8 +26,7 @@ beforeAll(() => {
     if (key !== "IS_REACT_ACT_ENVIRONMENT") scope[key] = (dom.window as unknown as Record<string, unknown>)[key];
   scope.IS_REACT_ACT_ENVIRONMENT = true;
 });
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   for (const [key, had, value] of saved) {
     if (had) scope[key] = value;
     else delete scope[key];
@@ -76,7 +74,7 @@ test("an ended time with no end time stops where it ended", async () => {
 });
 
 test("the environment pick is the same object until the chat or the pick changes", async () => {
-  const { useChatCloudEnvironment } = await import("../src/agent-session/acpmux/chatCloudEnvironment");
+  const { useChatCloudEnvironment } = await import("../src/agent-session/acpmux/CloudEnvironmentChip");
   const picks: unknown[] = [];
   let rerender: () => void = () => {};
   function Probe({ chat }: { chat: string }) {

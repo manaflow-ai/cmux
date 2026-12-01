@@ -27,7 +27,6 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-const FAKE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
 
 fn dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("atg-{tag}-{}", std::process::id()));
@@ -59,11 +58,6 @@ fn hub_with(d: &Path, policy: &str) -> Arc<Hub> {
         "harnesses": {
             "fclaude": {"argv": ["python3", FAKE], "family": "claude"},
             "fcodex": {"argv": ["python3", FAKE], "family": "codex"},
-            // A launcher of acpmux's own Claude Code backend under its own family, as
-            // `claude-sr2` (`sr2 claude`) is configured.
-            "fsr2": {"argv": ["python3", FAKE_CLAUDE], "kind": "claude-stdio", "family": "claude-sr2"},
-            // An ACP agent that only calls its family by a Claude-like name: not Claude Code.
-            "flookalike": {"argv": ["python3", FAKE], "family": "claude-sr2"},
         },
         "defaultHarness": "fclaude",
         "permissionPolicy": policy,
@@ -353,57 +347,6 @@ async fn the_sessions_own_agent_answers_without_a_decision() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// A folder trusted once for Claude Code is trusted for every launcher of it: a `claude-stdio`
-/// profile under its own family (`claude-sr2`) reads Claude's level, in the gate (a prompt, a new
-/// chat, a prewarm) and in the read the pane asks with (`family`). Keyed by its own family it read
-/// the stricter of Claude's and Codex's, so a folder Claude trusts asked again (cmux#66062).
-#[tokio::test]
-async fn a_claude_launcher_alias_reads_claudes_own_trust() {
-    let d = dir("alias");
-    let hub = hub(&d);
-    let mut app = Client::new(&hub, Origin::LocalApp);
-    let mut local = Client::new(&hub, Origin::Local);
-    let work = d.join("work");
-    std::fs::write(
-        &paths(&d).claude_json,
-        json!({"projects": {d.to_string_lossy(): {"hasTrustDialogAccepted": true}}}).to_string(),
-    )
-    .unwrap();
-    // The pane's own start in the folder passes the gate, by the profile and by its family.
-    for harness in ["fsr2"] {
-        let r = app
-            .call(
-                "session/new",
-                json!({"cwd": work, "mcpServers": [], "_meta": {"acpmux": {"harness": harness}}}),
-            )
-            .await;
-        assert!(r.get("error").is_none(), "a new {harness} chat in a folder Claude trusts: {r}");
-    }
-    let r = app.call("_acpmux/prewarm", json!({"harness": "fsr2", "cwd": work})).await;
-    assert_ne!(reason(&r), "trust.pending", "a prewarm for the alias: {r}");
-    let sr2 = local.new_session(&work, "fsr2").await;
-    let r = app.prompt(&sr2, "alias-trusted").await;
-    assert!(r.get("error").is_none(), "Claude Code's own trust answers for its launcher: {r}");
-    // The pane reads what the gate reads: Claude, for the alias's chat.
-    let r = app.call("acp.trust.get", json!({"cwd": work, "sessionId": sr2})).await;
-    assert_eq!(r["result"]["family"], json!("claude"), "{r}");
-    assert_eq!(r["result"]["harnesses"]["claude"], json!("trusted"), "{r}");
-    // A Codex chat in the folder names its own agent, and still waits for an answer.
-    let codex = local.new_session(&work, "fcodex").await;
-    let r = app.call("acp.trust.get", json!({"cwd": work, "sessionId": codex})).await;
-    assert_eq!(r["result"]["family"], json!("codex"), "{r}");
-    assert_eq!(reason(&app.prompt(&codex, "codex-unknown").await), "trust.pending");
-    // An agent that is not Claude Code gets no Claude answer from a Claude-like family name.
-    let lookalike = local.new_session(&work, "flookalike").await;
-    let r = app.call("acp.trust.get", json!({"cwd": work, "sessionId": lookalike})).await;
-    assert_eq!(r["result"]["family"], json!("claude-sr2"), "{r}");
-    assert_eq!(reason(&app.prompt(&lookalike, "lookalike").await), "trust.pending");
-    // A read for no chat names no agent.
-    let r = app.call("acp.trust.get", json!({"cwd": work})).await;
-    assert!(r["result"].get("family").is_none(), "{r}");
-    let _ = std::fs::remove_dir_all(&d);
-}
-
 /// A guest from another harness starts that harness's agent in the chat's folder: the folder
 /// must be trusted for the guest's family, not only for the chat's own agent.
 #[tokio::test]
@@ -630,38 +573,5 @@ async fn an_inline_side_question_for_the_app_waits_for_the_folders_trust() {
     let r = local.call("_acpmux/btw", ask).await;
     assert_eq!(reason(&r), "trust.untrusted", "{r}");
     assert_eq!(hub.sessions().len(), before, "a held side question opens nothing");
-    let _ = std::fs::remove_dir_all(&d);
-}
-
-/// A switch onto another harness (`session/fork` with `_meta.acpmux.harness`) starts that
-/// harness's agent in the folder: the folder must be trusted for the picked harness's family, so
-/// a switch that answer does not cover is refused before a fork exists, as `session/new` is
-/// (review of cmux#41030). Claude Code trusts the folder on its own; Codex has no answer for it.
-#[tokio::test]
-async fn a_switch_onto_another_harness_waits_for_its_own_folder_trust() {
-    let d = dir("switch");
-    let hub = hub(&d);
-    let mut app = Client::new(&hub, Origin::LocalApp);
-    let mut local = Client::new(&hub, Origin::Local);
-    let work = d.join("work");
-    std::fs::write(
-        &paths(&d).claude_json,
-        json!({"projects": {d.to_string_lossy(): {"hasTrustDialogAccepted": true}}}).to_string(),
-    )
-    .unwrap();
-    let claude = local.new_session(&work, "fclaude").await;
-    let before =
-        local.call("session/list", json!({})).await.to_string().matches("sessionId").count();
-    let switch = json!({"sessionId": claude, "cwd": work, "mcpServers": [],
-                        "_meta": {"acpmux": {"harness": "fcodex"}}});
-    let r = app.call("session/fork", switch.clone()).await;
-    assert_eq!(reason(&r), "trust.pending", "{r}");
-    let after =
-        local.call("session/list", json!({})).await.to_string().matches("sessionId").count();
-    assert_eq!(before, after, "no fork was made");
-    // Its family's own answer: the switch goes.
-    app.trust(&work, "trusted").await;
-    let r = app.call("session/fork", switch).await;
-    assert!(r.get("error").is_none(), "{r}");
     let _ = std::fs::remove_dir_all(&d);
 }

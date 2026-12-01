@@ -11,7 +11,6 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { FindRevealTarget } from "../src/agent-session/acpmux/conversation/chatFind";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -32,9 +31,12 @@ beforeAll(() => {
   host = window.document.querySelector<HTMLElement>("#root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const THREAD = "01a14822-c01a-76a1-9fc5-1268687464d4";
@@ -309,9 +311,7 @@ for (const [harness, call] of [
     await render([item]);
     await click(toggles()[0]!);
     expect(host.querySelector(".cv-tool-output__markdown h2")?.textContent).toBe("Sample section");
-    // Its 61 lines scroll in the box, with no Show all row under it.
-    expect(host.querySelector(".cv-tool-output__markdown")?.getAttribute("data-preview")).toBe("cut");
-    expect([...host.querySelectorAll("button")].some((node) => node.textContent?.startsWith("Show all"))).toBe(false);
+    expect([...host.querySelectorAll("button")].some((node) => node.textContent === "Show all 61 lines")).toBe(true);
     expect([...host.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Raw")).toBe(true);
     expect(activityText(item)).toContain("The service is healthy.");
     const { menuPartAt } = await import("../src/agent-session/acpmux/conversation/menuParts");
@@ -351,9 +351,8 @@ test("output that only names an internal tag keeps the text after it", async () 
   await render([
     {
       kind: "tool",
-      // A search, since a read does not open (2026-11-14 change).
-      text: "Search",
-      tool: { id: "f2", title: "Search tags", kind: "search", status: "completed", output: source },
+      text: "Read",
+      tool: { id: "f2", title: "Read tags.ts", kind: "read", status: "completed", output: source },
     },
   ]);
   await click(toggles()[0]!);

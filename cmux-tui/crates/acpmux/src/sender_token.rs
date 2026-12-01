@@ -8,8 +8,7 @@
 //! that may read the file proves it runs as this machine's user with the daemon's own home, as
 //! the person's terminal does; the file adds what the shared unix account cannot say, that the
 //! sender is one the owner set up. The CLI sends it from `ACPMUX_SENDER_TOKEN`, or from the file
-//! `--sender-token-file PATH` names, never in argv (a process listing shows argv), else from its own
-//! daemon home's file, so no sender has to remember to present it ([`of_this_send`]), as
+//! `--sender-token-file PATH` names, never in argv (a process listing shows argv), as
 //! `_meta.acpmux.senderToken`. The daemon takes it out of the request before anything else reads
 //! it ([`take`]): no record, event, log line, outbox entry or peer forward ever holds it.
 //!
@@ -76,27 +75,9 @@ impl Presented {
 }
 
 /// The token this CLI presents: the file `file` names (`--sender-token-file`), else
-/// `ACPMUX_SENDER_TOKEN`, else the token in this CLI's own daemon home ([`of_home`]). A file that
-/// cannot be read is an error, so a tool that asked to prove itself learns it did not.
-///
-/// The home's own file comes last and always: a sender never has to remember to present it.
-/// Leo, 2026-11-20, on agent messages that came in unverified: "sometimes you guys litearlly
-/// dont announce your permissions apparently which fucks it up". Only tools that went through
-/// leo-workspace's `acpmux_sender.env` (a list of first-party names) presented it, so every
-/// other named send (a `reach` hop's `ACPMUX_FROM`, a timer, a desktop chat naming its harness,
-/// a tool missing from that list) drew as "Unverified sender". Reading the file proves no more
-/// than the explicit forms do (a process of this user that may read the daemon's home), and the
-/// daemon still only labels a named sender with it (`label`) and drops a token that does not match.
+/// `ACPMUX_SENDER_TOKEN`. A file that cannot be read is an error, so a tool that asked to prove
+/// itself learns it did not.
 pub fn of_this_send(file: Option<&Path>) -> anyhow::Result<Option<Presented>> {
-    of_this_send_in(file, std::env::var(ENV).ok().as_deref(), &crate::config::home())
-}
-
-/// [`of_this_send`] with its environment and daemon home given.
-pub(crate) fn of_this_send_in(
-    file: Option<&Path>,
-    env: Option<&str>,
-    home: &Path,
-) -> anyhow::Result<Option<Presented>> {
     if let Some(path) = file {
         let text = std::fs::read_to_string(path).map_err(|e| {
             anyhow::anyhow!("--sender-token-file {}: cannot read it: {}", path.display(), e.kind())
@@ -105,16 +86,7 @@ pub(crate) fn of_this_send_in(
             .map(Some)
             .ok_or_else(|| anyhow::anyhow!("--sender-token-file {}: empty", path.display()));
     }
-    if let Some(token) = env.and_then(Presented::new) {
-        return Ok(Some(token));
-    }
-    Ok(of_home(home))
-}
-
-/// The token in the daemon home `home`, when it is a file to trust ([`read_trusted`]): what a
-/// send presents when its caller named none. Missing or untrusted, the send goes on without one.
-pub fn of_home(home: &Path) -> Option<Presented> {
-    read_trusted(&path_in(home)).as_deref().and_then(Presented::new)
+    Ok(std::env::var(ENV).ok().as_deref().and_then(Presented::new))
 }
 
 /// Takes the presented token out of a request (`_meta.acpmux.senderToken`, and a queued send's
@@ -150,15 +122,10 @@ pub fn path_in(home: &Path) -> PathBuf {
 /// Makes the token file in `home` when there is none: 32 random bytes, hex, owner-only, written
 /// to a temporary file and linked into place, so a reader never sees half of it and a file
 /// already there (another daemon's) is never replaced. Leaves a file it does not trust
-/// ([`read_trusted`]) as it is and says so. Under the home this daemon holds, the file is made
-/// through that folder (`home_fs`): a home replaced after the check never gets this host's
-/// token (#41372 review F1).
+/// ([`read_trusted`]) as it is and says so.
 pub fn ensure(home: &Path) -> anyhow::Result<()> {
     let path = path_in(home);
-    crate::config::refuse_lost_home(&path)?;
-    // The copy of a daemon stopped before its link (below) is removed by the next start.
-    crate::dead_temps::remove(home, &format!(".{FILE}.tmp-"));
-    if crate::home_fs::exists_nofollow(&path) {
+    if std::fs::symlink_metadata(&path).is_ok() {
         if read_trusted(&path).is_none() {
             tracing::warn!(
                 "{} is not a regular owner-only file of this user: no send is verified by it",
@@ -172,22 +139,23 @@ pub fn ensure(home: &Path) -> anyhow::Result<()> {
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let tmp = home.join(format!(".{FILE}.tmp-{}", std::process::id()));
     let made = write_new(&tmp, token.as_bytes()).and_then(|()| {
-        match crate::home_fs::hard_link(&tmp, &path) {
+        match std::fs::hard_link(&tmp, &path) {
             Ok(()) => Ok(()),
             // Another daemon made it first: its token stands.
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
             Err(e) => Err(e.into()),
         }
     });
-    let _ = crate::home_fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&tmp);
     made
 }
 
 #[cfg(unix)]
 fn write_new(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
-    let _ = crate::home_fs::remove_file(path);
-    let mut f = crate::home_fs::OpenOptions::new()
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = std::fs::remove_file(path);
+    let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
@@ -268,14 +236,14 @@ pub fn label(mut provenance: Value, matched: bool) -> Value {
         return provenance;
     }
     let field = |k: &str| provenance.get(k).and_then(Value::as_str);
-    if provenance.get(crate::provenance_keys::VERIFIED).and_then(Value::as_bool) == Some(true) {
+    if provenance.get(crate::prompt_provenance::VERIFIED).and_then(Value::as_bool) == Some(true) {
         return provenance;
     }
-    let named = field("from") == Some(crate::provenance_keys::NAMED_SENDER)
-        && matches!(field("kind"), Some("agent_message" | crate::provenance_keys::NOTICE_KIND))
+    let named = field("from") == Some(crate::prompt_provenance::NAMED_SENDER)
+        && matches!(field("kind"), Some("agent_message" | crate::prompt_provenance::NOTICE_KIND))
         && field("fromName").is_some_and(|name| !name.trim().is_empty());
     if let (true, Some(fields)) = (named, provenance.as_object_mut()) {
-        fields.insert(crate::provenance_keys::VERIFIED.into(), json!(true));
+        fields.insert(crate::prompt_provenance::VERIFIED.into(), json!(true));
         fields.insert(VERIFIED_BY_KEY.into(), json!(VERIFIED_BY));
     }
     provenance
@@ -283,10 +251,10 @@ pub fn label(mut provenance: Value, matched: bool) -> Value {
 
 /// Whether a provenance's sender was verified by the host token ([`label`]).
 pub fn verified_by_token(provenance: &Value) -> bool {
-    provenance.get(crate::provenance_keys::VERIFIED).and_then(Value::as_bool) == Some(true)
+    provenance.get(crate::prompt_provenance::VERIFIED).and_then(Value::as_bool) == Some(true)
         && provenance.get(VERIFIED_BY_KEY).and_then(Value::as_str) == Some(VERIFIED_BY)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "sender_token_tests.rs"]
 mod tests;

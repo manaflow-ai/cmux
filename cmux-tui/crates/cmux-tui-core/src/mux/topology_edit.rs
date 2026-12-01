@@ -104,12 +104,9 @@ impl Mux {
         let layout_changed = self.with_state(|state| {
             let (workspace, screen) = state.screen_of(pane)?;
             let screen = &state.workspaces[workspace].screens[screen];
-            // A focus that changes the floating panes (one comes to the front, the quick terminal shows)
-            // changes the layout fields too.
-            ((screen.active_pane != pane
+            (screen.active_pane != pane
                 && (screen.root.contains_stack_pane(screen.active_pane)
                     || screen.root.contains_stack_pane(pane)))
-                || screen.focus_changes_floating_panes(pane))
             .then_some(screen.id)
         });
         let Some(selectors) = self.ordinary_pane_selectors(pane) else { return false };
@@ -271,7 +268,7 @@ impl Mux {
             else {
                 return false;
             };
-            let entity = crate::tree_wire::tree_entity_json(
+            let entity = crate::server::tree_entity_json(
                 &state,
                 &notifications,
                 TreeDeltaKind::ScreenRenamed,
@@ -323,7 +320,7 @@ impl Mux {
             (|| {
                 let pane = state.pane_of(target)?;
                 let (wi, si) = state.screen_of(pane)?;
-                let entity = crate::tree_wire::tree_entity_json(
+                let entity = crate::server::tree_entity_json(
                     &state,
                     &notifications,
                     TreeDeltaKind::TabRenamed,

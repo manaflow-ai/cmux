@@ -2,17 +2,18 @@
 // core, CPU, free memory, busy runners and how many of the person's agents run on each, with the
 // runner and queue totals on top. Without a dashboard named, or when it does not answer, the view
 // says so and offers a field to name one.
-import { memo, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { agentsOnHost, fleetTotals, loadPerCore } from "../model";
 import { agentsOf, Loaded } from "../parts";
 import type { ChiefViewProps } from "../registry";
 import type { FleetMachine } from "../types";
-import { intl } from "../../../ui/intl";
 
 const percent = (value: number | null | undefined, language: string) =>
-  value == null ? "–" : intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 0 }).format(value / 100);
+  value == null
+    ? "–"
+    : new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 0 }).format(value / 100);
 
 export function FleetView({ data, strings, placement, onSetFleetURL }: ChiefViewProps) {
   const agents = agentsOf(data);
@@ -28,7 +29,7 @@ export function FleetView({ data, strings, placement, onSetFleetURL }: ChiefView
   );
   // Beside another view the table drops CPU and memory, which the load meter already sums up.
   const compact = placement !== "pane";
-  const number = intl.NumberFormat(strings.language);
+  const number = new Intl.NumberFormat(strings.language);
   return (
     <div className="cv-fleet">
       <Loaded
@@ -97,9 +98,7 @@ function Tile({ label, value, warn }: { label: string; value: string; warn?: boo
   );
 }
 
-// A Refresh keeps an unchanged machine's object (store.ts keptReply): its row draws again only
-// when its own numbers or agent count changed.
-const MachineRow = memo(function MachineRow({
+function MachineRow({
   machine,
   agents,
   compact,
@@ -113,7 +112,6 @@ const MachineRow = memo(function MachineRow({
   const load = loadPerCore(machine);
   return (
     <tr data-error={machine.error ? "" : undefined} data-hot={load !== undefined && load > 1 ? "" : undefined}>
-      {/* tooltip-allow: a machine's error shows nowhere else. */}
       <th scope="row" className="cv-host" title={machine.error ?? undefined}>
         {machine.host.split(".")[0]}
       </th>
@@ -127,7 +125,7 @@ const MachineRow = memo(function MachineRow({
       )}
     </tr>
   );
-});
+}
 
 function MachineCells({
   machine,
@@ -141,7 +139,7 @@ function MachineCells({
   language: string;
 }) {
   const load = loadPerCore(machine);
-  const number = intl.NumberFormat(language, { maximumFractionDigits: 1 });
+  const number = new Intl.NumberFormat(language, { maximumFractionDigits: 1 });
   return (
     <>
       <td>

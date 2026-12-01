@@ -355,13 +355,10 @@ fn handle_websocket_connection_with_permit(
     let Ok(mut ping_stream) = websocket.get_ref().try_clone() else { return };
     let Ok(writer_shutdown) = writer_stream.try_clone_raw() else { return };
     let Ok(control) = writer_stream.try_clone_raw() else { return };
-    // The sink's descriptor closes when this connection ends, also while a
-    // clone of `writer` lives on elsewhere (bounded_outbound.rs, SinkControl).
-    let control = SinkControl::websocket(control);
     let _ = writer_stream.set_write_timeout(Some(STREAM_WRITE_TIMEOUT));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new_with_render_service(
-        QueuedSink { outbound: outbound.clone(), control: Some(control.clone()) },
+        QueuedSink { outbound: outbound.clone(), control: Some(SinkControl::WebSocket(control)) },
         render_service,
     );
     let writer_outbound = outbound;
@@ -376,12 +373,6 @@ fn handle_websocket_connection_with_permit(
                         text.note_written(result.is_ok());
                         result
                     }
-                    // WebSocket messages are text: set-client-info never grants
-                    // `attach-frames-v1` here (client_registry.rs), so no frame is queued.
-                    OutboundItem::Frame(_) => Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "a WebSocket carries no binary frames",
-                    )),
                     OutboundItem::Flush(flushed) => writer_stream.flush().map(|()| {
                         let _ = flushed.send(());
                     }),
@@ -399,11 +390,11 @@ fn handle_websocket_connection_with_permit(
         writer.close();
         return;
     };
-    let client = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
     let commands = mux.connection_stats().commands();
     writer.kind.registered(commands, crate::diagnostics::ClientKind::WebSocket);
     if admission == CredentialMatch::Person {
-        mux.control_clients().mark_person(client);
+        mux.control_clients.mark_person(client);
     }
     let mut hello = client_hello::HelloGate::new(ClientTransport::WebSocket);
     // A page-bound credential admits its page only: the page's raw commands and its
@@ -485,11 +476,9 @@ fn handle_websocket_connection_with_permit(
         }
     }
     let _ = surface_scheduler.close_and_wait(CONNECTION_SURFACE_SHUTDOWN_TIMEOUT);
-    mux.control_clients().git_lane.abandon(client);
     disconnect_client(&mux, client, false);
     let _ = writer_thread.join();
     let _ = websocket.close(None);
-    control.close();
     drop(connection_permit);
 }
 

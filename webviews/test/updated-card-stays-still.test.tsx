@@ -12,7 +12,6 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { UpdateHighlights } from "../src/pages/changelog/updateHighlights";
-import { teardownDom } from "./support/domTeardown";
 
 const longTitle =
   "Chats you have not read yet and chats an agent is running now show in two sections at the top of the sidebar";
@@ -80,9 +79,13 @@ describe("the Updated card's changes", () => {
     });
   });
 
-  afterAll(async () => {
+  afterAll(() => {
     act(() => root?.unmount());
-    await teardownDom(saved, { window: dom.window, scope });
+    dom.window.close();
+    for (const [key, had, value] of saved) {
+      if (had) scope[key] = value;
+      else delete scope[key];
+    }
   });
 
   async function mount(node: React.ReactNode) {
@@ -136,7 +139,7 @@ describe("the Updated card's changes", () => {
     expect(titles).toEqual(["Computer Use in agent chats", longTitle, "Tabs keep their scroll position"]);
     expect(host.querySelector(".wn-notes-row-detail")?.textContent).toBe("Agents can drive apps on your Mac.");
     const whatsNew = host.querySelector<HTMLButtonElement>(".wn-notes-whatsnew")!;
-    expect(whatsNew.textContent).toBe("What's New");
+    expect(whatsNew.textContent).toBe("What's New ↗");
     await act(async () => whatsNew.click());
     await act(async () => host.querySelector<HTMLButtonElement>(".wn-notes-row")!.click());
     expect(opened).toEqual(["open", "open"]);

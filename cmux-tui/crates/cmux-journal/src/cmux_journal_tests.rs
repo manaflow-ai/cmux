@@ -114,62 +114,6 @@ fn records_round_trip_in_order_across_a_reopen() {
     assert_eq!(journal.append(7, Class::Ack, b"next"), Ok(51));
 }
 
-/// The bytes of the live segments in `storage`'s journal folder.
-fn segment_bytes(storage: &SimStorage) -> u64 {
-    let names = storage.list(&dir()).unwrap_or_else(|error| panic!("list: {error}"));
-    names
-        .iter()
-        .filter(|name| format::parse_segment_name(name).is_some())
-        .map(|name| {
-            storage
-                .open(&dir().join(name), crate::storage::OpenMode::Read)
-                .and_then(|file| file.size())
-                .unwrap_or_else(|error| panic!("size {name}: {error}"))
-        })
-        .sum()
-}
-
-/// A seal that the caller's compaction point covers hands over a folder holding no record: the
-/// next open reads one empty segment, not the history since the last rotation (the god-chat
-/// restart read 20.9 MiB of journal for a 20.9 MiB log, cmux-next-degenerate-lab).
-#[test]
-fn a_seal_covered_by_the_compaction_point_hands_over_no_record() {
-    let storage = SimStorage::new(41);
-    let (journal, _, _) = open(&storage);
-    for lsn in 1..=50 {
-        assert_eq!(journal.append(1, Class::Ack, &payload(lsn)), Ok(lsn));
-    }
-    journal.wait_durable(50, WAIT).unwrap_or_else(|error| panic!("wait: {error}"));
-    assert!(segment_bytes(&storage) > 50 * 8);
-    let id = journal.journal_id();
-    assert_eq!(journal.seal_compacted(WAIT, 50), Ok(50));
-    assert_eq!(segment_bytes(&storage), u64::try_from(SEGMENT_HEADER_LEN).unwrap_or(u64::MAX));
-    drop(journal);
-    let (journal, report, seen) = open_at(&storage.restart(Crash::PowerLoss), quick(), 50)
-        .unwrap_or_else(|error| panic!("open: {error}"));
-    assert!(seen.is_empty());
-    assert_eq!(report.damage, Vec::new());
-    assert_eq!(report.next_lsn, 51);
-    assert_eq!(journal.journal_id(), id, "the empty hand-over keeps the journal's id");
-    assert_eq!(journal.append(1, Class::Ack, b"next"), Ok(51));
-}
-
-/// One that it does not cover keeps every segment: the next open replays the records after it.
-#[test]
-fn a_seal_past_the_compaction_point_keeps_the_records_after_it() {
-    let storage = SimStorage::new(42);
-    let (journal, _, _) = open(&storage);
-    for lsn in 1..=50 {
-        assert_eq!(journal.append(1, Class::Ack, &payload(lsn)), Ok(lsn));
-    }
-    assert_eq!(journal.seal_compacted(WAIT, 30), Ok(50));
-    drop(journal);
-    let (_, report, seen) = open_at(&storage.restart(Crash::PowerLoss), quick(), 30)
-        .unwrap_or_else(|error| panic!("open: {error}"));
-    assert_eq!(lsns(&seen), (31..=50).collect::<Vec<_>>());
-    assert_eq!(report.damage, Vec::new());
-}
-
 #[test]
 fn replay_starts_after_the_compaction_point() {
     let storage = SimStorage::new(2);
@@ -360,41 +304,6 @@ fn appends_past_the_pending_cap_fail_without_waiting() {
     assert!(refused, "the pending cap never refused an append");
     let too_large = vec![0u8; crate::MAX_PAYLOAD_LEN + 1];
     assert_eq!(journal.append(1, Class::Ack, &too_large), Err(AppendError::TooLarge));
-}
-
-/// A reservation holds its room until its append: appends that reserved room are never refused
-/// for the queue's size, however many threads reserved before any of them appended, and the
-/// rest are refused once the reserved room fills the queue (acpmux's journal store reserves,
-/// writes a chat's log, then appends, with no lock across chats).
-#[test]
-fn a_reserved_append_is_never_refused_for_the_queue() {
-    let storage = SimStorage::new(37);
-    let config = Config { max_pending_bytes: 4096, ..quick() };
-    let (journal, _, _) = open_at(&storage, config, 0).unwrap_or_else(|e| panic!("{e}"));
-    storage.set_sync_delay(Duration::from_millis(500));
-    let big = vec![b'a'; 1000];
-    // The writer may take the first record at once: fill the queue past its cap with reserves.
-    let mut held = Vec::new();
-    let refused = loop {
-        match journal.reserve(big.len()) {
-            Ok(room) => held.push(room),
-            Err(error) => break error,
-        }
-        assert!(held.len() < 50, "the reserved room never filled the queue");
-    };
-    assert_eq!(refused, AppendError::Backlog);
-    assert_eq!(journal.check_append(big.len()), Err(AppendError::Backlog));
-    assert_eq!(journal.append(1, Class::Ack, &big), Err(AppendError::Backlog));
-    for room in held.drain(..) {
-        room.append(1, Class::Ack, &big).unwrap_or_else(|e| panic!("a reserved append: {e}"));
-    }
-    // A reservation that drops unused gives its room back.
-    storage.set_sync_delay(Duration::ZERO);
-    let lsn = journal.last_lsn();
-    journal.wait_durable(lsn, Duration::from_secs(10)).unwrap_or_else(|e| panic!("{e}"));
-    let room = journal.reserve(big.len()).unwrap_or_else(|e| panic!("{e}"));
-    drop(room);
-    assert_eq!(journal.check_append(big.len()), Ok(()));
 }
 
 /// `check_append` says what `append` would do: a caller that checks under its own lock, writes
@@ -813,34 +722,6 @@ fn a_panic_on_the_writer_thread_closes_the_journal() {
     assert!(journal.stats().failing.is_some(), "{:?}", journal.stats());
 }
 
-/// A full disk: appends fail with `StorageFull`, the space listener hears it once however often
-/// the writer retries, and when space returns the record becomes durable and the state clears.
-#[test]
-fn a_full_disk_tells_the_space_listener_once_and_clears_when_a_write_lands() {
-    let storage = SimStorage::new(58);
-    let (journal, _, _) = open(&storage);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    journal.on_out_of_space(move || {
-        let _ = sender.send(());
-    });
-    storage.fail_all_appends(Some(std::io::ErrorKind::StorageFull));
-    assert_eq!(journal.append(1, Class::Ack, b"a"), Ok(1));
-    assert_eq!(receiver.recv_timeout(WAIT), Ok(()));
-    assert!(eventually(|| journal.stats().failures >= 3), "{:?}", journal.stats());
-    assert_eq!(receiver.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
-    assert!(journal.stats().out_of_space, "{:?}", journal.stats());
-    storage.fail_all_appends(None);
-    journal.wait_durable(1, WAIT).unwrap_or_else(|e| panic!("{e}"));
-    let stats = journal.stats();
-    assert!(!stats.out_of_space && stats.failing.is_none(), "{stats:?}");
-    // Another kind of failure is not a full disk.
-    storage.fail_all_syncs(Some(std::io::ErrorKind::Other));
-    assert_eq!(journal.append(1, Class::Ack, b"b"), Ok(2));
-    assert!(eventually(|| journal.stats().failing.is_some()), "{:?}", journal.stats());
-    assert!(!journal.stats().out_of_space, "{:?}", journal.stats());
-    assert_eq!(receiver.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
-}
-
 /// F4: a sync fails, so its pages never reach the disk, though a later sync on another descriptor
 /// reports success; the process is killed before the writer tries again. Every record acked after
 /// the restart survives a later OS crash.
@@ -912,8 +793,7 @@ fn recovery_copies_the_records_it_checked_when_the_cache_drops_them() {
     };
     let storage = SimStorage::new(64);
     let (journal, _, _) = open_at(&storage, slow_retry, 0).unwrap_or_else(|e| panic!("{e}"));
-    // Record 1 fills page 0 and part of page 1, and is fully synced; its marker is owed and goes
-    // out with record 2.
+    // Record 1 fills page 0 and part of page 1, and is fully synced, its marker too.
     assert_eq!(journal.append(1, Class::Ack, &vec![b'a'; SIM_PAGE + 1000]), Ok(1));
     journal.wait_durable(1, WAIT).unwrap_or_else(|e| panic!("{e}"));
     assert!(eventually(|| journal.full_durable_lsn() >= 1), "{:?}", journal.stats());

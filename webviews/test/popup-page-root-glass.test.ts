@@ -15,9 +15,11 @@ const REPO = join(import.meta.dir, "../..");
 // The Swift file that floats a page over the window -> every stylesheet that page's entry imports
 // (paths under webviews/src). A new transparent overlay host fails the next test until it is here.
 const POPUP_PAGES: Record<string, string[]> = {
-  // The browser chrome's pages (BrowserChromeWebHost): one document per page.
+  // The browser chrome's Page Info pages (BrowserChromeWebHost): one document per page, all on native glass.
   "Packages/macOS/CmuxNext/Sources/CmuxNextPages/BrowserChromeWebHost.swift": [
-    // Page Info's windows (Site settings, On-device site data, the certificate viewer) on the window's backdrop.
+    "pages/page-info/styles.css",
+    "browser-chrome/page-info/pageInfo.css",
+    // Its windows (Site settings, On-device site data, the certificate viewer) on the window's backdrop.
     "pages/site-settings/styles.css",
     "pages/site-data/styles.css",
     "pages/certificate/styles.css",
@@ -32,7 +34,14 @@ const POPUP_PAGES: Record<string, string[]> = {
     "ui/ui.css",
     "pages/shared/pageBase.css",
     "pages/setup-card/styles.css",
-    "pages/setup-card/cards.css",
+    "pages/home-messages/cards/cards.css",
+  ],
+  // The dialog route's sheets load with its module (dialog/index.tsx), into the same document.
+  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/OverlayPage.swift": [
+    "ui/ui.css",
+    "pages/shared/pageBase.css",
+    "pages/overlay/overlay.css",
+    "pages/overlay/dialog/dialog.css",
   ],
   "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/GroupEditor/GroupEditorService.swift": [
     "pages/group-editor/styles.css",
@@ -48,15 +57,11 @@ const POPUP_PAGES: Record<string, string[]> = {
     "pages/changelog/updateSurfaces.css",
     "pages/changelog/surface.css",
   ],
-  // The menu bar popover's server cards (ServerPanelPopover): the popover's glass is the page's background.
-  "Packages/macOS/CmuxNext/Sources/CmuxNextServer/ServerPage/ServerPanelPopover.swift": [
+  // The floating web card host (server cards): the panel's glass is the page's background.
+  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/WebCard/WebCardPanel.swift": [
     "pages/shared/pageBase.css",
     "ui/ui.css",
     "pages/server-cards/styles.css",
-  ],
-  // The Liquid Glass parity playground's WebKit column: a page over the native glass it is compared with.
-  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/GlassParity/GlassParityPlayground.swift": [
-    "pages/glass-parity/styles.css",
   ],
 };
 

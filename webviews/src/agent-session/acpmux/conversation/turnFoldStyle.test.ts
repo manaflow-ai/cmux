@@ -4,7 +4,7 @@
 // families fold (muse, gemini)", then, on Claude: "you can't do it for Claude ... it's just too lossy
 // if you do it for Claude". Lucas, 2026-11-06 (Codex parity): Claude, Gemini and Muse fold a finished
 // turn under "Worked for" as Codex does; Claude's in-place runs are the experiment's `runs` arm.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { SINCE_DIVIDER, type AcpmuxRow } from "../model";
 import { WORKED, turnView } from "./turns";
 import { CLAUDE_IN_PLACE, TURN_FOLD_STYLES, turnFoldStyle } from "./turnFoldStyle";
@@ -13,13 +13,8 @@ import { CLAUDE_IN_PLACE, TURN_FOLD_STYLES, turnFoldStyle } from "./turnFoldStyl
 const inPlace = () => {
   globalThis.cmuxExperiments = { "claude-turn-fold": "runs" };
 };
-let experimentsBefore: PropertyDescriptor | undefined;
-beforeEach(() => {
-  experimentsBefore = Object.getOwnPropertyDescriptor(globalThis, "cmuxExperiments");
-});
 afterEach(() => {
-  if (experimentsBefore) Object.defineProperty(globalThis, "cmuxExperiments", experimentsBefore);
-  else delete (globalThis as { cmuxExperiments?: unknown }).cmuxExperiments;
+  delete (globalThis as { cmuxExperiments?: unknown }).cmuxExperiments;
 });
 
 const call = (id: string) => ({
@@ -27,13 +22,7 @@ const call = (id: string) => ({
   text: "Run",
   tool: { id, title: "Run", kind: "execute", status: "completed" },
 });
-const prompt: AcpmuxRow = {
-  id: "p",
-  version: 1,
-  at: 0,
-  kind: "user",
-  text: "Fix it",
-};
+const prompt: AcpmuxRow = { id: "p", version: 1, at: 0, kind: "user", text: "Fix it" };
 const work = (id: string, at: number, n: number) =>
   ({
     id,
@@ -42,13 +31,7 @@ const work = (id: string, at: number, n: number) =>
     kind: "activity",
     items: Array.from({ length: n }, (_, i) => call(`${id}-${i}`)),
   }) as AcpmuxRow;
-const say = (id: string, at: number, text: string): AcpmuxRow => ({
-  id,
-  version: 1,
-  at,
-  kind: "assistant",
-  text,
-});
+const say = (id: string, at: number, text: string): AcpmuxRow => ({ id, version: 1, at, kind: "assistant", text });
 const end: AcpmuxRow = {
   id: "s",
   version: 1,
@@ -90,11 +73,11 @@ test("the table is the one place a family's fold is named", () => {
   expect(turnFoldStyle("gemini", () => true)).toBe(TURN_FOLD_STYLES.gemini!);
 });
 
-test("codex: one closed Worked for header over the conclusion", () => {
+test("codex: one closed header over the conclusion, counting the messages it folds", () => {
   const rows = drawn("codex");
   const worked = rows.find((row) => row.kind === WORKED)!;
   expect(worked.foldOpen).toBe(false);
-  expect(worked.previous).toBeUndefined();
+  expect(worked.previous).toBe(6);
   expect(ids(rows.filter((row) => row.kind !== "turnSummary"))).toEqual([worked.id, "a"]);
 });
 
@@ -118,17 +101,16 @@ test("claude: Worked for over the conclusion, the chatter and runs folded under 
   expect(rows.find((row) => row.kind === "turnSummary")?.folded).toBe(true);
 });
 
-// A closed fold keeps only the final answer in sight; a reply between two runs folds with them,
-// however long (Lawrence, 2026-11-19: "in collapsed, literally everything but final assistant message
-// should be collapsed"). The arms that keep every reply in sight are covered by
-// turn-fold-keeps-replies.test.ts.
+// Leo, 2026-11-06: "your intermediate message got lost. that can never happen" (turn-fold-keeps-replies.test.ts).
 for (const family of ["claude", "codex", "gemini", "muse"])
-  test(`${family}: a closed fold folds a reply between two runs, the final answer in sight`, () => {
+  test(`${family}: a closed fold keeps a reply between two runs in sight, both runs under it`, () => {
     const rows = drawn(family, new Set(), replied);
     const worked = rows.find((row) => row.kind === WORKED)!;
     expect(worked.foldOpen).toBe(false);
-    expect(ids(rows.filter((row) => row.kind !== "turnSummary"))).toEqual([worked.id, "a"]);
+    // The fold hides only calls, so no header counts messages.
     expect(worked.previous).toBeUndefined();
+    // Every call stays under the closed line, as chatgpt.com draws it (turn-fold-hides-every-call.test.ts).
+    expect(ids(rows.filter((row) => row.kind !== "turnSummary"))).toEqual([worked.id, "n1", "a"]);
   });
 
 test("claude, opened: its runs fold per run with the chatter between them", () => {
@@ -156,32 +138,25 @@ test("claude: a turn that ends on a call keeps its last takeaway in sight, the c
   expect(ids(rows.filter((row) => row.kind !== "turnSummary" && row.kind !== "user"))).toEqual([worked.id, "t"]);
 });
 
-// Leo, 2026-11-22: "accounting for space for the worked for/working heading should always be there anyways".
-test("claude: a turn with only its reply keeps its Worked for, closed over nothing, so the reply holds its place", () => {
-  const rows = turnView([prompt, say("a", 5_000, "Yes."), end], new Set(), {
-    now: 70_000,
-    agentFamily: "claude",
-  });
-  const worked = rows.find((row) => row.kind === WORKED);
-  expect(worked?.foldOpen).toBe(false);
+test("claude: a turn with only its reply draws no Worked for", () => {
+  const rows = turnView([prompt, say("a", 5_000, "Yes."), end], new Set(), { now: 70_000, agentFamily: "claude" });
+  expect(rows.some((row) => row.kind === WORKED)).toBe(false);
   expect(ids(rows)).toContain("a");
 });
 
-// The person's turn holds its "Working for" from the send (Leo, 2026-11-25: "the space below should automatically start
-// accomodating for the working and the thinking already"); no closed Worked for until it ends.
-test("claude: a running turn draws its work as it happens, under its Working for, no Worked for yet", () => {
+test("claude: a running turn draws its work as it happens, no Worked for yet", () => {
   const rows = turnView([prompt, work("w1", 1_000, 2), say("n1", 10_000, "Looking.")], new Set(), {
     now: 20_000,
     agentFamily: "claude",
     working: true,
   });
-  expect(rows.filter((row) => row.kind === WORKED).every((row) => row.turnPhase === "running")).toBe(true);
+  expect(rows.some((row) => row.kind === WORKED)).toBe(false);
   expect(ids(rows)).toContain("n1");
 });
 
 test("the in-place arm leaves Codex, Gemini and Muse as their rows say", () => {
   inPlace();
-  expect(drawn("codex").find((row) => row.kind === WORKED)?.previous).toBeUndefined();
+  expect(drawn("codex").find((row) => row.kind === WORKED)?.previous).toBe(6);
   for (const family of ["gemini", "muse"]) expect(drawn(family).some((row) => row.kind === WORKED)).toBe(true);
 });
 
@@ -223,82 +198,8 @@ test("New since you looked goes above a Worked for with no reply after it, at th
   expect(shown.indexOf(SINCE_DIVIDER)).toBe(shown.indexOf(`${WORKED}-p`) - 1);
 });
 
-test("New since you looked rides the Worked for above a reply the person read", () => {
+test("New since you looked stays under a reply the person read", () => {
   const shown = ids(drawn("codex", new Set(), [prompt, work("w1", 1_000, 1), say("a", 50_000, "Done."), end, since]));
-  expect(shown.indexOf(SINCE_DIVIDER)).toBe(shown.indexOf(`${WORKED}-p`) - 1);
-});
-
-// Leo, 2026-11-29: "ok i just saw "8 new messages" settle in between two of my steered messages instead
-// of going on the closest worked for. new or old, doesn't matter".
-const steer = (id: string, at: number): AcpmuxRow => ({
-  id,
-  version: 1,
-  at,
-  kind: "user",
-  text: `steer ${id}`,
-  steer: "landed",
-});
-
-test("New since you looked between two steers goes on the closest Worked for", () => {
-  const rows = [
-    prompt,
-    work("w1", 1_000, 2),
-    say("n1", 10_000, NOTE),
-    steer("u1", 11_000),
-    since,
-    steer("u2", 12_000),
-    work("w2", 20_000, 3),
-    say("a", 50_000, "Done."),
-    end,
-  ];
-  for (const folds of [new Set<string>(), opened]) {
-    // The steers too (`drawn` leaves user rows out): no steer may sit between the line and Worked for.
-    const shown = ids(turnView(rows, folds, { now: 70_000, agentFamily: "codex" }));
-    const at = shown.indexOf(SINCE_DIVIDER);
-    expect(at).toBeGreaterThan(-1);
-    expect(shown[at + 1]?.startsWith(WORKED)).toBe(true);
-  }
-});
-
-// Leo, 2026-11-11: "Background command completed. Do those not count as the f-ing works for?"
-const shellEnd = (id: string, at: number, state: "completed" | "stopped" | "failed"): AcpmuxRow => ({
-  id,
-  version: 1,
-  at,
-  kind: "backgroundTask",
-  backgroundTask: { toolCallId: `${id}-call`, command: "cargo test", state },
-});
-
-for (const family of ["claude", "codex", "gemini", "muse"])
-  test(`${family}: a background command that finished or stopped is the composer hat's, never a transcript row`, () => {
-    // The hat's `line` header says those ends (backgroundRuns.ts hatSaysEnd); since #65805 the default
-    // header is `crown`, which says none, so there the ends fold under Worked for as before.
-    globalThis.cmuxExperiments = { "subagent-tray-fold-head": "line" };
-    const rows = [
-      prompt,
-      work("w1", 1_000, 2),
-      shellEnd("bg1", 5_000, "completed"),
-      shellEnd("bg2", 8_000, "stopped"),
-      work("w2", 20_000, 1),
-      say("a", 50_000, "Done."),
-      end,
-    ];
-    const closed = drawn(family, new Set(), rows);
-    const worked = closed.find((row) => row.kind === WORKED)!;
-    expect(ids(closed.filter((row) => row.kind !== "turnSummary"))).toEqual([worked.id, "a"]);
-    // The composer hat's line says those ends, and the transcript draws none of them,
-    // opened or not (Leo, 2026-11-25: "what if we simply put it into the composer hat and iddnt put
-    // it into the transcript?"; backgroundRuns.ts hatSaysEnd, #56287).
-    // Opened, the fold shows the work around them, and the reply stays after it.
-    const opened = ids(drawn(family, new Set([worked.id]), rows));
-    expect(opened).not.toContain("bg1");
-    expect(opened).not.toContain("bg2");
-    expect(opened.indexOf("w1")).toBeGreaterThan(opened.indexOf(worked.id));
-    expect(opened.indexOf("w2")).toBeLessThan(opened.indexOf("a"));
-  });
-
-test("a background command that failed stays in sight beside the closed Worked for", () => {
-  const rows = [prompt, work("w1", 1_000, 2), shellEnd("bg", 5_000, "failed"), say("a", 50_000, "Done."), end];
-  const shown = ids(drawn("claude", new Set(), rows).filter((row) => row.kind !== "turnSummary"));
-  expect(shown).toEqual([`${WORKED}-p`, "bg", "a"]);
+  expect(shown.indexOf(SINCE_DIVIDER)).toBeGreaterThan(shown.indexOf("a"));
+  expect(shown.indexOf(`${WORKED}-p`)).toBeLessThan(shown.indexOf("a"));
 });

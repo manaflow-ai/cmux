@@ -12,13 +12,6 @@ impl Mux {
             "workspace.registry",
         );
         self.publish_journal_event();
-        // A close that took a space's last workspace deleted the space in its
-        // commit (LAST-WORKSPACE-CLOSES-SPACE): clients refetch the spaces.
-        if let Ok(Some(personal_revision)) =
-            self.read_registry_state(crate::state::room_emptied::take_cascaded_personal_revision)
-        {
-            self.emit(MuxEvent::PersonalChanged { personal_revision });
-        }
         // A terminal's first cwd report can precede its registration, and its
         // shell may then stay quiet. Each committed graph change is where such
         // a terminal can join the graph, so publish whatever report waited.
@@ -103,12 +96,6 @@ impl Mux {
         self.journal_ingress.spawn_writer(name, task)
     }
 
-    /// Sets this session's journal deadline (deadline tests: `JOURNAL_DEADLINE_TEST_WAIT`).
-    #[cfg(test)]
-    pub(crate) fn set_journal_durable_wait_for_test(&self, wait: Duration) {
-        self.journal_ingress.set_durable_wait_for_test(wait);
-    }
-
     #[cfg(test)]
     pub(crate) fn install_journal_failure_notifier_for_test(&self, notifier: SyncSender<String>) {
         self.journal_ingress.install_failure_notifier_for_test(notifier);
@@ -131,8 +118,7 @@ impl Mux {
         &self,
         event: crate::FrontendJournalEvent,
     ) -> anyhow::Result<()> {
-        let principal_id =
-            crate::client_public_id::public_client_id(&self.session_public_id, 0)?.to_string();
+        let principal_id = crate::server::public_client_id(&self.session_public_id, 0)?.to_string();
         self.journal_frontend_event(principal_id, event)
     }
 
@@ -263,14 +249,14 @@ impl Mux {
         stats.commit_finished(lock_wait, commit_from.elapsed());
         stats.set_phase(crate::diagnostics::WriterPhase::Idle);
         let commits = commits?;
-        // A batch of retry-row clears only (`AgentHookCleared`) wrote no journal row and changed no
-        // resource: publishing it woke every session stream and journal waiter for nothing, twice
-        // per projected hook. The delete published nothing when the request committed it itself.
-        if events.iter().any(|event| {
-            !matches!(event, crate::journal_ingress::JournalIngressEvent::AgentHookCleared { .. })
-        }) {
-            self.publish_journal_event();
-        }
+        let (committed, failed) =
+            commits.iter().fold((0, 0), |(ok, failed), commit| match commit {
+                crate::journal_ingress::JournalBatchReceipt::Effect(Ok(_)) => (ok + 1, failed),
+                crate::journal_ingress::JournalBatchReceipt::Effect(Err(_)) => (ok, failed + 1),
+                _ => (ok, failed),
+            });
+        self.registry_connection.write_path_stats().writer_batch_committed(committed, failed);
+        self.publish_journal_event();
         Ok(commits)
     }
 
@@ -295,15 +281,11 @@ impl Mux {
 
     /// The `server-stats` `disk` section, `None` for an in-memory registry.
     /// Reads on its own read-only connection, never under the registry lock
-    /// (cost: `diagnostics/disk_usage.rs`). `with_checkpoints` adds the
-    /// `disk_checkpoints` part.
-    pub fn disk_usage_stats(
-        &self,
-        with_checkpoints: bool,
-    ) -> Option<crate::diagnostics::DiskUsageSnapshot> {
+    /// (cost: `diagnostics/disk_usage.rs`).
+    pub fn disk_usage_stats(&self) -> Option<crate::diagnostics::DiskUsageSnapshot> {
         let database_path = self.journal_kernel.database_path()?;
         let mut cache = self.disk_usage.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(crate::diagnostics::read_disk_usage(database_path, &mut cache, with_checkpoints))
+        Some(crate::diagnostics::read_disk_usage(database_path, &mut cache))
     }
 
     /// Resource projection and commit spans, see
@@ -391,16 +373,6 @@ impl Mux {
         release: Receiver<()>,
     ) {
         self.registry_connection.set_journal_before_commit_for_test(entered, release);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn install_journal_failing_statement_after_hold_for_test(&self) {
-        self.registry_connection.set_journal_failing_statement_after_hold_for_test();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn install_journal_statement_until_deadline_for_test(&self) {
-        self.registry_connection.set_journal_statement_until_deadline_for_test();
     }
 
     #[cfg(test)]
@@ -658,44 +630,6 @@ impl Mux {
         self.finish_journal_ingress(ingress, origin, idempotency_key, appended?)
     }
 
-    /// Delete the retry row the hook's journal commit staged, now that the
-    /// hook needs no retry. Only the agent hook producer stages one, so other
-    /// producers have nothing to delete. With the journal writer running the
-    /// delete rides its next batch, with other requests' commits: committed
-    /// on this thread it took the registry lock and waited for the writer's
-    /// connection between batches, which halved the hook rate under
-    /// concurrent hooks. The request still waits for it, so the row is gone
-    /// when the hook answers, as before.
-    fn clear_projected_agent_hook(
-        &self,
-        ingress: &crate::JournalIngress,
-        origin: &str,
-        idempotency_key: &str,
-    ) -> anyhow::Result<()> {
-        if ingress.producer_id != crate::AGENT_HOOK_PRODUCER_ID {
-            return Ok(());
-        }
-        if self.journal_ingress.accepts_durable()
-            && self
-                .journal_ingress
-                .send_durable(crate::journal_ingress::JournalIngressEvent::AgentHookCleared {
-                    producer_id: ingress.producer_id.clone(),
-                    origin: origin.to_owned(),
-                    idempotency_key: idempotency_key.to_owned(),
-                })
-                .is_ok()
-        {
-            return Ok(());
-        }
-        // No writer (a start, a stop, an in-memory registry), or its batch
-        // failed or timed out: delete here. The delete is idempotent, so one
-        // that also commits later in a batch is harmless.
-        self.workspace_registry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear_agent_hook_pending(&ingress.producer_id, origin, idempotency_key)
-    }
-
     pub(super) fn finish_journal_ingress(
         &self,
         ingress: &crate::JournalIngress,
@@ -712,8 +646,11 @@ impl Mux {
         }
         if let Err(error) = self.apply_agent_hook_record(ingress, commit.sequence) {
             if agent_hook_terminal_gone(&error) {
-                if let Err(_bookkeeping_error) =
-                    self.clear_projected_agent_hook(ingress, origin, idempotency_key)
+                if let Err(_bookkeeping_error) = self
+                    .workspace_registry
+                    .lock()
+                    .unwrap()
+                    .clear_agent_hook_pending(&ingress.producer_id, origin, idempotency_key)
                 {
                     self.report_internal_diagnostic("terminal-gone agent hook cleanup deferred");
                 }
@@ -740,8 +677,11 @@ impl Mux {
                 self.note_agent_hook_projection_pending(ingress);
             }
         } else {
-            if let Err(_bookkeeping_error) =
-                self.clear_projected_agent_hook(ingress, origin, idempotency_key)
+            if let Err(_bookkeeping_error) = self
+                .workspace_registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear_agent_hook_pending(&ingress.producer_id, origin, idempotency_key)
             {
                 self.report_internal_diagnostic(
                     "agent hook projection applied; retry bookkeeping cleanup deferred",

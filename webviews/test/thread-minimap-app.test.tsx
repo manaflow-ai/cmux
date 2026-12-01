@@ -4,7 +4,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { teardownDom } from "./support/domTeardown";
+import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -42,7 +42,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport in a pane wide enough for any rail (1040 px).
 const VIEWPORT = 600;
@@ -69,9 +68,13 @@ const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { MINIMAP_KEY, chatDisplay, resolveThreadMinimapArm, setChatDisplay } =
   await import("../src/agent-session/acpmux/chatDisplay");
 
-afterAll(async () => {
+afterAll(() => {
   setChatDisplay({});
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
   delete (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments;
 });
 

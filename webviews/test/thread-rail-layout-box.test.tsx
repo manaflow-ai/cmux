@@ -6,7 +6,8 @@ import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { teardownDom } from "./support/domTeardown";
+import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { railPlacement } from "../src/agent-session/acpmux/threadMinimap/model";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
 const dom = new JSDOM("<!doctype html><div id=root></div><div id=dock></div>", {
@@ -50,8 +51,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { railPlacement } = await import("../src/agent-session/acpmux/threadMinimap/model");
 
 // jsdom has no layout: a 700 px view, a pane 1040 px wide, and a bottom stack `stack` px tall laid over
 // the view's foot.
@@ -86,8 +85,12 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
   delete (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments;
 });
 
@@ -169,10 +172,9 @@ test("the transcript's mask leaves the rail's lane in full ink", () => {
     )?.[1];
   expect(rule).toBeDefined();
   // The view's mask, the scrollbar's lane, and the rail's lane: the gutter the rows never reach.
-  // Find in Chat's full-ink box may follow as a fourth layer (ChatFindBar), then the rows beside
-  // the bottom stack (besideStack.ts).
+  // Find in Chat's full-ink box may follow as a fourth layer (ChatFindBar).
   expect(rule).toContain("var(--acpmux-view-mask)");
   expect(rule).toMatch(
-    /mask-size:\s*100% 100%,\s*var\(--acpmux-scrollbar-lane, 16px\) 100%,\s*var\(--cv-inset\) 100%(,\s*var\(--acpmux-find-hole-size, 0px 0px\))?(,\s*var\(--acpmux-beside-sizes, 0px 0px\))?;/,
+    /mask-size:\s*100% 100%,\s*var\(--acpmux-scrollbar-lane, 16px\) 100%,\s*var\(--cv-inset\) 100%(,\s*var\(--acpmux-find-hole-size, 0px 0px\))?;/,
   );
 });

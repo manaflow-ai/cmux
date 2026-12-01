@@ -11,7 +11,7 @@ fn a_tree_reply_names_the_lines_written_before_its_read() {
     let mux = test_mux();
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     // Three lines reach the socket before the request; one more is queued, not yet written.

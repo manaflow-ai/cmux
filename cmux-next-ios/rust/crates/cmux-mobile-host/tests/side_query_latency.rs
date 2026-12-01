@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use cmux_mobile_host::config::{AcpmuxTarget, ServiceConfig};
 use cmux_mobile_host::pairing::LinkAuth;
-use cmux_mobile_host::services::{Peer, serve, warm_contract};
+use cmux_mobile_host::services::{Peer, serve};
 use cmux_mobile_link::{Channel, ChannelEvent, Link, LinkConfig, Role};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -36,12 +36,6 @@ async fn reply(channel: &mut Channel, buffered: &mut Vec<u8>) -> Value {
 
 #[tokio::test]
 async fn keystrokes_do_not_wait_for_workspace_side_queries() {
-    // hostd parses the phone API contract at start (host::run); the cold case
-    // here is the workspace cache, not the process. Joined, so the timing below
-    // never races that one-time parse.
-    if let Some(warm) = warm_contract() {
-        warm.join().expect("contract warm thread");
-    }
     let sockets = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let cwd = folder.path().canonicalize().unwrap().to_str().unwrap().to_owned();
@@ -109,7 +103,6 @@ async fn keystrokes_do_not_wait_for_workspace_side_queries() {
         chief_socket: None,
         browser: cmux_mobile_host::browser::BrowserConfig::new(None, 1),
         surface: cmux_mobile_host::surface::SurfaceConfig::new(None, 1),
-        viewport_sync: None,
     });
     let (phone_stream, mac_stream) = tokio::io::duplex(64 * 1024);
     let phone = Link::new(phone_stream, Role::Phone, LinkConfig::default(), None);
@@ -118,15 +111,7 @@ async fn keystrokes_do_not_wait_for_workspace_side_queries() {
         let incoming = mac.accept().await.unwrap();
         serve(
             config,
-            Peer {
-                device_id: "test-phone".into(),
-                session_id: "test-session".into(),
-                video: None,
-                session_exposure: None,
-                route: None,
-                path: None,
-                viewport: None,
-            },
+            Peer { device_id: "test-phone".into(), session_id: "test-session".into(), video: None, session_exposure: None },
             Arc::new(LinkAuth::default()),
             incoming,
         )

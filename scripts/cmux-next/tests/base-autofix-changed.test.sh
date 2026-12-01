@@ -11,7 +11,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/git-fixture.sh"  # turns off git's ba
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/../base-autofix-changed.sh"
 tmp="$(mktemp -d)"
-git_fixture_trap_exit 'rm -rf "$tmp"'
+trap 'rm -rf "$tmp"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -30,7 +30,7 @@ setup() {
   # scratch fetch must not offer those refs as commits it has (it has none of their history).
   git init -q "$tmp/bot"
   git -C "$tmp/bot" remote add origin "file://$tmp/remote.git"
-  git -C "$tmp/bot" fetch --no-recurse-submodules -q --depth=1 origin "+$a:refs/remotes/origin/feat"
+  git -C "$tmp/bot" fetch -q --depth=1 origin "+$a:refs/remotes/origin/feat"
   git -C "$tmp/bot" checkout -q -B feat refs/remotes/origin/feat
   [[ "$(git -C "$tmp/bot" rev-parse --is-shallow-repository)" == true ]] || fail "setup: the bot checkout is not shallow"
 }
@@ -42,7 +42,7 @@ setup
 changed "$c" > "$tmp/out" 2>"$tmp/err" || fail "a since newer than HEAD was not read: $(cat "$tmp/err")"
 [[ "$(sort "$tmp/out" | tr '\n' ' ')" == "b.txt c.txt " ]] || fail "since..HEAD names the wrong paths: $(cat "$tmp/out")"
 (cd "$tmp/lane" && echo d > d.txt && git add -A && git commit -q -m D && git push -q origin feat)
-git -C "$tmp/bot" fetch --no-recurse-submodules -q --no-tags origin refs/heads/feat
+git -C "$tmp/bot" fetch -q --no-tags origin refs/heads/feat
 git -C "$tmp/bot" merge-base --is-ancestor "$a" FETCH_HEAD \
   || fail "reading since grafted it as a shallow root: the run's commit is no longer an ancestor of the tip"
 grep -qx "$c" "$tmp/bot/.git/shallow" 2>/dev/null && fail "since is in the checkout's shallow list"
@@ -51,7 +51,7 @@ grep -qx "$c" "$tmp/bot/.git/shallow" 2>/dev/null && fail "since is in the check
 setup
 (cd "$tmp/lane" && echo e > e.txt && git add -A && git commit -q -m E && git push -q origin feat)
 e="$(git -C "$tmp/lane" rev-parse HEAD)"
-git -C "$tmp/bot" fetch --no-recurse-submodules -q --depth=1 origin "+$e:refs/remotes/origin/feat" && git -C "$tmp/bot" checkout -q -B feat refs/remotes/origin/feat
+git -C "$tmp/bot" fetch -q --depth=1 origin "+$e:refs/remotes/origin/feat" && git -C "$tmp/bot" checkout -q -B feat refs/remotes/origin/feat
 changed "$a" > "$tmp/out" 2>"$tmp/err" || fail "an older since was not read: $(cat "$tmp/err")"
 [[ "$(sort "$tmp/out" | tr '\n' ' ')" == "b.txt c.txt e.txt " ]] || fail "an older since names the wrong paths: $(cat "$tmp/out")"
 
@@ -59,23 +59,19 @@ changed "$a" > "$tmp/out" 2>"$tmp/err" || fail "an older since was not read: $(c
 changed "" > /dev/null 2>&1 && fail "an empty since did not fail"
 changed 0123456789abcdef0123456789abcdef01234567 > /dev/null 2>&1 && fail "an unknown since did not fail"
 
-# 4. A re-pin of CCmuxAppFFI (pin-app-ffi-on-base.sh changes only app-ffi-pin.json and the checksum line
-#    of Package.swift's loader block) is an input of the action exports, which are written from the
-#    pinned Rust catalog: the diff names the pseudo path the actions area matches. d0745a8d re-pinned 4
-#    Rust actions in, no run made the exports again, and action-surfaces.json kept 1447 of 1451 rows.
-#    Another Package.swift change is not a re-pin, and the actions area stays off for it.
+# 4. A re-pin of CCmuxAppFFI (pin-app-ffi-on-base.sh changes only its url and checksum in Package.swift)
+#    is an input of the action exports, which are written from the pinned Rust catalog: the diff names
+#    the pseudo path the actions area matches. d0745a8d re-pinned 4 Rust actions in, no run made the
+#    exports again, and action-surfaces.json kept 1447 of 1451 rows. Another Package.swift change is
+#    not a re-pin, and the actions area stays off for it.
 manifest=Packages/macOS/CmuxNext/Package.swift
-pin_file=Packages/macOS/CmuxNext/app-ffi-pin.json
 write_manifest() { # <release> [target]
   mkdir -p "$tmp/lane/$(dirname "$manifest")"
-  printf '{"url": "https://example.invalid/cmux-app-ffi-%s/CCmuxAppFFI.xcframework.zip", "checksum": "%s%s"}\n' \
-    "$1" "$1" "$1" > "$tmp/lane/$pin_file"
   cat > "$tmp/lane/$manifest" <<SWIFT
-// app-ffi-pin-checksum: $1$1
 let appFFI: Target = .binaryTarget(
     name: "CCmuxAppFFI",
-    url: appFFIPin.url,
-    checksum: appFFIPin.checksum
+    url: "https://example.invalid/cmux-app-ffi-$1/CCmuxAppFFI.xcframework.zip",
+    checksum: "$1$1"
 )
 let targets = ["${2:-CmuxNextActions}"]
 SWIFT
@@ -83,7 +79,7 @@ SWIFT
 pinned() { # commit the lane's manifest as <message>, push, and check the bot out depth 1 at it
   (cd "$tmp/lane" && git add -A && git commit -q -m "$1" && git push -q origin feat)
   local sha; sha="$(git -C "$tmp/lane" rev-parse HEAD)"
-  git -C "$tmp/bot" fetch --no-recurse-submodules -q --depth=1 origin "+$sha:refs/remotes/origin/feat" && git -C "$tmp/bot" checkout -q -B feat refs/remotes/origin/feat
+  git -C "$tmp/bot" fetch -q --depth=1 origin "+$sha:refs/remotes/origin/feat" && git -C "$tmp/bot" checkout -q -B feat refs/remotes/origin/feat
   echo "$sha"
 }
 setup
@@ -97,7 +93,6 @@ grep -qx "$manifest#CCmuxAppFFI" "$tmp/out" || fail "a re-pin does not name the 
 write_manifest bbbb CmuxNextOther; p3="$(pinned "a target, same pin")"
 changed "$p2" > "$tmp/out" 2>"$tmp/err" || fail "a Package.swift change was not read: $(cat "$tmp/err")"
 grep -qx "$manifest" "$tmp/out" || fail "the Package.swift change is not named: $(cat "$tmp/out")"
-grep -qx "$pin_file" "$tmp/out" && fail "a Package.swift change that keeps the pin names the pin file: $(cat "$tmp/out")"
 grep -q '#CCmuxAppFFI' "$tmp/out" && fail "a Package.swift change that keeps the pin names the pin: $(cat "$tmp/out")"
 [[ "$(bash "$here/../autofix-areas.sh" < "$tmp/out" | sed -n 's/^actions=//p')" == false ]] \
   || fail "a Package.swift change that keeps the pin starts the Mac action exports"

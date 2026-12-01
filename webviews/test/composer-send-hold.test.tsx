@@ -7,12 +7,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { useSendWhenAttached } = await importWithDom(
-  () => import("../src/agent-session/acpmux/composer/attachmentIntakeModel"),
-);
+import { useSendWhenAttached } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -33,9 +28,13 @@ beforeAll(async () => {
   root = createRoot(dom.window.document.getElementById("root")!);
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root.unmount());
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 /// Renders the hook with `loading` (files a send waits for) and `unsettled` (those plus uploads).

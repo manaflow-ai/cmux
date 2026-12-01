@@ -1,5 +1,4 @@
 import { DurableObject } from "cloudflare:workers";
-import { userObjectName } from "./buildSpace";
 import { checkDeviceSignature, readDeviceHeaders } from "./deviceAuth";
 import type { Env } from "./env";
 import { ApiError, errorResponse, json } from "./errors";
@@ -9,8 +8,6 @@ import { type Role, readTicket } from "./tickets";
 interface Meta {
   sid: string;
   userId: string;
-  /** The User DO's build space ("" or absent: the default space, as every session from before spaces). */
-  space?: string;
   scope: string;
   viewer: { id: string; key: string };
   host: { id: string; key: string };
@@ -18,10 +15,6 @@ interface Meta {
 }
 
 const RELAYED = new Set(["offer", "answer", "candidate", "bye"]);
-// Relayed from the host only: the protocol it serves instead of the one the viewer offered
-// (`{type:'transport', transport:'cmux.rd/1'}` from a Mac whose app is closed, or a Linux
-// desktop), so the viewer reattaches and offers that one (cmuxterm-hq#18912).
-const RELAYED_FROM_HOST = new Set(["transport"]);
 const MAX_MESSAGE = 64 * 1024;
 const MAX_QUEUE = 256;
 
@@ -71,7 +64,7 @@ export class SessionDO extends DurableObject<Env> {
   }
 
   private userStub(m: Meta) {
-    return this.env.USER_DO.get(this.env.USER_DO.idFromName(userObjectName(m.space ?? "", m.userId)));
+    return this.env.USER_DO.get(this.env.USER_DO.idFromName(m.userId));
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -81,7 +74,7 @@ export class SessionDO extends DurableObject<Env> {
         const body = (await request.json()) as Meta;
         if (this.meta() || this.closed()) return json({ ok: false }, 409);
         this.sql.exec(SCHEMA);
-        this.saveMeta({ sid: body.sid, userId: body.userId, space: body.space ?? "", scope: body.scope, viewer: body.viewer, host: body.host });
+        this.saveMeta({ sid: body.sid, userId: body.userId, scope: body.scope, viewer: body.viewer, host: body.host });
         return json({ ok: true });
       }
       if (url.pathname === "/internal/close" && request.method === "POST") {
@@ -108,14 +101,7 @@ export class SessionDO extends DurableObject<Env> {
     if (ticket.dev !== h.id || expected.id !== h.id) throw new ApiError(403, "ticket_invalid", "ticket is for another device");
     await checkDeviceSignature(expected.key, request.method, url, new Uint8Array(), h);
     if (this.sql.exec("SELECT 1 FROM jti WHERE jti = ?", ticket.jti).toArray().length > 0) throw new ApiError(401, "replay", "ticket was already used");
-    const existing = this.ctx.getWebSockets(ticket.role).filter((ws) => ws.readyState === WebSocket.OPEN);
-    for (const ws of existing) {
-      const tags = this.ctx.getTags(ws);
-      if (!ticket.reattach || tags[1] !== h.id) throw new ApiError(409, "role_taken", `the ${ticket.role} is already connected`);
-      // A reattach ticket for the same device replaces a signaling socket that
-      // is still draining after the media path failed.
-      try { ws.close(4000, "replaced"); } catch { /* already closing */ }
-    }
+    if (this.ctx.getWebSockets(ticket.role).length > 0) throw new ApiError(409, "role_taken", `the ${ticket.role} is already connected`);
     this.sql.exec("INSERT INTO jti(jti, exp) VALUES (?, ?)", ticket.jti, ticket.exp);
 
     const pair = new WebSocketPair();
@@ -165,7 +151,7 @@ export class SessionDO extends DurableObject<Env> {
       }
       return;
     }
-    if (typeof type !== "string" || !(RELAYED.has(type) || (role === "host" && RELAYED_FROM_HOST.has(type)))) return;
+    if (typeof type !== "string" || !RELAYED.has(type)) return;
     const peers = this.ctx.getWebSockets(other(role));
     if (peers.length > 0) {
       for (const p of peers) p.send(message);

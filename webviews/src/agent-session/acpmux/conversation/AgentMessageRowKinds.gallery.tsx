@@ -10,16 +10,15 @@
 // kind now opens to, the unverified marker right after the name, so it reads with the name it is
 // about and never covers the family mark's own corner), `corner` (the marker on the icon's corner),
 // `flat` (no card, the sent row's look before). The hover variants compare what a folded group's
-// head shows under the pointer (MessageGroupHover.tsx): the threads (the pick since 2026-11-14:
-// each sender once with its count and its newest message whole, the card scrolling past the
-// window), the digest (the newest message whole, then the other senders with their counts), the
-// messages two lines each, one line each, or the names only. Synthetic data.
+// head shows under the pointer (MessageGroupHover.tsx): the digest (the pick: the newest message
+// whole, then the other senders with their counts), the messages two lines each, one line each, or
+// the names only. Synthetic data.
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import type { MessageRowLook } from "./messageRowLook";
-import type { GroupHoverLook } from "./messageGroupHoverModel";
+import type { GroupHoverLook } from "./MessageGroupHover";
 
 type Props = { look: MessageRowLook; hover?: GroupHoverLook };
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -105,8 +104,7 @@ export default componentEntry<Props>({
     const { acpmuxSendCall } = await import("./acpmuxSends");
     const { incomingPrompt } = await import("./incomingMessage");
     const { inboxNotice } = await import("./inboxNotice");
-    const { MessageGroupHover } = await import("./MessageGroupHover");
-    const { GroupHoverLookContext, hoverMessages } = await import("./messageGroupHoverModel");
+    const { GroupHoverLookContext, MessageGroupHover, hoverMessages } = await import("./MessageGroupHover");
     const { SubagentDoneLine } = await import("../subagents/SubagentDoneLine");
     const { DoneReportLookContext } = await import("../subagents/subagentDoneLineModel");
     const { SubagentNavContext } = await import("../subagents/subagentGroupModel");
@@ -183,7 +181,7 @@ export default componentEntry<Props>({
     return function GalleryMessageRowKinds({ look, hover }: Props) {
       return (
         <MessageRowLookContext.Provider value={look}>
-          <GroupHoverLookContext.Provider value={hover ?? "threads"}>
+          <GroupHoverLookContext.Provider value={hover ?? "digest"}>
             <SubagentNavContext.Provider value={() => undefined}>
               <DoneReportLookContext.Provider value="disclosure">
                 <main
@@ -282,28 +280,23 @@ export default componentEntry<Props>({
       props: { look: "flat" },
       play: openAll,
     },
-    "hover-threads": {
-      note: "The pick for a 'Received 9 messages' head's hover since Leo's 2026-11-14 \"is not scrollable\": each sender once, newest first, with its count and its newest message whole (lock-proof-routes's report, chat-rendering 2, pr-latency 2, cloud-start-matrix with the unverified marker, base-red-watch), a hairline between, then '+2 more'. The card scrolls in itself past the window's height; the transcript under it stays.",
-      height: 360,
-      props: { look: "card", hover: "threads" },
-    },
     "hover-digest": {
-      note: "Version B (the pick before): the second sender is only a name, what it said out of reach. The newest message whole under its sender (lock-proof-routes, verified), a hairline, then the other senders once each, newest first, with how many they sent (chat-rendering 2, pr-latency 2), cloud-start-matrix with the unverified marker, base-red-watch, then '+2 more'.",
+      note: "The pick for a 'Received 9 messages' head's hover: the newest message whole under its sender (lock-proof-routes, verified), a hairline, then the other senders once each, newest first, with how many they sent (chat-rendering 2, pr-latency 2), cloud-start-matrix with the unverified marker, base-red-watch, then '+2 more'.",
       height: 360,
       props: { look: "card", hover: "digest" },
     },
     "hover-messages": {
-      note: "Version C (the pick before the digest): newest first, each sender's mark and short name, the unverified marker, and two lines of what it said; five, then '+4 more'.",
+      note: "Version B (the pick before): newest first, each sender's mark and short name, the unverified marker, and two lines of what it said; five, then '+4 more'.",
       height: 360,
       props: { look: "card", hover: "messages" },
     },
     "hover-lines": {
-      note: "Version D: one line each, the short name then the first line.",
+      note: "Version C: one line each, the short name then the first line.",
       height: 260,
       props: { look: "card", hover: "lines" },
     },
     "hover-names": {
-      note: "Version E: the senders only, each once, with their marks: today's list without the noise.",
+      note: "Version D: the senders only, each once, with their marks: today's list without the noise.",
       height: 240,
       props: { look: "card", hover: "names" },
     },

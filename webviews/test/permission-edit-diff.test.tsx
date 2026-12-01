@@ -7,7 +7,6 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { PermissionClientState, PermissionGroup } from "../src/agent-session/acpmux/permissions/protocol";
-import { settleReact } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -68,11 +67,10 @@ beforeAll(async () => {
   await loadEditDiffHunks();
 });
 
-afterAll(async () => {
+afterAll(() => {
   for (const observer of renderObservers) observer.disconnect();
   renderObservers.clear();
   act(() => root?.unmount());
-  await settleReact();
   dom.window.close();
   for (const key of added) delete scope[key];
   for (const [key, had, value] of saved) {
@@ -233,6 +231,7 @@ test("a pending edit's approval shows the file's change without Expand details",
     root!.render(
       <PermissionPanel
         state={state}
+        working
         onRespond={() => {}}
         onRetry={() => {}}
         onRevoke={() => {}}
@@ -283,6 +282,7 @@ test("a long edit awaiting approval shows whole, never cut to a preview", async 
     root!.render(
       <PermissionPanel
         state={{ ...state, groups: [longGroup] }}
+        working
         onRespond={() => {}}
         onRetry={() => {}}
         onRevoke={() => {}}
@@ -312,6 +312,7 @@ async function renderAsk(toolCall: Record<string, unknown>, grouped: boolean, v2
       root!.render(
         <PermissionPanel
           state={{ ...state, groups: [{ ...group, items: [{ ...group.items[0]!, request }] }] }}
+          working
           onRespond={() => {}}
           onRetry={() => {}}
           onRevoke={() => {}}

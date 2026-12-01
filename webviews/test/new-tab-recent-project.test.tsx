@@ -6,14 +6,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { noChat, session } from "../src/gallery/fixtures/acpmux";
+import { EMPTY_OMNIBAR } from "../src/agent-session/acpmux/omnibar";
+import { mostRecentProject } from "../src/agent-session/acpmux/sessionList";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat, session } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/agent-session/acpmux/omnibar"));
-const { mostRecentProject } = await importWithDom(() => import("../src/agent-session/acpmux/sessionList"));
-const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
+import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 
 const HOME = "/Users/you";
 const AGENT_HOME = "/Users/you/Library/Application Support/cmux/agent-home/ws-1";
@@ -66,11 +63,7 @@ let window: JSDOM["window"];
 
 beforeAll(() => {
   window = new JSDOM("<!doctype html><div id=root></div>").window;
-  // The window's own frames too: a Combobox draws only the rows in view, and its virtualizer schedules on
-  // its target window (#46242).
   Object.assign(window, {
-    requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(0), 0),
-    cancelAnimationFrame: (id: number) => clearTimeout(id),
     ResizeObserver: class {
       observe() {}
       unobserve() {}
@@ -92,9 +85,12 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const noop = () => {};
@@ -370,6 +366,7 @@ test("enabled recent chats show placeholders until the first session list settle
       snapshot={noChat(list)}
       omnibar={EMPTY_OMNIBAR}
       template="threads"
+      pageWidgets={new Set(["chats"])}
       chatsPending={pending}
       lastAgent="claude"
       onAsk={noop}

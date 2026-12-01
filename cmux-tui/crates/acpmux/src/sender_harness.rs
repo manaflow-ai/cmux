@@ -248,13 +248,19 @@ pub fn from_mcp_client(client_info: &Value) -> Option<Value> {
     Some(claim)
 }
 
-/// Moved to `tools_mcp.rs`, the MCP server that reads it; kept here by its old path.
-pub use crate::tools_mcp::note_mcp_client;
+static MCP_CLIENT: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+
+/// Keep the `clientInfo` of this MCP server's `initialize`: one client per server process.
+pub fn note_mcp_client(params: &Value) {
+    if let Some(info) = params.get("clientInfo").filter(|i| i.is_object()) {
+        let _ = MCP_CLIENT.set(info.clone());
+    }
+}
 
 /// The claim an MCP tool's send makes: the environment's, else the MCP client's.
 pub fn of_this_mcp_server() -> Option<Value> {
-    let env = crate::tool_env::var;
-    of_mcp(&env, || chain(lookup, std::process::id()), crate::tools_mcp::mcp_client())
+    let env = |key: &str| std::env::var(key).ok();
+    of_mcp(&env, || chain(lookup, std::process::id()), MCP_CLIENT.get())
 }
 
 /// [`of_this_mcp_server`] over `env`, with `walk` read only when needed.
@@ -505,11 +511,6 @@ pub(crate) fn parent(pid: u32) -> Option<u32> {
     lookup(pid).map(|p| p.ppid)
 }
 
-/// The executable of `pid`, read for that pid alone (`hub/register.rs` names who asked).
-pub(crate) fn exe(pid: u32) -> Option<String> {
-    lookup(pid).map(|p| p.exe)
-}
-
 /// Where an app bundle keeps its own code: its main executable, its frameworks and helper apps
 /// (Claude.app's `Contents/Frameworks/Claude Helper.app`), its helpers, XPC services and login
 /// items.
@@ -712,6 +713,6 @@ fn parse_signer(codesign: &str) -> Option<String> {
         .map(|a| a.trim().chars().take(MAX_FIELD_CHARS).collect())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "sender_harness_tests.rs"]
 mod tests;

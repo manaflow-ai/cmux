@@ -54,19 +54,6 @@ pub struct CiIntent {
     pub source_ref: String,
     pub command: String,
     pub target_worker: String,
-    /// Controller job kind. Intents saved before the pool route keep their original binding.
-    #[serde(default = "legacy_ci_kind")]
-    pub kind: String,
-    /// Pool label the controller places the job by (empty: none, the legacy route).
-    #[serde(default)]
-    pub label: String,
-    /// The one wait's bound, from the job's creation (0: the default bound).
-    #[serde(default)]
-    pub timeout_secs: u64,
-}
-
-fn legacy_ci_kind() -> String {
-    "cmux".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -358,19 +345,18 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// The record lock; its drop unlocks before it closes, so a child another daemon thread forks
-/// meanwhile keeps no lock.
-fn lock(dir: &Path) -> Result<cmux_file_lock::FileLock> {
+fn lock(dir: &Path) -> Result<File> {
     crate::config::private_state_dir(dir)?;
-    // Made in the held home (`home_fs`): a home replaced after the check above never gets the
-    // lock file (#41462 review F2).
-    let mut options = crate::home_fs::OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false).mode(0o600);
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
-    options.custom_flags(libc::O_NOFOLLOW);
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
     let file = options.open(dir.join("record.lock"))?;
-    cmux_file_lock::FileLock::take(file, cmux_file_lock::Kind::Exclusive)
-        .context("lock workflow record")
+    file.lock().context("lock workflow record")?;
+    Ok(file)
 }
 
 fn read(path: &Path) -> Result<RunRecord> {
@@ -381,7 +367,7 @@ fn read(path: &Path) -> Result<RunRecord> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW);
     }
-    let record: RunRecord = serde_json::from_reader(std::io::BufReader::new(options.open(path)?))
+    let record: RunRecord = serde_json::from_reader(options.open(path)?)
         .with_context(|| format!("read workflow record {}", path.display()))?;
     ensure!(record.version == 1, "unsupported workflow record version");
     ensure!(record.source_hash == digest(&record.source), "workflow source hash does not match");
@@ -397,5 +383,5 @@ fn write(path: &Path, record: &RunRecord) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;

@@ -33,7 +33,6 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import last_green_base  # noqa: E402
 import merge_main  # noqa: E402
-import merge_main_resolver  # noqa: E402
 import run_ci_guards  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -241,25 +240,6 @@ class MergeTests(TempRepoCase):
         self.assertIn(f"skipping 1 newer commit(s) (1 failure)", output)
         self.assertIn(red[:11], output)
         self.assertIn("Merge main", git(self.repo, "log", "-1", "--format=%s"))
-
-    def test_the_repos_own_hooks_run_on_the_merge_commit(self) -> None:
-        # 2026-11-15: the resolver ran git with `-c core.hooksPath=/dev/null` and `commit --no-verify`; the lane git
-        # guard refuses both as a hook bypass, so `merge-main.sh --remote origin` failed there.
-        self.assertFalse([arg for arg in merge_main_resolver.GIT if "hookspath" in arg.lower()])
-        hooks = self.scratch / "hooks"
-        hooks.mkdir()
-        ran = self.scratch / "pre-commit-ran"
-        hook = hooks / "pre-commit"
-        hook.write_text(f"#!/bin/sh\ntouch '{ran}'\n")
-        hook.chmod(hook.stat().st_mode | stat.S_IXUSR)
-        git(self.repo, "config", "core.hooksPath", str(hooks))
-        commit(self.repo, "branch work", {"feature.txt": "feature\n"})
-        ran.unlink()
-        green = self.main_commit("green", {"green.txt": "green\n"})
-        code, output = self.run_merge({green: "success"}, guards=False)
-        self.assertEqual(code, 0, output)
-        self.assertEqual(git(self.repo, "rev-parse", "HEAD^2"), green)
-        self.assertTrue(ran.exists(), "the pre-commit hook did not run on the merge commit")
 
     def test_a_feat_cmux_next_pr_merges_feat_cmux_next_not_main(self) -> None:
         # 2026-10-29: merge-main.sh could merge only main, so a pull request into feat-cmux-next (#27454) was
@@ -550,51 +530,6 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(merge_main.cmux_remote(repo), "mf")
             git(repo, "remote", "set-url", "origin", "https://github.com/manaflow-ai/cmux")
             self.assertEqual(merge_main.cmux_remote(repo), "origin")
-
-    def test_detects_a_partial_clone_remote(self) -> None:
-        # 2026-11-15 huge-blue: a blobless clone's `git remote -v` prints "origin URL (fetch) [blob:none]", four
-        # words, and the old parser skipped that line: "no git remote points at github.com/manaflow-ai/cmux".
-        with tempfile.TemporaryDirectory() as scratch, mock.patch.dict(os.environ, GIT_ENV):
-            repo = Path(scratch)
-            git(repo, "init", "-q")
-            git(repo, "remote", "add", "origin", "https://github.com/manaflow-ai/cmux.git")
-            git(repo, "config", "remote.origin.promisor", "true")
-            git(repo, "config", "remote.origin.partialclonefilter", "blob:none")
-            self.assertIn("[blob:none]", git(repo, "remote", "-v"))
-            self.assertEqual(merge_main.cmux_remote(repo), "origin")
-
-
-class DefaultBaseTests(TempRepoCase):
-    """run_ci_guards.default_base picks the nearest merge-base, so a feat-cmux-next head is judged
-    against feat-cmux-next rather than the whole branch since main (a false "112 new spinners")."""
-
-    def default_base(self, head: str) -> str:
-        with mock.patch.object(run_ci_guards, "ROOT", self.repo), \
-                mock.patch.dict(os.environ, {"CMUX_GUARDS_BASE_SHA": ""}):
-            return run_ci_guards.default_base(head)
-
-    def test_feat_head_compares_to_feat_not_main(self) -> None:
-        git(self.remote, "checkout", "-q", "-b", "feat-cmux-next")
-        for n in range(3):
-            feat_tip = commit(self.remote, f"feat {n}", {f"feat{n}": "x\n"})
-        git(self.remote, "checkout", "-q", "main")
-        git(self.repo, "fetch", "-q", "origin")
-        git(self.repo, "checkout", "-q", "-b", "lane", "origin/feat-cmux-next")
-        head = commit(self.repo, "lane change", {"lane": "x\n"})
-        self.assertEqual(self.default_base(head), feat_tip)
-
-    def test_main_head_still_compares_to_main(self) -> None:
-        git(self.remote, "checkout", "-q", "-b", "feat-cmux-next")
-        commit(self.remote, "feat only", {"feat": "x\n"})
-        git(self.remote, "checkout", "-q", "main")
-        git(self.repo, "fetch", "-q", "origin")
-        head = commit(self.repo, "feature change", {"feature": "x\n"})
-        self.assertEqual(self.default_base(head), self.base)
-
-    def test_explicit_base_wins(self) -> None:
-        head = commit(self.repo, "feature change", {"feature": "x\n"})
-        with mock.patch.dict(os.environ, {"CMUX_GUARDS_BASE_SHA": "abc123"}):
-            self.assertEqual(run_ci_guards.default_base(head), "abc123")
 
 
 if __name__ == "__main__":

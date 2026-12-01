@@ -1,7 +1,6 @@
 // The Stats page's state owner: the chosen range and the summary for it. React reads it through
 // `useSyncExternalStore`; a reply for a range the person already left is dropped.
 import { isPageError, type PageClient } from "../shared/pageClient";
-import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
 import { RANGES, StatsOps, type Range, type StatsSummary } from "./types";
 
 export interface StatsSnapshot {
@@ -10,8 +9,7 @@ export interface StatsSnapshot {
   loading: boolean;
   /**
    * Why the summary did not load: the app's own message when acpmux is not answering (the app
-   * words it in the person's language), else none. Kept while the next read is on its way; the page
-   * reads again on its own and says so only once the failure lasts.
+   * words it in the person's language), else none, and the page says it failed in its own words.
    */
   failed?: { message?: string };
   /** The page has no host to ask; the page says so in its own words. */
@@ -56,9 +54,8 @@ export class StatsStore {
   private async load(range: Range): Promise<void> {
     if (!this.client) return this.set({ range, loading: false, unavailable: true });
     const id = ++this.request;
-    // The last summary stays on screen while the next one loads, and so does a failure: the page reads
-    // again on its own after one, and its quiet line counts from the first failure to the first answer.
-    this.set({ ...this.snapshot, range, loading: true });
+    // The last summary stays on screen while the next one loads.
+    this.set({ ...this.snapshot, range, loading: true, failed: undefined });
     try {
       const summary = await this.client.call<StatsSummary>(StatsOps.summary, {
         days: range,
@@ -69,11 +66,7 @@ export class StatsStore {
       if (id !== this.request) return;
       // acpmux's own error text is for logs: it can be English, technical or name a path.
       const unavailable = isPageError(error) && error.code === "cmux.stats.unavailable";
-      this.set({
-        range,
-        loading: false,
-        failed: { message: unavailable ? userMessage(error, { [error.code]: OWNER_SENTENCE }) : undefined },
-      });
+      this.set({ range, loading: false, failed: { message: unavailable ? error.message : undefined } });
     }
   }
 

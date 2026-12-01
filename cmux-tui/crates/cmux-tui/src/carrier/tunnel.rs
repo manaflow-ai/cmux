@@ -45,7 +45,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use cmux_json::JsonGet as _;
 use cmux_server_core::install_key::{InstallKey, SystemRandom};
 use cmux_server_core::pairing::native::mesh_proof;
 use ring::rand::SecureRandom as _;
@@ -134,6 +133,10 @@ fn wg_key_text(value: &str) -> bool {
         && STANDARD.decode(value).is_ok_and(|bytes| bytes.len() == 32)
 }
 
+fn text<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
+    value.get(name)?.as_str().filter(|s| !s.is_empty())
+}
+
 /// A non-empty route list whose every entry is safe in the config.
 fn routes(value: &Value) -> Option<Vec<String>> {
     let routes: Vec<String> = value
@@ -154,20 +157,15 @@ impl DeviceTunnel {
     pub(crate) fn from_attach(body: &Value) -> Option<Self> {
         let config = body.get("client_config").filter(|c| c.is_object())?;
         let tunnel = Self {
-            tunnel_id: body.get_nonempty_str("tunnel_id")?.to_owned(),
-            device_id: body
-                .get_nonempty_str("device_id")
-                .filter(|d| d.starts_with("dev_"))?
-                .to_owned(),
-            mesh_id: body.get_nonempty_str("mesh_id")?.to_owned(),
-            address_v4: body.get_nonempty_str("address_v4").map(str::to_owned),
-            server_public_key: body
-                .get_nonempty_str("server_public_key")
+            tunnel_id: text(body, "tunnel_id")?.to_owned(),
+            device_id: text(body, "device_id").filter(|d| d.starts_with("dev_"))?.to_owned(),
+            mesh_id: text(body, "mesh_id")?.to_owned(),
+            address_v4: text(body, "address_v4").map(str::to_owned),
+            server_public_key: text(body, "server_public_key")
                 .filter(|k| wg_key_text(k))?
                 .to_owned(),
-            endpoint: config.get_nonempty_str("endpoint").filter(|e| config_safe(e))?.to_owned(),
-            interface_address: config
-                .get_nonempty_str("interface_address")
+            endpoint: text(config, "endpoint").filter(|e| config_safe(e))?.to_owned(),
+            interface_address: text(config, "interface_address")
                 .filter(|a| config_safe(a))?
                 .to_owned(),
             allowed_ips: routes(config.get("allowed_ips")?)?,
@@ -175,8 +173,7 @@ impl DeviceTunnel {
             persistent_keepalive_seconds: small(config, "persistent_keepalive_seconds", 0, 3600)?,
             // An origin that is not a bare https one (or loopback http) is
             // ignored: the derived origin serves instead.
-            vm_api_origin: body
-                .get_nonempty_str("vm_api_origin")
+            vm_api_origin: text(body, "vm_api_origin")
                 .and_then(|origin| crate::cli::secure_cloud_origin(origin).ok()),
         };
         Some(tunnel)
@@ -188,25 +185,21 @@ impl DeviceTunnel {
     /// read has no `allowedIps`. `None` when the read names another device
     /// or a field is not safe.
     pub(crate) fn refreshed(&self, body: &Value) -> Option<Self> {
-        if body.get_nonempty_str("deviceId") != Some(self.device_id.as_str()) {
+        if text(body, "deviceId") != Some(self.device_id.as_str()) {
             return None;
         }
-        let host = body.get_nonempty_str("endpointHost").filter(|h| config_safe(h))?;
+        let host = text(body, "endpointHost").filter(|h| config_safe(h))?;
         let port = small(body, "endpointPort", 1, 65535)?;
         let endpoint =
             if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
         Some(Self {
-            tunnel_id: body.get_nonempty_str("id")?.to_owned(),
+            tunnel_id: text(body, "id")?.to_owned(),
             device_id: self.device_id.clone(),
-            mesh_id: body.get_nonempty_str("meshId")?.to_owned(),
-            address_v4: body.get_nonempty_str("meshAddress").map(str::to_owned),
-            server_public_key: body
-                .get_nonempty_str("serverPublicKey")
-                .filter(|k| wg_key_text(k))?
-                .to_owned(),
+            mesh_id: text(body, "meshId")?.to_owned(),
+            address_v4: text(body, "meshAddress").map(str::to_owned),
+            server_public_key: text(body, "serverPublicKey").filter(|k| wg_key_text(k))?.to_owned(),
             endpoint,
-            interface_address: body
-                .get_nonempty_str("interfaceAddress")
+            interface_address: text(body, "interfaceAddress")
                 .filter(|a| config_safe(a))?
                 .to_owned(),
             allowed_ips: match body.get("allowedIps").filter(|ips| !ips.is_null()) {
@@ -306,10 +299,7 @@ impl Default for TunnelTiming {
             // one small signed POST.
             refresh_every: Duration::from_secs(5 * 60),
             retry_floor: Duration::from_secs(1),
-            // A busy mesh hub (503 `mesh.node.unavailable`) answers a fresh join for tens of
-            // seconds (cloud-carrier-ssh-failover rows 2026-11-27T22:40Z, 11-28T00:58Z, 02:29Z):
-            // a 60 s ceiling left the hub up to a minute behind the platform once it answered.
-            retry_ceiling: Duration::from_secs(15),
+            retry_ceiling: Duration::from_secs(60),
             max_failures: 8,
         }
     }
@@ -465,27 +455,10 @@ fn code(body: &Value) -> &str {
     body.get("code").and_then(Value::as_str).unwrap_or("")
 }
 
-/// The refusal's own words (`message`), one line of at most
-/// [`MESSAGE_CHARS`] characters: a 503 `mesh.node.unavailable` is several
-/// causes (a device delete still pending, the VM API not answering), and only
-/// the message tells them apart in link.log.
-fn message(body: &Value) -> Option<String> {
-    let text = body.get("message").and_then(Value::as_str)?;
-    let line: String =
-        text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MESSAGE_CHARS).collect();
-    let line = line.trim();
-    (!line.is_empty()).then(|| line.to_owned())
-}
-
-const MESSAGE_CHARS: usize = 160;
-
 /// The attach answer's status read as a step outcome.
 fn attach_miss(status: u16, body: &Value) -> Miss {
     let code = code(body);
-    let detail = match message(body) {
-        Some(said) => format!("attach answered {status} {code}: {said}"),
-        None => format!("attach answered {status} {code}"),
-    };
+    let detail = format!("attach answered {status} {code}");
     match (status, code) {
         (404, "mesh.device.unavailable") => Miss::NoMesh(NO_MESH.into()),
         (409, "mesh.device.superseded") => Miss::Reattach(detail),
@@ -585,7 +558,7 @@ async fn attach(plan: &TunnelPlan, identity: &TunnelIdentity) -> Result<DeviceTu
     if status != 200 {
         return Err(attach_miss(status, &body));
     }
-    let Some(mesh) = body.get_nonempty_str("mesh_id") else {
+    let Some(mesh) = text(&body, "mesh_id") else {
         return Err(Miss::NoMesh(NO_MESH.into()));
     };
     let wg = identity.wg_public();
@@ -600,7 +573,7 @@ async fn attach(plan: &TunnelPlan, identity: &TunnelIdentity) -> Result<DeviceTu
     if status != 200 {
         return Err(attach_miss(status, &body));
     }
-    if body.get_nonempty_str("client_public_key").is_some_and(|key| key != wg) {
+    if text(&body, "client_public_key").is_some_and(|key| key != wg) {
         return Err(Miss::Reattach("attach answered another key".into()));
     }
     DeviceTunnel::from_attach(&body).ok_or_else(|| Miss::Fatal("attach answered no tunnel".into()))
@@ -617,8 +590,6 @@ impl Supervisor {
         let proof = identity.proof("tunnel", &tunnel.device_id, "", "").map_err(Miss::Fatal)?;
         let origin = tunnel.vm_api_origin.as_deref().unwrap_or(&self.plan.vm_api);
         let url = format!("{origin}/v1/devices/{}/signed/tunnel", tunnel.device_id);
-        // The proxy answer for the VM API, asked off this thread once; the client reads it cached.
-        cmux_proxy::proxy::warm(&url).await;
         let response = client
             .post(url)
             .json(&proof)
@@ -641,15 +612,7 @@ impl Supervisor {
 
     /// Keeps a hub up on `tunnel` until stop, a re-attach or a final status.
     async fn serve(&mut self, identity: TunnelIdentity, mut tunnel: DeviceTunnel) -> HubEnd {
-        let space = match cmux_build_space::headers() {
-            Ok(space) => space,
-            Err(error) => return HubEnd::Final(TunnelStatus::Failed(error.to_string())),
-        };
-        // Through the system's proxy when it names one for the VM API (macOS PAC included;
-        // `cmux-proxy`), as the attach's client does. The hub's own WireGuard UDP is not HTTP.
-        let client = match cmux_egress::client_builder("cmux_tui::carrier::tunnel")
-            .proxy(reqwest::Proxy::custom(cmux_proxy::proxy::http_proxy_url))
-            .default_headers(space)
+        let client = match reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))

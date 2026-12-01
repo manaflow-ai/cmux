@@ -7,7 +7,6 @@ import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { DENSITY_CSS, MENU_DENSITIES, type MenuDensity } from "../../gallery/fixtures/modelMenuDensity";
 import type { ModelPickerProps } from "./modelPickerLayout";
-import { MODEL_PICKER } from "./composerSelectors";
 
 type Props = ModelPickerProps & { density: MenuDensity };
 
@@ -19,7 +18,7 @@ const props: ModelPickerProps = {
     { id: "codex", name: "Codex", models: models(["GPT-6.1 Sol", "GPT-6 Astra", "GPT-6 Luna"]) },
     { id: "opencode", name: "OpenCode", models: models(["Big Pickle"]) },
     { id: "pi", name: "Pi", models: models(["GPT-6.1 Sol"]) },
-    { id: "gemini", name: "Antigravity", models: models(["Gemini 3 Pro"]) },
+    { id: "gemini", name: "Gemini CLI", models: models(["Gemini 3 Pro"]) },
   ],
   harness: "claude",
   harnessFixed: true,
@@ -43,7 +42,7 @@ const props: ModelPickerProps = {
 };
 
 const openMenu: Play = async (ctx) => {
-  await ctx.click({ selector: MODEL_PICKER });
+  await ctx.click({ selector: ".acpmux-model .acpmux-picker-button" });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-quick-menu") !== null);
 };
 const openEffort: Play = async (ctx) => {

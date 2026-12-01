@@ -5,36 +5,18 @@
 import type { KeyboardEvent } from "react";
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/cx";
-import { answerState, plain, type AnswerState, type FeedProps } from "./context";
+import { canChange, isPending, plain, type FeedProps } from "./context";
 import { FeedIcon } from "./icons";
 import { useButtonMenu } from "./menus";
-import {
-  Answers,
-  approveScopes,
-  choiceIssues,
-  closedStatus,
-  isOneTap,
-  SCOPE_LABEL,
-  type ChoiceSelection,
-} from "./model";
+import { Answers, approveScopes, choiceIssues, closedStatus, draftChoice, isOneTap, SCOPE_LABEL } from "./model";
 import type { ViewItem } from "./types";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
 
 /** How much room the controls get: under a request in a list, or the Inbox detail (every field). */
 export type FeedDensity = "inline" | "detail";
 
-type Props = Pick<FeedProps, "store" | "strings"> & AnswerState & { item: ViewItem; density?: FeedDensity };
+type Props = FeedProps & { item: ViewItem; density?: FeedDensity };
 
-/** Answer controls for a caller that holds the whole snapshot: the part of it they read, then the controls. */
-export function SnapAnswerControls({
-  snap,
-  ...rest
-}: Pick<FeedProps, "store" | "snap" | "strings"> & { item: ViewItem; density?: FeedDensity }) {
-  return <AnswerControls {...rest} {...answerState(snap, rest.item)} />;
-}
-
-export function AnswerControls({ density = "inline", ...rest }: Props) {
-  const { item, store, strings } = rest;
+export function AnswerControls({ item, store, snap, strings, density = "inline" }: Props) {
   const closed = closedStatus(item, strings);
   if (closed)
     return (
@@ -44,7 +26,8 @@ export function AnswerControls({ density = "inline", ...rest }: Props) {
       </span>
     );
   if (item.kind === "notice") return null;
-  const props = { ...rest, density, disabled: rest.pending || rest.disabled };
+  const disabled = isPending(snap, item) || !canChange(snap, item);
+  const props = { item, store, snap, strings, density, disabled };
   switch (item.kind) {
     case "approve":
       return <ApproveControls {...props} />;
@@ -92,6 +75,7 @@ export function AnswerControls({ density = "inline", ...rest }: Props) {
 
 interface ControlProps extends Props {
   density: FeedDensity;
+  disabled: boolean;
 }
 
 /** Decline (secondary) and the primary action. */
@@ -131,9 +115,9 @@ function Buttons({
 }
 
 /** `approve`: scope (when the poster offers more than one), Deny, Allow. */
-function ApproveControls({ item, store, scope: drafted, strings, disabled }: ControlProps) {
+function ApproveControls({ item, store, snap, strings, disabled }: ControlProps) {
   const scopes = approveScopes(item);
-  const scope = drafted ?? scopes[0]!;
+  const scope = snap.drafts.scopes[item.id] ?? scopes[0]!;
   const [menu, openMenu] = useButtonMenu();
   return (
     <div className="feed-answer-row">
@@ -167,8 +151,6 @@ function ApproveControls({ item, store, scope: drafted, strings, disabled }: Con
     </div>
   );
 }
-
-const NO_CHOICE: ChoiceSelection = { selected: [] };
 
 /** A plain text field with the theme's faint fill. */
 function Field({
@@ -208,14 +190,14 @@ function Field({
 
 /** `choice`: option chips per question, "Other" where allowed, and Send once every question has an
  * answer. A single single-select question answers on the tap. */
-function ChoiceControls({ item, store, choices, strings, disabled }: ControlProps) {
+function ChoiceControls({ item, store, snap, strings, disabled }: ControlProps) {
   const questions = item.prompt?.questions ?? [];
   const oneTap = isOneTap(questions);
-  const issues = choiceIssues(choices ?? {}, questions);
+  const issues = choiceIssues(snap.drafts.choices[item.id] ?? {}, questions);
   return (
     <div className="feed-choice">
       {questions.map((question) => {
-        const selection = choices?.[question.id] ?? NO_CHOICE;
+        const selection = draftChoice(snap.drafts, item.id, question.id);
         return (
           <div key={question.id} className="feed-choice-question">
             <span className="feed-choice-text">{question.question}</span>
@@ -223,20 +205,17 @@ function ChoiceControls({ item, store, choices, strings, disabled }: ControlProp
               {question.options.map((option) => {
                 const selected = selection.selected.includes(option.id);
                 return (
-                  <WithFacts key={option.id} facts={[{ value: option.description ?? "" }]}>
-                    {(facts) => (
-                      <button
-                        {...facts}
-                        type="button"
-                        className="feed-chip"
-                        aria-pressed={selected}
-                        disabled={disabled}
-                        onClick={() => store.toggleChoice(item.id, question, option.id, oneTap)}
-                      >
-                        {option.label}
-                      </button>
-                    )}
-                  </WithFacts>
+                  <button
+                    key={option.id}
+                    type="button"
+                    className="feed-chip"
+                    aria-pressed={selected}
+                    title={option.description}
+                    disabled={disabled}
+                    onClick={() => store.toggleChoice(item.id, question, option.id, oneTap)}
+                  >
+                    {option.label}
+                  </button>
                 );
               })}
             </div>
@@ -273,8 +252,8 @@ function ChoiceControls({ item, store, choices, strings, disabled }: ControlProp
 }
 
 /** `question`: suggestion chips that fill the reply, the reply, Send. */
-function QuestionControls({ item, store, reply: drafted, strings, disabled }: ControlProps) {
-  const reply = drafted ?? "";
+function QuestionControls({ item, store, snap, strings, disabled }: ControlProps) {
+  const reply = snap.drafts.replies[item.id] ?? "";
   const suggestions = item.prompt?.suggestions ?? [];
   return (
     <div className="feed-question">
@@ -311,12 +290,12 @@ function QuestionControls({ item, store, reply: drafted, strings, disabled }: Co
 }
 
 /** `review`: an optional comment (detail), Request Changes, Approve. */
-function ReviewControls({ item, store, reply, strings, density, disabled }: ControlProps) {
+function ReviewControls({ item, store, snap, strings, density, disabled }: ControlProps) {
   return (
     <div className="feed-question">
       {density === "detail" ? (
         <Field
-          value={reply ?? ""}
+          value={snap.drafts.replies[item.id] ?? ""}
           placeholder={strings.t("answer.reply")}
           disabled={disabled}
           onChange={(text) => store.setReply(item.id, text)}

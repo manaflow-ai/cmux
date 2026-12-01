@@ -9,8 +9,7 @@ import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Step } from "./support/agentPairDaemon";
-import { teardownDom } from "./support/domTeardown";
+import { CHAT, connect, fakeDaemon, record, type Step } from "./support/agentPairDaemon";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -47,7 +46,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { CHAT, connect, fakeDaemon, record } = await import("./support/agentPairDaemon");
 
 // jsdom has no layout. A tall viewport mounts every row of these small conversations.
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 10_000 });
@@ -60,8 +58,12 @@ const { translate } = await import("../src/agent-session/acpmux/i18n");
 const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
 const { takeBackSteer } = await import("../src/agent-session/acpmux/conversation/pendingSteerModel");
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const takeBackButtons = () =>

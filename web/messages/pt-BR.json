@@ -200,10 +200,7 @@
     "signupPendingBody": "Se você já tem uma conta, entre usando o método que usou antes. Se acabou de criar uma conta, verifique seu e-mail antes de entrar.",
     "genericTitle": "Não foi possível concluir o login",
     "genericBody": "Tente novamente. Se o problema continuar, entre em contato com o suporte.",
-    "backToSignIn": "Voltar para o login",
-    "chatgptLinkTitle": "Entre uma vez para conectar o ChatGPT",
-    "chatgptLinkBody": "Este e-mail já tem uma conta cmux. Entre com o método que você usou antes e o ChatGPT será conectado a essa conta.",
-    "chatgptEmailUnverifiedBody": "O e-mail da sua conta do ChatGPT não está verificado. Verifique-o na OpenAI ou entre de outra forma."
+    "backToSignIn": "Voltar para o login"
   },
   "cloudPublicationAccess": {
     "title": "Você não tem acesso",
@@ -2507,7 +2504,7 @@
       "socketModeDesc": "Substituir modo de acesso (cmuxOnly, allowAll, off). Também aceita cmux-only/cmux_only e allow-all/allow_all",
       "workspaceIdDesc": "Definido automaticamente: ID do workspace atual",
       "surfaceIdDesc": "Definido automaticamente: ID da superfície atual",
-      "termProgramDesc": "Definido como cmux",
+      "termProgramDesc": "Definido como ghostty",
       "termDesc": "Definido como xterm-ghostty",
       "envCallout": "Valores legados de CMUX_SOCKET_MODE full e notifications ainda são aceitos para compatibilidade.",
       "detectingCmux": "Detectando o cmux",
@@ -3366,8 +3363,7 @@
       "darkArt": "Arte Sombria",
       "museumIcons": "Ícones de Museu",
       "calm": "Calma",
-      "dore": "Doré",
-      "eastAsian": "Pintura do Leste Asiático"
+      "dore": "Doré"
     }
   },
   "testimonials": {
@@ -5498,9 +5494,7 @@
     "errorInvalidTotp": "Esse código de dois fatores não é válido.",
     "errorSignUpNotAllowed": "Não é possível criar novas contas no momento.",
     "errorPasskey": "O login com chave de acesso não foi concluído. Tente novamente ou use outro método.",
-    "errorGeneric": "Algo deu errado. Tente novamente.",
-    "errorRedirectNotAllowed": "O endereço de login desta build não é permitido em {backend}.",
-    "backendDevelopment": "o backend de desenvolvimento"
+    "errorGeneric": "Algo deu errado. Tente novamente."
   },
   "MobileRelease106": {
     "title": "Novidades da versão 1.0.6",
@@ -5536,15 +5530,5 @@
     "unavailableTitle": "Não foi possível confirmar seu login",
     "unavailableBody": "Nosso provedor de login está ocupado. Aguarde alguns segundos e abra o convite novamente. Você não precisa entrar novamente.",
     "retry": "Tentar novamente"
-  },
-  "connected": {
-    "title": "Você entrou no {app}",
-    "titleGeneric": "Você entrou",
-    "errorTitle": "Não foi possível entrar no {app}",
-    "errorTitleGeneric": "O login não foi concluído",
-    "body": "Volte ao cmux para continuar.",
-    "errorBody": "Volte ao cmux e tente novamente.",
-    "button": "Voltar ao cmux",
-    "closeHint": "Você pode fechar esta aba."
   }
 }
