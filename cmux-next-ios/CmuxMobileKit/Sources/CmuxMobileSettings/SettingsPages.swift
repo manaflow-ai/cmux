@@ -490,6 +490,7 @@ struct ComposerPage: View {
                 // The Mac's Toggle Prompt Queueing: Send steers either way, as the Mac's Return does.
                 Text("Send steers the running turn. With Queue, a long press on Send can queue a message for after the turn; with Steer, that steers too.")
             }
+            SendWhileMacAwaySection(settings: settings)
             // Off by default (Leo, 2026-11-22: "im hiding this by default"): voice mode
             // runs on the user's own OpenAI key, so it shows only for people who turn it on.
             Section {

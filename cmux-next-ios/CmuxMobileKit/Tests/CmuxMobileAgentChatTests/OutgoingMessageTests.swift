@@ -53,6 +53,24 @@ import Testing
         #expect(store.returnedDraft?.attachments == [Self.video])
     }
 
+    /// A message cmux's server holds while the Mac can't be reached shows at once, waiting, then
+    /// delivered, until the Mac's echo (cmux-next-ios/verify/send-via-server.md).
+    @Test func aMessageTheServerHoldsShowsWaitingThenDeliveredUntilTheEcho() throws {
+        let source = Recorder()
+        let store = AgentChatStore(source: source)
+        store.send(prompt: "hi")
+        let id = try sentID(source)
+        #expect(store.outgoing.isEmpty)
+        store.apply(.promptHeld(promptID: id, text: "hi", delivered: false))
+        #expect(store.outgoing.map(\.id) == [id])
+        #expect(store.outgoing.first?.held == .waiting)
+        store.apply(.promptHeld(promptID: id, text: "hi", delivered: true))
+        #expect(store.outgoing.count == 1)
+        #expect(store.outgoing.first?.held == .delivered)
+        store.apply(.userMessage(text: "hi", promptId: id, turnId: "t1", attachments: [], at: Date()))
+        #expect(store.outgoing.isEmpty)
+    }
+
     @Test func aTextOnlyMessageShowsNoCard() {
         let store = AgentChatStore(source: Recorder())
         store.send(prompt: "hi")

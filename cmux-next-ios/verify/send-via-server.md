@@ -75,7 +75,9 @@ hours) rather than typed late into a shell.
 
 ## App Review and privacy
 
-**The opt-in.** Settings > Agent Chat > **Send while your Mac is away** (off by default). The text under it:
+**The opt-in.** Settings > Composer > **Send While Mac Is Away** (`cmuxMobile.settings.sendWhileMacAway`, off by
+default). It is the phone's own setting, stored with the phone's other settings: the Mac's `SettingDescriptor`
+schema covers the Mac's `cmux-next.json`, its palette, CLI and MCP, none of which reach a phone-local choice. The text under it:
 "When your Mac can't be reached, messages you send wait on cmux's server, encrypted so only your Mac can read
 them, and are delivered when your Mac is back. They're deleted from the server once delivered, or after 24
 hours." Nothing goes this way until the person turns it on.

@@ -238,6 +238,10 @@ public final class SettingsStore {
     /// Read by the agent composer: Steer sends a message typed while the
     /// agent works as acpmux `steer`, Queue sends it after the turn.
     public var followUp: FollowUpBehavior { didSet { save(followUp.rawValue, "followUp") } }
+    /// Send While Mac Is Away (off by default): a chat message sent while the Mac can't be reached
+    /// waits on cmux's server, sealed so only the Mac can read it (`SendWhileMacAway` in
+    /// CmuxMobileLive reads the same key).
+    public var sendWhileMacAway: Bool { didSet { save(sendWhileMacAway, "sendWhileMacAway") } }
     /// Read by code cards, edit previews and the diff viewer.
     public var wrapCode: Bool { didSet { save(wrapCode, "wrapCode") } }
     /// Read by the terminal key bar.
@@ -346,6 +350,7 @@ public final class SettingsStore {
         swipeDownCollapsesComposer = defaults.object(forKey: "cmuxMobile.settings.swipeDownCollapsesComposer") == nil
             ? false : defaults.bool(forKey: "cmuxMobile.settings.swipeDownCollapsesComposer")
         followUp = string("followUp").flatMap(FollowUpBehavior.init(rawValue:)) ?? .queue
+        sendWhileMacAway = bool("sendWhileMacAway", false)
         wrapCode = bool("wrapCode", false)
         keyClicks = bool("keyClicks", false)
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string
