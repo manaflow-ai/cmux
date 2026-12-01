@@ -59,6 +59,6 @@ struct WorkspaceGroupConfigLook {
     /// The registry action a configured row names, nil when none does.
     static func actionID(_ name: String, in registry: ActionRegistry) -> ActionID? {
         if name == "newWorkspace" { return "workspaceGroup.newWorkspace" }
-        [name, ConfigCommandAction.actionIDPrefix + name].map { ActionID(rawValue: $0) }.first { registry.action(for: $0) != nil }
+        return [name, ConfigCommandAction.actionIDPrefix + name].map { ActionID(rawValue: $0) }.first { registry.action(for: $0) != nil }
     }
 }
