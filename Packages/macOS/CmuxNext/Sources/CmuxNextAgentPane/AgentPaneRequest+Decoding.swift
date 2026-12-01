@@ -76,40 +76,28 @@ extension AgentPaneRequest {
             self = AgentPaneIMessageAction(rawValue: String(method.dropFirst("imessage.".count))).map(Self.imessage) ?? .unsupported(method)
             return
         }
-        if AgentPaneCloudReservationRequest.methods.contains(method) {
-            self = AgentPaneCloudReservationRequest(method: method, params: params).map(Self.cloudReservation) ?? .unsupported(method)
-            return
-        }
-        if AgentPaneCloudEnvironmentRequest.methods.contains(method) {
-            self = AgentPaneCloudEnvironmentRequest(method: method, params: params).map(Self.cloudEnvironment) ?? .unsupported(method)
-            return
-        }
-        if AgentPaneCloudRepositoryRequest.methods.contains(method) {
-            self = AgentPaneCloudRepositoryRequest(method: method, params: params).map(Self.cloudRepository) ?? .unsupported(method)
-            return
-        }
         if AgentPaneGitHubRequest.methods.contains(method) {
             self = AgentPaneGitHubRequest(method: method, params: params).map(Self.gitHub) ?? .unsupported(method)
             return
         }
         switch method {
         // Rust's (cmux-agent-pane-policy page_request.rs): it checks the params and names the case.
-        case "ready", "chat.missing", "chat.persistSession", "chat.cloudStartQueue", "chat.unsentDraft", "chat.leftover",
+        case "ready", "chat.missing", "chat.persistSession", "chat.unsentDraft", "chat.leftover",
              "chat.leftoverTaken", "pane.checkpointAvailability", "pane.composerFilled", "pane.commandAvailability",
              "pane.framePacing", "pane.setRemoteControl", "pane.noticeAction", "pane.clientReady", "pane.painted",
-             "pane.renderFailed", "pane.inputEchoed", "pane.launchSettle", "pane.renderRate", "tab.typeAhead", "harness.update",
-             "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched",
-             "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.setTemplate", "tab.jump", "project.browse",
-             "sandbox.state", "cloud.handoffTurn", "cloud.signInCancel", "cloud.signIn", "sandbox.run", "workspace.chooseFolder",
-             "chat.folder.choose", "machine.share.self", "chat.attach.choose", "chat.attach.external", "workspace.useFolder",
+             "pane.renderFailed", "pane.inputEchoed", "pane.launchSettle", "pane.renderRate", "tab.typeAhead",
+             "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched",
+             "newTab.context", "newTab.warm", "newTab.setTemplate", "tab.jump", "project.browse",
+             "workspace.chooseFolder",
+             "chat.folder.choose", "chat.attach.choose", "chat.attach.external", "workspace.useFolder",
              "project.list", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "agent.mini", "agent.mini.show",
              "chief.face", "project.icon", "chats.open", "chats.openInTerminal", "chats.watch", "chats.resume", "app.action",
-             "pane.moveToMachine", "pane.tabState", "pane.tabRowTools", "pane.toast", "pane.copyText", "customizations.menu",
-             "pane.tabRowTools.openMenu", "chat.btw.inline", "chat.sideChat", "chat.offer.open", "cloud.preview.open",
+             "pane.tabState", "pane.tabRowTools", "pane.toast", "pane.copyText", "customizations.menu",
+             "pane.tabRowTools.openMenu", "chat.sideChat",
              "editors.list", "quick.dismiss", "quick.openInWindow", "quick.setOnTop", "quick.setCollapsed", "quick.floatingState",
-             "quick.context", "composer.capture", "git.githubRepository", "transport.open", "transport.gesture.release",
-             "transport.close", "dictation.toggle", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.handoff",
-             "dictation.sources", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
+             "quick.context", "composer.capture", "git.githubRepository",
+             "dictation.toggle", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.handoff",
+             "dictation.sources", "dictation.audio",
              "dictation.openSettings", "action.run":
             self = Self.policyDecoded(method: method, params: params) ?? .unsupported(method)
         case "uiPointer.report":
@@ -206,8 +194,6 @@ extension AgentPaneRequest {
             }
         case "run.attach":
             self = AgentPaneRunAttach(params: params ?? [:]).map(AgentPaneRequest.runAttach) ?? .invalidRunAttach
-        case "account.add":
-            self = AgentPaneAddAccount(params: params).map(AgentPaneRequest.addAccount) ?? .unsupported(method)
         case "shell.read":
             if let id = Self.shellID(params), let after = (params?["after"] as? NSNumber)?.intValue, after >= 0 {
                 self = .shellRead(id: id, after: after)
@@ -250,54 +236,6 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
-        case "cloud.forkFirst":
-            if let fork = AgentPaneForkFirst(params: params) { self = .cloudForkFirst(fork) } else { self = .unsupported(method) }
-        case "cloud.plan.subscribe":
-            // Only the plans the cards may name; anything else is refused here.
-            if let plan = params?["plan"] as? String, AgentPaneCloudMachines.Plan.subscribable.contains(plan) { self = .cloudPlanSubscribe(plan: plan) } else { self = .unsupported(method) }
-        case "cloud.setUp":
-            let environment = params?["environment"] as? String
-            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
-                self = .unsupported(method)
-                return
-            }
-            // A start supplies its key. The picker's setup supplies only the action and family, with optional placement.
-            let machine = params?["machine"] as? String
-            let key = params?["key"] as? String
-            if key.map({ UUID(uuidString: $0) != nil }) ?? (params?["key"] == nil), let action = params?["action"] as? String,
-               CloudSetup.Action(rawValue: action) != nil, let family = params?["family"] as? String, CloudSetup.isSetupFamily(family),
-               params?["machine"] == nil || machine.map(CloudSetup.isConnectionID) == true {
-                self = .cloudSetUp(key: key, action: action, family: family, machine: machine, environment: environment)
-            } else { self = .unsupported(method) }
-        case "cloud.setup.state":
-            let environment = params?["environment"] as? String
-            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
-                self = .unsupported(method)
-                return
-            }
-            let machine = (params?["machine"] as? String).flatMap { CloudSetup.isConnectionID($0) ? $0 : nil }
-            self = .cloudSetupState(machine: machine, environment: environment)
-        case "cloud.connect":
-            let environment = params?["environment"] as? String
-            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
-                self = .unsupported(method)
-                return
-            }
-            // The picker lists catalog families even when the Cloud gateway cannot run them yet.
-            if let family = params?["family"] as? String, CloudSetup.isConnectionID(family) {
-                let machine = params?["machine"] as? String
-                if params?["machine"] == nil || machine.map(CloudSetup.isConnectionID) == true {
-                    self = .cloudConnect(family: family, machine: machine, environment: environment)
-                } else {
-                    self = .unsupported(method)
-                }
-            } else {
-                self = .unsupported(method)
-            }
-        case "cloud.setupState": self = .cloudPickerSetupState
-        case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
-        case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
-        case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }
@@ -335,7 +273,6 @@ extension AgentPaneRequest {
         case "folder.complete":
             if let path = params?["path"] as? String, AgentPaneFolderCompletion.isWellFormed(path) { self = .completeFolder(path) }
             else { self = .unsupported(method) }
-        case "chats.page": self = .chatsPage(AgentPaneChatsQuery(params: params))
         case "pane.action":
             if params?["id"] as? String == AgentPaneModel.previewAction {
                 self = Self.preview(params, method: method)
@@ -389,24 +326,12 @@ extension AgentPaneRequest {
             }
         case "chat.subagentBack":
             self = .subagentBack
-        case "chat.processTerminal":
-            if let id = params?["toolCallId"] as? String, AgentPaneProcessViewer.isToken(id) { self = .processTerminal(toolCall: id) } else { self = .unsupported(method) }
         case "chat.newHere":
             if let cwd = (params?["cwd"] as? String).flatMap(Self.headerFolder) { self = .newChatHere(cwd) } else { self = .unsupported(method) }
-        case AgentPaneTryAnotherApproach.method:
-            self = AgentPaneTryAnotherApproach(params: params).map(AgentPaneRequest.tryAnotherApproach) ?? .unsupported(method)
-        case AgentPaneModel.cloudFolderAddMethod:
-            self = .cloudFolderAdd
-        case AgentPaneCloudTurnRewind.checkpointMethod, AgentPaneCloudTurnRewind.rewindMethod:
-            self = AgentPaneCloudTurnRewind(method: method, params: params).map(AgentPaneRequest.cloudTurnRewind) ?? .unsupported(method)
         case "chat.openTab":
             if let id = params?["sessionId"] as? String, !id.isEmpty, id.count <= 256 { self = .chatTab(id, AgentForkDestination(placement: params?["placement"] as? String)) } else { self = .unsupported(method) }
-        case "chat.asks.open":
-            if let id = params?["sessionId"] as? String, !id.isEmpty, id.count <= 256, let place = AgentPaneAskPlace(params?["where"]), let there = AgentPaneAskThere(params) { self = .asksOpen(id, place, there) } else { self = .unsupported(method) }
         case "chat.attention.open":
             if let id = params?["tabId"] as? String, !id.isEmpty, id.utf8.count <= AgentPaneAttentionTabs.maximumTabID { self = .attentionOpen(id) } else { self = .unsupported(method) }
-        case "chat.asks.answer":
-            if let ask = AgentPaneAskAnswer(params) { self = .asksAnswer(ask) } else { self = .unsupported(method) }
         case "chat.upload":
             if let files = AgentPaneUpload.files(params) { self = .upload(files) } else { self = .unsupported(method) }
         case "chat.upload.begin", "chat.upload.chunk", "chat.upload.finish", "chat.upload.cancel":
@@ -452,34 +377,8 @@ extension AgentPaneRequest {
         case "git.commit", "git.push", "git.worktree.create", "git.worktree.apply", "git.worktree.remove",
              "git.worktree.setup.run":
             self = AgentPaneGitWrite(method: method, params: params).map(AgentPaneRequest.gitWrite) ?? .invalidGit(method)
-        case "transport.gesture":
-            var refusal: String?
-            let intent = AgentPaneGestureIntent(gestureParams: params, refusal: &refusal)
-            self = .transportGesture(intent, method: AgentPaneGestureIntent.method(gestureParams: params), refusal: refusal)
-        case "transport.send":
-            if let connection = params?["connection"] as? Int, let frames = params?["frames"] as? [String],
-               !frames.isEmpty, frames.count <= Self.maximumSendFrames {
-                self = .transportSend(connection: connection, frames: frames)
-            } else {
-                self = .unsupported(method)
-            }
-        case "transport.ack":
-            if let connection = params?["connection"] as? Int, let seq = params?["seq"] as? Int {
-                self = .transportAck(connection: connection, seq: seq, inputPending: params?["inputPending"] as? Bool ?? false)
-            } else {
-                self = .unsupported(method)
-            }
-        case "externalAccess.openSettings":
-            if let params, let raw = params["kind"] as? String, let kind = AgentPaneExternalAccessKind(rawValue: raw),
-               Set(params.keys) == ["kind"] {
-                self = .externalAccessOpenSettings(kind)
-            } else {
-                self = .unsupported(method)
-            }
         case _ where AgentPaneEnvironmentRequest.methods.contains(method):
             self = AgentPaneEnvironmentRequest(method: method, params: params).map(AgentPaneRequest.environment) ?? .unsupported(method)
-        case _ where AgentPaneCloudMachineRequest.methods.contains(method):
-            self = AgentPaneCloudMachineRequest(method: method, params: params).map(AgentPaneRequest.cloudMachine) ?? .unsupported(method)
         case _ where AgentPaneReplyRequest.methods.contains(method):
             self = AgentPaneReplyRequest(method: method, params: params).map(AgentPaneRequest.reply) ?? .unsupported(method)
         default:

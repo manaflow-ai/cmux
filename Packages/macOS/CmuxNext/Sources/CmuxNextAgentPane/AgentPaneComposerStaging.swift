@@ -41,7 +41,7 @@ final class AgentPaneComposerStaging {
                     return AgentPaneModel.replyFailure(.gestureRequired)
                 }
             } else {
-                guard model.transport.gestures.consume() else { return AgentPaneModel.replyFailure(.gestureRequired) }
+                guard model.gestures.consume() else { return AgentPaneModel.replyFailure(.gestureRequired) }
                 model.replyLinks.composerCopyRevision = UUID()
             }
             let target = Target(owner: owner, revision: model.replyLinks.composerCopyRevision)

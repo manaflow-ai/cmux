@@ -26,7 +26,7 @@ extension AgentPaneOpenTab {
         guard model.newTab != nil || model.allowsTabConversion, let onOpenTab = model.onOpenTab else {
             return AgentPaneModel.unsupported("tab.open")
         }
-        if runsCommand, !model.transport.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
+        if runsCommand, !model.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
         onOpenTab(self)
         return AgentPaneReply.success()
     }
@@ -38,7 +38,7 @@ extension AgentPaneOpenTab {
         guard model.newTab != nil || model.allowsTabConversion, let onTypeAhead = model.onTypeAhead else {
             return AgentPaneModel.unsupported("tab.typeAhead")
         }
-        if typesControlKey(text), !model.transport.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
+        if typesControlKey(text), !model.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
         onTypeAhead(text)
         return AgentPaneReply.success()
     }

@@ -198,7 +198,9 @@ public final class AgentPageTerminations {
     /// millisecond apart; a sibling that joins its event later rewrites that event's file.
     nonisolated static func writeToLogs(_ json: Data, date: Date, serial: Int) {
         let process = ProcessInfo.processInfo
-        guard !AcpmuxEnvironment.isTestProcess(name: process.processName, environment: process.environment) else { return }
+        guard !["swiftpm-testing-helper", "xctest"].contains(process.processName),
+              !["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains(where: { process.environment[$0] != nil })
+        else { return }
         let bundle = String((Bundle.main.bundleIdentifier ?? "unknown").map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" })
         let parts = Calendar(identifier: .gregorian).dateComponents(in: .current, from: date)
         let stamp = String(format: "%04d%02d%02d-%02d%02d%02d-%03d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0,

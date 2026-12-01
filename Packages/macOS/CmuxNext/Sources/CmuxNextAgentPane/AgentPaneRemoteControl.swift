@@ -93,7 +93,7 @@ public final class AgentPaneRemoteControl {
             return AgentPaneModel.unsupported("pane.setRemoteControl")
         }
         // Which phones reach this Mac is the person's call: a page script cannot make a gesture.
-        guard userGesture || model.transport.gestures.consume() else {
+        guard userGesture || model.gestures.consume() else {
             return AgentPaneModel.transportFailure(.gestureRequired)
         }
         do {

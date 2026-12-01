@@ -149,7 +149,7 @@ extension AgentPaneView {
             guard page?.droppedOnPageWindow != true else { return }
             let event = page?.chromiumPage != nil ? page?.droppedEvent : NSApp.currentEvent
             guard let event, AgentPanePersonInput.isPerson(event, sources: eventSources) else { return }
-            model.transport.gestures.record(click: false)
+            model.gestures.record(click: false)
             // Push a remote drop with the gesture. Its one-shot tokens let the host put each file
             // from this Mac without exposing its bytes to the page.
             if model.remoteChat { pushDroppedPaths() }
@@ -174,7 +174,7 @@ extension AgentPaneView {
         // the upload of every picked file (Retry on each tile).
         let chosen: @MainActor ([URL]) -> Void = { [weak self] urls in
             guard let self else { return }
-            AgentPanePersonInput.record(model.transport.gestures, sources: eventSources)
+            AgentPanePersonInput.record(model.gestures, sources: eventSources)
             model.droppedPaths.stash(urls, kind: .choose)
             model.droppedPaths.stashSource(urls, items: urls.count, claimed: nil, kind: .choose)
         }
@@ -311,8 +311,8 @@ extension AgentPaneView {
                                      scope: themeScope.fullStrength, actions: .init(
             copy: { [weak self] text in
                 guard let self else { return }
-                AgentPanePersonInput.record(self.model.transport.gestures, sources: self.eventSources)
-                guard self.model.transport.gestures.consume() else { return }
+                AgentPanePersonInput.record(self.model.gestures, sources: self.eventSources)
+                guard self.model.gestures.consume() else { return }
                 self.copyText(text)
             },
             fork: { [weak self] seq in self?.fork(through: seq) },
@@ -329,19 +329,6 @@ extension AgentPaneView {
                 return menu.linkItems(for: url)
             },
             pathItems: { [weak self] path in self?.pathMenuItems(path) },
-            openSession: { [weak self] session, sender in
-                guard let self else { return }
-                AgentPanePersonInput.record(self.model.transport.gestures, sources: self.eventSources)
-                _ = AgentPaneOfferOpen.respond(session, sender: sender, in: self.model)
-            },
-            goToSession: { [weak self] session, sender in
-                guard let self, let goTo = AgentPaneOfferOpen.goTo(session, sender: sender, in: self.model) else { return nil }
-                return { [weak self] in
-                    guard let self else { return }
-                    AgentPanePersonInput.record(self.model.transport.gestures, sources: self.eventSources)
-                    goTo()
-                }
-            },
             sessionItems: { [weak self] session in self?.model.sessionMenuItems?(session) ?? [] },
             search: { [weak self] text in self?.model.onSearchWeb?(text) },
             pinChapter: { [weak self] rowId, sessionId in
@@ -361,20 +348,20 @@ extension AgentPaneView {
     /// Retry, Edit and Resend, Open Image and a path's Open: the page's own actions, with the menu choice as the gesture.
     private func runMessageAction(_ name: String, _ params: [String: String]) {
         guard let data = try? JSONSerialization.data(withJSONObject: params) else { return }
-        AgentPanePersonInput.record(model.transport.gestures, sources: eventSources)
+        AgentPanePersonInput.record(model.gestures, sources: eventSources)
         evaluateScript("window.cmuxAcpmuxActions?.['\(name)']?.(\(String(decoding: data, as: UTF8.self)));")
     }
 
     /// Open Link: outside the pane, on the rule a click on the link follows.
     private func openLink(_ url: URL) {
-        AgentPanePersonInput.record(model.transport.gestures, sources: eventSources)
-        _ = AgentPaneNavigation.openOutside(url, gestures: model.transport.gestures) { self.openURL($0, []) }
+        AgentPanePersonInput.record(model.gestures, sources: eventSources)
+        _ = AgentPaneNavigation.openOutside(url, gestures: model.gestures) { self.openURL($0, []) }
     }
 
     /// Fork from Here: the turn footer's fork, through the page's own action. The menu choice is
     /// the user's gesture, as a native permission shortcut is.
     private func fork(through seq: Int) {
-        AgentPanePersonInput.record(model.transport.gestures, sources: eventSources)
+        AgentPanePersonInput.record(model.gestures, sources: eventSources)
         if NSEvent.modifierFlags.contains(.option) {
             popUpForkMenu(through: seq)
         } else {

@@ -22,14 +22,14 @@ extension AgentPaneModel {
     /// Stage, Undo and Create PR take the same folders, so a chat reopened after a relaunch
     /// works in the folder it runs in, as Commit and Push do (hq #1893).
     func fileOpenRoots() -> [String] {
-        roots() + transport.addedRoots + sessionRoots() + droppedPaths.retainedPaths
+        roots() + addedRoots + sessionRoots() + droppedPaths.retainedPaths
     }
 
-    /// The active session's own folder (the cwd the daemon reported for it), when the session is
-    /// in the pane's scope (the pane started it or the user opened it here). Never `/` or the home
+    /// The active session's own folder (the folder its handshake named), when the pane has a
+    /// session. Never `/` or the home
     /// folder, which would make every file a root.
     func sessionRoots() -> [String] {
-        guard let id = sessionId, transport.sessions.contains(id), let folder = transport.sessions.folder(of: id),
+        guard sessionId != nil, let folder = handshakeCwd,
               let canonical = AcpmuxPathPolicy.canonical(folder), canonical != "/",
               canonical != (AcpmuxPathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()) else { return [] }
         return [canonical]
@@ -46,7 +46,7 @@ extension AgentPaneModel {
             guard target != .tab || AgentPaneFileOpen.showsInTab(url) || opensWrittenPageBeside(url) else {
                 return .failure(.pathInvalid)
             }
-            return transport.gestures.consume() ? .success(url) : .failure(.gestureRequired)
+            return gestures.consume() ? .success(url) : .failure(.gestureRequired)
         }
     }
 

@@ -8,7 +8,7 @@ extension AgentPaneModel {
     /// on another machine first.
     func chooseAttachments() async -> [String: Any] {
         guard let onChooseAttachments else { return Self.unsupported("chat.attach.choose") }
-        guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+        guard gestures.consume() else { return Self.transportFailure(.gestureRequired) }
         let picks = await onChooseAttachments()
         guard !picks.isEmpty else { return AgentPaneReply.success() }
         let items = await Self.attachItems(picks)

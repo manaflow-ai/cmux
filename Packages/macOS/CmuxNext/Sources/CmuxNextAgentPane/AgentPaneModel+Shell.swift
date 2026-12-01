@@ -10,7 +10,7 @@ extension AgentPaneModel {
         switch request {
         case .shellRun(let command, let cwd):
             // Page script cannot make a gesture: only the user's Return or click runs a command.
-            guard transport.gestures.consume() else {
+            guard gestures.consume() else {
                 return AgentPaneReply.failure(code: "shell.gesture_required", message: Self.shellGestureMessage)
             }
             if chatIsElsewhere { return await runOnMachine(command, cwd: cwd) }
@@ -56,7 +56,7 @@ extension AgentPaneModel {
         guard remoteChat, let link = shell.machine?() else {
             return AgentPaneReply.failure(code: "shell.failed", message: Self.shellFailureMessage(AgentPaneShell.Failure.spawnFailed(0)))
         }
-        let folder = cwd ?? sessionId.flatMap(transport.sessions.folder(of:)) ?? handshakeCwd
+        let folder = cwd ?? handshakeCwd
         do {
             let id = try await link.runShell(command, cwd: folder, scope: shell.machineScope)
             shell.noteMachineRun(id, on: link)

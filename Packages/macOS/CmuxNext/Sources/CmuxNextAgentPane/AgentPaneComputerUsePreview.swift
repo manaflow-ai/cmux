@@ -227,7 +227,7 @@ extension AgentPaneComputerUsePreview {
         guard let shown = model.computerUsePreview, let onComputerUsePreview = model.onComputerUsePreview else {
             return AgentPaneModel.unsupported("chat.computerUsePreview")
         }
-        if action == .open, !model.transport.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
+        if action == .open, !model.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
         onComputerUsePreview(shown.session, action)
         return AgentPaneReply.success()
     }

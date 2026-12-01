@@ -157,9 +157,7 @@ extension AgentPaneModel {
     func loadReplyMedia(_ src: String) async -> [String: Any] {
         if let url = URL(string: src), let scheme = url.scheme?.lowercased(), scheme != "file" { return await loadWebMedia(url) }
         // A chat on another machine never reads this Mac's disk (cx-k21v): its agent names paths
-        // there, and a path here with the same spelling is not its file. Its video (one its agent
-        // named, or a composer chip's upload there) streams from that machine instead.
-        if remoteChat { return await loadRemoteVideo(src) }
+        // there, and a path here with the same spelling is not its file.
         guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
         let paths = replyPaths()
         let inRoots = paths.resolve(src)
@@ -193,18 +191,6 @@ extension AgentPaneModel {
         return mediaReply(AgentPaneMediaGrants.shared.grant(file))
     }
 
-    /// A remote chat's video (``AgentPaneRemoteMedia``): its path checked on that machine by its
-    /// own media reader, as its images are; nothing here is looked up.
-    private func loadRemoteVideo(_ src: String) async -> [String: Any] {
-        guard let path = AgentPaneReplyPaths.imagePath(src),
-              AgentPaneRemoteMedia.extensions.values.contains((path as NSString).pathExtension.lowercased()),
-              let read = transport.remoteMediaRange else { return Self.replyFailure(.pathOutsideRoots) }
-        guard let media = await AgentPaneRemoteMedia.open(path, read: read) else { return Self.replyFailure(.mediaRefused) }
-        // A chat that switched while that machine answered plays nothing of the old one.
-        guard remoteChat, transport.remoteMediaRange != nil else { return Self.replyFailure(.mediaRefused) }
-        return mediaReply(AgentPaneMediaGrants.shared.grant(media))
-    }
-
     /// The `media.load` answer for grant `src`, on the origin this pane's page is served from.
     private func mediaReply(_ src: String) -> [String: Any] {
         AgentPaneReply.success(["src": AgentPaneMediaGrants.src(src, on: mediaOrigin)])
@@ -219,7 +205,7 @@ extension AgentPaneModel {
         let setting = replyLinks.settings().remoteImages
         if setting == .never { return Self.replyFailure(.mediaRefused) }
         if let known = grants.fetched(url) { return mediaReply(known) }
-        if setting == .click, !transport.gestures.consume() { return Self.replyFailure(.gestureRequired) }
+        if setting == .click, !gestures.consume() { return Self.replyFailure(.gestureRequired) }
         switch await replyLinks.mediaFetcher.fetch(url) {
         case .failure(let error):
             return Self.replyFailure(error)

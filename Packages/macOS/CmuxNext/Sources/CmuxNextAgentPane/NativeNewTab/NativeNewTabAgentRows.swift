@@ -1,7 +1,7 @@
 import Foundation
 
-/// What the native New Tab page starts and opens besides the omnibar's lists: the device's chats,
-/// the folders an agent may start in and the agents (Lawrence 2026-11-13: the omnibar "create new
+/// What the native New Tab page starts besides the omnibar's lists: the folders an agent may start
+/// in and the agents (Lawrence 2026-11-13: the omnibar "create new
 /// agent chats, search through all existing [...] and also launch claude code/codex/opencode in
 /// certain directories"). The web page's rows (webviews newtab/launchRows.ts), by the same rules.
 public nonisolated struct NativeNewTabSources: Sendable, Equatable {
@@ -21,8 +21,6 @@ public nonisolated struct NativeNewTabSources: Sendable, Equatable {
         Agent(id: "claude", name: "Claude Code"), Agent(id: "codex", name: "Codex"), Agent(id: "opencode", name: "OpenCode"),
     ]
 
-    /// The device's newest chats (the Chats feed), newest first.
-    public var chats: [AgentPaneDeviceChat]
     /// This Mac's project folders, most recent first (absolute).
     public var folders: [String]
     public var agents: [Agent]
@@ -31,35 +29,20 @@ public nonisolated struct NativeNewTabSources: Sendable, Equatable {
     /// The home folder, for `~`.
     public var home: String?
 
-    public init(chats: [AgentPaneDeviceChat] = [], folders: [String] = [], agents: [Agent] = NativeNewTabSources.agents,
+    public init(folders: [String] = [], agents: [Agent] = NativeNewTabSources.agents,
                 defaultAgent: String? = nil, home: String? = nil) {
-        self.chats = chats
         self.folders = folders
         self.agents = agents
         self.defaultAgent = defaultAgent
         self.home = home
     }
 
-    /// The most chat rows and start rows one text lists.
-    static let maximumChats = 3
+    /// The most start rows one text lists.
     static let maximumStarts = 4
     /// Starts listed under the lead when the text names no agent (a path, a folder's name).
     static let maximumUnnamedStarts = 2
     /// Fewer letters name no agent, and a shorter word after one is no folder.
     static let minimumWord = 3
-
-    /// The chats whose title `query` finds: a prefix or a word's start, or for 3+ letters anywhere;
-    /// newest first within a tier.
-    func chatRows(_ query: String) -> [AgentPaneDeviceChat] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !needle.isEmpty else { return [] }
-        let scored = chats.compactMap { chat -> (chat: AgentPaneDeviceChat, score: Int)? in
-            let score = NativeNewTabRanker.score(needle, [chat.title])
-            return score > 0 ? (chat, score) : nil
-        }
-        return scored.sorted { $0.score != $1.score ? $0.score > $1.score : $0.chat.updatedAt > $1.chat.updatedAt }
-            .prefix(Self.maximumChats).map(\.chat)
-    }
 
     /// The agent starts `query` asks for, and whether it named an agent by its whole name with a
     /// folder's whole name or a path (then its starts lead, above Ask).

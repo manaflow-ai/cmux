@@ -240,7 +240,7 @@ extension AgentPaneModel {
     /// `shell.complete`: the user's shell's candidates for the word before the caret, as
     /// `{start, candidates: [{value, detail?}], truncated?}`. Only after a real gesture.
     func respondToShellComplete(line: String, cwd: String?) async -> [String: Any] {
-        guard transport.gestures.consume() else {
+        guard gestures.consume() else {
             return AgentPaneReply.failure(code: "shell.gesture_required", message: Self.shellGestureMessage)
         }
         do {

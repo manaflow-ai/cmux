@@ -27,12 +27,9 @@ public nonisolated enum AgentPaneConfigurationOperation: String, Sendable {
 }
 
 extension AgentPaneView {
-    /// The daemon's harness/family for this pane's current session, used to
-    /// scope model suggestions to the chat that the action will change.
-    public var sessionHarness: String? {
-        guard let session = model.sessionId else { return nil }
-        return model.transport.sessions.harness(of: session)
-    }
+    /// The harness/family for this pane's current session, used to scope model suggestions to the
+    /// chat that the action will change; nil until the agent engine reports one.
+    public var sessionHarness: String? { nil }
 
     /// Applies a model, effort/config option or mode through the page's own
     /// direct action bridge. This preserves the same typed daemon routes as a

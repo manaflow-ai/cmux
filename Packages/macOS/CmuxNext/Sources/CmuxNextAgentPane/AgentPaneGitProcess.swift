@@ -107,7 +107,7 @@ nonisolated enum AgentPaneGitProcess {
         let home = app["HOME"] ?? NSHomeDirectory()
         let login: [String] = (loginPath ?? "").split(separator: ":").map(String.init)
         let own: [String] = (app["PATH"] ?? "").split(separator: ":").map(String.init)
-        let installed: [String] = AcpmuxEnvironment.installDirectories.map { directory in
+        let installed: [String] = ["~/.local/bin", "~/.cargo/bin", "/opt/homebrew/bin", "/usr/local/bin"].map { directory in
             directory.hasPrefix("~/") ? home + "/" + directory.dropFirst(2) : directory
         }
         let folders = login + own + installed

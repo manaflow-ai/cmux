@@ -39,11 +39,6 @@ extension AgentPaneModel {
         }
     }
 
-    /// The page's reply to a `transport.send`.
-    static func transportReply(_ error: AgentPaneTransportError?) -> [String: Any] {
-        error.map(transportFailure) ?? AgentPaneReply.success()
-    }
-
     /// `transport.path_invalid` for a folder that is gone: the page names it and offers Choose
     /// Folder (startRefusal.ts), never the generic refusal.
     static func folderMissing(_ path: String) -> [String: Any] {
@@ -53,12 +48,6 @@ extension AgentPaneModel {
 
     static func transportFailure(_ error: AgentPaneTransportError) -> [String: Any] {
         AgentPaneReply.failure(code: error.rawValue, message: transportFailedMessage, details: nil, retryable: nil, origin: "native")
-    }
-
-    /// `transport.gestureRelease` forgets the gesture tickets; `transport.close` closes its connection.
-    func endTransport(closing connection: Int?) -> [String: Any] {
-        if let connection { transport.close(connection: connection) } else { transport.gestures.clearTickets() }
-        return AgentPaneReply.success()
     }
 
     static func unsupported(_ method: String) -> [String: Any] {

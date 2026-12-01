@@ -42,7 +42,7 @@ extension AgentPaneView {
     /// The other controls only open a menu: the person's pick there is the gesture.
     public func showComposerControl(_ control: AgentComposerControl, byPerson: Bool = false, event: NSEvent? = nil) {
         if control == .togglePlan {
-            AgentPanePersonInput.record(model.transport.gestures, sources: eventSources, if: byPerson, event: event)
+            AgentPanePersonInput.record(model.gestures, sources: eventSources, if: byPerson, event: event)
         }
         showWithKeyboard(control.pageCommand)
     }
@@ -76,7 +76,7 @@ extension AgentPaneView {
                        "permissionRetry", "permissionRevoke", "permissionRefresh"]
         guard allowed.contains(command) else { return }
         // The person's shortcut is the gesture its answer uses; a posted key or script grants nothing.
-        AgentPanePersonInput.record(model.transport.gestures, sources: eventSources, if: byPerson, answer: true)
+        AgentPanePersonInput.record(model.gestures, sources: eventSources, if: byPerson, answer: true)
         send(command)
     }
 }

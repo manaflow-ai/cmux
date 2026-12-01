@@ -52,7 +52,6 @@ public nonisolated struct NativeNewTabRanker: Sendable {
         for bookmark in omnibar.bookmarks { add(.bookmark(bookmark), weight: kind == .browser ? 0.45 : 0.15, [bookmark.title, bookmark.url]) }
         for action in omnibar.actions { add(.action(action), weight: 0.3, [action.title] + action.keywords) }
         let ranked = scored.sorted { $0.score != $1.score ? $0.score > $1.score : $0.order < $1.order }.map(\.row)
-        let chats = sources.chatRows(query).map(NativeNewTabRow.chat)
         var starts = sources.startRows(query)
         // An exact tab or workspace name keeps Return ("codex" the workspace, not Codex's start).
         let needle = query.lowercased()
@@ -67,9 +66,9 @@ public nonisolated struct NativeNewTabRanker: Sendable {
             }
         }
         let room = max(0, limit - 1 - named.count)
-        // No chat and no start: the matches in their score order, as before the agent rows.
-        guard !chats.isEmpty || !unnamed.isEmpty else { return named + [lead] + ranked.prefix(room) }
-        let rest = Self.share([ranked.filter(isPlace), chats, Array(unnamed), ranked.filter { !isPlace($0) }], room: room)
+        // No start: the matches in their score order, as before the agent rows.
+        guard !unnamed.isEmpty else { return named + [lead] + ranked.prefix(room) }
+        let rest = Self.share([ranked.filter(isPlace), Array(unnamed), ranked.filter { !isPlace($0) }], room: room)
         return named + [lead] + rest
     }
 

@@ -4,48 +4,6 @@ import CmuxNextDesign
 import CmuxNextWakeups
 import Foundation
 
-/// A destination the chat can move to. The page only receives targets the host can route through
-/// the existing CloudMove action; the id is validated again when the page asks to move.
-public struct AgentPaneMoveTarget: Equatable, Sendable {
-    /// ``localID`` names this Mac (Bring Back Local); any other id is a Cloud machine's.
-    public static let localID = "local"
-    public let id: String
-    public let label: String
-    public let status: String
-    /// `local` (this Mac) or `cloud`: the icon the page's Move to… row shows.
-    public let kind: String
-    /// Why a move there would refuse now: the row is greyed with it.
-    public let reason: String?
-
-    public init(id: String, label: String, status: String = "", kind: String = "cloud", reason: String? = nil) {
-        self.id = id
-        self.label = label
-        self.status = status
-        self.kind = kind
-        self.reason = reason
-    }
-
-    /// Whether a title-menu move for `requested` may run on a tab now showing `shown`: only the
-    /// chat whose menu was opened moves; a tab with no chat or another chat moves nothing.
-    public nonisolated static func tabStillShows(_ shown: String?, requested: String) -> Bool {
-        guard let shown, !requested.isEmpty else { return false }
-        return shown == requested
-    }
-
-    /// Whether the title menu may list Cloud move targets: signed in, with the machine list loaded
-    /// for the account signed in now (the App's `CloudService.hasLoadedCurrentMachines`).
-    public nonisolated static func offered(signedIn: Bool, loadedCurrent: Bool) -> Bool {
-        signedIn && loadedCurrent
-    }
-
-    var reply: [String: Any] {
-        var value: [String: Any] = ["id": id, "label": label, "kind": kind]
-        if !status.isEmpty { value["status"] = status }
-        if let reason { value["reason"] = reason }
-        return value
-    }
-}
-
 /// The app side of the chat header (`pane.action`, `pane.tabState`): runs a
 /// ``AgentPaneModel/headerActions`` id on the chat's tab, a split in `cwd` when given,
 /// toggles a quick action's split (`mode: "toggle"`: close the one it opened, else open),
@@ -59,10 +17,10 @@ public struct AgentPaneHeaderHooks {
     /// `/btw` side session): a tab in the chat's side pane when one is open, else a new split
     /// (``AgentSidePanes``).
     public var openSide: @MainActor (_ chat: String, _ fork: String) -> Void
-    /// Opens acpmux session `id` on the chat's right as a link opens (`layout.linkPlacement`): a
+    /// Opens agent session `id` on the chat's right as a link opens (`layout.linkPlacement`): a
     /// tab in the pane on its right, else a new split there; false when nothing opened.
     public var openRight: @MainActor (String) -> Bool
-    /// Opens acpmux session `id` (a fork, a started Continue In…) at a ``AgentForkDestination``: a
+    /// Opens agent session `id` (a fork, a started Continue In…) at a ``AgentForkDestination``: a
     /// new tab beside the chat's, a split beside it, a new workspace or a new window, so the chat
     /// keeps its own tab and session; false when nothing opened.
     public var openTab: @MainActor (String, AgentForkDestination) -> Bool
@@ -79,9 +37,6 @@ public struct AgentPaneHeaderHooks {
     /// The subagent this pane shows is in state `facts` (nil: it shows its chat again), for its tab's
     /// hover card and spinner (``SubagentTabTitles/showFacts(_:inTab:)``).
     public var showsSubagentFacts: @MainActor (_ facts: SubagentTabFacts?) -> Void
-    /// Opens `viewer` (a background process's read-only terminal) in a tab beside the chat; false
-    /// when no tab opened.
-    public var openProcess: @MainActor (_ viewer: AgentPaneProcessViewer) -> Bool
     /// A started chat's New Chat Here: a New Tab page in folder `cwd`, in a tab beside the chat's;
     /// false when none opened.
     public var newChat: @MainActor (String) -> Bool
@@ -98,26 +53,24 @@ public struct AgentPaneHeaderHooks {
     /// Asks for the chat folder's pull request again (`pane.tabState {refresh: true}` at a turn's
     /// end, cx-ncc.77.1); the answer is pushed with the header state.
     public var refreshPullRequest: (@MainActor () -> Void)?
-    /// Shows and focuses the tab that shows acpmux session `id` already, so a chat never streams in
-    /// two tabs (``AgentPaneOfferOpen``); false when no tab shows it.
+    /// Shows and focuses the tab that shows agent session `id` already, so a chat never streams in
+    /// two tabs; false when no tab shows it.
     public var showSession: @MainActor (String) -> Bool
-    /// Shows and focuses a tab that shows acpmux session `id` in any workspace or window, switching
-    /// to it (Needs you's Jump to workspace, ``AgentPaneAskOpen``); false when no tab shows it.
+    /// Shows and focuses a tab that shows agent session `id` in any workspace or window, switching
+    /// to it; false when no tab shows it.
     public var jumpToSession: @MainActor (String) -> Bool
     /// Hands `reveal` (a ``AgentPaneView/revealTurn(_:)`` value) to the page of the tab that shows
-    /// acpmux session `id` already, the one ``showSession`` (else ``jumpToSession``) shows; false
-    /// when no tab shows it. Needs you's another chat's ask (``AgentPaneAskOpen``). Nil: none.
+    /// agent session `id` already, the one ``showSession`` (else ``jumpToSession``) shows; false
+    /// when no tab shows it. Nil: none.
     public var revealInSession: (@MainActor (_ session: String, _ reveal: String) -> Bool)?
     /// ``openRight`` whose new tab's page gets `reveal` with its handshake (``revealInSession``).
     /// Nil: no open takes a reveal.
     public var openRightRevealing: (@MainActor (_ session: String, _ reveal: String) -> Bool)?
-    /// Whether a tab in any workspace or window shows acpmux session `id` already, the one
-    /// ``jumpToSession`` would switch to: the right-click's Go to Chat shows only then
-    /// (``AgentPaneOfferOpen/goTo(_:sender:in:)``). None by default.
+    /// Whether a tab in any workspace or window shows agent session `id` already, the one
+    /// ``jumpToSession`` would switch to: the right-click's Go to Chat shows only then. None by default.
     public var hasTab: @MainActor (String) -> Bool
-    /// Whether acpmux session `session` is of chat `chat`'s family: a sub-session it started at any
-    /// depth, or the session that started it (acpmux `startedBy`, mirrored by the app's turn-state
-    /// watch). ``AgentPaneOfferOpen`` opens only those, or the pane's own sessions; none by default.
+    /// Whether agent session `session` is of chat `chat`'s family: a sub-session it started at any
+    /// depth, or the session that started it (mirrored by the app's turn-state watch); none by default.
     public var isFamily: @MainActor (_ session: String, _ chat: String) -> Bool
     /// Changes with more `openDiffViewer` arguments, toggled (`true`) or opened: a chat turn
     /// (``AgentPaneDiffTurn``), the diff beside the chat with that turn as its Last turn, or the
@@ -127,12 +80,7 @@ public struct AgentPaneHeaderHooks {
     /// The header's state as the page last read or was pushed it, read without starting a watch:
     /// the palette's switches for the header toggles (``AgentPageCommand/isOn(in:)``). Nil: unknown.
     public var shown: (@MainActor () -> AgentPaneHeaderState)?
-    /// Eligible Cloud machines for the title menu's Move to machine submenu.
-    public var moveTargets: @MainActor () -> [AgentPaneMoveTarget]
-    /// Dispatches an existing CloudMove operation to one validated target machine, for the chat
-    /// `session` names; false (nothing moved) when the tab no longer shows that chat.
-    public var moveToMachine: @MainActor (_ machine: String, _ session: String) -> Bool
-    /// Whether the chat's tab still shows acpmux session `session` (a session-bound `action.run`).
+    /// Whether the chat's tab still shows agent session `session` (a session-bound `action.run`).
     public var showsChat: @MainActor (String) -> Bool
     /// Whether the chat is half of a terminal and chat pair, so its "..." offers Switch to Terminal
     /// (`pane.tabState {terminalSwitch: true}`'s `terminalSwitch`, read as the menu opens). None by default.
@@ -148,7 +96,6 @@ public struct AgentPaneHeaderHooks {
                 showsSubagent: @escaping @MainActor (String?, Int?, Bool, String?) -> Void = { _, _, _, _ in },
                 backToChat: @escaping @MainActor () -> Bool = { false },
                 showsSubagentFacts: @escaping @MainActor (SubagentTabFacts?) -> Void = { _ in },
-                openProcess: @escaping @MainActor (AgentPaneProcessViewer) -> Bool = { _ in false },
                 newChat: @escaping @MainActor (String) -> Bool = { _ in false },
                 sideTabs: @escaping @MainActor () -> Bool? = { nil },
                 preview: @escaping @MainActor (String?, Bool) -> Void = { _, _ in },
@@ -159,8 +106,6 @@ public struct AgentPaneHeaderHooks {
                 jumpToSession: @escaping @MainActor (String) -> Bool = { _ in false },
                 hasTab: @escaping @MainActor (String) -> Bool = { _ in false },
                 isFamily: @escaping @MainActor (_ session: String, _ chat: String) -> Bool = { _, _ in false },
-                moveTargets: @escaping @MainActor () -> [AgentPaneMoveTarget] = { [] },
-                moveToMachine: @escaping @MainActor (_ machine: String, _ session: String) -> Bool = { _, _ in false },
                 showsChat: @escaping @MainActor (String) -> Bool = { _ in false },
                 switchesToTerminal: @escaping @MainActor () -> Bool = { false }) {
         self.run = run
@@ -173,7 +118,6 @@ public struct AgentPaneHeaderHooks {
         self.showsSubagent = showsSubagent
         self.backToChat = backToChat
         self.showsSubagentFacts = showsSubagentFacts
-        self.openProcess = openProcess
         self.newChat = newChat
         self.sideTabs = sideTabs
         self.preview = preview
@@ -184,8 +128,6 @@ public struct AgentPaneHeaderHooks {
         self.jumpToSession = jumpToSession
         self.hasTab = hasTab
         self.isFamily = isFamily
-        self.moveTargets = moveTargets
-        self.moveToMachine = moveToMachine
         self.showsChat = showsChat
         self.switchesToTerminal = switchesToTerminal
     }
@@ -258,14 +200,6 @@ extension AgentPaneModel {
             // `ran`: the page knows the App took the action (a host without panes, such as the
             // gallery, answers null), so its diff link opens the diff beside the chat, not in place.
             return AgentPaneReply.success(["ran": true])
-        case .moveToMachine(let machineID, let session):
-            guard newTab == nil, let header,
-                  header.moveTargets().contains(where: { $0.id == machineID }),
-                  transport.gestures.consume(),
-                  header.moveToMachine(machineID, session) else {
-                return AgentPaneReply.failure(code: "unavailable", message: "This chat cannot move to that machine.")
-            }
-            return AgentPaneReply.success(["ran": true])
         case .diffTurn(let turn, let cwd, let toggle):
             guard newTab == nil, let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: pane.action")
@@ -306,7 +240,7 @@ extension AgentPaneModel {
             hostGlass.update(surfaces)
             return AgentPaneReply.success()
         case .copyText(let text):
-            guard transport.gestures.consume() else {
+            guard gestures.consume() else {
                 return Self.transportFailure(.gestureRequired)
             }
             guard writeClipboard(text) else {
@@ -322,7 +256,7 @@ extension AgentPaneModel {
             return AgentPaneReply.success()
         case .customizationsMenu(let x, let y):
             // Only a click of the person's opens it: a page cannot pop a menu on its own.
-            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+            guard gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             guard onCustomizationsMenuRequested?(CGPoint(x: x, y: y)) == true else {
                 return AgentPaneReply.failure(code: "unavailable", message: "No customizations menu")
             }
@@ -336,10 +270,6 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: pane.tabState")
             }
             var state = header.state(refresh: refresh).reply
-            let moves = offeredMoves()
-            state["moves"] = moves.ids
-            state["moveReasons"] = moves.reasons
-            state["moveTargets"] = header.moveTargets().map(\.reply)
             if terminalSwitch { state["terminalSwitch"] = header.switchesToTerminal() }
             return AgentPaneReply.success(state)
         case .sideChat(let fork, let splitRight):
@@ -373,8 +303,6 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentBack")
             }
             return AgentPaneReply.success(["back": header.backToChat()])
-        case .processTerminal(let call):
-            return AgentPaneProcessViewer.open(call, in: self)
         case .chatTab(let chat, let destination):
             // Only a chat this pane made (its fork's or handoff start's reply put it in the pane's
             // scope), never the chat itself, and not from a New Tab page. A refusal (another
@@ -387,12 +315,6 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.openTab")
             }
             return AgentPaneReply.success()
-        case .offerOpen(let session, let sender):
-            return AgentPaneOfferOpen.respond(session, sender: sender, in: self)
-        case .asksOpen(let session, let place, let there):
-            return AgentPaneAskOpen.respond(session, at: place, there: there, in: self)
-        case .asksAnswer(let ask):
-            return await ask.respond(in: self)
         case .newChatHere(let cwd):
             guard sessionId != nil, newTab == nil, let header, header.newChat(cwd) else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.newHere")
@@ -404,19 +326,13 @@ extension AgentPaneModel {
     }
 }
 
-/// New side chat's view part: opens `fork` in the chat's one side pane, tagged its side chat by
-/// acpmux (`_acpmux/side` or `_acpmux/btw`, cx-jlzsf). `fork` must be a session this pane made (its
-/// reply put it in the pane's scope), or, for a chat on another machine, one that chat started there
-/// (its daemon listed it, ``RemoteAgentSessionLinks``); never the chat itself. Kept off
-/// ``AgentPaneModel``, whose type is at its size limit.
+/// New side chat's view part: opens `fork` in the chat's one side pane. `fork` must be of the chat's
+/// family (``AgentPaneHeaderHooks/isFamily``); never the chat itself. Kept off ``AgentPaneModel``, whose
+/// type is at its size limit.
 enum AgentPaneSideChat {
     /// True when the pane of chat `chat` may open `session` beside it.
     static func holds(_ session: String, chat: String, in model: AgentPaneModel) -> Bool {
-        if model.transport.sessions.contains(session) { return true }
-        // A route with no host (an older or test route) noted its daemon's links in the hostless map,
-        // which a nil host reads.
-        guard model.remoteChat else { return false }
-        return RemoteAgentSessionLinks.shared.descends(session, from: chat, host: model.transport.remoteHostID)
+        model.header?.isFamily(session, chat) == true
     }
 
     /// `splitRight`: `/side`'s side chat opens in a new split right of the chat, half its width,
@@ -430,30 +346,6 @@ enum AgentPaneSideChat {
         if splitRight { AgentSidePanes.chat(sessionId).splitRight(fork) }
         header.openSide(sessionId, fork)
         return AgentPaneReply.success()
-    }
-}
-
-extension AgentPaneModel {
-    /// The Cloud moves (`cloudMove`, `cloudBringBack`) the chat's right-click menu offers now, so the
-    /// composer's picker offers the same: the App decides which apply (it hides Bring Back Local on a
-    /// chat no move from this Mac put on its machine, and Move to Cloud on a chat of another machine).
-    /// `reasons`: why each offered move would refuse now (a chat with no first message yet), as its menu row
-    /// says under its title: the picker shows that row disabled with it, never a click that does nothing.
-    func offeredMoves() -> (ids: [String], reasons: [String: String]) {
-        func rows(_ items: [NSMenuItem]) -> [NSMenuItem] {
-            items.flatMap { [$0] + rows($0.submenu?.items ?? []) }
-        }
-        let moves: Set<String> = ["cloudMove", "cloudBringBack"]
-        var ids: [String] = [], reasons: [String: String] = [:]
-        for item in rows(chatMenuItems?() ?? []) {
-            guard let id = ActionRegistry.menuRun(of: item)?.id.rawValue, moves.contains(id) else { continue }
-            ids.append(id)
-            // A row its target's reason disables (ActionTargetTitles.decorate set that reason as its help).
-            if (item.target as? NSMenuItemValidation)?.validateMenuItem(item) == false, let reason = item.toolTip, !reason.isEmpty {
-                reasons[id] = reason
-            }
-        }
-        return (ids, reasons)
     }
 }
 

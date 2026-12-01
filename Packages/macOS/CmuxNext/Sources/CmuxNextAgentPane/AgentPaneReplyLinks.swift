@@ -162,11 +162,9 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
 }
 
 extension AgentPaneModel {
-    /// A chat on another machine (cx-k21v): the model marked it (``remoteChat``), or only its
-    /// connection is remote so far (``AgentPaneTransport/remoteWire`` is set when the connection
-    /// opens, before the handshake marks the chat). Its agent names paths on that machine, and a
-    /// path here with the same spelling is not its file.
-    var chatIsElsewhere: Bool { remoteChat || transport.remoteWire }
+    /// A chat on another machine (cx-k21v, ``remoteChat``): its agent names paths on that machine,
+    /// and a path here with the same spelling is not its file.
+    var chatIsElsewhere: Bool { remoteChat }
 
     /// The folders a reply's paths may name for an open: the pane's roots and the folders the
     /// user added (the same as `file.open`). Images also have a read-only scope on this Mac: the
@@ -188,10 +186,9 @@ extension AgentPaneModel {
             return AgentPaneReplyPaths.Scope(local: false, roots: [], session: nil,
                                              primary: AgentPanePrimaryRoot(answered: true, candidates: []), home: replyLinks.home)
         }
-        let session = sessionId.flatMap { transport.sessions.contains($0) ? transport.sessions.folder(of: $0) : nil }
         // The person's retained recording drops (``AgentPaneDroppedPaths/retainedPaths``): exact
         // files, never their folders, so a chip's drag and open still reach them (as `file.open`).
-        return AgentPaneReplyPaths.Scope(local: true, roots: roots() + transport.addedRoots + droppedPaths.retainedPaths, session: session,
+        return AgentPaneReplyPaths.Scope(local: true, roots: roots() + addedRoots + droppedPaths.retainedPaths, session: nil,
                                          primary: primaryRootChoice(), home: replyLinks.home)
     }
 
@@ -259,21 +256,8 @@ extension AgentPaneModel {
             return await videoFrames(src, times: times)
         case .quickLookVideo(let src):
             return await quickLookVideo(src)
-        case .openIn(let url, AgentPaneSignInPage.chatMachineBrowser):
-            // Claude's automatic page of a Cloud chat, in a tab whose localhost is the chat's machine,
-            // on the Sign in click that started its login (or its own click). Only that page; a host
-            // that cannot open such a tab refuses before any gesture is spent.
-            guard AgentPaneSignInPage.callbackPort(url) != nil, let open = onOpenSignInOnMachine?(url) else {
-                return Self.replyFailure(.openFailed)
-            }
-            guard transport.takeSignInPage(url) || transport.gestures.consume() else { return Self.replyFailure(.gestureRequired) }
-            return open() ? AgentPaneReply.success() : Self.replyFailure(.openFailed)
         case .listBrowsers, .inspectPullRequest, .openIn:
-            // A Cloud chat's sign-in page opens on the Sign in click that started its login.
-            let signInPage: URL? = if case .openIn(let url, "cmux") = request { url } else { nil }
-            return replyLinks.respond(toCard: request, consumeGesture: {
-                signInPage.map(transport.takeSignInPage) == true || transport.gestures.consume()
-            }, openInCmux: onOpenPreview)
+            return replyLinks.respond(toCard: request, consumeGesture: { self.gestures.consume() }, openInCmux: onOpenPreview)
         case .revealImage, .openImageInPane, .copyImage, .saveImage, .quickLookImage, .dragImage, .dragFile, .copyComposer, .stageComposer, .copyStagedComposer:
             return await AgentPaneImageCopies.respond(to: request, in: self)
         case .previewPath(let path): return await previewReplyPath(path)
@@ -285,7 +269,7 @@ extension AgentPaneModel {
     func openReplyPath(_ text: String, line: Int? = nil) async -> Result<Void, AgentPaneReplyError> {
         // A chat on another machine never opens this Mac's files (cx-k21v), whatever
         // `agentPane.links.outsideRoots` says: its path opens on that machine, or not at all.
-        guard !chatIsElsewhere else { return await openMachinePath(text) }
+        guard !chatIsElsewhere else { return .failure(.pathOutsideRoots) }
         let paths = replyPaths()
         let resolved = AgentPaneReplyPaths.isImagePath(text) ? paths.resolveImage(text) : paths.resolve(text)
         guard let resolved else { return .failure(.pathInvalid) }
@@ -298,42 +282,13 @@ extension AgentPaneModel {
             case .text: return .failure(.pathOutsideRoots)
             case .open: break
             case .confirm:
-                guard transport.gestures.consume() else { return .failure(.gestureRequired) }
+                guard gestures.consume() else { return .failure(.gestureRequired) }
                 guard await confirmOutside(resolved.path) else { return .failure(.notConfirmed) }
                 return await openResolved(resolved.path, line: line)
             }
         }
-        guard transport.gestures.consume() else { return .failure(.gestureRequired) }
+        guard gestures.consume() else { return .failure(.gestureRequired) }
         return await openResolved(resolved.path, line: line)
-    }
-
-    /// A Cloud chat's path chip (Leo, 2026-11-08: everything a local chat does): the file on the
-    /// chat's machine, in cmux's file pages, which read it through that machine's daemon. A relative
-    /// path starts from the chat's folder there; the deny list applies by spelling, and the host
-    /// refuses a path that reaches through a symlink there. Nothing on this Mac is looked up or
-    /// opened (cx-k21v): only the machine's path goes to ``onOpenMachineFile``.
-    private func openMachinePath(_ text: String) async -> Result<Void, AgentPaneReplyError> {
-        // Only a chat the handshake marked remote has a machine to open on; a remote wire alone,
-        // before that, opens nothing anywhere.
-        guard remoteChat, let open = onOpenMachineFile else { return .failure(.pathOutsideRoots) }
-        let cwd = sessionId.flatMap(transport.sessions.folder(of:)) ?? handshakeCwd
-        guard let path = AgentPaneReplyPaths.machinePath(text, cwd: cwd) else { return .failure(.pathInvalid) }
-        guard !AgentPaneReplyPaths.isDeniedOnMachine(path) else { return .failure(.pathDenied) }
-        // Outside the chat's folder there, `agentPane.links.outsideRoots` decides, as it does for a
-        // local chat: plain text opens nothing, Ask shows the same sheet first.
-        let folder = cwd.flatMap { AgentPaneReplyPaths.machinePath(".", cwd: $0) }
-        let inside = folder.map { $0 == "/" || path == $0 || path.hasPrefix($0 + "/") } ?? false
-        switch inside ? .open : replyLinks.settings().outsideRoots {
-        case .text: return .failure(.pathOutsideRoots)
-        case .open:
-            guard transport.gestures.consume() else { return .failure(.gestureRequired) }
-        case .confirm:
-            guard transport.gestures.consume() else { return .failure(.gestureRequired) }
-            guard await confirmOutside(path) else { return .failure(.notConfirmed) }
-            // The chat may have changed while the sheet was up.
-            guard remoteChat, onOpenMachineFile != nil else { return .failure(.pathOutsideRoots) }
-        }
-        return await open(path) ? .success(()) : .failure(.openFailed)
     }
 
     /// Opens `path` after every check: a folder in Finder, a file in the pane's file pages.
@@ -378,7 +333,7 @@ extension AgentPaneModel {
             case .always: break
             case .click:
                 clickFree = AgentPaneSafeFetch.isClickFree(src)
-                guard clickFree || (!auto && transport.gestures.consume()) else { return Self.replyFailure(.gestureRequired) }
+                guard clickFree || (!auto && gestures.consume()) else { return Self.replyFailure(.gestureRequired) }
             }
             let fetched = clickFree
                 ? await replyLinks.fetcher.fetch(url, within: AgentPaneSafeFetch.clickFreeImageHosts)

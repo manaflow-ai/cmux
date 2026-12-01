@@ -58,7 +58,7 @@ public nonisolated struct AgentPaneRunAttach: Equatable, Sendable {
     /// line (cx-hnpxh): page script cannot attach a terminal on its own.
     @MainActor func attach(in model: AgentPaneModel) async -> [String: Any] {
         guard let onRunAttach = model.onRunAttach else { return AgentPaneModel.unsupported("run.attach") }
-        guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        guard model.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         do {
             try await onRunAttach(self)
             return AgentPaneReply.success()

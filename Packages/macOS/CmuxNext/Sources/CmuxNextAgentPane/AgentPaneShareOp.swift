@@ -86,7 +86,7 @@ extension AgentPaneModel {
         if let session, header?.showsChat(session) != true {
             return AgentPaneReply.failure(code: "unavailable", message: "This chat is no longer shown.")
         }
-        if op.needsGesture, !(userGesture || transport.gestures.consume()) {
+        if op.needsGesture, !(userGesture || gestures.consume()) {
             return AgentPaneReply.failure(code: "gesture_required", message: Self.transportFailedMessage)
         }
         switch await onShareOp(op, session) {

@@ -22,8 +22,6 @@ nonisolated struct NativeNewTabRowContent: Equatable {
         case .action(let action):
             (symbol, title, detail, icon) = ("command", action.title, action.detail, nil)
             hint = action.keycaps.map { $0.joined() } ?? strings.command
-        case .chat(let chat):
-            (symbol, title, detail, hint, icon) = ("bubble.left.and.bubble.right", chat.title ?? chat.key, NativeNewTabSources.agentName(chat.harness), strings.openChat, nil)
         case .start(let start):
             (symbol, title, detail, hint, icon) = ("folder", strings.start(start.agent, NativeNewTabSources.shown(start.folder, home: home)), nil, strings.startHint, nil)
         }

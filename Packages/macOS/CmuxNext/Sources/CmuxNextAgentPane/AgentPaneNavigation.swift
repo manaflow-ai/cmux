@@ -29,7 +29,7 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
             decisionHandler(.allow)
         case .openOutside(let url):
             let modifiers = action.modifierFlags
-            _ = Self.openOutside(url, gestures: view.model.transport.gestures) { view.openURL($0, modifiers) }
+            _ = Self.openOutside(url, gestures: view.model.gestures) { view.openURL($0, modifiers) }
             decisionHandler(.cancel)
         case .cancel:
             decisionHandler(.cancel)

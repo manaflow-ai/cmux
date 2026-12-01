@@ -102,7 +102,7 @@ extension AgentPaneImageCopies {
     @MainActor static func copyComposer(text: String, items: [AgentPaneComposerCopyItem], in model: AgentPaneModel,
                                        references: [String: URL]? = nil, order: String? = nil,
                                        published: @MainActor (Set<Int>) -> Void = { _ in }) async -> [String: Any] {
-        if references == nil, !model.transport.gestures.consume() { return AgentPaneModel.replyFailure(.gestureRequired) }
+        if references == nil, !model.gestures.consume() { return AgentPaneModel.replyFailure(.gestureRequired) }
         if references == nil { model.replyLinks.composerCopyRevision = UUID() }
         let revision = model.replyLinks.composerCopyRevision
         let generation = model.droppedPaths.generation

@@ -459,7 +459,7 @@ extension AgentPaneModel {
     /// is spent before the file is checked, so a request that waits on the disk never takes a later
     /// one. A reference movie is refused: Quick Look would play the media it points at.
     func quickLookVideo(_ src: String) async -> [String: Any] {
-        guard transport.gestures.consume() else { return Self.replyFailure(.gestureRequired) }
+        guard gestures.consume() else { return Self.replyFailure(.gestureRequired) }
         guard let copy = await videoSnapshot(src) else { return Self.replyFailure(.mediaRefused) }
         guard await AgentPaneVideoInfo.isSelfContained(copy), !chatIsElsewhere else {
             await AgentPaneVideoInfo.discard(copy)

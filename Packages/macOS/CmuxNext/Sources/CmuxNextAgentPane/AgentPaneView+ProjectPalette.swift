@@ -23,7 +23,7 @@ extension AgentPaneView {
     /// Sends palette input back to the originating composer through its existing host transport.
     public func sendProjectPaletteEvent(_ event: AgentProjectPaletteEvent, session: String, input: NSEvent? = nil) {
         if let input, ProcessInfo.processInfo.systemUptime - input.timestamp <= AgentPaneUserGestures.lifetime {
-            AgentPanePersonInput.record(model.transport.gestures, sources: eventSources, event: input)
+            AgentPanePersonInput.record(model.gestures, sources: eventSources, event: input)
         }
         if event == .closed, projectPaletteID == session { projectPaletteID = nil }
         let payload = event.payload(session: session)

@@ -1,3 +1,4 @@
+internal import CCmuxAgentPanePolicyFFI
 public import Foundation
 
 /// A JSON scalar compared by type and value (`"true"` is not `true`, `1` is not `true`).
@@ -27,7 +28,7 @@ public nonisolated enum AgentPaneJSONScalar: Equatable, Sendable {
 /// one prompt (its `_meta.acpmux.promptId`), so the Trust click's gesture goes to the trust answer.
 /// A permission answer's intent names its session, prompt and option, and a question's `answers`
 /// and `annotations` (objects) when it has them: the ticket is then for exactly those, compared by
-/// the sha256 of their canonical JSON bytes (``AcpmuxSecretKey/canonicalDigest(_:)``), never by
+/// the sha256 of their canonical JSON bytes (cmux-agent-pane-policy `canonical_digest`), never by
 /// `String` equality, which counts canonically equivalent Unicode as equal. Nothing else.
 public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
     /// The methods a ticket may be redeemed by, and the exact param keys of their intent.
@@ -133,7 +134,7 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
             }
             if !keys.contains(key) && Self.optionalKeys[method]?.contains(key) != true {
                 // A question's answers or annotations: an object, by its canonical digest.
-                guard value is [String: Any], let digest = AcpmuxSecretKey.canonicalDigest(value) else {
+                guard value is [String: Any], let digest = AgentPaneGesturePolicy.call("canonical_digest", ["value": value])?["digest"] as? String else {
                     refuse("intent param \(AgentPaneRefusalLog.names([key])) not an object"); return nil
                 }
                 params[key] = .string(digest)
@@ -239,7 +240,7 @@ public nonisolated struct AgentPaneGesturePick: Equatable, Sendable {
         self.params = nil
         var request: [String: Any] = ["params": params]
         if let method { request["method"] = method }
-        guard let pick = AcpmuxPermissionPrompt.call("pick", request)?["pick"] as? [String: Any],
+        guard let pick = AgentPaneGesturePolicy.call("pick", request)?["pick"] as? [String: Any],
               let picked = pick["params"] as? [String: Any] else { return }
         var scalars: [String: AgentPaneJSONScalar] = [:]
         for (key, value) in picked {
@@ -247,5 +248,23 @@ public nonisolated struct AgentPaneGesturePick: Equatable, Sendable {
             scalars[key] = scalar
         }
         self.params = scalars
+    }
+}
+
+/// One cmux-agent-pane-policy op for the gesture checks (`pick`, `canonical_digest`): its JSON reply as an
+/// object; nil when the request is not JSON or the call fails, which matches nothing.
+nonisolated enum AgentPaneGesturePolicy {
+    static func call(_ op: String, _ request: [String: Any]) -> [String: Any]? {
+        guard JSONSerialization.isValidJSONObject(request),
+              let body = try? JSONSerialization.data(withJSONObject: request) else { return nil }
+        var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
+        defer { cmux_agent_pane_policy_bytes_free(out) }
+        let code = body.withUnsafeBytes { raw in
+            op.withCString { op in
+                cmux_agent_pane_policy_call(nil, op, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+            }
+        }
+        guard code == 0, let bytes = out.ptr, out.len > 0 else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: out.len))) as? [String: Any]
     }
 }

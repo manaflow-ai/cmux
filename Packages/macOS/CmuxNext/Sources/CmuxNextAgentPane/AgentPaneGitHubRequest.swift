@@ -108,7 +108,6 @@ public nonisolated enum AgentPaneGitHubRequest: Equatable, Sendable {
         case .repos(let query):
             switch await gitHub.repos(query) {
             case .success(let listed):
-                gitHub.sizes.note(listed.repos)
                 let repos: [[String: Any]] = listed.repos.map { repo in
                     ["full_name": repo.fullName, "private": repo.isPrivate, "default_branch": repo.defaultBranch.map { $0 as Any } ?? NSNull(),
                      "size_kb": repo.sizeKb.map { $0 as Any } ?? NSNull()]
@@ -186,8 +185,6 @@ public struct AgentPaneGitHub {
     /// Connect GitHub; its `repo` (`owner/name`) is a Cloud start card's repository, nil for the folder menu (#55104).
     public var connect: @MainActor (String?) async -> AgentPaneGitHubConnect
     public var repos: @MainActor (String?) async -> Result<CloudGitHubRepos, CloudGitHubRepos.Failure>
-    /// The sizes the repos list gave, shared by every pane's copy: a Cloud start in a picked repository is sized from them.
-    public let sizes: AgentPaneGitHubRepoSizes
     /// A picked repository's checkout on this Mac, for a chat here (nil: none offered, the page keeps it a Cloud pick).
     public let checkout: AgentPaneGitHubCheckout?
     /// The installs the app finished (``CloudAuth/gitHubChanges``): each one, the page reads GitHub again. Nil: none.
@@ -198,17 +195,15 @@ public struct AgentPaneGitHub {
     public init(status: @escaping @MainActor () async -> CloudGitHubPicker.Status,
                 connect: @escaping @MainActor () async -> AgentPaneGitHubConnect,
                 repos: @escaping @MainActor (String?) async -> Result<CloudGitHubRepos, CloudGitHubRepos.Failure>,
-                sizes: AgentPaneGitHubRepoSizes = AgentPaneGitHubRepoSizes(),
                 checkout: AgentPaneGitHubCheckout? = nil, changes: CloudGitHubChanges? = nil) {
-        self.init(status: status, connectRepo: { _ in await connect() }, repos: repos, sizes: sizes, checkout: checkout, changes: changes)
+        self.init(status: status, connectRepo: { _ in await connect() }, repos: repos, checkout: checkout, changes: changes)
     }
 
     public init(status: @escaping @MainActor () async -> CloudGitHubPicker.Status,
                 connectRepo: @escaping @MainActor (String?) async -> AgentPaneGitHubConnect,
                 repos: @escaping @MainActor (String?) async -> Result<CloudGitHubRepos, CloudGitHubRepos.Failure>,
-                sizes: AgentPaneGitHubRepoSizes = AgentPaneGitHubRepoSizes(),
                 checkout: AgentPaneGitHubCheckout? = nil, changes: CloudGitHubChanges? = nil) {
-        (self.status, self.connect, self.repos, self.sizes, self.checkout, self.changes) = (status, connectRepo, repos, sizes, checkout, changes)
+        (self.status, self.connect, self.repos, self.checkout, self.changes) = (status, connectRepo, repos, checkout, changes)
     }
 
     /// The App's: `picker` reads and connects as the person in the team a Cloud start's machine is made in, `open`
@@ -323,13 +318,8 @@ public nonisolated struct AgentPaneGitHubFolder {
     /// A folder only a Cloud machine's clone gives: `github:` or `git:`.
     public static func isRepository(_ folder: String) -> Bool { isGitHub(folder) || folder.hasPrefix(gitURLPrefix) }
 
-    /// `owner/name` of `github:owner/name`, or the URL of `git:URL` when Rust's `cloud_machine_repo_parse` reads a
-    /// repository in it (``CloudMachineRepo/parse(_:)``); nil for any other text, a bad name or URL included.
+    /// `owner/name` of `github:owner/name`; nil for any other text (a `git:URL` was a Cloud machine's clone).
     public static func repository(_ folder: String) -> String? {
-        if folder.hasPrefix(gitURLPrefix) {
-            let url = String(folder.dropFirst(gitURLPrefix.count))
-            return (try? CloudMachineRepo.parse(url)) == nil ? nil : url
-        }
         guard isGitHub(folder) else { return nil }
         let name = String(folder.dropFirst(prefix.count))
         return CloudGitHubRepos.isFullName(name) ? name : nil

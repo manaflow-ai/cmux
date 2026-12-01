@@ -162,7 +162,7 @@ extension AgentPaneView {
     /// scripted pick's upload was refused for want of a gesture.
     public func debugSetFiles(selector: String, paths: [String]) async -> String? {
         let files = paths.map { URL(fileURLWithPath: $0) }
-        model.transport.gestures.record()
+        model.gestures.record()
         model.droppedPaths.stash(files, kind: .choose)
         model.droppedPaths.stashSource(files, items: files.count, claimed: nil, kind: .choose)
         if let page, page.showsChromium { return await page.debugSetFiles(selector: selector, paths: paths) }

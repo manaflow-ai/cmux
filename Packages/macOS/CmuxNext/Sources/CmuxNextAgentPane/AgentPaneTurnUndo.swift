@@ -222,7 +222,7 @@ extension AgentPaneTurnUndo {
     /// the request against the pane's roots.
     @MainActor static func reply(to undo: AgentPaneTurnUndo?, in model: AgentPaneModel) async -> [String: Any] {
         guard let undo else { return AgentPaneReply.failure(code: "native.invalid_request", message: invalidMessage) }
-        guard model.transport.gestures.consume() else {
+        guard model.gestures.consume() else {
             return AgentPaneReply.failure(code: AgentPaneTransportError.gestureRequired.rawValue,
                                           message: needsGestureMessage, details: nil, retryable: nil, origin: "native")
         }

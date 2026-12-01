@@ -32,7 +32,7 @@ public nonisolated struct AgentPaneProjectInstructions: Equatable, Sendable {
         case .success(let canonical): folder = canonical
         case .failure(let refusal): return AgentPaneModel.transportFailure(refusal)
         }
-        guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        guard model.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         let file = URL(fileURLWithPath: folder).appendingPathComponent(request.name)
         // Exclusive create: a file (or link) already there is kept as it is.
         let created = (try? Data().write(to: file, options: .withoutOverwriting)) != nil

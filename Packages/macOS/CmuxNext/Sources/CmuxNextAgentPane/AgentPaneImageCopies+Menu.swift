@@ -9,7 +9,7 @@ extension AgentPaneImageCopies {
     /// Spends the person's gesture, makes `src`'s copy and runs `action` on it.
     @MainActor static func withCopy(_ src: String, name: String, in model: AgentPaneModel,
                                     _ action: @MainActor (URL) async -> Void) async -> [String: Any] {
-        guard model.transport.gestures.consume() else { return AgentPaneModel.replyFailure(.gestureRequired) }
+        guard model.gestures.consume() else { return AgentPaneModel.replyFailure(.gestureRequired) }
         switch await copy(src, name: name, in: model.replyLinks.imageFolder) {
         case .success(let file):
             await action(file)

@@ -62,7 +62,7 @@ extension AgentPaneView {
                              pageHost: Bool = false, shared: AgentPaneShared) {
         self.init(model: model, source: source, renderRate: renderRate, pageHost: pageHost, panelProvider: shared.apps.map(AppsPanelsPageProvider.init(client:)),
                   openPanel: shared.openPanel, eventSources: shared.eventSources, flickerLog: shared.flickerLog)
-        model.transport.gestures.actAsMe = shared.actAsMe
+        model.gestures.actAsMe = shared.actAsMe
         model.hostTouch.marks = shared.hostMarks
         if let projectPalette = shared.projectPalette {
             // The pane's own closures hold the bridge; it holds the pane weakly.

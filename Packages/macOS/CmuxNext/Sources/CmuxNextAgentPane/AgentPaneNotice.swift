@@ -1,14 +1,13 @@
 import CmuxNextSettings
 import Foundation
 
-/// A notice the pane's native side raises about the chat's agent service: another cmux install's
-/// daemon (cx-fcaq), remote approvals off there (cx-0q7o), a peer that did not count this Mac's
-/// allow. The page draws it in its notice slot above the composer (`paneNotices`, webviews
+/// A notice the pane's native side raises about the chat's agent service (a credential refusal).
+/// The page draws it in its notice slot above the composer (`paneNotices`, webviews
 /// paneNoticeStore.ts), in the flow with its other notices. It was a background-less native label laid
 /// over the page, which floated over the transcript's first message (Leo, 2026-11-01: "yuck more
 /// garbage"); the pane now adds no view of its own for it.
 @MainActor final class AgentPaneNotice {
-    /// Which notice: `otherInstall` or `remoteApprovals`; the page's button names it back.
+    /// Which notice (`modelConnection`); the page's button names it back.
     let id: String
     let title: String
     /// The line under the title; an action that failed says why here.
@@ -50,18 +49,17 @@ import Foundation
 }
 
 extension AgentPaneModel {
-    /// `pane.noticeAction {id}`: the button restarts or enrolls an agent daemon, so only the
-    /// person's own click runs it (the page host's gesture, or the legacy bridge's gesture credit).
+    /// `pane.noticeAction {id}`: the button opens Settings, so only the person's own click runs it (the page host's gesture, or the legacy bridge's gesture credit).
     func paneNoticeAction(_ id: String, userGesture: Bool) -> [String: Any] {
         guard let onPaneNoticeAction else { return Self.unsupported("pane.noticeAction") }
-        guard userGesture || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+        guard userGesture || gestures.consume() else { return Self.transportFailure(.gestureRequired) }
         return onPaneNoticeAction(id) ? AgentPaneReply.success() : Self.unsupported("pane.noticeAction")
     }
 }
 
 extension AgentPaneView {
     /// The native notices shown now, in the order the page draws them.
-    var paneNotices: [AgentPaneNotice] { [cloudChatEndedNotice, otherInstallNotice, remoteApprovalsNotice, modelConnectionNotice].compactMap { $0 } }
+    var paneNotices: [AgentPaneNotice] { [modelConnectionNotice].compactMap { $0 } }
 
     /// Shows a credential refusal in the chat with the action supplied by the app.
     public func showModelConnectionNotice(_ title: String, button: String, openSettings: @escaping @MainActor () -> Void) {

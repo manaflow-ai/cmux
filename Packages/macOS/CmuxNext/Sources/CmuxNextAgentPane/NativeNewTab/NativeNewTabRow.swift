@@ -19,8 +19,6 @@ public nonisolated enum NativeNewTabRow: Sendable, Equatable, Identifiable {
     case bookmark(AgentPaneOmnibar.Page)
     /// Run a Commands palette (Cmd-Shift-P) action.
     case action(AgentPaneOmnibar.Action)
-    /// Open a chat the device's chat index lists.
-    case chat(AgentPaneDeviceChat)
     /// Start an agent's chat in a folder, with no prompt ("Codex in ~/fun/cmux").
     case start(NativeNewTabStart)
 
@@ -35,7 +33,6 @@ public nonisolated enum NativeNewTabRow: Sendable, Equatable, Identifiable {
         case .page(let page): "page:\(page.url)"
         case .bookmark(let page): "bookmark:\(page.url)"
         case .action(let action): "action:\(action.id)"
-        case .chat(let chat): "chat:\(chat.key)"
         case .start(let start): "start:\(start.harness):\(start.folder)"
         }
     }

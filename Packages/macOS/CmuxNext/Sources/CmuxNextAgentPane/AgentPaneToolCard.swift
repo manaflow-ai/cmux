@@ -136,7 +136,7 @@ extension AgentPaneToolCard {
         } else if value != nil {
             return AgentPaneModel.unsupported("chat.toolCard.respond")
         }
-        guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        guard model.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         onToolCard(card, action, value)
         return AgentPaneReply.success()
     }

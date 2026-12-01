@@ -45,7 +45,7 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
         if let body = message.body as? [String: Any], let method = body["method"] as? String,
            AgentProjectPaletteRequest.methods.contains(method), let view {
             let params = body["params"].flatMap { JSONValue(foundation: $0) } ?? .null
-            let person = method == "projectPalette.show" && view.model.transport.gestures.consume(within: 1)
+            let person = method == "projectPalette.show" && view.model.gestures.consume(within: 1)
             let result = view.projectPalette(method, params: params, person: person)
             return replyHandler(AgentPaneReply.success(result.foundationObject), nil)
         }
@@ -100,15 +100,9 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
             view.uiPointerReport?(json)
             return replyHandler(["ok": true], nil)
         }
-        // A page frame for the host's socket goes out on this turn when it can (no Task hop).
-        if case .transportSend(let connection, let frames) = request, let model = view?.model {
-            return model.transport.submit(connection: connection, frames: frames) { error in
-                replyHandler(AgentPaneModel.transportReply(error), nil)
-            }
-        }
-        // Transport and shell requests carry chat content or commands and run often, a tool card's
+        // Shell requests carry chat content or commands and run often, a tool card's
         // typed value is a secret, and an upload carries the person's files: not logged.
-        if !request.isTransport, !request.isShell, !request.carriesEntered, !request.carriesFiles {
+        if !request.isShell, !request.carriesEntered, !request.carriesFiles {
             logger.info("agent pane trusted message request=\(String(describing: request), privacy: .public) url=\(message.frameInfo.request.url?.absoluteString ?? "", privacy: .public)")
         }
         // task-owner: one page request; its reply goes back through replyHandler
@@ -151,7 +145,6 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
         if request == .ready {
             view.dismissProjectPalette()
             logger.info("agent pane ready accepted")
-            view.refreshQuestionKeyBinding()
             view.applyTheme(force: true)
             view.applyLanguage() // either host's document (the old host's too)
             // This document has no composer state, even when the native value has not changed.
@@ -168,7 +161,6 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
             AgentPaneToolCard.replay(to: view)
             AgentPaneComputerUsePreview.replay(to: view)
             view.model.computerUse?.push(to: view)
-            AgentPaneDeviceChat.push(view.deviceChats, to: view)
             AgentPaneClosedItem.push(view.recentlyClosed, to: view)
             AgentPaneNowPlaying.shared.push(to: view)
             view.model.attentionTabs?.push(to: view)

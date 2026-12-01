@@ -54,3 +54,8 @@ nonisolated enum FeedSecretScrubber {
         return out
     }
 }
+
+extension String {
+    /// Known secret shapes replaced with `[redacted]` in the first 16 KiB characters (``FeedSecretScrubber``).
+    var secretsScrubbedPrefix: String { FeedSecretScrubber.scrubPrefix(self) }
+}

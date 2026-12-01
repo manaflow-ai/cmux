@@ -6,8 +6,7 @@ import Foundation
 /// Swift asks it and only builds the case from its answer, `{case, ...fields}`. `nil` when the method
 /// is not Rust's (`{"case": null}`) or the body cannot be asked; ``AgentPaneRequest/init(body:)``
 /// then decodes it itself.
-/// Only the methods ``AgentPaneRequest/init(body:)`` lists as Rust's come here; `transport.send` and
-/// `transport.ack` (every frame batch) stay decoded in Swift.
+/// Only the methods ``AgentPaneRequest/init(body:)`` lists as Rust's come here.
 extension AgentPaneRequest {
     nonisolated static func policyDecoded(method: String, params: [String: Any]?) -> AgentPaneRequest? {
         let request: [String: Any] = ["method": method, "params": params ?? NSNull()]
@@ -35,7 +34,6 @@ extension AgentPaneRequest {
         case "reconnect": self = .reconnect
         case "missingChat": self = .missingChat(session: text("session"), reason: text("reason"))
         case "persistSession": self = .persistSession(text("id"))
-        case "cloudStartQueue": self = .cloudStartQueue(text("text"))
         case "unsentDraft": self = .unsentDraft(text("text"))
         case "newChatLeftover": self = .newChatLeftover(text("text"))
         case "newChatLeftoverTaken": self = .newChatLeftoverTaken(text("text"))
@@ -55,27 +53,17 @@ extension AgentPaneRequest {
             self = .launchSettle(settledAt: date("epochMs"), maxMovePx: double("maxMovePx"), element: text("element"), shifts: int("shifts"))
         case "renderRate": self = .renderRate(flag("full"))
         case "typeAhead": self = .typeAhead(text("text"))
-        case "harnessUpdate": self = .harnessUpdate(ids: a["ids"] as? [String] ?? [], each: flag("each"))
-        case "restartAcpmux": self = .restartAcpmux
-        case "harnessRestart": self = .harnessRestart
         case "shellRun": self = .shellRun(command: text("command"), cwd: a["cwd"] as? String)
         case "shellComplete": self = .shellComplete(line: text("line"), cwd: a["cwd"] as? String)
         case "newTabInputReady": self = .newTabInputReady(text("token"))
         case "touched": self = .touched
         case "newTabContext": self = .newTabContext
-        case "newTabCloudPick": self = .newTabCloudPick
         case "newTabWarm": self = .newTabWarm(text("warm"))
         case "editNewTabTemplate": self = .editNewTab(.template(text("template")))
         case "jump": self = AgentPaneJumpTarget(rawValue: text("target")).map { .jump($0, id: text("id")) } ?? .unsupported(method)
         case "browseProject": self = .browseProject
-        case "sandboxState": self = .sandboxState(wait: flag("wait"))
-        case "cloudHandoffTurn": self = .cloudHandoffTurn(sessionId: text("sessionId"))
-        case "cloudSignInCancel": self = .cloudSignInCancel(expired: flag("expired"))
-        case "cloudSignIn": self = .cloudSignIn(key: text("key"))
-        case "sandboxRun": self = .sandboxRun(task: text("task"), agent: a["agent"] as? String, key: text("key"))
         case "chooseFolder": self = .chooseFolder
         case "chooseChatFolder": self = .chooseChatFolder
-        case "shareMachineWithMe": self = .shareMachineWithMe
         case "chooseAttachments": self = .chooseAttachments
         case "attachExternal": self = .attachExternal
         case "useFolder": self = .useFolder(text("cwd"), confirm: flag("confirm"))
@@ -92,17 +80,13 @@ extension AgentPaneRequest {
         case "watchChat": self = .watchChat(text("key"))
         case "resumeChat": self = .resumeChat(text("ref"))
         case "appAction": self = .appAction(text("id"))
-        case "moveToMachine": self = .moveToMachine(text("machine"), session: text("session"))
         case "tabState": self = .tabState(refresh: flag("refresh"), terminalSwitch: flag("terminalSwitch"))
         case "tabRowTools": self = .tabRowTools(width: double("width"), need: (a["need"] as? NSNumber)?.doubleValue)
         case "toast": self = .toast(message: text("message"), isError: flag("isError"), group: a["group"] as? String)
         case "copyText": self = .copyText(text("text"))
         case "customizationsMenu": self = .customizationsMenu(x: double("x"), y: double("y"))
         case "tabRowToolsOpenMenu": self = .tabRowToolsOpenMenu(id: text("id"), menuItemID: a["menuItemID"] as? String)
-        case "btwInline": self = .btwInline(question: text("question"), sessionId: text("sessionId"))
         case "sideChat": self = .sideChat(text("sessionId"), splitRight: flag("splitRight"))
-        case "offerOpen": self = .offerOpen(text("sessionId"), sender: flag("sender"))
-        case "openCloudPreview": self = .openCloudPreview(port: int("port"))
         case "editorsList": self = .editorsList
         case "quickDismiss": self = .quickDismiss
         case "quickOpenInWindow": self = .quickOpenInWindow(sessionId: a["sessionId"] as? String)
@@ -113,11 +97,6 @@ extension AgentPaneRequest {
         case "composerCapture": self = .composerCapture(mode: a["mode"] as? String)
         case "githubRepository": self = .githubRepository(cwd: text("cwd"))
         case "invalidGit": self = .invalidGit(method)
-        case "transportOpen": self = .transportOpen
-        case "transportGestureRelease": self = .transportGestureRelease
-        case "transportSend": self = .transportSend(connection: int("connection"), frames: a["frames"] as? [String] ?? [])
-        case "transportClose": self = .transportClose(connection: int("connection"))
-        case "transportAck": self = .transportAck(connection: int("connection"), seq: int("seq"), inputPending: flag("inputPending"))
         case "dictation":
             switch text("command") {
             case "toggle": self = .dictation(.toggle)
@@ -129,8 +108,6 @@ extension AgentPaneRequest {
         case "dictationHandoff": self = .dictationHandoff
         case "dictationSources": self = .dictationSources
         case "dictationRecordAudio": self = .dictation(.recordAudio(flag("enabled")))
-        case "dictationRecordingUpload": self = .dictationRecordingUpload(path: text("path"))
-        case "dictationRecordingCancel": self = .dictationRecordingCancel(path: text("path"))
         case "dictationOpenSettings":
             self = DictationPermission(rawValue: text("permission")).map { .dictation(.openSettings($0)) } ?? .unsupported(method)
         case "runAction":

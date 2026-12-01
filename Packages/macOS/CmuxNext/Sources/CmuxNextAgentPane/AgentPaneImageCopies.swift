@@ -166,7 +166,7 @@ extension AgentPaneImageCopies {
     /// SVG, which Finder would open as the agent wrote it), else the image's copy, selected in
     /// Finder. One click covers both.
     @MainActor static func reveal(_ src: String, name: String, path: String?, in model: AgentPaneModel) async -> [String: Any] {
-        guard model.transport.gestures.consume() else { return AgentPaneModel.replyFailure(.gestureRequired) }
+        guard model.gestures.consume() else { return AgentPaneModel.replyFailure(.gestureRequired) }
         if let path, let file = shownFile(path, in: model), handedOut(file, in: model.replyLinks.imageFolder) == file {
             model.replyLinks.revealFile(file)
             return AgentPaneReply.success()
@@ -263,7 +263,7 @@ extension AgentPaneImageCopies {
 
     /// `image.openInPane`: a copy of the `data:` image in a cmux browser pane.
     @MainActor static func openInPane(_ src: String, name: String, in model: AgentPaneModel) async -> [String: Any] {
-        guard model.transport.gestures.consume() else { return AgentPaneModel.replyFailure(.gestureRequired) }
+        guard model.gestures.consume() else { return AgentPaneModel.replyFailure(.gestureRequired) }
         // The type from the header alone: the copy decodes the image off the main actor.
         guard let type = type(of: src), type != "image/svg+xml" else { return AgentPaneModel.replyFailure(.imageRefused) }
         switch await copy(src, name: name, in: model.replyLinks.imageFolder) {

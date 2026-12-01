@@ -15,7 +15,7 @@ extension AgentPaneGitWriteReply {
             return AgentPaneReply.failure(code: "github.unavailable", message: AgentPaneModel.gitHubUnavailableMessage)
         }
         // A clone writes to this Mac's disk: only on the person's own pick.
-        guard userGesture || model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        guard userGesture || model.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         // A clone can take minutes: a folder picked meanwhile (`workspace.useFolder`, another repository) wins, and this
         // pick then makes no worktree (the clone stays, for the next pick of it).
         let pick = model.beginPick()

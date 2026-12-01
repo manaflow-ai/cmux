@@ -125,9 +125,9 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// What a hidden chat's released page held that acpmux does not (``AgentPaneWakeState``): the
     /// page built when it shows again puts it back. Handed out once. Pages that predate it ignore it.
     public var wake: AgentPaneWakeState?
-    /// This app answers `sandbox.state` (``AgentPaneSandboxRuns``, hq#3367): the page reads the tab's
-    /// Sandboxed send only when it is set. Pages that predate it ignore it.
-    public var sandboxState: Bool? = true
+    /// This app answers `sandbox.state` (hq#3367): the page reads the tab's Sandboxed send only when
+    /// it is set. Sandboxed runs are gone, so it is never set.
+    public var sandboxState: Bool?
     /// The tab the page is (``AgentPaneModel/tabKey``): the page keeps its Session Info by it, so two
     /// tabs of one chat keep their own. A page a tab adopts later hears it then (`acpmux-pane-tab`).
     /// Pages that predate it ignore it and keep it by chat.

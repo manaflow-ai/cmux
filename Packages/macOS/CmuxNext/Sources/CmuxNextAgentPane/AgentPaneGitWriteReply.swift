@@ -26,7 +26,7 @@ enum AgentPaneGitWriteReply {
         // Apply changes the user's own checkout and Remove deletes a folder: only on their click.
         switch write {
         case .worktreeApply, .worktreeRemove:
-            if !model.transport.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
+            if !model.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
         default:
             break
         }
@@ -53,10 +53,9 @@ enum AgentPaneGitWriteReply {
         let message = AgentPaneModel.gitWriteFailedMessage
         guard let onGitWrite = model.onGitWrite else { return AgentPaneModel.gitFailure(.notConnected, message: message) }
         guard model.sessionId == nil else { return AgentPaneModel.gitFailure(.sessionChanged, message: message) }
-        guard gestureSpent || model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
-        let answer = model.remoteChat
-            ? await model.startFolders.useRemote(cwd, confirm: false, transport: model.transport)
-            : await model.startFolders.use(cwd, confirm: false, transport: model.transport)
+        guard gestureSpent || model.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        guard !model.remoteChat else { return AgentPaneModel.gitFailure(.noSessionFolder, message: message) }
+        let answer = await model.startFolders.use(cwd, confirm: false, model: model)
         guard let value = answer["value"] as? [String: Any], value["status"] as? String == "ok",
               let folder = value["cwd"] as? String, folder.hasPrefix("/") else {
             return AgentPaneModel.gitFailure(.noSessionFolder, message: message)
@@ -84,7 +83,7 @@ enum AgentPaneGitWriteReply {
             folder = model.pickedFolder
         }
         guard let folder, folder == cwd else { return AgentPaneModel.gitFailure(.noSessionFolder, message: message) }
-        guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        guard model.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         return await AgentPaneModel.gitReply(message: message) { try await onGitWrite(write, folder) }
     }
 }

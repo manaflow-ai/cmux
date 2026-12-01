@@ -141,135 +141,6 @@ extension AgentPaneView {
     static var sessionInfoOff: String {
         String(localized: "agentPane.sessionInfo.off", defaultValue: "Session Info is turned off in Settings.", bundle: .localizedModule)
     }
-
-    /// cx-0q7o: an allow went to an agent daemon on another machine that holds no key of this
-    /// app for that run (not started by this app, or restarted since), so it refuses the allow.
-    static func remoteApprovalsOffTitle(_ machine: String) -> String {
-        String(format: String(localized: "agentPane.remoteApprovals.off.title", defaultValue: "Remote approvals are off on %@",
-                              bundle: .localizedModule), machine)
-    }
-
-    static func remoteApprovalsOffDetail(_ machine: String) -> String {
-        String(format: String(localized: "agentPane.remoteApprovals.off.detail",
-                              defaultValue: "Approvals from cmux are off for the agent daemon on %@. Restart turns them on.",
-                              bundle: .localizedModule), machine)
-    }
-
-    static var remoteApprovalsRestart: String {
-        String(localized: "agentPane.remoteApprovals.restart", defaultValue: "Restart with approvals", bundle: .localizedModule)
-    }
-
-    /// The machine's name when the chat's route names none (a peer of this Mac's agent daemon).
-    static var remoteApprovalsThisMachine: String {
-        String(localized: "agentPane.remoteApprovals.thisMachine", defaultValue: "the other machine", bundle: .localizedModule)
-    }
-
-    /// Peer-route approvals: a peer of this Mac's agent daemon has not enrolled this Mac, so it
-    /// refused this Mac's signed one-time allow.
-    static func peerApprovalsOffTitle(_ peer: String) -> String {
-        String(format: String(localized: "agentPane.peerApprovals.off.title", defaultValue: "Enroll this Mac on %@ to allow from here",
-                              bundle: .localizedModule), peer)
-    }
-
-    static var peerApprovalsOffDetail: String {
-        String(localized: "agentPane.peerApprovals.off.detail",
-               defaultValue: "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac.",
-               bundle: .localizedModule)
-    }
-
-    static var peerApprovalsEnroll: String {
-        String(localized: "agentPane.peerApprovals.enroll", defaultValue: "Enroll this Mac", bundle: .localizedModule)
-    }
-
-    /// The person's answer for a peer's prompt waits while this Mac enrolls there.
-    static func peerApprovalsEnrollingTitle(_ peer: String) -> String {
-        String(format: String(localized: "agentPane.peerApprovals.enrolling.title", defaultValue: "Enrolling this Mac on %@…",
-                              bundle: .localizedModule), peer)
-    }
-
-    static var peerApprovalsEnrollingDetail: String {
-        String(localized: "agentPane.peerApprovals.enrolling.detail",
-               defaultValue: "Your answer goes as soon as it's done.", bundle: .localizedModule)
-    }
-
-    static func peerApprovalsEnrollFailed(_ peer: String, _ reason: String) -> String {
-        String(format: String(localized: "agentPane.peerApprovals.enrollFailed", defaultValue: "Could not enroll this Mac on %@: %@",
-                              bundle: .localizedModule), peer, reason)
-    }
-
-    /// An Always allow for a peer's prompt: only a one-time allow counts from this Mac.
-    static var peerApprovalsOnceOnly: String {
-        String(localized: "agentPane.peerApprovals.alwaysOff.title",
-               defaultValue: "Always allow isn't available from this Mac; Allow once and Deny work.", bundle: .localizedModule)
-    }
-
-    /// An answer with notes for a peer's prompt: this Mac signs none.
-    static var peerApprovalsNotes: String {
-        String(localized: "agentPane.peerApprovals.notes.title",
-               defaultValue: "Answers with notes aren't available from this Mac; Allow once and Deny work.", bundle: .localizedModule)
-    }
-
-    /// An Allow once for a peer's prompt that did not come from a click (a key).
-    static var peerApprovalsNotClicked: String {
-        String(localized: "agentPane.peerApprovals.notClicked.title",
-               defaultValue: "Click Allow once to answer this from this Mac.", bundle: .localizedModule)
-    }
-
-    /// This Mac's approver key could not sign a peer's Allow once.
-    static var peerApprovalsNoKeyTitle: String {
-        String(localized: "agentPane.peerApprovals.noKey.title", defaultValue: "This Mac couldn't sign that Allow once",
-               bundle: .localizedModule)
-    }
-
-    static var peerApprovalsNoKeyDetail: String {
-        String(localized: "agentPane.peerApprovals.noKey.detail",
-               defaultValue: "Its approval key isn't available. Enroll this Mac on the other machine, then choose Allow once again.",
-               bundle: .localizedModule)
-    }
-
-    /// A peer's prompt this Mac had no record of when the person answered: the ask is still open.
-    static var peerApprovalsNotRecorded: String {
-        String(localized: "agentPane.peerApprovals.notRecorded.title",
-               defaultValue: "This Mac hadn't received that request yet. Choose Allow once again.", bundle: .localizedModule)
-    }
-
-    static func remoteApprovalsRestartFailed(_ machine: String, _ failure: AgentPaneRemoteApprovals.Failure) -> String {
-        let reason: String
-        switch failure {
-        case .noRandomness:
-            reason = String(localized: "agentPane.remoteApprovals.failure.noRandomness", defaultValue: "this Mac could not make a key",
-                            bundle: .localizedModule)
-        case .daemonTookNoKey(let line):
-            reason = line ?? String(localized: "agentPane.remoteApprovals.failure.noKey",
-                                    defaultValue: "the new agent daemon did not take the key", bundle: .localizedModule)
-        case .keyNotHeld:
-            reason = String(localized: "agentPane.remoteApprovals.failure.notHeld",
-                            defaultValue: "the agent daemon that answers does not hold this app's key", bundle: .localizedModule)
-        case .daemonTooOld:
-            // retry-prompt-ok: an approval lets a tool run, and updating the machine replaces binaries
-            reason = String(localized: "agentPane.remoteApprovals.failure.tooOld",
-                            defaultValue: "the agent daemon there is too old for approvals from cmux. Update the machine, then try again",
-                            bundle: .localizedModule)
-        case .machineNotRunning:
-            reason = String(localized: "agentPane.remoteApprovals.failure.notRunning",
-                            defaultValue: "the machine is not running", bundle: .localizedModule)
-        case .notSingleOwner:
-            reason = String(localized: "agentPane.remoteApprovals.failure.notOwner",
-                            defaultValue: "approvals from cmux work only on a Cloud machine that you alone own", bundle: .localizedModule)
-        case .failed(let message):
-            reason = message
-        }
-        return String(format: String(localized: "agentPane.remoteApprovals.restartFailed",
-                                     defaultValue: "Could not restart the agent daemon on %@: %@", bundle: .localizedModule), machine, reason)
-    }
-
-    /// Shown when the pane runs on another cmux install's acpmux (NIGHTLY and Release share
-    /// `~/.acpmux`): this app cannot allow that daemon's requests (cx-fcaq).
-    static var otherInstallMessage: String {
-        String(localized: "agentPane.otherInstall.message",
-               defaultValue: "This chat runs on another cmux install's agent service. Approve its requests in that app.",
-               bundle: .localizedModule)
-    }
 }
 
 extension AgentPaneHostError {
@@ -279,29 +150,13 @@ extension AgentPaneHostError {
         // A host's own localized refusal (a remote machine's start refusal) is said as it is.
         if let refusal = error as? any AgentPaneHostRefusal { return refusal.userMessage }
         return switch error as? AgentPaneHostError {
-        case .acpmuxNotFound:
-            // The folders it looked in go to the app log (AgentPaneHost `endpoint`), not this line.
+        case .engineMissing:
             String(localized: "agentPane.error.notInstalled", defaultValue: "cmux couldn't find its agent service. Reinstall cmux to fix this.", bundle: .localizedModule)
-        // The daemon's log path is for a bug report, not the chat's line: it stays in the failure log.
-        case .daemonFailed(_, let cause):
-            if let because = cause.userText {
-                String(format: String(localized: "agentPane.error.daemonFailedBecause", defaultValue: "cmux couldn't start its agent service: %@.", bundle: .localizedModule), because)
-            } else {
-                String(localized: "agentPane.error.daemonFailed", defaultValue: "cmux couldn't start its agent service.", bundle: .localizedModule)
-            }
-        case .daemonRestarting:
-            String(localized: "agentPane.error.daemonRestarting", defaultValue: "The agent service is restarting after an update. This chat connects when it's back.", bundle: .localizedModule)
-        case .daemonStopped:
-            String(localized: "agentPane.error.daemonStopped", defaultValue: "cmux couldn't start its agent service. Quit and reopen cmux.", bundle: .localizedModule)
-        case .chiefStopped:
-            String(localized: "agentPane.error.chiefStopped", defaultValue: "The Chief is not running. Reopen cmux and open Chief to start it.", bundle: .localizedModule)
-        case .chiefStarting:
-            String(localized: "agentPane.error.chiefStarting", defaultValue: "The Chief is starting. This chat connects when it is up.", bundle: .localizedModule)
-        case .daemonRefused(let holder?, _, _, _, _):
-            // retry-prompt-ok: quitting the other cmux build is the person's call; nothing connects while it holds the service
-            String(format: String(localized: "agentPane.error.daemonHeldByOtherBuild", defaultValue: "%1$@ is using the agent service, so this cmux can't. Quit %1$@, then try again.", bundle: .localizedModule), holder)
-        case .daemonRefused(_, _, _, _, _):
-            String(localized: "agentPane.error.daemonRefused", defaultValue: "Another copy of cmux is using the agent service. This chat connects when it's free.", bundle: .localizedModule)
+        // The engine's log path is for a bug report, not the chat's line.
+        case .engineFailed:
+            String(localized: "agentPane.error.daemonFailed", defaultValue: "cmux couldn't start its agent service.", bundle: .localizedModule)
+        case .engineStarting:
+            String(localized: "agentPane.error.engineStarting", defaultValue: "The agent service is starting. This chat connects when it's up.", bundle: .localizedModule)
         case .timedOut, nil:
             String(localized: "agentPane.error.timedOut", defaultValue: "The agent service didn't answer in time.", bundle: .localizedModule)
         }
@@ -427,25 +282,5 @@ extension AgentPaneModel {
     /// A chat here asked for a GitHub repository (`github:owner/name`) as its folder: only Cloud clones one.
     static var gitHubFolderCloudOnlyMessage: String {
         String(localized: "agentPane.github.cloudOnly", defaultValue: "Choose Cloud to start a chat in a GitHub repository.", bundle: .localizedModule)
-    }
-}
-
-extension AgentPaneCloudRepositoryRefusal {
-    /// A Cloud start's machine could not read the GitHub repository the chat starts in (`seed.needs_github`).
-    nonisolated static func needsAccessMessage(_ repository: String) -> String {
-        String(format: String(localized: "agentPane.github.cloneNeedsAccess", defaultValue: "Sign in with GitHub so Cloud can clone %@.", bundle: .localizedModule), repository)
-    }
-
-    /// The same, when the person's own GitHub login was carried to the machine and can't reach it: says which
-    /// account, so they know to sign in with one that can (or add the repository on GitHub).
-    nonisolated static func needsAccessMessage(_ repository: String, login: AgentPaneGitHubLogin) -> String {
-        guard case .carried(let user?) = login else { return needsAccessMessage(repository) }
-        return String(format: String(localized: "agentPane.github.cloneLoginCantReach", defaultValue: "Your GitHub login %1$@ has no access to %2$@. Sign in with GitHub to give Cloud access to it.", bundle: .localizedModule), user, repository)
-    }
-
-    /// A Cloud start's clone of the GitHub repository the chat starts in did not finish.
-    nonisolated static func failedMessage(_ repository: String) -> String {
-        // retry-prompt-ok: a Cloud start clones on a billed machine (a side effect the person started)
-        String(format: String(localized: "agentPane.github.cloneFailed", defaultValue: "Cloud could not clone %@. Retry.", bundle: .localizedModule), repository)
     }
 }

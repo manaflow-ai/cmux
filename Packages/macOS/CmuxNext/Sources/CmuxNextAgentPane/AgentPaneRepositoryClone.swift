@@ -39,22 +39,27 @@ import Foundation
             guard parsed.user == nil, parsed.password == nil, parsed.query == nil, parsed.fragment == nil
             else { throw .credentials }
             guard parsed.port == nil else { throw .invalidURL }
-            let repo: CloudMachineRepo
-            do {
-                repo = try CloudMachineRepo.parse(raw)
-            } catch CloudMachineRepo.Invalid.credentialsInURL {
-                throw .credentials
-            } catch {
-                throw .invalidURL
-            }
-            // The shared parser also accepts branch specs and web tree links. The local clone takes
-            // an HTTPS remote URL with exactly the path components that will name its checkout.
+            // `/owner/name`, `.git` and a trailing slash allowed; another host's owner may be a group path.
+            var path = parsed.path
+            if path.hasSuffix("/") { path.removeLast() }
+            if path.hasSuffix(".git") { path.removeLast(4) }
+            let parts = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
+            let gitHub = host == Self.gitHub || host == "www.github.com"
+            guard parts.count >= 2, !gitHub || parts.count == 2, parts.allSatisfy(Self.isPathPart),
+                  path.hasPrefix("/") else { throw .invalidURL }
+            let repo = (owner: parts.dropLast().joined(separator: "/"), name: parts[parts.count - 1], host: gitHub ? Self.gitHub : host)
             let expected = "/\(repo.owner)/\(repo.name)"
-            let path = parsed.percentEncodedPath
-            guard repo.ref == nil, host == repo.host || host == "www.github.com" && repo.isGitHub,
-                  [expected, expected + ".git", expected + "/", expected + ".git/"].contains(path)
+            guard [expected, expected + ".git", expected + "/", expected + ".git/"].contains(parsed.percentEncodedPath)
             else { throw .invalidURL }
             (self.url, self.host, self.owner, self.name) = (raw, repo.host, repo.owner, repo.name)
+        }
+
+        static let gitHub = "github.com"
+
+        /// One owner or name part: letters, digits, `.`, `_` and `-`, never `.` or `..` alone.
+        static func isPathPart(_ part: String) -> Bool {
+            !part.isEmpty && part != "." && part != ".." && part.utf8.count <= 100
+                && part.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
         }
 
         var destination: String { "\(host)/\(owner)/\(name)" }
@@ -62,7 +67,7 @@ import Foundation
         /// The same repository whatever form its URL takes (`.git`, a trailing slash, the host's case): the
         /// normalized host, owner and name; GitHub's owner and name ignore case as GitHub does.
         func matches(_ remote: Remote) -> Bool {
-            if host == CloudMachineRepo.gitHub {
+            if host == Self.gitHub {
                 return destination.caseInsensitiveCompare(remote.destination) == .orderedSame
             }
             return destination == remote.destination
@@ -70,7 +75,7 @@ import Foundation
 
         /// Its folder under the clone root. A GitHub repository uses the GitHub picker's own layout
         /// (``AgentPaneGitHubCheckout``, `<owner>/<name>`), so a pasted github.com URL reuses that checkout.
-        var parentPath: String { host == CloudMachineRepo.gitHub ? owner : "\(host)/\(owner)" }
+        var parentPath: String { host == Self.gitHub ? owner : "\(host)/\(owner)" }
     }
 
     private struct Running {
@@ -186,7 +191,7 @@ import Foundation
         guard model.sessionId == nil else {
             return AgentPaneModel.gitFailure(.sessionChanged, message: AgentPaneModel.repositoryCloneFailedMessage)
         }
-        guard userGesture || model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        guard userGesture || model.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         let pick = model.beginPick()
         let result = await model.repositoryClone.checkout(url: url, key: key)
         guard pick == model.pickSequence, model.sessionId == nil, !model.remoteChat else {
@@ -195,7 +200,7 @@ import Foundation
         switch result {
         case .success(let checkout):
             // The clone gesture authorizes this exact checkout. The next Send can start there.
-            model.transport.grant(checkout.path)
+            model.grant(checkout.path)
             return AgentPaneReply.success(["cwd": checkout.path, "cloned": checkout.cloned])
         case .failure(let failure):
             return failure.reply

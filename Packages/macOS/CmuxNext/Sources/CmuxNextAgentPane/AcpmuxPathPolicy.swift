@@ -128,7 +128,7 @@ nonisolated enum AcpmuxPathPolicy {
             return .success(Checked(text: text, gestureRootsUsed: []))
         }
         let method = object["method"] as? String
-        let id = object["id"].flatMap(AcpmuxPaneMethods.rawID)
+        let id = object["id"].flatMap(Self.rawID)
         let userHome = scope.home.flatMap(canonical)
         let homeOrAbove = { (path: String) in path == "/" || userHome.map { contains(root: path, path: $0) } == true }
         // The home folder is a root only when the user granted it (`workspace.useFolder`), and
@@ -411,5 +411,18 @@ nonisolated enum AcpmuxPathPolicy {
         let rootParts = root.split(separator: "/", omittingEmptySubsequences: true)
         let pathParts = path.split(separator: "/", omittingEmptySubsequences: true)
         return pathParts.count >= rootParts.count && zip(rootParts, pathParts).allSatisfy { $0 == $1 }
+    }
+}
+
+
+extension AcpmuxPathPolicy {
+    /// A frame's JSON-RPC id as its raw JSON text: a number's digits, a string's quoted form.
+    static func rawID(_ value: Any) -> String? {
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.stringValue }
+        if let string = value as? String,
+           let data = try? JSONSerialization.data(withJSONObject: [string]) {
+            return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
+        }
+        return nil
     }
 }

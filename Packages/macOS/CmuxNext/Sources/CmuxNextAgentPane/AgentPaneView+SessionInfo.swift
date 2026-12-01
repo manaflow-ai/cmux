@@ -94,7 +94,7 @@ extension AgentPaneView {
     /// Native keyboard and menu choices carry the same person-input witness as page choices.
     /// The existing check refuses scripted input and calls made outside a current person event.
     func forwardSessionInfoAction(_ id: String, rect: CGRect? = nil, event: NSEvent? = NSApp.currentEvent) {
-        AgentPanePersonInput.record(model.transport.gestures, sources: eventSources, event: event)
+        AgentPanePersonInput.record(model.gestures, sources: eventSources, event: event)
         deliver([.sessionInfoAction(id, rect: rect)], scripts: [AgentPaneSessionInfo.actionScript(id, rect: rect)])
     }
 

@@ -138,7 +138,7 @@ extension AgentPaneGitStage {
         guard model.gitWritesHere?() == true else {
             return AgentPaneReply.failure(code: "git.remote", message: AgentPaneGitProcess.remoteMessage)
         }
-        guard model.transport.gestures.consume() else {
+        guard model.gestures.consume() else {
             return AgentPaneReply.failure(code: AgentPaneTransportError.gestureRequired.rawValue,
                                           message: needsGestureMessage, details: nil, retryable: nil, origin: "native")
         }

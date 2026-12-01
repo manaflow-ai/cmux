@@ -96,21 +96,6 @@ public final class AgentPaneNewTabFrame {
         }
     }
 
-    /// The chat list answer `model`'s page asked for (`chats.page`). The first page (no cursor, no
-    /// search) sets the list: a chat's key, title, folder and time, and the row design, which the page
-    /// draws; other fields (a streamed preview) move nothing.
-    func chatsAnswered(_ answer: AgentPaneChatsPage, query: AgentPaneChatsQuery, to model: AgentPaneModel) {
-        let key = ObjectIdentifier(model)
-        pages[key, default: Page(model: model)].answers += 1
-        guard query.cursor == nil, query.text?.isEmpty ?? true else { return }
-        var hasher = Hasher()
-        for chat in answer.chats { hasher.combine(chat.id); hasher.combine(chat.title); hasher.combine(chat.cwd); hasher.combine(chat.updatedAt) }
-        hasher.combine(answer.design); hasher.combine(answer.ready); hasher.combine(answer.enabled)
-        let drawn = hasher.finalize()
-        pages[key]?.chats = drawn
-        update(\.chats, drawn)
-    }
-
     /// `model`'s New Tab page picked an agent or model (or dismissed the harness hint).
     public func modelChanged(_ pick: AgentPaneRememberedPick, by model: AgentPaneModel) {
         let picked = pick.agent + "/" + (pick.model ?? "") + (pick.dismissesHarnessHint ? "/hint-dismissed" : "")

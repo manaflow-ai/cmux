@@ -34,7 +34,7 @@ enum AgentPaneCapture {
     @MainActor static func reply(to mode: String?, in model: AgentPaneModel) async -> [String: Any] {
         guard let mode, let pick = Pick(rawValue: mode) else { return AgentPaneModel.unsupported("composer.capture") }
         // The screen goes to the agent: only a click in the pane starts a capture.
-        guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        guard model.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         if pick == .video { return await recordReply() }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-capture-\(UUID().uuidString).png")
         if case .failed(let reason) = await capture(window: pick == .window, to: file) {

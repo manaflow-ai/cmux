@@ -1,11 +1,7 @@
-import CmuxNextCompat
 public import Foundation
 
 /// The app's own GitHub calls (the pull request page, its checks, merge and re-run, the PR chip's
-/// merge and review threads, Create PR's lookups): each is one acpmux `_acpmux/github_rest` op
-/// (acpmux `github_rest_op.rs`, op table cmux-host `github_rest.rs`). The daemon runs it with a
-/// cmux GitHub App token minted for that one repository when the person is signed in to cmux, else
-/// with their own `gh`; neither needs a `gh` login here. This is only the wire.
+/// merge and review threads, Create PR's lookups). This is only the wire; it has no backend now.
 public nonisolated struct AgentPaneGitHubREST {
     public nonisolated init() {}
     /// One op's answer.
@@ -51,33 +47,10 @@ public nonisolated struct AgentPaneGitHubREST {
         public var refusal: String { message.flatMap { $0.isEmpty ? nil : $0 } ?? AgentPaneGitHubREST.unreachableMessage }
     }
 
-    /// Runs `params` (`{op, repo, ...}`) as one `_acpmux/github_rest` call on this app's acpmux,
-    /// over a line acpmux took the person proof of (the daemon mints with the sign-in the app lent
-    /// it, CmuxNextHomeEngine GitHubAppLease); an answer with `ok: false` when there is none.
+    /// Runs `params` (`{op, repo, ...}`). The GitHub op ran on the deleted daemon; nothing serves it
+    /// yet, so every call answers `ok: false` with ``unreachableMessage``.
     public static func call(_ params: [String: any Sendable]) async -> Answer {
-        guard let environment = await AcpmuxEnvironment.resolvedApp(build: BuildIdentity(bundle: .main), mock: false) else {
-            return Answer(ok: false, message: unreachableMessage)
-        }
-        return await call(params, on: environment)
-    }
-
-    @MainActor private static func call(_ params: [String: any Sendable], on environment: AcpmuxEnvironment) async -> Answer {
-        guard let line = await AcpmuxPersonLine.open(environment) else { return Answer(ok: false, message: unreachableMessage) }
-        defer { line.close() }
-        guard line.isPerson else { return Answer(ok: false, message: unreachableMessage) }
-        guard let reply = await line.call("_acpmux/github_rest", plain(params)) else {
-            return Answer(ok: false, message: line.lastError.flatMap { $0.isEmpty ? nil : $0 } ?? unreachableMessage,
-                          reason: line.lastErrorReason)
-        }
-        return Answer(reply: reply)
-    }
-
-    /// `params` with plain JSON values (nested objects too), for the line's JSON encoding.
-    private static func plain(_ params: [String: any Sendable]) -> [String: Any] {
-        params.mapValues { value -> Any in
-            if let nested = value as? [String: any Sendable] { return plain(nested) }
-            return value
-        }
+        Answer(ok: false, message: unreachableMessage)
     }
 
     /// A read-only GraphQL query on `repository` (`owner/name`) with `variables`.
@@ -102,6 +75,6 @@ public nonisolated struct AgentPaneGitHubREST {
         return (repository, number)
     }
 
-    /// Nothing answered (no acpmux line yet, or it went away).
+    /// Nothing answered.
     public static var unreachableMessage: String { "cmux couldn't reach GitHub. Try again in a moment." }
 }

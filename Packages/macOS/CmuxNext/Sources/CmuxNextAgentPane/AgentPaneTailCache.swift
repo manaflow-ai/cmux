@@ -11,8 +11,7 @@ public import Foundation
 /// also saved there off the main thread, and a memory miss reads it there, also off the main
 /// thread, so a chat opened from the sidebar or a link in a new tab, or after a restart, draws its
 /// rows before its attach (Leo, 2026-11-05: "There's no reason for them to have a delay, even under
-/// load."). A miss there is forwarded to acpmux's bounded disk snapshot store for peer chats
-/// (``AgentPaneHostProviding/peerSnapshot(sessionId:)``). Leo's 2026-11-03 instant-open
+/// load."). Leo's 2026-11-03 instant-open
 /// requirement replaces the earlier memory-only transcript policy. Sign-out clears both tiers
 /// with ``clear()``. What is held is bounded three ways here, so the
 /// bound holds whatever a page sends: the most recent ``chats`` chats, ``events`` records of each,

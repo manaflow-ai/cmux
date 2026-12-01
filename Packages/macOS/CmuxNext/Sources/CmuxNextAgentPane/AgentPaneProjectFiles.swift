@@ -39,7 +39,7 @@ enum AgentPaneProjectFiles {
         if let refusal = contextRefusal(folder) ?? (exists(instructions.path) ? check(instructions, folder).refusal : nil) {
             return AgentPaneModel.transportFailure(refusal)
         }
-        guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        guard model.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
 
         let picks = await onChooseFiles()
         guard !picks.isEmpty else { return AgentPaneReply.success(["added": [String]()]) }

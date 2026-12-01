@@ -18,28 +18,19 @@ extension AgentPaneView {
             guard let self else { return }
             // PageWebView has already revoked its isolated proof before this callback. Revoke
             // the native witness and cache too, even if AppKit calls an ancestor's hooks later.
-            self.model.transport.gestures.recordQuestionReturn(false)
-            self.questionKeyBinding = nil
-            if visible { self.refreshQuestionKeyBinding() }
+            self.model.gestures.recordQuestionReturn(false)
             // Hidden: the page writes its chat's drawn copy now, before a hidden page freezes
             // (chatSnapshot/live.ts), so the next launch draws what it showed last.
-            else { _ = self.pageEvents?.publish(.chatSnapshotWrite) }
+            if !visible { _ = self.pageEvents?.publish(.chatSnapshotWrite) }
         }
         page.onQuestionKeyChannelInvalidated = { [weak self] in
             guard let self else { return }
-            self.model.transport.gestures.recordQuestionReturn(false)
-            // Keep the owner cache stable for this event. The channel has
-            // already dropped its listener; the normal refresh path sees the
-            // missing targets and reinstalls it. Defer that refresh so the
-            // invalidation is observable synchronously and a Return that
-            // follows it still gets a fresh binding.
-            // task-owner: one deferred refresh for this invalidation; a released view is ignored.
-            Task { @MainActor [weak self] in self?.refreshQuestionKeyBinding() }
+            self.model.gestures.recordQuestionReturn(false)
         }
         page.onOpenExternal = { [weak self, weak page] url in
             guard let self else { return }
             let modifiers = page?.externalLinkModifiers ?? []
-            _ = AgentPaneNavigation.openOutside(url, gestures: self.model.transport.gestures) { self.openURL($0, modifiers) }
+            _ = AgentPaneNavigation.openOutside(url, gestures: self.model.gestures) { self.openURL($0, modifiers) }
         }
         page.onNavigate = { [weak self] navigation in
             guard let self else { return .cancel }
@@ -62,8 +53,6 @@ extension AgentPaneView {
         pageEvents?.replay = { [weak self] in
             // A new subscriber is a page that loaded again: its registry renderers are gone.
             guard let self else { return [] }
-            self.questionKeyBinding = nil
-            self.refreshQuestionKeyBinding()
             self.runPageHostRegistry()
             let events = AgentPanePageHost.currentEvents(self)
             // The theme it gets here is the one it has now, whatever was pushed before.
@@ -91,15 +80,15 @@ extension AgentPaneView {
     }
 
     /// Whether the app froze this hidden page (hibernation): it runs no script until work for it thaws
-    /// it, and ``callPageScript(_:arguments:timeout:)`` thaws it first (``AgentPaneTransport/beforePageWork``
+    /// it, and ``callPageScript(_:arguments:timeout:)`` thaws it first (``AgentPaneModel/beforePageWork``
     /// is set only while the page is frozen).
-    var pageIsFrozen: Bool { model.transport.beforePageWork != nil }
+    var pageIsFrozen: Bool { model.beforePageWork != nil }
 
     /// Runs `body` as an async function body in the chat's page, in whichever engine shows it
     /// (``PageWebView/callPageScript(_:arguments:timeout:)``; `timeout` lets a script that awaits on
     /// purpose outlast Chromium's short DevTools default).
     public func callPageScript(_ body: String, arguments: [String: Any] = [:], timeout: Duration? = nil) async throws -> Any? {
-        model.transport.beforePageWork?()
+        model.beforePageWork?()
         if let page { return try await page.callPageScript(body, arguments: arguments, timeout: timeout) }
         return try await webView.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .page)
     }

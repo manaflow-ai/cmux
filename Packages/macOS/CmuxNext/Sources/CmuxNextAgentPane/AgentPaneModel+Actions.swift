@@ -91,7 +91,7 @@ extension AgentPaneModel {
         if let session, header?.showsChat(session) != true {
             return Self.refused("This chat is no longer shown.")
         }
-        if gated, !(Self.setupActions.contains(id) ? transport.gestures.consumeFreshGesture() : transport.gestures.consume()) {
+        if gated, !(Self.setupActions.contains(id) ? gestures.consumeFreshGesture() : gestures.consume()) {
             return Self.transportFailure(.gestureRequired)
         }
         var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? [:]

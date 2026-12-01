@@ -7,8 +7,8 @@ public extension PageDescriptor {
     /// The agent pane, and with it the new tab page (react-pages.md, agent pane move). It reaches
     /// only its own `cmux.agent.*` ops; the app actions it may run are checked by
     /// ``AgentPaneModel`` (`cmux.agent.action.run`), so it lists no shared native op.
-    /// It opens no connection of its own (the host's native transport, AgentPaneTransport, carries
-    /// acpmux; the Debug dev loop loads a Vite page in the legacy host, which sends no header), shows
+    /// It opens no connection of its own (the Debug dev loop loads a Vite page in the legacy host,
+    /// which sends no header), shows
     /// loopback previews and render cards (AgentPaneRenderFrame) in frames, and runs only its own script files, no inline script
     /// (plus WebAssembly compilation, `'wasm-unsafe-eval'`, for Ondine's Mermaid diagrams). The page's
     /// meta CSP says the same (build-agent-pane-web.sh; AgentPageCSPAlignmentTests); the host runs the
@@ -41,33 +41,25 @@ public nonisolated struct AgentPageOps {
     static let methods: [String: String] = {
         var methods = Dictionary(uniqueKeysWithValues: [
             "pane.checkpointAvailability", "pane.commandAvailability", "pane.composerFilled", "pane.framePacing", "pane.painted", "pane.renderFailed", "pane.launchSettle", "pane.inputEchoed", "pane.clientReady", "pane.renderRate", "pane.saveLog", "pane.saveFile", "pane.finishSound", "pane.showContextUsage", "pane.showDictation", "pane.setScrollToBottomOnSend", "pane.setDisplay", "pane.setAttachmentView", "pane.setComposerRing", "pane.setDictationSource", "pane.setRemoteControl", "pane.noticeAction", "tips.state",
-            "pane.edit", "pane.setQuickActions", "tab.open", "run.attach", "tab.typeAhead", "tab.jump", "cloud.preview.open",
-            "newTab.remember", "newTab.setTemplate", "nowPlaying.command", "readAloud.speak", "readAloud.stop", "chat.attention.open", "newTab.inputReady", "newTab.touched", "newTab.context", "newTab.cloudPick", "newTab.warm", "shortcut.edit", "action.run", "editors.list", "file.open", "browser.open",
-            "project.list", "project.icon", "folder.complete", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "agent.mini", "agent.mini.show", "chief.face", "harness.symbol", "project.browse", "workspace.chooseFolder", "workspace.useFolder", "chat.folder.choose", "machine.share.self", "share.op", "chat.attach.choose", "chat.attach.dropped", "chat.attach.source", "chat.attach.external", "attachment.sourceIcon", "app.action", "chats.open", "chats.resume", "chats.openInTerminal", "chats.watch", "chats.page",
-            "quick.dismiss", "quick.openInWindow", "quick.startInBackground", "quick.setOnTop", "quick.setCollapsed", "quick.floatingState", "quick.context", "pane.action", "pane.moveToMachine", "pane.tabState", "pane.tabRowTools", "pane.sessionInfo", "pane.sessionInfo.overlays", "pane.sessionInfo.pinch", "pane.glass", "pane.toastAvoidance", "pane.toast", "pane.copyText", "pane.tabRowTools.set", "pane.tabRowTools.openMenu", "customizations.menu", "chat.toolCard.respond", "chat.computerUsePreview", "chat.upload", "chat.btw.inline", "chat.sideChat", "chat.subagentBack", "chat.subagentPane", "chat.subagentShown", "chat.processTerminal", "chat.openTab", "chat.tryAnotherApproach", "cloud.folder.add", "chat.offer.open", "chat.asks.open", "chat.asks.answer", "chat.newHere", "chat.unsentDraft", "chat.cloudStartQueue", "chat.leftover", "chat.leftoverTaken", "chat.scrollAnchor", "chat.scrollAnchor.get", "chat.tail", "chat.tail.get", "chat.snapshot.put", "chat.snapshot.get", "chat.draftAttachments", "chat.draftAttachments.get", "chat.asks.pending",
-            "shell.run", "shell.read", "shell.stop", "harness.update", "harness.restart",
+            "pane.edit", "pane.setQuickActions", "tab.open", "run.attach", "tab.typeAhead", "tab.jump",
+            "newTab.remember", "newTab.setTemplate", "nowPlaying.command", "readAloud.speak", "readAloud.stop", "chat.attention.open", "newTab.inputReady", "newTab.touched", "newTab.context", "newTab.warm", "shortcut.edit", "action.run", "editors.list", "file.open", "browser.open",
+            "project.list", "project.icon", "folder.complete", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "agent.mini", "agent.mini.show", "chief.face", "harness.symbol", "project.browse", "workspace.chooseFolder", "workspace.useFolder", "chat.folder.choose", "share.op", "chat.attach.choose", "chat.attach.dropped", "chat.attach.source", "chat.attach.external", "attachment.sourceIcon", "app.action", "chats.open", "chats.resume", "chats.openInTerminal", "chats.watch",
+            "quick.dismiss", "quick.openInWindow", "quick.startInBackground", "quick.setOnTop", "quick.setCollapsed", "quick.floatingState", "quick.context", "pane.action", "pane.tabState", "pane.tabRowTools", "pane.sessionInfo", "pane.sessionInfo.overlays", "pane.sessionInfo.pinch", "pane.glass", "pane.toastAvoidance", "pane.toast", "pane.copyText", "pane.tabRowTools.set", "pane.tabRowTools.openMenu", "customizations.menu", "chat.toolCard.respond", "chat.computerUsePreview", "chat.upload", "chat.sideChat", "chat.subagentBack", "chat.subagentPane", "chat.subagentShown", "chat.openTab", "chat.newHere", "chat.unsentDraft", "chat.leftover", "chat.leftoverTaken", "chat.scrollAnchor", "chat.scrollAnchor.get", "chat.tail", "chat.tail.get", "chat.snapshot.put", "chat.snapshot.get", "chat.draftAttachments", "chat.draftAttachments.get",
+            "shell.run", "shell.read", "shell.stop",
             "git.diff", "git.status", "git.commit", "git.push", "git.worktree.create", "git.worktree.apply", "git.worktree.remove", "git.worktree.setup", "git.worktree.setup.run", "git.githubRepository", "file.search", "git.checkpoint.diff", "turn.undo", "git.stage", "git.unstage", "git.stageHunk", "git.unstageHunk", "git.pullRequest", "project.instructions", "project.addFiles", "composer.capture",
-            "externalAccess.openSettings",
-            "dictation.toggle", "dictation.handoff", "dictation.sources", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.openSettings", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
-            "transport.open", "transport.send", "transport.close", "transport.ack", "transport.gesture", "transport.gesture.release",
-            "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setupState", "cloud.setup.state", "cloud.connect", "cloud.startChat", "cloud.repickChat", "cloud.answerStart", "cloud.handoffTurn",
-            // Fork before a risky step (paneSnapshot.ts forkFirst): its own line so the list above merges cleanly.
-            "cloud.forkFirst",
-            // The pricing card's Subscribe (cloud.plan.subscribe {plan}: pro or max), which opens that plan's checkout.
-            "cloud.plan.subscribe",
+            "dictation.toggle", "dictation.handoff", "dictation.sources", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.openSettings", "dictation.audio",
+            "chat.missing", "uiPointer.report", "designSelection.released",
             // The composer streams every upload (cloudUploads.ts); without these the page fell back to one frame, which refuses a file over 24 MiB (#28647).
             "chat.upload.begin", "chat.upload.chunk", "chat.upload.finish", "chat.upload.cancel",
-            // The model menu's Add account (App.tsx); the old bridge took it, the page host refused it unknown_op.
-            "account.add",
             // The page's flicker detector (``AgentPageFlickerLog``): answered by ``onFlicker`` before
             // the model, never logged. Without it the page host's pages wrote no line of their own.
             AgentPageFlickerLog.method,
             // A chat's unsent prompts (``AgentPaneUnsentPrompts``): answered before the model, never logged.
-            "chat.unsentPrompt.put", "chat.unsentPrompt.remove", "chat.unsentPrompts.get", "chat.rows.open", "chat.rows.close", "chat.rows.page", "chat.rows.blob", "chat.rows.taken",
+            "chat.unsentPrompt.put", "chat.unsentPrompt.remove", "chat.unsentPrompts.get",
         ].map { ($0, $0) })
         for action in AgentPaneIMessageAction.allCases { methods["imessage.\(action.rawValue)"] = "imessage.\(action.rawValue)" }
-        for method in AgentPaneReplyRequest.methods.union(AgentPaneEnvironmentRequest.methods).union(AgentPaneCloudMachineRequest.methods).union(AgentPaneCloudRepositoryRequest.methods)
-            .union(AgentPaneCloudEnvironmentRequest.methods).union(AgentPaneGitHubRequest.methods).union(AgentPaneCloudReservationRequest.methods).union(AgentPaneCloudTurnRewind.methods).union(AgentProjectPaletteRequest.methods) { methods[method] = method }
+        for method in AgentPaneReplyRequest.methods.union(AgentPaneEnvironmentRequest.methods).union(AgentPaneGitHubRequest.methods)
+            .union(AgentProjectPaletteRequest.methods) { methods[method] = method }
         methods["handshake"] = "ready"
         methods["session.persist"] = "chat.persistSession"
         return methods
@@ -100,7 +92,6 @@ public final class AgentPageProvider: PageProvider {
     private let tailGeneration = AgentPaneTailCache.shared.generation
     private var listeners: [UInt64: @MainActor (JSONValue) -> Void] = [:]
     private var bufferedEvents: [AgentPageEvent] = []
-    private var transportConnection: Int?
     private var deliveryOverflowed = false
     private var nextDeliveryID: UInt64 = 1
     private var activeDeliveryID: UInt64?
@@ -139,13 +130,7 @@ public final class AgentPageProvider: PageProvider {
     public var replay: (@MainActor () -> [AgentPageEvent])?
     /// Runs a composer menu edit (`pane.edit`) in the page view; ``AgentPanePageHost`` sets it.
     public var onEdit: (@MainActor (AgentPaneEditCommand) -> Void)?
-    /// The pane's own acpmux socket (``AgentPaneModel/pendingAsksSocket``), asked at each
-    /// `chat.asks.pending`: its chats are read there and nowhere else. ``AgentPaneView`` sets it;
-    /// until then, and whenever it is nil, the op answers null.
-    public var pendingAsksSocket: @MainActor () -> String? = { nil }
-    /// Reads `chat.asks.pending` through ``pendingAsksSocket`` (tests inject the reader).
-    public var pendingAsks = AgentPanePendingAsks()
-    /// The pane host, available before its handshake or transport socket.
+    /// The pane host, available before its handshake.
     public var tailHost: (any AgentPaneHostProviding)?
     /// The pane's tab (``AgentPaneModel/tabKey``), which a chat's place is kept by. ``AgentPaneView`` sets it.
     public var tabKey: @MainActor () -> String? = { nil }
@@ -171,29 +156,6 @@ public final class AgentPageProvider: PageProvider {
 
     public var eventDeliveryID: UInt64? { activeDeliveryID }
 
-    public func transportDidOpen(_ connection: Int) {
-        guard transportConnection != connection else { return }
-        transportConnection = connection
-        droppedPublicationIDs.removeAll(keepingCapacity: true)
-        if bufferedQueueOverflowed { bufferedEvents.removeAll(keepingCapacity: true) }
-        bufferedQueueOverflowed = false
-        for id in overflowedPendingListeners {
-            pendingEvents.removeValue(forKey: id)
-            guard let listener = listeners[id] else { continue }
-            for event in replay?() ?? [] { listener(event.data) }
-        }
-        overflowedPendingListeners.removeAll(keepingCapacity: true)
-        let pendingIDs = Set(pendingEvents.values.flatMap { pending in
-            pending.events.dropFirst(pending.next).compactMap(\.deliveryID)
-        })
-        deliveredPublicationIDs = deliveredPublicationIDs.intersection(pendingIDs)
-        pendingPublicationCounts.removeAll(keepingCapacity: true)
-        for pending in pendingEvents.values {
-            for event in pending.events.dropFirst(pending.next) { addPending(event) }
-        }
-        deliveryOverflowed = false
-    }
-
     public var eventsAfterSubscribeReply: Bool { true }
 
     public func eventDeliveryDropped(stream: String, data: JSONValue, publicationID: UInt64? = nil) {
@@ -217,10 +179,6 @@ public final class AgentPageProvider: PageProvider {
         let event = event.deliveryID == nil
             ? AgentPageEvent(kind: event.kind, value: event.value, deliveryID: publicationID)
             : event
-        if deliveryOverflowed, event.kind == "transport", event.value["closed"] != nil {
-            for id in listeners.keys.sorted() { listeners[id]?(event.data) }
-            return true
-        }
         guard !deliveryOverflowed else { return false }
         guard !listeners.isEmpty else {
             guard bufferedEvents.count < Self.maximumBufferedEvents else {
@@ -264,7 +222,7 @@ public final class AgentPageProvider: PageProvider {
     public var debugState: [String: Any] {
         ["listeners": listeners.count, "buffered": bufferedEvents.count,
          "pending": pendingEvents.values.reduce(0) { $0 + $1.events.count - $1.next },
-         "overflowed": deliveryOverflowed, "transportConnection": transportConnection ?? -1]
+         "overflowed": deliveryOverflowed]
     }
 
     public func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,
@@ -398,9 +356,6 @@ public final class AgentPageProvider: PageProvider {
 
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard let method = AgentPageOps.method(for: op) else { throw PageError.unknownOp(op) }
-        // When the page's open of its acpmux socket reached the app: after the handshake the page asks
-        // at once, so the time to here is the bridge's (bench_relaunch_reconnect.py PHASES).
-        if method == "transport.open" { AgentPaneLaunchTimings.shared.mark("agent_pane.transport_open_asked") }
         // The handshake's marks, as AgentPaneBridge.reply makes them on the WebKit route: without them a CEF
         // page's time from browser created to handshake endpoint is one span, the page's load and `ready`
         // not told apart from the host's handshake (goal startup-matrix, dock rows).
@@ -430,8 +385,6 @@ public final class AgentPageProvider: PageProvider {
             return try await AgentPaneTailCache.shared.snapshots.reply(method, params: params, op: op, allowed: keepsChatSnapshots(),
                                                                  pageGeneration: tailGeneration)
         }
-        // Needs you's read of a chat's open requests: the host's, never the relay's (AgentPanePendingAsks).
-        if method == "chat.asks.pending" { return try await pendingAsks.reply(params, op: op, socket: pendingAsksSocket()) }
         if method == "uiPointer.report" {
             onUiPointerReport(params)
             return .object(["ok": .bool(true)])

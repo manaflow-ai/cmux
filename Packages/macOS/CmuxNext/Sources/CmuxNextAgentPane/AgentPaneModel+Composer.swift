@@ -8,7 +8,7 @@ extension AgentPaneModel {
         // The legacy WKWebView bridge has no PageCallContext.userGesture. Do not let a trusted
         // page script turn a user-only preference into an arbitrary `.user` settings write.
         if path == AgentPaneComposerSetting.scrollToBottomOnSendPath,
-           !userGesture, !transport.gestures.consume() {
+           !userGesture, !gestures.consume() {
             return Self.transportFailure(.gestureRequired)
         }
         do {

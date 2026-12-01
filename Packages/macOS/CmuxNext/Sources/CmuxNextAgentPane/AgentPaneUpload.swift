@@ -152,7 +152,7 @@ public nonisolated struct AgentPaneUpload: Sendable, Equatable, CustomStringConv
     /// this"); a gesture's upload credit is spent if there is one.
     @MainActor static func respond(_ files: [AgentPaneUpload], in model: AgentPaneModel) async -> [String: Any] {
         guard let uploader = model.onUpload?() else { return AgentPaneModel.unsupported("chat.upload") }
-        _ = model.transport.gestures.consumeUpload()
+        _ = model.gestures.consumeUpload()
         return await uploader(files)
     }
 }

@@ -27,8 +27,8 @@ extension AgentPaneTailCache {
 
     static let refusedCode = "native.invalid_request"
 
-    /// The same memory read; a miss reads the disk tier (``AgentPaneTailDisk``), and a miss there is
-    /// forwarded to the pane's host for a peer chat's disk copy. The daemon
+    /// The same memory read; a miss reads the disk tier (``AgentPaneTailDisk``), and a miss there
+    /// answers from memory (a null tail: the page reads the chat again). The daemon
     /// owns persistence and the web page interprets its envelope; neither policy lives here.
     ///
     /// In ``JSONValue`` end to end: the tail is the chat's whole last read (thousands of events),
@@ -49,13 +49,6 @@ extension AgentPaneTailCache {
             return .value(kept)
         }
         guard shared.generation == generation else { return .value(.null) }
-        let data = await host?.peerSnapshot(sessionId: session)
-        // clear() runs on this actor too: a reply from before sign-out cannot cross it,
-        // even if a new sign-in already resumed reads while the socket was answering.
-        guard shared.generation == generation else { return .value(.null) }
-        if shared.tail(for: session) == nil, let data, let value = try? JSONValue.parse(data) {
-            return .value(value)
-        }
         return answer(to: method, params: params)
     }
 

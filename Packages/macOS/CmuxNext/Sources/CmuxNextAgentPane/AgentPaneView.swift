@@ -13,9 +13,7 @@ import os
 public import WebKit
 
 /// Hosts the React agent pane (`Resources/agent-pane/index.html`, built by
-/// `scripts/cmux-next/build-agent-pane-web.sh`) in a WKWebView. The model's
-/// ``AgentPaneTransport`` owns the acpmux socket and relays its frames to the
-/// page (the page never holds an endpoint or a token); this view answers
+/// `scripts/cmux-next/build-agent-pane-web.sh`) in a WKWebView. This view answers
 /// host requests, keeps the page on its source, and applies the theme
 /// of the scope it sits in (window, workspace), re-applied whenever that
 /// scope repaints.
@@ -37,8 +35,6 @@ public final class AgentPaneView: NSView {
     public var shortcuts = AgentPaneShortcuts() { didSet { if shortcuts != oldValue { applyShortcuts() } } }
     public var previewFeatures = false { didSet { if previewFeatures != oldValue { applyPreviewFeatures() } } }
     public var liveTree = false { didSet { if liveTree != oldValue { applyLiveTree() } } }
-    /// The newest device chats for the New Tab cards.
-    public var deviceChats: [AgentPaneDeviceChat] = [] { didSet { if deviceChats != oldValue { AgentPaneDeviceChat.owe(to: self) } } }
     /// App-wide state pushes held to one per turn, and while nobody sees the pane (``AgentPaneShownPushes``).
     let shownPushes = AgentPaneShownPushes()
     /// The newest recently closed items for the New Tab page's Recently Closed section.
@@ -78,20 +74,8 @@ public final class AgentPaneView: NSView {
     /// Draws this chat's last page (its saved or held frame, or the New Tab frame) under it in its pane, when a hold gave up on
     /// it before it painted (``standInUntilPainted()``) or a New Tab page has a new size unpainted; true when one shows; set by its pane.
     public var drawsLastPage: (() -> Bool)? { didSet { redraw.paneWired(self) } }
-    /// The line that says the chat runs on another cmux install's acpmux (cx-fcaq).
-    var otherInstallNotice: AgentPaneNotice?
-    /// The pane's daemon is another cmux install's (cx-fcaq); the line shows only while a request waits.
-    var runsOnOtherInstall = false
-    /// "Remote approvals are off" (cx-0q7o), and the restart the chat's machine offers.
-    var remoteApprovalsNotice: AgentPaneNotice?
-    /// "The Cloud chat ended" on a Mac tab whose Cloud chat went (``showCloudChatEnded(machine:promptBack:)``, cmux#55066).
-    var cloudChatEndedNotice: AgentPaneNotice?
     /// A credential refusal for this chat, with the Settings action supplied by the app.
     var modelConnectionNotice: AgentPaneNotice?
-    var remoteApprovals: AgentPaneRemoteApprovals?
-    /// Why the notice says a peer of this Mac's daemon did not count this Mac's allow (peer-route
-    /// approvals); nil for no notice or another one.
-    var peerApprovalsReason: AgentPanePeerApprovals?
     /// Owns the inspector export panel and its in-flight state.
     let savePanel = AgentPaneSavePanel()
     /// The app's made-ahead open panel (Add Files, Attach, a page's file input); nil: no file picker (tests).
@@ -129,8 +113,6 @@ public final class AgentPaneView: NSView {
     private var uiScaleObservation: Task<Void, Never>?
     /// Hands the old host's document `app.language` on every change (``observeLanguage()``).
     var languageObservation: Task<Void, Never>?
-    /// Tells the page each time this app's acpmux answers a lookup (``observeAcpmuxAnswers()``).
-    var acpmuxAnswerObservation: Task<Void, Never>?
     /// The indicator while Computer use can act as me is on; it has no pill until the grant is on (``showActAsMe(_:)``).
     let actAsMePill = AgentPaneActAsMePill()
     public var zoom: Double = 1 {
@@ -142,22 +124,14 @@ public final class AgentPaneView: NSView {
     var gitHubChangeObservation: Task<Void, Never>? { didSet { oldValue?.cancel() } }
     /// Records the user's real key and mouse events in this pane (``AgentPaneUserGestures``).
     private var gestureMonitor: Any?
-    var transportPacer: AgentPaneFramePacer?
-    /// The frame pacer's state, and the transport's delivery counts (`debug.agent_pane pacer`).
+    /// The page host's state (`debug.agent_pane pacer`).
     public var debugPacerState: [String: Any] {
-        var state: [String: Any] = transportPacer?.debugState ?? [:]
-        state["calls"] = transportPacer?.calls ?? -1
+        var state: [String: Any] = [:]
         state["usesPageHost"] = pageEvents != nil
         if let pageEvents { state["provider"] = pageEvents.debugState }
         state["blank_recovery"] = documentCover.report // ``AgentPaneDocumentCover``'s detector
         return state
     }
-    struct QuestionKeyBinding: Equatable {
-        let connection: Int
-        let session: String
-        let contexts: [String: AcpmuxDecisionContexts.Context]
-    }
-    var questionKeyBinding: QuestionKeyBinding?
     /// The page's menu shown past the window's edge (AgentPaneView+Popup).
     var popupHostStorage: WebPopupHost?
     var projectPaletteID: String?
@@ -257,8 +231,6 @@ public final class AgentPaneView: NSView {
         let webView: WKWebView
         if pageHost, case .bundled(let index) = source {
             let provider = AgentPageProvider { [weak model] _ in model }
-            // Needs you reads the pane's own acpmux (a Chief chat's is the Chief home's), never another.
-            provider.pendingAsksSocket = { [weak model] in model?.pendingAsksSocket }
             provider.tailHost = model.host
             provider.tabKey = { [weak model] in model?.tabKey() }
             // A chat's drawn copy is kept only outside incognito (``AgentPaneChatSnapshots``).
@@ -279,11 +251,7 @@ public final class AgentPaneView: NSView {
             webView = page.webKitView
             inputReadiness = page.inputReadiness
             dictation = AgentPaneDictation(send: { [weak provider] update in
-                if let event = AgentPageEvent.dictation(update), provider?.publish(event) == false {
-                    // The page host reports bounded replay backpressure; reconnecting the acpmux
-                    // transport resyncs the chat while the provider's replay state restores chrome.
-                    if let connection = model.transport.connection { model.transport.close(connection: connection) }
-                }
+                if let event = AgentPageEvent.dictation(update) { _ = provider?.publish(event) }
             })
         } else {
             let configuration = WKWebViewConfiguration()
@@ -351,7 +319,6 @@ public final class AgentPaneView: NSView {
         }
         inputReadiness.attach(webView)
         flickerLog?.watchWindows()
-        if let ended = model.seed?.cloudChatEnded { showCloudChatEnded(machine: ended.machine, promptBack: ended.promptBack) }
         if let page {
             attachPage(page)
         } else {
@@ -382,7 +349,6 @@ public final class AgentPaneView: NSView {
             return await AgentPaneFilePicker(openPanel: openPanel).pickAttachments(window: window)
         }
         model.onFramePacing = { [weak self] _ in self?.framePacingSettings() ?? [:] }
-        model.paneShown = { [weak self] in self.map { $0.window != nil && !$0.isHidden } ?? false }
         model.onTabKeyChange = { [weak self] in self?.announceTab() }
         model.onPaintReport = { [weak self] in self?.documentCoverPaintReported() }
         model.onRenderFailed = { [weak self] in self?.pageRenderFailed() }
@@ -394,8 +360,6 @@ public final class AgentPaneView: NSView {
         // A long recording is an upload of the chat: in its folder on this Mac (it goes with the chat),
         // else at the top; the App's launch sweep removes either after 30 days.
         dictation.chatSession = { [weak model] in model?.sessionId }
-        model.onDictationRecording = { [weak self] path, session in self?.dictation.takeRecording(path, session: session) }
-        model.onDictationRecordingUnsent = { [weak self] recording, session in self?.dictation.giveBackRecording(recording, session: session) }
         dictation.recordingFolder = { [weak model] in
             model.flatMap { ChatUploadFolders.standard?.freshUpload(session: $0.onLocalPaths?() == true ? $0.sessionId : nil) }
         }
@@ -407,7 +371,10 @@ public final class AgentPaneView: NSView {
             MainActor.assumeIsolated { self?.monitored(event) }
             return event
         }
-        installTransport()
+        installReplyLinks()
+        model.onQuestionKeySessionChange = { [weak self] in
+            self?.shownPushes.onSessionChange?() // the new chat's owed work (AgentPaneOwedWork)
+        }
         installContextMenu()
         ground.install(in: self)
         if page == nil {
@@ -424,8 +391,6 @@ public final class AgentPaneView: NSView {
         observeUIScale()
         observeIconFamily()
         observeLanguage()
-        observeAcpmuxAnswers()
-        model.onCloudTeamChange = { [weak self] in self?.evaluateScript(AgentPaneCloudMachines.teamChangeScript) }
         installSessionInfo()
         model.onToastAvoidance = { [weak self] in self?.toastAvoidanceMoved() }
         model.onToast = { [weak self] toast in
@@ -501,7 +466,6 @@ public final class AgentPaneView: NSView {
         MainActor.assumeIsolated {
             uiScaleObservation?.cancel()
             languageObservation?.cancel()
-            acpmuxAnswerObservation?.cancel()
             gitHubChangeObservation?.cancel()
             actAsMePill.stop()
             model.sessionInfo.hostObservation?.cancel()
@@ -588,14 +552,6 @@ public final class AgentPaneView: NSView {
         DictationMicrophone.shared.stopListening()
     }
 
-    /// This page carries a Cloud chat started from it, in place (``AgentPaneModel/rehome(onto:seed:)``): its
-    /// socket closes, and the page's own reconnect (the React tree stays mounted, its transcript, composer and
-    /// scroll with it) asks `host`, which starts the chat there from `seed`. One page from Enter to the end.
-    public func rehome(onto host: any AgentPaneHostProviding, seed: AgentPaneSeedSource?) {
-        model.rehome(onto: host, seed: seed)
-        if let connection = model.transport.connection { model.transport.close(connection: connection) }
-    }
-
     /// Stops the page (and its WebSocket) for good; call when the tab closes.
     public func close() {
         model.pageClosed = true // it leaves the live pages (``AgentPageLiveness``)
@@ -615,8 +571,6 @@ public final class AgentPaneView: NSView {
         iconFamilyObservation = nil
         languageObservation?.cancel()
         languageObservation = nil
-        acpmuxAnswerObservation?.cancel()
-        acpmuxAnswerObservation = nil
         model.sessionInfo.hostObservation?.cancel()
         model.sessionInfo.hostObservation = nil
         model.sessionInfo.onChange = nil
@@ -626,26 +580,14 @@ public final class AgentPaneView: NSView {
         reduceMotionOverrideObserver = nil
         dictation.close()
         model.readAloud?.stop(owner: model)
-        // A Cloud start's question in this pane can no longer be answered: its start goes on without one.
-        model.cloudAsks.endAll()
         model.shell.terminateAll()
         if let gestureMonitor { NSEvent.removeMonitor(gestureMonitor) }
         gestureMonitor = nil
-        if let connection = model.transport.connection { model.transport.close(connection: connection) }
-        model.transport.deliver = nil
-        model.transport.onOtherInstall = nil
-        model.transport.recoverPersonProof = nil
-        model.transport.onRemoteApprovalsOff = nil
-        model.transport.onPeerApprovalsOff = nil
         model.onTabRowToolMenuRequested = nil
         model.onCustomizationsMenuRequested = nil
         onNativeToolMenuRequested = nil
-        model.transport.onQuestionStateChanged = nil
         model.onQuestionKeySessionChange = nil
-        questionKeyBinding = nil
         page?.onVisibilityChanged = nil
-        hideRemoteApprovalsOff()
-        transportPacer?.stop()
         removeContextMenu()
         if let page {
             webView.stopLoading()
@@ -688,9 +630,6 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind(); redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
-        // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
-        // hears whether anyone sees it (``AgentPaneFramePacer/parkedAway(_:)``).
-        transportPacer?.visibilityChanged()
         onNativeToolOwnerChange?()
     }
 
@@ -772,9 +711,7 @@ public final class AgentPaneView: NSView {
         if let pageEvents {
             guard let event = AgentPageEvent.theme(tokens, surface: surface), force || event != deliveredThemeEvent else { return }
             deliveredThemeEvent = event
-            if !pageEvents.publish(event), let connection = model.transport.connection {
-                model.transport.close(connection: connection)
-            }
+            _ = pageEvents.publish(event)
         } else {
             if let script = AgentPaneTheme.script(tokens, surface: surface), force || script != deliveredThemeScript {
                 deliveredThemeScript = script
@@ -788,20 +725,9 @@ public final class AgentPaneView: NSView {
     /// Sends a push to the page: events on the page host, scripts on the old host (only built there).
     func deliver(_ events: [AgentPageEvent], scripts: @autoclosure () -> [String]) {
         if let pageEvents {
-            for event in events where !pageEvents.publish(event) {
-                if let connection = model.transport.connection { model.transport.close(connection: connection) }
-                break
-            }
+            for event in events where !pageEvents.publish(event) { break }
         } else {
             for script in scripts() { evaluateScript(script) }
         }
-    }
-
-    /// Publishes a Cloud preview port event: an event on the page host, the store's window hook on
-    /// the old host (`agent.pageHost` off, the default; cloudPreviewPorts.ts).
-    public func cloudPreviewPortOpened(port: Int, process: String?, machineID: String? = nil,
-                                       state: String = "up", known: Bool = false) {
-        let event = AgentPageEvent.cloudPreviewPort(port: port, process: process, machineID: machineID, state: state, known: known)
-        deliver([event], scripts: [event.cloudPreviewPortScript])
     }
 }

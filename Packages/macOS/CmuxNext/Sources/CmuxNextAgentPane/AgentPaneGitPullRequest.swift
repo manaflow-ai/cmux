@@ -254,7 +254,7 @@ extension AgentPaneGitPullRequest {
         guard model.gitWritesHere?() == true else {
             return AgentPaneReply.failure(code: "git.remote", message: AgentPaneGitProcess.remoteMessage)
         }
-        guard request.readsThreads || model.transport.gestures.consume() else {
+        guard request.readsThreads || model.gestures.consume() else {
             return AgentPaneReply.failure(code: AgentPaneTransportError.gestureRequired.rawValue,
                                           message: needsGestureMessage, details: nil, retryable: nil, origin: "native")
         }

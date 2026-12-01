@@ -53,22 +53,9 @@ public nonisolated struct AgentPaneSeed: Sendable, Equatable {
     /// `/cd --on cloud`; webviews commandPlace.ts), for the new page to find what it handed over.
     /// Handed out once, with ``picksCloud``.
     public var cloudStartHandoff: String?
-    /// The Auto Cloud start whose arrival line belongs to this seeded chat.
-    public var autoCloudStartKey: String?
-    /// A Sandboxed send that already ended, shown by this new page as its own (a Run notification's
-    /// click, ``AgentPaneSandboxRuns``).
-    public var sandboxResult: SandboxResult?
     /// The `revealTurn` value the new page opens scrolled to (``AgentPaneModel/pendingRevealTurn``):
     /// the chats page's match in what was said. Handed out once.
     public var revealTurn: String?
-
-    /// An ended Sandboxed send: its task, attempt key and final receipt (`{"receipt": …}` as JSON).
-    public nonisolated struct SandboxResult: Sendable, Equatable {
-        public var task: String
-        public var key: String
-        public var card: Data?
-        public init(task: String, key: String, card: Data?) { (self.task, self.key, self.card) = (task, key, card) }
-    }
 
     /// Who seeded a prompt that goes out by itself.
     public nonisolated enum PromptBy: Sendable, Equatable {
@@ -125,11 +112,6 @@ public final class AgentPaneSeedSource {
     /// session the page adds the workspace context to its first prompt, hidden from the
     /// transcript (`_meta.acpmux.context`). Held apart from the read seed, which a slow read drops.
     public var workspaceContext = false
-    /// A Sandboxed send that already ended, shown by this new page (``AgentPaneSeed/sandboxResult``).
-    public var sandboxResult: AgentPaneSeed.SandboxResult?
-    /// This new page is a Mac tab's own again after the Cloud chat it showed in place went: it says so
-    /// (``AgentPaneView/showCloudChatEnded(machine:promptBack:)``, cmux#55066), naming the machine.
-    public var cloudChatEnded: (machine: String?, promptBack: Bool)?
     /// Runs once, when ``take()`` hands the page the seed's draft (not when the source is made: a host
     /// that fails before its handshake never takes it).
     public var onDraftTaken: (() -> Void)?
@@ -172,7 +154,7 @@ public final class AgentPaneSeedSource {
     /// The seed holds a folder and nothing else (a new workspace's first New Tab page): a page
     /// that takes its folder from its New Tab context can stand in for it.
     public var holdsOnlyFolder: Bool {
-        guard read == nil, sandboxResult == nil else { return false }
+        guard read == nil else { return false }
         guard let value else { return true }
         return value.draft == nil && value.prompt == nil && (value.promptAttachments?.isEmpty ?? true)
             && value.adopt == nil && value.surface == nil
@@ -192,7 +174,6 @@ public final class AgentPaneSeedSource {
         value = seed
         limit = .zero
         surface = seed.surface
-        sandboxResult = seed.sandboxResult
     }
 
     /// Where the page opens scrolled to (``AgentPaneSeed/revealTurn``), when the seed is already known.
@@ -241,7 +222,6 @@ public final class AgentPaneSeedSource {
         value?.showsHarnesses = false
         value?.picksCloud = false
         value?.cloudStartHandoff = nil
-        value?.autoCloudStartKey = nil
         // A missing folder is taken once; Choose Folder changes or clears it (cx-nn3e.1).
         if let needed = value?.folderNeeded {
             folderNeeded = needed
