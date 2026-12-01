@@ -134,6 +134,15 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
   expect(snapshot.textContent).toContain("nightly");
   await act(async () => snapshot.click());
   expect(patches).toEqual([{ team: undefined }, { size: "sm" }, { snapshot: "snap_1" }]);
+  expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "sm" } });
+});
+
+test("picking Default or a locked size does not trigger cloud.spare.warm", async () => {
+  const { rows, calls } = await openMenu({ size: "sm" });
+  const defaultRow = rows.find((row) => row.textContent?.includes(translate("cloudOptions.sizeDefault")))!;
+  await act(async () => defaultRow.click());
+  await act(async () => sizeRow(rows, "lg").click());
+  expect(calls.filter((entry) => entry.method === "cloud.spare.warm")).toEqual([]);
 });
 
 test("no Cloud plan locks the chip: a lock on it, sizes read-only, Team still pickable, and cmux NEXT Plus's Upgrade first", async () => {
