@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "The default Cloud machine size sets compute consumption and plan usage for every new Cloud machine and pre-warmed spare: only the person picks it."
+}
