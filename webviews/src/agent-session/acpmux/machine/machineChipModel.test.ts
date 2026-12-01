@@ -64,7 +64,9 @@ test("a finished or cancelled move says nothing; a sleeping machine is paused an
 });
 
 test("the app's place names where the chat runs over the page's guess", () => {
-  expect(machineWhere(placeOf({ mode: "cloud", at: "cloud", cloudName: "atlas" }), { kind: "local", name: "Studio" })).toEqual({
+  expect(
+    machineWhere(placeOf({ mode: "cloud", at: "cloud", cloudName: "atlas" }), { kind: "local", name: "Studio" }),
+  ).toEqual({
     kind: "cloud",
     name: "atlas",
   });
@@ -106,7 +108,9 @@ test("the toggles read the chat's computer status: Auto is on, a pinned size or 
       status: { session_id: "s", home: "cloud", phase: "running", size, sleep },
     });
   expect(machineToggleOn(status({ mode: "auto" }, { mode: "auto" }), "autoSize")).toBe(true);
-  expect(machineToggleOn(status({ mode: "pinned", vcpu: 8, memory_gib: 16 }, { mode: "auto" }), "autoSize")).toBe(false);
+  expect(machineToggleOn(status({ mode: "pinned", vcpu: 8, memory_gib: 16 }, { mode: "auto" }), "autoSize")).toBe(
+    false,
+  );
   expect(machineToggleOn(status({ mode: "auto" }, { mode: "keep_awake" }), "autoPause")).toBe(false);
   expect(machineToggleOn(undefined, "resident")).toBe(false);
 });

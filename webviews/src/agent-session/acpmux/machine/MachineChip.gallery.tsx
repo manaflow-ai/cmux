@@ -189,7 +189,10 @@ export default componentEntry<StageProps>({
       note: "A move that failed before any file was copied: red dot, Move failed; Retry with its reason.",
       props: {
         machine: STUDIO,
-        place: { ...LOCAL, move: { ...MOVE, state: "failed", canCancel: false, canRetry: true, reason: "The network dropped" } },
+        place: {
+          ...LOCAL,
+          move: { ...MOVE, state: "failed", canCancel: false, canRetry: true, reason: "The network dropped" },
+        },
         offloads: ["move"],
       },
       play: open,
@@ -208,14 +211,20 @@ export default componentEntry<StageProps>({
       note: "Moving back to Studio: Capturing on the machine.",
       props: {
         machine: ATLAS,
-        place: { ...CLOUD, move: { ...MOVE, direction: "toLocal", to: "Studio", step: "freeze", stepIndex: 3, runsAt: "cloud" } },
+        place: {
+          ...CLOUD,
+          move: { ...MOVE, direction: "toLocal", to: "Studio", step: "freeze", stepIndex: 3, runsAt: "cloud" },
+        },
       },
     },
     restoring: {
       note: "Then Restoring on Studio.",
       props: {
         machine: ATLAS,
-        place: { ...CLOUD, move: { ...MOVE, direction: "toLocal", to: "Studio", step: "attach", stepIndex: 6, runsAt: "cloud" } },
+        place: {
+          ...CLOUD,
+          move: { ...MOVE, direction: "toLocal", to: "Studio", step: "attach", stepIndex: 6, runsAt: "cloud" },
+        },
       },
     },
   },

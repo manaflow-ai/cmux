@@ -97,7 +97,8 @@ function sizeText(size: MachineSize, t: Translate): string {
 
 function sizeReason(size: MachineSize, t: Translate): string | undefined {
   if (size.why === "shrink") return t("machineChip.sizeShrink");
-  if (size.why === "plan") return size.plan ? t("machineChip.sizePlan", { plan: size.plan }) : t("machineChip.sizePlanAny");
+  if (size.why === "plan")
+    return size.plan ? t("machineChip.sizePlan", { plan: size.plan }) : t("machineChip.sizePlanAny");
   return undefined;
 }
 
