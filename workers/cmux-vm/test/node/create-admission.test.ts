@@ -633,6 +633,29 @@ describe("reserved provider operations under sustained fleet pressure", () => {
     expect(await waiting).toMatchObject({ admitted: true });
   });
 
+  it("gives a freed slot to the team holding the fewest, not the team with the longest queue (production 2026-12-01)", async () => {
+    // Leo, 2026-12-01: "normal cloud working is the gate to launch". A person's one create waited out its whole
+    // deadline (createPastDeadline after 241-261 s) while other teams' creates kept the queue full.
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    await queue.admit("a1", SETTINGS, false, "team-a");
+    await queue.admit("a2", SETTINGS, false, "team-a");
+    await queue.admit("b0", SETTINGS, false, "team-b");
+    const b = [1, 2].map((n) => queue.admit(`b${n}`, SETTINGS, false, "team-b"));
+    const c = queue.admit("c1", SETTINGS, false, "team-c");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queue.position("b1")).toBe(1);
+    expect(queue.position("c1")).toBe(3);
+    await queue.release("b0");
+    // team-b and team-c now hold none each: the older waiter (b1) goes first.
+    expect(await b[0]).toMatchObject({ admitted: true });
+    await queue.release("a1");
+    // team-b holds one, team-c none: c1 goes before b2 though b2 is older.
+    expect(await c).toMatchObject({ admitted: true });
+    expect(queue.position("b2")).toBe(1);
+    await queue.release("a2");
+    expect(await b[1]).toMatchObject({ admitted: true });
+  });
+
   it("does not leave a slot idle while one tenant's creates queue (staging 2026-11-29 09:12Z: inFlight 2, queued 11-15)", async () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
     for (const id of ["a", "b", "c"]) await queue.admit(id, SETTINGS, false, "bench");
