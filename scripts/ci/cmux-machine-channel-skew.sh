@@ -51,7 +51,7 @@ if refusals:
         build, _, what = line.partition(": ")
         if build == "base":
             build = "the running channel's commit"
-        elif not re.fullmatch(r"(nightly|stable|old) [0-9a-f]{11}", build):
+        elif not re.fullmatch(r"(nightly|stable|old) [0-9a-f]{11}|(nightly|stable) build \d+", build):
             # A new strict decoder names a path:line, not a build: every older peer meets it.
             build, what = "every shipped build", line
         print(f"| {cell(build)} | {cell(what)} |")

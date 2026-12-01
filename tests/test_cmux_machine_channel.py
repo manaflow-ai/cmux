@@ -1859,11 +1859,14 @@ class CloudMachinePoint(unittest.TestCase):
             "::error::protocol skew: nightly 249ce9c515d: the page there sends session/load, which this relay no "
             "longer allows",
             "::error::protocol skew: cmux-tui/src/x.rs:9: a new decoder refuses unknown fields (deny_unknown_fields)",
-            "protocol skew: 2 refusal(s) against base, nightly 249ce9c515d, stable 0123456789a"])
+            "::error::protocol skew: stable build 812: its commit could not be resolved (no sourceCommit, no notes "
+            "head), so it was not judged",
+            "protocol skew: 3 refusal(s) against base, nightly 249ce9c515d, stable 0123456789a"])
         self.assertIn("**Held.**", summary)
         self.assertIn("| nightly 249ce9c515d | the page there sends session/load, which this relay no longer allows |",
                       summary)
         self.assertIn("| every shipped build | cmux-tui/src/x.rs:9: a new decoder", summary)
+        self.assertIn("| stable build 812 | its commit could not be resolved", summary)
         self.assertIn("Judged: base, nightly 249ce9c515d, stable 0123456789a.", summary)
         # The point reads the step's verdict, not a second run: the check now passes, and the channel still holds.
         self.fake_skew(0, "protocol skew: 0 refusal(s) against base")
