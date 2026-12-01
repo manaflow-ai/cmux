@@ -485,13 +485,23 @@ async fn queue_prompt_once(
 }
 
 /// A held message's deadline (`hub/inbox.rs` "Deadlines") as `send` and `send --status` print
-/// it: "due in 14m" (the receiver is woken for it by then), or "due 3m ago" past it.
+/// it: what happens by then and how to make it sooner. Leo, 2026-12-01, on the bare "due in
+/// 60m" it printed before: "If you don't know what due in 60m means it should be more obvious".
+/// Words for people only: `--json` carries the deadline as `dueAt`.
 pub(crate) fn due_words(due_ms: u64, now_ms: u64) -> String {
     let mins = |ms: u64| ms.div_ceil(60_000);
     if due_ms > now_ms {
-        format!("due in {}m", mins(due_ms - now_ms))
+        format!(
+            "the receiver reads it within {}m at the latest: it is woken for it then (an FYI \
+             waits up to 60m, a result 15m). To wake it sooner: send with --within 90s; at once: \
+             --class question",
+            mins(due_ms - now_ms)
+        )
     } else {
-        format!("due {}m ago", mins(now_ms - due_ms))
+        format!(
+            "its deadline passed {}m ago: the receiver is being woken for it",
+            mins(now_ms - due_ms)
+        )
     }
 }
 
@@ -547,8 +557,8 @@ pub(crate) fn sent_lines_to(accepted: &Value, supersede: bool, key: &str) -> Vec
 /// for it (`hub/inbox.rs` `wakes`).
 pub(crate) const HELD_IN_INBOX: &str = "heldInInbox";
 /// What a send held so prints.
-pub(crate) const HELD_LINE: &str = "held in its inbox: the receiver is idle and this message does \
-    not wake it, so it goes with its next turn (--class question wakes it)";
+pub(crate) const HELD_LINE: &str = "held in the receiver's inbox: the receiver is idle and this \
+    message does not wake it now; it reads it with its next turn or by its deadline";
 
 /// A session record as `new --json` and `ensure --json` print it: without the catalogs a client
 /// reads once (`availableCommands`, `tools`, `configOptions`, about 23 of its 27 KB on a Claude
@@ -1611,6 +1621,25 @@ mod prompt_tests {
         drop(dir);
     }
 
+    /// Leo, 2026-12-01: "If you don't know what due in 60m means it should be more obvious".
+    /// A held send's deadline line says what happens by then and how to make it sooner.
+    #[test]
+    fn a_held_sends_deadline_says_what_happens_and_how_to_hurry_it() {
+        let now = 1_000_000_000;
+        let fyi = due_words(now + crate::prompt_class::FYI_DEADLINE_MS, now);
+        assert!(fyi.starts_with("the receiver reads it within 60m at the latest"), "{fyi}");
+        assert!(fyi.contains("--within 90s") && fyi.contains("--class question"), "{fyi}");
+        assert!(!fyi.starts_with("due "), "{fyi}");
+        let result = due_words(now + crate::prompt_class::RESULT_DEADLINE_MS - 30_000, now);
+        assert!(result.contains("within 15m"), "{result}");
+        let late = due_words(now - 3 * 60_000, now);
+        assert_eq!(late, "its deadline passed 3m ago: the receiver is being woken for it");
+        let held = json!({"heldInInbox": true, "dueAt": crate::store::now_ms() + 3_600_000});
+        let lines = sent_lines(&held, false);
+        assert_eq!(lines[0], HELD_LINE);
+        assert!(lines[1].starts_with("the receiver reads it within"), "{lines:?}");
+    }
+
     /// A daemon that predates the key says nothing about it: the count is unknown, not 0.
     #[test]
     fn an_unreported_count_is_unknown() {
@@ -1632,7 +1661,7 @@ mod prompt_tests {
         let held = json!({"heldInInbox": true, "displayName": "Mango"});
         let line = &sent_lines_to(&held, false, "coord-old")[0];
         assert!(
-            line.starts_with("held in its inbox (to Mango · coord-old): the receiver"),
+            line.starts_with("held in the receiver's inbox (to Mango · coord-old): the receiver"),
             "{line}"
         );
         assert_eq!(sent_lines_to(&json!({"queued": true}), false, "coord-old"), ["queued"]);
