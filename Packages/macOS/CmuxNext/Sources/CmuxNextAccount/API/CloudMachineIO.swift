@@ -212,3 +212,20 @@ extension Optional where Wrapped == CloudMachineIO {
         return failure
     }
 }
+
+extension CloudDaemon {
+    /// The person's calls on the cmux API Worker (`baseURL`: ``CloudConfiguration/ownerAPIBaseURL(environment:)``) as
+    /// their Stack session (`accessToken`) in the cmux team `teamID` (the install token's team claim): the GitHub App
+    /// and Slack routes (``CloudOwnerAPIClient``, ``CloudGitHubCloneToken``). `machineIO`: the bundled cmux every call
+    /// goes through. `installToken`: this Mac's install token, for a call that takes an install, not a session.
+    public static func workerMachines(baseURL: URL, accessToken: @escaping @Sendable () async throws -> String,
+                                      teamID: @escaping TeamID, appVersion: String = "cmux-next", machineIO: CloudMachineIO? = nil,
+                                      installToken: (@Sendable () async throws -> String)? = nil,
+                                      buildSpace: CMUXBuildSpaceState = .nightly) -> CloudDaemon {
+        var daemon = CloudDaemon(baseURL: baseURL, tokens: { (try await accessToken(), "") }, teamID: teamID, appVersion: appVersion,
+                                 sendsStackSession: false, buildSpace: buildSpace)
+        daemon.machineIO = machineIO
+        daemon.installToken = installToken
+        return daemon
+    }
+}
