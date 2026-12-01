@@ -20,7 +20,7 @@ public import CmuxNextWakeups
 /// - the main thread: its CPU time against the wall time (its busy share), its longest work gap (the longest
 ///   stall), gaps over 8.3 ms and over 16.7 ms (frames a 120 Hz and a 60 Hz display missed), run-loop wakes,
 ///   and stalls past the watchdog's threshold (``MainThreadWatchdog``);
-/// - each catalog pass that ended in the window (``SignpostTally``): its count, total and longest, so
+/// - each catalog pass that ended in the window (``PassTally``): its count, total and longest, so
 ///   `stall.sidebar_rows` is the sidebar rows pass's share with no dSYM;
 /// - each process of the app (the app, its Chromium helpers, the cmux-tui daemon and terminal hosts): CPU
 ///   time, wakeups and resident footprint.
@@ -68,14 +68,14 @@ public final class PerfCounters: Sendable {
         public var mainWakes: @Sendable () -> UInt64
         /// Cumulative stalls past the watchdog's threshold, and their total length (nanoseconds).
         public var stalls: @Sendable () -> (count: UInt64, totalNanos: UInt64)
-        /// The pass tally (``SignpostTally/drainMax()``).
-        public var passes: @Sendable () -> [SignpostName: SignpostTally.Entry]
+        /// The pass tally (``PassTally/drainMax()``).
+        public var passes: @Sendable () -> [SignpostName: PassTally.Entry]
 
         public init(now: @escaping @Sendable () -> UInt64, mainCPUNanos: @escaping @Sendable () -> UInt64?,
                     takeGapMaxNanos: @escaping @Sendable () -> UInt64,
                     gapCounts: @escaping @Sendable () -> (over60Hz: UInt64, over120Hz: UInt64),
                     mainWakes: @escaping @Sendable () -> UInt64, stalls: @escaping @Sendable () -> (count: UInt64, totalNanos: UInt64),
-                    passes: @escaping @Sendable () -> [SignpostName: SignpostTally.Entry]) {
+                    passes: @escaping @Sendable () -> [SignpostName: PassTally.Entry]) {
             self.now = now
             self.mainCPUNanos = mainCPUNanos
             self.takeGapMaxNanos = takeGapMaxNanos
@@ -87,7 +87,7 @@ public final class PerfCounters: Sendable {
 
         /// `watchdog`'s main-thread counters, `counters`' gaps (``noteGap(_:)``) and `tally`'s passes. Holds the
         /// watchdog and the counters weakly (the watchdog owns the counters).
-        init(watchdog: MainThreadWatchdog, counters: PerfCounters, tally: SignpostTally) {
+        init(watchdog: MainThreadWatchdog, counters: PerfCounters, tally: PassTally) {
             weak let watchdog = watchdog
             weak let counters = counters
             self.init(
@@ -113,7 +113,7 @@ public final class PerfCounters: Sendable {
         var gaps: (over60Hz: UInt64, over120Hz: UInt64)
         var mainWakes: UInt64
         var stalls: (count: UInt64, totalNanos: UInt64)
-        var passes: [SignpostName: SignpostTally.Entry]
+        var passes: [SignpostName: PassTally.Entry]
         var processByPID: [Int32: Process]
         var named: [String: PerfSlots.Reading] = [:]
     }
@@ -207,7 +207,7 @@ public final class PerfCounters: Sendable {
 
     /// Reads `watchdog`'s main-thread counters and the signpost mirror's pass tally (the watchdog's init).
     func attach(watchdog: MainThreadWatchdog) {
-        attach(Sources(watchdog: watchdog, counters: self, tally: SignpostMetricKitMirror.shared.tally))
+        attach(Sources(watchdog: watchdog, counters: self, tally: SignpostMetricKitMirror.shared.passes))
     }
 
     /// One main-thread work gap ended (the watchdog's heartbeat, `nanos` long). Relaxed atomics only.
@@ -278,7 +278,7 @@ public final class PerfCounters: Sendable {
     static func delta(from last: Reading, to now: Reading, sequence: UInt64) -> Sample {
         var passes: [String: Sample.Pass] = [:]
         for (name, entry) in now.passes {
-            let before = last.passes[name] ?? SignpostTally.Entry()
+            let before = last.passes[name] ?? PassTally.Entry()
             let count = minus(entry.count, before.count)
             guard count > 0 else { continue }
             passes[name.description] = Sample.Pass(count: count, totalNanos: minus(entry.totalNanos, before.totalNanos),

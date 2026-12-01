@@ -24,7 +24,7 @@ public final class SignpostMetricKitMirror: Sendable {
 
     /// The pass counters every ``Signposter`` reading this mirror adds its committed intervals to (always on:
     /// unlike the MetricKit mirroring, this switch does not gate them).
-    public let tally = SignpostTally()
+    public let passes = PassTally()
 
     /// One MetricKit log per category, made at the first read (``setOn(_:)`` with true, never while off).
     // crash-allow: OSLog handles are immutable and thread-safe (OSLog is not marked Sendable); a static let is initialized once (dispatch_once) and never written, so readers need no lock.

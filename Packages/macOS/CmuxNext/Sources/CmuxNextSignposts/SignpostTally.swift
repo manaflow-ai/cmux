@@ -1,23 +1,25 @@
 import CmuxNextCompat
 import Darwin
 
-/// How many times each catalog interval ended, and how long they took, since launch: the always-on
-/// pass counters behind `perf.counters` (Leo, 2026-11-30: "have good tools (hell even have cmux doctor
-/// or some shit) output useful logs and timing measurements and be able to see where our frames and
-/// cpu/ram go").
+/// Sums every ``Signposter`` interval in-process while a recording is on, so the app itself can say
+/// which pass took how much of the main thread (`perf.record`, `cmux app perf doctor --record`), with
+/// no `log stream`, Instruments or dSYM step.
 ///
-/// Every ``Signposter`` end of a committed interval adds to its mirror's tally (the app's:
-/// `SignpostMetricKitMirror.shared.tally`), so a pass that already has a signpost
-/// (`stall.sidebar_rows`, `action.perform`, `key.scroll_frame`...) is counted in every build with no new
-/// call site and no dSYM. Cost per interval: one `CLOCK_UPTIME_RAW` read at the begin and the end, and one
-/// uncontended lock around three adds (tens of nanoseconds; intervals are per user event or per frame,
-/// never per pane per frame, per ``Signposter``'s rule). A missed commit or a nested-loop end is not
-/// counted: its length is idle or the person's dwell, not work.
+/// Leo, 2026-11-30: "have good tools (hell even have cmux doctor or some shit) output useful logs and
+/// timing measurements and be able to see where our frames and cpu/ram go".
 ///
-/// Readers take ``snapshot()`` (cumulative counts and totals, which they diff) and ``drainMax()`` (the
-/// longest interval of each name since the previous drain: one drainer, the perf counter sampler).
+/// Off (the default, and on every launch): one relaxed atomic load per interval begin, as
+/// ``SignpostMetricKitMirror``. On: one clock read at the begin and one lock per end, adding the
+/// interval to its name's count, total and maximum. ``SignpostName/stallMainTask`` intervals are kept
+/// per owner (`stall.main_task owner=<owner>`), so a recording names the batch or control method that
+/// ran. Intervals a ``CommitBoundary`` missed and ones spanning a nested run loop are idle time, not
+/// work, and are left out. Nothing leaves the process: a reader asks for a ``Snapshot``.
 public final class SignpostTally: Sendable {
-    /// One name's totals.
+    /// The tally every ``Signposter`` reads.
+    // singleton-allow: Signposter's static per-category handles (read at every interval, with no injection path) must all see one switch, as SignpostMetricKitMirror.shared.
+    public static let shared = SignpostTally()
+
+    /// One name's intervals in the window.
     public struct Entry: Sendable, Equatable {
         public var count: UInt64 = 0
         public var totalNanos: UInt64 = 0
@@ -30,40 +32,86 @@ public final class SignpostTally: Sendable {
         }
     }
 
-    /// Every name ended so far. A dictionary write per end: the catalog is small and ends are per event.
-    private let entries = Mutex<[SignpostName: Entry]>([:])
+    /// What a recording holds: its window so far and each key's sums, the largest total first.
+    public struct Snapshot: Sendable, Equatable {
+        public var recording: Bool
+        public var windowNanos: UInt64
+        public var entries: [(key: String, entry: Entry)]
 
-    public init() {}
-
-    /// The clock intervals are measured on (`CLOCK_UPTIME_RAW` nanoseconds).
-    @inline(__always)
-    public static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
-
-    /// Adds one ended interval of `name` that began at `beganNanos` (``now()``).
-    public func record(_ name: SignpostName, beganNanos: UInt64, endedNanos: UInt64 = SignpostTally.now()) {
-        guard beganNanos != 0 else { return }
-        let nanos = endedNanos > beganNanos ? endedNanos - beganNanos : 0
-        entries.withLock { all in
-            var entry = all[name] ?? Entry()
-            entry.count &+= 1
-            entry.totalNanos &+= nanos
-            entry.maxNanos = max(entry.maxNanos, nanos)
-            all[name] = entry
+        public static func == (lhs: Snapshot, rhs: Snapshot) -> Bool {
+            lhs.recording == rhs.recording && lhs.windowNanos == rhs.windowNanos
+                && lhs.entries.map(\.key) == rhs.entries.map(\.key) && lhs.entries.map(\.entry) == rhs.entries.map(\.entry)
         }
     }
 
-    /// Every name ever ended, with its cumulative count and total; `maxNanos` is the longest since the last
-    /// ``drainMax()``.
-    public func snapshot() -> [SignpostName: Entry] {
-        entries.withLock { $0 }
+    private struct State {
+        var startedAt: UInt64 = 0
+        var stoppedAt: UInt64 = 0
+        var entries: [String: Entry] = [:]
     }
 
-    /// ``snapshot()``, and every name's longest interval starts over from zero.
-    public func drainMax() -> [SignpostName: Entry] {
-        entries.withLock { all in
-            let copy = all
-            all = all.mapValues { Entry(count: $0.count, totalNanos: $0.totalNanos) }
-            return copy
+    private let on = Atomic<Bool>(false)
+    private let state = Mutex(State())
+    private let clock: @Sendable () -> UInt64
+
+    /// - Parameter clock: Uptime nanoseconds (tests pass their own).
+    init(clock: @escaping @Sendable () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }) {
+        self.clock = clock
+    }
+
+    /// Whether intervals are being summed.
+    public var isOn: Bool { on.load(ordering: .relaxed) }
+
+    /// Clears the sums and starts a recording window now.
+    public func start() {
+        let now = clock()
+        state.withLock { $0 = State(startedAt: now) }
+        on.store(true, ordering: .relaxed)
+    }
+
+    /// Ends the recording window; the sums stay readable until the next ``start()``.
+    @discardableResult
+    public func stop() -> Snapshot {
+        on.store(false, ordering: .relaxed)
+        let now = clock()
+        state.withLock { if $0.stoppedAt == 0, $0.startedAt != 0 { $0.stoppedAt = now } }
+        return snapshot()
+    }
+
+    /// The window so far (or the last one, once stopped) and its sums.
+    public func snapshot() -> Snapshot {
+        let recording = isOn
+        return state.withLock { state in
+            // The clock is read under the lock, so a start() racing this read never leaves now before startedAt.
+            let end = state.stoppedAt != 0 ? state.stoppedAt : clock()
+            let window = state.startedAt == 0 || end < state.startedAt ? 0 : end - state.startedAt
+            let entries = state.entries.sorted { $0.value.totalNanos != $1.value.totalNanos
+                ? $0.value.totalNanos > $1.value.totalNanos : $0.key < $1.key }
+            return Snapshot(recording: recording, windowNanos: window, entries: entries.map { (key: $0.key, entry: $0.value) })
+        }
+    }
+
+    /// The begin's uptime while on, else 0 (the interval is not summed).
+    func begin() -> UInt64 {
+        guard isOn else { return 0 }
+        return clock()
+    }
+
+    /// Adds an interval that began at `startNanos` (0: it began while off) under `name`, or under
+    /// `name` and `detail` when there is one.
+    func end(_ name: SignpostName, startNanos: UInt64, detail: String?) {
+        guard startNanos != 0 else { return }
+        let now = clock()
+        let key = detail.map { "\(name.description) \($0)" } ?? name.description
+        state.withLock { state in
+            // An interval begun before this window started, or ended after it stopped, is not in it.
+            guard startNanos >= state.startedAt, state.stoppedAt == 0, now >= startNanos else { return }
+            let nanos = now - startNanos
+            var entry = state.entries[key] ?? Entry()
+            entry.count &+= 1
+            entry.totalNanos &+= nanos
+            entry.maxNanos = max(entry.maxNanos, nanos)
+            state.entries[key] = entry
         }
     }
 }

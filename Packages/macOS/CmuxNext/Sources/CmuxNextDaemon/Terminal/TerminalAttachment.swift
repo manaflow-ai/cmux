@@ -124,8 +124,8 @@ public actor TerminalAttachment: TerminalByteChannel {
             try await attachment.open(target: target, size: size, claimGeometry: claimGeometry,
                                       snapshotVersion: snapshotVersion, localHistory: localHistory,
                                       clientName: clientName, device: device,
-                                      // A `cmux link dial` bridge relays lines; only a direct socket is byte-clean.
-                                      outputFrames: endpoint.bridge == nil)
+                                      // Only a direct local daemon Unix socket is byte-clean; remote/carrier bridges cut lines.
+                                      outputFrames: endpoint.isByteClean)
         } catch {
             transport.close()
             throw error
@@ -137,6 +137,8 @@ public actor TerminalAttachment: TerminalByteChannel {
         self.transport = transport
         resolvedSurface = SurfaceBox(surface)
         let queue = TerminalEventQueue()
+        // The pooled reader serves other sockets too: backpressure pauses this socket, never blocks the reader.
+        queue.attachReader(pause: { transport.pauseReading() }, resume: { transport.resumeReading() })
         self.queue = queue
         events = AsyncStream(unfolding: { await queue.next() }, onCancel: { queue.cancel() })
     }
@@ -296,17 +298,17 @@ public actor TerminalAttachment: TerminalByteChannel {
     }
 
     /// Synchronous, ordered input path for Ghostty's `io_write_cb` thread.
-    /// Writes from one thread reach the PTY in call order.
     public nonisolated func enqueueInput(_ data: Data) {
         guard !data.isEmpty else { return }
-        let surface = surface
-        let logger = logger
+        let surface = surface, logger = logger
         let flow = TypingLatencyProbe.shared.openFlow(for: Self.probeSource(surface, object: ObjectIdentifier(self)))
         do {
-            try transport.sendNoReply(cmd: SendInputRequest.command, onError: { error in
-                logger.error("send failed: \(error.description, privacy: .public)")
-            }) { id in
-                try WireCoding.encodeRequest(SendInputRequest(surface: surface, bytes: data, flow: flow), id: id)
+            if let flow {
+                try transport.sendNoReply(cmd: SendInputRequest.command, onError: { logger.error("send failed: \($0.description, privacy: .public)") }) {
+                    try WireCoding.encodeRequest(SendInputRequest(surface: surface, bytes: data, flow: flow), id: $0)
+                }
+            } else {
+                try transport.sendOneWay { try WireCoding.encodeRequest(SendInputRequest(surface: surface, bytes: data, noReply: true), id: $0) }
             }
             TypingLatencyProbe.shared.mark(.socketSubmit, source: Self.probeSource(surface, object: ObjectIdentifier(self)))
             DaemonLaunchTimings.shared.inputSent()

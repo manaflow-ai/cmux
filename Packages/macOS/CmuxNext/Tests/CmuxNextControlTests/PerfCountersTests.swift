@@ -16,7 +16,7 @@ struct PerfCountersTests {
             var gaps: (UInt64, UInt64) = (0, 0)
             var wakes: UInt64 = 0
             var stalls: (UInt64, UInt64) = (0, 0)
-            var passes: [SignpostName: SignpostTally.Entry] = [:]
+            var passes: [SignpostName: PassTally.Entry] = [:]
             var processes: [PerfCounters.Process] = []
         }
 
@@ -54,7 +54,7 @@ struct PerfCountersTests {
             v.gaps = (3, 9)
             v.wakes = 400
             v.stalls = (1, 120_000_000)
-            v.passes = [.stallSidebarRows: SignpostTally.Entry(count: 50, totalNanos: 900_000_000, maxNanos: 80_000_000)]
+            v.passes = [.stallSidebarRows: PassTally.Entry(count: 50, totalNanos: 900_000_000, maxNanos: 80_000_000)]
             v.processes = [Self.app(cpu: 3_000_000, footprint: 200)]
         }
         counters.sample()
@@ -130,7 +130,7 @@ struct PerfCountersTests {
         counters.noteGap(10_000_000)
         #expect(counters.gapsOver120Hz.load(ordering: .relaxed) == 2)
         #expect(counters.gapsOver60Hz.load(ordering: .relaxed) == 1)
-        let sources = PerfCounters.Sources(watchdog: watchdog, counters: counters, tally: SignpostTally())
+        let sources = PerfCounters.Sources(watchdog: watchdog, counters: counters, tally: PassTally())
         #expect(sources.takeGapMaxNanos() == 20_000_000)
         #expect(sources.takeGapMaxNanos() == 0)
         #expect(sources.gapCounts() == (over60Hz: 1, over120Hz: 2))
