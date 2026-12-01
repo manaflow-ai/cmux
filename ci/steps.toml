@@ -1166,6 +1166,8 @@ bun test tests/vm-image-cmux-vm-lock.test.ts tests/vm-image-cmux-vm-sshd.test.ts
 # web check skipped and went red in the post-merge batch: #64653 (build-devbox-freestyle.ts) and #64833
 # (devbox/cmux-devbox-boot) moved the digest, #63946 bumped the crate without pendingRelease (fixed forward by #65143
 # and #65271). About 2 s after the install, and only when these inputs change. Leo: "Then fix it test-first in one PR."
+# The inputs cover every file devboxSourceManifest reads, schema 3's DEVBOX_BAKED_PAYLOADS included
+# (vm-image-manifest.test.ts "routes on every file the devbox source digest reads" fails when one is missing).
 [step.vm-image-pins]
 job = "linux"
 land_gate = true
@@ -1179,6 +1181,9 @@ inputs = [
   "web/services/vms/images/awaiting-rebake.json",
   "web/scripts/devbox-image-common.ts",
   "web/scripts/build-devbox-freestyle.ts",
+  "web/scripts/cmux-vm-image/machine-health.ts",
+  "web/services/vms/hygiene/cmux-machine-hygiene",
+  "images/cmux-vm/machine-health/cmux-machine-health",
   "images/cmux-vm/inputs.lock.json",
   "cmux-tui/crates/cmux-rd-host/Cargo.toml",
   "web/tests/vm-image-manifest.test.ts",

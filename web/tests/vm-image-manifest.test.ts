@@ -1,13 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { runChild } from "./helpers/run-child";
 import {
   DEVBOX_AWAITING_REBAKE,
+  DEVBOX_BAKED_PAYLOADS,
+  DEVBOX_DESKTOP_INSTALLS,
   DEVBOX_SOURCE_PROVABLE_SCHEMA,
   DEVBOX_SOURCE_SCHEMA,
   appendImageManifestEntries,
   bakeMetadata,
   bakeScriptPath,
+  devboxDir,
   devboxDockerfileAtCommit,
   sha256File,
   upgradeDevboxSourceRecords,
@@ -24,6 +28,7 @@ import {
   promoteImageManifestEntry,
   readDevboxDockerfile,
   readImageManifest,
+  repoRoot,
   type DevboxImageManifest,
   type DevboxManifestEntry,
 } from "../scripts/devbox-image-common";
@@ -87,6 +92,37 @@ describe("checked-in image manifest", () => {
       expect(devboxSourceDigest(pending.layers, readDevboxDockerfile(), pending.schema)).toBe(pending.current);
       expect(drift.some((problem) => isAwaitingRebake(problem, pending))).toBe(true);
     }
+  });
+});
+
+// The drift test above runs before a merge only through ci/steps.toml's land_gate step
+// vm-image-pins, which a change routes by its hand-kept `inputs`. Those named the devbox
+// template and the bake script but none of schema 3's DEVBOX_BAKED_PAYLOADS, so a payload
+// edit (images/cmux-vm/machine-health/, outside web/** and every other landing gate) would
+// move the digest unseen and go red only in the post-merge batch, the class of #69453 and
+// #70395 (whose landing heads ran no web step at all, closed by #68507). Every file the
+// digest reads must route the step; a new payload or desktop file fails here until it does.
+describe("the vm-image-pins landing gate", () => {
+  const stepInputs = (): string[] => {
+    const table = Bun.TOML.parse(readFileSync(path.join(repoRoot, "ci/steps.toml"), "utf8")) as {
+      step?: Record<string, { inputs?: string[] }>;
+    };
+    return table.step?.["vm-image-pins"]?.inputs ?? [];
+  };
+  const digestSources = (): string[] => [
+    ...readdirSync(devboxDir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.join(entry.parentPath, entry.name)),
+    ...DEVBOX_DESKTOP_INSTALLS.map((install) => path.join(devboxDir, install.source)),
+    bakeScriptPath,
+    ...Object.values(DEVBOX_BAKED_PAYLOADS),
+    path.join(repoRoot, "web/scripts/devbox-image-common.ts"),
+  ].map((file) => path.relative(repoRoot, file));
+
+  test("routes on every file the devbox source digest reads", () => {
+    const globs = stepInputs().map((input) => new Bun.Glob(input));
+    expect(globs.length).toBeGreaterThan(0);
+    expect(digestSources().filter((file) => !globs.some((glob) => glob.match(file)))).toEqual([]);
   });
 });
 
