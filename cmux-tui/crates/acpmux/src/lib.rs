@@ -213,6 +213,7 @@ pub mod heap_profile;
 pub mod heap_return;
 pub mod heap_sample;
 pub mod heavy_precheck;
+pub mod held_here;
 pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
 #[cfg(all(test, acpmux_tests_rest))]

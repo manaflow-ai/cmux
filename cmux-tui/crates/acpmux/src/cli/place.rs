@@ -48,6 +48,41 @@ pub fn new_target(
     }
 }
 
+/// Where a `new` that named no host goes when the registry holds or drains this machine
+/// (`held_here::here`, `held`). An agent's start (`agent`: run in an acpmux session's environment)
+/// goes to the automatic pick, as on a machine a person works at, so it lands on an open host
+/// (Leo, 2026-11-30: "get off the gcp ones"). One whose `--cwd` or `-w` names a folder here, and
+/// a timer's or a person's start (no session environment: a role timer may read its session
+/// here by name), stays with a warning that names the hold; moving such a role off the host is
+/// the registry's (`role_holders`). `None`: not held, a host named (`--machine local` keeps it
+/// here on purpose), or a machine a person works at, which `new_target` places already.
+pub fn held_target(
+    host: Option<&str>,
+    interactive: bool,
+    folder_named: bool,
+    agent: bool,
+    held: Option<&str>,
+) -> Option<(Target, String)> {
+    let why = held.filter(|_| host.is_none() && !interactive)?;
+    Some(if folder_named || !agent {
+        (
+            Target::Here,
+            format!(
+                "warning: starting on this machine, which takes no new sessions ({why}); \
+                 `--machine auto` places it on an open host (without --cwd or -w)"
+            ),
+        )
+    } else {
+        (
+            Target::Place("agent"),
+            format!(
+                "this machine takes no new sessions ({why}): placing it on an open host; \
+                 --machine local keeps it here"
+            ),
+        )
+    })
+}
+
 /// What `new_target` decided.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Target {
@@ -199,12 +234,19 @@ fn moved_on_for(error: &anyhow::Error) -> Option<&'static str> {
     match crate::start_refusals::reason(d.0.data.as_ref())? {
         crate::start_refusals::REASON => Some(crate::start_refusals::REASON),
         HUB_UNLISTED => Some(HUB_UNLISTED),
+        crate::held_here::REASON => Some(crate::held_here::REASON),
         _ => None,
     }
 }
 
 /// The line an automatic `new` prints when it moves on from `host` after `error` (`try_next`).
 pub fn next_line(host: &str, error: &anyhow::Error) -> String {
+    if moved_on_for(error) == Some(crate::held_here::REASON) {
+        return format!(
+            "{host} is held or draining in the fleet registry and takes no new sessions: trying \
+             the next machine"
+        );
+    }
     if moved_on_for(error) == Some(HUB_UNLISTED) {
         return format!(
             "the mesh hub lists no machine {host} right now (paused, restarting or between \

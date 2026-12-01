@@ -361,12 +361,29 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let interactive = crate::cli::place::here_is_interactive();
             let folder_named = args.cwd.is_some() || launch.worktree.is_some();
             let agent = crate::cli_caller::in_session_env(crate::tool_env::var);
-            let target = crate::cli::place::new_target(
+            // A held or draining host places it too (`place::held_target`); the daemon refuses
+            // a remote start here as well (`held_here.rs`).
+            let held = (args.host.is_none() && !interactive)
+                .then(crate::held_here::here)
+                .flatten();
+            let target = match crate::cli::place::held_target(
                 args.host.as_deref(),
                 interactive,
                 folder_named,
                 agent,
-            );
+                held.as_deref(),
+            ) {
+                Some((target, line)) => {
+                    eprintln!("{line}");
+                    target
+                }
+                None => crate::cli::place::new_target(
+                    args.host.as_deref(),
+                    interactive,
+                    folder_named,
+                    agent,
+                ),
+            };
             // The work the pick placed, to place again after a refusal (`place::try_next`).
             let placed_work = match &target {
                 crate::cli::place::Target::Place(work) => Some(*work),

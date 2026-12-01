@@ -577,6 +577,12 @@ async fn check_inner(
         .with_data(serde_json::json!({"reason": "remote.full_access_required"})));
     }
     let web = origin.web_class();
+    // A host the fleet registry holds or drains takes no new session from another machine
+    // (`held_here.rs`): an explicit `--machine HOST` start, the broker or a peer's forward
+    // never asked the automatic pick that skips it (Leo, 2026-11-30: "get off the gcp ones").
+    if web && matches!(m, method::SESSION_NEW | method::SESSION_FORK) {
+        crate::held_here::check_here()?;
+    }
     // Taking over a watched conversation starts its harness on this machine (`hub/watch.rs`):
     // only a local client does that.
     if web && m == method::MUX_RELEASE_TO_WATCH {
