@@ -2489,6 +2489,7 @@ dependencies = [
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
+ "cmux-build-space",
  "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
@@ -3062,6 +3063,7 @@ dependencies = [
  "base64",
  "bytes",
  "cmux-remote-protocol",
+ "cmux-scope",
  "futures-util",
  "getrandom 0.3.4",
  "hmac",
@@ -3144,6 +3146,7 @@ dependencies = [
  "tokio-tungstenite",
  "tower",
  "tower-http",
+ "tracing",
  "url",
  "uuid",
  "x25519-dalek",
