@@ -26,7 +26,10 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public var model: String?
     private var cloudOnly = false
     /// A hybrid first turn reuses the Mac's composer selection and credentials.
-    public var allowsHybridStart: Bool { !cloudOnly && account == nil }
+    /// A start with Cloud options picked (size, snapshot, variables, MCP servers) never starts here first.
+    public var allowsHybridStart: Bool { !cloudOnly && account == nil && !hasCloudOptions }
+    /// Whether the composer's Cloud options picked anything for this start.
+    public var hasCloudOptions: Bool { requestedSize != nil || snapshot != nil || !envVars.isEmpty || mcpServers != nil }
     /// The permission mode the person picked for the chat before its first send; nil: the machine's
     /// own start mode. The chat's machine applies it only when it is the caller's own (``seed(cwd:draft:)``).
     public var mode: String?
@@ -57,6 +60,19 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     /// The team to switch to before this send (the plan card's Switch to <team>): a team id of the
     /// person's, switched to by the App as the team picker does; nil keeps the active team.
     public var team: String?
+    /// The machine size the composer's Cloud options picked (`size`, a ``CloudChatSize`` ladder name, cloudPlans.ts
+    /// `CLOUD_SIZES`); nil: sized for the folder alone. It is a floor: the folder may still need more
+    /// (``sized(_:local:)``). One past ``planMax`` is refused with the plan's upgrade (``requestedSizeRefusal``).
+    public var requestedSize: CloudChatSize?
+    /// The snapshot (`cloud.snapshot.list`) the chat's new machine boots from (`cloud.snapshot.restore`); nil: a
+    /// fresh or warm machine. Never with ``machine``; it replaces ``environment`` (the snapshot has its own disk).
+    public var snapshot: String?
+    /// Environment variables the Cloud options set for this chat, carried to cmux-tui's start plan as is
+    /// (`env_vars`); what each scope means on the machine is cmux-tui's (`link/start_chat_cli.rs` `PlanRequest`).
+    public var envVars: [AgentPaneCloudStartEnvVar] = []
+    /// Hosted MCP server ids (`/v1/mcp-servers`) the Cloud options picked for this chat, carried to the start
+    /// plan as is (`mcp_servers`). Nil: not chosen, every server; empty: none.
+    public var mcpServers: [String]?
     /// The page's empty chat this start replaces (a new chat whose local session opened before its
     /// first send, webviews App.tsx `emptyLocalChat`): the start is taken from a pane that shows that
     /// chat, and the App closes the tab with it once the Cloud chat opens. Nil: a pane with no chat.
@@ -129,6 +145,13 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
         if let signedIn, !(signedIn is Bool) { return nil }
         self.signedIn = signedIn as? Bool ?? false
         self.planMax = (params?["planMax"] as? String).flatMap(CloudChatSize.init(rawValue:)) // a size this app does not know: none
+        // The Cloud options menu's picks: all well formed, or the start is refused (never run with part of them).
+        guard let options = AgentPaneCloudStartOptions(params: params), options.snapshot == nil || machine == nil else { return nil }
+        // A snapshot's machine has the snapshot's own size and disk: the size and environment picks give way to it.
+        let size = options.snapshot == nil ? options.size : nil
+        (self.requestedSize, self.snapshot, self.envVars, self.mcpServers) = (size, options.snapshot, options.envVars, options.mcpServers)
+        self.size = size // a start with no folder to size keeps it; ``sized(_:local:)`` raises it for a folder
+        if options.snapshot != nil { self.environment = nil }
     }
 
     public func onMachine(_ id: String) -> Self {
@@ -188,7 +211,7 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public func seed(cwd: String?, draft: String? = nil) -> AgentPaneSeed {
         var seed = AgentPaneSeed(cwd: cwd, draft: draft, prompt: task, promptAttachments: attachments.isEmpty ? nil : attachments,
                                  promptBy: .person, harness: harness, model: model, mode: mode)
-        seed.effort = effort
+        seed.effort = effort; seed.hostedMcpServers = mcpServers
         seed.autoCloudStartKey = autoPlaced ? key : nil
         return seed
     }
@@ -273,6 +296,11 @@ struct AgentPaneHandOff {
         return code.hasPrefix("transport.") || refusedHereCodes.contains(code) ? code : nil
     }
 
+    /// Whether the App answered the start with Run on This Mac (``CloudMachineCap/runHereCode``).
+    nonisolated static func runsHere(_ reply: [String: Any]) -> Bool {
+        reply["ok"] as? Bool == false && (reply["error"] as? [String: Any])?["code"] as? String == CloudMachineCap.runHereCode
+    }
+
     private func cloudChecked(_ start: AgentPaneCloudStart) async -> [String: Any] {
         // The folder is a path on this Mac: a chat on another machine never names one to copy.
         guard let run = model.onCloudStartChat, !model.chatIsElsewhere else { return AgentPaneModel.unsupported("cloud.startChat") }
@@ -330,6 +358,13 @@ struct AgentPaneHandOff {
             start.machine = completion?.machine ?? start.machine
             start.usesMachineLogin = completion?.usesMachineLogin == true
             let reply = await run(start)
+            // The App answered Run on This Mac (a hybrid start's first turn, or the cap card's button): the
+            // page now starts the chat here in the folder this send named. The Send's gesture went to this
+            // start, which took that folder as the person's pick without making it a root, so the chat's
+            // `session/new` was refused as outside the pane's folders (cmux#66911). The pick goes on here.
+            if let folder = start.cwd, Self.runsHere(reply) {
+                await model.transport.grantPicked(folder, trust: false)
+            }
             // A chat that started on the machine keeps the hold, even if the App could not close this pane.
             // Placement handles the reservation when it binds the spare or picks a ready machine.
             if reply["ok"] as? Bool != true { replacements.endSandbox() } else if let key = start.reservationKey { model.cloudReservationBound(key) }
@@ -431,6 +466,7 @@ extension AgentPaneCloudStart {
         if let setupHasScript { setupFields["hasScript"] = .bool(setupHasScript) }
         if !setupFields.isEmpty { value["setup"] = .object(setupFields) }
         let push = JSONValue.object(value)
+        view.model.noteCloudStartProgress(push) // a page built again shows the steps so far (AgentPaneCloudStartResume)
         view.deliver([AgentPageEvent(kind: "cloudStartProgress", value: push)],
                      scripts: ["window.cmuxAcpmuxBridge?.cloudStartProgress?.(\(push.compactText));"])
     }
@@ -490,10 +526,11 @@ extension AgentPaneModel {
         cloudSetUpWait?.cancel() // one wait per pane: a newer click replaces it
         let wait = Task { await onCloudSetUp(way, family, machine, environment) } // the model's own actor: it only awaits the App's wait
         cloudSetUpWait = wait
-        let completion = await wait.value
+        let result = await wait.value
         let current = cloudSetUpWait == wait
         if current { cloudSetUpWait = nil }
-        guard let completion, current, cloudSignInGeneration == generation else {
+        if current, let failed = Self.setUpFailure(result) { return failed }
+        guard case .success(let completion) = result, current, cloudSignInGeneration == generation else {
             return AgentPaneReply.failure(code: "cloud_sign_in_cancelled", message: "cloud_sign_in_cancelled")
         }
         keepCloudSignInGrant(key, generation: generation, completion: completion)
@@ -544,20 +581,28 @@ extension AgentPaneModel {
     }
 
     /// The model picker's setup has its own bounded wait and keeps no click for a start.
-    private func setUpCloudFromPicker(_ run: @escaping @MainActor () async -> CloudSetup.SetupCompletion?) async -> [String: Any] {
+    private func setUpCloudFromPicker(_ run: @escaping @MainActor () async -> Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>) async -> [String: Any] {
         pickerSetUpWait?.cancel()
         let wait = Task { await run() }
         pickerSetUpWait = wait
         let deadline = DemandTimer(owner: "agent-pane-picker-cloud-set-up")
         deadline.schedule(after: Self.pickerSetUpLimit) { wait.cancel() }
-        let completion = await wait.value
+        let result = await wait.value
         deadline.cancel()
         let current = pickerSetUpWait == wait
         if current { pickerSetUpWait = nil }
-        guard current, !wait.isCancelled, completion != nil else {
+        if current, let failed = Self.setUpFailure(result) { return failed }
+        guard current, !wait.isCancelled, case .success = result else {
             return AgentPaneReply.failure(code: "cloud_sign_in_cancelled", message: "cloud_sign_in_cancelled")
         }
         return AgentPaneReply.success(["ready": true])
+    }
+
+    /// A set up whose in-place sign-in failed (cmux#63349): `cloud_setup_failed` with acpmux's code, so the card
+    /// stops waiting, says why and offers Try again. Nil for any other end.
+    static func setUpFailure(_ result: Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>) -> [String: Any]? {
+        guard case .failure(.failed(let code)) = result else { return nil }
+        return AgentPaneReply.failure(code: "cloud_setup_failed", message: code)
     }
 
     /// How long the picker's set up waits for a connection: the Set up Cloud card's (cloudSetup.ts `CLOUD_SETUP_LIMIT_MS`).

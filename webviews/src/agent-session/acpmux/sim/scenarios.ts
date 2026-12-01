@@ -418,6 +418,37 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
     return b.turnEnd().build();
   },
 
+  // Leo, 2026-11-28: "cant talk to gui chats" under overload. A long chat, then a model overload before
+  // the first reply (8 retries over 48 s), the person typing into it, a second storm mid-turn, and a
+  // prompt queued during it: every turn still answers, and the person's words stay in the chat.
+  "overload-storm": () => {
+    const b = sim(
+      "overload-storm",
+      "A long chat, then model overload storms before and mid-reply; the person types through them.",
+    );
+    for (let turn = 0; turn < 6; turn += 1) {
+      b.prompt(`Turn ${turn + 1}: continue with the next part.`, turn ? 20_000 : 1_000);
+      workTurn(b, 2 + (turn % 3), { middleText: turn % 2 === 0 });
+      b.say(`Part ${turn + 1} done.`);
+      b.turnEnd();
+    }
+    b.prompt("Summarize what changed today.", 20_000);
+    b.retry({ ms: 48_000, attempts: 8, after: 600 });
+    b.steer("Keep it to three lines.", { after: 200 });
+    b.think("Reading today's merges.");
+    b.tool("git log --oneline --since=midnight", { ms: 500 });
+    b.say("Three PRs merged.");
+    b.retry({ ms: 30_000, attempts: 5 });
+    b.record("mux", "queued", { promptId: "prompt-storm-2", text: "Then post it.", client: "pane" }, 300);
+    b.say("A calmer retry line, a fixed clock, and a docs pass.");
+    b.turnEnd();
+    b.record("mux", "dequeued", { promptId: "prompt-storm-2" }, 50);
+    b.prompt("Then post it.", 50);
+    b.retry({ ms: 12_000, attempts: 3, after: 300 });
+    b.say("Posted.");
+    return b.turnEnd().build();
+  },
+
   "steer-mid-turn": () => {
     const b = sim(
       "steer-mid-turn",
