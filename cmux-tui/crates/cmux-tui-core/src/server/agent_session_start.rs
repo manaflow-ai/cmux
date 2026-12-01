@@ -60,13 +60,12 @@ use auto_mode::{
 };
 
 #[path = "agent_session_prewarm.rs"]
-mod prewarm;
+pub(crate) mod prewarm;
 pub(crate) use prewarm::chat_folder_prewarm_on;
 pub(super) use prewarm::prewarm;
 pub use prewarm::{
     AGENT_SESSION_PREWARM_CAPABILITY, AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY,
-    AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY, AGENT_SESSION_PREWARM_EARLY_CAPABILITY,
-    AGENT_SESSION_PREWARM_TRUST_CAPABILITY,
+    AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY, AGENT_SESSION_PREWARM_TRUST_CAPABILITY,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
