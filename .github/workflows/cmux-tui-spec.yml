@@ -109,6 +109,11 @@ on:
       - "webviews/src/agent-session/acpmux/rows/parity/**"
       - "webviews/test/fixtures/adopted-codex-turn.events.json"
       - "workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/machine-channel-warm-target.sh"
+      - "scripts/ci/prefetch-sparse-checkout.sh"
+      - "scripts/ci/toolchain-r2.sh"
+      - "scripts/cmux-next/gen-phone-lane-fields.py"
   # Every pull request (no paths): feat-cmux-next requires `clippy (changed cmux-tui
   # packages)`, and a required check must report. The `changes` job below says whether
   # the change touches a `push` path above; when it touches none, every job is skipped,
@@ -2322,7 +2327,23 @@ jobs:
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
         run: |
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
-          python3 "$RUNNER_TEMP/cmux-tui-clippy-changed.py" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" ${AUTOFIXED_OK:+--autofixed-ok "$AUTOFIXED_OK"}
+          # Parallel first, serial only after a kill (cmux-next-fast-gates.yml's compile does the same). At -j2 under the
+          # 10 GiB-a-job cap the kernel still SIGKILLed clippy-driver on `acpmux (lib test)` (post-merge run 46553659118,
+          # job 142323784634, 01Z 2026-12-01), a red with no lint or compile error. After "the compiler was killed" the
+          # same command runs again at -j1, where cargo finds every unit the first pass finished fresh. No step bound
+          # here: both passes share the job's CLIPPY_JOB_MINUTES.
+          set +e
+          export CMUX_CLIPPY_SEED_MARKER_KEEP=1
+          log="$RUNNER_TEMP/cmux-tui-clippy.log"
+          python3 "$RUNNER_TEMP/cmux-tui-clippy-changed.py" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" ${AUTOFIXED_OK:+--autofixed-ok "$AUTOFIXED_OK"} 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+          if [[ $rc -ne 0 && "${CARGO_BUILD_JOBS:-0}" != 1 ]] && grep -q "the compiler was killed" "$log"; then
+            echo "::notice title=cmux-tui clippy::a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); running the rest at -j1"
+            echo "- cmux-tui clippy: a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores}; the rest ran at -j1" >> "$GITHUB_STEP_SUMMARY"
+            rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"
+            CARGO_BUILD_JOBS=1 python3 "$RUNNER_TEMP/cmux-tui-clippy-changed.py" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" ${AUTOFIXED_OK:+--autofixed-ok "$AUTOFIXED_OK"}; rc=$?
+          fi
+          if [[ -n "$CLIPPY_SEED_DIR" ]]; then rm -f -- "$CLIPPY_SEED_DIR/.cmux-clippy-workspace-seed"; fi
+          exit $rc
 
       # A red clippy step is a compile red or a killed compiler (lints never fail it), so the check is already red.
       # The ratchet and the frame work contracts below then build the same packages again for no verdict: in 16

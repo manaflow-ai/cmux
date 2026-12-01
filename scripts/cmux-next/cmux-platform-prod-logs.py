@@ -6,7 +6,7 @@ Workers Logs query against cmux-platform-production (its deploy credential has n
 cmux-platform Workers live in the same account as cmux-api (cmux-platform-production binds cmux-api's Durable
 Objects by script name), so this reads them with cmux-api-prod-logs.yml's credential and its private store.
 
-The run log is PUBLIC: stdout contains only row_count and a private HQ issue pointer, as in cmux-api-prod-logs.py,
+The run log is PUBLIC: stdout contains only row_count and a private HQ comment pointer, as in cmux-api-prod-logs.py,
 whose private-store writer, hashing and typed projection this reuses. On top of it:
 - The service is one of SERVICES, exactly. Anything else refuses before a credential is read.
 - The id is one exact `vm_...` (a machine) or `team_...` (a team), else nothing is queried. An event belongs to it
@@ -171,6 +171,12 @@ PLATFORM_MSGS = frozenset({
     "cloud.image.follow.read_failed",
     "cloud.image.follow.seeded",
     "cloud.machine.bind",
+    # A machine list page whose meter and view work passed SLOW_LIST_MS (cmux-platform#2870 CloudCore.ts logSlowList):
+    # how many machines and the meter/views split, so a slow list reads as in-object work or as waiting before it.
+    "cloud.machine.list.slow",
+    # A Cloud read of 250 ms or more, timed by the Worker across its RPC (cmux-platform#3038 ReadTiming.ts): the wait
+    # before the object (input gate), its awaited work, and the reply, since the object's own clock reads 0.
+    "cloud.read.slow",
     # A guest still unbound two minutes into its create, read and maybe restarted (cmux-platform CloudCore
     # nudgeLateBinds): kept with its bind_probe projection and `kicked`.
     "cloud.machine.bind_late",
@@ -227,6 +233,9 @@ PLATFORM_MSGS = frozenset({
     "cloud.spare.claimed",
     "cloud.spare.gateway_read",
     "cloud.spare.hold_refused",
+    # cmux-platform#2882 (CloudDO.ts claimSpareCreate): a create no spare shape fits (pre_no_shape), with only the
+    # size it asked and how many of cpu/memory/disk it named, so the misses can be counted by shape.
+    "cloud.spare.no_shape",
     "cloud.spare.promotion_failed",
     "cloud.spare.ready_failed",
     "cloud.spare.ready_told",
@@ -516,13 +525,19 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # cloud.machine.exec_wake (cmux-platform#2791, CloudDO.ts execWake): the wake's budget, the machine's
                  # status before and after, and where it ended (running, a refusal step, or timeout:STEP).
                  "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN,
+                 # cloud.machine.list.slow (cmux-platform#2870): the page's machine count and its meter and view time.
+                 "machines": INT, "meter_ms": INT, "views_ms": INT,
+                 # cloud.read.slow (cmux-platform#3038): the wait before CloudDO, its work, and the reply.
+                 "wait_ms": INT, "in_ms": INT, "back_ms": INT,
                  # inference.gateway_token_stale (cmux-platform#2648): seconds past the token's expiry.
                  "stale_s": INT,
                  # "cloud mesh acl" (cmux-platform vmapi/Network.ts): a 429 backoff's member count, the VM API's budget
                  # tag and its retry-after, and a kept or adopted ACL's version and the members it leaves unreached, so
                  # a mesh whose every pass is refused names the limit it hits.
                  "vms": INT, "retry_after_s": INT, "acl_version": INT, "unreached": INT,
-                 "carried": INT}
+                 "carried": INT,
+                 # cloud.spare.no_shape (cmux-platform#2882): the size a create no spare shape fits asked for.
+                 "cpu": INT, "memory_mb": INT, "disk_mb": INT, "named": INT}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
@@ -1195,6 +1210,63 @@ def vm_event_line(e):
     return None
 
 
+# The forum Worker's failure rows (cmux-platform src/server/forum/Forum.ts, #2946 and #2965): `{"forum": "unavailable",
+# "leg": "auth" | "store" | "store 5NN", "cause": ...}` when a post answers 503 forum.unavailable, and
+# `{"forum": "auth_retry", "cause": ...}` when its auth leg threw once and was retried. They carry neither `msg` nor
+# `event`, so they were neither kept nor counted. The cause is an Error message or a JSON-encoded value: only its
+# leading plain words are kept (FORUM_CAUSE_WORD, stopping at the first word that is not one, at an id or a run of
+# hex/digits), with a hash tag of the whole cause so the same cause groups across rows.
+FORUM_ROWS = frozenset({"unavailable", "auth_retry"})
+FORUM_LEG = re.compile(r"^(?:auth|store|store [1-5]\d\d)$")
+FORUM_CAUSE_WORD = re.compile(r"^[A-Za-z][A-Za-z0-9'.,:;()_/-]{0,31}$|^\d{1,5}[.,:;)]?$")
+FORUM_CAUSE_WORDS_MAX = 16
+FORUM_CAUSE_CHARS_MAX = 160
+
+
+def forum_line(e):
+    """The event's forum failure row (`{"forum": "unavailable" | "auth_retry", ...}`, no `msg` or `event`), if any."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source")):
+        j = cand
+        if isinstance(cand, str):
+            try:
+                j = json.loads(cand)
+            except ValueError:
+                continue
+        if isinstance(j, dict) and "msg" not in j and "event" not in j and j.get("forum") in FORUM_ROWS:
+            return j
+    return None
+
+
+def forum_cause(cause):
+    """The cause's leading plain words (never an id, a hex or digit run, a URL or a quoted value), or None."""
+    if not isinstance(cause, str):
+        return None
+    words = []
+    for word in cause.split()[:FORUM_CAUSE_WORDS_MAX]:
+        if not FORUM_CAUSE_WORD.match(word) or base.ID_LIKE.search(word):
+            break
+        if len(" ".join(words + [word])) > FORUM_CAUSE_CHARS_MAX:
+            break
+        words.append(word)
+    return " ".join(words) or None
+
+
+def forum_row(j):
+    out = {"forum": j["forum"]}
+    leg = j.get("leg")
+    if leg is not None:
+        out["leg"] = leg if isinstance(leg, str) and FORUM_LEG.match(leg) else "other"
+    cause = j.get("cause")
+    if cause is None:
+        out["cause"] = None
+    else:
+        text = forum_cause(cause)
+        if text is not None:
+            out["cause"] = text
+        out["cause_tag"] = base.tag(cause)
+    return out
+
+
 # cloud.spare.promotion_failed (cmux-platform#2318 CloudDO.spareFailedPromotion): a spare taken out of its person's pool
 # because its bind's edge name check stayed unresolved, with the image it booted. Only the image's build revision (its
 # first run of 8 lowercase hex, a cmux commit such as 2d3eba54) is kept, so the cold-start tables count bad spares per
@@ -1365,6 +1437,29 @@ MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TO
 OWNER_KINDS = frozenset({"ours", "user"})
 
 
+# machine.reap_stranded (cmux-platform Reaper.ts strandedHold): the guest's stranded count and its split into git work
+# and session-history files, as ints and has_* flags, so a `count` reads how many held VMs had each with no id. In
+# warn mode the reaper deletes right after the line, so each line is one VM. The paths (file names) are dropped.
+# Leo, 2026-11-25: "what if data gets stranded?" (RFD 0218 rollout step 1: VMs with count>0, git vs histories).
+REAP_STRANDED_FIELDS = {"team": ID, "machine": ID, "vm": ID, "mode": TOKEN, "why": TOKEN}
+REAP_STRANDED_COUNTS = ("count", "git", "histories")
+
+
+def reap_stranded(j):
+    """machine.reap_stranded's typed projection: tagged ids, mode, why, the three counts and a flag for each > 0."""
+    out = {"msg": "machine.reap_stranded"}
+    for k, kind in REAP_STRANDED_FIELDS.items():
+        v = base.typed(kind, j.get(k))
+        if v is not None:
+            out[k] = v
+    for k in REAP_STRANDED_COUNTS:
+        v = base.typed(INT, j.get(k))
+        if v is not None:
+            out[k] = v
+            out[f"has_{k}"] = v > 0
+    return out
+
+
 def machine_event(j):
     """The kept fields of a MACHINE_EVENTS line: its event, tagged ids, fixed words and ints only."""
     out = {"event": j["event"]}
@@ -1396,6 +1491,8 @@ def public_log(j):
         return machine_event(j), None
     if "msg" not in j and j.get("event") in CENSUS_EVENTS:
         return census_event(j), None
+    if "msg" not in j and "event" not in j and j.get("forum") in FORUM_ROWS:
+        return forum_row(j), None
     msg = j.get("msg")
     if not isinstance(msg, str) or msg not in PLATFORM_MSGS:
         return None, "unlisted"
@@ -1403,6 +1500,8 @@ def public_log(j):
         return idle_kept(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
+    if msg == "machine.reap_stranded":
+        return reap_stranded(j), None
     out = {"msg": msg}
     for k, kind in PUBLIC_FIELDS.items():
         if k in j:
@@ -1618,6 +1717,8 @@ def line(e, counts=None):
     j = base.console_line(e)
     if j is None:
         j = vm_event_line(e)
+    if j is None:
+        j = forum_line(e)
     text = vm_text_line(e) if j is None else None
     if j is not None or text is not None:
         log, why = public_log(j) if j is not None else vm_log(text)
@@ -1786,7 +1887,7 @@ def window_needle(needles):
         return None
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS):
+            or needle in CENSUS_EVENTS or needle in FORUM_ROWS):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -1808,7 +1909,7 @@ COUNT_SPLIT_MIN_MINUTES = 5
 def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg literals."""
     return (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in VM_MSGS)
+            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS)
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):

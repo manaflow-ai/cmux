@@ -3208,6 +3208,16 @@
       "title" : "Status Icons",
       "type" : "string"
     },
+    "appearance.statusIndicator.pulse" : {
+      "default" : "smooth",
+      "description" : "How a pulsing status dot fades. Stepped holds, then dims in even steps.",
+      "enum" : [
+        "smooth",
+        "stepped"
+      ],
+      "title" : "Pulse",
+      "type" : "string"
+    },
     "appearance.statusIndicator.showAgentWorkingOnTabs" : {
       "default" : true,
       "description" : "Three dots take the tab's icon place while an agent works.",
@@ -4162,6 +4172,20 @@
       "default" : "auto",
       "description" : "The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine.",
       "title" : "Default Image",
+      "type" : "string"
+    },
+    "cloud.defaultMachineSize" : {
+      "default" : "auto",
+      "description" : "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max.",
+      "enum" : [
+        "auto",
+        "sm",
+        "md",
+        "lg",
+        "xl",
+        "2xl"
+      ],
+      "title" : "Default Machine Size",
       "type" : "string"
     },
     "cloud.newWorkspaceFolder" : {

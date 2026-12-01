@@ -46,11 +46,14 @@ public final class SidebarModel {
     @ObservationIgnored private var storedSections: [SidebarSection] { didSet { contentRevision &+= 1 } }
     /// The settled chats of `contentRevision` (`settledChats()`): one Rust call per change of the rows, not per layout.
     @ObservationIgnored var settleCache: (revision: UInt64, settled: Set<WorkspaceID>)?
-    /// Each row's base content across layout passes (``RowContentCache``): a relayout for one row remakes only that row.
+    @ObservationIgnored var parentTitlesCache: (revision: UInt64, parents: [WorkspaceID: WorkspaceID], titles: [WorkspaceID: String])? // `parentTitles(_:)`
+    /// Each row's base content, and Rust's fold and machine-mark replies, across layout passes (``RowContentCache``,
+    /// ``RustReplyCache``): a relayout for one row remakes only that row and asks Rust only for its list.
     let rowContents = RowContentCache()
-    /// The latest document projection before user customization. Keeping this
-    /// source lets a live settings reload restore sections or rows that were
-    /// hidden by the previous value.
+    let listRules = RustReplyCache<ListRule, ListReply>()
+    let machineMarks = RustReplyCache<RustSidebarModel.MachinesRequest, RustSidebarModel.Machines>()
+    /// The latest document projection before user customization. Keeping this source lets a live settings reload restore
+    /// sections or rows that were hidden by the previous value.
     @ObservationIgnored private var sourceSections: [SidebarSection]
     // Content updates stay O(changed rows). Apply them to the source only
     // when a structural/configuration change already needs a projection.
@@ -164,8 +167,7 @@ public final class SidebarModel {
     @ObservationIgnored public var closeSuccessor = SidebarCloseSuccessor()
     /// Every workspace a selection can hold, as drawn: the pinned tiles too (`SidebarListView.selectionOrder`).
     @ObservationIgnored public var drawnSelectionOrder: () -> [WorkspaceID] = { [] }
-    /// Multi-selection (Cmd/Shift-click). Always contains `activeWorkspaceID`
-    /// when that is set.
+    /// Multi-selection (Cmd/Shift-click). Always contains `activeWorkspaceID` when that is set.
     public var selection: Set<WorkspaceID> = []
     /// Where a Shift range starts: the row last clicked, Cmd-clicked in or
     /// moved to without Shift. Shift+Arrow and Shift-click select from it to
@@ -204,8 +206,7 @@ public final class SidebarModel {
         get { if case .workspace(let id)? = selectedItem { id } else { nil } }
         set { selectedItem = newValue.map(SidebarItem.workspace) }
     }
-    /// Profiles in order (the bar at the bottom center). The bar hides
-    /// while there is at most one.
+    /// Profiles in order (the bar at the bottom center). The bar hides while there is at most one.
     public var profiles: [SidebarProfile] = []
     /// The profile this window shows.
     public var activeProfileID: ProfileKey?
@@ -438,13 +439,6 @@ public final class SidebarModel {
     @ObservationIgnored public var agentSignatures: SidebarAgentSignatures?
     /// Posted when favicons arrived: every list draws its link rows again.
     public static let itemFaviconsChanged = Notification.Name("cmux.sidebar.itemFaviconsChanged")
-
-    /// Every workspace in visual order.
-    public var allWorkspaces: [SidebarWorkspace] { sections.flatMap(\.workspaces) }
-    /// The rows a position-based pick (Cmd+1…9, next/previous sidebar tab,
-    /// select first/last, arrow keys) may land on: every row but
-    /// placeholders, which are no workspace yet.
-    public var selectableWorkspaces: [SidebarWorkspace] { allWorkspaces.filter { !$0.rowState.isPending } }
 
     /// Workspace `id`'s row, its first listing in visual order: O(1) through `rowIndex` (built once per structural set),
     /// never a walk of every row. A drag reads it each move for the dragged rows and their parents, hover cards and row
@@ -884,7 +878,7 @@ public final class SidebarModel {
         (o.showsColors, o.colorIndicator) = (showsColors, colorIndicator)
         o.flattensMachines = !groupsByComputer
         let listed = sections.compactMap(\.machine)
-        if let machines = RustSidebarModel.listMachines(listed, attention: listed.map { Strings.attentionStatus($0.status) != nil },
+        if let machines = RustSidebarModel.listMachines(listed, cache: machineMarks, attention: { Strings.attentionStatus($0) != nil },
                                                          groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine) {
             for at in machines.statusLabelsAt where listed.indices.contains(at) {
                 o.machineStatusLabels[listed[at].id] = Strings.attentionStatus(listed[at].status)
@@ -905,7 +899,7 @@ public final class SidebarModel {
     /// layout (`listOptions`) and the Cmd-1…9 order (`itemOrder`) both start from these, so a digit counts the rows drawn.
     func rowOptions() -> SidebarLayoutOptions {
         var o = SidebarLayoutOptions()
-        o.rowContents = rowContents
+        (o.rowContents, o.listRules) = (rowContents, listRules)
         o.filterMatches = filterMatches
         (o.workspacesAsTabs, o.foldsDone, o.rowLimit) = (SidebarTunables.workspacesAsTabsOn, true, SidebarTunables.rowLimit)
         // Projects and Recents lists a group's first rows and "Show N more", as ChatGPT lists a project's chats.

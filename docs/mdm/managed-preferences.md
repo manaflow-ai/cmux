@@ -123,6 +123,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `cloud.newWorkspaceFolder` | string | `"inherit"` | `inherit`, `empty` | New Cloud Workspaces Start In. Current Folder copies your git working copy to the new machine. |
 | `cloud.useMyGitHubLogin` | boolean | `true` |  | Use My GitHub Login on Cloud Machines. Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine. |
 | `cloud.defaultImage` | string | `"auto"` |  | Default Image. The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine. |
+| `cloud.defaultMachineSize` | string | `"auto"` | `auto`, `sm`, `md`, `lg`, `xl`, `2xl` | Default Machine Size. The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max. |
 | `cloud.agentsStartWithoutAsking` | boolean | `true` |  | Let Agents Use Cloud Without Asking. Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this. |
 | `cloud.turnCheckpoints` | boolean | `false` |  | Save a Checkpoint Before Each Cloud Chat Turn. Back to Before This Turn restores the machine in seconds. Keeps the newest few. |
 | `cloud.addFolderLive` | boolean | `true` |  | Add Folders to Running Cloud Chats. Sources shows Add Folder, and a folder an agent asks for joins its chat. Copies are read-only; secret files never go. |
@@ -390,6 +391,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `appearance.surfaces.editor.opacity` | real |  | 0 to 1 | Code Editor Opacity |
 | `appearance.statusIndicator.style` | string | `"arc"` | `arc`, `native`, `dot`, `braille`, `none` | Style. How sidebar rows, tabs and panes show work in progress. |
 | `appearance.statusIndicator.animation` | string | `"animated"` | `animated`, `static` | Status Indicators. Static draws a still, distinct shape for each state. Reduce Motion always uses Static. |
+| `appearance.statusIndicator.pulse` | string | `"smooth"` | `smooth`, `stepped` | Pulse. How a pulsing status dot fades. Stepped holds, then dims in even steps. |
 | `appearance.statusIndicator.iconSet` | string | `"codex"` | `codex`, `current`, `still`, `symbols`, `symbolsOutline`, `pips`, `rings`, `badges`, `signs`, `shapes`, `bars`, `letters` | Status Icons. The marks for agent working, blocked, done and error on sidebar rows, tabs and badges. |
 | `appearance.statusIndicator.size` | real | `1` | 0.5 to 1.5 | Size |
 | `appearance.statusIndicator.thickness` | real | `1.5` | 0.5 to 4 | Line Width |

@@ -275,9 +275,13 @@ function workedUnderNextPrompt(before: readonly AcpmuxRow[], after: readonly Acp
 /// watches (Leo, 2026-11-22: "the crazy [very] stupid folding animations somehow replay even though
 /// these messages had already been seen by me"). The transcript draws that end in place, like a turn
 /// that ended while the page was away (VirtualTranscript.tsx `turnEnds`).
-export function drawsCopy(snapshot: Pick<AcpmuxSnapshot, "chatAttached" | "drewKeptTail" | "connection">): boolean {
+export function drawsCopy(
+  snapshot: Pick<AcpmuxSnapshot, "chatAttached" | "drewKeptTail" | "connection" | "peerCopy">,
+): boolean {
   if (snapshot.chatAttached === true) return false;
-  return snapshot.drewKeptTail === true || snapshot.connection.startsWith("connecting");
+  return (
+    snapshot.drewKeptTail === true || snapshot.peerCopy !== undefined || snapshot.connection.startsWith("connecting")
+  );
 }
 
 /// A row drawn at the swap: its top in the view, and its copy when the swap removes it.
@@ -591,7 +595,7 @@ function settle(thread: HTMLElement): { ms: number; easing: string } {
 /// The turn-end fold's clock at the house settle token (ms). Leo, 2026-11-29: "when your stream your
 /// reply and tool calls fold that animation i think needs to be faster. it's jarring right now"; on
 /// the settle's 180 ms the work's rows kept moving for a beat after the reply had landed.
-export const TURN_END_PACE_MS = 120;
+export const TURN_END_PACE_MS = 120; // motion-allow: the fold's own pace, deliberately faster than the 180 ms settle (Leo, 2026-11-29)
 /// Sets the fold's pace (ms) on the transcript or any element over it (the gallery's pace variants).
 export const TURN_END_PACE_ATTR = "data-turn-end-pace";
 
@@ -726,23 +730,48 @@ function searchFoldTiming(
 /// `text-tool`, end step, 208 ms in).
 const GROW_WINDOW_MS = 3 * FRAME_MS;
 
-/// Ends `fold` at once, drawn where it lands: animations finish, copies go.
+/// Ends `fold` at once, drawn where it lands: copies go, animations finish.
 export function settleTurnEnd(thread: HTMLElement | null, fold: TurnEndFold | undefined): void {
   if (!fold) return;
   fold.done = true;
   clearTimeout(fold.timer);
   fold.stop?.();
   fold.stop = undefined;
-  for (const animation of fold.animations) animation.finish();
-  fold.animations.clear();
+  // Remove copies and the fold attribute before finishing animations so a throwing `finish()`
+  // (e.g. InvalidStateError on a detached/suspended animation) can never leave copies behind
+  // over the transcript or skip `release` / `ended`.
   for (const copy of fold.copies) copy.remove();
   fold.copies.clear();
+  thread?.removeAttribute(TURN_END_ATTR);
+  for (const animation of fold.animations) {
+    try {
+      animation.finish();
+    } catch {
+      try {
+        animation.cancel();
+      } catch {
+        // Ignore already-detached animations.
+      }
+    }
+  }
+  fold.animations.clear();
   fold.release?.();
   fold.release = undefined;
-  thread?.removeAttribute(TURN_END_ATTR);
   const ended = fold.ended;
   fold.ended = undefined;
   ended?.();
+}
+
+/// Settles `fold` immediately if its document becomes hidden (e.g. switching away from a Cloud chat
+/// whose page stays alive/frozen rather than being released by hibernation): copies are removed before
+/// the renderer freezes, never paused mid-fold over the final reply.
+function endOnHidden(thread: HTMLElement, fold: TurnEndFold): () => void {
+  const doc = thread.ownerDocument;
+  const onVisibility = () => {
+    if (doc.visibilityState === "hidden") settleTurnEnd(thread, fold);
+  };
+  doc.addEventListener("visibilitychange", onVisibility);
+  return () => doc.removeEventListener("visibilitychange", onVisibility);
 }
 
 /// The reader's own scroll ends a fold in flight (cmuxterm-hq docs/design/transcript-animation-rules.md,
@@ -1160,12 +1189,14 @@ function playReplace(
   });
   // A reader scroll ends the swap at once, as it ends `playTurnEnd`'s fold (rule 4): rows drawn where they land, copies gone. Otherwise the `scroll` pass below would read it as a new place for every row (key is a top in the view) and restart wipes (motion gate `offscreen-start` residual). Registered first so the swap settles before that pass: `settleTurnEnd` removes the pass's listener, and a listener removed during dispatch isn't called. The view's own scroll (bottom pinned) still reaches the pass and plays on from the same clock.
   const unscroll = endOnReaderScroll(thread, scroller, fold);
+  const unhide = endOnHidden(thread, fold);
   scroller?.addEventListener("scroll", pass, { passive: true });
   fold.stop = () => {
     if (firstFrame !== undefined) View?.cancelAnimationFrame(firstFrame);
     observer?.disconnect();
     scroller?.removeEventListener("scroll", pass);
     unscroll();
+    unhide();
     for (const name of READER_GESTURES) page.removeEventListener(name, gesture, true);
   };
   arm();
@@ -2257,11 +2288,13 @@ export function playTurnEnd(
   };
   scroller?.addEventListener("scroll", onScroll, { passive: true });
   const unscroll = endOnReaderScroll(thread, scroller, fold);
+  const unhide = endOnHidden(thread, fold);
   fold.stop = () => {
     if (firstFrame !== undefined) View?.cancelAnimationFrame(firstFrame);
     observer?.disconnect();
     scroller?.removeEventListener("scroll", onScroll);
     unscroll();
+    unhide();
   };
   // A hidden page suspends animations: nothing of the fold outlasts its length.
   arm(lead);

@@ -23,7 +23,7 @@ import { agentDisplayName, picksOwnModel } from "./agents";
 import { agentKey } from "../shared/agentKey";
 import { isDefaultChoice } from "./defaultChoice";
 import { CheckIcon, ChevronIcon, SearchIcon } from "./ComposerPickers";
-import { PICKER_LABELS, nearestLevel } from "./composerPickerModel";
+import { PICKER_LABELS, nearestLevel, readableShortName } from "./composerPickerModel";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { FORK_ICON } from "./icons/forkIcon";
 import { Icon } from "./icons/Icon";
@@ -46,7 +46,7 @@ import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
-import { type QuickFamily, type QuickModel, hostTabBrand } from "./quickModelMenuModel";
+import { type QuickFamily, type QuickModel, familyTabs, hostTabBrand, leadRoute } from "./quickModelMenuModel";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
 import { PickerChoiceGroup } from "./PickerChoiceGroup";
@@ -156,7 +156,9 @@ function sectionsFor(
     return [
       {
         id: model.id,
-        name: defaultChoice ? translate("picker.default", {}, lang) : model.shortName || model.name || model.id,
+        name: defaultChoice
+          ? translate("picker.default", {}, lang)
+          : readableShortName(model.shortName) || model.name || model.id,
         ...(defaultChoice ? { defaultChoice: true } : {}),
         ...(model.family ? { family: model.family } : {}),
         ...(model.unavailable ? { unavailable: model.unavailable, codexUpdateVersion: model.codexUpdateVersion } : {}),
@@ -717,6 +719,20 @@ export function ModelPicker(props: ModelPickerProps) {
     });
     return true;
   };
+  /// Install for a missing harness: the composer's in-place setup with no model (a pick of none).
+  const installHere = useCallback(
+    (owner: HarnessChoice) =>
+      pickerState(owner) === undefined && onSetUpPick
+        ? () =>
+            onSetUpPick({
+              harness: owner.acpmuxHarness ?? owner.id,
+              name: owner.name,
+              model: "",
+              notInstalled: owner.notInstalled === true,
+            })
+        : undefined,
+    [pickerState, onSetUpPick],
+  );
   const t = useT();
   const showChipIcon = useModelChipIcon();
   // The Default row's name follows the pane language (`sectionsFor`), so model rows do too.
@@ -921,9 +937,23 @@ export function ModelPicker(props: ModelPickerProps) {
       // searchModels' matches, in its order, from the index's keys (nothing per model per key).
       for (const row of searchIndex.find(parsed)) owner.set(row.model, row.entry);
     } else if (starredView) {
-      for (const entry of harnesses)
-        if (!entry.folder && !needsSetup(entry))
-          for (const model of choicesFor(entry, lang)) if (favorites.has(model.id)) owner.set(model, entry);
+      const picked: { model: ModelChoice; entry: HarnessChoice; running: boolean }[] = [];
+      const seen = new Map<string, number>();
+      for (const entry of harnesses) {
+        if (entry.folder || needsSetup(entry)) continue;
+        const running = entry.ids.includes(harness ?? "");
+        for (const model of choicesFor(entry, lang)) {
+          if (!favorites.has(model.id)) continue;
+          const at = seen.get(model.id);
+          if (at === undefined) {
+            seen.set(model.id, picked.length);
+            picked.push({ model, entry, running });
+          } else if (running && !picked[at]!.running) {
+            picked[at] = { model, entry, running };
+          }
+        }
+      }
+      for (const { model, entry } of picked) owner.set(model, entry);
     } else if (selected && listsModels(selected)) {
       // Every model past the top ones folds under More models until opened (cx-jqkx, cx-espus).
       const { latest, older } = shownSections(selected, runsHere, lang);
@@ -1322,17 +1352,6 @@ export function ModelPicker(props: ModelPickerProps) {
       ),
     );
     const list: QuickFamily[] = [];
-    // A harness whose probe failed lends no stale rows to Starred, unless it runs the chat.
-    const stale = (entry: HarnessChoice) => staleHere(entry) && !entry.ids.includes(harness ?? "");
-    const starred = startable
-      .filter((entry) => !needsSetup(entry) && !stale(entry))
-      .flatMap((entry) =>
-        groupChoices(
-          choicesFor(entry, lang).filter((model) => favorites.has(model.id)),
-          entry.ids.includes(harness ?? "") ? props.model : undefined,
-        ).map((model) => row(entry, model)),
-      );
-    if (starred.length) list.push({ id: STARRED, name: starredText, starred: true, models: starred, more: [] });
     for (const entry of startable) {
       const signInNote = signInNoteFor(entry);
       const signInAction = signInActionFor(entry);
@@ -1358,8 +1377,11 @@ export function ModelPicker(props: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(unavailableHere ? { note: unavailableText } : {}),
-        ...(missing ? { note: t("harnesses.notInstalled") } : {}),
-        ...(missing && onAddAgent ? { setUp: onAddAgent } : {}),
+        ...(missing ? { note: t("harnesses.notInstalled"), notInstalled: true } : {}),
+        // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
+        // look again, sign in), with no model picked yet: the tab then lists its models
+        // (cmux#68911: a started chat had no Install at all, only "Not installed").
+        ...(missing && (installHere(entry) ?? onAddAgent) ? { setUp: (installHere(entry) ?? onAddAgent)! } : {}),
         ...(signInNote ? { note: signInNote } : {}),
         ...(pickerState(entry) === "unsupported" ? { cloudSoon: true } : {}),
         ...(locked ? { locked: true, cloudReason: signInNote } : {}),
@@ -1376,9 +1398,10 @@ export function ModelPicker(props: ModelPickerProps) {
     }
     // One tab per model family (QuickModelMenu's familyTabs): entries running one brand's models are
     // routes of its tab, chosen in the menu's Account row.
+    const running = harness ?? current?.id;
     const rail = railByHarness(
       list,
-      harness ?? current?.id,
+      running,
       props.profiles,
       (id) => signedOut?.[id] !== undefined,
       cloudServed
@@ -1405,18 +1428,48 @@ export function ModelPicker(props: ModelPickerProps) {
           }
         : undefined,
     );
-    if (cloudServed || !forkTargets || !forkHarnesses) return rail;
     // A started chat lists models of its own harness and each profile Continue In… can take (Leo
     // 2026-11-06: "Everybody wants to see the models"), including launch profiles expanded from a folded
     // catalog family; a pick of another's is held for the next message, never a fork now.
-    const takes = (id: string) => id === current?.id || forkTargets.has(id);
-    return rail.flatMap((family): QuickFamily[] => {
-      if (family.starred) {
-        const models = family.models.filter((model) => takes(model.family));
-        return models.length ? [{ ...family, models }] : [];
+    const filterFork = !cloudServed && !!forkTargets && !!forkHarnesses;
+    const takes = (id: string) => id === current?.id || !!forkTargets?.has(id);
+    const visibleRail = filterFork ? rail.filter((family) => takes(family.id)) : rail;
+    // Deduplicate Starred across routes of the same family (and harnesses sharing a model id),
+    // preferring the chat's running harness, then each family tab's lead route, while keeping rail order.
+    const tabs = familyTabs(visibleRail);
+    const leadIds = new Set(tabs.map((tab) => leadRoute(tab, running).id));
+    const tabOf = new Map(tabs.flatMap((tab) => tab.routes.map((route) => [route.id, tab.key] as const)));
+    // A harness whose probe failed lends no stale rows to Starred, unless it runs the chat.
+    const stale = (entry: HarnessChoice) => staleHere(entry) && !entry.ids.includes(harness ?? "");
+    const starred: QuickModel[] = [];
+    const seenStarred = new Map<string, { index: number; rank: number }>();
+    for (const entry of startable) {
+      if (needsSetup(entry) || stale(entry) || (filterFork && !takes(entry.id))) continue;
+      const isRunning = entry.ids.includes(harness ?? "");
+      const rank = isRunning ? 2 : leadIds.has(entry.id) ? 1 : 0;
+      const tabKey = tabOf.get(entry.id);
+      const grouped = groupChoices(
+        choicesFor(entry, lang).filter((model) => favorites.has(model.id)),
+        isRunning ? props.model : undefined,
+      ).map((model) => row(entry, model));
+      for (const model of grouped) {
+        const keys = [model.id];
+        if (tabKey && !model.provider) keys.push(`${tabKey}\u0000${model.name}`);
+        const existing = keys.map((key) => seenStarred.get(key)).find((hit) => hit !== undefined);
+        if (!existing) {
+          const slot = { index: starred.length, rank };
+          starred.push(model);
+          for (const key of keys) seenStarred.set(key, slot);
+        } else if (rank > existing.rank) {
+          starred[existing.index] = model;
+          existing.rank = rank;
+          for (const key of keys) seenStarred.set(key, existing);
+        }
       }
-      return takes(family.id) ? [family] : [];
-    });
+    }
+    return starred.length
+      ? [{ id: STARRED, name: starredText, starred: true, models: starred, more: [] }, ...visibleRail]
+      : visibleRail;
   }, [
     modelsNeeded,
     quick,
@@ -1438,6 +1491,7 @@ export function ModelPicker(props: ModelPickerProps) {
     staleHere,
     pickerState,
     onAddAgent,
+    installHere,
     favorites,
     starredText,
     harness,

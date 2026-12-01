@@ -232,8 +232,15 @@ import { thumbMotion } from "./conversation/thumbMotion.experiment";
 import { editableTarget, wheelScrollsDown } from "./conversation/wheelChain";
 import { heightLeftAbove, type NewerReserve, newerReserve, rowsReplaced } from "./conversation/newerReserve";
 import { OlderAhead } from "./conversation/olderAhead";
-import { type OlderReserve, olderReserve } from "./conversation/olderReserve";
-import { floorEnd, type HeldRoom, roomUnder, type TailBase } from "./conversation/roomUnder";
+import { type OlderReserve, olderReserve, roomWithLeftAbove } from "./conversation/olderReserve";
+import {
+  floorEnd,
+  HELD_ROOM_QUIET_MS,
+  type HeldRoom,
+  heldBlank,
+  roomUnder,
+  type TailBase,
+} from "./conversation/roomUnder";
 import { type ChatOpen, type ChatRows, drawnKey, happenedAfterOpen, openChat } from "./conversation/openBreakpoint";
 import { hasPromptTops, keepPromptTops, knownPromptTop } from "./conversation/transcriptHeights";
 import { pageDrawn } from "../../pages/shared/drawnAway";
@@ -782,6 +789,7 @@ function TranscriptView({
   expanded,
   registry: givenRegistry,
   readOnly = false,
+  rehearsal = false,
   canLoadOlder = false,
   historyFrom,
   canLoadNewer = false,
@@ -987,6 +995,10 @@ function TranscriptView({
   /// For a reader who may not act (shared chat guest, conversation/readOnly.ts): rows come from
   /// `readOnlyRegistry` unless a registry is given, and no row draws an owner's control.
   readOnly?: boolean;
+  /// The spare page's offscreen warm-up (spareRehearsal.tsx), never shown: its mount is not the page's
+  /// transcript, so the flicker log does not count it (every New Tab page logged `transcript-mount n: 2`,
+  /// a remount that never happened) and the launch span does not end on it.
+  rehearsal?: boolean;
   /// Room kept at the column's right for the computer use live preview (`--cv-inset-end`,
   /// computerUse/computerUsePreview.ts): rows lay out that much narrower.
   endReserve?: number;
@@ -1322,6 +1334,8 @@ function TranscriptView({
     });
   }, []);
   const transcriptMounted = useRef(true);
+  // Read once, by the mount effect (`rehearsal`).
+  const rehearsalAtMount = useRef(rehearsal);
   /// The offset and follow state the last commit drew at (written in layout).
   const drewScroll = useRef<{ top: number; following: boolean } | undefined>(undefined);
   const scrollPacer = useRef<ReturnType<typeof createScrollPacer> | undefined>(undefined);
@@ -1461,7 +1475,7 @@ function TranscriptView({
       node: () => (transcriptMounted.current ? ref.current : null),
     });
     // Flicker detector's remount count (flickerLog.ts): a second mount on one page is a remount.
-    noteTranscriptMount();
+    if (!rehearsalAtMount.current) noteTranscriptMount();
     return () => {
       transcriptMounted.current = false;
       scrollPacer.current?.cancel();
@@ -3669,6 +3683,17 @@ function TranscriptView({
   const [roomGone, setRoomGone] = useState<
     { sessionId?: string; firstId: string; room: number; end: number } | undefined
   >();
+  // A chat whose rows were drawn at the view's foot (shorter than the view, older history still to load)
+  // keeps them there for as long as it is shown, also once nothing older is left. Decided from
+  // `canLoadOlder` alone, a short chat whose open page was cut (the open's 16 KB page, direct.ts
+  // FIRST_PAGE_BYTES) drew at the foot, and when the rest of its history landed every row dropped to the
+  // view's top (Austin, 2026-11-29: "it starts from the bottom, it loads up, and then it just shifts all
+  // the way to the top"; test/chat-load-no-jump-browser.test.ts). A chat never drawn there (a new chat)
+  // keeps its rows at the top.
+  const [footSession, setFootSession] = useState<string | undefined>();
+  if (canLoadOlder && rows.length > 0 && sessionId !== undefined && footSession !== sessionId)
+    setFootSession(sessionId);
+  const anchorsAtFoot = canLoadOlder || (sessionId !== undefined && footSession === sessionId);
   // The view's height and saved place for a cold open's estimate (`roughAbove`), read without becoming inputs.
   const coldView = useRef({ height, openAt });
   coldView.current = { height, openAt };
@@ -3934,13 +3959,7 @@ function TranscriptView({
     if (last && last.sessionId === sessionId && canLoadNewer && rowsReplaced(last.rows, rows))
       nextOlderRoom = undefined;
     else if (leftAbove > 0 && nextOlderRoom)
-      nextOlderRoom = {
-        ...nextOlderRoom,
-        room: nextOlderRoom.room + leftAbove,
-        end: nextOlderRoom.end + leftAbove,
-        height: nextOlderRoom.height,
-        unseeded: undefined,
-      };
+      nextOlderRoom = roomWithLeftAbove(nextOlderRoom, leftAbove, placed.totalHeight - placedOrigin);
     // Gone until a page lands above the first row (a new first row), then re-estimated from that page's rows.
     const gone =
       canLoadOlder && roomGone && roomGone.sessionId === sessionId && rows[0]?.id === roomGone.firstId
@@ -3974,9 +3993,10 @@ function TranscriptView({
     // A first page shorter than the view, with older history still to load, sits at the view's foot from its
     // first paint, where the end-pinned view puts it once the older room arrives. Drawn from the top, every
     // visible row dropped by the slack then (22 px in chat-open-breakpoint-harness; Leo, 2026-11-12: nothing
-    // visible moves after the first paint). A chat with nothing older keeps its rows at the top.
+    // visible moves after the first paint). A chat that started empty here (a new chat) keeps its
+    // rows at the top (`anchorsAtFoot`).
     const rowsHeight = placed.totalHeight - placedOrigin;
-    const footFill = canLoadOlder && height > 0 ? Math.max(0, height - rowsHeight) : 0;
+    const footFill = anchorsAtFoot && height > 0 ? Math.max(0, height - rowsHeight) : 0;
     // Only the part over the held room is the foot's: `giveRoomNearTop` never gives it up.
     const nextFootRoom = Math.max(0, footFill - reserved.reserve);
     const layout = placedWithOrigin(placed, Math.max(reserved.reserve, footFill));
@@ -4012,6 +4032,7 @@ function TranscriptView({
     attachmentView,
     scaledRowWidth,
     canLoadOlder,
+    anchorsAtFoot,
     height,
     earlier,
     promptCount,
@@ -5611,10 +5632,16 @@ function TranscriptView({
   // A fold copy no playing fold owns goes at the next commit (turnFold.ts `sweepFoldCopies`) and is flicker-logged: each fold removes its own copies at its end, so one found here was left behind. O(1) while the thread holds no copy (recorded where they go in).
   useLayoutEffect(() => {
     const end = turnEnd.current;
+    const fold = turnFold.current;
+    const foldActive = fold !== undefined && fold.until > 0;
     const taken = sweepFoldCopies(
       thread.current,
-      (copy) => (end?.done !== true && end?.copies.has(copy) === true) || foldGhosts.current.has(copy),
+      (copy) => (end?.done !== true && end?.copies.has(copy) === true) || (foldActive && foldGhosts.current.has(copy)),
     );
+    if (!foldActive && foldGhosts.current.size > 0) {
+      for (const ghost of foldGhosts.current) ghost.remove();
+      foldGhosts.current.clear();
+    }
     if (taken > 0) noteFoldCopyOrphan(taken, end === undefined ? "none" : end.done ? "settled" : "running");
   });
   // What this pass gave the room of the tray's open list (`trayHold`), and the rows it measured.
@@ -5631,6 +5658,49 @@ function TranscriptView({
     rowsSeen.current = measured.layout.totalHeight - (measured.layout.origin ?? 0);
     if (under.next.trayTaken) trayToggled.current = false;
   });
+  // Blank room a hold keeps under the last row (`heldBlank`: rows the running turn drew shorter, a tray
+  // line or notice that left) goes once rows and stack are still for HELD_ROOM_QUIET_MS, in one glide on
+  // the fold's clock: rows ease down to rest over the stack, as a collapse at the end does. Growth inside
+  // the window fills it first, so a swap that comes back moves nothing (issue 66758). Kept for the turn,
+  // it grew in steps while the turn waited and other sessions' messages came and were taken (Leo,
+  // 2026-11-30: "there's a super awkward jumpy increase in bottom space in these situtaions it just keeps
+  // making extraneous space"). The reader's held input waits; scrolled up, nothing goes.
+  const blank = following && !sessionSwitched ? heldBlank(under) : 0;
+  const giveHeldRoomBack = useStableCallback(() => {
+    const node = ref.current;
+    const rows = thread.current;
+    if (!node || !rows || !followingRef.current || jumpTarget.current !== undefined) return;
+    if (userScrollIntent(node).isHeld()) {
+      heldRoomTimer.current = setTimeout(giveHeldRoomBack, HELD_ROOM_QUIET_MS);
+      return;
+    }
+    const before = rows.getBoundingClientRect().top;
+    if (tailBase.current) tailBase.current = { ...tailBase.current, hold: 0 };
+    if (foldBase.current > dockTrayRef.current) foldBase.current = dockTrayRef.current;
+    const noticeLeft = noticeBaseRef.current > dockNoticeRef.current;
+    if (noticeLeft) noticeBaseRef.current = dockNoticeRef.current;
+    flushSync(() => {
+      if (noticeLeft) setNoticeBase(dockNoticeRef.current);
+      roomTaken();
+    });
+    const delta = before - rows.getBoundingClientRect().top;
+    if (Math.abs(delta) < 0.5 || !(foldMs(rows) > 0)) return;
+    if (transactionOn(rows)) {
+      threadTransaction(rows).move(delta, "held-room");
+      return;
+    }
+    rows.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], {
+      duration: foldMs(rows),
+      easing: foldMotion.easing(rows),
+      composite: "add",
+    });
+  });
+  const heldRoomTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (blank <= 0.5) return;
+    heldRoomTimer.current = setTimeout(giveHeldRoomBack, HELD_ROOM_QUIET_MS);
+    return () => clearTimeout(heldRoomTimer.current);
+  }, [blank, measured, dockSpace, dockTray, dockNotice, giveHeldRoomBack]);
   // Reader's wheel down at the end over a tray list opened on it: the room under the last row takes the list now, below the view, and the wheel scrolls into it (the view follows again at the end), so rows under the list are a scroll away, not a fold.
   useEffect(() => {
     const node = ref.current;
@@ -5662,16 +5732,33 @@ function TranscriptView({
     settleTurnFold(thread.current, fold, foldGhosts.current);
     turnFold.current = undefined;
   });
-  // Unmounted: the playing fold stops, releases its rows and copies.
-  useEffect(
-    () => () => {
-      settleTurnFold(thread.current, turnFold.current, foldGhosts.current);
+  // Unmounted or hidden: the playing fold stops, releases its rows and copies (a Cloud chat page
+  // stays alive/frozen rather than being released when hidden, so a fold must not freeze with ghosts
+  // still in the thread).
+  useEffect(() => {
+    const host = thread.current;
+    const ghosts = foldGhosts.current;
+    const doc = host?.ownerDocument ?? document;
+    const onVisibility = () => {
+      if (doc.visibilityState !== "hidden") return;
+      if (turnFold.current) {
+        settleTurnFold(thread.current, turnFold.current, ghosts);
+        turnFold.current = undefined;
+      }
+      if (ghosts.size > 0) {
+        for (const ghost of ghosts) ghost.remove();
+        ghosts.clear();
+      }
+    };
+    doc.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      doc.removeEventListener("visibilitychange", onVisibility);
+      settleTurnFold(host, turnFold.current, ghosts);
       turnFold.current = undefined;
-      for (const ghost of foldGhosts.current) ghost.remove();
-      foldGhosts.current.clear();
-    },
-    [],
-  );
+      for (const ghost of ghosts) ghost.remove();
+      ghosts.clear();
+    };
+  }, []);
   // After each commit, before paint: a placement under a disclosure plays its rows from where they
   // were drawn (O(mounted rows under the toggle), only while the flip's clock runs). Folds that move
   // rows themselves (turnFold.ts, turnEndFold.ts) land the flip at once, so no row plays two motions.
@@ -6707,7 +6794,7 @@ function TranscriptView({
         rowFlip.current = undefined;
         const threadNode = thread.current;
         const anchor = threadNode?.querySelector<HTMLElement>(
-          `:scope > .acpmux-row[data-row-id="${CSS.escape(rowId)}"]`,
+          `:scope > .acpmux-row[data-row-id="${cssEscape(rowId)}"]`,
         );
         if (!threadNode || !anchor || bottomStackFold.current || !(foldMs(anchor) > 0)) return;
         const moving = new Set(ids);

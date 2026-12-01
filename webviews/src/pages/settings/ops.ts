@@ -509,10 +509,8 @@ export type AccountsRow = {
   statusKind: "success" | "attention" | "neutral" | "quiet";
   busy: boolean;
   buttons: AccountsButton[];
-  linked: Array<{ id: string; label: string; state: string; healthy: boolean; busy: boolean }>;
   note: string | null;
   outcome: { kind: "success" | "neutral" | "danger" | "attention"; text: string } | null;
-  confirm: { text: string; confirm: string; cancel: string } | null;
   paste: { title: string; body: string; placeholder: string; buttons: AccountsButton[] } | null;
 };
 
@@ -768,6 +766,14 @@ export interface AllotmentView {
 
 export type AllotmentPosition = AllotmentDecision["position"];
 
+/** Answer of `cmux.settings.cloud.plan.get`: active team's Cloud plan limits for Default Machine Size. */
+export type CloudPlanLimits = {
+  plan_id: string | null;
+  max_cpu?: number | null;
+  memory_options_mb?: number[];
+  locked_memory_options_mb?: number[];
+};
+
 /** One Compute card gesture: up/down apply the decision's `to_commit_micros`; `hold` snoozes proposals 14 days; `auto` sets the mode. */
 /** No `action`: only the mode changes (Auto switch); commit and snooze are kept, like cloud.allotment.set. */
 /** `person_hold_seconds`: the team's hold; null clears it. */
@@ -876,6 +882,8 @@ export type ModelsState = {
   deviceTarget?: string | null;
   claudeLogin?: ClaudeLogin;
   cloudClaudeLogin?: ClaudeLogin;
+  cloudAntigravityLogin?: ClaudeLogin;
+  cloudGeminiLogin?: ClaudeLogin;
   /** Connect Claude's one-click run (`connectClaudeToken`): the app runs `claude setup-token`, opens the sign-in page in cmux's browser and saves the printed token, which the page never sees.
    * `attempt`: run in flight; `phase`: where it is; `error`: last failure, host-worded. Older hosts omit it. */
   claudeToken?: ClaudeTokenState;
@@ -937,6 +945,23 @@ export type ModelsRun =
       machineName?: string;
     }
   | { action: "finishClaudeLogin"; cloud: boolean; code: string; machine?: string; recoverySession?: string }
+  | {
+      action: "checkGoogleLogin";
+      agent: "antigravity" | "gemini";
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
+  | {
+      action: "connectGoogleLogin";
+      agent: "antigravity" | "gemini";
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
+  | { action: "finishGoogleLogin"; agent: "antigravity" | "gemini"; code: string; machine?: string }
+  | { action: "cancelGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
+  | { action: "signOutGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
   | { action: "cancelChatGPTDevice" }
   | { action: "setCloud"; id: string; instance: string; keyRevision: string; on: boolean }
   | {
@@ -972,7 +997,6 @@ export type AccountsState = {
   refreshing: boolean;
   /** cmux's own account: sign in, switch, sign out. */
   cmux: AccountsCmux;
-  removeTitle: string;
   groups: Array<{ id: string; title: string; rows: AccountsRow[] }>;
   /** The daemon's sign-in accounts (`account.list` rows: GitHub, ChatGPT, Claude, several each).
    * Only from a host that signs in in place (shared/signIn/accountSignIn.ts); else the page keeps terminal sign-in. */
@@ -2750,6 +2774,8 @@ export type SettingsOps = {
   /** Settings > Team > Compute, an admin's click: scale down, hold, scale up, or Auto
    * (`cloud.allotment.set`); answers the resulting view. */
   "cmux.settings.cloud.allotment.set": [AllotmentSet, AllotmentView];
+  /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits. */
+  "cmux.settings.cloud.plan.get": [Record<string, never>, CloudPlanLimits];
   /** Native: this Mac's chat shares (Settings > Privacy and Security > Shared Links). */
   "cmux.settings.shares.list": [Record<string, never>, SharesState];
   /** Native: the share stops and its guests leave at once; a daemon refusal rejects. */
