@@ -20,8 +20,14 @@ enum RemoteForgetUndo {
         handle.onAction = { [weak ssh] in ssh?.unhide(pending) }
         handle.onDismiss = { [weak ssh] reason in
             guard reason != .action, let ssh else { return }
-            // task-owner: one home-daemon write, bounded by the request timeout
-            Task { await ssh.commitForget(pending) }
+            Task { [weak window] in await commit(pending, ssh: ssh, in: window) } // task-owner: home writes, request-bounded
         }
+    }
+
+    /// Not written: it would be back at the next launch, so it comes back now, said.
+    private static func commit(_ pending: SSHPeerForgets.Pending, ssh: SSHService, in window: NSWindow?) async {
+        if await ssh.commitForget(pending) { return }
+        ssh.unhide(pending)
+        CmuxToastCenter.shared.showNotice(RemoteStrings.forgetFailed(pending.label), id: toastID, in: window)
     }
 }
