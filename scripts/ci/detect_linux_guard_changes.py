@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -162,45 +163,81 @@ FEAT_ALWAYS = ("ci",)
 # release-notary (nightly, notarization, signing, Sparkle feed and release-notes publication tests) ran on every
 # pull request: about 200,000 runner-minutes in 14 days, and none of its 18 PR failures in that window was the
 # change's own (cmuxterm-hq plans/ci/baggage-2026-11-05.md). A pull request now runs it when it changes what the
-# group reads: a path the group's steps run or PATH_OWNERS gives it, an unknown path outside FEAT_PRODUCT_AREAS
-# (top-level entitlements, Resources/, Config/, the Xcode project: every routed group), or one of these.
-RELEASE_NOTARY_INPUTS = (
-    # Workflow text and registries its tests pin: nightly.yml's jobs, warm-sources.json, the step-coverage map,
-    # runners.json, every workflow's runs-on.
+# group reads: a path a release-notary step reads, an unknown path outside FEAT_PRODUCT_AREAS (top-level
+# entitlements, Resources/, Config/, the Xcode project: every routed group), or one under RELEASE_NOTARY_WALKS.
+#
+# The files the group reads are generated, not listed by hand: ci/release-notary-reads.txt
+# (scripts/ci/guard_read_paths.py --write, drift-checked by tests/test_guard_read_paths.py), every file and glob its
+# steps' sources name, import, run or read. The hand list missed them: cmux#60912 changed cmux-next-hot-verify.yml,
+# which test_gh_budget_wait.py reads, and merged with that guard skipped (hosted#1651). An unreadable list runs the
+# group (fail open).
+RELEASE_NOTARY_READS = "ci/release-notary-reads.txt"
+# What the group walks or finds by name, which no route can take from source text: the folders its tests rglob
+# (workflows, CI scripts, release notes, the updaters, the tree's notices and dist), the ghostty submodules, and the
+# entitlements files the signing tests find by suffix. A prefix ending in "/" is a folder; any other is a path or
+# a folder of that name.
+RELEASE_NOTARY_WALKS = (
     ".github/",
-    # The nightly steps, signing, notary and publication scripts, and the CI tooling its tests import.
     "scripts/ci/",
-    # The license-compliance, universal-settings and notices tests read the ghostty and ghostty-next submodules.
     "ghostty",
-    # The What's New highlights validator (scripts/whats-new/test_digest.py) reads the repository's highlights;
-    # the nightly-next identity test reads retired-feed-announcements.json.
+    "ghostty-next",
     "release-notes/",
-    # The live feed check reads the update ring, the feed resolver and the update settings source; the
-    # nightly-next identity test reads the release push listener (the Sparkle appcast client lives beside it).
     "Packages/macOS/CmuxUpdater/",
     "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/",
-    "schemas/settings/source/updates.json",
-    # The notices pair test runs the nightly's notices precondition on a clone of these at HEAD.
     "cmux-tui/dist/",
     "cmux-tui/build-support/notices/",
-    "cmux-tui/rust-toolchain.toml",
-    # The nightly version test reads [workspace.package] version, the one cmux-next version nightly.yml stamps.
-    "cmux-tui/Cargo.toml",
-    # The Chief cache and web-bundle order tests require the committed inspector page.
-    "Native/OptChat/optchat-chief/inspector/index.html",
-    # Inputs other groups own that release-notary tests also read.
-    "scripts/cmux-next/media/path_map.py",
     "skills/cmux-cloud-vm/references/commands.md",
-    "tests/test_ci_owned_spm_scratch.py",
-    "tests/test_ci_self_hosted_guard.sh",
-    "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py",
-    "tests/test_nightly_dedicated_mini.py",
 )
+RELEASE_NOTARY_SUFFIXES = (".entitlements",)
+
+
+def _release_notary_inputs() -> tuple[str, ...] | None:
+    path = Path(__file__).resolve().parents[2] / RELEASE_NOTARY_READS
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    return tuple(line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#"))
+
+
+RELEASE_NOTARY_INPUTS = _release_notary_inputs()
+
+
+def _glob_regex(glob: str) -> str:
+    out, i = [], 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif glob.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif glob[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif glob[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(glob[i]))
+            i += 1
+    return "".join(out)
+
+
+_RELEASE_NOTARY_MATCH = (re.compile("|".join(f"(?:{_glob_regex(g)})" for g in RELEASE_NOTARY_INPUTS) + r"\Z")
+                         if RELEASE_NOTARY_INPUTS else None)
 
 
 def release_notary_input(path: str) -> bool:
     """Whether a feat-cmux-next pull request that changes path runs the release-notary group."""
-    return path.startswith(RELEASE_NOTARY_INPUTS) or path.endswith(".entitlements")
+    if _RELEASE_NOTARY_MATCH is None:
+        return True
+    if path.endswith(RELEASE_NOTARY_SUFFIXES) or bool(_RELEASE_NOTARY_MATCH.match(path)):
+        return True
+    return any(path.startswith(walk) if walk.endswith("/") else path == walk or path.startswith(walk + "/")
+               for walk in RELEASE_NOTARY_WALKS)
+
+
 # Guards main's iOS release path only (ios-testflight.yml, ios-appstore-upload.yml and the
 # ios/scripts upload tooling): those workflows upload only from refs/heads/main, and
 # feat-cmux-next never ships from them. tests/pr-lane-exemptions.json holds the reasons.
