@@ -13,11 +13,55 @@
 /// The origin moves only when the list scrolls, something scrolls around it, the window or the list
 /// resizes, or the rail is placed anew; each of those drops the cached value (`dropListOrigin` for the
 /// last, from the rail's commit), and the next read measures once.
+///
+/// One scroll around it is the exception: the rail is sticky at the top of the transcript scroller
+/// (threadMinimap.css `.acpmux-minimap`), and that scroller moves every frame while a reply streams.
+/// Dropping on it made each hover move measure again, so under load the hover read layout from script
+/// as often as before (thread-rail-hover bench, ARMS=load TURN_MS=1000). A stuck sticky box doesn't
+/// move when its scroller scrolls, so its scroller's scroll keeps the value and measures it again in
+/// a task after that frame renders, when layout is clean, which corrects a box not yet stuck one frame
+/// later. With no hover read since the last measure, nothing is measured: the next read does it.
 const origins = new WeakMap<Element, number>();
 const watched = new WeakSet<Element>();
+/// Lists read since their origin was last measured: only those are measured again after a frame.
+const read = new WeakSet<Element>();
+/// Lists with a measure posted for after the next frame.
+const posted = new WeakSet<Element>();
 let resizes: ResizeObserver | undefined;
 
 const drop = (node: Element) => origins.delete(node);
+const measure = (node: HTMLElement) => node.getBoundingClientRect().top - node.scrollTop;
+
+/// The sticky box holding `node` and the scroller it sticks in, read once (computed style, no layout).
+function stickyScroller(node: HTMLElement): Element | undefined {
+  const view = node.ownerDocument.defaultView;
+  if (!view) return undefined;
+  let sticky: Element | undefined;
+  for (let at = node.parentElement; at; at = at.parentElement) {
+    const style = view.getComputedStyle(at);
+    if (!sticky) {
+      if (style.position === "sticky") sticky = at;
+      continue;
+    }
+    if (/(auto|scroll|hidden)/.test(`${style.overflowY} ${style.overflowX} ${style.overflow}`)) return at;
+  }
+  return undefined;
+}
+
+/// Runs `run` in a task after the next frame renders (as scrollers.ts installScrollerProximity);
+/// without MessageChannel, in the frame callback.
+function afterFrame(view: Window, run: () => void): void {
+  view.requestAnimationFrame(() => {
+    const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
+    if (typeof Channel !== "function") return run();
+    const channel = new Channel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      run();
+    };
+    channel.port2.postMessage(null);
+  });
+}
 
 function watch(node: HTMLElement): void {
   if (watched.has(node)) return;
@@ -27,11 +71,23 @@ function watch(node: HTMLElement): void {
   // don't bubble, so one capturing listener on the document hears them all. A scroller beside it (the
   // transcript, which scrolls every frame while the chat streams) doesn't move it and keeps the cache.
   const doc = node.ownerDocument;
+  const stuckIn = stickyScroller(node);
   doc.addEventListener(
     "scroll",
     (event) => {
-      const target = event.target;
-      if (target === doc || (target instanceof Node && target.contains(node))) drop(node);
+      const target = event.target as Node | null;
+      if (target !== doc && !(target && typeof target.contains === "function" && target.contains(node))) return;
+      if (target !== stuckIn || !view || typeof view.requestAnimationFrame !== "function") return void drop(node);
+      if (!origins.has(node)) return;
+      if (!read.has(node)) return void drop(node);
+      if (posted.has(node)) return;
+      posted.add(node);
+      afterFrame(view, () => {
+        posted.delete(node);
+        if (!origins.has(node) || !node.isConnected) return;
+        read.delete(node);
+        origins.set(node, measure(node));
+      });
     },
     { capture: true, passive: true },
   );
@@ -46,10 +102,11 @@ function watch(node: HTMLElement): void {
 
 /// The client y of row 0's top in `node`, measured at most once between moves of the list.
 export function listOrigin(node: HTMLElement): number {
+  read.add(node);
   const cached = origins.get(node);
   if (cached !== undefined) return cached;
   watch(node);
-  const origin = node.getBoundingClientRect().top - node.scrollTop;
+  const origin = measure(node);
   origins.set(node, origin);
   return origin;
 }
