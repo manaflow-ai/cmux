@@ -154,6 +154,9 @@ parser.add_argument("--gate", action="store_true", help="exit 1 when a move fail
 parser.add_argument("--app-env", action="append", default=[], metavar="NAME=VALUE",
                     help="an env var for the launched app, repeatable: an A/B of an app switch on one bench build "
                          "(CMUX_CEF_RESIZE_FENCE=0); the report's app_env lists them")
+parser.add_argument("--motion-kind", action="append", default=[], metavar="NAME=on|off",
+                    help="a DesignSettings switch set after launch through debug.motion kind, repeatable: an A/B of a "
+                         "default-off setting on one bench build (sideSlidePageHold=on); the report's motion_kind lists them")
 parser.add_argument("--diag-arm", action="append", default=[], metavar="NAME[@CELL[/T,T]]:ENV=VALUE[;ENV=VALUE]",
                     help="a diagnostic arm, repeatable: after the matrix, the app relaunches with these env vars (and once "
                          "with none, the `control` arm) and measures --diag-cell's --diag-transitions only. Its rows go "
@@ -173,6 +176,12 @@ for pair in opts.app_env:
     if not sep or not name.strip():
         parser.error(f"--app-env takes NAME=VALUE, not {pair!r}")
     APP_ENV[name.strip()] = value
+MOTION_KIND = {}
+for pair in opts.motion_kind:
+    name, sep, value = pair.partition("=")
+    if not sep or not name.strip() or value not in ("on", "off"):
+        parser.error(f"--motion-kind takes NAME=on or NAME=off, not {pair!r}")
+    MOTION_KIND[name.strip()] = value == "on"
 APP = os.path.realpath(opts.app.rstrip("/"))
 if opts.quick:
     opts.splits, opts.contents, opts.workspaces, opts.rounds = "1,4", "empty,browser", "1", 1
@@ -279,9 +288,9 @@ def seed_chats(root, copies):
             sent = peer.acpmux("send", session, f"turn: {i}", timeout=180)
             if sent.returncode != 0:
                 raise SystemExit(f"split-scale: seed turn {i}: {(sent.stdout + sent.stderr).strip()[-1000:]}")
+        template = peer.read_chat(session)  # before the stop: a stopped daemon writes no session.json
     finally:
         peer.stop()
-    template = icl.read_chat(peer.home, session)
     home = os.path.join(root, "acpmux")
     icl.private_dir(home)
     icl.private_dir(os.path.join(home, "sessions"))
@@ -575,6 +584,7 @@ def record(run, gesture, label, content="focused", static=True, unchanged=None):
     reported beside the failed rounds, never as a measurement."""
     tracker0 = cef_tracker(run)
     before = unchanged() if unchanged else None
+    hangs_clear(run)
     strip, trace = record_raw(run, gesture, label, content)
     retried = False
     if timed_out(strip) and unchanged and unchanged() == before:
@@ -582,16 +592,48 @@ def record(run, gesture, label, content="focused", static=True, unchanged=None):
         retried = True
         motion_ends(run, "the timed-out gesture")
         tracker0 = cef_tracker(run)
+        hangs_clear(run)
         strip, trace = record_raw(run, gesture, f"{label}-retry", content)
     row = ssm.transition(strip, trace, opts.strip_tolerance, static=static)
     if retried:
         row["retried"] = True
     if timed_out(strip):
         row["timed_out"] = True
+    stalls = hangs_read(run)
     cef = cef_delta(tracker0, cef_tracker(run))
     if cef and isinstance(row, dict):
         row["cef"] = cef
+    if stalls and isinstance(row, dict):
+        row["stalls"] = stalls
     return row
+
+
+HANG_STACKS = 3
+HANG_FRAMES = 14
+
+
+def hangs_clear(run):
+    """Empties the main-thread watchdog's ring (`debug.hangs`), untimed, so the next read holds one round's stalls."""
+    run.rpc("debug.hangs", {"clear": True})
+
+
+def hangs_read(run):
+    """The round's main-thread stalls (`debug.hangs`, each over the watchdog's threshold, default 50 ms;
+    `--app-env CMUX_NEXT_HANG_THRESHOLD_MS=8` samples one-frame stalls): their count, total and worst ms, and the
+    HANG_STACKS longest with their first HANG_FRAMES frames, so a slow cell names the main-thread code its frames
+    went to without a profiler run per guess. {} when the read failed or nothing stalled."""
+    reply = run.rpc("debug.hangs") or {}
+    if not isinstance(reply, dict) or not reply.get("count"):
+        return {}
+    records = [r for r in reply.get("records") or [] if isinstance(r, dict)]
+    def ms(r):
+        value = r.get("duration_ms", r.get("ms", 0))
+        return value if isinstance(value, (int, float)) else 0
+    top = sorted(records, key=ms, reverse=True)[:HANG_STACKS]
+    return {"count": reply.get("count"), "total_ms": round(reply.get("total_ms") or 0, 1),
+            "max_ms": round(reply.get("max_ms") or 0, 1), "max_gap_ms": round(reply.get("max_gap_ms") or 0, 1),
+            "top": [{"ms": round(ms(r), 1), "task": r.get("task"),
+                     "frames": [str(f) for f in (r.get("frames") or [])[:HANG_FRAMES]]} for r in top]}
 
 
 CEF_FIELDS = ("fence", "commit", "detaches", "attaches", "geometry_posts", "hosted_pages")
@@ -1100,6 +1142,13 @@ def start_app(run, results):
     if problem:  # a window off its screen or the wrong size measures nothing comparable; fail the run
         results["errors"]["placement"] = problem
         raise SystemExit(f"split-scale: {problem}: run with a 1920 x 1200 display (--vdisplay=120 makes one)")
+    for name, on in MOTION_KIND.items():
+        run.rpc("debug.motion", {"action": "kind", "name": name, "value": on})
+    if MOTION_KIND:
+        results["motion_kind"] = {"set": dict(MOTION_KIND),
+                                  "read_back": {k: v for k, v in (run.rpc("debug.motion", {"action": "read"}) or {}).items()
+                                                if k in ("side_slide_page_hold", "split_snapshot_open")}}
+        say(f"split-scale: motion kinds {MOTION_KIND}")
     # Launch work ends before the first cell: the springs rest and the window's layers hold still.
     motion_ends(run, "the launch")
     if wait_stable(lambda: json.dumps(run.rpc("debug.layers"), sort_keys=True, default=str), "the window after launch",

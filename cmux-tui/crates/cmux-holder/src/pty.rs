@@ -168,7 +168,7 @@ fn pty_table() -> String {
 #[cfg(target_os = "macos")]
 fn ptmx_max() -> String {
     let mut value: libc::c_int = 0;
-    let mut length = std::mem::size_of::<libc::c_int>();
+    let mut length = size_of::<libc::c_int>();
     // SAFETY: a NUL-terminated name and an out-buffer of the length passed.
     let read = unsafe {
         libc::sysctlbyname(

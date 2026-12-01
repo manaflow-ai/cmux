@@ -1,6 +1,7 @@
 //! Owns the remaining daemon, session maintenance, peer, and output commands.
 
 use super::*;
+use crate::placement::reach;
 use anyhow::Context;
 
 fn peer_add_params(name: &str, url: &str, token: Option<&str>) -> Value {
@@ -632,17 +633,26 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::Frame { session, built } => {
+        Command::Frame { session, built, tree } => {
             let client = connect(true).await?;
-            let id = crate::cli::resolve::control_id(&client, &session).await?;
-            let v = client
-                .request(method::MUX_TURN_FRAMES, json!({"sessionId": id, "built": built}))
-                .await?;
+            // Outside a chat a loop names only its tree: the chats that worked in it get the frame.
+            let outside = session == "@" && std::env::var_os("ACPMUX_SESSION_ID").is_none();
+            let id = if outside && tree.is_some() {
+                String::new()
+            } else {
+                crate::cli::resolve::control_id(&client, &session).await?
+            };
+            let tree = tree.map(|t| std::path::absolute(&t).unwrap_or(t));
+            let mut params = json!({"sessionId": id, "built": built});
+            if let (Some(tree), Some(obj)) = (&tree, params.as_object_mut()) {
+                obj.insert("tree".into(), json!(tree.to_string_lossy()));
+            }
+            let v = client.request(method::MUX_TURN_FRAMES, params).await?;
             if json_out {
                 print_json(&v);
             } else if v.get("asked").and_then(Value::as_bool) == Some(true) {
-                let turn = v.get("turnId").and_then(Value::as_str).unwrap_or_default();
-                println!("frame asked for turn {turn}");
+                let chats = v.get("chats").and_then(Value::as_array).map_or(1, Vec::len);
+                println!("frame asked in {chats} chat(s)");
             } else {
                 let why = v.get("reason").and_then(Value::as_str);
                 println!("no frame: {}", why.unwrap_or("the daemon took none"));
@@ -944,6 +954,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             take_back,
             from_snapshot,
             as_harness,
+            send_env,
         }) => {
             if abort {
                 return super::session_move::end_stale(
@@ -970,6 +981,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 slow_ok,
                 from_snapshot,
                 as_harness,
+                send_env,
             };
             super::session_move::run(args, json_out).await
         }
@@ -1108,6 +1120,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     if let Some(line) = crate::hub::views::other_build_hosts_line(&v) {
                         println!("{line}");
                     }
+                    if let Some(line) = crate::hub::breaker_status_line(&v) {
+                        println!("{line}");
+                    }
                     println!(
                         "policy:   {}",
                         v.get("permissionPolicy").and_then(Value::as_str).unwrap_or("")
@@ -1200,11 +1215,14 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
+        Command::DaemonHeapDump { start, stop, top } => {
+            crate::cli::daemon_heap::run(start, stop, top, json_out).await
+        }
         Command::DaemonFelt => crate::cli::daemon_felt::run(json_out).await,
         Command::DaemonWatchdogHold => crate::cli::watchdog_hold::run().await,
         Command::DaemonPlacement { message } => crate::cli::daemon_placement::run(&message).await,
-        Command::DaemonStats { by, since, top } => {
-            crate::cli::daemon_stats::run(by, &since, top, json_out).await
+        Command::DaemonStats { by, sort, since, top } => {
+            crate::cli::daemon_stats::run(by, sort, &since, top, json_out).await
         }
         #[cfg(unix)]
         Command::DaemonPrune { apply } => crate::daemon::prune::run_command(apply, json_out).await,
@@ -1762,7 +1780,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     }
                     reply
                 }
-                PeerCmd::Ls => client.request("_acpmux/peers", json!({})).await?,
+                PeerCmd::Ls => reach::marked_now(client.request("_acpmux/peers", json!({})).await?),
                 PeerCmd::Status { name } => {
                     let v = client.request("_acpmux/peer_status", json!({"name": name})).await?;
                     if json_out {
@@ -1772,9 +1790,24 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     }
                     return Ok(());
                 }
-                PeerCmd::Place { build } => {
+                PeerCmd::Echo { name, count } => {
+                    let v = client
+                        .request(method::MUX_MACHINE_ECHO, json!({"machine": name, "count": count}))
+                        .await?;
+                    if json_out {
+                        print_json(&v);
+                    } else {
+                        println!("{}", echo_line(&v));
+                    }
+                    return Ok(());
+                }
+                PeerCmd::Place { build, skip } => {
                     let work = if build { "build" } else { "agent" };
-                    let v = client.request("_acpmux/place", json!({"work": work})).await?;
+                    let mut params = json!({"work": work});
+                    if !skip.is_empty() {
+                        params["skip"] = json!(skip);
+                    }
+                    let v = client.request("_acpmux/place", params).await?;
                     if json_out {
                         print_json(&v);
                     } else {
@@ -1978,11 +2011,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         .map(|c| format!("  (not the canonical endpoint {c})"))
                         .unwrap_or_default(),
                 );
+                reach::passed_over_line(&p).inspect(|l| println!("{l}"));
             }
             Ok(())
         }
-        Command::Router(_)
-        | Command::DaemonRun { .. }
+        Command::DaemonRun { .. }
         | Command::Stdio { .. }
         | Command::CliAgent { .. }
         | Command::UniichatAgent { .. }
@@ -2000,6 +2033,23 @@ use text::{
     config_text_without_tokens, place_session, print_lifecycle_report, print_start_modes, web_line,
 };
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "extra_tests.rs"]
 mod tests;
+
+/// `machine echo`'s one line: `NAME: N round trips, p50 X ms, p95 Y ms, p99 Z ms (open W ms, PATHS)`.
+fn echo_line(v: &Value) -> String {
+    let f = |k: &str| v[k].as_f64().map_or("?".to_owned(), |n| format!("{n:.1}"));
+    let paths: Vec<&str> =
+        v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    format!(
+        "{}: {} round trips, p50 {} ms, p95 {} ms, p99 {} ms (open {} ms, {})",
+        v["machine"].as_str().unwrap_or("?"),
+        v["count"],
+        f("p50Ms"),
+        f("p95Ms"),
+        f("p99Ms"),
+        f("openMs"),
+        if paths.is_empty() { "no kept circuit".to_owned() } else { paths.join(", ") }
+    )
+}

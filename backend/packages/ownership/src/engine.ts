@@ -258,7 +258,10 @@ export class OwnerEngine<S, P = unknown> {
 
     // The head is one SQLite row (2 MB): past STATE_MAX_BYTES the commit is a retryable owner.state_full (state-guard.ts).
     const stateJson = decision.ok && decision.changed ? JSON.stringify(decision.state) : undefined
-    const full = stateJson === undefined ? undefined : stateFull(stateJson, this.stream, frame.op)
+    // A commit that does not grow the head is never refused: the head it replaces is already stored, and a head
+    // that went past the limit (an older bound, a larger limit) must be able to drain, or every op fails for good
+    // (the production probe account, 11-29: install.register dropped stale KRL notices yet stayed above the limit).
+    const full = stateJson === undefined ? undefined : stateFull(stateJson, this.stream, frame.op, () => utf8Length(JSON.stringify(this.state)))
     if (full) decision = { ok: false, frame: reject("owner.state_full", full, { retryable: true }) }
 
     // 4. Commit (state, rows, ledger, events, outbox) in one transaction, then publish.

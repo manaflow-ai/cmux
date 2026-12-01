@@ -1,6 +1,7 @@
 //! The agent cursor of the Rust worker on macOS (the Screen Sharing
 //! helper's `__computer-use-worker`; cmux Remote's Swift worker draws its
-//! own, `AgentCursorOverlay.swift`): a cmux-blue arrow in a borderless,
+//! own, `AgentCursorOverlay.swift`): cmux Computer Use's blue kite (its logo
+//! without the tile) in a borderless,
 //! click-through, non-activating panel above every window, on every Space.
 //! The process never activates (accessory policy, `orderFrontRegardless`),
 //! so drawing takes no focus from the person.
@@ -13,6 +14,7 @@
 //! frame's panel origin to the main queue.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -24,24 +26,43 @@ use objc2::msg_send;
 use objc2::rc::{Allocated, Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 
+use super::cgwindows::{self, CgWindow};
 use super::sys::{CFRelease, CFTypeRef, CGDisplayBounds, CGMainDisplayID};
-use crate::cursor::{CMUX_BLUE, CursorEvent, CursorSink, NoCursor, OUTLINE};
-use crate::cursor_draw::{Draw, Track, glide};
+use crate::cursor::{CursorEvent, CursorSink, NoCursor};
+use crate::cursor_draw::{Draw, LINGER, Track, codex_glide};
 use crate::desktop::Point;
 
 /// The panel's side, in points.
 pub const SIZE: f64 = 24.0;
-/// The arrow's tip inside the panel (points from its top-left).
-const TIP: Point = Point { x: 1.0, y: 1.0 };
-const GLIDE: Duration = Duration::from_millis(180);
-const FRAME: Duration = Duration::from_millis(16);
-/// Pixels per point the arrow is drawn at (sharp on Retina, scaled on 1x).
+/// The kite's tip inside the panel (points from its top-left): the event's
+/// point is where it lands.
+const TIP: Point = Point { x: 2.5, y: 2.5 };
+/// 120 Hz frame step matching `CmuxAgentCursor` `GlideMotion.dt`.
+const FRAME: Duration = Duration::from_millis(8);
+/// Pixels per point the kite is drawn at (sharp on Retina, scaled on 1x).
 const SCALE: f64 = 2.0;
 
-/// The classic pointer outline in a 24-point box, y down, tip at (1, 1)
-/// (the Linux overlay's arrow).
-const ARROW: [(f64, f64); 7] =
-    [(1.0, 1.0), (1.0, 19.0), (6.0, 14.5), (9.5, 22.0), (13.0, 20.5), (9.5, 13.5), (16.0, 13.5)];
+/// cmux Computer Use's logo without its midnight tile: the rounded blue kite
+/// of `computerUseTile.png` (webviews, also `ComputerUseIcon.icns`). Its
+/// corners in the tile's 192-pixel grid (y down), each with the radius it is
+/// rounded by: the tip, the right wing, the notch, the tail.
+const KITE: [(f64, f64, f64); 4] =
+    [(21.0, 28.0, 16.0), (168.0, 91.0, 8.0), (112.0, 124.0, 6.0), (84.5, 190.0, 15.0)];
+/// The rounded tip's apex in the tile's grid: it lands on [`TIP`].
+const KITE_APEX: (f64, f64) = (38.4, 45.9);
+/// Panel points per tile pixel (the kite is about 19 points across).
+const KITE_SCALE: f64 = 0.15;
+/// The logo's fill, top-left to bottom-right: sky, cmux blue, deep blue
+/// (sampled from the tile), at these places along the gradient.
+const KITE_STOPS: [([u8; 3], f64); 3] =
+    [([0x62, 0xD8, 0xFB], 0.0), ([0x26, 0x91, 0xFC], 0.45), ([0x30, 0x60, 0xF6], 1.0)];
+/// The gradient's ends in the tile's grid.
+const KITE_GRADIENT: [(f64, f64); 2] = [(38.4, 45.9), (115.0, 145.0)];
+
+/// A point of the tile's grid in panel points (y down).
+fn kite_point((x, y): (f64, f64)) -> (f64, f64) {
+    (TIP.x + (x - KITE_APEX.0) * KITE_SCALE, TIP.y + (y - KITE_APEX.1) * KITE_SCALE)
+}
 
 static APP_RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -71,13 +92,28 @@ unsafe extern "C" {
     fn CGContextScaleCTM(context: CFTypeRef, sx: f64, sy: f64);
     fn CGContextBeginPath(context: CFTypeRef);
     fn CGContextMoveToPoint(context: CFTypeRef, x: f64, y: f64);
-    fn CGContextAddLineToPoint(context: CFTypeRef, x: f64, y: f64);
     fn CGContextClosePath(context: CFTypeRef);
     fn CGContextSetRGBFillColor(context: CFTypeRef, r: f64, g: f64, b: f64, a: f64);
-    fn CGContextSetRGBStrokeColor(context: CFTypeRef, r: f64, g: f64, b: f64, a: f64);
-    fn CGContextSetLineWidth(context: CFTypeRef, width: f64);
-    fn CGContextSetLineJoin(context: CFTypeRef, join: i32);
     fn CGContextDrawPath(context: CFTypeRef, mode: i32);
+    fn CGContextAddArcToPoint(context: CFTypeRef, x1: f64, y1: f64, x2: f64, y2: f64, radius: f64);
+    fn CGContextSaveGState(context: CFTypeRef);
+    fn CGContextRestoreGState(context: CFTypeRef);
+    fn CGContextClip(context: CFTypeRef);
+    fn CGContextSetShadowWithColor(context: CFTypeRef, offset: NsSize, blur: f64, color: CFTypeRef);
+    fn CGColorCreateGenericRGB(r: f64, g: f64, b: f64, a: f64) -> CFTypeRef;
+    fn CGGradientCreateWithColorComponents(
+        space: CFTypeRef,
+        components: *const f64,
+        locations: *const f64,
+        count: usize,
+    ) -> CFTypeRef;
+    fn CGContextDrawLinearGradient(
+        context: CFTypeRef,
+        gradient: CFTypeRef,
+        start: NsPoint,
+        end: NsPoint,
+        options: u32,
+    );
 }
 
 #[link(name = "QuartzCore", kind = "framework")]
@@ -216,6 +252,15 @@ fn shared_application() -> Option<Retained<AnyObject>> {
     }
 }
 
+enum Msg {
+    Event(CursorEvent),
+    TargetWindow { session: String, window_id: Option<u32> },
+}
+
+fn parse_cg_window_id(id: &str) -> Option<u32> {
+    id.strip_prefix("w:").unwrap_or(id).parse::<u32>().ok()
+}
+
 /// The macOS agent cursor, when AppKit runs ([`run_with_app`]).
 pub fn cursor_overlay() -> Arc<dyn CursorSink> {
     if !APP_RUNNING.load(Ordering::SeqCst) {
@@ -228,63 +273,158 @@ pub fn cursor_overlay() -> Arc<dyn CursorSink> {
     }
 }
 
-struct Overlay(Sender<CursorEvent>);
+struct Overlay(Sender<Msg>);
 
 impl CursorSink for Overlay {
     fn show(&self, event: CursorEvent) {
-        let _ = self.0.send(event);
+        let _ = self.0.send(Msg::Event(event));
+    }
+
+    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
+        let _ = self.0.send(Msg::TargetWindow {
+            session: session.to_string(),
+            window_id: window_id.and_then(parse_cg_window_id),
+        });
     }
 }
 
 /// One change to the panel, run on the main queue.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Op {
-    /// Put the tip at this point (global desktop points, top-left origin) and show it.
-    Show(Point),
+    /// Put the tip at this point (global desktop points, top-left origin) and show it,
+    /// z-ordered directly above `window_id` when set (hidden if occluded or off-screen).
+    Show { tip: Point, window_id: Option<u32> },
     Hide,
+}
+
+/// Where the cursor panel belongs in the window server's z-order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Placement {
+    /// Target window is off-screen (minimized, hidden, another Space) or covered at `tip`
+    /// by a window in front of it (such as cmux): hide the panel.
+    Hidden,
+    /// Target window is visible at `tip`: place the panel at `level`, immediately above `window_id`,
+    /// so windows in front of the target naturally cover the cursor.
+    AboveWindow { window_id: u32, level: i64 },
+    /// No target window (display-level action or explicit Show Cursor spotlight): float on top.
+    AlwaysOnTop,
+}
+
+/// Decides whether and at what z-order to show the cursor at `tip`, given `on_screen`
+/// windows ordered front-to-back (`cgwindows::on_screen()`).
+pub(super) fn placement_for(
+    tip: Point,
+    window_id: Option<u32>,
+    on_screen: &[CgWindow],
+    own_pid: i32,
+) -> Placement {
+    let Some(wid) = window_id else {
+        return Placement::AlwaysOnTop;
+    };
+    let Some((idx, target)) = on_screen.iter().enumerate().find(|(_, w)| w.id == wid) else {
+        return Placement::Hidden;
+    };
+    let occluded = on_screen[..idx].iter().any(|w| {
+        w.pid != own_pid
+            && w.alpha > 0.0
+            && w.frame.width >= 2.0
+            && w.frame.height >= 2.0
+            && w.layer >= target.layer
+            && tip.x >= w.frame.x
+            && tip.x <= w.frame.x + w.frame.width
+            && tip.y >= w.frame.y
+            && tip.y <= w.frame.y + w.frame.height
+    });
+    if occluded {
+        Placement::Hidden
+    } else {
+        Placement::AboveWindow { window_id: wid, level: target.layer }
+    }
 }
 
 /// Follows the events: a new point starts a glide from where the tip is now;
 /// frames step it until it arrives.
-fn glide_loop(rx: Receiver<CursorEvent>) {
+fn glide_loop(rx: Receiver<Msg>) {
     let mut track = Track::default();
     let mut tip: Option<Point> = None;
     let mut glide_from = Point::default();
     let mut glide_to: Option<(Point, Instant)> = None;
+    let mut last_event = Instant::now();
+    let mut session_windows: HashMap<String, u32> = HashMap::new();
+    let mut active_window: Option<u32> = None;
     loop {
-        let wait = if glide_to.is_some() { FRAME } else { Duration::from_secs(3600) };
-        match rx.recv_timeout(wait) {
-            Ok(event) => match track.apply(&event) {
-                Draw::Glide(at) => match tip {
-                    // First show: appear at the point, no glide from nowhere.
-                    None => {
-                        tip = Some(at);
-                        on_main(Op::Show(at));
+        let wait = match (glide_to.is_some(), track.shown()) {
+            (true, _) => FRAME,
+            // A drawn cursor's backstop (classic cmux's feed freshness): see LINGER.
+            (false, true) => LINGER.saturating_sub(last_event.elapsed()),
+            (false, false) => Duration::from_secs(3600),
+        };
+        let received = rx.recv_timeout(wait);
+        match received {
+            Ok(Msg::TargetWindow { session, window_id }) => {
+                if let Some(wid) = window_id {
+                    session_windows.insert(session, wid);
+                } else {
+                    session_windows.remove(&session);
+                }
+            }
+            Ok(Msg::Event(event)) => {
+                last_event = Instant::now();
+                let session = event.session().to_string();
+                let target_window = session_windows.get(&session).copied();
+                match track.apply(&event) {
+                    Draw::Glide(at) => {
+                        active_window = target_window;
+                        match tip {
+                            // First show: appear at the point, no glide from nowhere.
+                            None => {
+                                tip = Some(at);
+                                on_main(Op::Show { tip: at, window_id: active_window });
+                            }
+                            Some(now) => {
+                                glide_from = now;
+                                glide_to = Some((at, Instant::now()));
+                            }
+                        }
                     }
-                    Some(now) => {
-                        glide_from = now;
-                        glide_to = Some((at, Instant::now()));
+                    Draw::Hide => {
+                        session_windows.remove(&session);
+                        tip = None;
+                        glide_to = None;
+                        active_window = None;
+                        on_main(Op::Hide);
                     }
-                },
-                Draw::Hide => {
+                    Draw::Nothing => {
+                        if matches!(
+                            event,
+                            CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. }
+                        ) {
+                            session_windows.remove(&session);
+                        }
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if glide_to.is_none()
+                    && last_event.elapsed() >= LINGER
+                    && track.expire() == Draw::Hide
+                {
+                    session_windows.clear();
                     tip = None;
-                    glide_to = None;
+                    active_window = None;
                     on_main(Op::Hide);
                 }
-                Draw::Nothing => {}
-            },
-            Err(RecvTimeoutError::Timeout) => {}
+            }
             Err(RecvTimeoutError::Disconnected) => {
                 on_main(Op::Hide);
                 return;
             }
         }
         if let Some((to, start)) = glide_to {
-            let t = start.elapsed().as_secs_f64() / GLIDE.as_secs_f64();
-            let at = glide(glide_from, to, t);
+            let (at, settled) = codex_glide(glide_from, to, start.elapsed());
             tip = Some(at);
-            on_main(Op::Show(at));
-            if t >= 1.0 {
+            on_main(Op::Show { tip: at, window_id: active_window });
+            if settled {
                 glide_to = None;
             }
         }
@@ -327,7 +467,22 @@ fn apply(op: Op) {
                     }
                 }
             }
-            Op::Show(tip) => {
+            Op::Show { tip, window_id } => {
+                let placement = match window_id {
+                    Some(_) => {
+                        placement_for(tip, window_id, &cgwindows::on_screen(), std::process::id() as i32)
+                    }
+                    None => Placement::AlwaysOnTop,
+                };
+                if placement == Placement::Hidden {
+                    if let Some(p) = panel.as_deref() {
+                        // SAFETY: -[NSWindow orderOut:] on the main thread.
+                        unsafe {
+                            let _: () = msg_send![p, orderOut: None::<&AnyObject>];
+                        }
+                    }
+                    return;
+                }
                 if panel.is_none() {
                     *panel = make_panel();
                 }
@@ -335,11 +490,24 @@ fn apply(op: Op) {
                 // SAFETY: CGMainDisplayID and CGDisplayBounds are plain calls.
                 let primary = unsafe { CGDisplayBounds(CGMainDisplayID()) }.size.height;
                 let (x, y) = panel_origin(tip, primary);
-                // SAFETY: -setFrameOrigin: and -orderFrontRegardless on the main thread; the
-                // latter shows the panel without activating this app.
+                // SAFETY: main-thread AppKit calls; neither activates this process.
                 unsafe {
-                    let _: () = msg_send![p, setFrameOrigin: NsPoint { x, y }];
-                    let _: () = msg_send![p, orderFrontRegardless];
+                    match placement {
+                        Placement::AboveWindow { window_id, level } => {
+                            let _: () = msg_send![p, setLevel: level as isize];
+                            let _: () = msg_send![p, setFrameOrigin: NsPoint { x, y }];
+                            // NSWindowOrderingModeAbove = 1: right above the target window,
+                            // behind any foreground window (like cmux) covering it.
+                            let _: () = msg_send![p, orderWindow: 1isize, relativeTo: window_id as isize];
+                        }
+                        Placement::AlwaysOnTop => {
+                            // NSScreenSaverWindowLevel: above menus and full-screen apps.
+                            let _: () = msg_send![p, setLevel: 1000isize];
+                            let _: () = msg_send![p, setFrameOrigin: NsPoint { x, y }];
+                            let _: () = msg_send![p, orderFrontRegardless];
+                        }
+                        Placement::Hidden => {}
+                    }
                 }
             }
         }
@@ -393,43 +561,121 @@ fn make_panel() -> Option<Retained<AnyObject>> {
     }
 }
 
-/// The arrow as a +1 CGImage: cmux blue, a white outline.
+/// The kite as a +1 CGImage on a clear background (no tile).
 fn arrow_image() -> Option<CFTypeRef> {
+    let (_, image) = kite_bitmap(true)?;
+    image
+}
+
+/// Draws the kite into a fresh RGBA bitmap ([`SIZE`] points at [`SCALE`]):
+/// a +1 CGImage of it when `image`, else its pixels (premultiplied, rows
+/// top-down).
+fn kite_bitmap(image: bool) -> Option<(Vec<u8>, Option<CFTypeRef>)> {
     let px = (SIZE * SCALE) as usize;
-    // SAFETY: a fresh bitmap context we own and release; every call gets it live.
+    // The image's own memory when it makes one (the image may keep using it), else ours.
+    let mut pixels = if image { Vec::new() } else { vec![0_u8; px * px * 4] };
+    let data = if image { std::ptr::null_mut() } else { pixels.as_mut_ptr().cast::<c_void>() };
+    // SAFETY: a bitmap context over CoreGraphics' memory or `pixels`, which outlives it
+    // (released below); every CoreGraphics object made here is released before returning.
     unsafe {
         let space = CGColorSpaceCreateDeviceRGB();
         // kCGImageAlphaPremultipliedLast.
-        let ctx = CGBitmapContextCreate(std::ptr::null_mut(), px, px, 8, 0, space, 1);
-        CFRelease(space);
+        let ctx = CGBitmapContextCreate(data, px, px, 8, px * 4, space, 1);
         if ctx.is_null() {
+            CFRelease(space);
             return None;
         }
         CGContextScaleCTM(ctx, SCALE, SCALE);
-        CGContextBeginPath(ctx);
-        for (i, &(x, y)) in ARROW.iter().enumerate() {
-            // The context is y up; ARROW is y down.
-            let (x, y) = (x, SIZE - y);
-            if i == 0 {
-                CGContextMoveToPoint(ctx, x, y);
-            } else {
-                CGContextAddLineToPoint(ctx, x, y);
+        // The context is y up; the kite's points are y down.
+        let at = |p: (f64, f64)| {
+            let (x, y) = kite_point(p);
+            NsPoint { x, y: SIZE - y }
+        };
+        let add_kite = || {
+            CGContextBeginPath(ctx);
+            let n = KITE.len();
+            let (last, first) = (KITE[n - 1], KITE[0]);
+            let start = at(((last.0 + first.0) / 2.0, (last.1 + first.1) / 2.0));
+            CGContextMoveToPoint(ctx, start.x, start.y);
+            for i in 0..n {
+                let (x, y, radius) = KITE[i];
+                let (nx, ny, _) = KITE[(i + 1) % n];
+                let (corner, next) = (at((x, y)), at((nx, ny)));
+                CGContextAddArcToPoint(
+                    ctx,
+                    corner.x,
+                    corner.y,
+                    next.x,
+                    next.y,
+                    radius * KITE_SCALE,
+                );
             }
+            CGContextClosePath(ctx);
+        };
+        // A soft shadow under the kite, so it reads on light and dark content alike.
+        // Shadow offset and blur are in device pixels (not scaled by the CTM): SCALE times the points.
+        let shadow = CGColorCreateGenericRGB(0.0, 0.05, 0.2, 0.45);
+        CGContextSaveGState(ctx);
+        if !shadow.is_null() {
+            let (offset, blur) = (NsSize { width: 0.0, height: -0.5 * SCALE }, 1.5 * SCALE);
+            CGContextSetShadowWithColor(ctx, offset, blur, shadow);
         }
-        CGContextClosePath(ctx);
-        let [r, g, b] = CMUX_BLUE.map(|c| f64::from(c) / 255.0);
+        let (deep, _) = KITE_STOPS[KITE_STOPS.len() - 1];
+        let [r, g, b] = deep.map(|c| f64::from(c) / 255.0);
         CGContextSetRGBFillColor(ctx, r, g, b, 1.0);
-        let [r, g, b] = OUTLINE.map(|c| f64::from(c) / 255.0);
-        CGContextSetRGBStrokeColor(ctx, r, g, b, 1.0);
-        CGContextSetLineWidth(ctx, 1.5);
-        // kCGLineJoinRound.
-        CGContextSetLineJoin(ctx, 1);
-        // kCGPathFillStroke.
-        CGContextDrawPath(ctx, 3);
-        let image = CGBitmapContextCreateImage(ctx);
+        add_kite();
+        // kCGPathFill.
+        CGContextDrawPath(ctx, 0);
+        CGContextRestoreGState(ctx);
+        if !shadow.is_null() {
+            CFRelease(shadow);
+        }
+        // The logo's gradient, clipped to the kite.
+        let mut components = Vec::with_capacity(KITE_STOPS.len() * 4);
+        let mut locations = Vec::with_capacity(KITE_STOPS.len());
+        for (rgb, location) in KITE_STOPS {
+            components.extend(rgb.map(|c| f64::from(c) / 255.0));
+            components.push(1.0);
+            locations.push(location);
+        }
+        let gradient = CGGradientCreateWithColorComponents(
+            space,
+            components.as_ptr(),
+            locations.as_ptr(),
+            KITE_STOPS.len(),
+        );
+        CFRelease(space);
+        if !gradient.is_null() {
+            CGContextSaveGState(ctx);
+            add_kite();
+            CGContextClip(ctx);
+            let (from, to) = (at(KITE_GRADIENT[0]), at(KITE_GRADIENT[1]));
+            // Extend past both ends.
+            CGContextDrawLinearGradient(ctx, gradient, from, to, 3);
+            CGContextRestoreGState(ctx);
+            CFRelease(gradient);
+        }
+        let image = if image {
+            let made = CGBitmapContextCreateImage(ctx);
+            (!made.is_null()).then_some(made)
+        } else {
+            None
+        };
         CFRelease(ctx);
-        (!image.is_null()).then_some(image)
+        Some((pixels, image))
     }
+}
+
+/// The kite's pixels and side in pixels, for tests.
+#[cfg(test)]
+pub(super) fn kite_pixels_for_tests() -> Option<(Vec<u8>, usize)> {
+    kite_bitmap(false).map(|(pixels, _)| (pixels, (SIZE * SCALE) as usize))
+}
+
+/// The panel point (y down) a point of the tile's grid lands on, for tests.
+#[cfg(test)]
+pub(super) fn kite_point_for_tests(p: (f64, f64)) -> (f64, f64) {
+    kite_point(p)
 }
 
 #[cfg(test)]
