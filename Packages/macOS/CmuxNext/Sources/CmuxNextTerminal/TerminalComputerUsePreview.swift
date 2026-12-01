@@ -167,9 +167,6 @@ public final class TerminalComputerUsePreview: NSView {
     private var aspect: CGFloat = 0.625
     private var decoding: String?
 
-    /// Duration of the cursor's glide between pointer updates, matching the worker (`--glide-ms 150`)
-    /// and the agent chat preview (`computerUsePreview.css`).
-    static let cursorGlideDuration: CFTimeInterval = 0.15
     private static let cursorBoxSize: CGFloat = 18
     private static let cursorTip = CGPoint(x: 2, y: 16)
 
@@ -426,24 +423,24 @@ public final class TerminalComputerUsePreview: NSView {
             let target = CGPoint(x: pointer.x * bounds.width, y: (1 - pointer.y) * bounds.height)
             let from = cursor.presentation()?.position ?? cursor.position
             let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if animateCursor, cursorPositioned, !reduceMotion, from != target {
-                let glide = CABasicAnimation(keyPath: "position")
-                glide.fromValue = NSValue(point: from)
-                glide.toValue = NSValue(point: target)
-                glide.duration = Self.cursorGlideDuration
-                glide.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                cursor.add(glide, forKey: "glide")
+            // The cursor gate (`Motion.cursor`, the movement spring, as AgentCursorLayer's glide): Reduce
+            // Motion, speed off or the cursor category off place it at once.
+            var glided = false
+            if animateCursor, cursorPositioned, from != target {
+                glided = Motion.cursor.set(cursor, "position", to: NSValue(point: target), spring: .move,
+                                           from: NSValue(point: from)) != nil
             } else if !animateCursor {
-                cursor.removeAnimation(forKey: "glide")
+                cursor.removeAnimation(forKey: "position")
             }
             cursor.position = target
             cursorPositioned = true
-            if clicked, !reduceMotion { playClickRipple(at: target, delayed: animateCursor && from != target) }
+            if clicked, !reduceMotion { playClickRipple(at: target, after: glided ? Motion.cursor.duration(.move) : 0) }
         } else {
             cursor.isHidden = true
             cursorPositioned = false
-            cursor.removeAnimation(forKey: "glide")
-            ripple.removeAnimation(forKey: "click")
+            cursor.removeAnimation(forKey: "position")
+            ripple.removeAnimation(forKey: "opacity")
+            ripple.removeAnimation(forKey: "transform.scale")
         }
         CATransaction.commit()
         closeButton.frame = CGRect(x: 6, y: bounds.height - 24, width: 18, height: 18)
@@ -455,22 +452,14 @@ public final class TerminalComputerUsePreview: NSView {
         }
     }
 
-    private func playClickRipple(at point: CGPoint, delayed: Bool) {
+    /// Click feedback, once the glide lands: the ring grows and fades on the cursor gate's click pulse
+    /// (`MotionFade.clickPulse`, as AgentCursorLayer.pulse), so speed and the cursor category apply.
+    private func playClickRipple(at point: CGPoint, after delay: CFTimeInterval) {
         ripple.position = point
-        ripple.removeAnimation(forKey: "click")
-        let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = 0.9
-        opacity.toValue = 0.0
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.4
-        scale.toValue = 1.6
-        let group = CAAnimationGroup()
-        group.animations = [opacity, scale]
-        group.duration = 0.24
-        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        if delayed { group.beginTime = CACurrentMediaTime() + Self.cursorGlideDuration }
-        group.fillMode = .backwards
-        ripple.add(group, forKey: "click")
+        ripple.add(Motion.cursor.scheduledFade(.clickPulse, "opacity", from: 0.9, to: 0, after: delay, on: ripple),
+                   forKey: "opacity")
+        ripple.add(Motion.cursor.scheduledFade(.clickPulse, "transform.scale", from: 0.4, to: 1.6, after: delay, on: ripple),
+                   forKey: "transform.scale")
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

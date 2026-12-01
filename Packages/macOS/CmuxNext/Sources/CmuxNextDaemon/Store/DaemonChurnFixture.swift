@@ -17,7 +17,7 @@ public struct DaemonChurnFixture {
         store.apply(snapshot: DaemonTree(registryID: "s-churn-\(index)", workspaces: [
             WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: "churn-\(index)"), name: "churn \(index)", screens: [screen]),
         ]))
-        guard let identity = identity(index) else { return }
+        let identity = identity(index)
         store.noteHandshake(identity)
         store.connectionState = .connected(identity)
     }
@@ -26,13 +26,14 @@ public struct DaemonChurnFixture {
     public static func flip(_ store: DaemonStore, index: Int) {
         if case .connected = store.connectionState {
             store.markFailed("link dropped")
-        } else if let identity = identity(index) {
-            store.connectionState = .connected(identity)
+        } else {
+            store.connectionState = .connected(identity(index))
         }
     }
 
-    private static func identity(_ index: Int) -> DaemonIdentity? {
-        try? JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-churn-\#(index)","generation":"g1"}"#.utf8))
+    /// Fixture machine `index`'s handshake, built directly (no JSON decode on the main actor per flip).
+    private static func identity(_ index: Int) -> DaemonIdentity {
+        DaemonIdentity(version: "", protocolVersion: 1, session: "s-churn-\(index)", generation: "g1")
     }
 }
 #endif
