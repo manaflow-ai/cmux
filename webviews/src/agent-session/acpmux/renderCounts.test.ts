@@ -70,6 +70,65 @@ describe("rerender counts", () => {
     }
   });
 
+  test("a memo with its own compare that bailed out counts no mount and no render under it; one that draws still counts", async () => {
+    // RowContent and RowFrame are memo(fn, compare): React gives those a MemoComponent fiber around the
+    // inner one. A bailed-out wrapper keeps the inner fiber it mounted, whose `alternate` is still null
+    // until it draws again; the walk read that as a mount and counted the row's whole subtree each commit
+    // (a 17-row chat read 2,939 mounts in 15 s with nothing mounting).
+    const { Window } = await import("happy-dom");
+    const window = new Window();
+    const scope = globalThis as Record<string, unknown>;
+    const saved = { document: scope.document, window: scope.window };
+    scope.document = window.document;
+    scope.window = window;
+    try {
+      let bump = () => {};
+      function Leaf() {
+        return createElement("span", { className: "leaf" }, "x");
+      }
+      function Body() {
+        return createElement("p", null, createElement(Leaf), createElement(Leaf));
+      }
+      const Row = memo(
+        function Row() {
+          return createElement(Body);
+        },
+        () => true,
+      );
+      const Redrawn = memo(
+        function Redrawn() {
+          return createElement(Leaf);
+        },
+        () => false,
+      );
+      function Ticker() {
+        const [n, setN] = useState(0);
+        bump = () => setN((v) => v + 1);
+        return createElement("div", null, createElement(Row), createElement(Row), createElement(Redrawn), String(n));
+      }
+      const host = window.document.createElement("div");
+      window.document.body.appendChild(host);
+      const root = createRoot(host as unknown as Element);
+      await act(async () => root.render(createElement(Ticker)));
+      const counts = startRenderCounts();
+      await act(async () => bump());
+      await act(async () => bump());
+      const report = counts.stop();
+      expect(report.commits).toBe(2);
+      expect(report.mounts).toBe(0);
+      expect(Object.fromEntries(report.top.map((row) => [row.component, row.renders]))).toEqual({
+        Ticker: 2,
+        Redrawn: 2,
+        Leaf: 2,
+      });
+      await act(async () => root.unmount());
+    } finally {
+      restore(scope, "document", saved.document);
+      restore(scope, "window", saved.window);
+      await window.happyDOM.close();
+    }
+  });
+
   test("a minified name carries the element the component draws", () => {
     const tally = new RenderTally();
     const span = { tagName: "DIV", getAttribute: (name: string) => (name === "class" ? "acpmux-row tool" : null) };
