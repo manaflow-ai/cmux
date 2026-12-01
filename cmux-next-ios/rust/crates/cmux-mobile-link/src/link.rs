@@ -1528,7 +1528,8 @@ impl Inner {
         }
         self.park.send_replace(Park::Parked { until: Instant::now() + hold, deflate });
         self.transport_hold.send_replace(Some(hold + PARK_TRANSPORT_MARGIN));
-        tracing::debug!(role = ?self.role, ?hold, "link parked");
+        // Info: a drop on the Mac reads as parked or not only with this line.
+        tracing::info!(role = ?self.role, ?hold, "link parked");
     }
 
     /// End a park: the keepalive, the transport's own timeouts and every
@@ -1544,7 +1545,7 @@ impl Inner {
             outbox.ready.notify_one();
         }
         self.transport_hold.send_replace(None);
-        tracing::debug!(role = ?self.role, "link unparked");
+        tracing::info!(role = ?self.role, "link unparked");
     }
 
     /// The park's deadline, while parked.
@@ -2671,6 +2672,12 @@ impl Link {
     pub async fn park(&self, hold: Duration, timeout: Duration) -> Result<bool, LinkError> {
         let hold = hold.min(MAX_PARK_HOLD);
         let millis = u64::try_from(hold.as_millis()).unwrap_or(u64::MAX);
+        // An input lane still opening says hello (a ping) on both ends when
+        // it attaches: after the park, that hello wakes the parked Mac and
+        // its stream's own packets cross the silence. Let it settle first,
+        // within the same `timeout` the answer gets.
+        let mut lane = self.inner.lane.subscribe();
+        let _ = tokio::time::timeout(timeout, lane.wait_for(|state| *state != LaneState::Pending)).await;
         // Parked before the ask: this side's keepalive must not ping in the
         // round trip, since a ping ends the Mac's park as soon as it starts.
         self.inner.set_parked(hold, false);
