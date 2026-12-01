@@ -86,7 +86,7 @@ async fn agents_rank_above_the_daemon_for_the_oom_killer() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_background_task_ranks_above_the_harness_for_the_oom_killer() {
-    assert!(TASK > AGENT);
+    const { assert!(TASK > AGENT) };
     let task = child_adj(|| {
         imp::protect_daemon();
         imp::raise_to(TASK, b"800");
