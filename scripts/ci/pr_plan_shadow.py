@@ -17,7 +17,7 @@ decision; it changes nothing (shadow). Moving a workflow into the plan is adding
 `replay` reads git only: each of the last N first-parent commits of REF as one pull request head (a squash merge is
 its pull request's change) and prints how many workflows outside the plan GitHub would have started per head.
 `compare` holds the plan against what ran: for each of the last N squash merges of REF it takes the pull request's
-last head, lists the workflows GitHub started there on `pull_request` (one Actions read per head), and counts the heads
+last head (and, when it carries a label, a `labeled` event), lists the workflows GitHub started there on `pull_request` (one Actions read per head), and counts the heads
 where the plan named exactly those workflows outside it, with every miss (ran, not planned) and extra (planned, did
 not run). A miss is the dangerous side: a workflow the plan would not have started.
 
@@ -49,7 +49,8 @@ OUTSIDE = HERE / "pr_plan_outside.json"
 BASE = "feat-cmux-next"
 PLAN = "pr-router.yml"
 DEFAULT_TYPES = ("opened", "synchronize", "reopened")
-# The events a landed pull request's last head always saw: its push and its merge (`closed`).
+# The events a landed pull request's last head always saw: its push and its merge (`closed`). `compare` adds
+# `labeled` for a pull request that carries a label (the landing labels are put on the last head).
 LANDED_HEAD_ACTIONS = ("synchronize", "closed")
 
 
@@ -210,14 +211,15 @@ def compare(count: int, ref: str, repo: str, workflows: Path = WORKFLOWS, read=g
         if not number or files is None:
             continue
         try:
-            head = read(f"repos/{repo}/pulls/{number.group(1)}")["head"]["sha"]
+            pr = read(f"repos/{repo}/pulls/{number.group(1)}")
+            head, labeled = pr["head"]["sha"], bool(pr.get("labels"))
         except (OSError, KeyError, TypeError, ValueError):
             continue
         ran = started_at_head(repo, head, set(outside), read)
         if ran is None:
             continue
-        planned = {name for name, config in outside.items()
-                   if any(starts(config, files, action) for action in LANDED_HEAD_ACTIONS)}
+        actions = LANDED_HEAD_ACTIONS + (("labeled",) if labeled else ())
+        planned = {name for name, config in outside.items() if any(starts(config, files, a) for a in actions)}
         result = agreement(planned, ran)
         heads += 1
         agree += result["agree"]
