@@ -42,6 +42,7 @@ pub(super) struct Line {
 }
 
 /// A copy's lines as placed when the copy file was `check`.
+#[derive(Clone)]
 pub(super) struct Placed {
     pub(super) check: Check,
     lines: Vec<Line>,
