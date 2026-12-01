@@ -118,6 +118,7 @@ pub(super) async fn head(controller: &Controller<'_>, target: &str) -> Result<St
 /// installed binary with no stamp (or 0) never counts as newer, and a
 /// candidate with no stamp is from before the stamp, so older. An equal
 /// commit time is the same commit, which the watch does not start for either.
+#[cfg(test)]
 pub(super) fn not_newer(candidate: &[u8], installed: &[u8]) -> bool {
     use crate::daemon::start_exe::embedded_commit_time;
     not_newer_stamped(embedded_commit_time(candidate), embedded_commit_time(installed))
@@ -348,6 +349,6 @@ pub(crate) async fn run() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_update_watch_tests.rs"]
 mod tests;

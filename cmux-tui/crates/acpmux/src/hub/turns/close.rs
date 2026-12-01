@@ -169,6 +169,10 @@ impl Hub {
         if let Some(record) = record
             && !session.replaced.load(Ordering::SeqCst)
         {
+            // A goal still running tells its owner once, `cmux.chat.died/v1` (`chat_died.rs`).
+            if !purge {
+                self.chat_died_soon(session, record.actor.session.clone());
+            }
             self.exit_record_soon(session, record, wchan);
         }
         // Its inbox's timer stops and its senders are answered (`inbox.rs`).
@@ -181,6 +185,11 @@ impl Hub {
         } else {
             // A starting agent ends on the stop count and releases its launch directory.
             crate::agent::copilot_auth::remove_legacy_session(&session.id);
+        }
+        // A closed chat's kept credential goes (`kept_credential.rs`); a chat an import replaces
+        // keeps it for the copy that takes its id.
+        if !session.replaced.load(Ordering::SeqCst) {
+            crate::kept_credential::forget(&session.id);
         }
         {
             let mut credential = session.credential.lock().unwrap_or_else(|e| e.into_inner());

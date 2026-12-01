@@ -9,7 +9,8 @@ fn shared_event(ev: &HubEvent) -> Option<Arc<Value>> {
     if ev.remote.is_some() {
         return None;
     }
-    ev.event_params.get_or_build(|| Some(event_value(&ev.session_id, &ev.record)))
+    ev.event_params
+        .get_or_build_for(ev.row.fanout.owed(), || Some(event_value(&ev.session_id, &ev.record)))
 }
 
 /// Turn a hub record into client notifications for one connection. It is called only for the
@@ -35,6 +36,16 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
     if ev.record.kind == crate::hub::PEER_LAGGED {
         if conn.sub_opts(&ev.session_id).is_some() {
             conn.send(&Message::notification("_acpmux/lagged", ev.record.msg.clone()));
+        }
+        return;
+    }
+    if ev.record.kind == crate::peer::PEER_REWOUND {
+        if conn.sub_opts(&ev.session_id).is_some() {
+            let mut params = ev.record.msg.clone();
+            if let (Some(remote), Some(fields)) = (&ev.remote, params.as_object_mut()) {
+                fields.insert("peer".to_owned(), json!(remote.peer));
+            }
+            conn.send(&Message::notification(method::MUX_REWOUND, params));
         }
         return;
     }
@@ -185,8 +196,10 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                     // Every other connection reads the line as it is: built once per record,
                     // shared (`HubEvent::update_line`). None: too large for one frame.
                     // Held while this connection sends it ([`crate::hub::Shared`]).
-                    let line =
-                        ev.update_line.get_or_build(|| message().bounded_line_replying(None).ok());
+                    // Kept for the connections still owed it ([`crate::hub::Shared`]).
+                    let line = ev.update_line.get_or_build_for(ev.row.fanout.owed(), || {
+                        message().bounded_line_replying(None).ok()
+                    });
                     match line {
                         Some(line) => conn.send_line(&line),
                         None => conn.send(&message()),
@@ -276,6 +289,14 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                 if !attached && conn.leaves_out_row() {
                     // Read again with the list once a chat here shows (`leaves_out_row`).
                     session_patch::forget(conn, &qualified);
+                    return;
+                }
+                // A hub machine's row is not in this connection's list when it could open none
+                // (`mesh_read.rs` `list_reach`): neither is its change.
+                if !attached
+                    && !super::mesh_relay::read::list_reach(conn).hub
+                    && hub.mesh_book_has_host(&remote.peer)
+                {
                     return;
                 }
                 let lean = conn.omit_time_breakdown.load(Ordering::SeqCst);

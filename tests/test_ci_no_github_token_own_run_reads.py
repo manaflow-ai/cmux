@@ -42,7 +42,8 @@ RUN_ID = (r"(?:\$\{?GITHUB_RUN_ID\}?|\$\{\{\s*github\.run_id\s*\}\}|\{os\.enviro
           r"|\$\{context\.runId\}|\{run_id\})")
 # A REST path under repos/OWNER/REPO (a run's web URL, $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/..., is
 # not one), or gh's run commands, which call the same endpoints.
-STEP_READ = re.compile(r"repos/(?:\$\{\{[^}]*\}\}|[^\s\"'])*/actions/runs/" + RUN_ID
+# A cancel or force-cancel of this run is a write only REST can make, not a state read: it is not one either.
+STEP_READ = re.compile(r"repos/(?:\$\{\{[^}]*\}\}|[^\s\"'])*/actions/runs/" + RUN_ID + r"(?!\}?/(?:force-)?cancel\b)"
                        + r"|gh\s+run\s+(?:view|download|watch)\s+[\"']?" + RUN_ID)
 # A script that takes the run id from its env and builds the jobs path from it.
 SCRIPT_RUN_ID = re.compile(r"[\"']GITHUB_RUN_ID[\"']")
@@ -55,8 +56,6 @@ BASELINE: set[str] = {
     "auto-resume-nightly-notarization.yml: Download outer polling metadata",
     "auto-resume-nightly-notarization.yml: Download stapled-app polling metadata",
     "backend.yml: Cloud journey after the promote (model stub)",
-    # A force-cancel of its own run: a write only REST can make, not a state read.
-    "ci-cloud-overflow-probe.yml: End this run's stuck probe",
     "ci-macos.yml: Wait for routed Linux preflight",
     "cmux-next.yml: Place the fast tier's re-run",
     "nightly.yml: Reuse a successful primary preparation",
@@ -76,10 +75,21 @@ BASELINE: set[str] = {
     "scripts/ci/manual_dispatch_guard.py",
     "scripts/ci/next_batch.py",
     "scripts/ci/nightly_next_hedge_verdict.py",
+    # nightly-next-one asks whether the prebuild job (a sibling, still running) has started or uploaded yet, so
+    # neither needs nor an artifact download can carry it; every wait fails over to compiling here (cmux#66768).
+    "scripts/ci/nightly_prebuild.py",
     "scripts/ci/post_merge_batch.py",
     "scripts/ci/pr_router.py",
     "scripts/ci/stable_next_slack.py",
 }
+
+
+# The second half of the class: a reader that fails open on a refusal and logs only "HTTP 403" (or nothing) hides
+# which refusal it was, so 2 of 3 base-linux runs on 11-28 recorded nothing and nobody saw why. A script reader names
+# GitHub's message and X-RateLimit-* headers through scripts/ci/github_refusal.py. SWALLOWS lists the readers that
+# did not when this check started (2026-11-29); like BASELINE it may only shrink.
+NAMES_REFUSAL = re.compile(r"\bgithub_refusal\b")
+SWALLOWS: set[str] = set()
 
 
 def step_reads_own_run(step: dict, job: dict, workflow: dict, scripts: Scripts) -> bool:
@@ -131,6 +141,12 @@ class Detection(unittest.TestCase):
         self.assertFalse(self.spots('gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs"',
                                     "${{ steps.app.outputs.token }}"))
 
+    def test_a_cancel_of_this_run_is_a_write_not_a_read(self):
+        self.assertFalse(self.spots('curl -X POST "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"'))
+        self.assertFalse(self.spots('gh api -X POST "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/force-cancel"'))
+        self.assertFalse(self.spots('gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID}/cancel"'))
+        self.assertTrue(self.spots('gh api "repos/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID}/cancelled_jobs"'))
+
     def test_a_script_building_its_own_jobs_path(self):
         self.assertTrue(script_reads_own_run(
             'run = env.get("GITHUB_RUN_ID")\ntoken = env.get("GH_TOKEN")\n'
@@ -147,6 +163,36 @@ class Ratchet(unittest.TestCase):
                                   "needs outputs or an artifact instead (see this file's docstring): " + ", ".join(new))
         self.assertEqual(gone, [], "these no longer read their own run over REST: drop them from BASELINE: "
                                    + ", ".join(gone))
+
+
+class RefusalNamed(unittest.TestCase):
+    def test_every_script_reader_names_why_it_was_refused(self):
+        scripts = {name for name in readers() if name.startswith("scripts/")}
+        silent = {name for name in scripts if not NAMES_REFUSAL.search((ROOT / name).read_text(encoding="utf-8"))}
+        new = sorted(silent - SWALLOWS)
+        gone = sorted(SWALLOWS - silent)
+        self.assertEqual(new, [], "these read their own run over REST and drop GitHub's reason when refused: name it "
+                                  "with scripts/ci/github_refusal.py (refusal or describe): " + ", ".join(new))
+        self.assertEqual(gone, [], "these now name the refusal (or no longer read): drop them from SWALLOWS: "
+                                   + ", ".join(gone))
+
+    def test_refusal_names_the_rate_limit_bucket(self):
+        import urllib.error
+        from email.message import Message
+
+        from github_refusal import describe, refusal
+
+        headers = Message()
+        headers["X-RateLimit-Remaining"] = "0"
+        headers["X-RateLimit-Resource"] = "core"
+        body = b'{"message": "API rate limit exceeded for installation ID 1."}'
+        line = refusal(body, headers)
+        self.assertIn("API rate limit exceeded for installation", line)
+        self.assertIn("X-RateLimit-Remaining=0", line)
+        import io
+        error = urllib.error.HTTPError("u", 403, "Forbidden", headers, io.BytesIO(body))
+        self.assertTrue(describe(error).startswith("HTTP 403 (message="))
+        self.assertEqual(describe(RuntimeError("boom")), "boom")
 
 
 if __name__ == "__main__":

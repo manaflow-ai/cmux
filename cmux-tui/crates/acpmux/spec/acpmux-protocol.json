@@ -1432,6 +1432,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/last_replies",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/paused_files",
       "params": true,
       "result": true
@@ -2021,6 +2027,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_files_call",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_ports_call",
       "params": true,
       "result": true
     },
@@ -2997,12 +3009,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/host_overload",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/vm_host",
       "params": true,
       "result": true
@@ -3226,6 +3232,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_route_probe",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_echo",
       "params": true,
       "result": true
     },
@@ -3518,6 +3530,11 @@
     },
     {
       "kind": "notification",
+      "name": "_acpmux/rewound",
+      "params": true
+    },
+    {
+      "kind": "notification",
       "name": "_acpmux/machine_join_progress",
       "params": true
     },
@@ -3583,6 +3600,7 @@
       "additionalProperties": false,
       "properties": {
         "abi": true,
+        "abiMin": true,
         "adopt": true,
         "agentSessionId": true,
         "answeredBy": true,
@@ -3626,6 +3644,7 @@
         "inlineParts": true,
         "interrupt": true,
         "localAppToken": true,
+        "machine": true,
         "mcpServers": true,
         "messageId": true,
         "messageSender": true,
@@ -3657,6 +3676,7 @@
         "requireFullAccess": true,
         "resend": true,
         "restricted": true,
+        "roles": true,
         "route": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
@@ -8766,6 +8786,13 @@
           "items": true,
           "type": "array"
         },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -8979,6 +9006,10 @@
           },
           "description": "Tags that have not expired.",
           "type": "object"
+        },
+        "taint": {
+          "description": "Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge\n(`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),\n`R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report\nabout it says it ran something unusual; empty, and absent from a peer on an older acpmux,\nwhen it did none.",
+          "type": "string"
         },
         "timeBreakdown": {
           "anyOf": [
@@ -9749,6 +9780,13 @@
             "null"
           ]
         },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -9959,6 +9997,10 @@
           },
           "description": "Tags that have not expired.",
           "type": "object"
+        },
+        "taint": {
+          "description": "Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge\n(`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),\n`R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report\nabout it says it ran something unusual; empty, and absent from a peer on an older acpmux,\nwhen it did none.",
+          "type": "string"
         },
         "timeBreakdown": {
           "anyOf": [

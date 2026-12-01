@@ -339,6 +339,8 @@ impl Hub {
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
     ) -> Result<(HarnessProfile, Option<String>, Option<std::path::PathBuf>), RpcError> {
+        // Lockdown mode's allowlists hold at every start, the session pool's included.
+        crate::lockdown::check_start(&meta.harness, meta.model_request.as_deref())?;
         let mut p = profile.clone();
         let mut digest = None;
         for (k, v) in defaults_env {
@@ -646,7 +648,7 @@ impl Hub {
                 }
                 match crate::codex_cloud_auth::own_reason(
                     &inputs,
-                    crate::codex_cloud_auth::host_resolves,
+                    crate::cloud_model_plane::start_host_resolves,
                 )
                 .await
                 {
@@ -823,14 +825,18 @@ impl Hub {
                 )
             {
                 tracing::warn!(session = %meta.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine has no sign-in of its own");
+                // Tagged as the host's own chain refusing: an automatic start goes on to the next
+                // machine and the daemon puts this one last (`cli/place.rs` `try_next`), as for a
+                // peer whose health does not say `signIn` yet (`placement::claude_signin_refusal`).
                 return Err(RpcError::invalid_params(
                     crate::joined_model_plane::remote_no_sign_in(),
-                ));
+                )
+                .with_data(json!({"reason": crate::start_refusals::REASON})));
             }
             let pair = match &flag {
                 Ok(_) if requires_claude_team => crate::claude_cloud_auth::required_team_pair(
                     &inputs,
-                    crate::codex_cloud_auth::host_resolves,
+                    crate::cloud_model_plane::start_host_resolves,
                 )
                 .await
                 .map_err(|gate| team_gate = gate)
@@ -841,7 +847,7 @@ impl Hub {
                         &env,
                         flag.as_ref(),
                         cwd,
-                        crate::codex_cloud_auth::host_resolves,
+                        crate::cloud_model_plane::start_host_resolves,
                     )
                     .await
                 }
@@ -852,7 +858,7 @@ impl Hub {
                         flag.as_ref(),
                         cwd,
                         claude_join.as_ref(),
-                        crate::codex_cloud_auth::host_resolves,
+                        crate::cloud_model_plane::start_host_resolves,
                     )
                     .await
                 }
@@ -898,7 +904,7 @@ impl Hub {
                 crate::claude_cloud_auth::drop_plane_pair(
                     &mut p.env,
                     &env,
-                    &crate::cloud_model_plane::machine_plane(),
+                    &crate::cloud_model_plane::image_plane(),
                 );
             }
             if let (Some(pair), Ok(flag)) = (pair, &flag) {
@@ -1183,18 +1189,18 @@ impl std::ops::Deref for Spawn {
 
 pub use crate::config::expand_env_value;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "spawn_claude_cloud_tests.rs"]
 mod claude_cloud_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "spawn_codex_cloud_tests.rs"]
 mod codex_cloud_tests;
 
-#[cfg(all(test, unix, not(target_os = "macos")))]
+#[cfg(all(test, acpmux_tests_hub, unix, not(target_os = "macos")))]
 #[path = "spawn_codex_signed_out_tests.rs"]
 mod codex_signed_out_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "spawn_route_tests.rs"]
 mod route_tests;
