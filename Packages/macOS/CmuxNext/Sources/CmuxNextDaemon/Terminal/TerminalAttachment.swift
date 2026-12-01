@@ -137,6 +137,8 @@ public actor TerminalAttachment: TerminalByteChannel {
         self.transport = transport
         resolvedSurface = SurfaceBox(surface)
         let queue = TerminalEventQueue()
+        // The pooled reader serves other sockets too: backpressure pauses this socket, never blocks the reader.
+        queue.attachReader(pause: { transport.pauseReading() }, resume: { transport.resumeReading() })
         self.queue = queue
         events = AsyncStream(unfolding: { await queue.next() }, onCancel: { queue.cancel() })
     }
