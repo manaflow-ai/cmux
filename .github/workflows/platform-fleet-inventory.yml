@@ -1,30 +1,11 @@
 name: Platform fleet inventory
 
-# The fleet's own GCE and Freestyle VMs into cmux-platform-production's fleet inventory listing
-# (cmux-platform src/server/cloud/FleetInventory.ts, POST /v1/internal/fleet-inventory): each provider's whole list,
-# a listing only, never a machine row. cmuxterm-hq's NOW publishes the lists (now_machines_table.py `inventory`: the
-# GCE snapshot's every VM and the Freestyle lane VMs, in now.json on reconciler-state/now) and counts the names the
-# census hands back as in the platform table (the every-machine-in-table goal).
-#
-# Leo (ask-8f3dbc1dac): "cmux vm ls lists every machine we run: zero GCP VMs outside fleet-registry.json, every GCP and
-# Freestyle machine in the platform machine table, agent lanes on Freestyle with only the CI pool and 1-2 fallback lane
-# hosts left on GCP".
-#
-# Why here and not in cmux-platform's cloud-team-census.yml, which has the same step: reading now.json needs an org
-# App token for private cmuxterm-hq, and cmux-platform holds no App key (that step skips, cmux-platform#2083). This
-# repository holds both halves already: the manaflow-glaeda-route App (as cmux-platform-prod-logs.yml uses it on
-# cmuxterm-hq) and the cmux-next-production CLOUDFLARE_API_TOKEN that writes cmux-platform-production's Worker
-# secrets (platform-prod-secrets.yml).
-#
-# Like the census, it places a fresh one-time FLEET_INVENTORY_TOKEN on the Worker, posts with it and deletes it in an
-# always() step. That token reaches only the inventory route. The census places and deletes the same name at :23 each
-# hour, so NOW dispatches this run outside minutes 15-32 only (fleet-reconciler-now.yml promote step, hq#26360).
-#
-# Dispatched at feat-cmux-next. Public logs: only counts and the route's answer status are printed, never a name.
+# Posts the fleet's VM listing to the platform's inventory route: a listing only, never a machine row. The ops
+# tooling dispatches it; the design notes are in the private ops docs. Public logs print only counts and the route's
+# answer status, never a name. A one-time token is placed for the post and deleted in an always() step.
 #
 # The push trigger is how GitHub learns this workflow exists: a workflow only on feat-cmux-next, not on the default
-# branch, is unknown to the Actions API until it has run once, so NOW's `gh workflow run` and `gh run list --workflow`
-# both answered 404 (no run ever started). A push that changes this file runs it once and registers it.
+# branch, is unknown to the Actions API until it has run once.
 on:
   workflow_dispatch:
   push:
@@ -93,7 +74,7 @@ jobs:
               if not machines:
                   print(f"{provider}: NOW lists none (its snapshot unusable?): the platform keeps its last list")
                   continue
-              # The census team: cmux-platform's MACHINE_TABLE_CENSUS_TEAM default (Leo's production team).
+              # The census team: cmux-platform's MACHINE_TABLE_CENSUS_TEAM default (the production team).
               body = {"team": "team_a104498f37e7f4a3327d", "provider": provider, "complete": True, "machines": machines}
               json.dump(body, open(os.path.join(out, f"inventory-{provider}.json"), "w"))
               print(f"{provider}: {len(machines)} listed")
