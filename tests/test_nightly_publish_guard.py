@@ -386,7 +386,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("shelf-verdict", gate)
         report = jobs()["report-nightly-shelf-red"]
         self.assertIn("check-nightly-app-store-shelf", report["needs"])
+        self.assertTrue(jobs()["check-nightly-app-store-shelf"].get("continue-on-error"))
         self.assertIn("needs.check-nightly-app-store-shelf.result == 'failure'", report["if"])
+        self.assertIn("needs.check-nightly-app-store-shelf.outputs.sha == ''", report["if"])
 
     def test_the_legacy_order_step_skips_a_held_build(self):
         script = ROOT / "scripts/ci/nightly-steps/legacy-identity-publish-skip-published.sh"
