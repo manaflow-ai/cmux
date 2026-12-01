@@ -4,7 +4,7 @@ import { vaultCliAuthRequests } from "../../../../../../db/schema";
 import { withAuthedCliAuthApiRoute } from "../../../../../../services/vault/routeHelpers";
 import { readVaultJsonObject } from "../../../../../../services/vault/validation";
 import { setSpanAttributes } from "../../../../../../services/telemetry";
-import { jsonResponse } from "../../../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../../../services/platform/routeHelpers";
 
 // route at claim time, so no credential is ever stored in the database and a
 // duplicate approve cannot mint an orphaned Stack session.

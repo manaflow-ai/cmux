@@ -2,9 +2,9 @@ import {
   browserMutationOriginAllowed,
   jsonResponse,
   parseBearer,
-  requestedVmTeamIdFromRequest,
+  requestedTeamIdFromRequest,
   requiresBrowserMutationProtection,
-} from "../vms/routeHelpers";
+} from "../platform/routeHelpers";
 import {
   isModelPoolAuthorizationError,
   unauthorized,
@@ -12,7 +12,7 @@ import {
   withModelPoolAuthorizationDeadline,
   type AuthedUser,
   parseNativeStackTokens,
-} from "../vms/auth";
+} from "../platform/auth";
 import { getStackServerApp } from "../../app/lib/stack";
 import { withStackAuthSpan } from "../auth/stackTelemetry";
 import {
@@ -48,7 +48,7 @@ export async function resolveModelPoolRequestContext(
 > {
   try {
     return await withModelPoolAuthorizationDeadline(async (signal) => {
-      const requestedTeamId = requestedVmTeamIdFromRequest(request);
+      const requestedTeamId = requestedTeamIdFromRequest(request);
       const user = await verifyModelPoolRequest(request, signal, {
         requestedTeamId,
         allowCookie: options.allowCookie ?? true,

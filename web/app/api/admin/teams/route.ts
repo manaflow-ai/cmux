@@ -12,7 +12,7 @@ import {
   requireAdmin,
 } from "../../../../services/admin/routeAuth";
 import { TEAM_PLAN_ID } from "../../../../services/billing/pro";
-import { enforceBrowserMutationProtection } from "../../../../services/vms/routeHelpers";
+import { enforceBrowserMutationProtection } from "../../../../services/platform/routeHelpers";
 
 /** POST /api/admin/teams { teamId, plan: "team" | null } */
 export async function POST(request: NextRequest) {

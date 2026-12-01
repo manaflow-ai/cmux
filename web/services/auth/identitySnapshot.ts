@@ -8,7 +8,7 @@ import {
   hexclaveUsers,
   stackIdentitySnapshots,
 } from "../../db/schema";
-import type { AuthedTeam, AuthedUser } from "../vms/auth";
+import type { AuthedTeam, AuthedUser } from "../platform/auth";
 import { hexclaveTeamLockKey, hexclaveUserLockKey } from "./hexclave/mirrorStore";
 
 /**

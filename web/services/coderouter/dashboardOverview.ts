@@ -25,7 +25,7 @@ import {
   ModelPoolAuthorizationUnavailableError,
   verifyModelPoolRequest,
   withModelPoolAuthorizationDeadline,
-} from "@/services/vms/auth";
+} from "@/services/platform/auth";
 
 const SERVICE = "cmux-coderouter-dashboard";
 const MACHINE_PERIOD_DAYS = 30;

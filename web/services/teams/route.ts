@@ -1,5 +1,5 @@
-import type { AuthedUser } from "../vms/auth";
-import { jsonResponse } from "../vms/routeHelpers";
+import type { AuthedUser } from "../platform/auth";
+import { jsonResponse } from "../platform/routeHelpers";
 import { requireTeamAccess, type TeamAccess, type TeamAccessOptions } from "./access";
 import { authenticateTeamRequest, runTeamRoute, type TeamRouteDependencies } from "./http";
 import { enforceTeamRateLimit } from "./rateLimit";

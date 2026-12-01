@@ -21,10 +21,6 @@ import {
 } from "./app/lib/dashboard-return-path";
 import { localizedVaultPath, vaultSignInHref } from "./app/lib/vault-auth";
 import { hasStackRefreshCookie } from "./app/lib/stack-session-cookies";
-import {
-  VM_REFLECTION_ALIAS_HEADER,
-  VM_REFLECTION_ALIAS_VALUE,
-} from "./services/coderouter/vmGuestEnv";
 
 const localeSet = new Set<string>(routing.locales);
 
@@ -41,19 +37,6 @@ function routeRequest(incomingRequest: NextRequest) {
   );
   const host = request.headers.get("host") ?? "";
   const { pathname } = request.nextUrl;
-
-  // A cmux Cloud machine dialing its reflection alias
-  // (`https://reflection.cmux.internal/<path>`): the platform edge marks the
-  // request with this header while injecting the machine's credential. Serve the
-  // guest-facing reflection API; the header is a routing hint, never auth.
-  if (request.headers.get(VM_REFLECTION_ALIAS_HEADER) === VM_REFLECTION_ALIAS_VALUE) {
-    // A plain URL, not NextURL: NextURL re-applies the request's trailing slash
-    // to an assigned pathname, and `/api/vm/reflection/peers/` would 308 to the
-    // slash-less route — a redirect a `curl -s` inside a machine will not follow.
-    const url = new URL(request.url);
-    url.pathname = `/api/vm/reflection${pathname.replace(/\/+$/, "")}`;
-    return NextResponse.rewrite(url);
-  }
 
   let response = handleHostAndMachineRoutes(request, host, pathname);
   if (response) return response;

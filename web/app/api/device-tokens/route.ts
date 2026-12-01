@@ -9,11 +9,11 @@ import { env } from "../../env";
 import { cloudDb } from "../../../db/client";
 import { deviceTokenRevocations, deviceTokens } from "../../../db/schema";
 import { resolveApnsProviderConfiguration } from "../../../services/apns/config";
-import { jsonResponse } from "../../../services/vms/routeHelpers";
-import { parseNativeStackTokens, unauthorized, verifyRequest } from "../../../services/vms/auth";
+import { jsonResponse } from "../../../services/platform/routeHelpers";
+import { parseNativeStackTokens, unauthorized, verifyRequest } from "../../../services/platform/auth";
 import { recordApnsEncryptionKeyRejection, withApnsApiRoute } from "../../../services/apns/routeHandler";
 import { enforceNativeIngressRateLimit } from "../../../services/nativeIngressRateLimit";
-import { authProviderErrorResponse } from "../../../services/vms/authErrors";
+import { authProviderErrorResponse } from "../../../services/platform/authErrors";
 import {
   MAX_DEVICE_TOKENS_PER_ACCOUNT,
   MAX_DEVICE_TOKENS_PER_USER,

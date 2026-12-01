@@ -9,7 +9,7 @@ import {
   readDashboardSessionUser,
 } from "./dashboard-session";
 import { isStackConfigured } from "./stack";
-import { isTransientStackFailure } from "../../services/vms/authErrors";
+import { isTransientStackFailure } from "../../services/platform/authErrors";
 import {
   DASHBOARD_RETURN_PATH_HEADER,
   normalizeDashboardReturnPath,

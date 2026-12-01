@@ -1,6 +1,6 @@
 import { directDevBackendOrigin } from "../../app/lib/direct-dev-backend-origin";
 import { locales, type Locale } from "../../i18n/routing";
-import { vmRequestLocale } from "../vms/vmErrorMessages";
+import { requestLocale } from "../platform/requestLocale";
 
 export const DEFAULT_TEAM_INVITE_ORIGIN = "https://cmux.com";
 
@@ -28,7 +28,7 @@ export function safeTeamLocale(value: string | null | undefined): Locale {
 }
 
 export function teamRequestLocale(request: Request): Locale {
-  return safeTeamLocale(vmRequestLocale(request));
+  return safeTeamLocale(requestLocale(request));
 }
 
 export function teamInviteAcceptUrl(request: Request, environment: Environment = process.env): string {

@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import type { AuthedUser } from "../vms/auth";
+import type { AuthedUser } from "../platform/auth";
 import {
   authorizedModelPoolTeams,
   type AuthorizedModelPoolTeam,

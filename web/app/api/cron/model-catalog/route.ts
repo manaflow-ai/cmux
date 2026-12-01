@@ -1,7 +1,7 @@
 import { runCatalogCron } from "../../../../services/model-catalog/cron";
 import { databaseCatalogRepo } from "../../../../services/model-catalog/repo";
 import { authorizeCronRequest } from "../../../../services/cronAuth";
-import { jsonResponse } from "../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../services/platform/routeHelpers";
 
 /** Vercel Cron: models.dev -> models_dev_snapshots (on change) -> catalog_versions (on change). */
 export async function GET(request: Request): Promise<Response> {

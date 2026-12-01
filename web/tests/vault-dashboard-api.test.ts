@@ -5,8 +5,8 @@ let pendingResult: "cmux-vault" | "subrouter" | null = "subrouter";
 const pendingClient = mock(async (code: string): Promise<"cmux-vault" | "subrouter" | null> =>
   code ? pendingResult : null);
 
-const realAuth = await import("../services/vms/auth");
-mock.module("@/services/vms/auth", () => ({
+const realAuth = await import("../services/platform/auth");
+mock.module("@/services/platform/auth", () => ({
   ...realAuth,
   verifyRequest: async () => (signedIn ? { id: "user-1" } : null),
 }));

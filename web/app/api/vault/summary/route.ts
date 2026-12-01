@@ -2,7 +2,7 @@ import { cloudDb } from "@/db/client";
 import { withAuthedVaultApiRoute } from "@/services/vault/routeHelpers";
 import { queryVaultAgentSummary, summarizeVaultAgents } from "@/services/vault/summary";
 import { setSpanAttributes } from "@/services/telemetry";
-import { jsonResponse } from "@/services/vms/routeHelpers";
+import { jsonResponse } from "@/services/platform/routeHelpers";
 
 /** Totals for the Vault overview. 404 while the Vault release flag is off. */
 export async function GET(request: Request): Promise<Response> {

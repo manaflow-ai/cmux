@@ -39,9 +39,6 @@ INPUTS = [
     "scripts/ci/api-workerd-shard.sh",
     "scripts/cmux-next/release/bun.lock",
     "scripts/cmux-next/release/mint-link-keyset.mjs",
-    "scripts/cmux-next/check-acpmux-guest-commands.ts",
-    "web/services/vms/drivers/acpmuxPersonKey.ts",
-    "web/services/vms/drivers/cmuxTuiDaemon.ts",
     "tests/fixtures/model-stub",
     "Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials",
 ]

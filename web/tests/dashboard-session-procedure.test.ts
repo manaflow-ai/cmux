@@ -21,8 +21,8 @@ mock.module("@/app/lib/stack", () => ({
   getStackServerApp: () => ({}),
 }));
 
-const realAuth = await import("../services/vms/auth");
-mock.module("@/services/vms/auth", () => ({
+const realAuth = await import("../services/platform/auth");
+mock.module("@/services/platform/auth", () => ({
   ...realAuth,
   verifyBrowserSessionRequest: async () => {
     if (outcome instanceof Error) throw outcome;

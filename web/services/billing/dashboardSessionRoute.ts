@@ -3,7 +3,7 @@ import {
   isModelPoolAuthorizationError,
   verifyBrowserSessionRequest,
   withModelPoolAuthorizationDeadline,
-} from "@/services/vms/auth";
+} from "@/services/platform/auth";
 
 export type DashboardSessionRouteUser = NonNullable<
   Awaited<ReturnType<typeof verifyBrowserSessionRequest>>

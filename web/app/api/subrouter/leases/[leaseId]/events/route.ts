@@ -2,7 +2,7 @@ import { readBoundedJsonRecord } from "../../../../../../services/modelPool/boun
 import { resolveModelPoolRequestContext } from "../../../../../../services/modelPool/requestContext";
 import { modelPoolErrorResponse } from "../../../../../../services/modelPool/routeHelpers";
 import type { ModelPoolCredentialLeaseOutcome } from "../../../../../../services/modelPool/types";
-import { jsonResponse } from "../../../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../../../services/platform/routeHelpers";
 
 
 type RouteContext = {

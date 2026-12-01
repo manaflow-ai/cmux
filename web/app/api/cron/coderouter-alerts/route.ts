@@ -4,7 +4,7 @@ import {
   type CoderouterAlertSummary,
 } from "../../../../services/observability/coderouterAlerts";
 import { authorizeCronRequest } from "../../../../services/cronAuth";
-import { jsonResponse } from "../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../services/platform/routeHelpers";
 
 export const maxDuration = 60;
 
