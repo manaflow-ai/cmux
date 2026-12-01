@@ -28,10 +28,12 @@ mod agent_pairs;
 pub(crate) mod agent_timer;
 pub(crate) mod agent_vm;
 mod app_exit;
+// A moved chat's agent is told where it landed, once per arrival.
 pub(crate) mod approval_review;
 #[cfg(test)]
 mod approval_review_tests;
 pub mod approvers;
+mod arrival_note;
 mod aside;
 pub(crate) mod ask_choices;
 mod asks_below;

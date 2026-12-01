@@ -1026,7 +1026,10 @@ impl Hub {
                     &session,
                     "mux",
                     "transferred_in",
-                    json!({"transferId": transfer_id, "from": from, "epoch": incoming_floor}),
+                    // `device`: where it landed, for a client's "Handed off to Cloud" and the
+                    // arriving agent's note (`hub/arrival_note.rs`).
+                    json!({"transferId": transfer_id, "from": from, "epoch": incoming_floor,
+                           "device": crate::device_facts::Device::here()}),
                     None,
                     None,
                 );

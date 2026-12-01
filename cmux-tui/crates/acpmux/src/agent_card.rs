@@ -61,6 +61,15 @@ impl Place {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MachineFacts {
     pub place: Place,
+    /// The system and version ("Ubuntu 24.04.4 LTS", "macOS 26.1"), `device_facts::os`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    /// The CPU architecture (`x86_64`, `aarch64`); none in a test that leaves it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+    /// The CPU's model ("AMD EPYC 7B13"), `device_facts::cpu_model`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_model: Option<String>,
     pub vcpus: usize,
     pub ram_bytes: Option<u64>,
     pub disk_free_bytes: Option<u64>,
@@ -84,6 +93,9 @@ impl MachineFacts {
         let (free, total) = disk(cwd).unzip();
         MachineFacts {
             place,
+            os: crate::device_facts::os().map(str::to_owned),
+            arch: Some(crate::device_facts::arch().to_owned()),
+            cpu_model: crate::device_facts::cpu_model().map(str::to_owned),
             vcpus: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
             ram_bytes: ram_bytes(),
             disk_free_bytes: free,
@@ -93,7 +105,8 @@ impl MachineFacts {
         }
     }
 
-    /// One line: "This machine now: 4 vCPU, 7.8 GB RAM, 41 GB disk free of 64 GB. Tools: …",
+    /// One line: "This machine now: Ubuntu 24.04.4 LTS, x86_64, 4 vCPU (AMD EPYC 7B13), 7.8 GB
+    /// RAM, 41 GB disk free of 64 GB. Tools: …",
     /// for `cmux machine info`.
     pub fn line(&self) -> String {
         self.line_with(true)
@@ -107,8 +120,33 @@ impl MachineFacts {
         self.line_with(false)
     }
 
+    /// The numbers alone, disk free included: "Ubuntu 24.04.4 LTS, x86_64, 4 vCPU (AMD EPYC
+    /// 7B13), 16 GB RAM, 57 GB disk free of 64 GB" (`hub/arrival_note.rs`).
+    pub fn specs(&self) -> String {
+        self.parts(true).join(", ")
+    }
+
     fn line_with(&self, free_space: bool) -> String {
-        let mut parts = vec![format!("{} vCPU", self.vcpus)];
+        let parts = self.parts(free_space);
+        let mut line = format!("This machine now: {}.", parts.join(", "));
+        if !self.tools.is_empty() {
+            line.push_str(&format!(" Tools on PATH: {}.", self.tools.join(", ")));
+        }
+        if let Some(limits) = self.limits() {
+            line.push(' ');
+            line.push_str(&limits);
+        }
+        line
+    }
+
+    fn parts(&self, free_space: bool) -> Vec<String> {
+        // What it is first (Leo, 2026-12-01, on another product's agent that took 23 s of
+        // commands to answer "what specs is your machine"): system, architecture, CPU model.
+        let mut parts: Vec<String> = self.os.iter().chain(self.arch.iter()).cloned().collect();
+        parts.push(match &self.cpu_model {
+            Some(model) => format!("{} vCPU ({model})", self.vcpus),
+            None => format!("{} vCPU", self.vcpus),
+        });
         if let Some(ram) = self.ram_bytes {
             parts.push(format!("{} RAM", gb(ram)));
         }
@@ -125,15 +163,7 @@ impl MachineFacts {
             Some(gpus) => parts.push(format!("GPU: {}", gpus.join(", "))),
             None => {}
         }
-        let mut line = format!("This machine now: {}.", parts.join(", "));
-        if !self.tools.is_empty() {
-            line.push_str(&format!(" Tools on PATH: {}.", self.tools.join(", ")));
-        }
-        if let Some(limits) = self.limits() {
-            line.push(' ');
-            line.push_str(&limits);
-        }
-        line
+        parts
     }
 
     /// What the numbers mean for a heavy job on a Cloud machine: a build needing more RAM than
@@ -220,7 +250,7 @@ fn gb(bytes: u64) -> String {
     if gb < 10.0 { format!("{gb:.1} GB") } else { format!("{gb:.0} GB") }
 }
 
-fn tools_on_path(path: Option<&std::ffi::OsStr>) -> Vec<String> {
+pub(crate) fn tools_on_path(path: Option<&std::ffi::OsStr>) -> Vec<String> {
     let dirs: Vec<_> = path.map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
     TOOLS
         .iter()
@@ -355,6 +385,13 @@ const CAPABILITIES: &[Capability] = &[
         places: CLOUD,
         line: "This machine grows on demand: when a build needs more CPU, RAM or disk, just run it, or have it resized (`cmux vm resize NAME --size small|medium|large|xlarge` or `--disk GIB`, up to 16 vCPU, 24 GB RAM, 256 GB disk; the person confirms). Never call it too small.",
         detail: "Sizes: small 2 vCPU/4 GB, medium 4/8, large 8/16, xlarge 16/24; disk 4 to 256 GB in 4 GB steps.",
+    },
+    Capability {
+        id: "pause",
+        server: None,
+        places: CLOUD,
+        line: "This machine pauses itself when idle (memory and processes kept) and wakes on the person's next message; a running turn or background job keeps it awake.",
+        detail: "An idle Cloud machine sleeps instead of stopping and wakes where it was. A running or queued turn, a pending question, a background task, subagent or sub-session counts as work and keeps it up.",
     },
     Capability {
         id: "folders",

@@ -1301,3 +1301,73 @@ async fn a_move_whose_source_daemon_is_taken_over_mid_copy_goes_on_from_its_offs
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Everything the agent said in a session's log, as one string.
+async fn agent_said(c: &mut TestClient, id: &str) -> String {
+    let page = c
+        .request(method::MUX_EVENTS, json!({"sessionId": id, "afterSeq": 0, "limit": 5000}))
+        .await
+        .unwrap();
+    page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "agent_message_chunk")
+        .map(|e| e["msg"].to_string())
+        .collect()
+}
+
+/// A moved chat's agent is told where it landed, once per arrival (Leo, 2026-12-01: "thsi is the
+/// handoff state we need"): both ends of the log name their device, the first prompt there
+/// carries a hidden note (the device it came from, this machine's system, CPU, RAM and disk, its
+/// working folder, what came along, how to move back), a later prompt does not, and the move
+/// back tells it again. The person's words stay as they were.
+#[tokio::test]
+async fn a_moved_chats_agent_is_told_where_it_landed_once_per_arrival() {
+    // Each on a local store, as a daemon keeps it: the copy that comes back replaces the
+    // moved-away one's folder.
+    let echo = BTreeMap::from([("FAKE_ECHO_GUIDANCE".to_owned(), "1".to_owned())]);
+    let dirs = ["a", "b"]
+        .map(|n| std::env::temp_dir().join(format!("acpmux-home-{n}-{}", uuid::Uuid::now_v7())));
+    let (hub_a, hub_b) = (local_hub_env(&dirs[0], echo.clone()), local_hub_env(&dirs[1], echo));
+    let (mut a, mut b) = (connect(&hub_a).await, connect(&hub_b).await);
+    let s = a.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    a.request(method::SESSION_PROMPT, prompt(&id, "p-hi", "hi")).await.unwrap();
+    assert!(!agent_said(&mut a, &id).await.contains("just moved here"), "never moved yet");
+
+    move_whole(&mut a, &mut b, &id, json!({"host": "b", "sessionId": id})).await;
+    let out = records(&mut b, &id, "transfer_out").await;
+    let device = &out.last().expect("the source's transfer_out travelled")["device"];
+    assert!(device["name"].as_str().is_some_and(|n| !n.is_empty()), "{out:?}");
+    assert!(device["arch"].as_str().is_some_and(|n| !n.is_empty()), "{out:?}");
+    let landed = records(&mut b, &id, "transferred_in").await;
+    assert!(landed.last().is_some_and(|r| r["device"]["place"].is_string()), "{landed:?}");
+
+    b.request(method::SESSION_PROMPT, prompt(&id, "p-where", "where are we")).await.unwrap();
+    let said = agent_said(&mut b, &id).await;
+    // A Cloud machine is named "Cloud"; anything else by its name.
+    let from = if device["place"] == "cloud" { "Cloud" } else { device["name"].as_str().unwrap() };
+    assert!(said.contains(&format!("This chat just moved here from {from}")), "{said}");
+    assert!(said.contains("You now run on"), "{said}");
+    assert!(said.contains("vCPU"), "{said}");
+    assert!(said.contains(&format!("Working folder: {}", cwd())), "{said}");
+    assert!(said.contains("Came along: this conversation and this folder"), "{said}");
+    assert!(said.contains("`cmux chat move --on"), "{said}");
+    assert_eq!(records(&mut b, &id, "arrival_noted").await.len(), 1);
+    assert_eq!(texts(&mut b, &id, "user_message").await, ["hi", "where are we"]);
+
+    b.request(method::SESSION_PROMPT, prompt(&id, "p-again", "again")).await.unwrap();
+    let again = agent_said(&mut b, &id).await;
+    assert_eq!(again.matches("just moved here").count(), 1, "told once: {again}");
+    assert_eq!(records(&mut b, &id, "arrival_noted").await.len(), 1);
+
+    move_whole(&mut b, &mut a, &id, json!({"host": "a", "sessionId": id})).await;
+    a.request(method::SESSION_PROMPT, prompt(&id, "p-back", "back")).await.unwrap();
+    let home = agent_said(&mut a, &id).await;
+    assert_eq!(home.matches("just moved here").count(), 2, "told again on the way back: {home}");
+    assert_eq!(records(&mut a, &id, "arrival_noted").await.len(), 2);
+    for dir in dirs {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

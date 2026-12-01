@@ -8,6 +8,9 @@ use serde_json::json;
 fn facts(place: Place) -> MachineFacts {
     MachineFacts {
         place,
+        os: None,
+        arch: None,
+        cpu_model: None,
         vcpus: 4,
         ram_bytes: Some(8_200_000_000),
         disk_free_bytes: Some(41_000_000_000),
@@ -119,7 +122,7 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
         enabled(place, &servers(names)).iter().map(|c| c.id).collect()
     };
     assert_eq!(ids(Place::Local, &[]), vec!["move"]);
-    assert_eq!(ids(Place::Cloud, &[]), vec!["move", "grow", "folders"]);
+    assert_eq!(ids(Place::Cloud, &[]), vec!["move", "grow", "pause", "folders"]);
     let local =
         ids(Place::Local, &[agent_tools::CMUX_SERVER, crate::computer_use::mcp::SERVER_NAME]);
     assert_eq!(local, vec!["browser", "rich-output", "computer-use", "move"]);
@@ -330,4 +333,30 @@ fn card_bytes_per_turn() {
         );
         assert!(with.len() - without.len() < 900, "the part stays short");
     }
+}
+
+/// "What specs is your machine" is answered from the card at once: system, architecture, CPU
+/// model, count, RAM and disk (Leo, 2026-12-01: another product's agent ran commands for 23 s to
+/// say "4 AMD EPYC vCPUs, 15 GiB RAM, 65 GiB disk, Ubuntu 24.04.4 LTS, x86-64"). A Cloud card
+/// also says the machine pauses when idle and what keeps it up; a local card does not.
+#[test]
+fn the_card_names_the_system_cpu_and_that_a_cloud_machine_pauses() {
+    let cloud = MachineFacts {
+        os: Some("Ubuntu 24.04.4 LTS".into()),
+        arch: Some("x86_64".into()),
+        cpu_model: Some("AMD EPYC 7B13".into()),
+        ..facts(Place::Cloud)
+    };
+    let line = cloud.card_line();
+    assert!(
+        line.starts_with("This machine now: Ubuntu 24.04.4 LTS, x86_64, 4 vCPU (AMD EPYC 7B13), 8.2 GB RAM, 64 GB disk"),
+        "{line}"
+    );
+    let text = render(&cloud, &enabled(Place::Cloud, &[]), &no_forks());
+    assert!(text.contains("pauses itself when idle"), "{text}");
+    assert!(text.contains("background job keeps it awake"), "{text}");
+    let local = render(&facts(Place::Local), &enabled(Place::Local, &[]), &no_forks());
+    assert!(!local.contains("pauses itself"), "{local}");
+    let read = MachineFacts::read(Place::Local, std::path::Path::new("/"));
+    assert!(read.arch.as_deref().is_some_and(|a| !a.is_empty()), "{read:?}");
 }

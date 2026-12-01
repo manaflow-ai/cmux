@@ -1068,6 +1068,14 @@ impl Hub {
             blocks.insert(0, label);
         }
         super::team_information::prepend(&mut blocks, &team_messages);
+        // A chat that just moved here: where it landed, from where, and what came along, once
+        // (`arrival_note.rs`), whoever sent the prompt. Not into a resumed turn or a slash command.
+        if !resumed
+            && super::forum::slash_command(&blocks).is_none()
+            && let Some(note) = self.arrival_note(session)
+        {
+            blocks.insert(0, note);
+        }
         // A team message, or an inbox notice (`inbox.rs`), counts as delivered only once the
         // harness writer took its prompt: `on_sent` then logs it.
         let confirm_team_write = !team_messages.is_empty()

@@ -929,7 +929,10 @@ impl Hub {
             session,
             "mux",
             "transfer_out",
-            json!({"transferId": transfer_id, "continues": carried, "epoch": epoch}),
+            // `device`: this machine, so the side it lands on names where it came from
+            // (`hub/arrival_note.rs`); the log travels with the chat.
+            json!({"transferId": transfer_id, "continues": carried, "epoch": epoch,
+                   "device": crate::device_facts::Device::here()}),
             None,
             None,
         );
