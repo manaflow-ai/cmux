@@ -180,7 +180,14 @@
         // publishes one. No reads: a first attempt sends no exact-slug read and no boot image read before the create.
         // Rollback: remove the line.
         "CMUX_VM_SIZED_IMAGE_SERVICE_IDS": "cloud-platform-dev,cloud-platform-staging",
-        "CMUX_VM_CREATE_NO_READS_SERVICE_IDS": "cloud-platform-dev,cloud-platform-staging"
+        "CMUX_VM_CREATE_NO_READS_SERVICE_IDS": "cloud-platform-dev,cloud-platform-staging",
+        // Give back the private address of a mesh VM paused 60 minutes (src/upstream/address-release.ts, cmux#71419): the
+        // orphan-sweep cron detaches it from its network and keeps its memory; start and resume reattach it at the same
+        // address first. A paused VM otherwise holds its address until deleted (the Slack bot's /24 at 254/254 with 245
+        // paused, 2026-11-28). Leo, 2026-12-01: "we need to free up addresses on our end". Staging first; production
+        // after a staging read-back. Rollback: "reattach" (puts released VMs back, releases none), never remove the line
+        // while VMs are released.
+        "CMUX_VM_ADDRESS_RELEASE": "60"
       }
     },
     // Workers custom domain in the cmux.dev zone; attached by the first
