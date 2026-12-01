@@ -90,7 +90,17 @@ const place = (element: Element, left: number, right: number) => {
 };
 const pointer = (target: Element, type: string, clientX: number) =>
   act(() => {
-    target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
+    // A held mouse: every event but the release has the button down (a move with none ends the press,
+    // ui/pressRelease.ts).
+    target.dispatchEvent(
+      new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX,
+      }),
+    );
   });
 
 test("the side panel a table opens in drags from its left edge, sizing everything beside the chat", () => {
