@@ -95,7 +95,7 @@ pub mod github;
 mod hot;
 pub mod machine_sign_out;
 pub mod parse;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 /// Listed in `initialize`'s `_meta.acpmux.features`: this daemon answers
@@ -1112,34 +1112,6 @@ pub(crate) fn google_oauth_status(
     }))
 }
 
-/// Removes the Google OAuth token file(s) for Gemini CLI or Antigravity on this machine.
-pub(crate) fn google_oauth_logout(
-    machine: &Machine,
-    cli: &Cli,
-    agent: Agent,
-) -> Result<(), LoginError> {
-    machine.refuse_shared()?;
-    let store = cli.store(agent);
-    let paths: Vec<PathBuf> = match agent {
-        Agent::Antigravity => vec![
-            store.join("antigravity-acp/acp_token.json"),
-            cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token"),
-        ],
-        Agent::Gemini => vec![store.join("oauth_creds.json")],
-        _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
-    };
-    for path in paths {
-        if let Err(e) = crate::home_fs::remove_file(&path)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(LoginError::new(
-                reason::FAILED,
-                format!("could not remove {}: {e}", path.display()),
-            ));
-        }
-    }
-    Ok(())
-}
 /// Starts `agent`'s own sign-in with `cli` on `machine` (module docs).
 pub async fn start(
     machine: &Machine,

@@ -5,16 +5,16 @@ name: Development E2E dispatcher
 # the run: put a nonce in the dogfood account's vault with `cmux machine vault set`, run the one command
 # `cmux machine add --vault --yes USER@localhost` (the join token rides ssh's stdin, the served join.sh
 # installs acpmux, Claude Code and Codex and pulls the vault into the user's login keychain), check
-# `acpmux machine vault status` as that user, then sign Claude Code in with the team's subscription and
-# have a session started through acpmux print the nonce from its env and reply. The model is the shared
-# model stub (tests/fixtures/model-stub) on the runner's loopback by default, with a made-up login the
-# stub checks arrived; `model: real` signs Claude Code in with the team's subscription instead, and is
-# the slow-schedule canary's run (real-login-canaries.yml on main dispatches it).
+# `acpmux machine vault status` as that user, then sign Claude Code in with a made-up login and
+# have a session started through acpmux print the nonce from its env and reply. The model is always the
+# shared model stub (tests/fixtures/model-stub) on the runner's loopback, with a made-up login the stub
+# checks arrived (its cred_sha256 per request); no run calls a real model (Leo, 11-30: "id rather we just
+# remove all the true calls to models").
 # The evidence (no secret; the nonce and the reply text are fine) is the run summary and the only
 # artifact.
 #
-# Secrets: the dev stack pair (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD) and, with `model: real` only,
-# the team's Claude subscription login (CLAUDE_CODE_OAUTH_TOKEN) reach the one run step, through env only.
+# Secrets: the dev stack pair (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD) reach the one run step, through
+# env only; no model login does.
 # scripts/cmux-next/machine-vault-e2e.ts masks each value the moment it exists, gives the CLI the cmux
 # token in one 0600 file under the runner's private temp (removed in its `finally`), passes vault
 # values on stdin, and revokes the machine, removes the vault entries it set and revokes its install in
@@ -40,13 +40,6 @@ on:
         required: false
         default: feat-cmux-next
         type: string
-      model:
-        description: stub (the shared model stub, no login) or real (the team's Claude subscription; the canary)
-        required: false
-        default: stub
-        type: choice
-        options: [stub, real]
-
       calls:
         description: Model calls per PHASE=more round (each round syncs once)
         required: false
@@ -317,7 +310,6 @@ jobs:
       # The model stub: loopback only, this checkout's script; the run step reads its log.
       - name: Start the model stub
         id: stub
-        if: inputs.model != 'real'
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/model-stub"
@@ -343,7 +335,6 @@ jobs:
         env:
           CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.model == 'real' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           MODEL_STUB_URL: ${{ steps.stub.outputs.url }}
           MODEL_STUB_LOG: ${{ steps.stub.outputs.log }}
           VAULT_USER: ${{ steps.user.outputs.user }}
