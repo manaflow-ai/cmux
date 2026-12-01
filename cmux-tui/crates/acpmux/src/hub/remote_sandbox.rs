@@ -767,6 +767,14 @@ pub(super) fn wrap(
     Ok((exec.to_string_lossy().into_owned(), out))
 }
 
+/// Whether `n` is a plain tool name, the value acpmux's own `--disallowedTools NAME` carries:
+/// a name, never a flag, so `--disallowedTools --settings` does not hide the --settings after
+/// it, and never a pattern such as `Bash(rm:*)`.
+fn tool_name(n: &str) -> bool {
+    n.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 /// The first word of `argv` a remote chain refuses (`REFUSED_ARGS`), skipping
 /// acpmux's own `--disallowedTools NAME` (`tools::disallowed_args`: a built-in
 /// tool the chat started without, such as the AskUserQuestion that `acpmux new
@@ -777,11 +785,6 @@ pub(super) fn wrap(
 /// `Bash(rm:*)`), is still refused.
 fn refused_arg(argv: &[String]) -> Option<&String> {
     let refused = |a: &str| REFUSED_ARGS.iter().any(|r| a == *r || a.starts_with(&format!("{r}=")));
-    // A name, never a flag: `--disallowedTools --settings` must not hide the --settings after it.
-    let tool_name = |n: &str| {
-        n.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-            && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    };
     let mut words = argv.iter();
     while let Some(word) = words.next() {
         if word == "--disallowedTools" {
@@ -1580,10 +1583,10 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "remote_sandbox_vm_host_tests.rs"]
 mod vm_host_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "remote_sandbox_endpoint_tests.rs"]
 mod endpoint_tests;

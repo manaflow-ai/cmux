@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! Chat metadata through the event journal (always on, R-DURABILITY S3; DESIGN.md 3.3e): a
 //! metadata change is a journal record, `session.json` is what a checkpoint writes from it, and a
 //! crash at any point leaves the metadata and the log in step.
@@ -1607,7 +1608,7 @@ fn busy(id: &str) -> SessionMeta {
         "categories": (0..60)
             .map(|i| json!({"name": format!("category {i}"), "tokens": i * 1_000, "detail": "x".repeat(40)}))
             .collect::<Vec<_>>(),
-    }));
+    }).into());
     m.config_options = Some(
         serde_json::from_value(json!((0..30)
             .map(|i| json!({"id": format!("option-{i}"), "name": format!("Option {i}"), "description": "y".repeat(60), "options": ["a", "b", "c"]}))
