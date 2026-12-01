@@ -4,11 +4,12 @@ import Foundation
 
 /// The wire of the layout ops (`cmux_layout_reducer::sidebar_layout_engine` and `sidebar_layout_fold`) as plain Codable
 /// structs: the sections, metrics, options and layout as Rust reads them (camelCase fields, snake_case tags, serde's
-/// externally tagged enums). A workspace carries its row's height (`metrics.height(for: options.rowContent(ws,
-/// machine:))`): the row content rules stay with `WorkspaceRowContent`, so Rust only places rows. A reply's rows come
-/// back with what Rust decides of their content (tree depth, chevron, roll-up), and `Layout.sidebarRows(content:)` puts the
-/// row content back on them. `Request` is one rule of `sidebar_layout_fold` (`call`: nil when the FFI cannot answer or
-/// the rule declines).
+/// externally tagged enums). `SectionID`, `SidebarRowKey`, `SidebarDoneFoldID` and `SidebarStatusSection` read and
+/// write Rust's shape through the conformances generated from sidebar.json (`codable`). A workspace carries its row's
+/// height (`metrics.height(for: options.rowContent(ws, machine:))`): the row content rules stay with
+/// `WorkspaceRowContent`, so Rust only places rows. A reply's rows come back with what Rust decides of their content
+/// (tree depth, chevron, roll-up), and `Layout.sidebarRows(content:)` puts the row content back on them. `Request` is
+/// one rule of `sidebar_layout_fold` (`call`: nil when the FFI cannot answer or the rule declines).
 nonisolated enum SidebarLayoutWire {
     struct Tag: CodingKey, ExpressibleByStringLiteral {
         var stringValue: String
@@ -20,8 +21,8 @@ nonisolated enum SidebarLayoutWire {
 
     struct Request: Encodable {
         var rule: String, layout: Layout, metrics: SidebarLayoutMetrics, options: Options
-        var group: Group? = nil, collapsed: Bool? = nil, section: Section? = nil
-        var insertion: Change? = nil, removal: Change? = nil, pending: [Int]? = nil, keycaps: Bool? = nil
+        var group: Group?, collapsed: Bool?, section: Section?
+        var insertion: Change?, removal: Change?, pending: [Int]?, keycaps: Bool?
     }
 
     struct Change: Encodable { var section: Section, node: Int, workspace: Workspace? }
@@ -168,101 +169,6 @@ nonisolated enum SidebarLayoutWire {
                 History(pinned: h.pinned.count, hasEarlier: h.hasEarlier, earlierFolded: h.earlierFolded, earlier: h.earlier.count,
                         hasMore: h.hasMore, showsLoading: h.showsLoading)
             }
-        }
-    }
-}
-
-/// serde's `SectionId`: `"pinned"`, `{"machine": id}` or `{"custom": id}`.
-nonisolated extension SectionID: Codable {
-    public init(from decoder: any Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        if (try? c.decode(String.self)) == "pinned" { self = .pinned; return }
-        let tagged = try c.decode([String: String].self)
-        if let id = tagged["machine"] { self = .machine(MachineID(id)) } else if let id = tagged["custom"] { self = .custom(id) } else {
-            throw DecodingError.dataCorruptedError(in: c, debugDescription: "section id")
-        }
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var c = encoder.singleValueContainer()
-        switch self {
-        case .pinned: try c.encode("pinned")
-        case let .machine(id): try c.encode(["machine": id.rawValue])
-        case let .custom(id): try c.encode(["custom": id])
-        }
-    }
-}
-
-/// serde's `FoldId` (ids as plain strings).
-nonisolated extension SidebarDoneFoldID: Codable {
-    private enum CodingKeys: String, CodingKey { case section, group, kind, folder }
-
-    public init(from decoder: any Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(section: c.decode(SectionID.self, forKey: .section), group: c.decodeIfPresent(String.self, forKey: .group).map(GroupID.init),
-                      kind: c.decode(Kind.self, forKey: .kind), folder: c.decodeIfPresent(String.self, forKey: .folder))
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(section, forKey: .section)
-        try c.encodeIfPresent(group?.rawValue, forKey: .group)
-        try c.encode(kind, forKey: .kind)
-        try c.encodeIfPresent(folder, forKey: .folder)
-    }
-}
-
-/// serde's `Key`: one snake_case tag over its body (`{"workspace": id}`, `{"folder": [section, folder]}`).
-nonisolated extension SidebarRowKey: Codable {
-    public init(from decoder: any Decoder) throws {
-        let c = try decoder.container(keyedBy: SidebarLayoutWire.Tag.self)
-        guard let tag = c.allKeys.first else { throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "row key")) }
-        func id() throws -> String { try c.decode(String.self, forKey: tag) }
-        func section() throws -> SectionID { try c.decode(SectionID.self, forKey: tag) }
-        func fold() throws -> SidebarDoneFoldID { try c.decode(SidebarDoneFoldID.self, forKey: tag) }
-        switch tag.stringValue {
-        case "section": self = try .section(section())
-        case "group": self = try .group(GroupID(id()))
-        case "workspace": self = try .workspace(WorkspaceID(id()))
-        case "empty_section": self = try .emptySection(section())
-        case "empty_group": self = try .emptyGroup(GroupID(id()))
-        case "folder":
-            var pair = try c.nestedUnkeyedContainer(forKey: tag)
-            let folderSection = try pair.decode(SectionID.self)
-            self = try .folder(folderSection, pair.decode(String.self))
-        case "status":
-            let name = try id()
-            guard let status = SidebarStatusSection.allCases.first(where: { SidebarLayoutWire.snake($0.rawValue) == name }) else {
-                throw DecodingError.dataCorruptedError(forKey: tag, in: c, debugDescription: name)
-            }
-            self = .status(status)
-        case "item": self = try .item(id())
-        case "block": self = try .block(id())
-        case "done_fold": self = try .doneFold(fold())
-        case "show_more": self = try .showMore(fold())
-        case "list_header": self = try .listHeader(c.decode(SidebarListHeader.self, forKey: tag))
-        default: throw DecodingError.dataCorruptedError(forKey: tag, in: c, debugDescription: "row key")
-        }
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var c = encoder.container(keyedBy: SidebarLayoutWire.Tag.self)
-        switch self {
-        case let .section(id): try c.encode(id, forKey: "section")
-        case let .group(id): try c.encode(id.rawValue, forKey: "group")
-        case let .workspace(id): try c.encode(id.rawValue, forKey: "workspace")
-        case let .emptySection(id): try c.encode(id, forKey: "empty_section")
-        case let .emptyGroup(id): try c.encode(id.rawValue, forKey: "empty_group")
-        case let .folder(id, folder):
-            var pair = c.nestedUnkeyedContainer(forKey: "folder")
-            try pair.encode(id)
-            try pair.encode(folder)
-        case let .status(status): try c.encode(SidebarLayoutWire.snake(status.rawValue), forKey: "status")
-        case let .item(id): try c.encode(id, forKey: "item")
-        case let .block(id): try c.encode(id, forKey: "block")
-        case let .doneFold(id): try c.encode(id, forKey: "done_fold")
-        case let .showMore(id): try c.encode(id, forKey: "show_more")
-        case let .listHeader(header): try c.encode(header, forKey: "list_header")
         }
     }
 }
