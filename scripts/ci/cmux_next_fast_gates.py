@@ -889,17 +889,25 @@ RUST_COMPILE_PATHS = (r"^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$"
                       r"|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$")
 # Any Cargo manifest, lock, toolchain pin or cargo config in any tracked workspace: what cargo-locks.py check reads.
 LOCKS_PATHS = r"(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/"
+# Any Rust source, manifest, lock, toolchain pin or cargo config anywhere: compile-cargo-workspaces plans the run = true
+# workspaces of .github/rust-workspaces.toml the change touches (rust-workspaces.py plan --own-only) and cargo-checks
+# each one. compile-rust covers only the cmux-tui workspace's crates, and rust-workspaces.yml plans a feat-cmux-next
+# pull request's own Rust change for the post-merge batch, so a compile break in Native/OptChat (or any other run =
+# true workspace) merged unchecked (cmux#71270's planted optchat-core break passed every pull request check).
+CARGO_COMPILE_PATHS = r"\.rs$|(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/config(\.toml)?$"
 
 
 def compile_route(paths: list[str] | None) -> dict[str, str]:
-    """{"swift", "rust", "locks"}: "true" when a path needs that check, and "ts_workspaces": the TS_WORKSPACES names
+    """{"swift", "rust", "locks", "cargo"}: "true" when a path needs that check, and "ts_workspaces": the TS_WORKSPACES names
     to typecheck, comma-separated (ts_route). PATHS None (the file list could not be read)
     routes all on: a check that runs for nothing costs a warm-cache minute, one skipped lands a tree that does not
     build."""
     if paths is None:
-        return {"swift": "true", "rust": "true", "locks": "true", "ts_workspaces": ",".join(ts_route(None))}
+        return {"swift": "true", "rust": "true", "locks": "true", "cargo": "true",
+                "ts_workspaces": ",".join(ts_route(None))}
     out = {name: "true" if any(re.search(rx, p) for p in paths) else "false"
-           for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS), ("locks", LOCKS_PATHS))}
+           for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS), ("locks", LOCKS_PATHS),
+                            ("cargo", CARGO_COMPILE_PATHS))}
     out["ts_workspaces"] = ",".join(ts_route(paths))
     return out
 
@@ -1077,6 +1085,60 @@ def route_compile(args: argparse.Namespace) -> int:
     return 0
 
 
+RUST_WORKSPACES_LIST = Path(".github/rust-workspaces.toml")
+
+
+def cargo_check_commands(repo: Path, roots: list[str]) -> list[tuple[str, list[str]]]:
+    """(root, `cargo check --workspace --all-targets` with the entry's args, --locked when it tracks a Cargo.lock) per
+    run = true root: the compile half of what rust-workspaces.py run lints and tests, so a break fails here before the
+    merge. A root with no run = true entry is skipped (rust-workspaces.py check keeps the list whole)."""
+    import tomllib
+    entries = {e["root"]: e for e in tomllib.loads((repo / RUST_WORKSPACES_LIST).read_text(encoding="utf-8"))["workspace"]
+               if e.get("run") is True}
+    out = []
+    for root in roots:
+        entry = entries.get(root)
+        if entry is None:
+            continue
+        tracked = subprocess.run(["git", "-C", str(repo), "ls-files", "--", f"{root}/Cargo.lock"],
+                                 capture_output=True, text=True).stdout.strip()
+        out.append((root, ["cargo", "check", *(["--locked"] if tracked else []), "--workspace", "--all-targets",
+                           *entry.get("args", [])]))
+    return out
+
+
+def cargo_plan(jobs: list[dict]) -> dict[str, str]:
+    """compile-cargo-workspaces' outputs from rust-workspaces.py plan's jobs: the roots (comma-separated; cmux-tui
+    itself is compile-rust's), the union of their apt packages, whether any links ghostty-vt-sys, and the
+    rust-cache `workspaces` lines."""
+    jobs = [j for j in jobs if j["root"] != "cmux-tui"]
+    return {"roots": ",".join(j["root"] for j in jobs),
+            "apt": " ".join(sorted({p for j in jobs for p in j.get("apt", "").split()})),
+            "ghostty": "true" if any(j.get("ghostty") for j in jobs) else "false",
+            "cache_workspaces": "\n".join(j["root"] for j in jobs)}
+
+
+def cargo_check(args: argparse.Namespace) -> int:
+    roots = [r for r in args.roots.split(",") if r]
+    red = []
+    for root, command in cargo_check_commands(args.repo, roots):
+        log(f"::group::{root}: {' '.join(command)}")
+        start = time.monotonic()
+        # From the workspace so rustup reads its own rust-toolchain.toml.
+        rc = subprocess.run(command, cwd=args.repo / root).returncode
+        log("::endgroup::")
+        line = f"- cargo check {root}: {time.monotonic() - start:.0f} s, exit {rc}"
+        if args.summary:
+            with args.summary.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        if rc:
+            red.append(root)
+            log(f"::error title=Cargo workspace compile::`{' '.join(command)}` failed in {root} once the pull request "
+                "merges with its base (the first error is above)")
+    log(f"cargo workspaces: {', '.join(red)} red" if red else "cargo workspaces: every planned workspace compiles")
+    return 1 if red else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1103,6 +1165,13 @@ def main(argv: list[str] | None = None) -> int:
     route = sub.add_parser("compile-route", help="which checks (swift, rust, locks) CHANGED's paths need; write them")
     route.add_argument("--changed", type=Path, help="changed paths, one per line (git diff --name-status or bare)")
     route.add_argument("--output", type=Path, help="append key=value lines here (GITHUB_OUTPUT)")
+    cp = sub.add_parser("cargo-plan", help="compile-cargo-workspaces' outputs from rust-workspaces.py plan's JOBS")
+    cp.add_argument("--jobs", required=True, help="rust-workspaces.py plan's JSON")
+    cp.add_argument("--output", type=Path, help="append key=value lines here (GITHUB_OUTPUT)")
+    cc = sub.add_parser("cargo-check", help="cargo check every ROOTS workspace (rust-workspaces.py plan's roots)")
+    cc.add_argument("--roots", required=True, help="comma-separated run = true roots of .github/rust-workspaces.toml")
+    cc.add_argument("--repo", type=Path, default=Path.cwd())
+    cc.add_argument("--summary", type=Path)
     tsc = sub.add_parser("ts-check", help="typecheck WORKSPACES on the merge; a red the base has too is base debt")
     tsc.add_argument("--workspaces", required=True, help="comma-separated TS_WORKSPACES names (compile-route's)")
     tsc.add_argument("--base", required=True, help="the base sha a red is compared with")
@@ -1113,6 +1182,17 @@ def main(argv: list[str] | None = None) -> int:
         return route_compile(args)
     if args.command == "ts-check":
         return ts_check(args)
+    if args.command == "cargo-check":
+        return cargo_check(args)
+    if args.command == "cargo-plan":
+        out = cargo_plan(json.loads(args.jobs))
+        log("cargo plan: " + " ".join(f"{k}={v!r}" for k, v in out.items() if k != "cache_workspaces"))
+        lines = out.pop("cache_workspaces")
+        write_outputs(args.output, out)
+        if args.output:  # several lines: GitHub's delimiter form
+            with args.output.open("a", encoding="utf-8") as stream:
+                stream.write(f"cache_workspaces<<CARGO_PLAN_EOF\n{lines or '.'}\nCARGO_PLAN_EOF\n")
+        return 0
     return prepare(args) if args.command == "prepare" else run(args)
 
 

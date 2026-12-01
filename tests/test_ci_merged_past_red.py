@@ -8,7 +8,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-next-fast-gates.yml"
-GATES = {"fast-gates", "compile-swift", "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks"}
+GATES = {"fast-gates", "compile-swift", "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks", "compile-cargo-workspaces"}
 
 
 def job() -> dict:

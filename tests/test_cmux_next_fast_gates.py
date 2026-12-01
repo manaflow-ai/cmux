@@ -2999,24 +2999,63 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertIn(f"grep -qE '{self.module.SWIFT_COMPILE_PATHS}'", run)
         self.assertIn(f"grep -qE '{self.module.RUST_COMPILE_PATHS}'", run)
         self.assertIn(f"grep -qE '{self.module.LOCKS_PATHS}'", run)
+        self.assertIn(f"grep -qE '{self.module.CARGO_COMPILE_PATHS}'", run)
+
+    def test_cargo_workspaces_compile_blocks_the_merge(self):
+        """compile-cargo-workspaces (cmux#71270: an optchat-core break merged past every check) plans the touched
+        run = true workspaces, cargo-checks each, and its red reaches cmux-next/fast-gates, fail-fast and the
+        merged-past-red chase; a land-tier skip of a routed change is no verdict, never a pass."""
+        job = self.jobs["compile-cargo-workspaces"]
+        self.assertEqual(job["name"], "compile (changed Cargo workspaces)")
+        self.assertIn("needs.compile-route.outputs.cargo == 'true'", job["if"])
+        self.assertIn("vars.CI_COMPILE_RUST_LAND_TIER", job["if"])
+        runs = "\n".join(s.get("run", "") for s in job["steps"])
+        self.assertIn("rust-workspaces.py plan --base", runs)
+        self.assertIn("--own-only", runs)
+        self.assertIn("cargo-check --roots", runs)
+        self.assertIn("compile-cargo-workspaces", self.jobs["post"]["needs"])
+        self.assertIn("compile-cargo-workspaces", self.jobs["merged-past-red"]["needs"])
+        self.assertEqual(self.jobs["compile-cargo-workspaces-fail-fast"]["needs"], "compile-cargo-workspaces")
+        post = next(s for s in self.jobs["post"]["steps"] if s.get("id") == "status")
+        self.assertIn('if [[ "${CARGO:-skipped}" == failure ]]; then state=failure; fi', post["run"])
+        self.assertIn('"${CARGO_DEFERRED:-}" == true', post["run"])
+        # The deferral expression is compile-rust's land tier, word for word.
+        rust_skip = self.jobs["compile-rust"]["if"].split("!", 2)[2].split(" || github.event_name == 'workflow_dispatch'")[0]
+        self.assertIn(rust_skip.rstrip(")"), post["env"]["CARGO_DEFERRED"])
+        # The plan drops cmux-tui (compile-rust's) and merges the workspaces' apt lists.
+        out = self.module.cargo_plan([{"root": "cmux-tui", "ghostty": True, "apt": ""},
+                                      {"root": "Native/OptChat/optchat-chief", "ghostty": False, "apt": ""},
+                                      {"root": "cmux-tui/crates/cmux-rd-host", "ghostty": False, "apt": "dbus"}])
+        self.assertEqual(out, {"roots": "Native/OptChat/optchat-chief,cmux-tui/crates/cmux-rd-host", "apt": "dbus",
+                               "ghostty": "false",
+                               "cache_workspaces": "Native/OptChat/optchat-chief\ncmux-tui/crates/cmux-rd-host"})
+        # Each root is checked with its entry's args, --locked when it tracks a lock.
+        commands = dict(self.module.cargo_check_commands(ROOT, ["cmux-tui/crates/cmux-rd-host", "not/a/root"]))
+        self.assertEqual(list(commands), ["cmux-tui/crates/cmux-rd-host"])
+        self.assertEqual(commands["cmux-tui/crates/cmux-rd-host"][:2], ["cargo", "check"])
+        self.assertIn("--all-targets", commands["cmux-tui/crates/cmux-rd-host"])
+        self.assertIn("portal-dbus", " ".join(commands["cmux-tui/crates/cmux-rd-host"]))
 
     def test_compile_route_picks_rust_and_swift_paths(self):
         route = self.module.compile_route
         self.assertEqual(route(["cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/chat_name.rs"]),
-                         {"swift": "false", "rust": "true", "locks": "false", "ts_workspaces": ""})
+                         {"swift": "false", "rust": "true", "locks": "false", "cargo": "true", "ts_workspaces": ""})
         self.assertEqual(route(["cmux-tui/Cargo.lock"])["rust"], "true")
         self.assertEqual(route(["cmux-tui/Cargo.lock"])["locks"], "true")
         self.assertEqual(route(["daemon/remote/rust/Cargo.toml"]),
-                         {"swift": "false", "rust": "false", "locks": "true", "ts_workspaces": ""})
+                         {"swift": "false", "rust": "false", "locks": "true", "cargo": "true", "ts_workspaces": ""})
         self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]),
-                         {"swift": "true", "rust": "false", "locks": "false", "ts_workspaces": ""})
+                         {"swift": "true", "rust": "false", "locks": "false", "cargo": "false", "ts_workspaces": ""})
+        # Rust outside the cmux-tui workspace (cmux#71270: a planted optchat-core break no check saw).
+        self.assertEqual(route(["Native/OptChat/optchat-core/src/lib.rs"])["cargo"], "true")
+        self.assertEqual(route(["Native/OptChat/optchat-core/src/lib.rs"])["rust"], "false")
         # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
-                         {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})
+                         {"swift": "false", "rust": "false", "locks": "false", "cargo": "false", "ts_workspaces": ""})
 
     def test_no_file_list_runs_both_compiles(self):
         self.assertEqual(self.module.compile_route(None),
-                         {"swift": "true", "rust": "true", "locks": "true",
+                         {"swift": "true", "rust": "true", "locks": "true", "cargo": "true",
                           "ts_workspaces": ",".join(self.module.TS_WORKSPACES)})
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
