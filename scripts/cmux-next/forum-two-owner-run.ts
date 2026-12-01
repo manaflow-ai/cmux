@@ -38,7 +38,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, resolveBackend, scrub, sleep, STACK, STACK_API, waitMachine, waitRunning, type Exec } from "./cloud-journey.ts";
+import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, RESIGN_AFTER_MS, resolveBackend, scrub, STACK, STACK_API, waitRunning, type Exec } from "./cloud-journey.ts";
 import { createWithProviderRetry } from "./cloud-resume-matrix.ts";
 
 /** Each backend's cmux-platform origin (the forum's front) and the teams its FORUM_TEAMS lists (ids, not secrets). */
@@ -234,6 +234,26 @@ export function verdict(input: { thread: any; asks: any[]; posted: Posted[]; non
   return problems;
 }
 
+/**
+ * An exec that wakes its machine when the platform paused it and asks once more. Staging pauses an idle machine: run
+ * 46485712574 (11-30 18:34Z) created B's machine at 18:34:49, then A's create was lost to the provider and asked
+ * again, and by B's first exec at 18:41:43 (its credential mint) B's machine was paused: `client-session: HTTP 409
+ * "cloud.machine.paused"`. Any exec here can meet that (the walk waits on listens and a person's accept between
+ * calls), so every exec goes through this. Only a paused answer wakes; any other error fails the step as before.
+ */
+export function wakeOnPaused(exec: Exec, wake: () => Promise<void>, log: (line: string) => void = () => {}): Exec {
+  return async (command, timeoutMs) => {
+    try {
+      return await exec(command, timeoutMs);
+    } catch (error) {
+      if (!/cloud\.machine\.paused/.test(String((error as Error)?.message ?? error))) throw error;
+      log("the machine was paused (idle); starting it and asking again");
+      await wake();
+      return await exec(command, timeoutMs);
+    }
+  };
+}
+
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 
 /** No create is asked later than this after the first (one 300 s wait plus a 30 s backoff fits; a third ask does not), so the run fits its 25-minute job. */
@@ -274,27 +294,18 @@ async function main(): Promise<number> {
   };
   const owners: Owner[] = [];
   const stack = STACK[backend.stack];
-  /** A fresh person bearer: Stack access tokens are short, and the walk outlives one. */
   /**
-   * A person bearer, signed in again once it is BEARER_REUSE_MS old: Stack access tokens are short and the walk outlives
-   * one, but a sign-in per call ran dozens of sign-ins for two accounts and Stack answered HTTP 429 (run 46522889340,
-   * at "A's machine is deleted"). A 429 on sign-in waits and asks again.
+   * A person bearer, signed in again only past RESIGN_AFTER_MS: Stack access tokens last about an hour and the walk can
+   * outlive one, but a sign-in per forum call (about ten for A in seconds) drew Stack 429s on every cleanup step of
+   * job 142442882203 (2026-12-01), which left both machines undeleted.
    */
-  const BEARER_REUSE_MS = 4 * 60_000;
-  const tokens = new Map<Owner, { access: string; at: number }>();
+  const signedIn = new Map<string, { access: string; at: number }>();
   const bearer = async (o: Owner) => {
-    const held = tokens.get(o);
-    if (held && performance.now() - held.at < BEARER_REUSE_MS) return held.access;
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const t = await passwordSignIn(stack, o.email, o.password); secrets.push(t.access, t.refresh);
-        tokens.set(o, { access: t.access, at: performance.now() });
-        return t.access;
-      } catch (e) {
-        if (attempt >= 4 || !/Stack sign-in HTTP 429\b/.test(String(e))) throw e;
-        await sleep(5_000 * 2 ** attempt);
-      }
-    }
+    const held = signedIn.get(o.email);
+    if (held && Date.now() - held.at < RESIGN_AFTER_MS) return held.access;
+    const t = await passwordSignIn(stack, o.email, o.password); secrets.push(t.access, t.refresh);
+    signedIn.set(o.email, { access: t.access, at: Date.now() });
+    return t.access;
   };
   const person = async (o: Owner, team: string, host: string | null, method: string, route: string, body?: unknown) =>
     http(method, `${forum.origin}/v1/forum${route}`, body, { authorization: `Bearer ${await bearer(o)}`, "x-cmux-team": team, ...(host && host !== team ? { "x-forum-host-team": host } : {}) }, 30_000);
@@ -340,7 +351,11 @@ async function main(): Promise<number> {
         await o.api.op("cloud.machine.idle_policy.set", { machine: o.machine, idle_seconds: 0 }, `${nonce}-${o.label}-idle${suffix}`);
       }, { latestStartAt: t0 + CREATE_LATEST_START_MS, log: (l) => console.log(`${o.label}: ${l}`) });
       o.api.bearer = await bearer(o);
-      o.exec = directExec(o.api, o.machine!, journey);
+      let wakes = 0;
+      o.exec = wakeOnPaused(directExec(o.api, o.machine!, journey), async () => {
+        await o.api.op("cloud.machine.start", { machine: o.machine }, `${nonce}-${o.label}-wake-${++wakes}`);
+        await waitRunning(o.api, o.machine!, 300_000);
+      }, (l) => console.log(`${o.label}: ${l}`));
       return { value: null, detail: `${o.machine} running${retries.length ? ` after ${retries.length} create(s) lost to the provider` : ""}` };
     })));
     host = await step("the host team (a team the forum is on, where A may act)", async () => {
@@ -360,16 +375,6 @@ async function main(): Promise<number> {
     record.host_team = host;
     // Each machine says who it is with its own credential; nothing is posted yet.
     await Promise.all(owners.map((o) => step(`${o.label}'s machine mints its own credential`, async () => {
-      // A machine paused before its idle policy took hold is started again, not failed on (run 46485712574).
-      let m = await o.api.read("cloud.machine.get", { machine: o.machine });
-      if (m?.status === "pausing") m = await waitMachine(o.api, o.machine!, (x) => x.status !== "pausing", 120_000);
-      if (m?.status === "paused") {
-        console.log(`${o.label}: machine ${o.machine} is paused; starting it`);
-        await o.api.op("cloud.machine.start", { machine: o.machine }, `${nonce}-${o.label}-wake`);
-        await waitRunning(o.api, o.machine!, 300_000);
-        o.api.bearer = await bearer(o);
-        o.exec = directExec(o.api, o.machine!, journey);
-      }
       const r = await o.exec!(machineCommand({ forum: forum.origin, host, steps: [] }), 120_000);
       const answer = parseMachineAnswer(r.stdout);
       if (!answer) throw new Error(`no answer (exit ${r.code}): ${(r.stderr || r.stdout).slice(-300)}`);
