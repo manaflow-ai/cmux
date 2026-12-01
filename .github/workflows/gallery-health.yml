@@ -168,7 +168,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Restore pinned Node from the CI cache bucket
@@ -296,7 +298,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Restore pinned Node from the CI cache bucket
@@ -467,7 +471,7 @@ jobs:
     # From the numbers above, 8 vCPU renders the 73 cases in 17.3 s against 13.4 s, at 138 vCPU-seconds
     # against 214: a shard takes about a third longer and the run 35% fewer vCPU-seconds, at half the peak.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 45
+    timeout-minutes: 50
     # As many shards as the run's cases need (the plan job): at most MAX_CASES_PER_SHARD each, so a shard runs in
     # under 10 minutes as the gallery grows. At eight fixed shards, with three cases at once, a shard's render took
     # 9 to 13 minutes and its job 11 to 17 (run 42946512341, 2026-11-11); a full render is ~17 shards now.
@@ -592,7 +596,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Restore pinned Node from the CI cache bucket
@@ -665,8 +671,11 @@ jobs:
         if: ${{ needs.plan.outputs.all == 'true' || needs.plan.outputs.ids != '' }}
         continue-on-error: true
         # A render that stalls stops here with time left for the judge and the upload, instead of the job's
-        # 45 minutes cancelling it with no verdict. With sixteen shards a render takes about 5 minutes.
-        timeout-minutes: 20
+        # 50 minutes cancelling it with no verdict. A shard of up to 800 cases on a slot with a whole host takes
+        # about 12 minutes; on a pool host it shares (2 CPUs, 2 workers) the gallery build takes ~4 and the render
+        # ~16: batch run 46515698998 (2026-11-30, group:gallery-health-reds) cut 7 of 10 red shards at 20 minutes
+        # with no health.json, one 793 cases in. 30 minutes holds that; the judge's 15 still fits.
+        timeout-minutes: 30
         env:
           ALL: ${{ needs.plan.outputs.all }}
           IDS: ${{ needs.plan.outputs.ids }}
@@ -700,8 +709,39 @@ jobs:
           cd "$GITHUB_WORKSPACE/scripts/gallery-matrix"
           # Three workers per four vCPUs past 8: two threads share each core there, and 12 workers on 16
           # vCPU rendered as fast as 16 with a lower p90 (3.0 s against 4.3) and less ready-CPU drift.
-          cpus=$(nproc)
+          # The CPUs are this job's share of the host: a pool host runs two runners (runner, runner2) on one OS,
+          # and nproc counts both. Two shards on one host each sized to the whole host (batch runs 2026-11-29
+          # to 11-30: 8 of 8 shards that shared a host with another took past 950 s, mean 1105 s, against
+          # 10 of 124 alone, mean 711 s, under a 1200 s step limit) ran into the step timeout or the ready-time
+          # budget. Every running job has one Runner.Worker process, whichever user runs it.
+          jobs_here=$(pgrep -c -f 'Runner\.Worker' 2>/dev/null || true)
+          [ "${jobs_here:-0}" -ge 1 ] 2>/dev/null || jobs_here=1
+          cpus=$(( $(nproc) / jobs_here ))
+          [ "$cpus" -ge 2 ] || cpus=2
+          # A cgroup CPU quota below that share (a fleet host's runner slot sees every host core) is the real count.
+          if read -r quota period 2>/dev/null < /sys/fs/cgroup/cpu.max && [ "$quota" != max ] && [ "${period:-0}" -gt 0 ]; then
+            q=$(( (quota + period - 1) / period ))
+            [ "$q" -ge 1 ] && [ "$q" -lt "$cpus" ] && cpus=$q
+          fi
           workers=$(( cpus > 8 ? cpus * 3 / 4 : cpus ))
+          # Memory caps the workers too: each holds a Chromium renderer. Sized by cores alone, shards on the shared
+          # fleet hosts (ovh-2-6, ovh-3-6: many runner slots, every host core in nproc, no memory.max) were SIGKILLed
+          # mid-render with no health.json, 4 of the 11 batch reds in run 46408258276 and again in run 46442974296
+          # (2026-11-30, group:gallery-health-reds). The budget is the lower of memory.max and MemAvailable, less
+          # GALLERY_RESERVE_MIB for the browser process and bun, at GALLERY_WORKER_MIB a worker.
+          # MemAvailable is the host's, shared like nproc: this job's share is it over jobs_here.
+          avail_mib=$(awk -v n="$jobs_here" '$1 == "MemAvailable:" { print int($2 / 1024 / n); exit }' /proc/meminfo 2>/dev/null || true)
+          cap=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+          if [ "$cap" != max ] && [ -n "$cap" ]; then
+            cap_mib=$(( cap / 1048576 ))
+            if [ -z "$avail_mib" ] || [ "$cap_mib" -lt "$avail_mib" ]; then avail_mib=$cap_mib; fi
+          fi
+          if [ -n "$avail_mib" ]; then
+            by_mem=$(( (avail_mib - ${GALLERY_RESERVE_MIB:-2048}) / ${GALLERY_WORKER_MIB:-768} ))
+            [ "$by_mem" -ge 1 ] || by_mem=1
+            [ "$by_mem" -lt "$workers" ] && workers=$by_mem
+          fi
+          echo "gallery render: $jobs_here job(s) on this host, $cpus CPUs for this one, memory budget ${avail_mib:-?} MiB: $workers workers"
           bun health.ts --manifest "$RUNNER_TEMP/manifest.json" --gallery-dir "$RUNNER_TEMP/gallery" \
             --output-dir "$RUNNER_TEMP/health" --shard-count "$SHARDS" --shard-index "$SHARD" --concurrency "$workers"
 

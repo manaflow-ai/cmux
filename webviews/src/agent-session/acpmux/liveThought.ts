@@ -82,10 +82,15 @@ export const liveThought = {
 
 /// The thought item each live-turn row of the transcript drew last, by row id (`drewThoughts`).
 let drawn = new Map<string, AcpmuxActivity>();
+/// The live-turn activity rows that transcript draw drew ending with no thought (`quietLeftOut`).
+let drawnBare = new Set<string>();
+/// The rows of that draw, for `thoughtMiss` (debug) to say what the transcript drew in that row's place.
+let drawnRowsSeen: readonly AcpmuxRow[] | undefined;
 /// What the transcript drew of the running turn: each row's last item when it is a thought. Read
 /// from the end back to the turn's prompt, so O(the running turn's rows), not the chat's.
 export function drewThoughts(rows: readonly AcpmuxRow[] | undefined): void {
   const next = new Map<string, AcpmuxActivity>();
+  const bare = new Set<string>();
   drewRunningTurn(rows);
   if (rows)
     for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -93,8 +98,11 @@ export function drewThoughts(rows: readonly AcpmuxRow[] | undefined): void {
       if (row.kind === "user") break;
       const last = row.kind === "activity" ? row.items?.at(-1) : undefined;
       if (last && isThought(last)) next.set(row.id, last);
+      else if (row.kind === "activity") bare.add(row.id);
     }
   drawn = next;
+  drawnBare = bare;
+  drawnRowsSeen = rows;
 }
 
 const ROW_KEYS = new Set(["version", "items"]);
@@ -167,6 +175,18 @@ export function thoughtOnly(
     if (drewEmptyFold() && !isQuietThought(after) && !heldAsRead(now, last)) return undefined;
     return { id: now.id, before, after };
   }
+  // A thought the open read found draws nothing while its turn runs, its fold open or shut: the
+  // running turn leaves it out (turns.ts `withoutReadWork`), however it grows. With the fold open
+  // each of its chunks still drew the whole pane: 581 of 1328 pane renders a replay window under load
+  // (bench replay-under-load RENDERS=1 on a fleet Mac, `thought:notdrawn`; goal renderer-main-busy).
+  if (drawnNow === undefined && heldAsRead(now, last)) return { id: now.id, before, after };
+  // A quiet thought (thoughts.ts `isQuietThought`) at the end of a running row: the live transcript
+  // draws the row without it (turns.ts `codexRuns`) until it is no longer quiet, so a chunk that keeps
+  // it quiet changes nothing drawn but the live line, which hears it (`liveThoughtHeard`). Each such
+  // chunk drew the whole pane: 490 of 1188 pane renders a replay window under load (bench
+  // replay-under-load RENDERS=1 on a fleet Mac, `thought:notdrawn(activity:tool:…)`; goal
+  // renderer-main-busy). The chunk that makes it no longer quiet draws the pane, which draws it.
+  if (drawnNow === undefined && quietLeftOut(now.id, before, after)) return { id: now.id, before, after };
   if (pending) {
     if (drawnNow === undefined) return undefined;
     const kept = entries.get(now.id);
@@ -177,6 +197,12 @@ export function thoughtOnly(
   }
   if (!sameThought(drawnNow, before)) return undefined;
   return { id: now.id, before, after };
+}
+
+/// Whether the transcript drew row `id` ending with no thought while its last thought was quiet
+/// (`before`) and stays quiet (`after`): it draws the same row either way.
+function quietLeftOut(id: string, before: AcpmuxActivity, after: AcpmuxActivity): boolean {
+  return drawnBare.has(id) && isQuietThought(before) && isQuietThought(after);
 }
 
 /// Debug (replay bench RENDERS=1): the check `thoughtOnly` failed on, for a record that moved a thought.
@@ -208,10 +234,26 @@ export function thoughtMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): str
   }
   if (!after.text.startsWith(before.text)) return "notprefix";
   const drawnNow = drawnThought(now.id);
-  if (drawnNow === undefined) return hiddenUnderFold(next.rows, index) ? "hit-hidden" : "notdrawn";
+  if (drawnNow === undefined)
+    return hiddenUnderFold(next.rows, index)
+      ? "hit-hidden"
+      : `notdrawn(${drewInPlace(now.id, next.rows.length - 1 - index)})`;
   if (drawnNow.text !== before.text) return `drawntext(${drawnNow.text.length}/${before.text.length})`;
   if (drawnNow.endedAt !== before.endedAt) return "drawnend";
   return sameThought(drawnNow, before) ? "hit" : "drawnkeys";
+}
+
+/// Debug: what the transcript's last draw held for row `id` (absent, or its kind and last item's),
+/// and how many snapshot rows follow it (`after`).
+function drewInPlace(id: string, after: number): string {
+  const rows = drawnRowsSeen;
+  const at = rows ? rows.findIndex((row) => row.id === id) : -1;
+  if (!rows || at < 0) return `absent|after=${after}|drawn=${rows?.length ?? -1}`;
+  const row = rows[at]!;
+  const last = row.items?.at(-1);
+  const lastKind =
+    last === undefined ? "none" : isThought(last) ? "thought" : last.tool ? `tool:${last.tool.kind}` : "item";
+  return `${row.kind}:${lastKind}|after=${after}|drawnAfter=${rows.length - 1 - at}`;
 }
 
 /// The thought the transcript drew for row `id`: the one in its rows, or the newer one this store

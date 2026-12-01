@@ -77,6 +77,13 @@ def log(msg: str) -> None:
 # --- loads -------------------------------------------------------------------------------------
 
 
+# The cpu load runs as a background build does, at the lowest priority: every CPU stays busy and the load
+# average reaches --cpu-load, but a waiting daemon thread runs first. At nice 0 the 100 workers took about
+# 11/12 of every CPU (the runner's systemd cgroup turns autogroup off), and the restart a person waits on
+# took 6.2 s against 0.27 s recovered: the lab measured the CPU share, not the daemon.
+LOAD_NICE = 19
+
+
 class Load:
     """A load this script starts and stops by its own process group, never by name."""
 
@@ -90,10 +97,10 @@ class Load:
     def start(self) -> None:
         if self.kind == "cpu":
             if shutil.which("stress-ng"):
-                cmd = ["stress-ng", "--cpu", str(self.cpu_load), "--cpu-load", "100", "--timeout", "0"]
+                cmd = ["nice", "-n", str(LOAD_NICE), "stress-ng", "--cpu", str(self.cpu_load), "--cpu-load", "100", "--timeout", "0"]
                 self.detail["tool"] = "stress-ng"
             else:
-                burner = "import os\nos.nice(0)\nwhile True: pass\n"
+                burner = f"import os\nos.nice({LOAD_NICE})\nwhile True: pass\n"
                 cmd = None
                 for _ in range(self.cpu_load):
                     self.procs.append(subprocess.Popen([sys.executable, "-I", "-c", burner], start_new_session=True))
@@ -104,9 +111,13 @@ class Load:
             avail = meminfo("MemAvailable")
             swap = meminfo("SwapTotal")
             hold = max(0, avail - self.mem_headroom_mb * 1024 * 1024)
-            # The hog touches every page it holds, then sleeps holding them.
+            # The hog touches every page it holds, then sleeps holding them. It asks to be the kernel's first
+            # OOM victim: a bench that outgrows the headroom (Chrome in the webview part) then loses the hog,
+            # not the CI runner's worker, whose kill ends the job as "the runner has received a shutdown signal"
+            # with no row and no panic.
             hog = (
-                "import sys,time\nn=int(sys.argv[1])\nchunks=[]\nstep=64<<20\n"
+                "import sys,time\ntry: open('/proc/self/oom_score_adj','w').write('1000')\nexcept OSError: pass\n"
+                "n=int(sys.argv[1])\nchunks=[]\nstep=64<<20\n"
                 "while n>0:\n b=bytearray(min(step,n))\n for i in range(0,len(b),4096): b[i]=1\n"
                 " chunks.append(b); n-=len(b)\nprint('held',flush=True)\nwhile True: time.sleep(60)\n"
             )
@@ -114,6 +125,8 @@ class Load:
             p.stdout.readline()
             self.procs.append(p)
             self.detail.update({"heldBytes": hold, "availableBefore": avail, "swapTotal": swap})
+        if self.kind == "cpu":
+            self.detail["nice"] = LOAD_NICE
         if self.procs and self.kind == "cpu":
             # The load reaches its level: the machine's CPUs are as busy as the load asks (the mem hog said
             # "held" above once it held its pages).
@@ -128,6 +141,9 @@ class Load:
         self.detail["loadavg1"] = os.getloadavg()[0]
 
     def stop(self) -> None:
+        if self.kind == "mem" and self.procs and self.procs[0].poll() is not None:
+            # The kernel took the hog (above): the bench outgrew the headroom and ran the rest unpressed.
+            self.detail["hogOomKilled"] = True
         for p in self.procs:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
@@ -461,8 +477,8 @@ def run_part(args, part: str, scale: float, load: str, out_root: Path) -> list[d
             r = fn(args, scale, phase, out)
         finally:
             if held and phase == load:
-                r_load = dict(held.detail)
                 held.stop()
+                r_load = dict(held.detail)
         if held and phase == load:
             r["loadDetail"] = r_load
         (out / "result.json").write_text(json.dumps(r, indent=1))
@@ -535,7 +551,7 @@ def write_outputs(results: list[dict], out_root: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge"])
+    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge", "build"])
     ap.add_argument("dirs", nargs="*", help="merge: folders holding each job's results.json")
     ap.add_argument("--out", help="output folder (every command but plan)")
     ap.add_argument("--preset", choices=sorted(PRESETS), default="nightly")
@@ -577,6 +593,14 @@ def main() -> int:
                 if line.startswith("LAB-FAIL"):
                     print(line)
         return 0 if results and all(r.get("exit", 0) == 0 for r in results) else 1
+    if args.command == "build":
+        # The daemon and chat parts' test builds and nothing run: cmux-next-degenerate-lab-seed.yml saves what this
+        # builds to R2 (.github/actions/cargo-build-r2) and every lab run restores it, so its dependencies are not
+        # compiled cold again. The same command and environment as prebuild, so the lab finds those units fresh.
+        failed = [f for part in ("daemon", "chat") if (f := prebuild(args, part, out_root))]
+        for f in failed:
+            print_result(f)
+        return 1 if failed else 0
     Path(args.fixtures).mkdir(parents=True, exist_ok=True)
 
     parts = ["daemon", "chat", "webview"] if args.command == "matrix" else [args.command]
