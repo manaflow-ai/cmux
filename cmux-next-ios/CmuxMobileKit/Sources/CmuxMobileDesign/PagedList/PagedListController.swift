@@ -1034,19 +1034,26 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         return found.map { ($0.0, nil, nil, true, $0.2) }
     }
 
+    /// The first row the reader's top edge does not cut, as ``captureAnchor()`` and
+    /// ``restore(_:shiftedBy:deliberate:)`` keep it: a row cut by the top edge counts as above the
+    /// reader, so its height change moves its own top and not the rows read. Following the cut row's
+    /// top instead measured that change as a shift the list never made (PagedList stress on
+    /// feat-cmux-next after #45778: every `edits`/`flood` case read 20 pt, one line, in a list at rest).
     private func firstReadable() -> (id: CellID, next: CellID?, gap: Int?, bottom: Bool, windowY: CGFloat)? {
         let top = readerTop
-        var found: (CellID, Int, CGFloat)?
+        var rows: [(id: CellID, index: Int, windowY: CGFloat, cut: Bool)] = []
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
                   attributes.frame.maxY > top + 0.5,
                   let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
-            if let first = found {
-                return (first.0, id, indexPath.item - first.1, false, first.2)
-            }
-            found = (id, indexPath.item, windowY(attributes))
+            rows.append((id, indexPath.item, windowY(attributes), attributes.frame.minY < top - 0.5))
+            if rows.count == 3 { break }
         }
-        return found.map { ($0.0, nil, nil, false, $0.2) }
+        // Same rule as the anchor: the cut row is skipped only when a row follows it.
+        if rows.count > 1, rows[0].cut { rows.removeFirst() }
+        guard let first = rows.first else { return nil }
+        guard rows.count > 1 else { return (first.id, nil, nil, false, first.windowY) }
+        return (first.id, rows[1].id, rows[1].index - first.index, false, first.windowY)
     }
 
     // MARK: Reading ahead
