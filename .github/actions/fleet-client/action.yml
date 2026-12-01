@@ -48,6 +48,12 @@ runs:
           echo "::error title=fleet client::runner ${RUNNER_NAME:-?} has no route to the controller (probe, ~11 s): failing fast so the job is rerun on a runner with one"
           exit 7
         fi
+        # Exit 6: a tailnet runner whose controller did not answer the ~11 s probe. That is the controller, not this
+        # runner, so the fetch below and its retries ride it out; failing fast here turned one controller stall on 12-01
+        # 06:06-06:27Z into a red cmux ios verify on every Mac that probed (job 142441886575).
+        if [[ "$probe_rc" -eq 6 ]]; then
+          echo "::warning title=fleet client::the controller did not answer the probe (~11 s) though runner ${RUNNER_NAME:-?} is on the tailnet; trying the fetch, which waits longer"
+        fi
         # 5 tries 10, 20, 30, 40 s apart (~100 s of waiting): the probe just reached the controller, so a failure here is
         # the controller dropping for a moment. 3 tries 5 + 10 s apart went red on 12-01 02:15-03:35Z on three tailnet
         # guests at once (HTTP 503 on cmux17-glaeda-15, no route on cmux21-glaeda-13 and cmux29-glaeda-20; jobs

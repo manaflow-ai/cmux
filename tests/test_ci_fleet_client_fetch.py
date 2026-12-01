@@ -91,6 +91,32 @@ class Fetch(unittest.TestCase):
         self.assertIn("no route to the controller", r.stderr)
         self.assertNotIn("127.0.0.1", r.stderr)
 
+    def test_no_route_names_the_controller_when_the_runner_is_on_the_tailnet(self):
+        # 12-01 01:35-02:14Z: every fleet Mac (on the tailnet) failed "this runner is not on the tailnet" while the
+        # controller was the one down. A runner whose route to the controller leaves from a 100.64/10 address blames it.
+        sys.path.insert(0, str(HELPER.parent))
+        try:
+            import fleet_client_fetch as f
+        finally:
+            sys.path.pop(0)
+        url = f"http://127.0.0.1:{closed_port()}"
+        msgs: list[str] = []
+        orig_err, orig_on = f._error, f.runner_on_tailnet
+        f._error = lambda m, q=False: msgs.append(m)
+        try:
+            f.runner_on_tailnet = lambda c: True
+            # 6, not 7: the action fails fast only on 7, so a tailnet runner rides a controller stall out in the fetch.
+            self.assertEqual(f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url), 6)
+            self.assertIn("controller did not answer", msgs[-1])
+            self.assertNotIn("not on the tailnet", msgs[-1])
+            f.runner_on_tailnet = lambda c: False
+            self.assertEqual(f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url), 7)
+            self.assertIn("this runner is not on the tailnet", msgs[-1])
+        finally:
+            f._error, f.runner_on_tailnet = orig_err, orig_on
+        # Loopback is no tailnet address, so a local closed port reads as off the tailnet.
+        self.assertFalse(f.runner_on_tailnet(url))
+
     def test_probe(self):
         srv, url = serve({"ci-client.py": b"a"})
         try:
@@ -126,6 +152,18 @@ class ActionFailsFastWithNoRoute(unittest.TestCase):
         self.assertIn("has no route to the controller (probe", r.stdout)
         self.assertNotIn("127.0.0.1", r.stdout + r.stderr)
         self.assertLess(took, 15)
+
+    def test_a_silent_controller_on_the_tailnet_goes_on_to_the_fetch(self):
+        # 12-01 06:06-06:27Z: tailnet Macs went red in 11 s on a controller stall the fetch's tries would have outlasted.
+        steps = __import__("yaml").safe_load((ROOT / ACTION / "action.yml").read_text())["runs"]["steps"]
+        script = next(s["run"] for s in steps if s.get("name") == "Fetch the fleet client")
+        probe = script.index('probe "$CONTROLLER"')
+        fetch = script.index('"$fetch" fetch')
+        between = script[probe:fetch]
+        self.assertIn('"$probe_rc" -eq 7', between)
+        self.assertIn('"$probe_rc" -eq 6', between)
+        six = between[between.index('"$probe_rc" -eq 6'):]
+        self.assertNotIn("exit", six.split("fi", 1)[0])
 
     def test_a_reachable_controller_goes_on_to_the_fetch(self):
         srv, url = serve({"ci-client.py": b"import sys\nsys.exit(0)\n"})
