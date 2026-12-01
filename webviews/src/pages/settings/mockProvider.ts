@@ -933,6 +933,12 @@ export class MockSettingsProvider {
         if (!this.allotment) throw new ProtocolError("cmux.settings.unavailable", "this host has no Compute part");
         return this.allotment;
       },
+      "cmux.settings.cloud.plan.get": () => ({
+        plan_id: "next_pro",
+        max_cpu: 8,
+        memory_options_mb: [4096, 8192, 16384, 32768],
+        locked_memory_options_mb: [],
+      }),
       "cmux.settings.cloud.allotment.set": (params) => {
         const run = params as AllotmentSet;
         this.allotmentRuns.push(run);
@@ -1309,6 +1315,7 @@ export class MockSettingsProvider {
       "cmux.settings.models.run",
       "cmux.settings.cloud.allotment.get",
       "cmux.settings.cloud.allotment.set",
+      "cmux.settings.cloud.plan.get",
       "cmux.settings.devices.state",
       "cmux.settings.devices.run",
       "cmux.settings.environments.state",
