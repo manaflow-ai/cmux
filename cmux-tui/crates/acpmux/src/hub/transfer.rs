@@ -1125,7 +1125,7 @@ mod fork_reference_export_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "import_publish_tests.rs"]
 mod import_publish_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "ran_on_tests.rs"]
 mod ran_on_tests;
 
