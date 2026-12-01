@@ -153,6 +153,9 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 # more than the pace line allows, sleeps until it is on pace: the same line as github_token_pace.py, 4% at the open,
 # then an even share of the rest each minute, plus 0-30 s of jitter. Bounded: at most one read per token every 30 s
 # or 25 calls, at most 120 s a call and 600 s a job. A read that fails is on pace. API_CALL_LOG_PACE=off skips it.
+# A spent hour (remaining 0) whose reset is past this call's bound is not waited on: a refused call spends nothing,
+# so the sleep saved no quota and only held the runner before the same refusal (2026-12-01 11-13Z: steps that post a
+# status or read a pull request took 123-128 s, `used=5000 ... waited=120`, then went out on the App token at once).
 # It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
 if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
   [ "${ep:-}" != /rate_limit ] && [ -d "$API_CALL_LOG_DIR" ]; then
@@ -182,6 +185,7 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
               srand(seed + n); share = (n - (r - 3600)) / 3600; if (share < 0) share = 0; if (share > 1) share = 1
               allowed = int(l * (0.04 + 0.96 * share)); a = u - allowed
               if (a <= 0 || l <= 0) { print 0; exit }
+              if (u >= l && r - n > left) { print 0; exit }
               s = a / (l * 0.96 / 60) * 60; if (s > r - n) s = r - n; if (s <= 0) { print 0; exit }
               s += rand() * 30; if (s > left) s = left; print int(s + 0.999) }')
             case $due in *[!0-9]* | "") due=0 ;; esac

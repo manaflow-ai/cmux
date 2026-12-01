@@ -264,6 +264,19 @@ class ShimPace(unittest.TestCase):
         self.step("gh api repos/o/r/pulls/3 >/dev/null", extra_env=env)
         self.assertEqual(self.sleeps(), [120, 50])
 
+    def test_a_spent_hour_past_120_s_does_not_sleep(self) -> None:
+        # 2026-12-01 11:52Z: a status post read used=5000 with the reset 255 s off, slept 120 s, and then the
+        # GITHUB_TOKEN call was refused anyway (the post went out on the App token). A refused call spends nothing.
+        done = self.step("gh api repos/o/r/pulls/1", extra_env=self.pool(5000, 3600 - 255))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "ok")
+        self.assertEqual(self.sleeps(), [])
+
+    def test_a_spent_hour_that_resets_within_120_s_waits_for_it(self) -> None:
+        self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=self.pool(5000, 3600 - 60))
+        [slept] = self.sleeps()
+        self.assertTrue(60 <= slept <= 91, slept)  # to the reset, plus 0-30 s jitter
+
     def test_graphql_and_off_do_not_ask(self) -> None:
         env = self.pool(4000, 600)
         self.step("gh api graphql -f query=q >/dev/null", extra_env=env)
