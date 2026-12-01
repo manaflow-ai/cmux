@@ -89,7 +89,6 @@ extension ChiefHomeRules {
             throw HomeRulesError(op: op, code: .encode, detail: String(describing: error))
         }
         let reply = try HomeRules.callJSON(op, String(decoding: request, as: UTF8.self))
-        // main-actor-ok: one input's route body or one act's args (a point, keys, a line of text or a URL).
         guard let object = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] else {
             throw HomeRulesError(op: op, code: .decode, detail: "not a JSON object")
         }
