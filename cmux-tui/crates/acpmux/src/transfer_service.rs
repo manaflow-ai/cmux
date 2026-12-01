@@ -266,21 +266,6 @@ impl TransferDial for CarrierDial {
             Ok(Box::new(CircuitPages::new(stream)) as Box<dyn PageSource>)
         })
     }
-
-    fn open_reported<'a>(
-        &'a self,
-        daemon: &'a str,
-    ) -> BoxFuture<'a, Result<(Box<dyn PageSource>, Value), String>> {
-        Box::pin(async move {
-            let hub = self.hub.upgrade().ok_or("stopping")?;
-            let carrier =
-                hub.hub_carrier.get().ok_or("this daemon's hub carrier is not running")?;
-            let (stream, report) =
-                carrier.dial_service_reported(daemon, CircuitService::TransferSource).await?;
-            let pages = Box::new(CircuitPages::new(stream)) as Box<dyn PageSource>;
-            Ok((pages, report.to_json()))
-        })
-    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

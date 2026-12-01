@@ -199,22 +199,6 @@ async fn the_circuits_listing_beats_the_hubs_legs() {
     assert!(after < heartbeat + hub_legs, "{after:?}");
 }
 
-/// The stage's split as the source answers it: the hub's control legs are what the target's
-/// own steps leave of the source's wait.
-#[test]
-fn a_stages_split_names_the_hubs_legs() {
-    let target = json!({"guardMs": 3, "dialMs": 850, "pagesMs": 120, "finishMs": 15,
-                        "targetMs": 990});
-    let steps =
-        super::super::transfer_hub_precopy::stage_steps(&target, Duration::from_millis(1296));
-    assert_eq!(steps["stageMs"], 1296);
-    assert_eq!(steps["controlMs"], 306);
-    assert_eq!(steps["dialMs"], 850);
-    // A target before the split: only the source's own wait.
-    let old = super::super::transfer_hub_precopy::stage_steps(&Value::Null, Duration::ZERO);
-    assert_eq!(old, json!({"stageMs": 0}));
-}
-
 /// Only the machine a prepare goes to (its `to-hub`) tells that stage over a circuit; the
 /// source's wait takes it whether it came before or after, and an ask naming another machine
 /// never takes it (it waits on the hub, as before).
@@ -223,7 +207,7 @@ async fn only_the_prepares_target_tells_its_stage() {
     let (params, dir) = prepared();
     let prepare_id = params["transferId"].as_str().unwrap().to_owned();
     let told = json!({"transferId": prepare_id, "stageId": params["stageId"],
-                      "stageSteps": {"targetMs": 990}});
+                      "pullSteps": {"totalMs": 990}});
     assert!(note_staged("someone-else", &told).is_err(), "not the prepare's target");
     assert!(note_staged("", &told).is_err());
     let unplain = json!({"transferId": "t-not-a-prepare", "stageId": params["stageId"]});
@@ -237,12 +221,12 @@ async fn only_the_prepares_target_tells_its_stage() {
             .await
             .expect("told before the wait: answered at once");
     assert_eq!(answer["stageId"], params["stageId"]);
-    assert_eq!(answer["stageSteps"]["targetMs"], 990);
+    assert_eq!(answer["pullSteps"]["totalMs"], 990);
     let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Before→after for the source's stage (`send_stage`): over the hub it waited the target's
-/// work and then the op `move`'s answer legs (the 2026-12-01 00:48Z probe: `controlMs` about
+/// work and then the op `move`'s answer legs (the 2026-12-01 00:48Z probe: `control` step about
 /// 300 to 500 of each stage); raced with the circuit it is answered when the target tells it,
 /// here with a 250 ms stand-in for the hub's legs.
 #[tokio::test]
@@ -254,7 +238,7 @@ async fn the_circuits_stage_beats_the_hubs_legs() {
     let started = std::time::Instant::now();
     tokio::spawn({
         let told = json!({"transferId": prepare_id, "stageId": params["stageId"],
-                          "stageSteps": {"targetMs": 60}});
+                          "pullSteps": {"totalMs": 60}});
         async move {
             tokio::time::sleep(target_work).await;
             note_staged(PEER, &told).unwrap();
