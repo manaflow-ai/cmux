@@ -95,6 +95,12 @@ def tool(name):
     return shutil.which(name) or next((p for p in (f"/opt/homebrew/bin/{name}", f"/usr/local/bin/{name}") if os.access(p, os.X_OK)), None)
 
 
+def not_measured(why):
+    """The run could not measure (exit 2): no app window, no page, or a host that is not clean."""
+    print(f"popup-opener: not measured: {why}", flush=True)
+    raise SystemExit(2)
+
+
 def page_log(result, name):
     v = result.get("page" + name)
     try:
@@ -225,7 +231,7 @@ def judge(run, masks, require_page):
     for k in ("host_before_launch", "host_before_rec", "host_after_rec"):
         hs = result.get(k) or {}
         print(f"  host {k}: clean={hs.get('clean')} pressure={hs.get('pressure_level')} free={hs.get('free_percent')}% "
-              f"over the area: {[(o.get('app'), o.get('title')) for o in hs.get('windows_over_area') or []]}", flush=True)
+              f"in front of the app: {[(o.get('app'), o.get('title')) for o in hs.get('in_front_of_app') or []]}", flush=True)
     verdict = {"region": region, "masks": masks, "pixels": len(keep), "frames": frames, "baseline_blue": baseline,
                "per_click": rows, "totals": totals,
                "checks": {name: {"ok": ok, "required": required} for name, (ok, required) in checks.items()},
@@ -238,9 +244,12 @@ def judge(run, masks, require_page):
 
 # --- run -------------------------------------------------------------------------------------------------------
 
-def host_state(driver, exclude_pid=-1):
-    """The host's memory pressure and any other app's on-screen window over the test area: a system dialog there
-    (an out-of-memory Force Quit panel, a privacy prompt) covers the page the recording measures."""
+def host_state(driver, app_pid=-1):
+    """The host's memory pressure, every other app's on-screen window over the test area, and (once the app's window is
+    up) those in front of that window: a system dialog there (an out-of-memory Force Quit panel, a privacy prompt)
+    covers the page the recording measures. clean: pressure normal and nothing in front of the app's window (before
+    the app is up: no other window over the area at all). Stacking is CuaDriver's z_index (larger is nearer the
+    front); a window with no z_index counts as in front."""
     def out(*cmd):
         try:
             return subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout
@@ -253,19 +262,34 @@ def host_state(driver, exclude_pid=-1):
     except ValueError:
         windows = []
     over = []
+    own = [w for w in windows if w.get("pid") == app_pid and w.get("layer", 0) == 0 and w.get("is_on_screen", True)]
+    main = max(own, key=lambda w: (w.get("bounds") or {}).get("width", 0) * (w.get("bounds") or {}).get("height", 0),
+               default=None)
     for w in windows:
         b = w.get("bounds") or {}
         bx, by, bw, bh = b.get("x", 0), b.get("y", 0), b.get("width", 0), b.get("height", 0)
-        if (w.get("pid") == exclude_pid or w.get("app_name") in SYSTEM_CHROME or not w.get("is_on_screen", True)
+        if (w.get("pid") == app_pid or w.get("app_name") in SYSTEM_CHROME or not w.get("is_on_screen", True)
                 or not 0 <= w.get("layer", 0) < 20 or bw < 40 or bh < 40):
             continue
         if w.get("app_name") == "Cua Driver" and not w.get("title"):
             continue  # the recorder's own clear full-display overlay (one per driver process)
         if bx < HOST_AREA[2] and bx + bw > HOST_AREA[0] and by < HOST_AREA[3] and by + bh > HOST_AREA[1]:
-            over.append({"app": w.get("app_name"), "title": w.get("title"), "pid": w.get("pid"), "bounds": [bx, by, bw, bh]})
+            over.append({"app": w.get("app_name"), "title": w.get("title"), "pid": w.get("pid"), "bounds": [bx, by, bw, bh],
+                         "z_index": w.get("z_index")})
     state = {"pressure_level": int(level) if level.isdigit() else level,
              "free_percent": int(free.group(1)) if free else None, "windows_over_area": over}
-    state["clean"] = state["pressure_level"] == 1 and not over
+    if main is not None:
+        mb = main.get("bounds") or {}
+        mz = main.get("z_index")
+        state["app_window"] = {"bounds": [mb.get("x"), mb.get("y"), mb.get("width"), mb.get("height")], "z_index": mz}
+        state["in_front_of_app"] = [
+            o for o in over
+            if o["bounds"][0] < mb.get("x", 0) + mb.get("width", 0) and o["bounds"][0] + o["bounds"][2] > mb.get("x", 0)
+            and o["bounds"][1] < mb.get("y", 0) + mb.get("height", 0) and o["bounds"][1] + o["bounds"][3] > mb.get("y", 0)
+            and (o["z_index"] is None or mz is None or o["z_index"] > mz)]
+        state["clean"] = state["pressure_level"] == 1 and not state["in_front_of_app"]
+    else:
+        state["clean"] = state["pressure_level"] == 1 and not over
     return state
 
 
@@ -355,7 +379,7 @@ def run_app(opts):
     code = 2
     try:
         if not wait(lambda: (lambda r: isinstance(r, dict) and r.get("windows"))(rpc("debug.windows", timeout=5)), 150, 0.5):
-            raise SystemExit("popup-opener: the app's socket never listed a window")
+            not_measured("the app's socket never listed a window")
         cef = rpc("debug.cef") or {}
         result["in_tree"], result["fork_api"] = cef.get("in_tree"), (cef.get("windows") or {}).get("fork_api")
         result["open"] = rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": base + "opener.html"},
@@ -364,7 +388,7 @@ def run_app(opts):
             page_eval("document.title === 'popup opener' && document.readyState === 'complete'")), 60, 0.5)
         tab = ready.get("tab") if ready else None
         if not tab:
-            raise SystemExit("popup-opener: the opener page never loaded")
+            not_measured("the opener page never loaded")
         result["tab"] = tab
         rpc("action.run", {"action": "tab.focus", "target": f"tab:{tab}", "focus": True, "origin": "script"})
         if opts.no_activate:
@@ -381,6 +405,9 @@ def run_app(opts):
         pop, oauth = centre("pop"), centre("oauth")
         result["focus_before"] = page_eval("document.hasFocus()", tab).get("value")
         result["host_before_rec"] = host_state(CUA_DRIVER, proc.pid)
+        if not result["host_before_rec"].get("clean"):
+            not_measured("the host is not clean (memory pressure, or another window in front of the app's): "
+                         f"{json.dumps(result['host_before_rec'])[:600]}")
         session = CuaSession()
         session.open()
         rec = os.path.join(out_dir, "rec")
