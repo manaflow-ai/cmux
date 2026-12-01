@@ -172,5 +172,19 @@ class MacShot(unittest.TestCase):
         self.assertIn('die "no Mac screenshot', body)
 
 
+class Axe(unittest.TestCase):
+    """host.sh: AXe is pinned and fetched like xcodegen; setup and tap/type/tree make sure of it."""
+
+    def test_axe_is_ensured_by_setup_and_every_command_that_uses_it(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        self.assertRegex(text, r"axe_sha256=[0-9a-f]{64}")
+        self.assertIn('[[ "$cmd" == pair-start ]] && ensure_axe', text)
+        for cmd in ("  tap) ensure_device; ensure_axe;", "  type) ensure_device; ensure_axe;"):
+            self.assertIn(cmd, text)
+        self.assertNotIn("brew install cameroncooke", text)
+        client = (ROOT / "scripts" / "ios-live" / "ios-live").read_text()
+        self.assertIn('pull_file() {\n  rm -f "$2"', client)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

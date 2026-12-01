@@ -96,6 +96,10 @@ fi
 [[ "$slot_count" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad IOS_LIVE_SLOTS_PER_HOST $slot_count" >&2; exit 1; }
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+# AXe (tap, type, the accessibility tree): pinned like xcodegen, so a pair host never lacks it (cmux10s-mac-mini,
+# 2026-12-01: `pair tap` was "axe: command not found", and brew there refused for an old Command Line Tools).
+axe_version=2.2.0
+axe_sha256=456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922
 jobs="${IOS_LIVE_JOBS:-4}"
 src="$root/src"
 sims="$root/sims"
@@ -262,6 +266,22 @@ pick_xcode() {
   DEVELOPER_DIR="$(xcode-select -p)"; export DEVELOPER_DIR
 }
 
+# ensure_axe: `axe` on PATH, the host's own when it has one, else the pinned release under tools_root.
+ensure_axe() {
+  command -v axe >/dev/null 2>&1 && return 0
+  local d="$tools_root/axe-$axe_version" tmp
+  if [[ ! -x "$d/axe" ]]; then
+    tmp="$(mktemp -d "$tools_root/.axe.XXXXXX")"
+    curl -fsSL --retry 3 -o "$tmp/axe.tgz" \
+      "https://github.com/cameroncooke/AXe/releases/download/v$axe_version/AXe-macOS-v$axe_version-universal.tar.gz" \
+      && [[ "$(shasum -a 256 "$tmp/axe.tgz" | cut -d' ' -f1)" == "$axe_sha256" ]] \
+      && mkdir "$tmp/x" && tar -xzf "$tmp/axe.tgz" -C "$tmp/x" && [[ -x "$tmp/x/axe" ]] \
+      || { rm -rf "$tmp"; die "AXe $axe_version fetch failed (or its checksum differs)"; }
+    mv "$tmp/x" "$d" 2>/dev/null; rm -rf "$tmp"
+    [[ -x "$d/axe" ]] || die "no axe binary at $d/axe"
+  fi
+  export PATH="$d:$PATH"
+}
 ensure_xcodegen() {
   local d="$tools_root/xcodegen-$xcodegen_version"
   xcodegen="$d/xcodegen/bin/xcodegen"
@@ -1011,10 +1031,10 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     tail -c "+$((off + 1))" "$f" | head -c 190000 | base64 | tr -d '\n'; echo; wc -c <"$f" | tr -d ' ' ;;
 
   tree)  # the accessibility tree (read-only; needs AXe)
-    ensure_device; command -v axe >/dev/null || die "no axe on this host (brew install cameroncooke/axe/axe)"
+    ensure_device; ensure_axe
     axe describe-ui --udid "$udid" ;;
-  tap) ensure_device; axe tap --udid "$udid" -x "${2:?}" -y "${3:?}" ;;
-  type) ensure_device; axe type "${2:?}" --udid "$udid" ;;
+  tap) ensure_device; ensure_axe; axe tap --udid "$udid" -x "${2:?}" -y "${3:?}" ;;
+  type) ensure_device; ensure_axe; axe type "${2:?}" --udid "$udid" ;;
 
   window)  # open the Simulator app on this device, in the background (for a person at the host).
     # Xcode 27 ships no Simulator.app: its Device Hub (com.apple.dt.Devices) shows simulators instead.
@@ -1233,6 +1253,7 @@ sys.exit(3)' "$root/reserved.json" "$owner" "$base_root/leases.jsonl" "pair/$pai
     # start it at the tip whatever it runs now (`ios-live pair setup`). Both detached (pair-up ios-live-pair-keeper): a
     # cold pair-up (both apps, the cmux-tui client) runs past reach's 1800 s command bound (2026-12-01, three hosts).
     [[ -n "$pair" ]] || die "$cmd needs IOS_LIVE_PAIR"
+    [[ "$cmd" == pair-start ]] && ensure_axe  # setup leaves the host with every tool a pair's commands use
     [[ "$cmd" == pair-reset ]] && [[ "$(state_get patch)" == "" || "$(state_get patch)" == none ]] && [[ "$(state_get base)" == "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]] \
       && { echo "pair $pair: already at the tip"; exit 0; }
     mkdir -p "$root/logs"
