@@ -29,11 +29,14 @@ use crate::ticket::{TicketAuthority, TicketExpectation, tickets_equal};
 
 #[path = "relay_inline.rs"]
 mod inline;
+#[path = "relay_link.rs"]
+mod link;
 
 #[path = "relay_mux.rs"]
 mod mux;
 
 use inline::{Allocation, InlineLimits, StandbyRegistration};
+pub use link::{LINK_SUBPROTOCOL, LINK_TICKET_HEADER, issue_link_ticket};
 
 #[cfg(test)]
 #[path = "relay_forward_bench.rs"]
@@ -73,6 +76,8 @@ struct RelayInner {
     /// Mux sockets open now, and the streams they carry (`relay_mux.rs`), for `/healthz`.
     mux_sockets: AtomicUsize,
     mux_streams: AtomicUsize,
+    /// The phone link's relay join, when `link_relay` is on (`link.rs`, RFD 0164 CF3).
+    link: link::LinkSessions,
 }
 
 struct UpgradedConnectionPermit {
@@ -329,6 +334,7 @@ impl Relay {
                 active_connections: AtomicUsize::new(0),
                 mux_sockets: AtomicUsize::new(0),
                 mux_streams: AtomicUsize::new(0),
+                link: link::LinkSessions::default(),
             }),
         })
     }
@@ -343,12 +349,23 @@ impl Relay {
         (AdmissionListener::new(listener, &self.inner.config), self.router())
     }
 
+    /// Serves this relay on `listener` in a task (embedders and tests); the task ends with the
+    /// server. Expiry cleanup is [`Self::spawn_cleanup`]'s, as with `server_parts`.
+    pub fn spawn_server(&self, listener: TcpListener) -> JoinHandle<std::io::Result<()>> {
+        let (listener, router) = self.server_parts(listener);
+        tokio::spawn(async move { axum::serve(listener, router).await })
+    }
+
     fn router(&self) -> Router {
-        Router::new()
+        let mut router = Router::new()
             .route("/healthz", get(Self::health_handler))
             .route("/v1/relay", get(Self::websocket_handler))
             .route("/ws", get(Self::websocket_handler))
-            .route(mux::MUX_PATH, get(Self::mux_handler))
+            .route(mux::MUX_PATH, get(Self::mux_handler));
+        if self.inner.config.link_relay {
+            router = router.route(link::LINK_PATH, get(Self::link_handler));
+        }
+        router
             .with_state(self.clone())
             .layer(middleware::from_fn(Self::close_non_upgraded_keepalive))
     }

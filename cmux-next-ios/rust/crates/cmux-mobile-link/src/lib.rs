@@ -54,6 +54,7 @@ pub mod names;
 pub mod net_return;
 pub mod netcheck;
 pub mod outbox_wait;
+pub mod own_relay;
 pub mod path_report;
 pub mod peer_relay;
 pub mod reconnect;
