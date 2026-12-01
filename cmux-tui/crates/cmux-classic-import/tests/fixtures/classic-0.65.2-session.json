@@ -1,0 +1,673 @@
+{
+ "createdAt": 1795925512.378255,
+ "version": 1,
+ "windows": [
+  {
+   "configFrames": [
+    {
+     "display": {
+      "displayID": 6,
+      "frame": {
+       "height": 1080,
+       "width": 1920,
+       "x": 0,
+       "y": 0
+      },
+      "stableID": "uuid:B0C83A4A-3DC4-4081-A8C7-FA4C595BD91B",
+      "visibleFrame": {
+       "height": 969,
+       "width": 1920,
+       "x": 0,
+       "y": 81
+      }
+     },
+     "frame": {
+      "height": 700,
+      "width": 1000,
+      "x": 460,
+      "y": 283
+     },
+     "lastUsedAt": 1795925512.379401,
+     "signature": "uuid:B0C83A4A-3DC4-4081-A8C7-FA4C595BD91B@0,0,1920x1080"
+    }
+   ],
+   "display": {
+    "displayID": 6,
+    "frame": {
+     "height": 1080,
+     "width": 1920,
+     "x": 0,
+     "y": 0
+    },
+    "stableID": "uuid:B0C83A4A-3DC4-4081-A8C7-FA4C595BD91B",
+    "visibleFrame": {
+     "height": 969,
+     "width": 1920,
+     "x": 0,
+     "y": 81
+    }
+   },
+   "frame": {
+    "height": 700,
+    "width": 1000,
+    "x": 460,
+    "y": 283
+   },
+   "sidebar": {
+    "isVisible": true,
+    "selection": "tabs",
+    "width": 240
+   },
+   "tabManager": {
+    "selectedWorkspaceIndex": 0,
+    "workspaceGroups": [
+     {
+      "anchorMemberIndex": 0,
+      "anchorWorkspaceId": "85A67610-7CCA-4E26-AC72-73490F6F8A5B",
+      "anchorWorkspaceProvenance": "generated",
+      "customColor": "#E67E22",
+      "id": "AE320571-B7AE-4061-9144-72301C557EC3",
+      "isCollapsed": false,
+      "isPinned": false,
+      "name": "Group 1"
+     }
+    ],
+    "workspaces": [
+     {
+      "currentDirectory": "/Users/person/projects/api",
+      "customColor": "#FF6B6B",
+      "customDescription": "Ship the importer: every tab comes over",
+      "customTitle": "Parity",
+      "customTitleSource": "user",
+      "focusedPanelId": "0355CF06-4C7B-4080-8943-3A04A547865E",
+      "hasUnreadIndicator": false,
+      "isManuallyUnread": false,
+      "isMuted": false,
+      "isPinned": true,
+      "layout": {
+       "split": {
+        "dividerPosition": 0.5,
+        "first": {
+         "pane": {
+          "isFullWidthTabMode": false,
+          "panelIds": [
+           "E0DDF8B4-E071-4148-94C6-513796CBFBCB",
+           "70E0B9B1-B646-436C-BF12-6EF526BF74B5",
+           "4820EC83-9BCC-4D08-A8B9-09AD765DBC66"
+          ],
+          "selectedPanelId": "4820EC83-9BCC-4D08-A8B9-09AD765DBC66"
+         },
+         "type": "pane"
+        },
+        "orientation": "horizontal",
+        "second": {
+         "pane": {
+          "isFullWidthTabMode": false,
+          "panelIds": [
+           "2396485A-3BB0-44C5-AC47-AA7270F9CCF6",
+           "0355CF06-4C7B-4080-8943-3A04A547865E",
+           "73C65AB2-D779-4EF3-9B35-201D39F9F9F0"
+          ],
+          "selectedPanelId": "0355CF06-4C7B-4080-8943-3A04A547865E"
+         },
+         "type": "pane"
+        }
+       },
+       "type": "split"
+      },
+      "layoutMode": "splits",
+      "logEntries": [],
+      "panels": [
+       {
+        "customTitle": "shell",
+        "customTitleSource": "user",
+        "directory": "/Users/person/projects/api",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "E0DDF8B4-E071-4148-94C6-513796CBFBCB",
+        "isManuallyUnread": false,
+        "isPinned": true,
+        "listeningPorts": [],
+        "stableSurfaceId": "D6D56537-DCD8-4C0C-8B3C-829F011B7F17",
+        "terminal": {
+         "hasReceivedExplicitInput": true,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person/projects/api"
+        },
+        "title": "shell",
+        "ttyName": "ttys030",
+        "type": "terminal"
+       },
+       {
+        "browser": {
+         "backHistoryURLStrings": [],
+         "chromeVisibility": "visible",
+         "developerToolsVisible": false,
+         "forwardHistoryURLStrings": [],
+         "interactionState": "AAAAAmJwbGlzdDAw0wECAwQFBl5SZW5kZXJUcmVlU2l6ZV5Jc0FwcEluaXRpYXRlZF5TZXNzaW9uSGlzdG9yeRAZCdMHCAkKGRpfEBVTZXNzaW9uSGlzdG9yeUVudHJpZXNfEBpTZXNzaW9uSGlzdG9yeUN1cnJlbnRJbmRleF8QFVNlc3Npb25IaXN0b3J5VmVyc2lvbqEL1wwNDg8QERITFBUWFxUYXxA3U2Vzc2lvbkhpc3RvcnlFbnRyeVdhc0NyZWF0ZWRCeUpTV2l0aG91dFVzZXJJbnRlcmFjdGlvbl8QI1Nlc3Npb25IaXN0b3J5RW50cnlOYXZpZ2F0ZWRGcmFtZUlEXxAWU2Vzc2lvbkhpc3RvcnlFbnRyeVVSTF8QF1Nlc3Npb25IaXN0b3J5RW50cnlEYXRhXxAyU2Vzc2lvbkhpc3RvcnlFbnRyeVNob3VsZE9wZW5FeHRlcm5hbFVSTHNQb2xpY3lLZXlfEB5TZXNzaW9uSGlzdG9yeUVudHJ5T3JpZ2luYWxVUkxfEBhTZXNzaW9uSGlzdG9yeUVudHJ5VGl0bGUIEwAAAAIAAAABXxAUaHR0cHM6Ly9leGFtcGxlLmNvbS9PEFAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAACqwhR9YmEGAAAAAAAAAAAA/////wAAAACpwhR9YmEGAP////8AAAAAAAAAAAAAAAAAAAAA/////xABXkV4YW1wbGUgRG9tYWluEAAQAQAIAA8AHgAtADwAPgA/AEYAXgB7AJMAlQCkAN4BBAEdATcBbAGNAagBqQGyAckCHAIeAi0CLwAAAAAAAAIBAAAAAAAAABsAAAAAAAAAAAAAAAAAAAIx",
+         "isMuted": false,
+         "omnibarVisible": true,
+         "pageZoom": 1,
+         "profileID": "52B43C05-4A1D-45D3-8FD5-9EF94952E445",
+         "shouldRenderWebView": true,
+         "transparentBackground": false,
+         "urlString": "https://example.com/"
+        },
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "70E0B9B1-B646-436C-BF12-6EF526BF74B5",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "B4AA6911-5034-4D1B-A1D7-D8E682013D15",
+        "title": "Example Domain",
+        "type": "browser"
+       },
+       {
+        "customTitle": "server",
+        "customTitleSource": "user",
+        "directory": "/Users/person/projects/api",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "4820EC83-9BCC-4D08-A8B9-09AD765DBC66",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "C734EF1D-AD8E-4AF0-889B-6364C6B3BC68",
+        "terminal": {
+         "hasReceivedExplicitInput": true,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person/projects/api"
+        },
+        "title": "server",
+        "ttyName": "ttys031",
+        "type": "terminal"
+       },
+       {
+        "directory": "/Users/person/projects/api",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "2396485A-3BB0-44C5-AC47-AA7270F9CCF6",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "1E11897E-84AD-4029-9F21-08500C7D9ED5",
+        "terminal": {
+         "hasReceivedExplicitInput": false,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person/projects/api"
+        },
+        "title": "~/projects/api",
+        "ttyName": "ttys032",
+        "type": "terminal"
+       },
+       {
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "0355CF06-4C7B-4080-8943-3A04A547865E",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "markdown": {
+         "filePath": "/Users/person/projects/api/NOTES.md"
+        },
+        "stableSurfaceId": "6CDAAC49-2F6A-4BD9-A7A4-16573E186BA6",
+        "title": "NOTES.md",
+        "type": "markdown"
+       },
+       {
+        "directoryIsTrustedRemoteReport": false,
+        "filePreview": {
+         "filePath": "/Users/person/projects/api/diagram.png"
+        },
+        "hasUnreadIndicator": false,
+        "id": "73C65AB2-D779-4EF3-9B35-201D39F9F9F0",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "C9C5FB1F-F8F0-4AB6-98C5-6BD11E80E27A",
+        "title": "diagram.png",
+        "type": "filepreview"
+       }
+      ],
+      "processTitle": "NOTES.md",
+      "stableId": "543D53F0-D05B-4633-AECA-BC0C521181E8",
+      "statusEntries": [],
+      "taskStatusInferredAtOverride": "todo",
+      "taskStatusOverride": "review",
+      "workspaceId": "7906403D-5CFF-4B79-9DA1-16C2B4CED59B"
+     },
+     {
+      "currentDirectory": "/Users/person/gone",
+      "customTitle": "Missing folder",
+      "customTitleSource": "user",
+      "focusedPanelId": "BDF15ABE-0A7C-4953-B847-1F5AD39128F8",
+      "hasUnreadIndicator": false,
+      "isManuallyUnread": false,
+      "isMuted": false,
+      "isPinned": false,
+      "layout": {
+       "pane": {
+        "isFullWidthTabMode": false,
+        "panelIds": [
+         "BDF15ABE-0A7C-4953-B847-1F5AD39128F8"
+        ],
+        "selectedPanelId": "BDF15ABE-0A7C-4953-B847-1F5AD39128F8"
+       },
+       "type": "pane"
+      },
+      "layoutMode": "splits",
+      "logEntries": [],
+      "panels": [
+       {
+        "directory": "/Users/person/gone",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "BDF15ABE-0A7C-4953-B847-1F5AD39128F8",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "A5B10FE5-28ED-46D4-8D30-821FE6300C60",
+        "terminal": {
+         "hasReceivedExplicitInput": false,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person/gone"
+        },
+        "title": "Terminal",
+        "type": "terminal"
+       }
+      ],
+      "processTitle": "Terminal",
+      "stableId": "B248B0FA-CA24-4629-9C1A-1F13338B79D5",
+      "statusEntries": [],
+      "taskStatusHidden": true,
+      "workspaceId": "76E23156-1F94-4B25-A98D-83C19B88A38C"
+     },
+     {
+      "currentDirectory": "/Users/person/projects/grid/top-left",
+      "customTitle": "Odd grid",
+      "customTitleSource": "user",
+      "focusedPanelId": "99CBD7AD-389E-443E-B9E1-D92C440736AA",
+      "hasUnreadIndicator": false,
+      "isManuallyUnread": false,
+      "isMuted": false,
+      "isPinned": false,
+      "layout": {
+       "split": {
+        "dividerPosition": 0.5,
+        "first": {
+         "split": {
+          "dividerPosition": 0.5,
+          "first": {
+           "pane": {
+            "isFullWidthTabMode": false,
+            "panelIds": [
+             "99CBD7AD-389E-443E-B9E1-D92C440736AA"
+            ],
+            "selectedPanelId": "99CBD7AD-389E-443E-B9E1-D92C440736AA"
+           },
+           "type": "pane"
+          },
+          "orientation": "vertical",
+          "second": {
+           "pane": {
+            "isFullWidthTabMode": false,
+            "panelIds": [
+             "199C76D7-1282-4160-91CD-9D5B0471444E"
+            ],
+            "selectedPanelId": "199C76D7-1282-4160-91CD-9D5B0471444E"
+           },
+           "type": "pane"
+          }
+         },
+         "type": "split"
+        },
+        "orientation": "horizontal",
+        "second": {
+         "split": {
+          "dividerPosition": 0.5,
+          "first": {
+           "pane": {
+            "isFullWidthTabMode": false,
+            "panelIds": [
+             "674C03E2-7392-4418-8F17-4CADA2C75CEF"
+            ],
+            "selectedPanelId": "674C03E2-7392-4418-8F17-4CADA2C75CEF"
+           },
+           "type": "pane"
+          },
+          "orientation": "vertical",
+          "second": {
+           "pane": {
+            "isFullWidthTabMode": false,
+            "panelIds": [
+             "32C223EC-A93E-4002-B8CC-DE77E0D862D2"
+            ],
+            "selectedPanelId": "32C223EC-A93E-4002-B8CC-DE77E0D862D2"
+           },
+           "type": "pane"
+          }
+         },
+         "type": "split"
+        }
+       },
+       "type": "split"
+      },
+      "layoutMode": "splits",
+      "logEntries": [],
+      "panels": [
+       {
+        "directory": "/Users/person/projects/grid/top-left",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "99CBD7AD-389E-443E-B9E1-D92C440736AA",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "4F2444EA-CFE4-4E2D-B509-8DF0BBA33DEA",
+        "terminal": {
+         "hasReceivedExplicitInput": false,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person/projects/grid/top-left"
+        },
+        "title": "\u2026/projects/grid/top-left",
+        "ttyName": "ttys036",
+        "type": "terminal"
+       },
+       {
+        "directory": "/Users/person/projects/grid/bottom-left",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "199C76D7-1282-4160-91CD-9D5B0471444E",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "0A1880AE-7EB3-4BDD-824C-B35B005AE316",
+        "terminal": {
+         "hasReceivedExplicitInput": true,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person/projects/grid/bottom-left"
+        },
+        "title": "\u2026/projects/grid/bottom-left",
+        "ttyName": "ttys034",
+        "type": "terminal"
+       },
+       {
+        "directory": "/Users/person/projects/grid/top-right",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "674C03E2-7392-4418-8F17-4CADA2C75CEF",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "72AE78CD-00C8-4145-B9D9-972E5BB71DF9",
+        "terminal": {
+         "hasReceivedExplicitInput": true,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person/projects/grid/top-right"
+        },
+        "title": "\u2026/projects/grid/top-right",
+        "ttyName": "ttys033",
+        "type": "terminal"
+       },
+       {
+        "directory": "/Users/person/projects/grid/bottom-right",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "32C223EC-A93E-4002-B8CC-DE77E0D862D2",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "6A6D2A47-7C38-4173-932B-129BBF36BF3F",
+        "terminal": {
+         "hasReceivedExplicitInput": true,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person/projects/grid/bottom-right"
+        },
+        "title": "\u2026/projects/grid/bottom-right",
+        "ttyName": "ttys035",
+        "type": "terminal"
+       }
+      ],
+      "processTitle": "\u2026/projects/grid/top-left",
+      "stableId": "8410894C-FE9B-432B-B84F-B400AC9AE5BC",
+      "statusEntries": [],
+      "taskStatusHidden": true,
+      "workspaceId": "A78437C8-F4D8-42BB-BE25-7334D47158C8"
+     },
+     {
+      "currentDirectory": "/Users/person",
+      "customTitle": "Group 1",
+      "customTitleSource": "auto",
+      "focusedPanelId": "986F801D-0675-46A2-85A0-E7E322F68888",
+      "groupId": "AE320571-B7AE-4061-9144-72301C557EC3",
+      "hasUnreadIndicator": false,
+      "isManuallyUnread": false,
+      "isMuted": false,
+      "isPinned": false,
+      "layout": {
+       "pane": {
+        "isFullWidthTabMode": false,
+        "panelIds": [
+         "986F801D-0675-46A2-85A0-E7E322F68888"
+        ],
+        "selectedPanelId": "986F801D-0675-46A2-85A0-E7E322F68888"
+       },
+       "type": "pane"
+      },
+      "layoutMode": "splits",
+      "logEntries": [],
+      "panels": [
+       {
+        "directory": "/Users/person",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "986F801D-0675-46A2-85A0-E7E322F68888",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "71E96C54-8030-4C26-AB50-CA05581932C3",
+        "terminal": {
+         "hasReceivedExplicitInput": false,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person"
+        },
+        "title": "Terminal",
+        "type": "terminal"
+       }
+      ],
+      "processTitle": "Terminal",
+      "stableId": "0C479F94-CE95-4843-97FD-D9DC44E837CC",
+      "statusEntries": [],
+      "taskStatusHidden": true,
+      "workspaceId": "85A67610-7CCA-4E26-AC72-73490F6F8A5B"
+     },
+     {
+      "currentDirectory": "/Users/person/projects/web",
+      "customTitle": "Web",
+      "customTitleSource": "user",
+      "focusedPanelId": "8563F3B3-43EB-408D-A0C6-84CB8B169E7A",
+      "groupId": "AE320571-B7AE-4061-9144-72301C557EC3",
+      "hasUnreadIndicator": false,
+      "isManuallyUnread": false,
+      "isMuted": false,
+      "isPinned": false,
+      "layout": {
+       "split": {
+        "dividerPosition": 0.5,
+        "first": {
+         "pane": {
+          "isFullWidthTabMode": false,
+          "panelIds": [
+           "8563F3B3-43EB-408D-A0C6-84CB8B169E7A"
+          ],
+          "selectedPanelId": "8563F3B3-43EB-408D-A0C6-84CB8B169E7A"
+         },
+         "type": "pane"
+        },
+        "orientation": "horizontal",
+        "second": {
+         "pane": {
+          "isFullWidthTabMode": false,
+          "panelIds": [
+           "D87CA46F-19C5-4121-A7AD-DC9DDE871562"
+          ],
+          "selectedPanelId": "D87CA46F-19C5-4121-A7AD-DC9DDE871562"
+         },
+         "type": "pane"
+        }
+       },
+       "type": "split"
+      },
+      "layoutMode": "splits",
+      "logEntries": [],
+      "panels": [
+       {
+        "directory": "/Users/person/projects/web",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "8563F3B3-43EB-408D-A0C6-84CB8B169E7A",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "8E18EFFD-4115-443C-9B9C-94D07B90F83E",
+        "terminal": {
+         "hasReceivedExplicitInput": false,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person/projects/web"
+        },
+        "title": "~/projects/web",
+        "ttyName": "ttys037",
+        "type": "terminal"
+       },
+       {
+        "browser": {
+         "backHistoryURLStrings": [],
+         "chromeVisibility": "visible",
+         "developerToolsVisible": false,
+         "forwardHistoryURLStrings": [],
+         "interactionState": "AAAAAmJwbGlzdDAw0wECAwQFBl5SZW5kZXJUcmVlU2l6ZV5Jc0FwcEluaXRpYXRlZF5TZXNzaW9uSGlzdG9yeRAZCdMHCAkKGhtfEBVTZXNzaW9uSGlzdG9yeUVudHJpZXNfEBpTZXNzaW9uSGlzdG9yeUN1cnJlbnRJbmRleF8QFVNlc3Npb25IaXN0b3J5VmVyc2lvbqEL1wwNDg8QERITFBUWFxgZXxA3U2Vzc2lvbkhpc3RvcnlFbnRyeVdhc0NyZWF0ZWRCeUpTV2l0aG91dFVzZXJJbnRlcmFjdGlvbl8QI1Nlc3Npb25IaXN0b3J5RW50cnlOYXZpZ2F0ZWRGcmFtZUlEXxAWU2Vzc2lvbkhpc3RvcnlFbnRyeVVSTF8QF1Nlc3Npb25IaXN0b3J5RW50cnlEYXRhXxAyU2Vzc2lvbkhpc3RvcnlFbnRyeVNob3VsZE9wZW5FeHRlcm5hbFVSTHNQb2xpY3lLZXlfEB5TZXNzaW9uSGlzdG9yeUVudHJ5T3JpZ2luYWxVUkxfEBhTZXNzaW9uSGlzdG9yeUVudHJ5VGl0bGUIEwAAAAIAAAADXxAUaHR0cHM6Ly9leGFtcGxlLm9yZy9PEFAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAADg8np9YmEGAAAAAAAAAAAA/////wAAAADf8np9YmEGAP////8AAAAAAAAAAAAAgD8AAAAA/////xABXxAUaHR0cHM6Ly9leGFtcGxlLm9yZy9eRXhhbXBsZSBEb21haW4QABABAAgADwAeAC0APAA+AD8ARgBeAHsAkwCVAKQA3gEEAR0BNwFsAY0BqAGpAbIByQIcAh4CNQJEAkYAAAAAAAACAQAAAAAAAAAcAAAAAAAAAAAAAAAAAAACSA==",
+         "isMuted": false,
+         "omnibarVisible": true,
+         "pageZoom": 1,
+         "profileID": "52B43C05-4A1D-45D3-8FD5-9EF94952E445",
+         "shouldRenderWebView": true,
+         "transparentBackground": false,
+         "urlString": "https://example.org/"
+        },
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "D87CA46F-19C5-4121-A7AD-DC9DDE871562",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "E309E155-D67B-4BB5-80DA-0FC8EAD547A0",
+        "title": "Example Domain",
+        "type": "browser"
+       }
+      ],
+      "processTitle": "~/projects/web",
+      "stableId": "11BF28E7-5E3C-4164-B016-361FF4494DDB",
+      "statusEntries": [],
+      "taskStatusHidden": true,
+      "workspaceId": "F195B74C-B38B-4CA9-BF9D-D221B3699E0F"
+     },
+     {
+      "currentDirectory": "/Users/person/projects/api",
+      "customColor": "#7D6608",
+      "customTitle": "API",
+      "customTitleSource": "user",
+      "focusedPanelId": "A2AE459B-2DC3-4D91-B436-FAB6ACF1B12D",
+      "groupId": "AE320571-B7AE-4061-9144-72301C557EC3",
+      "hasUnreadIndicator": false,
+      "isManuallyUnread": false,
+      "isMuted": false,
+      "isPinned": false,
+      "layout": {
+       "pane": {
+        "isFullWidthTabMode": false,
+        "panelIds": [
+         "A2AE459B-2DC3-4D91-B436-FAB6ACF1B12D"
+        ],
+        "selectedPanelId": "A2AE459B-2DC3-4D91-B436-FAB6ACF1B12D"
+       },
+       "type": "pane"
+      },
+      "layoutMode": "splits",
+      "logEntries": [],
+      "panels": [
+       {
+        "directory": "/Users/person/projects/api",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "A2AE459B-2DC3-4D91-B436-FAB6ACF1B12D",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "5C9B53D5-A2CF-4789-8F62-249DEDBE00DB",
+        "terminal": {
+         "hasReceivedExplicitInput": false,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person/projects/api"
+        },
+        "title": "Terminal",
+        "type": "terminal"
+       }
+      ],
+      "processTitle": "Terminal",
+      "stableId": "B4CC382D-96EC-4AD6-B166-E4E85B44938A",
+      "statusEntries": [],
+      "taskStatusHidden": true,
+      "workspaceId": "45D48BF4-D92D-4B98-9E9B-04DDEDB7AE7A"
+     },
+     {
+      "currentDirectory": "/Users/person",
+      "focusedPanelId": "AB830D81-6F98-4D0B-BE63-9511841C6155",
+      "hasUnreadIndicator": false,
+      "isManuallyUnread": false,
+      "isMuted": false,
+      "isPinned": false,
+      "layout": {
+       "pane": {
+        "isFullWidthTabMode": false,
+        "panelIds": [
+         "AB830D81-6F98-4D0B-BE63-9511841C6155"
+        ],
+        "selectedPanelId": "AB830D81-6F98-4D0B-BE63-9511841C6155"
+       },
+       "type": "pane"
+      },
+      "layoutMode": "splits",
+      "logEntries": [],
+      "panels": [
+       {
+        "directory": "/Users/person",
+        "directoryIsTrustedRemoteReport": false,
+        "hasUnreadIndicator": false,
+        "id": "AB830D81-6F98-4D0B-BE63-9511841C6155",
+        "isManuallyUnread": false,
+        "isPinned": false,
+        "listeningPorts": [],
+        "stableSurfaceId": "7EE98826-6EE6-41A9-B1B1-216D298A477C",
+        "terminal": {
+         "hasReceivedExplicitInput": false,
+         "isRemoteTerminal": false,
+         "workingDirectory": "/Users/person"
+        },
+        "title": "~",
+        "ttyName": "ttys029",
+        "type": "terminal"
+       }
+      ],
+      "processTitle": "~",
+      "stableId": "16F41654-5299-4A9B-9FE8-20E09EA5FD00",
+      "statusEntries": [],
+      "taskStatusHidden": true,
+      "workspaceId": "79007F63-536C-4533-AB5A-9608E5B3BC9D"
+     }
+    ]
+   },
+   "windowId": "8E58973B-AB38-4105-8D81-4939D427AB2E"
+  }
+ ]
+}
