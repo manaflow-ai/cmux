@@ -17,6 +17,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
+import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -62,7 +63,8 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
-const { BACKGROUND_TURN, backgroundTurnRowId } = await import("../src/agent-session/acpmux/conversation/backgroundTurns");
+const { BACKGROUND_TURN, backgroundTurnRowId } =
+  await import("../src/agent-session/acpmux/conversation/backgroundTurns");
 type AcpmuxRow = import("../src/agent-session/acpmux/model").AcpmuxRow;
 
 afterAll(async () => {
@@ -94,7 +96,13 @@ const call = (id: string, at: number, inBackground?: string): AcpmuxRow => ({
   kind: "activity",
   toolCount: 1,
   ...(inBackground && { inBackground }),
-  items: [{ kind: "tool", text: "Read build log", tool: { id: `${id}-c`, title: "Read build log", kind: "execute", status: "completed" } }],
+  items: [
+    {
+      kind: "tool",
+      text: "Read build log",
+      tool: { id: `${id}-c`, title: "Read build log", kind: "execute", status: "completed" },
+    },
+  ],
 });
 
 /// The person's turn, then the build's background turn, ended.
@@ -102,7 +110,16 @@ const before: AcpmuxRow[] = [
   { id: "user-1", version: 1, at: 1_000, kind: "user", text: "Launch the dev build" },
   call("activity-1", 1_100),
   { id: "assistant-1", version: 1, at: 1_200, kind: "assistant", text: "Submitted. A review subagent checks it." },
-  { id: "summary-1", version: 1, at: 1_300, seq: 5, kind: "turnSummary", status: "completed", durationMs: 300, toolCount: 1 },
+  {
+    id: "summary-1",
+    version: 1,
+    at: 1_300,
+    seq: 5,
+    kind: "turnSummary",
+    status: "completed",
+    durationMs: 300,
+    toolCount: 1,
+  },
   woke(BUILD, 2_000, 6_909),
   call("activity-6922", 2_010, BUILD),
   {
@@ -180,7 +197,7 @@ test("no Worked for row is drawn over a reply when a subagent ends after a backg
       // Every "Worked for" drawn is a row of the view, inside the row the transcript placed for it.
       const worked = [...document.querySelectorAll(".cv-worked")];
       expect(worked.length).toBe(rows.filter((row) => row.kind === WORKED).length);
-      for (const line of worked) expect(line.closest(".acpmux-row[data-row-id]")).not.toBeNull();
+      for (const line of worked) expect(line.closest(TRANSCRIPT_ROW)).not.toBeNull();
       // Rows are placed in view order, each strictly below the last.
       const top = new Map(drawn.map((row) => [row.id, row.top]));
       const order = rows.map((row) => row.id).filter((id) => top.has(id));
@@ -191,7 +208,9 @@ test("no Worked for row is drawn over a reply when a subagent ends after a backg
           below: true,
         });
       // No "Worked for" band (its top to the next row's) holds the top of a reply.
-      const replies = drawn.filter((row) => row.node.matches(".acpmux-assistant") || row.node.querySelector(".acpmux-assistant"));
+      const replies = drawn.filter(
+        (row) => row.node.matches(".acpmux-assistant") || row.node.querySelector(".acpmux-assistant"),
+      );
       expect(replies.length).toBe(rows.filter((row) => row.kind === "assistant").length);
       for (const [at, id] of order.entries()) {
         if (!drawn.find((row) => row.id === id)?.node.querySelector(".cv-worked")) continue;
