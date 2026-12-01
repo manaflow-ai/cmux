@@ -218,20 +218,27 @@ jobs:
           esac
       # The shipped Linux cmux-tui, for the app's part on a warm spare (--preclaim-login: warm-spare, ready, installed
       # and the login receipt), built as the staging preclaim job below builds it.
+      # A failed build never fails the journey: every step to the binary goes on past a failure, and the step after the
+      # build takes a published build instead (Leo, 2026-12-01: "normal cloud working is the gate to launch"; 15 of a
+      # day's 33 red runs were this build, not Cloud).
       - name: Install Linux cmux-tui build dependencies
         if: env.SELECTED == 'true'
+        continue-on-error: true
         run: sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config
       - name: Set up cmux-tui Rust
         if: env.SELECTED == 'true'
+        continue-on-error: true
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
         id: ghostty-zig-version
         if: env.SELECTED == 'true'
+        continue-on-error: true
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
         run: echo "version=$(bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
       - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         if: env.SELECTED == 'true'
+        continue-on-error: true
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           # Its own cache saved a ~260 MB `setup-zig-cache-journey-...-<run_id>` entry every hourly run, which kept
@@ -240,9 +247,11 @@ jobs:
           use-cache: false
       - name: Restore the Zig global cache
         if: env.SELECTED == 'true'
+        continue-on-error: true
         uses: ./.github/actions/zig-global-cache
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.SELECTED == 'true'
+        continue-on-error: true
         with:
           save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
           workspaces: cmux-tui
@@ -251,6 +260,7 @@ jobs:
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         if: env.SELECTED == 'true'
+        continue-on-error: true
         working-directory: cmux-tui
         env:
           # The build identity comes from the checkout, not from git state a later fetch can disturb (run 46208847580:
@@ -268,19 +278,46 @@ jobs:
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
+      # The binary the journey runs: this build, else the journey commit's published build, else the Cloud machine
+      # channel's (the last green; scripts/cmux-next/cloud-journey-prebuilt-tui.py checks each against its manifest's
+      # sha256). The summary names which. With none the journey is not run: never a red or a green.
+      - name: A published cmux-tui when the build failed
+        id: tui
+        if: env.SELECTED == 'true'
+        env:
+          BUILT: ${{ steps.build-cmux-tui.outcome == 'success' && steps.build-cmux-tui.outputs.path || '' }}
+          COMMIT: ${{ steps.journey-checkout.outputs.commit }}
+        run: |
+          set -uo pipefail
+          if [ -n "$BUILT" ]; then
+            { echo "path=$BUILT"; echo "source=built"; echo "commit=$COMMIT"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::warning title=cmux-tui build failed::the journey runs a published cmux-tui instead"
+          if [ -f scripts/cmux-next/cloud-journey-prebuilt-tui.py ] \
+            && python3 -I scripts/cmux-next/cloud-journey-prebuilt-tui.py --commit "$COMMIT" --dest "$RUNNER_TEMP/cmux-tui-prebuilt" > "$RUNNER_TEMP/tui.out"; then
+            cat "$RUNNER_TEMP/tui.out" >> "$GITHUB_OUTPUT"
+            echo "cmux-tui: the build failed (steps.build-cmux-tui.outcome != 'success'); $(tr '\n' ' ' < "$RUNNER_TEMP/tui.out")" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=Journey not run::the cmux-tui build failed and no published build was available"
+          fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         if: env.SELECTED == 'true'
         with:
           bun-version: "1.4.4"
       - name: Cloud journey (prod, ${{ matrix.agent == 'codex' && 'codex, ' || '' }}${{ matrix.model }} model)
         id: journey
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.tui.outputs.path != ''
         # Leaves the job time to upload the artifact and open the issue.
         timeout-minutes: 25
         env:
           AGENT: ${{ matrix.agent }}
           MODEL: ${{ matrix.model }}
-          CMUX_TUI: ${{ steps.build-cmux-tui.outputs.path }}
+          TUI_SOURCE: ${{ steps.tui.outputs.source }}
+          TUI_COMMIT: ${{ steps.tui.outputs.commit }}
+          CMUX_TUI: ${{ steps.tui.outputs.path }}
+          # The sweep reads whether an earlier run that named a machine (` gh<run>-<attempt>`) has finished.
+          GH_TOKEN: ${{ github.token }}
           MAC_BACK: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_back || '0' }}
           # The dedicated private sandbox repository (OWNER/REPO) the test team's GitHub connection lists: the live
           # GitHub cells. Unset (the repository variable is not set): skipped.
@@ -313,8 +350,26 @@ jobs:
           bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --agent "$AGENT" --model "$MODEL" --out "$out" --probe-out "$out/probe.json" --probe "$probe" --skip "$skip" \
             --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" ${home_chat_args[@]+"${home_chat_args[@]}"}
           code=$?
-          { echo "### Production, $AGENT, $MODEL model"; echo; cat "$out/summary.md" 2>/dev/null || echo "(no summary written)"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Production, $AGENT, $MODEL model"; echo; echo "cmux-tui: $TUI_SOURCE $TUI_COMMIT"; echo; cat "$out/summary.md" 2>/dev/null || echo "(no summary written)"; } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
+      - name: Journey not run
+        if: env.SELECTED == 'true' && steps.tui.outputs.path == ''
+        env:
+          AGENT: ${{ matrix.agent }}
+          MODEL: ${{ matrix.model }}
+        run: |
+          { echo "### Production, $AGENT, $MODEL model: not run"; echo; echo "The cmux-tui build failed and no published build was available, so no machine was made. Not a journey result."; } >> "$GITHUB_STEP_SUMMARY"
+      # Every machine this run named, whatever ended it (a timeout or cancel skips the journey's own delete): the tag
+      # journey.json records, signed in as the journey was. The next run's sweep also takes any a finished run left.
+      - name: Delete this run's machines
+        if: always() && env.SELECTED == 'true' && steps.journey.outcome != 'skipped'
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          tag="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["meta"]["tag"])' "$RUNNER_TEMP/cloud-journey/journey.json" 2>/dev/null || true)"
+          if [ -z "$tag" ]; then echo "no journey tag: the run made no machine"; exit 0; fi
+          bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --model stub --cleanup-tag "$tag"
       - name: Keep the step table and the probe row
         if: always() && env.SELECTED == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -352,8 +407,9 @@ jobs:
           bot-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           route-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+      # A run that never started its journey (no cmux-tui) is not run: it neither opens nor closes the issue.
       - name: Open, update or close the red-journey issue
-        if: always() && env.SELECTED == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: always() && env.SELECTED == 'true' && steps.journey.outcome != 'skipped' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           GH_SPARE_TOKENS: ${{ steps.spare.outputs.cmux-bot }} ${{ steps.spare.outputs.glaeda-route }}
           GH_SPARE_WAIT_SECONDS: "600"  # after the journey, inside the job's 75 min
