@@ -45,7 +45,7 @@ struct RequireFaceIDToggle: View {
         .alert("Set a passcode first", isPresented: $noPasscode) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Require Face ID needs Face ID or a passcode on this iPhone. Turn one on in the Settings app, under Face ID & Passcode, then try again.")
+            Text("Require Face ID needs Face ID or a passcode on this iPhone. Turn one on in the Settings app, under Face ID & Passcode.")
         }
     }
 }
