@@ -666,7 +666,7 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
         }
     }
 
-    /// Leo, 2026-12-01: "on ther ios teminal thing im getting a still connecting to cosmic-gray".
+    /// Leo, 2026-12-01: "on ther ios teminal thing im getting a still connecting to [a Mac]".
     /// The first dial hangs (its offer goes nowhere) until the 25 s dial budget; the person
     /// presses Retry at 3 s or at 10 s. `before`: Retry is `.foreground`, a no-op while
     /// connecting, so the hung dial runs out first. `after` (`restartStalledAttempt`): a Retry

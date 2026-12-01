@@ -71,7 +71,7 @@ public struct LinkMachine: Sendable {
         case open
         /// The person pressed Retry. Like ``foreground``; with ``restartsStalledAttempt`` on, a
         /// dial out for ``stalledAttemptAge`` or longer starts again (Leo, 2026-12-01: "still
-        /// connecting to cosmic-gray").
+        /// connecting to [a Mac]").
         case userRetry
         /// The scene actually entered the background; links may go stale
         /// while iOS suspends the process. Inactive scenes do not count.

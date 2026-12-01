@@ -226,7 +226,7 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
     /// The real controller on a test clock: the first dial hangs to its 25 s budget, the person
     /// presses Retry 10 s in. With `restartStalledAttempt` the dial starts again and connects;
     /// without it the Retry is `.foreground`, a no-op while connecting (Leo, 2026-12-01: "still
-    /// connecting to cosmic-gray").
+    /// connecting to [a Mac]").
     @Test(arguments: [false, true]) func retryRestartsAHungDialOnlyWithTheFlag(flag: Bool) async throws {
         let clock = LinkTestClock()
         let budget = LinkTestClock.Instant(offset: .seconds(25))
