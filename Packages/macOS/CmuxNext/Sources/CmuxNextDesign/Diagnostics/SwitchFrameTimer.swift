@@ -112,7 +112,8 @@ public final class SwitchFrameTimer {
     public func mark(_ key: AnyHashable, _ stage: String) {
         guard isRecording, started[key] != nil else { return }
         started[key]?.stages[stage] = CACurrentMediaTime()
-        if stage == "view", let switched = started[key], switched.held, let window = switched.window { show(key, in: window, extra: ["cold": 1]) }
+        guard stage == "view", let switched = started[key], switched.held, let window = switched.window else { return }
+        show(key, in: window, extra: ["cold": 1])
     }
 
     /// The content kind the switch of `key` shows.
@@ -127,8 +128,14 @@ public final class SwitchFrameTimer {
     /// A held (`cold`) switch only marks `held` here and ends at its `view` stage.
     public func shown(_ key: AnyHashable, in window: NSWindow?, extra: [String: Double] = [:]) {
         if let switched = started[key], switched.held {
-            guard switched.stages["view"] == nil else { return show(key, in: window, extra: extra.merging(["cold": 1]) { own, _ in own }) }
-            (started[key]?.stages["held"], started[key]?.window) = (CACurrentMediaTime(), window)
+            if switched.stages["view"] != nil {
+                var columns = extra
+                columns["cold"] = 1
+                show(key, in: window, extra: columns)
+                return
+            }
+            started[key]?.stages["held"] = CACurrentMediaTime()
+            started[key]?.window = window
             return
         }
         show(key, in: window, extra: extra)
