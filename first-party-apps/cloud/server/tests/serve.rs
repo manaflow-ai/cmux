@@ -62,6 +62,43 @@ fn a_list_answers_then_emits_its_events() {
     }
 }
 
+/// `cloud.machine.watch` answers what the projection holds without a call:
+/// nothing listed before a listing, the whole list after one. It is what
+/// `cmux machine list` reads when the app is closed.
+#[test]
+fn a_watch_read_answers_the_projection_without_a_call() {
+    let input = format!(
+        "{}\n{}\n{}\n{}\n",
+        r#"{"type":"op","id":"1","op":"cloud.machine.watch","origin":"cli"}"#,
+        r#"{"type":"op","id":"2","op":"cloud.machine.list","origin":"user"}"#,
+        json!({ "type": "relay.result", "id": "r1", "ok": true, "value": default_list(), "revision": "41" }),
+        r#"{"type":"op","id":"3","op":"cloud.machine.watch","origin":"cli"}"#,
+    );
+    let lines = run(input);
+    let result = |id: &str| {
+        lines
+            .iter()
+            .find(|l| l["type"] == "result" && l["id"] == id)
+            .unwrap_or_else(|| panic!("a result for op {id}: {lines:?}"))["result"]
+            .clone()
+    };
+    let before = result("1");
+    assert_eq!(before["listed"], false, "{before}");
+    assert_eq!(before["machines"], json!([]), "{before}");
+    let after = result("3");
+    assert_eq!(after["listed"], true, "{after}");
+    assert_eq!(after["revision"], 1, "{after}");
+    let ids: Vec<&str> = after["machines"]
+        .as_array()
+        .expect("machines")
+        .iter()
+        .map(|m| m["id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(ids, [common::vm(1), common::vm(2), common::vm(3)], "{after}");
+    let calls = lines.iter().filter(|l| l["type"] == "relay.op").count();
+    assert_eq!(calls, 1, "only the listing calls the backend: {lines:?}");
+}
+
 #[test]
 fn a_team_event_line_updates_the_projection_with_no_answer() {
     let doc = vectors();
