@@ -1,8 +1,8 @@
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextAppCore
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import enum CmuxNextHomeEngine.AgentPaneHostKind

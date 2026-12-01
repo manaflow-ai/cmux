@@ -1,5 +1,5 @@
 public import CmuxNextAgentPane
-public import CmuxNextCloud
+public import CmuxNextAccount
 internal import CmuxNextHomeModel
 import CmuxNextWakeups
 public import Foundation

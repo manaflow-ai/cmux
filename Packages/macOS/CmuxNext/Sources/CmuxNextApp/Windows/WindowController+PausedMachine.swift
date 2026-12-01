@@ -1,4 +1,4 @@
-import CmuxNextCloudUI
+
 
 extension WindowController {
     /// A window on paused machine `machineID`'s workspace resumes it once and shows its progress until it is mirrored (#33483).

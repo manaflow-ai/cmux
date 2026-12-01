@@ -4,7 +4,7 @@ import CmuxHomeCore
 @testable import CmuxNextHome
 @testable import CmuxNextHomeModel
 @testable import CmuxNextHomeEngine
-import CmuxNextHostedChief
+
 @testable import MessagesLabSidebar
 import Testing
 

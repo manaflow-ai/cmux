@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDaemonService
 
 extension CloudHandlers {

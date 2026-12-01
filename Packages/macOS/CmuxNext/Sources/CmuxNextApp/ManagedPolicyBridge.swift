@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextCompat
 import CmuxNextSettings
 import CmuxNextUpdater

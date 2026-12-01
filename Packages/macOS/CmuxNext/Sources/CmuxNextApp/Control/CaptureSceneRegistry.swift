@@ -3,7 +3,7 @@ import AppKit
 import CmuxNextAgentPane
 import CmuxNextAppCore
 import CmuxNextBridge
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextSidebar

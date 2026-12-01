@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextAccount
 import Foundation
 
 /// A Cloud start in a repository with no folder on this Mac (the page's `cwd` is `github:owner/name` or

@@ -1,6 +1,6 @@
-import CmuxNextCloud
+import CmuxNextAccount
 import Foundation
-@testable import CmuxNextCloudPlace
+
 import Testing
 
 /// The chat header's `place` at scale, on Rust's own core: every open tab's header read once (a sweep), with Keep Running's

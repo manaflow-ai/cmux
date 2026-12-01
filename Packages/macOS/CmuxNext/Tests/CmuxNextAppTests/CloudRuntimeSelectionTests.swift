@@ -1,5 +1,5 @@
 import Foundation
-@testable import CmuxNextCloud
+@testable import CmuxNextAccount
 import Testing
 
 struct CloudRuntimeSelectionTests {

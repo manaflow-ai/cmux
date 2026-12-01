@@ -1,6 +1,6 @@
 import CmuxHomeCore
 import CmuxNextActions
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextHome
 import CmuxNextHomeModel
 import CmuxNextHomeEngine

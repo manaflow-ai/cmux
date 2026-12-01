@@ -1,5 +1,5 @@
 import CmuxNextBridge
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextRemote
 import CmuxNextSidebar
 import Foundation

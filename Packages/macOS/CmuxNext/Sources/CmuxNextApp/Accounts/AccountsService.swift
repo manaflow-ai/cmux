@@ -1,6 +1,6 @@
 import AppKit
 public import CmuxNextAccounts
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextCodeRouter
 import struct CmuxNextDaemon.LoginEnvironment
 import Foundation

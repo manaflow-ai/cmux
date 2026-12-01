@@ -1,5 +1,5 @@
 public import CmuxNextAgentPane
-import CmuxNextCloud
+import CmuxNextAccount
 
 /// A Cloud start from a folder on this Mac (`cmux cloud start-session --from-folder`, `cmux chat --on vm:… --from-folder`)
 /// copies it to the machine, and the copy is trusted there only when this Mac trusts the folder (cmux-tui

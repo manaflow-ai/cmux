@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import CmuxNextCloud
+@testable import CmuxNextAccount
 
 struct CaptureAuthPersistenceTests {
     @Test func fileProbeDistinguishesAbsenceFromUnreadablePathAndSymlink() throws {

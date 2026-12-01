@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextAccount
 @testable import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation

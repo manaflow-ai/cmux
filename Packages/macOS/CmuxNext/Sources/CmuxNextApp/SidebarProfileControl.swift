@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextAccounts
 import CmuxNextActions
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextSidebar

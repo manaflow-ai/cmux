@@ -2,8 +2,8 @@ import AppKit
 import CmuxNextAccounts
 import CmuxNextActions
 @testable import CmuxNextApp
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextDaemon
 import CmuxNextPages
 import CmuxNextSettings

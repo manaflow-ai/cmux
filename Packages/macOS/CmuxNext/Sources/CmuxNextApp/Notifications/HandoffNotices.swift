@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentLanes
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextCompat
 import CmuxNextSettings
 

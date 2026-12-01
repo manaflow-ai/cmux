@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextCompat
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextPages
 
 nonisolated extension InternalPageID {

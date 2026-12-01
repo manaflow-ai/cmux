@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextSettings
 import Foundation
 import Testing

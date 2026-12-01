@@ -4,7 +4,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 import CmuxNextSettings
-import CmuxNextCloud
+import CmuxNextAccount
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import Foundation

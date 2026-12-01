@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextActions
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDesign
 import CmuxNextImportCards
 import CmuxNextPages

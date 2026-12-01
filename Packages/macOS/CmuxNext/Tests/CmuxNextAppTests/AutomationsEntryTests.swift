@@ -1,7 +1,7 @@
 import CmuxNextActions
 import CmuxNextApps
 @testable import CmuxNextApp
-import CmuxNextCloudUI
+
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Foundation

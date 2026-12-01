@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextCloud
+public import CmuxNextAccount
 public import CmuxNextDesign
 public import CmuxNextSettings
 public import Foundation

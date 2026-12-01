@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAppCore
 import CmuxNextAgentPane
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextCompat
 import CmuxNextSettings
 

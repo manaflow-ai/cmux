@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextCLIInstall
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextCompat
 import CmuxNextHome
 import CmuxNextHomeEngine

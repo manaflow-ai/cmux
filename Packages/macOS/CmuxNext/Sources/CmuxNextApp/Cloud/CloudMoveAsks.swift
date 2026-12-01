@@ -1,7 +1,7 @@
 import CmuxNextActions
 import CmuxNextAgentPane
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextSettings

@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextAppCore
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign

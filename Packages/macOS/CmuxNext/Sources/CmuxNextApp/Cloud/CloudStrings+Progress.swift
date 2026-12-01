@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextAccount
 import Foundation
 
 /// The New Cloud Workspace progress text (cx-lu8f). Keys live in

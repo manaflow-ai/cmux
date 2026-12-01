@@ -1,6 +1,6 @@
 @testable import CmuxNextApp
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextDaemonService
 import CmuxNextDaemon
 import Foundation

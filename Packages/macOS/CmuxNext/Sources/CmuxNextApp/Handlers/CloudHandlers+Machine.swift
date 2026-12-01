@@ -1,8 +1,8 @@
 import AppKit
 import CmuxNextAccounts
 import CmuxNextActions
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService

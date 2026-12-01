@@ -1,5 +1,5 @@
 public import CmuxEgress
-import CmuxNextCloud
+import CmuxNextAccount
 public import Foundation
 import LocalAuthentication
 import Security

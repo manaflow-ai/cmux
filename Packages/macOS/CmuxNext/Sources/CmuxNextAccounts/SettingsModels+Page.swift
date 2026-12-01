@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextAgentPane
-public import CmuxNextCloud
+public import CmuxNextAccount
 import CmuxNextCompat
 import CmuxNextWakeups
 public import CmuxNextPages

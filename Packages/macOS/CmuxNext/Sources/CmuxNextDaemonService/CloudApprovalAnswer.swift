@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-import CmuxNextCloud
+import CmuxNextAccount
 public import Foundation
 import os
 

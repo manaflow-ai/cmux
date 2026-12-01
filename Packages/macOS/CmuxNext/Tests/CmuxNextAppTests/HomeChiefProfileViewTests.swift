@@ -1,7 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextHomeEngine
-import CmuxNextHostedChief
+
 import Foundation
 import Testing
 

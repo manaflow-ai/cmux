@@ -1,6 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextAgentPane
-public import CmuxNextCloud
+public import CmuxNextAccount
 import CmuxNextDaemonService
 import CmuxNextWakeups
 public import Foundation

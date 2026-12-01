@@ -1,6 +1,6 @@
 import CmuxNextAgentActivity
 import CmuxNextAgentPane
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDaemon
 import CmuxNextRemote
 import CmuxNextServer

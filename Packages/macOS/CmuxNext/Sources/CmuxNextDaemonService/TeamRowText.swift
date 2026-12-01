@@ -1,6 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextAgentPane
-public import CmuxNextCloud
+public import CmuxNextAccount
 import CmuxNextCompat
 
 /// How a team row reads on every team list (the account menu, Switch Active Team, the menu bar):

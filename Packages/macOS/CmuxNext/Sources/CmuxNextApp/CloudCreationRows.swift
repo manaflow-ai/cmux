@@ -1,6 +1,6 @@
 import CmuxNextAgentPane
 import CmuxNextBridge
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDaemon
 import CmuxNextSidebar
 

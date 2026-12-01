@@ -1,8 +1,8 @@
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextBrowserTabs
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign

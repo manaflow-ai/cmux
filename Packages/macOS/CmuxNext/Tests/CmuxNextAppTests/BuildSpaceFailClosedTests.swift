@@ -1,6 +1,6 @@
 import CMUXAuthCore
 import Foundation
-import CmuxNextCloud
+import CmuxNextAccount
 @testable import CmuxNextServer
 import Testing
 

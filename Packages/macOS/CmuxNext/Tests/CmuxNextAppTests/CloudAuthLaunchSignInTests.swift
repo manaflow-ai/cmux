@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import CmuxAuthRuntime
-@testable import CmuxNextCloud
+@testable import CmuxNextAccount
 
 /// ``CloudAuth/launchSignIn(configuration:environment:)``: which launches sign in from the credentials they were given.
 struct CloudAuthLaunchSignInTests {

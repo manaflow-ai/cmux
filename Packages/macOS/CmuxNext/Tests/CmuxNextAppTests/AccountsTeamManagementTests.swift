@@ -1,6 +1,6 @@
 import CMUXAuthCore
 import CmuxNextAccounts
-import CmuxNextCloud
+import CmuxNextAccount
 import Testing
 
 /// Settings > Accounts, Teams: each team with the person's role, a team's

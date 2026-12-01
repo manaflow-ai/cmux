@@ -1,5 +1,5 @@
 import AppKit
-public import CmuxNextCloud
+public import CmuxNextAccount
 import CmuxNextCompat
 public import CmuxNextDesign
 import Observation

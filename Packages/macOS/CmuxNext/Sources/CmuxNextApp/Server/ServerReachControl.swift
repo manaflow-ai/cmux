@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextControl
 import CmuxNextRemote
 import CmuxNextSettings

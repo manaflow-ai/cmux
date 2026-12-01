@@ -1,5 +1,5 @@
 public import CMUXAuthCore
-public import CmuxNextCloud
+public import CmuxNextAccount
 public import CmuxNextCodeRouter
 public import Foundation
 

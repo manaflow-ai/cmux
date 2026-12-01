@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextAgentPane
-import CmuxNextCloud
+import CmuxNextAccount
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextTabs

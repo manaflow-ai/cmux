@@ -2,7 +2,7 @@ import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextAgentPane
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextCompat
 import CmuxNextRemote
 import CmuxNextWakeups

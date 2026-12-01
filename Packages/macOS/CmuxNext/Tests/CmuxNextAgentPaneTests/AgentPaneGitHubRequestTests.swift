@@ -1,5 +1,5 @@
 import CmuxNextActions
-import CmuxNextCloud
+import CmuxNextAccount
 import Foundation
 import Testing
 @testable import CmuxNextAgentPane

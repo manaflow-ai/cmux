@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextAccount
 public import Foundation
 
 /// The machine list each team last answered, kept on this Mac so a cold start with the control

@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextAccount
 import CmuxNextCompat
 import Darwin
 public import Foundation

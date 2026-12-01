@@ -1,6 +1,6 @@
 import CmuxNextAgentPane
-import CmuxNextCloud
-import CmuxNextCloudPlace
+import CmuxNextAccount
+
 import CmuxNextDaemon
 import Foundation
 

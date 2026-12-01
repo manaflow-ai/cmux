@@ -33,44 +33,9 @@ public nonisolated struct CloudMachineRules: Sendable {
             throw CloudAPIError.decoding("\(context): the app FFI did not answer")
         }
         guard let read = reply.value else { throw CloudAPIError.decoding("\(context): \(reply.error ?? "unreadable")") }
-        // The pinned app FFI can omit the environment the Cloud API supplied.
-        if var machine = read as? CloudMachine, machine.environmentId == nil {
-            machine.environmentId = value["environment_id"]?.stringValue?.nonEmpty ?? value["environmentId"]?.stringValue?.nonEmpty
-            if let restored = machine as? T { return restored }
-        }
         return read
     }
 
-    // MARK: The record
-
-    /// What the app reads off one record.
-    public struct Facts: Sendable, Equatable, Decodable {
-        public var capabilities = CloudMachine.Capabilities()
-        public var allowed: [CloudMachine.Capabilities.Operation] = []
-        public var hasRun = false
-        public var goneForPhones = false
-        public var agentInfrastructure = false
-        public var desktopViewer = "web"
-        /// The name for a title a person reads; nil when the machine has none or only a generated one
-        /// (cmux-cloud-machine `is_generated_name`: a `cmux cloud start-chat` machine's `chat-` and 16 hex).
-        public var humanName: String?
-
-        init() {}
-    }
-
-    /// `machine`'s facts for the signed-in `user`; an FFI that does not answer allows nothing.
-    public func facts(_ machine: CloudMachine, user: String? = nil) -> Facts {
-        struct Request: Encodable { var machine: CloudMachine, user: String? }
-        return call("cloud_machine_facts", Request(machine: machine, user: user), as: Facts.self) ?? Facts()
-    }
-
-    struct Statuses: Decodable {
-        var live: Set<CloudMachine.Status> = []
-        var changing: Set<CloudMachine.Status> = []
-    }
-
-    /// Which statuses are live and which are a change on its way (read once).
-    static let statuses: Statuses = CloudMachineRules().call("cloud_machine_statuses", [String: String](), as: Statuses.self) ?? Statuses()
 }
 
 /// A Cloud API answer cmux-cloud-machine reads (`models::KINDS`): its fields are the crate's, not
@@ -102,8 +67,4 @@ private struct ModelReadReply<T: Decodable>: Decodable {
 }
 
 // The answers ``CloudDaemon`` reads through the crate, each with its `models::KINDS` kind.
-extension CloudMachine: CloudServerModel { public static var cloudModelKind: String { "machine_classic" } }
-extension CloudSCPEndpoint: CloudServerModel { public static var cloudModelKind: String { "scp_endpoint" } }
 extension CloudExecResult: CloudServerModel { public static var cloudModelKind: String { "exec_result" } }
-extension CloudFileStat: CloudServerModel { public static var cloudModelKind: String { "file_stat" } }
-extension CloudFileContents: CloudServerModel { public static var cloudModelKind: String { "file_contents" } }

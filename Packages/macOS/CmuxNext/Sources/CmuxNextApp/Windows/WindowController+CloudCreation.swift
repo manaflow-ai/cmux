@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextCloudUI
+
 
 // The New Cloud Workspace progress in a window's content area (cx-lu8f).
 extension WindowController {

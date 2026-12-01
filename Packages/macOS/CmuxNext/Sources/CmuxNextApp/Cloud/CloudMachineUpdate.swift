@@ -1,6 +1,6 @@
 import CmuxNextActions
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import Foundation
 
 /// Update Machine (cx-rppd.13): a Cloud machine whose image baked an older cmux-tui lacks verbs

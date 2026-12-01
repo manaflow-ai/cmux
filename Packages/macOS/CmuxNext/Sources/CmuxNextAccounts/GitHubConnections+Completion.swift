@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextAgentPane
-public import CmuxNextCloud
+public import CmuxNextAccount
 public import CmuxNextDesign
 public import Foundation
 

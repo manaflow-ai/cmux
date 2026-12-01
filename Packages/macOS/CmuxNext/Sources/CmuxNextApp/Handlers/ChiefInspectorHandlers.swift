@@ -4,7 +4,7 @@ import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextHomeEngine
-import CmuxNextHostedChief
+
 import CmuxNextWindowRules
 import typealias CmuxNextBridge.StripTabID
 import CmuxEgress

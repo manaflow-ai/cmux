@@ -1,5 +1,5 @@
 import CmuxNextDaemonService
-import CmuxNextCloud
+import CmuxNextAccount
 import Testing
 
 /// Every team list (the account menu, Switch Active Team, the menu bar) tells the person's own

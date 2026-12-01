@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign

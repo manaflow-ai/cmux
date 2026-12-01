@@ -6,7 +6,7 @@ import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextBridge
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDaemon
 import CmuxNextHomeEngine
 import CmuxNextHomeModel
@@ -14,7 +14,7 @@ import CmuxNextLayout
 import CmuxNextWakeups
 import CmuxNextWindowRules
 import Observation
-import CmuxNextCloudUI
+
 
 /// Opens, restores, closes, and persists windows.
 ///

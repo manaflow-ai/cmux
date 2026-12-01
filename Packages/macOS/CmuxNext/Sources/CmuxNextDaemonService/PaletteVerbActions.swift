@@ -1,6 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
-import CmuxNextCloud
+import CmuxNextAccount
 public import CmuxNextWakeups
 public import Foundation
 

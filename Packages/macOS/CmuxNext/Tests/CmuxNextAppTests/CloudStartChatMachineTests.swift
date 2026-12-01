@@ -1,7 +1,7 @@
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 @testable import CmuxNextDaemon
 import Foundation
 import Observation

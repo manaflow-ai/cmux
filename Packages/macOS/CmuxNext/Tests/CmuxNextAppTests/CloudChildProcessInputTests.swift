@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import CmuxNextCloud
+@testable import CmuxNextAccount
 
 @Suite struct CloudChildProcessInputTests {
     @Test func boundedInitializerInputStillReachesTheChildAndCloses() async throws {

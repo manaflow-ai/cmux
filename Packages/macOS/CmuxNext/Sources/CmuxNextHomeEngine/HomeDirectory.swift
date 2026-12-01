@@ -1,5 +1,5 @@
 public import CmuxHomeCore
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextCompat
 public import CmuxNextHomeModel
 public import CmuxNextActions

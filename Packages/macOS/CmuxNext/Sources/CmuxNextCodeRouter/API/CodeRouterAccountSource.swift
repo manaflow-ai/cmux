@@ -1,6 +1,6 @@
 public import CmuxEgress
 public import Foundation
-public import CmuxNextCloud
+public import CmuxNextAccount
 
 /// The app account behind an Accounts operation, independently of provider credentials.
 @MainActor public protocol CodeRouterAccountSource: Sendable {

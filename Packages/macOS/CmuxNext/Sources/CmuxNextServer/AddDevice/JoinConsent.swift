@@ -1,5 +1,5 @@
 public import Foundation
-public import CmuxNextCloud
+public import CmuxNextAccount
 import CryptoKit
 
 /// What a joined machine's team may do on this Mac only after the person allows it here (the one-line

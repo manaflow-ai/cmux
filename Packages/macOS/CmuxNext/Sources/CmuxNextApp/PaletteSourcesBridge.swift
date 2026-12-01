@@ -2,7 +2,7 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextAgentLanes
 import CmuxNextBridge
-import CmuxNextCloudUI
+
 import CmuxNextDaemonService
 import CmuxNextDaemon
 import CmuxNextPalette

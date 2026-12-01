@@ -4,7 +4,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextHomeModel
 import CmuxNextHomeEngine
-import CmuxNextHostedChief
+
 import CmuxNextFeedClient
 
 /// Every Chief in the Home list on every host, one tagged Main (Lawrence

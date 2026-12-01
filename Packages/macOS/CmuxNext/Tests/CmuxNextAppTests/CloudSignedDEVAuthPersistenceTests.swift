@@ -4,7 +4,7 @@ import CmuxNextDaemon
 import CmuxNextTestSupport
 import Foundation
 import Testing
-@testable import CmuxNextCloud
+@testable import CmuxNextAccount
 
 struct CloudSignedDEVAuthPersistenceTests {
     private var development: CloudConfiguration {

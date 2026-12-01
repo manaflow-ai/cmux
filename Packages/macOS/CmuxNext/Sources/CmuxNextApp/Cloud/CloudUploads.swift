@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextAgentPane
-import CmuxNextCloud
-import CmuxNextCloudPlace
+import CmuxNextAccount
+
 import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation

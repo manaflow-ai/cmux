@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextDaemon
-import CmuxNextHostedChief
+
 import CmuxNextRemote
 import CmuxNextServer
 import Foundation

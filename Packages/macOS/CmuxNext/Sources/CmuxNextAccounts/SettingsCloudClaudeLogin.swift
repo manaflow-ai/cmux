@@ -1,4 +1,4 @@
-package import CmuxNextCloud
+package import CmuxNextAccount
 package import CmuxNextDaemon
 package import CmuxNextPages
 import CmuxNextCompat

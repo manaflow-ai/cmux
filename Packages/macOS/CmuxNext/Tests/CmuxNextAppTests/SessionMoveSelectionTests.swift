@@ -1,6 +1,6 @@
 @testable import CmuxNextApp
 import CmuxNextDesign
-import CmuxNextSessionTransfer
+
 import CmuxNextSettings
 import Foundation
 import Testing

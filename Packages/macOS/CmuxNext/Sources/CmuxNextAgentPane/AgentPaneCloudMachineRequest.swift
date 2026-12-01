@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextAccount
 public import Foundation
 
 /// The signed-in account's Cloud machines in the composer's environment picker, beside the peers

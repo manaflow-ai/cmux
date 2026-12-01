@@ -1,7 +1,7 @@
 import CMUXAuthCore
 import CmuxNextAccounts
 @testable import CmuxNextApp
-@testable import CmuxNextCloud
+@testable import CmuxNextAccount
 import Foundation
 import Observation
 import Testing

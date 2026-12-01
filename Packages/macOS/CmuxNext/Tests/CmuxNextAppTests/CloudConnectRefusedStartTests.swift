@@ -1,7 +1,7 @@
 import CmuxNextActions
 @testable import CmuxNextApp
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextWakeups
 import Foundation
 import Testing

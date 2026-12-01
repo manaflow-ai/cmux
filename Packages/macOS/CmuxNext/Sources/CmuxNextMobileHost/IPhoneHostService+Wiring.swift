@@ -1,5 +1,5 @@
 public import CmuxNextAgentPane
-public import CmuxNextCloud
+public import CmuxNextAccount
 public import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign

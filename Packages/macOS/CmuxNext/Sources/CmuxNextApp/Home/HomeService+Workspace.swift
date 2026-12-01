@@ -2,7 +2,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextHomeEngine
 import CmuxNextHomeModel
-import CmuxNextHostedChief
+
 import Foundation
 
 /// Home as a workspace (plans/cmux-next/home.md 7): the store owns one home

@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextAccount
 import Testing
 
 /// A new cmux-next Cloud machine with no typed name gets a readable one, never its raw id.

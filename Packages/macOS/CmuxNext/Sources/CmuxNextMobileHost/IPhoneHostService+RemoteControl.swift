@@ -1,5 +1,5 @@
 import CmuxNextAgentPane
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextSettings
 import Foundation
 

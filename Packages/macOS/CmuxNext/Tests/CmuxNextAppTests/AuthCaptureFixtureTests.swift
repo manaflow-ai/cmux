@@ -1,7 +1,7 @@
 #if DEBUG
 import AppKit
 import CmuxAuthRuntime
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextCodeRouter
 @testable import CmuxNextApp
 import Testing

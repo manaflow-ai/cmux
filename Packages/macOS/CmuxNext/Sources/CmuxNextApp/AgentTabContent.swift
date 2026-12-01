@@ -1,8 +1,8 @@
 import CmuxNextActions
 import AppKit
 import CmuxNextAgentPane
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextPages
 import CmuxNextTabs
 import CmuxNextWakeups

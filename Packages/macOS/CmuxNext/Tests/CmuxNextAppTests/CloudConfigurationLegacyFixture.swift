@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextAccount
 import Foundation
 
 // Legacy unit fixtures exercise clients in isolation. They use synthetic

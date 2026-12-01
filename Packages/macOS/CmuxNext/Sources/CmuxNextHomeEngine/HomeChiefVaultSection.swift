@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDesign
 
 /// The Chief Settings card's Vault section (cmux issue 34263, building on 26412): the names of the

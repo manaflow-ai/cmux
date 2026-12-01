@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextAccount
 import Foundation
 
 /// Where a Cloud machine is on its way to an open terminal (cx-lu8f). Every

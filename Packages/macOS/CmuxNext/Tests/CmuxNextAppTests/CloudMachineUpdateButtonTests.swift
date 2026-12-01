@@ -1,5 +1,5 @@
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import Foundation
 import Testing
 @testable import CmuxNextAgentPane

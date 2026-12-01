@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextAccount
 public import CmuxNextSettings
 import CryptoKit
 public import Foundation

@@ -1,4 +1,4 @@
-@testable import CmuxNextCloud
+@testable import CmuxNextAccount
 @testable import CmuxNextRemote
 import CmuxNextCompat
 import Foundation

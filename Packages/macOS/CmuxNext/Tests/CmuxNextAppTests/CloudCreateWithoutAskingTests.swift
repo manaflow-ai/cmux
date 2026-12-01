@@ -1,7 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextAppCore
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextSettings
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport

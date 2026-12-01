@@ -5,7 +5,7 @@ import CmuxHomeCore
 import CmuxNextDesign
 import CmuxNextHomeEngine
 @testable import CmuxNextHomeModel
-import CmuxNextHostedChief
+
 @testable import CmuxNextSettings
 import Foundation
 import Testing

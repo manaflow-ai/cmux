@@ -1,4 +1,4 @@
-import CmuxNextCloudUI
+
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextDesign
@@ -7,8 +7,8 @@ import CmuxNextMacScreen
 import CmuxNextMobileHost
 import CmuxNextOnboarding
 import CmuxNextServer
-import CmuxNextSessionTransfer
-import CmuxNextCloud
+
+import CmuxNextAccount
 import CmuxNextSettings
 
 #if DEBUG || CMUX_BENCH_HOOKS

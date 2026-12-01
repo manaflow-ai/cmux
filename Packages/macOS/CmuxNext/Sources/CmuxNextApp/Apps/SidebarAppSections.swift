@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextApps
-import CmuxNextCloudUI
+
 import CmuxNextSidebar
 
 /// One window's app sections for its sidebar: the platform's

@@ -3,8 +3,8 @@ import CmuxNextActions
 import CmuxNextBridge
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextLayout

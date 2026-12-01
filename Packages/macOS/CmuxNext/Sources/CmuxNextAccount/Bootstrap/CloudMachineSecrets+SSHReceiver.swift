@@ -12,9 +12,11 @@ public import Foundation
 /// once echo is off, reads base64 lines up to ``end``, writes the file and answers ``ok`` or ``error`` with a
 /// fixed code.
 extension CloudMachineSecrets {
-    public static let receiverPath = CloudMachineConfig.directory + "/receive-secrets"
+    /// The machine config folder a machine's receiver lives in (cmux-cloud-start-core `machine_config::DIRECTORY`).
+    static let machineConfigDirectory = "/home/cmux/.cmux/machine-config"
+    public static let receiverPath = machineConfigDirectory + "/receive-secrets"
     /// The receiver's ticket, in the work user's 0700 folder beside it.
-    public static let ticketPath = CloudMachineConfig.directory + "/receive-secrets.ticket"
+    public static let ticketPath = machineConfigDirectory + "/receive-secrets.ticket"
     public static let ready = "CMUX-SECRETS-READY"
     public static let end = "CMUX-SECRETS-END"
     public static let ok = "CMUX-SECRETS-OK"

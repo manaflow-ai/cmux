@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
 @testable import CmuxNextApp
-import CmuxNextCloud
+import CmuxNextAccount
 @testable import CmuxNextDaemon
 import CmuxNextSidebar
 import CmuxNextTabs

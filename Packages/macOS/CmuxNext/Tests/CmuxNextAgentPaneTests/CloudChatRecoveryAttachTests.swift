@@ -1,5 +1,5 @@
 @testable import CmuxNextAgentPane
-import CmuxNextCloud
+import CmuxNextAccount
 import Testing
 
 /// Resume machine on an unavailable Cloud chat decides on a fresh read of the machine: the

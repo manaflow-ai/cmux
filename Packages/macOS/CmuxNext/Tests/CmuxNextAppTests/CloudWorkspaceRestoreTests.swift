@@ -1,6 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
-import CmuxNextCloud
+import CmuxNextAccount
 @testable import CmuxNextDaemon
 import CmuxNextLayout
 import Foundation

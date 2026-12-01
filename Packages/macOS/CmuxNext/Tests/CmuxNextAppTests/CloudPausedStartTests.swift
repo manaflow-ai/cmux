@@ -1,6 +1,6 @@
 @testable import CmuxNextApp
 import CmuxNextActions
-@testable import CmuxNextCloud
+@testable import CmuxNextAccount
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextWakeups

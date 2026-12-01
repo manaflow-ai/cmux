@@ -1,5 +1,5 @@
 public import CmuxNextActions
-import CmuxNextCloud
+import CmuxNextAccount
 public import Foundation
 
 /// The Cloud handlers' rules, asked of Rust (cmux-tui/crates/cmux-cloud-handlers, with their tests)

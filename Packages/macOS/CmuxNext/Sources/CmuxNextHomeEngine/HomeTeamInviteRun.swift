@@ -1,7 +1,7 @@
 public import AppKit
 public import CmuxHomeCore
 public import CmuxNextActions
-public import CmuxNextCloud
+public import CmuxNextAccount
 import CmuxNextHome
 import CmuxNextHomeModel
 

@@ -1,5 +1,5 @@
 import CmuxNextActions
-import CmuxNextCloud
+import CmuxNextAccount
 import Foundation
 
 /// Internet Access… (`cloud set-network-access`): a machine's outbound network level. The Cloud app

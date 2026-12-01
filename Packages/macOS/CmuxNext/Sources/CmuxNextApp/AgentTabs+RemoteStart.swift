@@ -1,6 +1,6 @@
 import CmuxNextAgentPane
-import CmuxNextCloud
-import CmuxNextCloudUI
+import CmuxNextAccount
+
 import CmuxNextCompat
 import CmuxNextTabs
 import CmuxNextDaemon

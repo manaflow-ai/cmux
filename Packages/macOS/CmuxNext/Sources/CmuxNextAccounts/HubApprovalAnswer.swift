@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextAccount
 public import Foundation
 
 /// Settings > Integrations answers an integrations hub approval with the app's own Cloud sign-in, on

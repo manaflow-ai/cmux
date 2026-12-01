@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextCloudUI
+
 import CmuxNextSettings
 import os
 

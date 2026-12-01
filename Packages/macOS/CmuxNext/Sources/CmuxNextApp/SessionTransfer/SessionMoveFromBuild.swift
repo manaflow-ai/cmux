@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextDesign
-import CmuxNextSessionTransfer
+
 
 /// Move Sessions from Another cmux Build… (cx-yxmkh): finds the sibling
 /// builds with sessions, asks which to move in a cmux dialog (and again,

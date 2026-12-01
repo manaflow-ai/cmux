@@ -1,5 +1,5 @@
 @testable import CmuxNextAccounts
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDesign
 import Testing
 

@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextAccount
 public import CmuxNextMobile
 
 /// Reads the phone host's Cloud directory while preserving account and session identity

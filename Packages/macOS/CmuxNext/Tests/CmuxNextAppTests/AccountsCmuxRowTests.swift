@@ -1,5 +1,5 @@
 import CmuxNextAccounts
-import CmuxNextCloud
+import CmuxNextAccount
 import Testing
 
 /// Settings > Accounts, cmux's own row: who is signed in, a sign-in in

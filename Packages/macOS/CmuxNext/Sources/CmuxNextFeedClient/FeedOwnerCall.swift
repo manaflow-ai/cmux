@@ -1,4 +1,4 @@
-package import CmuxNextCloud
+package import CmuxNextAccount
 package import Foundation
 
 /// The feed's own calls on the cmux API Worker (`POST /v1/ops` and `/v1/read`): the daemon's `cloud.owner.op`

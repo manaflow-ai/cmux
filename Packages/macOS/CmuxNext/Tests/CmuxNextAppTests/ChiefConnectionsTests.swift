@@ -1,5 +1,5 @@
 import CmuxNextAccounts
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextHomeEngine
 import CmuxNextSettings
 import Foundation

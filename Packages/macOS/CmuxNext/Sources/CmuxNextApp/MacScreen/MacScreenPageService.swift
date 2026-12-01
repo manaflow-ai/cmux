@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextBridge
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextCompat
 import CmuxNextComputerUse
 import CmuxNextControl

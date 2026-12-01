@@ -1,9 +1,9 @@
 import CmuxNextCompat
 import CmuxNextAgentPane
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextControl
 import CmuxNextDaemon
-import CmuxNextSessionTransfer
+
 import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation

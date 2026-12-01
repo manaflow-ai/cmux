@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextAccount
 
 extension CloudMoveCLI.StartChatPreflightRefusal {
     /// The start card's `cloud_folder_too_big` (webviews cloudStartProgress.ts): the folder, its size and the repositories

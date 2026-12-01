@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextAccount
 
 extension MachineServerState {
     /// What a Cloud machine's row says from its server record and the app's stage for it (the Cloud

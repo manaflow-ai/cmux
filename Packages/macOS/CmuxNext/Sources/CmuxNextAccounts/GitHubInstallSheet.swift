@@ -1,5 +1,5 @@
 import CmuxNextBrowser
-package import CmuxNextCloud
+package import CmuxNextAccount
 import CmuxNextPages
 package import CmuxNextPopups
 import Foundation

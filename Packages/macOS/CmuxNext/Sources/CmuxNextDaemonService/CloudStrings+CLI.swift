@@ -1,5 +1,5 @@
 import CmuxNextBridge
-public import CmuxNextCloud
+public import CmuxNextAccount
 import Foundation
 
 /// What a CLI or agent run of a Cloud action hears back. Keys live in

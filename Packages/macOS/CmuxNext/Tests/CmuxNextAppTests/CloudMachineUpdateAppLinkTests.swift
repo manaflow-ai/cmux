@@ -1,6 +1,6 @@
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDaemon
 import CmuxNextWakeups
 import Foundation

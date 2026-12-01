@@ -3,7 +3,7 @@ import CmuxNextActions
 import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextBridge
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextControl
 @testable import CmuxNextDaemon
 @testable import CmuxNextNotifications

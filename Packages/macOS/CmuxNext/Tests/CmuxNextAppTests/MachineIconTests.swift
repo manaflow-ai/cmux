@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextBridge
-import CmuxNextCloud
+import CmuxNextAccount
 @testable import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextRemote

@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDaemonService
 @testable import CmuxNextDaemon
 import CmuxNextRemote

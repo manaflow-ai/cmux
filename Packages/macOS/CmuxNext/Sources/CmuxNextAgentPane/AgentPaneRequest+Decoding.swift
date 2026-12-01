@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextAccount
 import CmuxNextDictation
 import CmuxNextSettings
 import Foundation

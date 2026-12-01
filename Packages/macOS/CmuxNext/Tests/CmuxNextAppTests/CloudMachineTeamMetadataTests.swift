@@ -1,5 +1,5 @@
 @testable import CmuxNextApp
-@testable import CmuxNextCloud
+@testable import CmuxNextAccount
 import CmuxNextDaemon
 import Foundation
 import Testing

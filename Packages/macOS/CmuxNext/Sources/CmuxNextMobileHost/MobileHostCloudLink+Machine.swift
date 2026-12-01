@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextAccount
 public import CmuxNextMobile
 
 extension MobileHostCloudLink {
