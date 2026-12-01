@@ -238,12 +238,17 @@ job = "linux"
 timeout = 120
 title = "Runtime-added capabilities are runtime_only"
 about = "every capability identify_capabilities adds at runtime and the app lists is in check-daemon-capabilities.sh's runtime_only, so the nightly's static check passes"
+# It also reads every crate's consts (a renamed or moved capability const) and daemon_capability_needs.py's
+# RUNTIME_ONLY, so those route it too; `**` needs pr_scope = false to route on a pull request (#57511).
 inputs = [
+  "cmux-tui/crates/**.rs",
   "cmux-tui/crates/cmux-tui-core/src/server/capabilities.rs",
   "plans/cmux-next/daemon-capabilities.json",
   "scripts/cmux-next/check-daemon-capabilities.sh",
+  "scripts/cmux-next/daemon_capability_needs.py",
   "tests/test_cmux_next_static_capability_runtime_only.py",
 ]
+pr_scope = false
 run = "python3 tests/test_cmux_next_static_capability_runtime_only.py"
 
 [step.update-replay-diagnostics]
@@ -472,6 +477,8 @@ timeout = 300
 title = "CDN readers name their client"
 about = "every read of a cmux CDN host (files-next.cmux.com and the rest) sends a User-Agent, since the CDN refuses Python-urllib's default with 403 error code 1010"
 inputs = ["**/*.py", "**/*.json"]
+# pr_scope = false: its `**` globs route on no pull request under --pr-scope (#57511).
+pr_scope = false
 run = '''
 python3 tests/test_ci_cdn_user_agent.py
 '''
@@ -2062,6 +2069,10 @@ timeout = 300
 title = "Tooling tests 1 (release, publication and PR comment scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-asc-developer-id-app to tt-backdrop-art, those the change reaches"
 inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
 run = '''
 # Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
 sel=all
@@ -2102,6 +2113,10 @@ timeout = 300
 title = "Tooling tests 2 (fast gates, ratchets and test registries)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-fast-gates to tt-swift-cloud-http-tests, those the change reaches"
 inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
 run = '''
 # Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
 sel=all
@@ -2147,6 +2162,10 @@ timeout = 300
 title = "Tooling tests 3 (iOS simulator, App Store and selector scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-app-crate-licenses to tt-asc-review-package, those the change reaches"
 inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
 run = '''
 # Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
 sel=all
@@ -2188,6 +2207,10 @@ timeout = 300
 title = "Tooling tests 4 (display suites, Swift package and media scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-display-suites to tt-media-publish-windows, those the change reaches"
 inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
 run = '''
 # Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
 sel=all
@@ -2222,8 +2245,7 @@ job = "linux"
 timeout = 300
 title = "Tooling tests 5 (measure, checkup, packaging and web routing scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-macho-candidates to tt-ci-step-table, those the change reaches"
-# `**` routes every change in the post-merge batch; on a pull request (--pr-scope) a whole-tree input routes
-# nothing, so the named inputs are what run tt-ci-step-table there when the table, a workflow or its rules change.
+# `**` routes every change (pr_scope = false, below); the named inputs name what tt-ci-step-table reads.
 inputs = [
   "**",
   "ci/steps.toml",
@@ -2233,6 +2255,10 @@ inputs = [
   "scripts/ci/web_subareas.py",
   "tests/test_ci_step_table.py",
 ]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
 run = '''
 # Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
 sel=all
@@ -3641,6 +3667,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/person/*",
   "cmux-tui/crates/acpmux/src/hub/pool/*",
   "cmux-tui/crates/acpmux/src/hub/remote_sandbox/*",
+  "cmux-tui/crates/acpmux/src/hub/spawn/*",
   "cmux-tui/crates/acpmux/src/hub/start_gate/*",
   "cmux-tui/crates/acpmux/src/hub/turns/*",
   "cmux-tui/crates/acpmux/src/hub/v1_source/*",
@@ -4676,6 +4703,8 @@ timeout = 120
 title = "Generated drift"
 about = "no generated file changes unless one of its inputs does (the base's scripts/cmux-next/generated_outputs.py drift)"
 inputs = ["**"]
+# pr_scope = false: its input is the whole tree, which --pr-scope routes on no pull request (#57511).
+pr_scope = false
 run = '''
 export RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
 if python3 -I - "${GITHUB_EVENT_PATH:-}" <<'PY'
