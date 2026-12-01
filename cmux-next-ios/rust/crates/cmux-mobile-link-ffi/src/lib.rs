@@ -54,6 +54,7 @@ mod terminal_fit;
 mod terminal_grid_sizing;
 mod terminal_prediction;
 mod terminal_projection;
+mod terminal_resize;
 mod terminal_sizing_view;
 mod terminal_stream;
 mod vault;
