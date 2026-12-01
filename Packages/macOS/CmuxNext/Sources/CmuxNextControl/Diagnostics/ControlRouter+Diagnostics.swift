@@ -31,7 +31,7 @@ extension ControlRouter {
                     watchdog.overBudget.clear()
                     watchdog.resetLongFrames()
                 }
-                return [
+                let counters: [String: JSONValue] = [
                     "installed": .bool(watchdog.isRunning),
                     "threshold_ms": .number(watchdog.configuration.threshold.fractionalMilliseconds),
                     "count": JSONValue(summary.count),
@@ -47,7 +47,8 @@ extension ControlRouter {
                     "records": .array(records.map(\.json)),
                     "over_budget_count": JSONValue(overBudgetCount),
                     "over_budget": .array(overBudget.map(\.json)),
-                ].merging(watchdog.hangFileCounters) { $1 }
+                ]
+                return .object(counters.merging(watchdog.hangFileCounters) { $1 })
             },
             .snapshot("debug.queue") { [weak self] call in
                 guard let self else { throw Self.stopped }
