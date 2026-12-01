@@ -302,6 +302,9 @@ def main(out_dir: str | None = None) -> int:
     expect(seen == [0, 1] and len(rows_r) == 1 and rows_r[0]["success"] and rows_r[0]["api_attempt"] == 1
            and len(set_aside) == 1 and set_aside[0]["fail_cause"] == "api_error",
            f"an api_error trial reruns once, scored once: attempts={seen} rows={len(rows_r)} aside={len(set_aside)}")
+    summary = report.text_summary(os.path.join(out, "agent-retry"))
+    expect("api_error: 1 trials set aside and rerun (1 reruns, 1 then passed); 0 still api_error" in summary,
+           f"the text summary publishes the reruns: {[ln for ln in summary.splitlines() if 'api_error' in ln]}")
 
     # A checker must fail a wrong final state: save the wrong name.
     SCRIPTS["form-name-save"], keep = _fill_and_save("CU Eval Form", "form", "Ada"), SCRIPTS["form-name-save"]
