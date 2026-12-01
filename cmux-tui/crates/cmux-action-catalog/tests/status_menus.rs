@@ -554,9 +554,9 @@ fn chat_row(chat: Value) -> Value {
 fn chat_row_leads_with_name_and_workspace() {
     let row = chat_row(json!({
         "id": "c1", "title": "fix-login", "harness": "claude", "harnessName": "Claude Code",
-        "workspace": "leo-workspace", "state": "input", "at": 1_700_000_000.0,
+        "workspace": "acme-web", "state": "input", "at": 1_700_000_000.0,
     }));
-    assert_eq!(row["title"], "fix-login · leo-workspace");
+    assert_eq!(row["title"], "fix-login · acme-web");
     assert_eq!(row["name"], "fix-login");
     assert_eq!(row["detail"], "Claude Code · Waiting on you · This Mac");
     assert_eq!(row["harness"], "claude");
@@ -588,9 +588,9 @@ fn chat_row_without_a_name_falls_back_to_the_workspace() {
     for title in ["", "  ", "Claude Code", "claude", "Codex", "Agent"] {
         let row = chat_row(json!({
             "id": "c", "title": title, "harness": "claude", "harnessName": "Claude Code",
-            "workspace": "leo-workspace", "project": "cmux",
+            "workspace": "acme-web", "project": "cmux",
         }));
-        assert_eq!(row["title"], "leo-workspace", "title {title:?}");
+        assert_eq!(row["title"], "acme-web", "title {title:?}");
     }
     let folder =
         chat_row(json!({ "id": "c", "title": "codex", "harness": "codex", "project": "cmux" }));
@@ -599,8 +599,8 @@ fn chat_row_without_a_name_falls_back_to_the_workspace() {
     assert_eq!(nothing["title"], "Untitled Chat");
     // A name that is its workspace's is not said twice.
     let same =
-        chat_row(json!({ "id": "c", "title": "leo-workspace", "workspace": "leo-workspace" }));
-    assert_eq!(same["title"], "leo-workspace");
+        chat_row(json!({ "id": "c", "title": "acme-web", "workspace": "acme-web" }));
+    assert_eq!(same["title"], "acme-web");
 }
 
 /// A long name loses its middle, so its start and end both stay; so does a long workspace.

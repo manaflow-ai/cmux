@@ -1,6 +1,6 @@
 //! The menu bar's chat rows (Leo, 2026-12-01: "we need to be able to actually surface the names of
 //! the chats and/or workspaces"): each row leads with the chat's name and its workspace
-//! (`fix-login · leo-workspace`), and a second line says which agent runs it, its state and where
+//! (`fix-login · acme-web`), and a second line says which agent runs it, its state and where
 //! (`Claude Code · Waiting on you · This Mac`). A chat with no name of its own falls back to its
 //! workspace, then its folder, then "Untitled Chat": never to the agent's name alone.
 //!
