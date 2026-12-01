@@ -2,6 +2,7 @@
 import CmuxNextControl
 import CmuxNextCompat
 import CmuxNextSettings
+import AppKit
 import CoreGraphics
 import Testing
 
@@ -47,6 +48,22 @@ import Testing
         #expect(events[5].getIntegerValueField(.keyboardEventAutorepeat) == 1)
         #expect(events[4].getIntegerValueField(.keyboardEventAutorepeat) == 0)
         #expect(events[4].flags.contains(.maskShift) && events[4].flags.contains(.maskCommand))
+    }
+
+    /// macOS 27 (a fleet Mac, 2026-11-30): AppKit read the posted keys' mach-tick timestamps as nanoseconds, so every
+    /// held Cmd-T's input age was the machine's uptime. The posted event carries the intended seconds.
+    @Test func postedEventCarriesTheIntendedSeconds() throws {
+        let wrong = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 2_104.0,
+                                                  windowNumber: 0, context: nil, characters: "t", charactersIgnoringModifiers: "t",
+                                                  isARepeat: true, keyCode: 17))
+        let fixed = stamp.retimed(wrong, seconds: 87_677.7)
+        #expect(fixed.timestamp == 87_677.7 && fixed.type == .keyDown && fixed.keyCode == 17)
+        #expect(fixed.characters == "t" && fixed.isARepeat && fixed.modifierFlags.contains(.command))
+        #expect(stamp.retimed(fixed, seconds: 87_677.7) === fixed, "an event already at its time is posted as is")
+        let flags = try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .shift, timestamp: 1,
+                                                  windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                                  isARepeat: false, keyCode: 56))
+        #expect(stamp.retimed(flags, seconds: 5).timestamp == 5)
     }
 
     /// macOS 27 (cmux18, 2026-10-31): a fresh probe event carries timestamp 0, so every sequence was refused
