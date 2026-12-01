@@ -14,8 +14,8 @@ Every app runs the same session on one Mac, one app at a time, each launch in an
             empty home: the first launch a new install pays (first exec signature check, first-run setup).
             Safari is the system's and cannot be copied: its fresh row is an empty home only.
   restart   the same copy and home, quit, `sudo -n /usr/sbin/purge` (drops the file cache, the closest a
-            step gets to a reboot without one), opened again. With no passwordless sudo the row is null and
-            says so. A real reboot for cmux alone: scripts/measure/launch-reboot.sh.
+            step gets to a reboot without one), opened again. If purge is unavailable or fails, its rows are
+            null with the reason; warm launches still run. A real reboot for cmux alone: scripts/measure/launch-reboot.sh.
   warm      quit and opened again at once, --warm times (the everyday relaunch).
   quarantined  (opt-in, --quarantined) another new copy with an empty home, the `com.apple.quarantine` xattr set on
             every item as a browser download leaves it (RFD 0131 option G: the launch a new user gets from a DMG
@@ -73,12 +73,14 @@ Usage (on a fleet Mac with a console user; scripts/measure/rivals.sh is the flee
                 [--quarantined]
   rivals.py report --out DIR [--md RIVALS.md] [--json results.json]
 
-App names: cmux (cmux NEXT), rex, zed, claude, codex, t3code, slack, chrome, edge, helium, safari; any other name is
-launched the same generic way.
+App names: cmux (cmux NEXT), rex, zed, claude, chatgpt, codex, t3code, slack, chrome, edge, helium, safari; any other
+name is launched the same generic way. claude-code (the Claude Code CLI) is a terminal program: --app claude-code=PATH
+names its executable (rivals.sh installs it), run in a pseudo-terminal (see CLI).
 """
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import platform
@@ -113,6 +115,7 @@ ROWS = [
 SOAK_ROWS = [
     ("memory-start", "footprint at start", "MB", True),
     ("memory-end", "footprint at end", "MB", False),
+    ("rss-end", "resident set at end (RSS, every process)", "MB", False),
     ("memory-peak", "peak footprint (ceiling)", "MB", True),
     ("memory-growth", "footprint growth, after the settle cut", "MB/min", True),
     ("memory-growth-all", "footprint growth, whole soak", "MB/min", False),
@@ -138,12 +141,17 @@ for _kind, _kind_label in (("signed-in", "Signed in"), ("tabs", "Background tabs
 UNITS = {row: unit for row, _label, unit, _summary in ROWS}
 LABELS = {"cmux": "cmux NEXT", "claude": "Claude", "codex": "Codex", "t3code": "T3 Code", "rex": "Rex",
           "slack": "Slack", "chrome": "Chrome", "edge": "Microsoft Edge", "helium": "Helium", "safari": "Safari",
-          "zed": "Zed"}
-ORDER = ["cmux", "rex", "zed", "claude", "codex", "t3code", "slack", "chrome", "edge", "helium", "safari"]
+          "zed": "Zed", "chatgpt": "ChatGPT", "claude-code": "Claude Code (CLI)"}
+ORDER = ["cmux", "rex", "zed", "claude", "chatgpt", "claude-code", "codex", "t3code", "slack", "chrome", "edge", "helium", "safari"]
 CHROMIUM = {"chrome", "edge", "helium"}
 ELECTRON = {"claude", "codex", "t3code", "slack"}
-NATIVE = {"zed"}  # native UI, no webview (Zed: Rust and its own GPU UI): launched with no extra switches
+NATIVE = {"zed", "chatgpt"}  # native UI (Zed: Rust and its own GPU UI; ChatGPT: SwiftUI): launched with no extra switches
 SYSTEM = {"safari"}  # sealed system apps: no fresh copy
+# Terminal programs, not app bundles: NAME=PATH is an executable, run in a pseudo-terminal (`script`) that sits idle at
+# its first screen (signed out, like every other app here). No window, bundle copy, purge or code-signature rows; the
+# idle soak and the warm launch's footprint and CPU are measured the same way, over the program's whole process tree.
+# Leo, 2026-11-29: "how's the hill climbing on startup times/lower resource usage going in general?"
+CLI = {"claude-code"}
 BROWSERS = CHROMIUM | SYSTEM
 GROUPS = ["app", "renderer", "gpu", "acpmux", "terminals", "other"]
 GROUP_LABELS = {"app": "app (shell + browser process, helpers, utility)", "renderer": "renderer", "gpu": "GPU",
@@ -184,6 +192,41 @@ def by_group(memory_kinds: dict, window_kinds: dict) -> dict:
         group["wakeups"] += entry.get("wakeups_per_s", 0.0)
         group["processes"] += entry.get("n", 0)
     return out
+
+
+def growth_by_process(series: dict, settle_cut: float) -> list[dict]:
+    """Which process an idle soak's growth came from (RFD 0062: the renderer's +27 MB/min in one 300 s run).
+
+    `series` is {pid: {"kind", "command", "points": [(seconds, MB), ...]}}, one point per soak window the pid was
+    alive in. Per process, after the settle cut: first and last MB, its own slope, and whether it was there for
+    every settled window ("steady") or was born or gone inside it. A group's slope mixes the two: a renderer
+    that starts at minute 3 reads as growth though no process grows. Sorted by MB added, largest first."""
+    stamps = sorted({t for entry in series.values() for t, _mb in entry["points"] if t >= settle_cut})
+    out = []
+    for pid, entry in series.items():
+        settled = [(t, mb) for t, mb in entry["points"] if t >= settle_cut]
+        if not settled:
+            continue
+        steady = bool(stamps) and settled[0][0] == stamps[0] and settled[-1][0] == stamps[-1]
+        born = None if settled[0][0] == stamps[0] else round(settled[0][0])
+        gone = None if settled[-1][0] == stamps[-1] else round(settled[-1][0])
+        added = (settled[-1][1] if gone is None else 0.0) - (settled[0][1] if born is None else 0.0)
+        out.append({"pid": pid, "kind": entry["kind"], "group": group_of(entry["kind"]),
+                    "command": entry.get("command", "")[:120], "first_mb": round(settled[0][1], 1),
+                    "last_mb": round(settled[-1][1], 1), "growth_mb_per_min": slope_per_min(settled),
+                    "added_mb": round(added, 1), "steady": steady, "born_s": born, "gone_s": gone})
+    return sorted(out, key=lambda row: -row["added_mb"])
+
+
+def growth_split(rows: list[dict], group: str, minutes: float) -> dict:
+    """A group's settled growth split in MB/min: steady processes' own slopes, and the rest from processes born or
+    gone in the settled window (their footprint over its length)."""
+    mine = [r for r in rows if r["group"] == group]
+    steady = sum(r["growth_mb_per_min"] or 0.0 for r in mine if r["steady"])
+    churn = sum(r["added_mb"] for r in mine if not r["steady"]) / minutes if minutes > 0 else 0.0
+    return {"steady": round(steady, 3), "churn": round(churn, 3),
+            "born": sum(1 for r in mine if r["born_s"] is not None),
+            "gone": sum(1 for r in mine if r["gone_s"] is not None)}
 
 
 def log(message: str):
@@ -310,13 +353,86 @@ def translocation_root() -> str | None:
     return os.path.join(os.path.realpath(out), "AppTranslocation") + "/" if out else None
 
 
+def purge_error() -> str | None:
+    """Drop the file cache, or return why restart measurements must be skipped."""
+    try:
+        subprocess.run(["sudo", "-n", "/usr/sbin/purge"], capture_output=True, timeout=180, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"purge failed: {error}"[:300]
+    return None
+
+
 def can_purge() -> bool:
-    return subprocess.run(["sudo", "-n", "/usr/sbin/purge"], capture_output=True, timeout=180).returncode == 0
+    return purge_error() is None
 
 
-def make_writable_and_remove(path: str):
+def make_writable_and_remove(path: str) -> bool:
+    """Removes PATH, read-only parts too; whether it is gone (a launched bundle copy carries `com.apple.macl`, and
+    App Management may refuse to remove it)."""
     subprocess.run(["chmod", "-R", "u+w", path], capture_output=True)
     shutil.rmtree(path, ignore_errors=True)
+    return not os.path.lexists(path)
+
+
+COPIES = "rivals-copies"
+
+
+def run_copies(cache: str, pid: int) -> str:
+    """The folder that holds one run's bundle copies (one run, one folder: a later run sweeps it whole)."""
+    return os.path.join(cache, COPIES, str(pid))
+
+
+def copy_bundle(source: str, dest: str):
+    """A new copy of SOURCE at DEST, as an APFS clone: `cp -c` clones each file (clonefile(2)), so the copy shares the
+    cache's blocks and one App Management keeps costs no data; BSD cp makes each folder writable until its contents
+    are in (the cache is read-only) and keeps the extended attributes, so the signature still verifies. A volume
+    that cannot clone gets a plain copy, logged."""
+    if sys.platform == "darwin":
+        cloned = subprocess.run(["cp", "-c", "-R", source, dest], capture_output=True, text=True, timeout=900)
+        if cloned.returncode == 0:
+            return
+        log(f"cp -c failed ({cloned.stderr.strip()[:200]}): a plain copy of {source}")
+        make_writable_and_remove(dest)
+    subprocess.run(["cp", "-R", source, dest], check=True, timeout=900)
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def sweep_copies(cache: str) -> list:
+    """Removes the copies of runs that are gone (their pid ends a folder's name: `<pid>`, or `<app>-r1-<pid>` of the
+    layout before run folders); the ones that stay, each logged."""
+    root = os.path.join(cache, COPIES)
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    kept = []
+    for name in names:
+        tail = name.rsplit("-", 1)[-1]
+        if not tail.isdigit() or pid_alive(int(tail)):
+            continue
+        path = os.path.join(root, name)
+        if not make_writable_and_remove(path):
+            log(f"a gone run's bundle copies stay (App Management?): {path}")
+            kept.append(path)
+    return kept
+
+
+def cli_version(path: str) -> str:
+    """A terminal program's `--version` first line, or "?"."""
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "?"
+    return (out.strip().splitlines() or ["?"])[0][:80]
 
 
 def translocated_bundle(name: str) -> str | None:
@@ -347,6 +463,8 @@ class App:
 
     def launch(self, profile: str, urls: list[str] | None = None):
         import procs
+        if self.name in CLI:
+            return self.launch_cli(profile)
         home = os.path.join(profile, "home")
         tmp = os.path.join(profile, "tmp")
         os.makedirs(os.path.join(home, "Library"), exist_ok=True)
@@ -391,7 +509,47 @@ class App:
             time.sleep(0.02)  # bench: waiting for LaunchServices to start the app
         raise RuntimeError(f"{self.name}: no app process within 60 s")
 
+    def launch_cli(self, profile: str):
+        """Start the terminal program in its own pseudo-terminal (BSD `script`), with a new empty home, and keep its
+        stdin open so it waits at its first screen. The instance is the program's own process and its descendants."""
+        import procs
+        home = os.path.join(profile, "home")
+        tmp = os.path.join(profile, "tmp")
+        os.makedirs(home, exist_ok=True)
+        os.makedirs(tmp, exist_ok=True)
+        env = {"HOME": home, "TMPDIR": tmp + "/", "USER": os.environ.get("USER", ""), "TERM": "xterm-256color",
+               "COLUMNS": "120", "LINES": "40", "LANG": "en_US.UTF-8",
+               "PATH": os.path.dirname(self.bundle) + ":/usr/bin:/bin:/usr/sbin:/sbin"}
+        log_path = os.path.join(profile, "tty.log")
+        self.tty_log = open(log_path, "ab")
+        self.proc = subprocess.Popen(["script", "-q", "/dev/null", self.bundle], env=env, cwd=home,
+                                     stdin=subprocess.PIPE, stdout=self.tty_log, stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"{self.name}: exited {self.proc.returncode} at start (see {log_path})")
+            child = [pid for pid, ppid, _cmd in procs.process_table() if ppid == self.proc.pid]
+            if child:
+                self.instance = procs.Instance(self.bundle, min(child))
+                return
+            time.sleep(0.02)  # bench: waiting for `script` to start the program
+        raise RuntimeError(f"{self.name}: no program process within 60 s")
+
     def quit(self):
+        if self.name in CLI:
+            if self.instance:
+                self.instance.end(grace=15)
+                self.instance = None
+            proc = getattr(self, "proc", None)
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=15)
+            if getattr(self, "tty_log", None):
+                self.tty_log.close()
+                self.tty_log = None
+            self.proc = None
+            return
         if self.instance:
             self.helper.run("terminate", str(self.instance.pid))
             self.instance.end(grace=15)
@@ -444,6 +602,14 @@ class Run:
     def launch(self, app: App, round_no: int, kind: str, profile: str, urls: list[str] | None = None) -> bool:
         """One measured launch: window ms, then peak footprint and CPU over --after s. Leaves the app running."""
         load = self.quiet()
+        if app.name in CLI:
+            return self.launch_cli(app, round_no, kind, profile, load)
+        if app.name not in SYSTEM and app.bundle != app.source and not os.path.isdir(app.bundle):
+            # The copy went away before this launch: say so with the disk's free space, and copy it again once.
+            free = shutil.disk_usage(self.work).free / 2**30
+            log(f"{app.name} r{round_no} {kind}: copy gone before launch ({app.bundle}); {free:.1f} GiB free, copying again")
+            os.makedirs(os.path.dirname(app.bundle), exist_ok=True)
+            copy_bundle(app.source, app.bundle)
         prefixes = [os.path.join(os.path.realpath(app.bundle), "Contents/MacOS/")]
         if app.translocated and translocation_root():
             prefixes.append(translocation_root())  # only quarantined apps opened in place run from there
@@ -478,6 +644,24 @@ class Run:
                 if watch.poll() is None:
                     watch.kill()
 
+    def launch_cli(self, app: App, round_no: int, kind: str, profile: str, load: float) -> bool:
+        """A terminal program's launch: no window row; peak footprint and CPU over --after s. Leaves it running."""
+        try:
+            app.launch(profile)
+            peak, per_kind = 0.0, {}
+            end = time.monotonic() + self.args.after
+            while time.monotonic() < end:
+                memory = app.instance.memory()
+                if memory["mb"] >= peak:
+                    peak, per_kind = memory["mb"], memory["kinds"]
+                time.sleep(1)  # bench: sampling the launch's footprint
+            self.record(app.name, round_no, f"{kind}-memory-peak", peak, kinds=per_kind, load=load)
+            self.record(app.name, round_no, f"{kind}-cpu", app.cpu_seconds())
+            return True
+        except Exception as error:  # noqa: BLE001 - one failed launch is logged, the run goes on
+            self.record(app.name, round_no, f"{kind}-memory-peak", None, note=f"error: {error}"[:300])
+            return False
+
     def soak(self, app: App, round_no: int, prefix: str = "soak"):
         a = self.args
         points = []
@@ -491,11 +675,16 @@ class Run:
         next_trough = every
         began = time.monotonic()
         last_memory = last_window = detail_memory = None
+        series: dict = {}  # pid -> {kind, command, points}: which process grew (growth_by_process)
         while time.monotonic() - began < a.soak:
             last_round = time.monotonic() - began + a.sample >= a.soak
             window = app.instance.window(a.sample, per_pid=last_round)
-            memory = app.instance.memory(per_pid=last_round)
-            points.append((time.monotonic() - began, memory["mb"]))
+            memory = app.instance.memory(per_pid=True)
+            now = time.monotonic() - began
+            points.append((now, memory["mb"]))
+            for row in memory.get("pids", []):
+                entry = series.setdefault(row["pid"], {"kind": row["kind"], "command": row["command"], "points": []})
+                entry["points"].append((now, row["footprint_mb"]))
             groups.append(by_group(memory["kinds"], window["kinds"]))
             if last_round:
                 last_window, detail_memory = window, memory
@@ -518,6 +707,8 @@ class Run:
         settled = [p for p in points if p[0] >= a.settle_cut]
         self.record(app.name, round_no, f"{prefix}-memory-start", points[0][1])
         self.record(app.name, round_no, f"{prefix}-memory-end", points[-1][1], kinds=(last_memory or {}).get("kinds"))
+        rss = [row.get("rss_mb") for row in (last_memory or {}).get("pids", [])]
+        self.record(app.name, round_no, f"{prefix}-rss-end", sum(r for r in rss if r) if any(rss) else None)
         self.record(app.name, round_no, f"{prefix}-memory-peak", max(p[1] for p in points))
         self.record(app.name, round_no, f"{prefix}-memory-growth", slope_per_min(settled),
                     settle_cut=a.settle_cut, points=[[round(t), round(mb, 1)] for t, mb in points])
@@ -552,6 +743,14 @@ class Run:
                    "wakeups_per_s": (cpu_of.get(row["pid"]) or {}).get("wakeups_per_s")}
                   for row in (detail_memory or {}).get("pids", [])]
         self.record(app.name, round_no, f"{prefix}-detail", len(detail), pids=detail)
+        stamps = [t for t, _mb in settled]
+        minutes = (stamps[-1] - stamps[0]) / 60 if len(stamps) > 1 else 0.0
+        by_process = growth_by_process(series, a.settle_cut)
+        self.record(app.name, round_no, f"{prefix}-growth-by-process", len(by_process), settle_cut=a.settle_cut,
+                    minutes=round(minutes, 2), pids=by_process,
+                    split={g: growth_split(by_process, g, minutes) for g in GROUPS},
+                    series={str(pid): {"kind": e["kind"], "points": [[round(t), mb] for t, mb in e["points"]]}
+                            for pid, e in series.items()})
 
     def extra_pass(self, app: App, round_no: int, kind: str):
         """One more launch and idle soak after the signed-out session: signed-in (a copied profile) or tabs."""
@@ -575,21 +774,21 @@ class Run:
             time.sleep(2)  # bench: the quit's last writes
 
     def session(self, app: App, round_no: int, purge: bool):
-        copies = os.path.join(self.args.cache, "rivals-copies")
-        copy_dir = os.path.join(copies, f"{app.name}-r{round_no}-{os.getpid()}")
+        copy_dir = os.path.join(self.copies, f"{app.name}-r{round_no}")
         profile = os.path.join(self.work, "runs", f"{app.name}-r{round_no}")
         make_writable_and_remove(profile)
+        if app.name in CLI:
+            return self.session_cli(app, round_no, profile)
         try:
             if app.name in SYSTEM:
                 app.bundle = app.source
             else:
                 os.makedirs(copy_dir, exist_ok=True)
                 app.bundle = os.path.join(copy_dir, os.path.basename(app.source))
-                # cp -R, not ditto: the cache is read-only (chmod a-w), and ditto copies a directory's mode before
+                # cp, not ditto: the cache is read-only (chmod a-w), and ditto copies a directory's mode before
                 # its contents, so it cannot write into Chrome's read-only framework folders ("Permission denied",
-                # cmux-ci step ae86578f9527fb43dc8ffcb2). BSD cp makes each folder writable until its contents are in,
-                # and keeps the extended attributes, so the signature still verifies.
-                subprocess.run(["cp", "-R", app.source, app.bundle], check=True, timeout=900)
+                # cmux-ci step ae86578f9527fb43dc8ffcb2). A clone, not a full copy (copy_bundle).
+                copy_bundle(app.source, app.bundle)
             if round_no == 1:
                 self.record(app.name, round_no, "bundle-size", bundle_mb(app.bundle))
                 items = signed_items(app.bundle)
@@ -600,13 +799,14 @@ class Run:
                 return
             app.quit()
             time.sleep(3)  # sleep-ok: quit() already waited for exit; writes after exit (prefs, caches) have no signal
-            if purge:
-                subprocess.run(["sudo", "-n", "/usr/sbin/purge"], capture_output=True, timeout=180)
+            restart_error = purge_error() if purge else "purge unavailable (initial cache-purge check failed)"
+            if restart_error is None:
                 self.launch(app, round_no, "restart", profile)
                 app.quit()
                 time.sleep(3)  # sleep-ok: quit() already waited for exit; writes after exit (prefs, caches) have no signal
             else:
-                self.record(app.name, round_no, "restart-window", None, note="no passwordless sudo for purge")
+                for metric in ("restart-window", "restart-cpu", "restart-memory-peak"):
+                    self.record(app.name, round_no, metric, None, note=restart_error)
             for index in range(self.args.warm):
                 ok = self.launch(app, round_no, "warm", profile)
                 if ok and index == self.args.warm - 1:
@@ -620,22 +820,37 @@ class Run:
         finally:
             app.quit()
             if app.name not in SYSTEM:
-                make_writable_and_remove(copy_dir)  # best effort: App Management may keep a launched copy
+                self.remove_copy(copy_dir)
         if self.args.quarantined:
             self.quarantined(app, round_no)
+
+    def session_cli(self, app: App, round_no: int, profile: str):
+        """A terminal program's round: --warm launches from the same home (the first one makes it), the last one
+        soaks. A program is a file, not a bundle: no copy, purge, signature or quarantine rows."""
+        try:
+            if round_no == 1:  # the installer's launcher is a symlink to the versioned binary
+                self.record(app.name, round_no, "bundle-size", bundle_mb(os.path.realpath(app.bundle)))
+            for index in range(max(1, self.args.warm)):
+                ok = self.launch(app, round_no, "warm", profile)
+                if ok and index == max(1, self.args.warm) - 1:
+                    self.soak(app, round_no)
+                app.quit()
+                time.sleep(2)  # bench: the quit's last writes
+        finally:
+            app.quit()
 
     def quarantined(self, app: App, round_no: int):
         """RFD 0131 G: the first launch of a new copy that carries a browser download's quarantine."""
         if app.name in SYSTEM:
             self.record(app.name, round_no, "quarantined-window", None, note="a sealed system app is never downloaded")
             return
-        copy_dir = os.path.join(self.args.cache, "rivals-copies", f"{app.name}-q{round_no}-{os.getpid()}")
+        copy_dir = os.path.join(self.copies, f"{app.name}-q{round_no}")
         profile = os.path.join(self.work, "runs", f"{app.name}-q{round_no}")
         make_writable_and_remove(profile)
         try:
             os.makedirs(copy_dir, exist_ok=True)
             app.bundle = os.path.join(copy_dir, os.path.basename(app.source))
-            subprocess.run(["cp", "-R", app.source, app.bundle], check=True, timeout=900)
+            copy_bundle(app.source, app.bundle)
             quarantine(app.bundle)
             app.translocated = True
             self.launch(app, round_no, "quarantined", profile)
@@ -644,10 +859,24 @@ class Run:
         finally:
             app.quit()
             app.translocated = False
-            make_writable_and_remove(copy_dir)
+            self.remove_copy(copy_dir)
+
+    def remove_copy(self, copy_dir: str):
+        """A round's copy goes at the round's end; one App Management keeps is a clone (no data) and goes with the
+        run's folder, here at exit or in a later run's sweep."""
+        if not make_writable_and_remove(copy_dir):
+            log(f"the copy stays until a later run's sweep (App Management?): {copy_dir}")
 
     def main(self):
         a = self.args
+        swept = sweep_copies(a.cache)
+        # The step's own work folder, not --cache: a fleet worker below its disk floor prunes caches while a step
+        # runs, and two RFD 0062 born-at-idle soaks lost the cmux copy between the copy and its first `open -n`
+        # (cmux-ci e9b589d9 and a196b6ca: "no such file" ~75 s after bundle-size read it, updates already off).
+        self.copies = run_copies(self.work, os.getpid())
+        atexit.register(make_writable_and_remove, self.copies)
+        if swept:
+            log(f"{len(swept)} gone run(s)' copies could not be removed: {', '.join(swept)}")
         apps = dict(item.split("=", 1) for item in a.app)
         apps.setdefault("safari", "/Applications/Safari.app")
         if "rex" not in apps and os.path.isdir("/Applications/Rex.app"):
@@ -656,6 +885,9 @@ class Run:
         chosen = []
         for name in names:
             bundle = apps.get(name)
+            if name in CLI and bundle and os.path.isfile(bundle) and os.access(bundle, os.X_OK):
+                chosen.append(App(name, bundle, self.helper))
+                continue
             if not bundle or not os.path.isdir(bundle):
                 log(f"{name}: no bundle (--app {name}=PATH), skipped")
                 self.record(name, 0, "fresh-window", None, note="no bundle on this host")
@@ -667,7 +899,8 @@ class Run:
         meta = {"machine": machine, "cmux_ref": a.cmux_ref, "args": vars(a), "purge": purge,
                 "pressure": self.pressure, "signed_in": sorted(self.signed_in),
                 "apps": {app.name: {"name": LABELS.get(app.name, app.name), "bundle": app.source,
-                                    "version": self.xbench.bundle_version(app.source),
+                                    "version": cli_version(app.source) if app.name in CLI
+                                    else self.xbench.bundle_version(app.source),
                                     "team": self.xbench.team_id(app.source)} for app in chosen}}
         with open(os.path.join(self.out, "meta.json"), "w") as handle:
             json.dump(meta, handle, indent=1)
@@ -759,6 +992,36 @@ def first_line(watches: list, timeout: float) -> list[str]:
     return []
 
 
+def growth_by_process_lines(samples: list[dict], present: list[str], top: int = 8) -> list[str]:
+    """Report section: per app, each group's growth split (steady processes against born or gone ones) and the
+    processes that added the most MB after the settle cut."""
+    lines = []
+    for app in present:
+        got = [s for s in samples if s.get("browser") == app and s.get("row") == "soak-growth-by-process"]
+        if not got:
+            continue
+        last = got[-1]
+        split = last.get("split") or {}
+        lines += [f"## Idle growth by process: {LABELS.get(app, app)} (after the {last.get('settle_cut')} s settle cut, "
+                  f"{last.get('minutes')} min)", "",
+                  "| group | steady processes (MB/min) | born or gone (MB/min) | born | gone |", "|---|---:|---:|---:|---:|"]
+        for group in GROUPS:
+            row = split.get(group)
+            if row and (row["steady"] or row["churn"] or row["born"] or row["gone"]):
+                lines.append(f"| {GROUP_LABELS[group]} | {row['steady']:+.3f} | {row['churn']:+.3f} | {row['born']} | "
+                             f"{row['gone']} |")
+        lines += ["", "| pid | group | kind | first (MB) | last (MB) | added (MB) | slope (MB/min) | born / gone (s) |",
+                  "|---:|---|---|---:|---:|---:|---:|---|"]
+        for row in (last.get("pids") or [])[:top]:
+            slope = row.get("growth_mb_per_min")
+            when = " / ".join(str(v) if v is not None else "-" for v in (row.get("born_s"), row.get("gone_s")))
+            lines.append(f"| {row['pid']} | {row['group']} | {row['kind']} | {row['first_mb']:,.1f} | "
+                         f"{row['last_mb']:,.1f} | {row['added_mb']:+,.1f} | "
+                         f"{'–' if slope is None else f'{slope:+.3f}'} | {when} |")
+        lines.append("")
+    return lines
+
+
 def report(out: str, md_path: str | None, json_path: str | None) -> int:
     path = os.path.join(out, "samples.jsonl")
     samples = [json.loads(line) for line in open(path) if line.strip()] if os.path.exists(path) else []
@@ -839,6 +1102,7 @@ def report(out: str, md_path: str | None, json_path: str | None) -> int:
                 seen.add(key)
                 lines.append(f"- {LABELS.get(e['browser'], e['browser'])} {e['row']}: {e['note']}")
         lines.append("")
+    lines += growth_by_process_lines(samples, present)
     lines += ["Method: scripts/perf-bench/rivals.py (docstring). Every app is signed out (its first screen) outside the Signed in rows.", ""]
     import growth_bounds
     lines += growth_bounds.lines(rows, "cmux", meta["args"].get("soak"))

@@ -41,6 +41,39 @@ pub fn scope_of(env: &Env) -> Option<String> {
     scope(env.get("HOME").map(String::as_str), account_home().as_deref())
 }
 
+/// Whether `socket`, a daemon socket the app remembered from a launch
+/// (`DaemonSocketMemory`, kept in the bundle's defaults domain), is one an
+/// owner of `scope` uses: its directory is `cmux-tui-<uid>` (or
+/// `cmux-tui-hashed-<uid>`) with `-<scope>` for a scoped owner. cfprefsd keeps
+/// one domain per bundle id for the whole account, whatever `HOME` is, so an
+/// app on another HOME read the account app's remembered socket and connected
+/// to that owner instead of starting its own (the startup-matrix dock rows,
+/// 2026-11-29: `cmux workspace create` then found no owner at its scoped path).
+pub fn remembered_socket_fits(socket: &str, scope: Option<&str>, uid: u32) -> bool {
+    let Some(directory) = std::path::Path::new(socket)
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .and_then(|name| name.to_str())
+    else {
+        return false;
+    };
+    let component = match scope {
+        Some(scope) => format!("{uid}-{scope}"),
+        None => uid.to_string(),
+    };
+    directory == format!("cmux-tui-{component}")
+        || directory == format!("cmux-tui-hashed-{component}")
+}
+
+/// [`remembered_socket_fits`] for an app whose HOME is `home`, as this user.
+pub fn remembered_socket_fits_home(socket: &str, home: Option<&str>) -> bool {
+    #[cfg(unix)]
+    let uid = unsafe { libc::getuid() };
+    #[cfg(not(unix))]
+    let uid = 0;
+    remembered_socket_fits(socket, scope(home, account_home().as_deref()).as_deref(), uid)
+}
+
 /// The account's own HOME (the password database's, not `$HOME`).
 #[cfg(unix)]
 pub fn account_home() -> Option<String> {
@@ -94,39 +127,5 @@ fn same_directory(a: &str, b: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_account_home_has_no_scope() {
-        assert_eq!(scope(Some("/Users/leo"), Some("/Users/leo")), None);
-        assert_eq!(scope(Some("/Users/leo/"), Some("/Users/leo")), None);
-    }
-
-    #[test]
-    fn unknown_homes_have_no_scope() {
-        assert_eq!(scope(None, Some("/Users/leo")), None);
-        assert_eq!(scope(Some("/tmp/x"), None), None);
-        assert_eq!(scope(Some(""), Some("/Users/leo")), None);
-    }
-
-    #[test]
-    fn another_home_has_its_own_stable_scope() {
-        let a = scope(Some("/tmp/cmux-fresh-a/home"), Some("/Users/leo")).unwrap();
-        let b = scope(Some("/tmp/cmux-fresh-b/home"), Some("/Users/leo")).unwrap();
-        assert_ne!(a, b);
-        assert_eq!(a.len(), 8);
-        assert!(a.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
-        assert_eq!(Some(a), scope(Some("/tmp/cmux-fresh-a/home/"), Some("/Users/leo")));
-    }
-
-    #[test]
-    fn the_scope_of_an_environment_reads_its_home() {
-        let mut env = Env::new();
-        assert_eq!(scope_of(&env), None);
-        env.insert("HOME".into(), "/nonexistent-home-for-scope-test".into());
-        if account_home().is_some() {
-            assert!(scope_of(&env).is_some());
-        }
-    }
-}
+#[path = "runtime_scope_tests.rs"]
+mod tests;

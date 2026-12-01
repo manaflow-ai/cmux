@@ -153,7 +153,7 @@ impl Hub {
         permission_id: &str,
         answers: Value,
     ) -> Result<Value, RpcError> {
-        let child = target.meta().name.clone();
+        let child = target.read_meta(|m| m.name.clone());
         let data = || json!({"sessionId": target.id, "permissionId": permission_id});
         if !answers_on() {
             return Err(super::subsessions::refused(
@@ -175,7 +175,7 @@ impl Hub {
         permission_id: &str,
         answers: Value,
     ) -> Result<Value, RpcError> {
-        let child = target.meta().name.clone();
+        let child = target.read_meta(|m| m.name.clone());
         let data = || json!({"sessionId": target.id, "permissionId": permission_id});
         let (option, answers) = {
             let state =
@@ -210,7 +210,8 @@ impl Hub {
         } else {
             Control::Local
         };
-        let answered_by = json!({"session": caller.id, "name": caller.meta().name});
+        let answered_by =
+            json!({"session": caller.id, "name": caller.read_meta(|m| m.name.clone())});
         let answerer = super::person::Answerer {
             ancestor: Some(&caller.id),
             fence: Some(&fence),
@@ -234,6 +235,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "subsession_answer_tests.rs"]
 mod tests;

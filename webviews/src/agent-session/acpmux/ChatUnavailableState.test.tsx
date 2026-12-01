@@ -215,6 +215,30 @@ test("a resume keeps its spinner's slot from the first frame and fills it only p
   expect(slot!.querySelector(".cv-spinner")).not.toBeNull();
 });
 
+test("an offline chat reads the machines and the chat list again on its own, with no Reconnect button", async () => {
+  // Leo, 2026-11-22: "vacuous decisions like that should be just done".
+  jest.useFakeTimers();
+  const container = installDom();
+  root = createRoot(container);
+  let asks = 0;
+  await act(async () => {
+    root!.render(
+      <ChatUnavailableState
+        unavailable={{ reason: "offline", machine: "remote" }}
+        machine="remote"
+        onRemove={() => undefined}
+        onReconnect={() => asks++}
+        noteDelayMs={0}
+      />,
+    );
+  });
+  expect(container.querySelector('[data-action="reconnect"]')).toBeNull();
+  await act(async () => void jest.advanceTimersByTime(1_000));
+  expect(asks).toBe(1);
+  await act(async () => void jest.advanceTimersByTime(2_000));
+  expect(asks).toBe(2);
+});
+
 test("a resume past the slow bound says it is taking longer and enables Resume machine again", async () => {
   const container = installDom();
   let clicks = 0;
@@ -248,3 +272,63 @@ test("a resume past the slow bound says it is taking longer and enables Resume m
   await act(async () => button().click());
   expect(clicks).toBe(1);
 });
+
+test("the loading area marks its pane with data-connecting while up, not through a :has() over the pane", async () => {
+  const container = installDom();
+  container.className = "acpmux-main";
+  const stage = container.ownerDocument.createElement("div");
+  container.append(stage);
+  root = createRoot(stage);
+  const render = (reason: "connecting" | "deleted") =>
+    root!.render(
+      <ChatUnavailableState
+        unavailable={{ reason, machine: "remote" } as never}
+        session="session-id"
+        machine="remote"
+        onRemove={() => undefined}
+        onReconnect={() => undefined}
+        onResume={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+  await act(async () => render("connecting"));
+  expect(container.hasAttribute("data-connecting")).toBe(true);
+  await act(async () => render("deleted"));
+  expect(container.hasAttribute("data-connecting")).toBe(false);
+});
+
+// Leo, 2026-11-28: "surface concrete failure reasons instead of a blank screen". Before, every
+// machine down read "Offline"; now the reason acpmux named titles the state, centered and as the
+// line over the chat's kept transcript.
+const OFFLINE_TITLES = [
+  [{ why: "machineStopped" as const }, "cloud-vm is stopped"],
+  [{ why: "diskFull" as const }, "cloud-vm's disk is full"],
+  [{ why: "authFailed" as const }, "Sign in to cloud-vm again"],
+  [{ why: "localNetwork" as const }, "This Mac is offline"],
+  [{}, "Offline"],
+] as const;
+
+test.each(OFFLINE_TITLES.flatMap(([why, title]) => [false, true].map((line) => [why, title, line] as const)))(
+  "an offline machine's title names its reason (%p, %p, line %p)",
+  async (why, title, line) => {
+    const container = installDom();
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        <ChatUnavailableState
+          unavailable={{ reason: "offline", machine: "cloud-vm", lastSeen: Date.now() - 60_000, ...why }}
+          machine="cloud-vm"
+          line={line}
+          onRemove={() => undefined}
+          onReconnect={() => undefined}
+          noteDelayMs={0}
+        />,
+      );
+    });
+    const state = container.querySelector('[data-unavailable="offline"]');
+    expect(state?.getAttribute("data-why") ?? undefined).toBe("why" in why ? why.why : undefined);
+    expect(state?.querySelector(line ? ".acpmux-peer-copy-title" : ".acpmux-unavailable-title")?.textContent).toBe(
+      title,
+    );
+  },
+);
