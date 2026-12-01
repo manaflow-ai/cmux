@@ -577,11 +577,9 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
             let Some(name) = arg(&args, "name") else {
                 return error_result("name is required".to_owned());
             };
-            match crate::cli::run::session_info(daemon, name, false).await {
-                Ok(mut r) => {
-                    crate::collate::add_session_cost(&mut r);
-                    ok(serde_json::to_string_pretty(&r).unwrap_or_default(), r)
-                }
+            let info = crate::cli::run::session_info(daemon, name, false).await;
+            match info.map(crate::collate::with_session_cost) {
+                Ok(r) => ok(serde_json::to_string_pretty(&r).unwrap_or_default(), r),
                 Err(e) => refusal(e),
             }
         }
