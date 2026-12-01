@@ -92,7 +92,7 @@ class PlanLimitsProbe(accounts.Probe):
         import plistlib
         with open(Path(self.args.app) / "Contents/Info.plist", "rb") as source:
             self.meta = plistlib.load(source)
-        self.cu = accounts.ComputerUse(host=getattr(self.args, "cu_host", None))
+        self.cu = accounts.ComputerUse(host=getattr(self.args, "cu_host", None), app=self.args.app)
         signed_in = bool(os.environ.get("CMUX_UITEST_STACK_EMAIL"))
         self.meta["walk_profile"] = "existing (stack test account)" if signed_in else "fresh (signed out)"
 

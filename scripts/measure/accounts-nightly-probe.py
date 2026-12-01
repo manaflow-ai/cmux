@@ -82,16 +82,25 @@ def nightly_host_transport():
                              "socket": socket, "pid": identity["pid"], "doctor": "passed"}
 
 
+def host_cli(app=None):
+    """`cmux` on PATH, else the CLI bundled in the app under test (fleet CI Macs ship no PATH cmux)."""
+    executable = shutil.which("cmux")
+    if executable or not app:
+        return executable
+    bundled = Path(app) / "Contents/Resources/bin/cmux"
+    return str(bundled) if bundled.is_file() and os.access(bundled, os.X_OK) else None
+
+
 class ComputerUse:
     """Small bounded MCP client; tool refusals are terminal, never retried."""
 
-    def __init__(self, host=None):
+    def __init__(self, host=None, app=None):
         self.host_receipt = None
         env = None
         if host == "nightly":
             executable, env, self.host_receipt = nightly_host_transport()
         elif host is None:
-            executable = shutil.which("cmux")
+            executable = host_cli(app)
         else:
             raise ProbeError("Unsupported Computer Use host")
         if not executable:
@@ -447,7 +456,7 @@ class Probe:
     def run(self):
         with open(Path(self.args.app) / "Contents/Info.plist", "rb") as source:
             self.meta = plistlib.load(source)
-        self.cu = ComputerUse(host=getattr(self.args, "cu_host", None))
+        self.cu = ComputerUse(host=getattr(self.args, "cu_host", None), app=self.args.app)
         self.action("openSettings")
         accounts = self.wait(lambda: self.find(["Accounts"], {"button", "row", "tab", "tab_button", "radio"}))
         self.click(accounts)
