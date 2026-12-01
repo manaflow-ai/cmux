@@ -1,0 +1,9 @@
+{
+  "id": "cmux-cu-local",
+  "label": "cmux Computer Use (local stdio shim, measurement only)",
+  "mcp": {"server_name": "cmux-computer-use", "command": ["/tmp/claude-1001/cu-local/mcp_stdio"],
+          "env": {"CU_POLICY_JSON": "{\"mode\": \"fullAccess\", \"allowForeground\": false, \"showCursor\": false}"}},
+  "tool_prefix": "",
+  "adapter": "cmux",
+  "policy": {"method": "none"}
+}
