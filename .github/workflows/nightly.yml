@@ -989,6 +989,7 @@ jobs:
             scripts/ci/promote-nightly-next.mjs
             scripts/ci/nightly_next_train.py
             scripts/ci/signing-runner-claim.sh
+            scripts/ci/app_spend_mark.py
             .github/release-surface.txt
             .github/actions/app-token-spread/
       - name: Checkout the promote guard from main
@@ -1001,6 +1002,7 @@ jobs:
             scripts/ci/promote-nightly-next.mjs
             scripts/ci/nightly_next_train.py
             scripts/ci/signing-runner-claim.sh
+            scripts/ci/app_spend_mark.py
             .github/release-surface.txt
             .github/actions/app-token-spread/
           sparse-checkout-cone-mode: false
@@ -1035,7 +1037,7 @@ jobs:
 
       # The spare: the cmux-bot App's pool (cmux#44171's GH_TOKEN_SPARE).
       - name: Mint the cmux-bot spare read token
-        id: spare-token
+        id: cmux-bot-token
         if: vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
@@ -1074,6 +1076,17 @@ jobs:
           # No skip-token-revoke: checks:read is outside the narrow read set that may stay
           # unrevoked (tests/test_glaeda_route_app_budget.py), so the post step revokes it.
 
+      # The cmux-bot installation's hour before this job spends any of it (GET /rate_limit is free), as an
+      # `app-spend-pool:` line HQ's spend publisher sums. No floor: cmux-bot is a spare here, and the chain
+      # already moves a refused read to the next pool (scripts/ci/app_spend_mark.py).
+      - name: Read the cmux-bot budget before this job
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py start nightly/promote-nightly-next
+
       - name: Decide the promotion
         id: decide
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -1088,11 +1101,11 @@ jobs:
           # The tick gap (guard.tickGapWait): the fast-pass cadence, the shorter of the rolling rule's two.
           TICK_GAP_MINUTES: ${{ vars.NIGHTLY_NEXT_TICK_GAP_MINUTES || '5' }}
           GH_TOKEN_PRIMARY: ${{ steps.release-read-token.outputs.token }}
-          GH_TOKEN_SPARE: ${{ steps.spare-token.outputs.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
           GH_TOKEN_SPARE_ROUTE: ${{ steps.read-token.outputs.token }}
           GH_TOKEN_FALLBACK: ${{ github.token }}
         with:
-          github-token: ${{ steps.release-read-token.outputs.token || steps.spare-token.outputs.token || steps.read-token.outputs.token || github.token }}
+          github-token: ${{ steps.release-read-token.outputs.token || steps.cmux-bot-token.outputs.token || steps.read-token.outputs.token || github.token }}
           script: |
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const fs = require('fs');
@@ -1150,14 +1163,14 @@ jobs:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           DECISION: ${{ steps.decide.outputs.decision }}
           GH_TOKEN_PRIMARY: ${{ steps.release-read-token.outputs.token }}
-          GH_TOKEN_SPARE: ${{ steps.spare-token.outputs.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
           GH_TOKEN_SPARE_ROUTE: ${{ steps.read-token.outputs.token }}
           GH_TOKEN_FALLBACK: ${{ github.token }}
         with:
           # The compare-and-swap read goes through the same token chain (never memoized: it
           # must see nightly-next now). The write is the release App's alone: only it may
           # move the protected branch, and its pool is the one the reads above spare.
-          github-token: ${{ steps.release-read-token.outputs.token || steps.spare-token.outputs.token || steps.read-token.outputs.token || github.token }}
+          github-token: ${{ steps.release-read-token.outputs.token || steps.cmux-bot-token.outputs.token || steps.read-token.outputs.token || github.token }}
           script: |
             // GITHUB_TOKEN reads here; the release App's own budget is the spare (run 45112291910 waited 737 s on one read).
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: getOctokit(process.env.APP_TOKEN) });
@@ -1188,6 +1201,17 @@ jobs:
   # request's, or the waiter is already approved) never enters. When the guard
   # could not read the other requests, the job waited in its own group and
   # cancelled nothing. The guard no longer reads this job.
+
+      # This job's spend: the pool again and the difference from the reading above (an upper bound, since
+      # every job holding a cmux-bot token spends the same pool).
+      - name: Read the cmux-bot budget after this job
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py end nightly/promote-nightly-next
+
   await-release-surface-ack:
     name: nightly-next promotion ${{ needs.promote-nightly-next.outputs.sha }} from ${{ needs.promote-nightly-next.outputs.current || 'none' }}
     needs: promote-nightly-next

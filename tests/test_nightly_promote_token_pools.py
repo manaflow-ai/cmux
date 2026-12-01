@@ -35,16 +35,16 @@ GUARD = ROOT / "scripts" / "ci" / "promote-nightly-next.mjs"
 # READ_TOKEN_CHAIN in the guard, with the mint each one comes from.
 CHAIN = [
     ("GH_TOKEN_PRIMARY", "${{ steps.release-read-token.outputs.token }}"),
-    ("GH_TOKEN_SPARE", "${{ steps.spare-token.outputs.token }}"),
+    ("GH_TOKEN_SPARE", "${{ steps.cmux-bot-token.outputs.token }}"),
     ("GH_TOKEN_SPARE_ROUTE", "${{ steps.read-token.outputs.token }}"),
     ("GH_TOKEN_FALLBACK", "${{ github.token }}"),
 ]
-CHAIN_HEAD = ("${{ steps.release-read-token.outputs.token || steps.spare-token.outputs.token"
+CHAIN_HEAD = ("${{ steps.release-read-token.outputs.token || steps.cmux-bot-token.outputs.token"
               " || steps.read-token.outputs.token || github.token }}")
 # The App each mint uses: every token in the chain is a different pool.
 MINT_APPS = {
     "release-read-token": "${{ secrets.CMUX_RELEASE_APP_ID }}",
-    "spare-token": "${{ vars.CMUX_BOT_APP_ID }}",
+    "cmux-bot-token": "${{ vars.CMUX_BOT_APP_ID }}",
     "read-token": "${{ vars.GLAEDA_ROUTE_APP_ID }}",
 }
 
@@ -101,7 +101,7 @@ def test_the_primary_is_the_release_app_read_only() -> None:
     assert "if" not in mint, "the primary must be minted for every request"
     # Minted before the decision reads with it; the write token stays a separate mint.
     names = [step.get("id") for step in steps()]
-    assert names.index("release-read-token") < names.index("spare-token") < names.index("read-token") < names.index("decide")
+    assert names.index("release-read-token") < names.index("cmux-bot-token") < names.index("read-token") < names.index("decide")
     assert by_id("app-token")["with"].get("permission-contents") == "write"
 
 

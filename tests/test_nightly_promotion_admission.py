@@ -1524,7 +1524,7 @@ def test_promotion_decision_reads_with_its_own_pool_and_spares() -> None:
     assert "Mint the release App read token for the decision" in WORKFLOW
     assert "Mint the cmux-bot spare read token" in WORKFLOW
     assert "Mint the quota-isolated read token" in WORKFLOW
-    assert ("github-token: ${{ steps.release-read-token.outputs.token || steps.spare-token.outputs.token"
+    assert ("github-token: ${{ steps.release-read-token.outputs.token || steps.cmux-bot-token.outputs.token"
             " || steps.read-token.outputs.token || github.token }}") in WORKFLOW
     assert "permission-actions: read" in WORKFLOW
     assert "permission-contents: read" in WORKFLOW
