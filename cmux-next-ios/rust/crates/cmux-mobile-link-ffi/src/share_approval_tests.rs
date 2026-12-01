@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::*;
 
-const VECTORS: &str = include_str!("../../../../../cmux-tui/crates/acpmux/src/share_approval_vectors.json");
+const VECTORS: &str = include_str!("../../../../../cmux-tui/crates/cmux-share-approval/src/share_approval_vectors.json");
 
 /// The phone's hub key, as a software key (the app's is in the Secure Enclave).
 struct PhoneKey {
