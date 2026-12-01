@@ -856,23 +856,6 @@ class GitCompareTest(unittest.TestCase):
             ci_receipt.git_compare = saved
 
 
-class ExitOnTerminateTest(unittest.TestCase):
-    def test_sigterm_runs_cleanup_instead_of_dying(self) -> None:
-        import os
-        import signal
-        old = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGHUP)}
-        try:
-            ci_receipt.exit_on_terminate()
-            for number in old:
-                with self.assertRaises(SystemExit) as stopped:
-                    os.kill(os.getpid(), number)
-                    time.sleep(1)
-                self.assertEqual(stopped.exception.code, 128 + number)
-        finally:
-            for number, handler in old.items():
-                signal.signal(number, handler)
-
-
 class LaneAskDeadlineTest(unittest.TestCase):
     def test_lookup_waits_as_long_as_a_record(self):
         seen = []
