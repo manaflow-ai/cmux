@@ -388,3 +388,45 @@ async fn a_connection_accepted_after_the_hold_is_held_too() {
     pair.phone.shutdown().await;
     pair.mac.shutdown().await;
 }
+
+/// The Mac's last send before the park goes unanswered (the phone is
+/// already gone). boringtun starts a handshake when data it sent has heard
+/// nothing for 15 s, and a held tunnel's peer answers nothing on purpose:
+/// on a fresh session the held Mac must not retry handshakes at it. Real
+/// time, not paused: boringtun's timers read their own clock.
+#[tokio::test]
+async fn a_held_tunnel_does_not_rekey_after_an_unanswered_last_send() {
+    let mut pair = pair().await;
+    pair.sim.set_link(addr(PHONE), addr(MAC), link(true));
+    pair.accepted.write_all(b"unanswered").await.unwrap();
+    pair.dialed.write_all(b"unanswered").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    pair.mac.hold(Some(Duration::from_secs(10 * 60))).await.unwrap();
+    pair.phone.hold(Some(Duration::from_secs(10 * 60))).await.unwrap();
+    let sent = |sim: &SimNet| sim.sent_from(addr(MAC)) + sim.sent_from(addr(PHONE));
+    let before = sent(&pair.sim);
+    tokio::time::sleep(Duration::from_secs(22)).await;
+    let held = sent(&pair.sim) - before;
+    println!("unanswered last send: held 22 s: {held} datagrams");
+    assert_eq!(held, 0, "a held Mac retried a handshake at its suspended phone: {held} datagrams");
+
+    pair.sim.set_link(addr(PHONE), addr(MAC), link(false));
+    pair.phone.refresh().await.unwrap();
+    pair.mac.hold(None).await.unwrap();
+    pair.phone.hold(None).await.unwrap();
+    let mut late = [0u8; 10];
+    tokio::time::timeout(Duration::from_secs(10), pair.dialed.read_exact(&mut late))
+        .await
+        .expect("the held output arrives after the release")
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), pair.accepted.read_exact(&mut late))
+        .await
+        .expect("the held input arrives after the release")
+        .unwrap();
+    assert!(
+        alive(&mut pair.dialed, &mut pair.accepted).await,
+        "the connection ended at the release"
+    );
+    pair.phone.shutdown().await;
+    pair.mac.shutdown().await;
+}
