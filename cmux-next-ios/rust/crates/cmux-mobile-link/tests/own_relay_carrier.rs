@@ -63,10 +63,23 @@ async fn the_relay_rung_comes_up_through_our_relay_when_cloudflare_is_unreachabl
         let mac_rung = RelayRung::new(&mac, &session, &phone_id, None);
         let (phone_join, mac_join) = tokio::join!(phone_rung.join_racing(), mac_rung.join_racing());
         let (Ok((mut phone_link, phone_won)), Ok((mut mac_link, mac_won))) = (phone_join, mac_join) else {
+            eprintln!("round failed: a join failed");
             continue;
         };
         let joined = started.elapsed();
         assert_eq!((phone_won, mac_won), (1, 1), "both ends joined our relay, not the black hole");
+        // Send once the relay seated both ends: a datagram sent to an empty seat is dropped
+        // (the session's own sends repeat; this test sends once).
+        let (mut phone_peer, mut mac_peer) = (phone_link.peer_online_watch(), mac_link.peer_online_watch());
+        let seated = tokio::time::timeout(Duration::from_secs(5), async {
+            let _ = phone_peer.wait_for(|online| *online).await;
+            let _ = mac_peer.wait_for(|online| *online).await;
+        })
+        .await;
+        if seated.is_err() {
+            eprintln!("round failed: the relay never reported the peer");
+            continue;
+        }
         phone_link.send(b"from the phone", SendClass::Input);
         mac_link.send(b"from the mac", SendClass::Input);
         let crossed = tokio::time::timeout(Duration::from_secs(5), async {
@@ -77,6 +90,8 @@ async fn the_relay_rung_comes_up_through_our_relay_when_cloudflare_is_unreachabl
             assert_eq!((&at_mac[..], &at_phone[..]), (&b"from the phone"[..], &b"from the mac"[..]));
             ok += 1;
             joins.push(joined);
+        } else {
+            eprintln!("round failed: a datagram did not cross");
         }
     }
     joins.sort();
@@ -227,6 +242,9 @@ async fn both_ends_meet_on_our_relay_when_only_the_phone_cannot_reach_cloudflare
         home.relay_joins(),
     );
     assert_eq!(ok, DIALS, "every dial came up with both ends on our relay");
+    // Without the cue's URL the Mac sits on the service's relay until a later rejoin finds
+    // ours: p50 5771 ms on the run that measured it, against about 760 ms with it.
+    assert!(pct(&dials, 50) < 2000.0, "the cue moves the Mac at once: p50 {:.1} ms", pct(&dials, 50));
 }
 
 /// A cue naming a relay this side was not configured with is ignored: the join never dials it.
