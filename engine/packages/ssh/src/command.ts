@@ -7,6 +7,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -38,6 +39,8 @@ export interface RunSshCommandOptions extends SshAuthOptions {
   readonly preHostArgs?: ReadonlyArray<string>;
   readonly remoteCommandArgs?: ReadonlyArray<string>;
   readonly stdin?: string;
+  /** Streams stdin instead of `stdin`, such as an engine bundle archive being copied. */
+  readonly stdinStream?: Stream.Stream<Uint8Array, PlatformError.PlatformError>;
   readonly timeoutMs?: number;
   /** Keep the end of long failed-command stdout, where the final cause usually is. */
   readonly keepErrorOutputTail?: boolean;
@@ -283,7 +286,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   yield* Effect.logDebug("ssh.command.start", {
     ...sshTargetLogFields(target),
     command: [sshCommand, ...args],
-    hasStdin: input.stdin !== undefined,
+    hasStdin: input.stdin !== undefined || input.stdinStream !== undefined,
     timeoutMs: input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS,
   });
   const child = yield* spawner
@@ -293,7 +296,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
         extendEnv: true,
         forceKillAfter: "1 second",
         stdin: {
-          stream: stdinStream(input.stdin),
+          stream: input.stdinStream ?? stdinStream(input.stdin),
           endOnDone: true,
         },
       }),

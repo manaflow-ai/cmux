@@ -22,12 +22,14 @@ import {
 } from "@cmux-engine/client-runtime/connection";
 import { bootstrapRemoteBearerSession } from "@cmux-engine/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@cmux-engine/client-runtime/environment";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@cmux-engine/client-runtime/relay";
+import {
+  managedRelayAccountChanges,
+  managedRelaySessionAtom,
+} from "@cmux-engine/client-runtime/relay";
 import { EnvironmentRpcRequestObserver } from "@cmux-engine/client-runtime/rpc";
 import { clearIssueCommentDraftsEnvironment } from "@cmux-engine/client-runtime/state/issues";
 import {
   AuthStandardClientScopes,
-  type DesktopBridge,
   type DesktopEnvironmentBootstrap,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
@@ -67,6 +69,7 @@ import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { m } from "../i18n/messages";
+import { sshBridge, type SshBridge } from "../cmux/sshGateway";
 
 let nextObservedRpcRequestId = 0;
 
@@ -208,7 +211,7 @@ const pendingSshSetups = new Map<
   { readonly promise: Promise<DesktopSshEnvironmentBootstrap>; signal: AbortSignal }
 >();
 
-const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
+const releaseSshTunnelClaim = (bridge: SshBridge, claim: string) =>
   Effect.tryPromise({
     try: () => bridge.releaseSshTunnelClaim(claim),
     catch: sshPreparationError,
@@ -218,7 +221,7 @@ const sshSetupKey = (target: DesktopSshEnvironmentTarget, claimTunnel: boolean) 
   `${claimTunnel}:${sshTargetKey(target)}`;
 
 const ensureDesktopSshEnvironment = (
-  bridge: DesktopBridge,
+  bridge: SshBridge,
   target: DesktopSshEnvironmentTarget,
   claimTunnel: boolean,
 ) =>
@@ -255,7 +258,7 @@ const ensureDesktopSshEnvironment = (
 export const provisionDesktopSshEnvironment = Effect.fn(
   "web.connectionPlatform.ssh.provisionDesktop",
 )(function* (
-  bridge: DesktopBridge,
+  bridge: SshBridge,
   target: DesktopSshEnvironmentTarget,
   expectedEnvironmentId?: EnvironmentId,
   claimTunnel = false,
@@ -286,7 +289,7 @@ export const provisionDesktopSshEnvironment = Effect.fn(
 const authenticateDesktopSshEnvironment = Effect.fn(
   "web.connectionPlatform.ssh.authenticateDesktop",
 )(function* (
-  bridge: DesktopBridge,
+  bridge: SshBridge,
   bootstrap: DesktopSshEnvironmentBootstrap,
   expectedEnvironmentId: EnvironmentId | undefined,
 ) {
@@ -351,7 +354,7 @@ const authenticateDesktopSshEnvironment = Effect.fn(
 /** Reuses SSH pairing tokens with all standard scopes to avoid adding a session on each connection. */
 export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ssh.prepareDesktop")(
   function* (
-    bridge: DesktopBridge,
+    bridge: SshBridge,
     input: {
       readonly target: DesktopSshEnvironmentTarget;
       readonly expectedEnvironmentId: EnvironmentId;
@@ -472,7 +475,7 @@ const layerCapabilities = Layer.effectContext(
     const ssh = ClientCapabilities.SshEnvironmentGateway.of({
       provision: Effect.fn("web.connectionPlatform.ssh.provision")(
         function* (target, expectedEnvironmentId) {
-          const bridge = window.desktopBridge;
+          const bridge = sshBridge();
           if (bridge === undefined) {
             return yield* new ConnectionBlockedError({
               reason: "unsupported",
@@ -483,7 +486,7 @@ const layerCapabilities = Layer.effectContext(
         },
       ),
       prepare: Effect.fn("web.connectionPlatform.ssh.prepare")(function* (input) {
-        const bridge = window.desktopBridge;
+        const bridge = sshBridge();
         if (bridge === undefined) {
           return yield* new ConnectionBlockedError({
             reason: "unsupported",
@@ -493,7 +496,7 @@ const layerCapabilities = Layer.effectContext(
         return yield* prepareDesktopSshEnvironment(bridge, input);
       }),
       disconnect: Effect.fn("web.connectionPlatform.ssh.disconnect")(function* (target) {
-        const bridge = window.desktopBridge;
+        const bridge = sshBridge();
         if (bridge === undefined) {
           return;
         }

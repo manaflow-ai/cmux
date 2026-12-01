@@ -8,7 +8,6 @@ import type {
   DesktopSshEnvironmentTarget,
 } from "@cmux-engine/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@cmux-engine/shared/httpReadiness";
-import { cliReleaseDownloadBaseUrl } from "@cmux-engine/shared/cliRelease";
 import * as KeyedLock from "@cmux-engine/shared/KeyedLock";
 import * as NetService from "@cmux-engine/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@cmux-engine/shared/schemaJson";
@@ -68,13 +67,9 @@ const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
-// Cold archive launches download and extract ~70 MB and may wait on an install lock.
-// Lock waits must outlast both downloads and extraction; SSH must outlast install or wait plus readiness.
-// Leave slack for verification and extraction, which have no timeout.
-const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 30;
-const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 240;
-const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS = 360;
-const REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS = 900_000;
+// The bundle is already on the host (bundle.ts copies it first), so a bundle launch only waits
+// for the launch lock, a running update and readiness, like a node-script launch.
+const REMOTE_BUNDLE_LAUNCH_TIMEOUT_MS = 300_000;
 const REMOTE_REUSE_READY_TIMEOUT_MS = 2_000;
 const REMOTE_PID_EXIT_WAIT_MS = 2_000;
 // The server answers HTTP before it writes server-runtime.json, which is how
@@ -112,12 +107,27 @@ const REMOTE_LAUNCH_TIMEOUT_MS =
 export interface RemoteEngineRunnerOptions {
   readonly nodeScriptPath?: string | null;
   readonly nodeEngineRange?: string | null;
-  readonly archiveVersion?: string | null;
-  readonly releaseBaseUrl?: string | null;
+  /** Content id of the engine bundle copied to `~/.cmux-engine/bundles/<id>` (bundle.ts). */
+  readonly bundleId?: string | null;
 }
+
+/**
+ * Readies the remote before launch and returns the runner to launch with. cmux uses it to copy
+ * the engine bundle for the host's OS and CPU over SSH (bundle.ts) and name it by content id.
+ */
+export type PrepareRemoteRunner = (input: {
+  readonly target: DesktopSshEnvironmentTarget;
+  readonly authOptions: SshAuth.SshAuthOptions;
+  readonly runner: RemoteEngineRunnerOptions | undefined;
+}) => Effect.Effect<
+  RemoteEngineRunnerOptions,
+  SshCommandError | SshInvalidTargetError | SshLaunchError,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+>;
 
 export interface SshEnvironmentManagerOptions {
   readonly resolveCliRunner?: Effect.Effect<RemoteEngineRunnerOptions>;
+  readonly prepareRemoteRunner?: PrepareRemoteRunner;
   // Identifies this install to the remote across edits of a connection; null when unknown.
   readonly resolveLauncherId?: Effect.Effect<string | null>;
 }
@@ -161,10 +171,7 @@ function sshRunnerLogFields(runner: RemoteEngineRunnerOptions | undefined) {
   if (runner?.nodeScriptPath?.trim()) {
     return { runner: "node-script", nodeScriptPath: runner.nodeScriptPath.trim() };
   }
-  if (runner?.archiveVersion?.trim()) {
-    return { runner: "archive", archiveVersion: runner.archiveVersion.trim() };
-  }
-  return { runner: "archive" };
+  return { runner: "bundle", bundleId: runner?.bundleId?.trim() || null };
 }
 
 interface SshAuthOperationInput<T> {
@@ -484,119 +491,21 @@ if [ -n "$ENGINE_NODE_SCRIPT_PATH" ]; then
   fi
   exec node "$ENGINE_NODE_SCRIPT_PATH" "$@"
 fi
-ENGINE_ARCHIVE_VERSION=@@ENGINE_ARCHIVE_VERSION@@
-if [ -z "$ENGINE_ARCHIVE_VERSION" ]; then
-  printf 'No cmux-engine release version was provided for the remote runtime.\\n' >&2
+# Bundle mode: the cmux app copied its engine bundle for this host's OS and CPU to
+# ~/.cmux-engine/bundles/<id> over SSH before this runner was written (see
+# packages/ssh/src/bundle.ts). The bundle carries its own Node, so the remote needs
+# no Node, npm, compiler or network access. There is no download fallback.
+ENGINE_BUNDLE_ID=@@ENGINE_BUNDLE_ID@@
+if [ -z "$ENGINE_BUNDLE_ID" ]; then
+  printf 'No cmux engine bundle was named for this host. Add this machine from the cmux app, which copies the engine here.\\n' >&2
   exit 1
 fi
-ENGINE_SYSTEM_EXECUTABLE="$(command -v cmux-engine 2>/dev/null || true)"
-if [ -n "$ENGINE_SYSTEM_EXECUTABLE" ] && ENGINE_SYSTEM_VERSION="$("$ENGINE_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$ENGINE_SYSTEM_VERSION" = "cmux-engine v$ENGINE_ARCHIVE_VERSION" ]; then
-  # A matching host-provided runtime supports platforms such as musl Linux,
-  # where the portable release archive cannot run.
-  exec "$ENGINE_SYSTEM_EXECUTABLE" "$@"
+ENGINE_BUNDLE_DIR="$HOME/.cmux-engine/bundles/$ENGINE_BUNDLE_ID"
+if [ "$(cat "$ENGINE_BUNDLE_DIR/.install-complete" 2>/dev/null || true)" != "$ENGINE_BUNDLE_ID" ]; then
+  printf 'The cmux engine bundle %s is not on this host. Add this machine again from the cmux app, which copies it here.\\n' "$ENGINE_BUNDLE_ID" >&2
+  exit 1
 fi
-# Self-contained release archive: no Node, npm, or compiler on the remote.
-# TODO(lane S): cmux has no public release feed. Replace this download with the engine bundle
-# the Mac pushes over SSH (engine/scripts/build-bundle.sh --target linux-x64|linux-arm64|darwin-*).
-# Until then the download runs only when ENGINE_RELEASE_BASE_URL (CMUX_ENGINE_RELEASE_BASE_URL) is set.
-# Unpacked into the pinned-runtime layout so \`cmux-engine service install\` reuses it.
-ENGINE_RELEASE_BASE_URL=@@ENGINE_RELEASE_BASE_URL@@
-ENGINE_RUNTIME_DIR="$HOME/.cmux-engine/runtime/versions/$ENGINE_ARCHIVE_VERSION"
-engine_runtime_ready() {
-  [ -x "$ENGINE_RUNTIME_DIR/cmux-engine" ] && [ "$(cat "$ENGINE_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$ENGINE_ARCHIVE_VERSION" ]
-}
-if ! engine_runtime_ready; then
-  mkdir -p "$HOME/.cmux-engine/runtime/versions"
-  ENGINE_LOCK="$HOME/.cmux-engine/runtime/versions/.$ENGINE_ARCHIVE_VERSION.install.lock"
-  # uutils mkdir can report success on EEXIST, so use shell noclobber.
-  # An empty lock gets a short grace period for its owner to publish a PID.
-  ENGINE_LOCK_WAITED=0
-  ENGINE_LOCK_UNOWNED=0
-  while ! (set -C; printf '%s\\n' "$$" > "$ENGINE_LOCK") 2>/dev/null; do
-    ENGINE_LOCK_OWNER="$(cat "$ENGINE_LOCK" 2>/dev/null || true)"
-    if [ -n "$ENGINE_LOCK_OWNER" ]; then
-      ENGINE_LOCK_UNOWNED=0
-      if ! kill -0 "$ENGINE_LOCK_OWNER" 2>/dev/null; then
-        rm -rf "$ENGINE_LOCK"
-        continue
-      fi
-    else
-      ENGINE_LOCK_UNOWNED=$((ENGINE_LOCK_UNOWNED + 1))
-      if [ "$ENGINE_LOCK_UNOWNED" -ge 5 ]; then
-        rm -rf "$ENGINE_LOCK"
-        continue
-      fi
-    fi
-    if [ "$ENGINE_LOCK_WAITED" -ge @@ENGINE_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then
-      printf 'Another cmux-engine %s installation has held %s for too long.\\n' "$ENGINE_ARCHIVE_VERSION" "$ENGINE_LOCK" >&2
-      exit 1
-    fi
-    sleep 1
-    ENGINE_LOCK_WAITED=$((ENGINE_LOCK_WAITED + 1))
-  done
-  trap 'rm -rf "$ENGINE_LOCK"' EXIT
-fi
-if ! engine_runtime_ready; then
-  # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.
-  case "$(uname -s) $(uname -m)" in
-    "Darwin arm64") ENGINE_PLATFORM_KEY="darwin-arm64" ;;
-    "Linux arm64" | "Linux aarch64") ENGINE_PLATFORM_KEY="linux-arm64" ;;
-    "Linux x86_64" | "Linux amd64") ENGINE_PLATFORM_KEY="linux-x64" ;;
-    *) printf 'Remote host %s has no cmux-engine release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1 ;;
-  esac
-  ENGINE_ARCHIVE="cmux-engine-$ENGINE_ARCHIVE_VERSION-$ENGINE_PLATFORM_KEY.tar.gz"
-  if ! command -v tar >/dev/null 2>&1; then
-    printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$ENGINE_ARCHIVE" >&2
-    exit 1
-  fi
-  if [ -z "$ENGINE_RELEASE_BASE_URL" ]; then
-    printf 'cmux-engine %s is not installed on this host. Add this machine from the cmux app, which copies it here.\\n' "$ENGINE_ARCHIVE_VERSION" >&2
-    exit 1
-  fi
-  ENGINE_STAGING="$(mktemp -d "$HOME/.cmux-engine/runtime/versions/.staging-XXXXXX")"
-  trap 'rm -rf "$ENGINE_STAGING" "$ENGINE_LOCK"' EXIT
-  engine_fetch() {
-    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
-    elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
-    else printf 'Remote host needs curl or wget to download %s.\\n' "$ENGINE_ARCHIVE" >&2; exit 1
-    fi || {
-      printf 'Could not download cmux-engine %s from %s. Add this machine again from the cmux app, which copies cmux-engine %s to it.\\n' "$ENGINE_ARCHIVE_VERSION" "$1" "$ENGINE_ARCHIVE_VERSION" >&2
-      exit 1
-    }
-  }
-  engine_fetch "$ENGINE_RELEASE_BASE_URL/v$ENGINE_ARCHIVE_VERSION/SHA256SUMS" "$ENGINE_STAGING/SHA256SUMS" @@ENGINE_ARCHIVE_CHECKSUMS_SECONDS@@
-  engine_fetch "$ENGINE_RELEASE_BASE_URL/v$ENGINE_ARCHIVE_VERSION/$ENGINE_ARCHIVE" "$ENGINE_STAGING/$ENGINE_ARCHIVE" @@ENGINE_ARCHIVE_DOWNLOAD_SECONDS@@
-  ENGINE_EXPECTED="$(grep " \\*\\{0,1\\}$ENGINE_ARCHIVE$" "$ENGINE_STAGING/SHA256SUMS" | cut -d' ' -f1)"
-  if command -v sha256sum >/dev/null 2>&1; then
-    ENGINE_ACTUAL="$(sha256sum < "$ENGINE_STAGING/$ENGINE_ARCHIVE" | cut -d' ' -f1)"
-  else
-    ENGINE_ACTUAL="$(shasum -a 256 < "$ENGINE_STAGING/$ENGINE_ARCHIVE" | cut -d' ' -f1)"
-  fi
-  if [ -z "$ENGINE_EXPECTED" ] || [ "$ENGINE_ACTUAL" != "$ENGINE_EXPECTED" ]; then
-    printf 'Checksum mismatch for %s.\\n' "$ENGINE_ARCHIVE" >&2; exit 1
-  fi
-  if ! ENGINE_TAR_ERROR="$(tar -xzf "$ENGINE_STAGING/$ENGINE_ARCHIVE" -C "$ENGINE_STAGING" --strip-components=1 2>&1)"; then
-    # Some tars (BusyBox) gunzip internally, so gzip is only blamed once extraction fails.
-    if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$ENGINE_TAR_ERROR" >&2
-    else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\n' "$ENGINE_ARCHIVE" >&2
-    fi
-    exit 1
-  fi
-  rm -f "$ENGINE_STAGING/$ENGINE_ARCHIVE" "$ENGINE_STAGING/SHA256SUMS"
-  # Prove the binary runs here (libc, arch) before marking it ready, or every
-  # later launch would exec a broken install instead of retrying.
-  if ! "$ENGINE_STAGING/cmux-engine" --version >/dev/null 2>&1; then
-    printf 'The cmux-engine %s executable does not run on this host.\\n' "$ENGINE_ARCHIVE_VERSION" >&2; exit 1
-  fi
-  printf '%s\\n' "$ENGINE_ARCHIVE_VERSION" > "$ENGINE_STAGING/.install-complete"
-  rm -rf "$ENGINE_RUNTIME_DIR"
-  mv "$ENGINE_STAGING" "$ENGINE_RUNTIME_DIR"
-fi
-if [ -n "\${ENGINE_LOCK:-}" ]; then
-  rm -rf "$ENGINE_LOCK"
-  trap - EXIT
-fi
-exec "$ENGINE_RUNTIME_DIR/cmux-engine" "$@"
+exec "$ENGINE_BUNDLE_DIR/node" "$ENGINE_BUNDLE_DIR/server/bin.mjs" "$@"
 `;
 
 // kill -0 also passes for a zombie, a reused PID and, on Linux, a thread ID,
@@ -654,11 +563,11 @@ cat >"$RUNNER_NEXT" <<'SH'
 @@ENGINE_RUNNER_SCRIPT@@
 SH
 chmod 700 "$RUNNER_NEXT"
-ENGINE_ARCHIVE_MODE=@@ENGINE_ARCHIVE_MODE@@
-if [ "$ENGINE_ARCHIVE_MODE" = "1" ]; then
-  # The archive ships the helpers below inside the executable; the remote
-  # needs no Node at all. Resolving the runner once here also downloads the
-  # archive before the port and readiness probes rely on it.
+ENGINE_BUNDLE_MODE=@@ENGINE_BUNDLE_MODE@@
+if [ "$ENGINE_BUNDLE_MODE" = "1" ]; then
+  # The bundle's server ships the helpers below (__ssh-helper) and its own
+  # Node; the remote needs no Node at all. Running the runner once here fails
+  # early when the bundle is missing, before the port and readiness probes.
   "$RUNNER_NEXT" --version >/dev/null
 elif ! ensure_remote_node_path; then
   if ! command -v node >/dev/null 2>&1; then
@@ -724,7 +633,7 @@ elif [ -n "$LAUNCHER_ID" ]; then
   printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
 fi
 pick_port() {
-  if [ "$ENGINE_ARCHIVE_MODE" = "1" ]; then
+  if [ "$ENGINE_BUNDLE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@ENGINE_DEFAULT_REMOTE_PORT@@" "@@ENGINE_REMOTE_PORT_SCAN_WINDOW@@"
     return
   fi
@@ -733,7 +642,7 @@ pick_port() {
 NODE
 }
 wait_ready() {
-  if [ "$ENGINE_ARCHIVE_MODE" = "1" ]; then
+  if [ "$ENGINE_BUNDLE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@ENGINE_READY_PROBE_TIMEOUT_MS@@"
     return
   fi
@@ -759,7 +668,7 @@ server_running() {
 }
 # An older client replacing a same-or-newer server would run below the database's migrations.
 keeps_running_server() {
-  [ "$ENGINE_ARCHIVE_MODE" = "1" ] &&
+  [ "$ENGINE_BUNDLE_MODE" = "1" ] &&
     "$RUNNER_FILE" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null 2>&1
 }
 @@ENGINE_MANAGED_SERVER_RUNNING_SCRIPT@@
@@ -777,7 +686,7 @@ managed_server_stopping() {
 # before it starts a server, between two of them during its own update, until
 # it stops or idles behind another server.
 home_owned() {
-  if [ "$ENGINE_ARCHIVE_MODE" = "1" ]; then
+  if [ "$ENGINE_BUNDLE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" 2>/dev/null
     return
   fi
@@ -806,7 +715,7 @@ process.exitCode =
 NODE
 }
 resolve_default_runtime_port() {
-  if [ "$ENGINE_ARCHIVE_MODE" = "1" ]; then
+  if [ "$ENGINE_BUNDLE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
     return
   fi
@@ -833,7 +742,7 @@ NODE
 }
 # This script ships with the SSH client; older clients do not honor this marker.
 update_remaining() {
-  if [ "$ENGINE_ARCHIVE_MODE" = "1" ]; then
+  if [ "$ENGINE_BUNDLE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@ENGINE_UPDATE_MARKER_FILE@@"
     return
   fi
@@ -1028,7 +937,7 @@ done
 if [ -z "$REMOTE_PORT" ]; then
   REMOTE_PORT="$(pick_port)" || true
   if [ -z "$REMOTE_PORT" ]; then
-    if [ "$ENGINE_ARCHIVE_MODE" = "1" ]; then
+    if [ "$ENGINE_BUNDLE_MODE" = "1" ]; then
       printf 'Failed to find an available port on the remote host.\\n' >&2
     else
       printf 'Failed to find an available port on the remote host. Ensure node is available on PATH.\\n' >&2
@@ -1141,51 +1050,40 @@ if [ -f "$LOG_FILE" ]; then
 fi
 `;
 
-export class SshInvalidArchiveVersionError extends Schema.TaggedError<SshInvalidArchiveVersionError>()(
-  "SshInvalidArchiveVersionError",
-  { archiveVersion: Schema.String },
+// Bundle ids become a directory name in remote shell scripts, so only lowercase hex passes.
+const BUNDLE_ID_PATTERN = /^[0-9a-f]{16,64}$/u;
+
+export class SshInvalidBundleIdError extends Schema.TaggedError<SshInvalidBundleIdError>()(
+  "SshInvalidBundleIdError",
+  { bundleId: Schema.String },
 ) {
   override get message(): string {
-    return `'${this.archiveVersion}' is not an exact cmux-engine version and cannot name a runtime directory.`;
+    return `'${this.bundleId}' is not a cmux engine bundle id.`;
   }
 }
-
-// The version becomes a directory name the runner removes and recreates, so
-// it must be one exact SemVer segment: no separators, no `..`, no shell
-// metacharacters beyond what SemVer allows.
-const EXACT_ARCHIVE_VERSION =
-  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 
 export class SshMissingRunnerError extends Schema.TaggedError<SshMissingRunnerError>()(
   "SshMissingRunnerError",
   {},
 ) {
   override get message(): string {
-    return "A remote cmux-engine runner needs an archive version or a node script path.";
+    return "A remote cmux-engine runner needs an engine bundle id or a node script path.";
   }
 }
 
 export function buildRemoteEngineRunnerScript(input?: RemoteEngineRunnerOptions): string {
   const nodeScriptPath = input?.nodeScriptPath?.trim() || "";
-  const archiveVersion = input?.archiveVersion?.trim() || "";
-  if (nodeScriptPath === "" && archiveVersion === "") {
+  const bundleId = input?.bundleId?.trim() || "";
+  if (nodeScriptPath === "" && bundleId === "") {
     throw new SshMissingRunnerError();
   }
-  if (archiveVersion !== "" && !EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
-    throw new SshInvalidArchiveVersionError({ archiveVersion });
+  if (bundleId !== "" && !BUNDLE_ID_PATTERN.test(bundleId)) {
+    throw new SshInvalidBundleIdError({ bundleId });
   }
-  const releaseBaseUrl = cliReleaseDownloadBaseUrl("", input?.releaseBaseUrl ?? undefined).replace(
-    /\/v$/u,
-    "",
-  );
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       ENGINE_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
-      ENGINE_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
-      ENGINE_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
-      ENGINE_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
-      ENGINE_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
-      ENGINE_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),
+      ENGINE_BUNDLE_ID: shellSingleQuote(bundleId),
       ENGINE_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
     }),
   );
@@ -1205,7 +1103,7 @@ export function buildRemoteLaunchScript(input?: RemoteEngineRunnerOptions): stri
     ENGINE_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
     ENGINE_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
     ENGINE_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
-    ENGINE_ARCHIVE_MODE: isNodeScriptRunner(input) ? "0" : "1",
+    ENGINE_BUNDLE_MODE: isNodeScriptRunner(input) ? "0" : "1",
     ENGINE_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
     ENGINE_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteEngineRunnerScript(input)),
     ENGINE_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
@@ -1284,7 +1182,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
       stdin: buildRemoteLaunchScript(runner),
       timeoutMs: isNodeScriptRunner(runner)
         ? REMOTE_LAUNCH_TIMEOUT_MS
-        : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
+        : REMOTE_BUNDLE_LAUNCH_TIMEOUT_MS,
       ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
       ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
       ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
@@ -1343,7 +1241,7 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   const result = yield* runSshCommand(target, {
     remoteCommandArgs: remoteLoginShellArgs(),
     stdin: buildRemotePairingScript(stateKey, runner),
-    ...(isNodeScriptRunner(runner) ? {} : { timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS }),
+    ...(isNodeScriptRunner(runner) ? {} : { timeoutMs: REMOTE_BUNDLE_LAUNCH_TIMEOUT_MS }),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
@@ -1828,6 +1726,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const targetLocks = yield* KeyedLock.make<string>();
   const authSecrets = new Map<string, string>();
   const resolveLauncherId = options.resolveLauncherId ?? Effect.succeed(null);
+  // The runner each live tunnel's server was launched with, so pairing runs the same bundle.
+  const preparedRunners = new Map<string, RemoteEngineRunnerOptions>();
 
   // Keep one lock per target so reconnect cannot reuse a server while stop is pending.
   const withTargetLock = Effect.fn("ssh/tunnel.withTargetLock")(function* <A, E, R>(
@@ -2020,11 +1920,22 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key: input.key,
     });
     const launcherId = yield* resolveLauncherId;
+    const prepare = options.prepareRemoteRunner;
+    const runner =
+      prepare === undefined
+        ? input.runner
+        : yield* runWithSshAuth({
+            key: input.key,
+            target: input.resolvedTarget,
+            operation: (authOptions) =>
+              prepare({ target: input.resolvedTarget, authOptions, runner: input.runner }),
+          });
+    if (runner !== undefined) preparedRunners.set(input.key, runner);
     const remoteLaunch = yield* runWithSshAuth({
       key: input.key,
       target: input.resolvedTarget,
       operation: (authOptions) =>
-        launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
+        launchOrReuseRemoteServer(input.resolvedTarget, authOptions, runner, launcherId),
     });
     const remotePort = remoteLaunch.remotePort;
     yield* Effect.logDebug("ssh.environment.remotePort.ready", {
@@ -2292,7 +2203,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
               key,
               target: entry.target,
               operation: (authOptions) =>
-                issueRemotePairingToken(entry.target, authOptions, runner),
+                issueRemotePairingToken(
+                  entry.target,
+                  authOptions,
+                  preparedRunners.get(key) ?? runner,
+                ),
             }).pipe(
               Effect.onExit((exit) =>
                 Exit.isFailure(exit) && claim !== undefined

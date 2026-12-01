@@ -174,7 +174,7 @@ const decodeGithubReleaseIndex = Schema.decodeUnknownEffect(
 const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_github_release_assets")(
   function* (httpClient: HttpClient.HttpClient, version: string, githubToken: string) {
     const tag = `v${version}`;
-    // TODO(lane S): cmux has no public release feed; runtimes come from the app's engine bundle.
+    // cmux has no public release feed; SSH hosts get the app's engine bundle over SSH instead.
     if (!CLI_RELEASE_INDEX_AVAILABLE) {
       return yield* new PinnedRuntimeInstallError({ step: "listing cmux-engine releases (no feed)" });
     }
