@@ -1,4 +1,3 @@
-import CmuxMobileTransport
 import Foundation
 
 /// The account-wide Mac discovery loop (`GET /me/macs`) on an injected clock:
@@ -35,11 +34,6 @@ final class MacDiscoveryPoll {
     nonisolated static let fastWaitingLooks = 15
 
     private let clock: any Clock<Duration>
-    /// How many times longer each wait is (``QuietRetry/pollFactor(cost:)`` on a paid
-    /// path when ``QuietRetry`` is on; 1 otherwise). Read after every look.
-    var waitFactor: @MainActor () -> Int = {
-        QuietRetry.isOn ? QuietRetry.pollFactor(cost: PathCost.current) : 1
-    }
     /// One look; nil once its owner is gone.
     private var look: (@MainActor () async -> Look?)?
     private var task: Task<Void, Never>?
@@ -155,9 +149,8 @@ final class MacDiscoveryPoll {
         }
         wakeLooks = byWake ? wakeLooks + 1 : 0
         phase = .spacing
-        let factor = max(waitFactor(), 1)
-        let delay = Self.delay(waitingLooks: waitingLooks, failedLooks: failedLooks) * factor
-        let spacing = min(delay, Self.wakeSpacing(wakeLooks: wakeLooks, failedLooks: failedLooks) * factor)
+        let delay = Self.delay(waitingLooks: waitingLooks, failedLooks: failedLooks)
+        let spacing = min(delay, Self.wakeSpacing(wakeLooks: wakeLooks, failedLooks: failedLooks))
         return (spacing: spacing, rest: delay - spacing)
     }
 

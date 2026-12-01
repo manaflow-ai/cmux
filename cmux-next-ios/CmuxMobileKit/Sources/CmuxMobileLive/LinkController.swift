@@ -178,9 +178,6 @@ public final class LinkController {
         if UserDefaults.standard.bool(forKey: LinkMachine.fastForegroundRetryKey) {
             machine.useFastForegroundRetry(seed: UInt64.random(in: .min ... .max))
         }
-        machine.quietRetry = QuietRetry.isOn
-        // Phones on one cell do not redial in step.
-        if machine.quietRetry { machine.jitterSeed = UInt64.random(in: .min ... .max) }
         self.dialer = dialer
         self.clock = clock
         self.beat = beat
@@ -316,7 +313,6 @@ public final class LinkController {
             log.info("park lapsed while away")
             _ = machine.handle(.parkLapsed)
         }
-        machine.pathCost = PathCost.current
         let effects = machine.handle(event)
         switch event {
         case .linkDropped(_, let reason), .probeFailed(_, let reason):
