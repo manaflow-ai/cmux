@@ -17,7 +17,9 @@ case "$(echo "$names" | tr '[:upper:] ' '[:lower:]-')" in
     exit 3 ;;
 esac
 git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
-tag="connchaos"
+# One tag per worker account: reload.sh logs to /tmp/cmux-reload-<tag>.log, and a log left by another account's step on
+# the same Mac cannot be truncated ("Permission denied", step 51d993383536), which ended the run before any case.
+tag="connchaos$(id -u)"
 out="$(pwd)/artifacts/agent-conn-chaos"
 mkdir -p "$out"
 suite_args=()

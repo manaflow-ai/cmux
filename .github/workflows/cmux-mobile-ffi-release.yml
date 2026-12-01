@@ -88,7 +88,7 @@ jobs:
     # with a build to publish: called by the build's release job, or dispatched.
     if: ${{ github.ref == 'refs/heads/feat-cmux-next' && inputs.source != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     # Never cancelled: two runs of one commit publish one at a time, so the
     # second sees the first's release and checks its checksum.
     concurrency:
@@ -168,6 +168,13 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
+          # The new tag's tree differs in .github/workflows from the default
+          # branch (feat-cmux-next always does), so POST /releases needs
+          # workflows:write too, as app-ffi-release.yml mints. Without it every
+          # create answered HTTP 504 (runs 46413298976, 46428066208), while
+          # app-ffi-release at the same commit 3787227 (run 46413294985), same
+          # App, minted workflows:write and published.
+          permission-workflows: write
 
       - name: Create the release (never overwrite)
         env:
@@ -201,6 +208,24 @@ jobs:
               exit 1
             fi
             if [[ "$exists" == 1 ]]; then
+              # A create that answered 5xx can leave the release made with some
+              # assets missing: upload only the missing ones (never --clobber),
+              # then check the archive's checksum.
+              have="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+              missing=()
+              for f in CmuxMobileFFIFFI.xcframework.zip CmuxMobileFFI.swift SHA256SUMS SOURCE_SHA; do
+                grep -qxF "$f" <<<"$have" || missing+=("$assets/$f")
+              done
+              if (( ${#missing[@]} )); then
+                echo "release $TAG lacks ${#missing[@]} asset(s); uploading them"
+                if ! gh release upload "$TAG" ${missing[@]+"${missing[@]}"}; then
+                  [[ "$create" == 4 ]] && { echo "::error title=Publish by hand::could not upload the missing assets of $TAG. Publish by hand: $HAND_PUBLISH"; exit 1; }
+                  wait_s=$(( 30 * create + RANDOM % 30 ))
+                  echo "upload $create to release $TAG failed; reading it again in ${wait_s}s"
+                  sleep "$wait_s"
+                  continue
+                fi
+              fi
               existing="$(mktemp -d)"
               gh release download "$TAG" --pattern "CmuxMobileFFIFFI.xcframework.zip" --dir "$existing"
               published="$(sha256sum "$existing/CmuxMobileFFIFFI.xcframework.zip" | awk '{print $1}')"
@@ -218,11 +243,14 @@ jobs:
               break
             fi
             if [[ "$create" == 4 ]]; then
-              echo "::error title=Publish by hand::the release App token could not create release $TAG after 4 tries (see the gh errors above). Publish by hand: $HAND_PUBLISH"
+              echo "::error title=Publish by hand::the release App token could not create release $TAG after 4 tries (see the gh errors above). A 504 on every try has meant a token missing a permission (#69967), not a slow GitHub. Publish by hand: $HAND_PUBLISH"
               exit 1
             fi
-            echo "create $create of release $TAG failed; reading it again in $((create * 20))s"
-            sleep $((create * 20))
+            # Jittered and growing (about 30-60s, 60-90s, 90-120s: up to ~4.5 min
+            # in all), so a GitHub 5xx spell has time to pass.
+            wait_s=$(( 30 * create + RANDOM % 30 ))
+            echo "create $create of release $TAG failed; reading it again in ${wait_s}s"
+            sleep "$wait_s"
           done
           echo "release: https://github.com/$GH_REPO/releases/tag/$TAG"
 
@@ -255,7 +283,7 @@ jobs:
           found=""
           for attempt in 1 2 3 4 5 6; do
             rm -f "$check/archive.zip"
-            if curl -fsSL -o "$check/archive.zip" "$url" 2>"$check/read.err"; then found=1; break; fi
+            if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$check/archive.zip" "$url" 2>"$check/read.err"; then found=1; break; fi
             echo "read $attempt of $url failed: $(tr '\n' ' ' < "$check/read.err")"
             [[ "$attempt" == 6 ]] || sleep 10
           done
