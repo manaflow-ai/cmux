@@ -3400,6 +3400,7 @@ function ComposerFrame({
         chat={snapshot.summary?.sessionId || sessionId}
         queue={snapshot.queue}
         paused={snapshot.summary?.queuePaused === true}
+        running={running}
         canSteer={snapshot.summary?.steering !== false}
         hasRunningSubagents={hasRunningSubagents}
         {...(snapshot.summary?.rateLimitedUntil ? { heldUntil: snapshot.summary.rateLimitedUntil } : {})}

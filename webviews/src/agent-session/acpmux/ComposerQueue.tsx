@@ -231,6 +231,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   pauseReason,
   pauseSaid = false,
   heldUntil,
+  running = true,
   canSteer = true,
   hasRunningSubagents = false,
   t,
@@ -259,9 +260,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   /// The account's rate limit holds every turn until this time (Unix ms, `rateLimitedUntil`): what
   /// was sent meanwhile waits here, and the note says until when instead of leaving it unsaid.
   heldUntil?: number;
+  /// Whether a turn is currently running in this chat. While idle (e.g. queue paused after an
+  /// error or stop), the row action sends immediately with no running turn to interrupt or steer,
+  /// so it labels itself "Send now" with no stop-turn tooltip.
+  running?: boolean;
   /// Whether the running harness takes a mid-turn steer (`summary.steering !== false`). When false
-  /// (Antigravity, Gemini), clicking the row action cancels the running turn and sends next, so the
-  /// button labels itself "Stop & send" instead of "Steer".
+  /// (Antigravity, Gemini) while a turn runs, clicking the row action cancels the running turn and
+  /// sends next, so the button labels itself "Stop & send" instead of "Steer".
   canSteer?: boolean;
   /// Whether subagents are actively running in this chat: on a non-steering harness, stopping the
   /// turn cancels them too, so the Stop & send tooltip warns about running subagents.
@@ -981,10 +986,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           },
         ]
       : [];
-  const sendNowLabel = t(canSteer ? "composer.queueSteer" : "composer.queueStopAndSend");
-  const sendNowTitle = canSteer
-    ? undefined
-    : t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip");
+  const willStopTurn = running && !canSteer;
+  const sendNowLabel = t(!running ? "steer.sendNow" : canSteer ? "composer.queueSteer" : "composer.queueStopAndSend");
+  const sendNowTitle = willStopTurn
+    ? t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip")
+    : undefined;
   const menu = (entry: QueuedEntry, index: number): ContextMenuItem[] =>
     theirs(entry)
       ? []
@@ -1042,7 +1048,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             type="button"
             className="acpmux-queued-action acpmux-queued-steer"
             data-action="steer"
-            data-interrupt={!canSteer || undefined}
+            data-interrupt={willStopTurn || undefined}
             aria-label={sendNowLabel}
             title={sendNowTitle}
             onClick={() => sendNow?.(entry)}
