@@ -15,8 +15,8 @@ extension AcpmuxHub {
     /// The open chats and the last event each holds, for a `catch-up` request (each once).
     func catchUpChats() -> [(sessionID: String, lastSeq: Int)] {
         var seen = Set<String>()
-        let open = liveSources.compactMap { source in
-            seen.insert(source.sessionID).inserted ? (source.sessionID, source.heldSeq) : nil
+        let open: [(sessionID: String, lastSeq: Int)] = liveSources.compactMap { source in
+            seen.insert(source.sessionID).inserted ? (sessionID: source.sessionID, lastSeq: source.heldSeq) : nil
         }
         #if canImport(CmuxMobileLinkFFI)
         // The chats kept fresh off screen: the shown ones, then the most recently active open
@@ -28,7 +28,7 @@ extension AcpmuxHub {
         let recent = open.map(\.sessionID).sorted { (order[$0] ?? .max) < (order[$1] ?? .max) }
         let kept = surfaceFreshnessBackgroundChats(recentFirst: recent, pinned: shown)
         let held = Dictionary(open.map { ($0.sessionID, $0.lastSeq) }, uniquingKeysWith: { first, _ in first })
-        return kept.compactMap { id in held[id].map { (id, $0) } }
+        return kept.compactMap { id in held[id].map { (sessionID: id, lastSeq: $0) } }
         #else
         return open
         #endif
