@@ -12,3 +12,4 @@ packages/*/dist
 .pnpm-store/
 # build-bundle.sh output
 /out/
+/.bundle-cache/
