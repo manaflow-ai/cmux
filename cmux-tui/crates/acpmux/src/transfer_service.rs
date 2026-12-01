@@ -18,6 +18,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::hub::transfer_pull::{MAX_FRAME, PageSource, TransferDial};
 use crate::hub::{Hub, transfer_park};
+#[cfg(test)]
+use crate::hub_carrier::{CAPACITY_WAITS, capacity_refusal, dial_past_capacity};
 use crate::hub_carrier::{CircuitLane, CircuitService, HubStream, ServiceRefusal, TransferGate};
 use crate::rpc::RpcError;
 
@@ -52,6 +54,8 @@ pub async fn read_frame<R: AsyncRead + Unpin>(io: &mut R) -> Option<Value> {
 /// (`hub/transfer_park.rs`); a circuit that closes before that answer leaves the move unknown.
 pub async fn serve_pages<S: AsyncRead + AsyncWrite + Unpin>(hub: &Arc<Hub>, from: &str, mut io: S) {
     let mut answering: Option<(String, Answer)> = None;
+    // The move this circuit answered (`moved`): its target tells its listing after.
+    let mut moved_id: Option<String> = None;
     while let Some(request) = read_frame(&mut io).await {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let method = request.get("method").and_then(Value::as_str).unwrap_or("");
@@ -66,7 +70,15 @@ pub async fn serve_pages<S: AsyncRead + AsyncWrite + Unpin>(hub: &Arc<Hub>, from
                 }
                 Parked::Answered(answered) => answered,
             },
-            "moved" => transfer_park::take_moved(&mut answering, &params),
+            "moved" => {
+                let id = answering.as_ref().map(|(id, _)| id.clone());
+                let took = transfer_park::take_moved(&mut answering, &params);
+                if took.is_ok() {
+                    moved_id = id;
+                }
+                took
+            }
+            "listed" => transfer_park::note_listed(from, moved_id.as_deref(), &params),
             _ => hub.transfer_source_page(from, method, &params).await,
         };
         let answer = match answered {
@@ -145,7 +157,9 @@ impl TransferGate for ConfiguredTransferGate {
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         // Beside the carrier's handshake (the platform's list of this person's machines): this
         // machine's own read of the hub's book must list the dialer too.
-        if hub.mesh_book_machine(from).is_none() {
+        // A miss in the last read asks for a fresh one first: the source may have restarted or
+        // joined after it (`Hub::mesh_book_find_fresh`).
+        if hub.mesh_book_machine_fresh(from).await.is_none() {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account",
@@ -156,9 +170,29 @@ impl TransferGate for ConfiguredTransferGate {
 
     async fn serve(&self, from: String, io: tokio::io::DuplexStream) {
         if let Some(hub) = self.hub.upgrade() {
+            warm_return(&hub, &from);
             serve_pages(&hub, &from, io).await;
         }
     }
+}
+
+/// A machine that pulls a move's pages from this one may send the chat back: its return move
+/// has this machine dial it on the same lane. Every circuit is opened by its dialer only
+/// (`hub_carrier_mux.rs`), so that dial found no circuit and set one up inside the move, the
+/// 2026-12-01 00:48Z probe's return pre-copy 1950 ms against the outbound one's 1296. Opened
+/// now in the background (not held: it idles out as any), the return dial rides it.
+fn warm_return(hub: &Arc<Hub>, from: &str) {
+    let Some(carrier) = hub.hub_carrier.get() else { return };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    let lane = CircuitLane::of(CircuitService::TransferSource);
+    let from = from.to_owned();
+    runtime.spawn(async move {
+        match carrier.warm_circuit(&from, lane).await {
+            Ok(Some(_)) => tracing::debug!(daemon = from, "transfer: warmed the return circuit"),
+            Ok(None) => {}
+            Err(e) => tracing::debug!(daemon = from, "transfer: no return circuit: {e}"),
+        }
+    });
 }
 
 /// The page requests of one circuit, from the target's side.
@@ -225,105 +259,16 @@ impl TransferDial for CarrierDial {
             let hub = self.hub.upgrade().ok_or("stopping")?;
             let carrier =
                 hub.hub_carrier.get().ok_or("this daemon's hub carrier is not running")?;
-            // The slot hands out an owned carrier; both closures borrow it, as they run again.
-            let carrier = &carrier;
-            let stream: HubStream = dial_past_capacity(
-                move || carrier.dial_service(daemon, CircuitService::TransferSource),
-                move || async move {
-                    // The pair's cheap kept circuit, when open, carries the pages as one more
-                    // stream: the relay allocates nothing for it.
-                    if !carrier.kept_live(daemon, CircuitLane::Cheap) {
-                        return None;
-                    }
-                    Some(
-                        carrier
-                            .dial_service_on(
-                                daemon,
-                                CircuitService::TransferSource,
-                                CircuitLane::Cheap,
-                            )
-                            .await,
-                    )
-                },
-                &CAPACITY_WAITS,
-            )
-            .await?;
+            // A relay capacity refusal is waited out in the carrier's own dial, which first rides
+            // the pair's open cheap kept circuit (`hub_carrier_capacity.rs`
+            // `dial_service_report_early`).
+            let stream: HubStream =
+                carrier.dial_service(daemon, CircuitService::TransferSource).await?;
             Ok(Box::new(CircuitPages::new(stream)) as Box<dyn PageSource>)
         })
     }
 }
 
-/// How a relay words a circuit it refused for the far machine's slot capacity: the slot's circuit
-/// quota or its allocation rate (relay `abuse.rs`, code `slot-circuit-capacity`), or a busy slot
-/// (`slot-busy`). The relay marks both retryable; a lease, a pending join or the minute's window
-/// frees room within seconds.
-const CAPACITY_CODES: [&str; 2] = ["(relay code slot-circuit-capacity)", "(relay code slot-busy)"];
-
-/// The waits between a move's tries to dial its source while the relay answers with a capacity
-/// refusal: about 16 s in all, inside the move's own wait (`hub/transfer_pull.rs` `MOVE_WAIT`).
-/// Before, the first refusal failed the move (`transfer.unreachable: ... slot-circuit-capacity`,
-/// a lane VM's round-trip probe, 2026-11-27).
-pub(crate) const CAPACITY_WAITS: [Duration; 6] = [
-    Duration::from_millis(250),
-    Duration::from_millis(500),
-    Duration::from_secs(1),
-    Duration::from_secs(2),
-    Duration::from_secs(4),
-    Duration::from_secs(8),
-];
-
-/// Whether `error` is the relay's capacity refusal ([`CAPACITY_CODES`]).
-pub(crate) fn capacity_refusal(error: &str) -> bool {
-    CAPACITY_CODES.iter().any(|code| error.contains(code))
-}
-
-/// `dial`, and on a capacity refusal ([`capacity_refusal`]): first `kept`, a stream on a kept
-/// circuit already open (None: there is none), then `dial` again after each of `waits`. Any other
-/// error is the dial's answer at once. A refusal past the last wait says how long it was retried.
-pub(crate) async fn dial_past_capacity<T, D, DF, K, KF>(
-    mut dial: D,
-    mut kept: K,
-    waits: &[Duration],
-) -> Result<T, String>
-where
-    D: FnMut() -> DF,
-    DF: std::future::Future<Output = Result<T, String>>,
-    K: FnMut() -> KF,
-    KF: std::future::Future<Output = Option<Result<T, String>>>,
-{
-    let mut waited = Duration::ZERO;
-    let mut waits = waits.iter();
-    loop {
-        let error = match dial().await {
-            Ok(stream) => return Ok(stream),
-            Err(error) if capacity_refusal(&error) => error,
-            Err(error) => return Err(error),
-        };
-        match kept().await {
-            Some(Ok(stream)) => {
-                tracing::info!(
-                    "transfer: the relay refused a circuit for capacity ({error}); the pages ride \
-                     the kept circuit"
-                );
-                return Ok(stream);
-            }
-            Some(Err(why)) => {
-                tracing::debug!("transfer: the kept circuit took no pages stream: {why}");
-            }
-            None => {}
-        }
-        let Some(wait) = waits.next() else {
-            return Err(format!(
-                "{error}; refused again after {} ms of retries",
-                waited.as_millis()
-            ));
-        };
-        tracing::info!("transfer: the relay refused a circuit for capacity; again in {wait:?}");
-        tokio::time::sleep(*wait).await;
-        waited += *wait;
-    }
-}
-
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "transfer_service_tests.rs"]
 mod tests;

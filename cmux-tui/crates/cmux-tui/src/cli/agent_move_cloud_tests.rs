@@ -20,6 +20,7 @@ fn facts(machines: &[CloudMachine]) -> Facts {
         chats: Some(chats),
         signed_in: Some(true),
         loaded: true,
+        unread: None,
         machines: Some(machines.to_vec()),
     }
 }
@@ -79,6 +80,28 @@ fn cloud_with_no_machine_names_the_command_that_makes_one() {
     let refusal = route("vm:vm-9", None, LOCAL_CHAT, &facts(&one)).unwrap_err();
     assert_eq!(refusal.code, "cloud.machine_unknown");
     assert!(refusal.message.contains("brave-otter (vm-1)"), "{}", refusal.message);
+}
+
+/// "stop having unreliable machines": a named machine missing from an unloaded or failed list
+/// is unread, never `cloud.machine_unknown`.
+#[test]
+fn a_named_machine_missing_from_a_degraded_list_is_unread_not_unknown() {
+    let one = [machine("vm-1", "brave-otter")];
+    let mut unloaded = facts(&one);
+    unloaded.loaded = false;
+    assert_eq!(code(route("vm:vm-9", None, LOCAL_CHAT, &unloaded)), "cloud.list_unread");
+    let mut out = Facts::default();
+    read_list(
+        &json!({"account": {"signed_in": true}, "loaded": true, "last_error": "HTTP 503",
+                "machines": [{"id": "vm-1", "title": "brave-otter"}]}),
+        &mut out,
+    );
+    out.chats = facts(&one).chats;
+    let refusal = route("vm:vm-9", None, LOCAL_CHAT, &out).unwrap_err();
+    assert_eq!(refusal.code, "cloud.list_unread");
+    assert!(refusal.message.contains("HTTP 503"), "{}", refusal.message);
+    // Still found when listed, degraded or not.
+    assert!(route("vm:vm-1", None, LOCAL_CHAT, &out).is_ok());
 }
 
 #[test]
@@ -258,4 +281,15 @@ fn a_not_run_first_reply_is_not_still_running() {
     let error = json!({"code": "timeout", "data": {"not_run": true}});
     assert!(has_not_run(&error));
     assert!(!still_running(&error));
+}
+
+#[test]
+fn all_to_here_picks_only_the_chats_on_cloud() {
+    let facts = facts(&[machine("vm-1", "dev")]);
+    let sessions = cloud_sessions(&facts);
+    assert_eq!(sessions, [CLOUD_CHAT]);
+    let routes: Vec<_> =
+        sessions.iter().map(|s| route("local", None, s, &facts).expect("a route")).collect();
+    assert!(matches!(&routes[0], Route::BringBack { machine, .. } if machine.id == "vm-1"));
+    assert!(cloud_sessions(&Facts::default()).is_empty(), "no app: acpmux's --all-idle");
 }

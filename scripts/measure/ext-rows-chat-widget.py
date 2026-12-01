@@ -23,6 +23,7 @@ import shlex
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 
@@ -30,6 +31,9 @@ ROOT = Path(__file__).resolve().parents[2]
 CUSTOMIZE_APP = "local/customize"
 HARNESS_ID = "rows-chat-widget-drawn"
 WIDGET_INTERFACE = "cmux.chat.widget/1"
+# How long the show asks for the opened workspace, and how often (chat-open-bench.py waits 15 s too).
+SHOW_WAIT_S = 15
+SHOW_POLL_S = 0.05
 
 
 def prepare_test_copy_config(config: Path) -> dict:
@@ -134,7 +138,9 @@ def _start_transcript(ctx) -> dict:
     sock = _acpmux_socket(ctx)
     if not sock:
         return {"ok": False, "harness": added, "error": "the side copy's acpmux socket was not found"}
-    env = os.environ | {"ACPMUX_SOCKET": sock, "HOME": str(ctx.work / "chat-widget-home")}
+    # The socket with its daemon's own ACPMUX_HOME: alone, the CLI would pair it with chat-widget-home's and refuse.
+    bench = _load("chat_widget_bench_memory", ROOT / "scripts/cmux-next/bench_memory.py")
+    env = bench.acpmux_cli_env(sock, os.environ | {"HOME": str(ctx.work / "chat-widget-home")})
     made = subprocess.run([str(cli), "new", "--json", "-d", "--machine", "local",
                            "--cwd", str(ctx.work), "-m", HARNESS_ID, "chat widget proof"],
                           capture_output=True, text=True, timeout=180, env=env)
@@ -147,17 +153,29 @@ def _start_transcript(ctx) -> dict:
         return {"ok": False, "harness": added, "socket": sock,
                 "acp": (made.stdout + made.stderr)[-1000:], "error": "acpmux did not create a session"}
     completed = _read_completed_tool(ctx, cli, session, env)
+    # The open answers once its handler ran (`wait` False), before the app makes the workspace, so its reply has no
+    # `created` id: from d2177fe1605 (2026-11-27) every open read "no workspace", and chat_widget's and composer's
+    # drawings failed before any capture (step 8d7d2eff62ae31fdcab55305). It names its own key, and the show asks
+    # for that key until the app lists it, as chat-open-bench.py open_workspace does.
+    key = str(uuid.uuid4())
     opened = ctx.rpc("action.run", {"action": "agent.openSessionWorkspace", "focus": False,
-                                     "wait": False, "args": {"session": session}}, timeout=60)
+                                     "wait": False, "args": {"session": session, "key": key}}, timeout=60)
     created = [value for value in opened.get("created", []) if str(value).startswith("ws_")]
-    workspace = created[0] if created else None
-    if workspace:
+    workspace = created[0] if created else (None if opened.get("error") else key)
+    shown, tries = {"error": "agent.openSessionWorkspace refused", "reply": opened}, 0
+    deadline = time.monotonic() + SHOW_WAIT_S
+    while workspace:
+        tries += 1
         shown = ctx.rpc("action.run", {"action": "goToWorkspace", "focus": True,
                                         "args": {"workspace": workspace}}, timeout=60)
-    else:
-        shown = {"error": "agent.openSessionWorkspace returned no workspace", "reply": opened}
+        if "not_found" not in json.dumps(shown.get("error")) or time.monotonic() > deadline:
+            break
+        time.sleep(SHOW_POLL_S)  # test script: the app has not listed the workspace yet
+    if workspace and shown.get("error"):
+        workspace = None
     return {"ok": bool(session and workspace and "error" not in shown and completed["ok"]), "harness": added, "socket": sock,
-            "session": session, "completed_tool": completed, "open": opened, "workspace": workspace, "shown": shown}
+            "session": session, "completed_tool": completed, "open": opened, "key": key, "workspace": workspace,
+            "shown": shown, "show_tries": tries}
 
 
 def _chat_views(ctx, base, marker: str) -> list[dict]:
@@ -220,9 +238,12 @@ def row_chat_widget_drawn(ctx, base) -> dict:
     marker = f"CHATWIDGETDRAWN{ctx.token[-8:]}"
     enabled = _read_running_copy(ctx)
     if not enabled["ok"]:
-        return {"checks": {"installed": False, "experiment_enabled_in_copy": False,
-                           "completed_transcript": False, "widget_view_ready": False,
-                           "drawn_capture": False},
+        # Only the person can turn a user-only experiment on, so an unattended run cannot reach the drawing.
+        # The drawing legs read unproven (never passed, never failed); the main row keeps its routing checks.
+        reason = "needs the person to enable the user-only experiments.chatWidgets in the copy"
+        return {"checks": {}, "unproven": reason,
+                "skipped_checks": {k: reason for k in ("installed", "completed_transcript",
+                                                       "widget_view_ready", "drawn_capture")},
                 "marker": marker, "experiment": enabled, "views": [],
                 "capture": {"drawn": False, "error": "user-only experiment unavailable"}}
     install = base.install_customize(ctx, {

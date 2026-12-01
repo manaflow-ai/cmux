@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// One session as the address book lists it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRow {
     pub name: String,
@@ -81,6 +81,37 @@ pub struct SessionRow {
     /// key drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<u64>,
+    /// Its running turn's oldest tool call in flight (`TurnSummary::wchan`): when it started (ms
+    /// since the epoch), listed only once it has run [`HEARTBEAT_CALL_AFTER_MS`], so a row
+    /// changes at most twice per long call, never on every short one. A reader sees it on the
+    /// peer row as `turn.wchan`, as on a local row; without it every hub-listed row read no call
+    /// in flight, so a stuck call on another machine was invisible. A hub that does not know the
+    /// key drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_started_at: Option<u64>,
+    /// The bound that call declared (`Wchan::bound_ms`), with `callStartedAt` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_bound_ms: Option<u64>,
+}
+
+/// How long a tool call runs before a heartbeat lists it (`SessionRow::call_started_at`): well
+/// under the placer's 20 min stuck-call bound, well over a typical call.
+pub const HEARTBEAT_CALL_AFTER_MS: u64 = 5 * 60_000;
+
+/// `(callStartedAt, callBoundMs)` for a heartbeat row: the call in flight once it has run
+/// [`HEARTBEAT_CALL_AFTER_MS`] by `now`, none before.
+pub fn heartbeat_call(
+    wchan: Option<&crate::protocol::session::Wchan>,
+    now: u64,
+) -> (Option<u64>, Option<u64>) {
+    match wchan {
+        Some(w)
+            if w.started_at > 0 && now.saturating_sub(w.started_at) >= HEARTBEAT_CALL_AFTER_MS =>
+        {
+            (Some(w.started_at), w.bound_ms.filter(|&b| b > 0))
+        }
+        _ => (None, None),
+    }
 }
 
 /// The most `formerNames` one heartbeat row lists.
@@ -268,6 +299,12 @@ pub struct BookSession {
     /// Its heartbeat's `updatedAt` (`SessionRow::updated_at`), when the hub returns it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<u64>,
+    /// Its heartbeat's `callStartedAt` (`SessionRow::call_started_at`), when the hub returns it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_started_at: Option<u64>,
+    /// Its heartbeat's `callBoundMs` (`SessionRow::call_bound_ms`), when the hub returns it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_bound_ms: Option<u64>,
 }
 
 /// A heartbeat: it replaces this daemon's sessions in the address book.
@@ -815,7 +852,7 @@ impl MeshSlot {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod wire_tests {
     use super::*;
 
@@ -883,6 +920,6 @@ pub(crate) fn valid_team_suffix(value: &str) -> bool {
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "mesh_tests.rs"]
 mod tests;

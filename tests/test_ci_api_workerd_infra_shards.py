@@ -306,7 +306,9 @@ class WorkflowWiring(unittest.TestCase):
         self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
         self.assertTrue(upload.get("continue-on-error"))
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/api-workerd-verdict/${{ matrix.shard }}")
-        self.assertGreaterEqual(upload["with"]["retention-days"], 30, "a re-run needs the passing shards' verdicts")
+        # A re-run needs the passing shards' verdicts, inside the 1-3 day upload cap (#60144,
+        # tests/test_ci_upload_artifact_retention.py MAX_DAYS): a re-run comes within hours, not weeks.
+        self.assertIn(upload["with"]["retention-days"], (1, 2, 3), "verdicts outlive a re-run but stay under the cap")
         self.assertIn("${{ github.run_attempt }}", record["run"])
         marker = test_step["env"]["API_WORKERD_NO_VERDICT_FILE"]
         self.assertEqual(marker, "${{ runner.temp }}/api-workerd-no-verdict")
@@ -340,10 +342,12 @@ class WorkflowWiring(unittest.TestCase):
             steps = self.jobs[job]["steps"]
             setup = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/setup-node@")]
             self.assertEqual(len(setup), 1, job)
-            version = steps[setup[0]]["with"]["node-version"]
+            # The exact pin lives in .node-version, which every setup-node step and the restore read (cmux#44131).
+            self.assertEqual(steps[setup[0]]["with"]["node-version-file"], ".node-version", job)
+            version = (ROOT / ".node-version").read_text().strip()
             self.assertRegex(version, r"^\d+\.\d+\.\d+$", job)
             restore = steps[setup[0] - 1]
-            self.assertIn(f"toolchain-r2.sh\" restore node {version}", restore["run"], job)
+            self.assertIn("toolchain-r2.sh\" restore node \"$(tr -d '[:space:]' < .node-version)\"", restore["run"], job)
             self.assertEqual(restore["env"]["TOOLCHAIN_R2_ALL"], "1", job)
             self.assertTrue(restore.get("continue-on-error"), job)
             pins = (ROOT / "scripts" / "ci" / "toolchain-archives.sha256").read_text()

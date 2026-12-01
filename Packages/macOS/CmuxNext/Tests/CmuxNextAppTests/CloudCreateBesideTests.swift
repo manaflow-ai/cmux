@@ -32,7 +32,7 @@ import Testing
         let made = try await flow.create(name: "dev", startedByPerson: true)
         send.finish()
         #expect(made["id"]?.stringValue == "vm_1")
-        #expect(log.events.filter { $0 != "ensure" } == ["cloud.machine.create", "ensured", "approve apr_1", "cloud.machine.create"])
+        #expect(log.events.filter { $0 != "ensure" } == ["cloud.machine.place", "ensured", "approve apr_1", "cloud.machine.place"])
     }
 
     @Test func aCreateAnsweredAtOnceStillWaitsForTheEnsure() async throws {

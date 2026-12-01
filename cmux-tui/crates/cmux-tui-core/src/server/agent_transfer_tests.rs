@@ -24,11 +24,15 @@ use super::super::agent_session_attach_tests::{
 };
 use super::super::{BoundedOutbound, ClientTransport, MessageWriter, QueuedSink, remote_relay};
 use super::{
-    AGENT_TRANSFER_BEGIN_TOKEN_CAPABILITY, AGENT_TRANSFER_CAPABILITY, AgentTransferHost,
-    MAX_PAGE_BYTES, try_handle,
+    AGENT_TRANSFER_BEGIN_TOKEN_CAPABILITY, AGENT_TRANSFER_CAPABILITY,
+    AGENT_TRANSFER_TOOL_BOUNDARY_CAPABILITY, AgentTransferHost, MAX_PAGE_BYTES, try_handle,
 };
 use crate::mux::Mux;
 use crate::server::AgentStartHost;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 // MARK: Fixtures
 
@@ -237,7 +241,7 @@ fn the_remote_relay_denies_every_agent_transfer_verb() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Remote, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Remote, writer.clone());
     for frame in every_verb(surface, &home.text("work/project")) {
         assert!(remote_relay::gate::check_frame(&frame.to_string()).is_err());
         remote_relay::handle_frame(&mux, client, &frame.to_string(), &writer);
@@ -255,10 +259,10 @@ fn every_verb_is_refused_on_every_untrusted_connection() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let websocket = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
+    let websocket = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
     // A Unix connection that carries a paired install's link stamp is remote.
     mux.record_remote_check("inst_peer").unwrap();
-    let stamped = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let stamped = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let peer = crate::remote_relay_state::LinkPeer {
         install: "inst_peer".into(),
         user: "42".into(),
@@ -1764,6 +1768,27 @@ fn a_begin_without_a_prepare_sends_todays_params() {
                                        "transfer_id":"xfer_1","have":0}));
     assert_code(&export, "agent_transfer.unknown_transfer");
     fake.no_frame();
+}
+
+#[test]
+fn a_tool_boundary_begin_asks_acpmux_to_wait_out_the_running_tool() {
+    let fake = FakeAcpmux::start("xboundary");
+    let home = Home::new("boundary");
+    let mux = transfer_mux(&fake, "atx-boundary", &home, false);
+    let advertised = run(&mux, json!({"cmd":"identify"}))["capabilities"].clone();
+    assert!(
+        advertised.as_array().unwrap().iter().any(|c| c == AGENT_TRANSFER_TOOL_BOUNDARY_CAPABILITY),
+        "{advertised}"
+    );
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut client = Client::connect(&mux, "xboundary");
+    let begun = client.request(json!({"cmd":"agent-transfer-begin","surface":surface,
+                                      "at_tool_boundary":true}));
+    ok_data(&begun);
+    assert_eq!(
+        fake.frame()["params"],
+        json!({"sessionId":SESSION,"interrupt":false,"atToolBoundary":true})
+    );
 }
 
 #[test]
