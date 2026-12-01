@@ -26,6 +26,9 @@ async function openPicker(
   ],
   props: Partial<React.ComponentProps<typeof FolderPopover>> = {},
 ) {
+  // A test that opens a second picker closes the first one's window and keeps the globals saved before
+  // the first: saving again would save that window's globals, and the teardown would leave them installed.
+  dom?.window.close();
   dom = new JSDOM("<!doctype html><main></main>", { url: "http://localhost/", pretendToBeVisual: true });
   const { window } = dom;
   const globals = {
@@ -43,7 +46,7 @@ async function openPicker(
     cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
-  saved = Object.keys(globals).map((key) => [key, key in scope, scope[key]]);
+  if (!saved.length) saved = Object.keys(globals).map((key) => [key, key in scope, scope[key]]);
   Object.assign(scope, globals);
   const mount = window.document.querySelector("main")!;
   root = createRoot(mount);
