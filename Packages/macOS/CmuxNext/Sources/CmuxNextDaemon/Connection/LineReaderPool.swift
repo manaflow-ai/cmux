@@ -188,12 +188,12 @@ private final class ReaderLoop: Sendable {
     }
 
     private func wake() {
-        var trigger = Self.change(ident: Self.wakeIdent, filter: EVFILT_USER, flags: 0, fflags: NOTE_TRIGGER)
+        var trigger = Self.change(ident: Self.wakeIdent, filter: EVFILT_USER, flags: 0, fflags: UInt32(truncatingIfNeeded: NOTE_TRIGGER))
         _ = kevent(kq, &trigger, 1, nil, 0, nil)
     }
 
-    private static func change(ident: UInt, filter: Int32, flags: Int32, fflags: UInt32 = 0, token: UInt64 = 0) -> kevent {
-        kevent(ident: ident, filter: Int16(truncatingIfNeeded: filter), flags: UInt16(truncatingIfNeeded: flags), fflags: fflags, data: 0,
+    private static func change(ident: UInt, filter: Int32, flags: Int32, fflags: UInt32 = 0, token: UInt64 = 0) -> Darwin.kevent {
+        Darwin.kevent(ident: ident, filter: Int16(truncatingIfNeeded: filter), flags: UInt16(truncatingIfNeeded: flags), fflags: fflags, data: 0,
                udata: UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: token)))
     }
 
@@ -201,7 +201,8 @@ private final class ReaderLoop: Sendable {
 
     private func run() {
         var owned = Owned()
-        var events = [kevent](repeating: kevent(), count: 64)
+        // `[kevent]` alone parses as an array of the kevent function.
+        var events = [Darwin.kevent](repeating: Darwin.kevent(), count: 64)
         // wakeup-allow: kevent waits for socket bytes or a command; the thread serves the app's daemon sockets for its life
         while true {
             let count = kevent(kq, nil, 0, &events, Int32(truncatingIfNeeded: events.count), nil)
@@ -248,7 +249,7 @@ private final class ReaderLoop: Sendable {
         return paused
     }
 
-    private func serve(_ owned: inout Owned, token: UInt64, event: kevent) {
+    private func serve(_ owned: inout Owned, token: UInt64, event: Darwin.kevent) {
         guard let entry = owned.entries[token] else { return }
         // A pause set since the last read takes effect before this one.
         if applyPause(&owned, token) { return }
