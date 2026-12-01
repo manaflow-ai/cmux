@@ -250,7 +250,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'feature-flag-review-drift.yml': {'report'},
     'first-user-journey-web-dispatch.yml': {'dispatch'},
     'fleet-artifact-cdn.yml': {'deploy'},
-    'intent-familiar-review.yml': {'warn'},
     'ios-asc-subscription-records.yml': {'records'},
     'ios-e2e.yml': {'backend'},
     'iroh-release-gate.yml': {'runner'},

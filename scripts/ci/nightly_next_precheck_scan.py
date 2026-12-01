@@ -52,6 +52,9 @@ from pathlib import Path
 
 DEFAULT_RESULTS = "https://gh-events.cmux.com/compile-checks/v1"
 SCRIPT = "scripts/cmux-next/request-nightly-next.sh"
+# The literal line a commit's script carries when it promotes a commit whose verdict is still pending (its precheck
+# then stands only for a red verdict; the nightly's own Release compile is the check).
+PENDING_PROMOTES = "NIGHTLY_NEXT_PRECHECK_PENDING_DEFAULT=promote"
 # The compile-results CDN rejects urllib's and curl's default user agents; the script sends this one.
 USER_AGENT = "cmux-ci-fleet-compile-result/1"
 
@@ -100,6 +103,7 @@ class Scan:
         self.verdicts: dict[str, str] = {}
         self.keys: dict[str, str | None] = {}
         self.has_precheck: dict[str, bool] = {}
+        self.pending_promotes: dict[str, bool] = {}
         self.classifier = None
         # HEAD's first-parent chain, newest first, once (set by main): a walked commit's
         # ancestors and later tips are slices of it, not a git call each.
@@ -201,7 +205,14 @@ class Scan:
         if sha not in self.has_precheck:
             shown = git("show", f"{sha}:{SCRIPT}", cwd=self.workspace)
             self.has_precheck[sha] = shown.returncode == 0 and "fleet_verdict" in shown.stdout
+            self.pending_promotes[sha] = shown.returncode == 0 and PENDING_PROMOTES in shown.stdout.splitlines()
         return self.has_precheck[sha]
+
+    def script_promotes_pending(self, sha: str) -> bool:
+        """The commit's script promotes a commit whose verdict is pending (NIGHTLY_NEXT_PRECHECK_PENDING, default
+        promote in that script; this scan's own environment may say wait)."""
+        self.script_has_precheck(sha)
+        return self.pending_promotes.get(sha, False) and os.environ.get("NIGHTLY_NEXT_PRECHECK_PENDING") != "wait"
 
     def app_unchanged(self, sha: str, published: str, promoted: str) -> bool:
         """app_unchanged <sha> of the script, which answers before its precheck."""
@@ -219,6 +230,14 @@ class Scan:
         return git("cat-file", "-e", f"{sha}^{{commit}}", cwd=self.workspace).returncode == 0
 
     def decide(self, sha: str, tip: str, published: str = "", promoted: str = "") -> tuple[str, str]:
+        verdict, reason = self.decide_precheck(sha, tip, published, promoted)
+        if verdict == "skip" and reason.startswith("not prechecked yet") and self.script_promotes_pending(sha):
+            # Its script promotes it anyway: the nightly's own Release compile is its check (a red one publishes
+            # nothing), so the walk asks it. A red verdict still skips.
+            return "ask", f"{reason}; its request-nightly-next.sh promotes a pending commit (NIGHTLY_NEXT_PRECHECK_PENDING)"
+        return verdict, reason
+
+    def decide_precheck(self, sha: str, tip: str, published: str = "", promoted: str = "") -> tuple[str, str]:
         if not self.script_has_precheck(sha):
             return "ask", "its request-nightly-next.sh has no precheck"
         if self.app_unchanged(sha, published, promoted):

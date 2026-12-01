@@ -71,6 +71,8 @@ def http_failure(url, error):
             f"{message or error.reason}" + (f" ({', '.join(limits)})" if limits else ""))
 
 
+SHA_ONLY = "application/vnd.github.sha"
+
 class ReadFailure(RuntimeError):
     """A failed read: the one-line diagnosis, plus the status and headers callers branch on."""
     def __init__(self, message, code, headers):
@@ -96,14 +98,14 @@ class Reader:
         self.asc_token = asc_token
         self.github_token = github_token
 
-    def read(self, url):
+    def read(self, url, accept="application/json"):
         if url.startswith(ASC):
             token = self.asc_token
         elif url.startswith(GITHUB):
             token = self.github_token
         else:
             raise ValueError("publication reader only permits ASC and repository API URLs")
-        headers = {"Accept": "application/json", "User-Agent": "cmux-ios-publication/1"}
+        headers = {"Accept": accept, "User-Agent": "cmux-ios-publication/1"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         request = urllib.request.Request(url, headers=headers)
@@ -114,6 +116,8 @@ class Reader:
             raise ReadFailure(http_failure(url, error), error.code, error.headers) from None
         if len(data) > 1_000_000:
             raise ValueError("publication response exceeds 1 MB bound")
+        if accept == SHA_ONLY:
+            return {"sha": data.decode("ascii", "replace").strip()}
         return json.loads(data)
 
     def graphql(self, query, variables):
@@ -148,7 +152,9 @@ class Reader:
         if not re.fullmatch(r"[0-9a-f]{10,40}", prefix):
             raise ValueError("source prefix must be hexadecimal")
         try:
-            result = self.read(GITHUB + "commits/" + prefix).get("sha", "")
+            # The SHA media type answers 40 bytes; the JSON body carries every file's patch and
+            # broke the 1 MB bound on a large commit (job 142312359928).
+            result = self.read(GITHUB + "commits/" + prefix, accept=SHA_ONLY).get("sha", "")
         except ReadFailure as error:
             # Every workflow shares one GITHUB_TOKEN REST budget an hour; when it is spent
             # (403 with x-ratelimit-remaining 0, or 429) resolve the prefix over GraphQL.

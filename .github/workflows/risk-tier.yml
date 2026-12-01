@@ -91,6 +91,7 @@ jobs:
       # job's clock before this step; 60 s covers that set-up. (tests/test_ci_risk_tier_rate_limit_wait.py)
       - name: Note this job's deadline
         timeout-minutes: 1
+        continue-on-error: true
         run: echo "JOB_END_EPOCH=$(( $(date +%s) + 10 * 60 - 60 ))" >> "$GITHUB_ENV"
 
       # The tip of feat-cmux-next (the branch filter makes base.ref that branch), not base.sha: base.sha
@@ -150,6 +151,8 @@ jobs:
       - name: Checkout the classifier at the tip of the pull request's base branch
         if: steps.raw.outputs.ok != 'true'
         timeout-minutes: 3  # a stalled fetch fails the grade with this step named, not a silent 10 min cancel
+        # A failed fallback leaves no classifier; the grade step (continue-on-error) then warns, the check stays green.
+        continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: refs/heads/${{ github.event.pull_request.base.ref }}
@@ -176,6 +179,8 @@ jobs:
       # through toJSON: an expression compares null as 0, so `deletions == null` is true for zero too.
       - name: Fetch the base's recent history
         if: ${{ toJSON(github.event.pull_request.deletions) != '0' }}
+        # A failed fetch (git init, a disk or network error) skips the recent-revert check as a warning, never a red check.
+        continue-on-error: true
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           REPO: ${{ github.repository }}
