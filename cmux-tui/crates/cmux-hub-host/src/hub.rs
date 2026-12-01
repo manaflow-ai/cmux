@@ -14,6 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Renew the account session when less than this is left (ms).
 const RENEW_BEFORE_MS: u64 = 5 * 60 * 1000;
 
+/// A build space value (`dev:<slug>`), for [`Hub::in_space`].
+pub use cmux_build_space::BuildSpace;
+
 /// This process's hub build space (`CMUX_BUILD_SPACE`, `dev:<slug>`), the one [`Hub::new`]
 /// sends; an error when a tagged dev build's launcher gave none or a malformed one.
 pub fn process_build_space() -> Res<Option<&'static str>> {
@@ -140,6 +143,12 @@ impl Hub {
             user_id: Mutex::new(user_id),
             session: Mutex::new(None),
         })
+    }
+
+    /// Whether this client renews with a machine credential: a joined machine, whose session
+    /// may register this device (`POST /v1/devices`) even when the hub does not know it.
+    pub fn renews_as_machine(&self) -> bool {
+        matches!(self.renewal, Renewal::Machine { .. })
     }
 
     /// The build space this client's requests name (`dev:<slug>`), if any.

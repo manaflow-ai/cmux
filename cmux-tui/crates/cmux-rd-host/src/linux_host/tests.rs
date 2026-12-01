@@ -494,6 +494,61 @@ fn a_joined_machine_signs_itself_in_registers_and_turns_sharing_on() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Run 46622780286: the joined host's every hub link got 401 "unknown device" for 30 minutes.
+/// Only that refusal (no other 401, no other code) has a joined host register itself again.
+#[test]
+fn only_the_hubs_unknown_device_has_a_joined_host_register_again() {
+    let hub_error =
+        |status: u16, code: &str, message: &str| -> Box<dyn std::error::Error + Send + Sync> {
+            HubError { status, code: code.into(), message: message.into() }.into()
+        };
+    assert!(is_unknown_device(&*hub_error(401, "bad_signature", "unknown device")));
+    assert!(Fatal::from_hub(&*hub_error(401, "bad_signature", "unknown device")).is_none());
+    assert!(!is_unknown_device(&*hub_error(401, "bad_signature", "bad signature")));
+    assert!(!is_unknown_device(&*hub_error(401, "unauthorized", "unknown device")));
+    assert!(!is_unknown_device(&*hub_error(403, "device_removed", "this device was removed")));
+    let other: Box<dyn std::error::Error + Send + Sync> = "unknown device".into();
+    assert!(!is_unknown_device(&*other));
+}
+
+/// The heal is what a first sign-in does, in the hub space the host serves in: register as a
+/// Linux desktop, then sharing on.
+#[test]
+fn a_joined_host_the_hub_forgot_registers_and_shares_again_in_its_space() {
+    use super::stack_login::tests::stub;
+    let (origin, seen) = stub(|_, request| match request.path.as_str() {
+        "/v1/auth/machine" => (
+            200,
+            serde_json::json!({ "session": "s", "userId": "p:u", "expiresAt": now_ms() + 3_600_000 }),
+        ),
+        _ => (200, serde_json::json!({ "ok": true })),
+    });
+    let device = Device::generate("rct").unwrap();
+    let space = cmux_hub_host::hub::BuildSpace::parse("dev:rct-1");
+    let renewal = Renewal::Machine { credential: "cmm_x".into() };
+    let hub = Hub::in_space(&origin, device, None, renewal, space).unwrap();
+    assert!(hub.renews_as_machine());
+    rejoin_hub(&hub);
+    let seen = seen.lock().unwrap().clone();
+    let calls: Vec<(String, String)> =
+        seen.iter().map(|s| (s.method.clone(), s.path.clone())).collect();
+    assert_eq!(
+        calls,
+        [
+            ("POST".to_owned(), "/v1/auth/machine".to_owned()),
+            ("POST".to_owned(), "/v1/devices".to_owned()),
+            ("PUT".to_owned(), format!("/v1/devices/{}/mac-screen", hub.device.id)),
+        ]
+    );
+    for request in &seen {
+        assert_eq!(request.header("x-cmux-build-space"), Some("dev:rct-1"), "{}", request.path);
+    }
+    assert_eq!(serde_json::from_str::<Value>(&seen[1].body).unwrap()["platform"], "linux");
+    assert_eq!(serde_json::from_str::<Value>(&seen[2].body).unwrap()["shared"], true);
+    let anchored = Hub::new(&origin, Device::generate("p").unwrap(), Some("p:u".into())).unwrap();
+    assert!(!anchored.renews_as_machine(), "a person's host never registers itself");
+}
+
 /// With no join, a person's anchored sign-in is the host's, and nothing is not signed in.
 #[test]
 fn without_a_join_an_anchored_account_stays() {
