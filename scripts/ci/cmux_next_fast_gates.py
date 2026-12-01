@@ -884,7 +884,9 @@ def run(args: argparse.Namespace) -> int:
 # the status says success. Before, the dispatch ran no compile at all: cmux#67401 (ChatName private re-export) landed
 # at 11:48Z on 2026-11-29 and cmux-tui stopped compiling on feat-cmux-next. Leo, 2026-11-29: "this is lint level shit
 # you would've seen block scompiles and thereforeshouldnt merge".
-SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.swift|/Package\.resolved)$"
+# The app build compiles the packages' ObjC/C/C++ targets too (CEFShim's .mm): cmux#68565 fixed forward a
+# shim_history_actor.mm break that no compile gate saw, since this matched only .swift.
+SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$"
 RUST_COMPILE_PATHS = (r"^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$"
                       r"|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$")
 # Any Cargo manifest, lock, toolchain pin or cargo config in any tracked workspace: what cargo-locks.py check reads.
