@@ -15,8 +15,18 @@
 //!    card saved (`settings.json` `env.ANTHROPIC_API_KEY`), Codex's `auth.json`, Gemini's
 //!    `oauth_creds.json`, `google_accounts.json` and `.env`'s `GEMINI_API_KEY` line. Other
 //!    settings and `.env` lines stay;
+//!    Antigravity's `antigravity-acp/acp_token.json` and `antigravity-cli/antigravity-oauth-token`
+//!    and the `GEMINI_API_KEY` line a sign-in card saved for it (the same `.env` line as Gemini CLI's:
+//!    both CLIs read it, so taking it off signs both out); OpenCode's `opencode` and `opencode-go`
+//!    entries of `auth.json`, the ones a sign-in card's key wrote (other providers stay);
 //! 3. the readback: [`signed_in_at`] and every one of those files again. Anything left is an
-//!    error (`still_signed_in`), naming the path, never a value.
+//!    error (`still_signed_in`), naming the path, never a value. OpenCode reads back only its own
+//!    entries: another provider's login in the same file is not one cmux saved.
+//!
+//! Before Antigravity and OpenCode were here (lifecycle audit, 2026-11-30), Settings' Antigravity
+//! sign-out took the token files off and left a saved API key, so the agent stayed signed in after
+//! a sign-out that answered `signedIn: false`; OpenCode had no sign-out at all. Leo, 2026-11-30:
+//! "there's prob a lot more lifecycle flows we need to audit and just have down pat for everybody".
 //!
 //! A CLI that is missing or whose logout fails does not stop the file step (a break glass works
 //! when the CLI is broken), except Claude on macOS, whose login is in the Keychain and has no
@@ -34,16 +44,14 @@ use super::{Agent, Cli, LoginError, dotenv_key, lock_table, signed_in_at, write_
 pub const STILL_SIGNED_IN: &str = "still_signed_in";
 
 /// The providers `cmux vm logout --provider` names, in the order `all` signs them out.
-pub const PROVIDERS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Gemini];
+pub const PROVIDERS: [Agent; 5] =
+    [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Antigravity, Agent::OpenCode];
 
-/// `claude|codex|gemini` as an [`Agent`]; `all` is every one of [`PROVIDERS`].
+/// `claude|codex|gemini|antigravity|opencode` as an [`Agent`]; `all` is every one of [`PROVIDERS`].
 pub fn providers(word: &str) -> Option<Vec<Agent>> {
     match word.trim() {
         "all" => Some(PROVIDERS.to_vec()),
-        "claude" => Some(vec![Agent::Claude]),
-        "codex" => Some(vec![Agent::Codex]),
-        "gemini" => Some(vec![Agent::Gemini]),
-        _ => None,
+        word => Agent::parse(word).filter(|a| PROVIDERS.contains(a)).map(|a| vec![a]),
     }
 }
 
@@ -77,6 +85,9 @@ fn login_files(agent: Agent) -> &'static [&'static str] {
         Agent::Claude => &[".credentials.json"],
         Agent::Codex => &["auth.json"],
         Agent::Gemini => &["oauth_creds.json", "google_accounts.json"],
+        Agent::Antigravity => {
+            &["antigravity-acp/acp_token.json", "antigravity-cli/antigravity-oauth-token"]
+        }
         _ => &[],
     }
 }
@@ -85,9 +96,45 @@ fn login_files(agent: Agent) -> &'static [&'static str] {
 fn login_entry(agent: Agent) -> Option<(&'static str, &'static str)> {
     match agent {
         Agent::Claude => Some(("settings.json", "ANTHROPIC_API_KEY")),
-        Agent::Gemini => Some((".env", "GEMINI_API_KEY")),
+        Agent::Gemini | Agent::Antigravity => Some((".env", "GEMINI_API_KEY")),
         _ => None,
     }
+}
+
+/// Removes the [`OPENCODE_PROVIDERS`](super::OPENCODE_PROVIDERS) entries from OpenCode's
+/// `auth.json` at `path`, keeping every other provider; whether one was there. A file that is not
+/// a JSON object is left alone.
+fn strip_opencode(path: &Path) -> Result<bool, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => Zeroizing::new(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("read {}: {e}", path.display())),
+    };
+    let Ok(mut doc) = serde_json::from_slice::<Value>(&bytes) else { return Ok(false) };
+    let Some(obj) = doc.as_object_mut() else { return Ok(false) };
+    let mut removed = false;
+    for provider in super::OPENCODE_PROVIDERS {
+        removed |= obj.remove(*provider).is_some();
+    }
+    if removed {
+        let out = Zeroizing::new(
+            serde_json::to_vec_pretty(&doc).map_err(|e| format!("encode auth.json: {e}"))?,
+        );
+        write_private(path, &out).map_err(|e| format!("write {}: {e}", path.display()))?;
+    }
+    Ok(removed)
+}
+
+/// The [`OPENCODE_PROVIDERS`](super::OPENCODE_PROVIDERS) entries still in `path`.
+fn opencode_left(path: &Path) -> Vec<String> {
+    let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
+    let bytes = Zeroizing::new(bytes);
+    let Ok(doc) = serde_json::from_slice::<Value>(&bytes) else { return Vec::new() };
+    super::OPENCODE_PROVIDERS
+        .iter()
+        .filter(|p| doc.get(**p).is_some())
+        .map(|p| format!("{}#{p}", path.display()))
+        .collect()
 }
 
 /// Removes `env.KEY` from the JSON settings at `path`; whether it was there. A file that is
@@ -152,6 +199,11 @@ fn entry_left(store: &Path, file: &str, key: &str) -> bool {
 
 /// What still holds `agent`'s login in `store`: paths, `path#KEY` for an entry.
 pub fn remaining(agent: Agent, store: &Path) -> Vec<String> {
+    if agent == Agent::OpenCode {
+        // Its `auth.json` may hold other providers' logins (an Anthropic one for `anthropic/...`
+        // models): those are not cmux's to take off, so only its own entries count.
+        return opencode_left(&store.join("auth.json"));
+    }
     let mut left: Vec<String> = login_files(agent)
         .iter()
         .map(|name| store.join(name))
@@ -179,6 +231,14 @@ pub fn remove_login(agent: Agent, store: &Path) -> Result<Vec<String>, LoginErro
             Ok(()) => removed.push(path.display().to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(failed(format!("remove {}: {e}", path.display()))),
+        }
+    }
+    if agent == Agent::OpenCode {
+        let path = store.join("auth.json");
+        if strip_opencode(&path).map_err(failed)? {
+            for p in super::OPENCODE_PROVIDERS {
+                removed.push(format!("{}#{p}", path.display()));
+            }
         }
     }
     if let Some((file, key)) = login_entry(agent) {
@@ -230,8 +290,28 @@ pub async fn sign_out(cli: &Cli, agent: Agent) -> Result<SignedOut, LoginError> 
         return Err(LoginError::new(super::reason::FAILED, "Claude Code did not sign out"));
     }
     let store = cli.store(agent);
-    let removed = remove_login(agent, &store)?;
-    let left = remaining(agent, &store);
+    let mut removed = remove_login(agent, &store)?;
+    let mut left = remaining(agent, &store);
+    // `agy`'s own token is always under `~/.gemini`, whatever `GEMINI_HOME` moves the ACP
+    // server's store to (`google_oauth_status`).
+    if agent == Agent::Antigravity {
+        let token = cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token");
+        if !token.starts_with(&store) {
+            match crate::home_fs::remove_file(&token) {
+                Ok(()) => removed.push(token.display().to_string()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(LoginError::new(
+                        super::reason::FAILED,
+                        format!("remove {}: {e}", token.display()),
+                    ));
+                }
+            }
+            if crate::home_fs::exists_nofollow(&token) {
+                left.push(token.display().to_string());
+            }
+        }
+    }
     if !left.is_empty() {
         return Err(LoginError::new(
             STILL_SIGNED_IN,
