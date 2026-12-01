@@ -111,8 +111,18 @@ struct AgentPaneDocumentCoverTests {
     }
 
     /// A painted chat with its last frame remembered.
-    private static func paintedWithPicture(chromium: Bool = false) async throws -> (AgentPaneView, NSWindow) {
+    /// `loaded`: the page's first document loaded before its paint report, as a real chat's does. A test that
+    /// covers the page and waits on its next commit needs it: the test page's first load ran on its own clock, so on
+    /// a busy fleet Mac its commit came after the test's cover went up (read as that cover's new document: no reload
+    /// left to wait on, and both uncommitted-reload tests sat out their 30 s settle) or never came (the page then
+    /// shows nothing once the cover goes).
+    private static func paintedWithPicture(chromium: Bool = false, loaded: Bool = false) async throws -> (AgentPaneView, NSWindow) {
         let (view, window) = try await pane(chromium: chromium)
+        if loaded {
+            let page = try #require(view.page)
+            try await settle(.seconds(40)) { page.loaded }
+            try #require(page.loaded, "the test page's first document never loaded")
+        }
         await paintReport(view)
         #expect(view.model.hasPainted)
         let image = picture(of: view)
@@ -218,7 +228,7 @@ struct AgentPaneDocumentCoverTests {
     /// and the page shows its own "Still loading the agent pane…" line instead of a stale picture for good.
     @Test(.timeLimit(.minutes(1)))
     func aRenderFailureWhoseReloadNeverComesEndsItsCover() async throws {
-        let (view, window) = try await Self.paintedWithPicture()
+        let (view, window) = try await Self.paintedWithPicture(loaded: true)
         let page = try #require(view.page)
         defer { page.close(); window.close() }
         view.documentCover.uncommittedLimit = .milliseconds(50)
@@ -253,7 +263,7 @@ struct AgentPaneDocumentCoverTests {
     /// for good before (review of cmux#51960).
     @Test(.timeLimit(.minutes(1)))
     func aReloadThatNeverCommitsEndsItsCover() async throws {
-        let (view, window) = try await Self.paintedWithPicture()
+        let (view, window) = try await Self.paintedWithPicture(loaded: true)
         let page = try #require(view.page)
         defer { page.close(); window.close() }
         view.documentCover.uncommittedLimit = .milliseconds(50)
