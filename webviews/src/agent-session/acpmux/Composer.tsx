@@ -5,7 +5,8 @@ import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
-import { chatPlace } from "./chatMachine";
+import { chatMachine, chatPlace } from "./chatMachine";
+import { MachineChip } from "./machine/MachineChip";
 import React, {
   useCallback,
   useEffect,
@@ -508,6 +509,10 @@ type Props = {
   onConnect?(kind: ConnectKind): void;
   /// A started chat's Move to Cloud or Bring Back Local (see ComposerContext), per `offloads`.
   onOffload?(kind: OffloadKind): void;
+  /// A started chat's Move to another machine (the header's `moveTargets`), from the machine chip.
+  onMoveTo?(id: string): void;
+  /// Says a refused machine chip action in the pane's toast (its plain error).
+  onMachineNotice?(text: string): void;
   /// The place control, for a started chat (see ComposerContext).
   placeControl?: React.ReactNode;
   /// The New Tab page's Hybrid control, before a chat starts (see ComposerContext).
@@ -821,6 +826,8 @@ function ComposerFrame({
   onBrowseFolder,
   onConnect,
   onOffload,
+  onMoveTo,
+  onMachineNotice,
   placeControl,
   newTabPlaceControl,
   offloads,
@@ -2488,6 +2495,12 @@ function ComposerFrame({
   // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust model's copy). A turn shorter than the dwell draws none, an end keeps it a moment, and no frame shows or hides it for less than the hold.
   // Only drawing reads it; Esc, resume and labels read `running`. SendSlot owns it, so timer wakes draw the slot alone and a turn's start and end draw the composer once each (#51225).
   const hasDraft = Boolean(!facts.empty || attachments.length || pending.length);
+  // What a move from the machine chip carries, read at the pick (place/usePlace.ts PlaceClaims).
+  const claimsNow = useRef({ queued: 0, hasDraft: false });
+  useEffect(() => {
+    claimsNow.current = { queued: ownQueue(snapshot.queue).length, hasDraft };
+  });
+  const machineClaims = useCallback(() => claimsNow.current, []);
   useEffect(() => onFilled?.(hasDraft), [hasDraft, onFilled]);
   // Esc stops the turn on a double press (escapeStop.ts). The Quick Composer's page-level Esc hides its panel, so only the pane counts an Esc reaching the page.
   const escapeStop = useEscapeStop({
@@ -2772,6 +2785,11 @@ function ComposerFrame({
   const keepLocationSlot = stripNow.keep;
   // Page's route to its acpmux, for the machine chip name (chatMachine.ts); ComposerContext keys lists on that name, not this object.
   const route = chatPlace(snapshot);
+  // The machine chip's machine (chatMachine.ts), as the location row names it.
+  const chipMachine = chatMachine(snapshot.summary, localName, undefined, route);
+  // Its machine's last reading (acpmux's peer health), for the card's meters.
+  const chipPeer = snapshot.summary?.peer;
+  const chipReading = chipPeer ? snapshot.peerResources?.[chipPeer] : undefined;
   const context = locationVisible ? (
     <ComposerContext
       projectChoices={projectChoices}
@@ -3660,8 +3678,32 @@ function ComposerFrame({
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).
-        // Customize button under the chat box when its experiment is on (ComposerCustomizer.tsx).
-        footCenter={<ComposerCustomizer />}
+        // The machine chip, then the Customize button when its experiment is on (ComposerCustomizer.tsx).
+        footCenter={
+          <>
+            {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
+            {!shell && !locationVisible && snapshot.sessionId && (
+              <span className="acpmux-machine-chip-slot" data-place="center">
+                <MachineChip
+                  session={snapshot.sessionId}
+                  kind={chipMachine.kind}
+                  name={chipMachine.name}
+                  localName={localName}
+                  ramFreeGB={chipReading?.ramFreeGB}
+                  load1={chipReading?.load1}
+                  cores={chipReading?.cores}
+                  offloads={offloads}
+                  offloadReasons={offloadReasons}
+                  onOffload={onOffload}
+                  onMoveTo={onMoveTo}
+                  {...(onMachineNotice ? { say: onMachineNotice } : {})}
+                  claims={machineClaims}
+                />
+              </span>
+            )}
+            <ComposerCustomizer />
+          </>
+        }
         // No ring in a new chat: it shows from the first send (chatHasFirstSend, locationRow.ts), when
         // the location strip goes, and holds its place (inert, ContextRing) before usage is reported so
         // nothing moves (hq#1957). The context-usage setting (showContextUsage) or its right-click hides
