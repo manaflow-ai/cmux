@@ -140,7 +140,8 @@ package struct CloudStartSessionRequest: Equatable {
 
     /// The run as asked: what ``preflight(setup:scheme:refreshNamed:heldRefusal:)`` read on the way (``claudeSignedIn``) is no part of it.
     package static func == (lhs: Self, rhs: Self) -> Bool {
-        (lhs.machineID, lhs.name, lhs.agent, lhs.cwd, lhs.fromFolder, lhs.model, lhs.connection) == (rhs.machineID, rhs.name, rhs.agent, rhs.cwd, rhs.fromFolder, rhs.model, rhs.connection)
+        (lhs.machineID, lhs.name, lhs.agent, lhs.cwd, lhs.fromFolder, lhs.model) == (rhs.machineID, rhs.name, rhs.agent, rhs.cwd, rhs.fromFolder, rhs.model)
+            && lhs.connection == rhs.connection
     }
 
     package func setupRequired(_ refused: CloudSetup.Refusal, scheme: String, machine: String?) -> String {
