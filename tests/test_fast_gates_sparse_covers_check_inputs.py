@@ -100,6 +100,23 @@ def declared_inputs(script):
     return paths
 
 
+# Classic app folders that verify-local globs name only to select a check (localization-defaults, feature-flags).
+# Checked out, they add the whole classic tree to every run; absent, those checks read the CmuxNext and web files the
+# gate checks out, on the merge and BASE alike, and ci.yml's push-time job still runs the full recipe on all of them.
+SELECTION_ONLY = {"Sources/", "CLI/", "ios/", "TunnelExtension/"}
+
+
+def verify_local_recipe():
+    """scripts/verify-local.py's CHECKS and CHECK_INPUTS, the recipe fast_gate_verify_local.py selects from."""
+    import importlib.util
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    spec = importlib.util.spec_from_file_location("verify_local", ROOT / "scripts/verify-local.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.CHECKS, module.CHECK_INPUTS
+
+
 def fixed_part(path):
     """A glob's directory prefix, which the sparse list must include; a plain path is itself."""
     parts = []
@@ -140,6 +157,28 @@ class SparseCoversCheckInputs(unittest.TestCase):
                 if not covered(probe, patterns):
                     missing.append("%s reads %s" % (script, path))
         self.assertGreater(scanned, 0, "no INPUTS read: the detector is not looking at anything")
+        self.assertEqual(missing, [], "add these to &gates-sparse in %s" % WORKFLOW.relative_to(ROOT))
+
+    def test_every_verify_local_input_is_checked_out(self):
+        # cmux#71052, run 46610782492: the verify-local gate (#70786) selected package-groups for a Packages/ change,
+        # and check-workspace-package-groups.py read cmux.xcworkspace/contents.xcworkspacedata, which the list left
+        # out. BASE selected nothing, so the failure read as the pull request's own on every CmuxNext Swift change.
+        # Each selected check's command script and declared input (a glob by its fixed prefix) must be on disk.
+        patterns = sparse_patterns()
+        missing = []
+        scanned = 0
+        checks, inputs = verify_local_recipe()
+        for name, _, _, argv in checks:
+            for path in [argv[1], *inputs.get(name, ())]:
+                if path.split("/", 1)[0] + "/" in SELECTION_ONLY:
+                    continue
+                probe = fixed_part(path)
+                if probe is None:
+                    continue
+                scanned += 1
+                if not covered(probe, patterns):
+                    missing.append("%s reads %s" % (name, path))
+        self.assertGreater(scanned, 10, "verify-local's recipe read nothing: the detector is not looking")
         self.assertEqual(missing, [], "add these to &gates-sparse in %s" % WORKFLOW.relative_to(ROOT))
 
     def test_every_gate_script_is_checked_out(self):
