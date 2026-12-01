@@ -136,6 +136,10 @@ fn env_for(cmd: &mut Command, rec_home: &Path, socket: &Path, agent_hosts: bool)
     if !agent_hosts {
         cmd.env("ACPMUX_AGENT_HOSTS", "0");
     }
+    // An A/B of the daemon's malloc arena cap (`malloc_arenas.rs`): the run's own setting wins.
+    if let Some(arenas) = std::env::var_os("MALLOC_ARENA_MAX") {
+        cmd.env("MALLOC_ARENA_MAX", arenas);
+    }
 }
 
 /// The harness every daemon runs its sessions with: this binary's `fanin agent`.
@@ -198,6 +202,13 @@ pub fn spawn(s: Spawn) -> Result<Daemon, String> {
         .stderr(log)
         .process_group(0);
     env_for(&mut cmd, s.home, s.socket, s.agent_hosts);
+    // FANIN_HOST_WORKERS: each host daemon's runtime workers (tokio's own default is one per CPU,
+    // so 10 hosts on one box run 10x the box's CPUs in workers; real hosts are each their own box).
+    if s.role == "host"
+        && let Ok(workers) = std::env::var("FANIN_HOST_WORKERS")
+    {
+        cmd.env("TOKIO_WORKER_THREADS", workers);
+    }
     let started = Instant::now();
     let child = cmd.spawn().map_err(|e| format!("{}: {e}", s.bin.display()))?;
     let pid = child.id();

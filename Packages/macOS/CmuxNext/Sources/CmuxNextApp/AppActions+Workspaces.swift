@@ -97,8 +97,16 @@ extension AppActions {
         }
         // The Home page's New Message, Invite, New Chief, Archive Chief and Open Conversation.
         bindHomeConversations(services)
+        ChiefParticipantActions.bindSetMyPicture(into: services.registry, connection: { services.home.connection }, window: { services.windows.active?.window })
         bindHomeGroups(services)
         bindHomeMessaging(services)
+        // Edit Chief…, Set Chief Model…, Set Chief Effort… and Make Agent a Chief… (`cmux chief edit|engine|adopt`).
+        HomeChiefRegistryActions(connection: { services.home.connection }, conversations: { services.home.homeStore.rows.filter { !services.home.isCloudConversation($0.id) }.map(\.summary) },
+                                 deleted: { services.home.directory.deletedLocalChiefs }, openEditor: { chief in
+            guard !services.home.dock.isClassic else { return HomeChiefRegistryActions.editNeedsChannels }
+            openChannelsRoute("/chief/\(chief)/edit", services) { _ in services.registry.refuse(HomeChiefRegistryActions.editNeedsChannels) }
+            return nil
+        }).bind(into: registry)
         services.home.chiefHomes.bind(into: registry)  // Start now on a queued agent: its pill's menu, the palette, the CLI
         // Palette "Debug: Save Last 10 Seconds" (DEV and NIGHTLY) and, in DEV, Agent Messages Playground; All Themes Playground (HomeDebugActions).
         HomeDebugActions(flightRecorderOff: RefusalStrings.homeFlightRecorderOff, themeFolders: Bundle.main.resourceURL.map { [$0.appending(path: "ghostty/themes")] } ?? [], homes: services.home.chiefHomes).bind(into: registry)
@@ -126,22 +134,32 @@ extension AppActions {
     /// in the active window unless `focus` is false (the CLI's default).
     /// With `activate: true` as well (`cmux open <dir>` run by a person) it
     /// also brings that window forward and activates the app
-    /// (`NewWorkspaceFocus`).
+    /// (`NewWorkspaceFocus`). Rust decides each of these (`NewWorkspaceDecision`).
     private static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation) {
         SidebarNewRowTimer.shared.pressed() // debug.new_workspace times the row from here
-        // Who asked: the run's own origin (a script's nested run is not the person's, though its handed invocation says user).
-        let byPerson = (ActionRunScope.current?.origin ?? invocation.origin) == .user
         var spawn = WorkspaceSpawn(invocation)
-        if !byPerson { spawn.opensNewTabPage = false } // only the person's own run opens the New Tab page and its key hold
         let windows = services.windows
         let sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
-        let focus = NewWorkspaceFocus(invocation)
-        let show = focus.shows
+        let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
+        // `machine` (App machine id; the CLI's `--session`): born on that
+        // session's daemon (plans/cmux-next/data-model.md 1.3).
+        let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
+        let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
+        // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
+        let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
+            origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
+            focus: invocation["focus"]?.boolValue, activate: invocation["activate"]?.boolValue,
+            hasMachine: invocation["machine"] != nil, machineConnected: daemon?.connection != nil,
+            inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnHome: focused?.daemon === services.daemon,
+            hasOpenWindow: hasOpenWindow, sourceWindow: sourceWindow?.state.id,
+            targetWindow: pick,
+            tabs: NewWorkspaceDecision.TabFacts(services.agentTabs, on: daemon ?? services.daemon)))
+        spawn.opensNewTabPage = decision.opensNewTabPage // only the person's own run opens the New Tab page and its key hold
+        let focus = decision.focus
         // A person's Cmd-N starts where they work: the focused terminal's folder or the focused
         // agent chat's exact folder, unless `window-inherit-working-directory = false`.
-        if byPerson, invocation["machine"] == nil, NewTerminalStart.inherits(.window),
-           let focused = sourceWindow?.focusedPane, focused.daemon === services.daemon {
+        if decision.inheritsCwd, let focused {
             spawn.inheritedCwd = NewTerminalStart.inherited(besides: focused.selectedTab, in: focused.pane, services: services)
         }
         // The Cloud toggle (#26062): a person's new workspace gets its own new Cloud machine.
@@ -152,31 +170,24 @@ extension AppActions {
         // Shown: the active window, or a new one when none is open. Not
         // shown (the CLI default): the most recent window lists it, or a new
         // window when none is open (a workspace never lives in no window).
-        let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
-        let target: String? = show || !hasOpenWindow ? windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id) : nil
-        // `machine` (App machine id; the CLI's `--session`): born on that
-        // session's daemon (plans/cmux-next/data-model.md 1.3).
-        let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
-        if invocation["machine"] != nil, daemon?.connection == nil {
+        let target: String? = decision.picksTarget ? pick : nil
+        if decision.refusal != nil { // the app's own words for Rust's refusal
             services.registry.track(Task { ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) })
             return
         }
         // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
         // moment waits for the new page's field, in order (cx-kql5h), not for the workspace to show.
         let input = services.keyRouter.newTabInputCoordinator
-        let opensPage = show && hasOpenWindow && spawn.opensNewTabPage && spawn.command == nil && spawn.firstChat == nil
-            && spawn.firstSession == nil && services.agentTabs.opensFirstPage(on: daemon ?? services.daemon)
-        let keys = opensPage && target == sourceWindow?.state.id ? input.beginIncoming(in: sourceWindow?.window) : nil
+        let keys = decision.holdsPageKeys ? input.beginIncoming(in: sourceWindow?.window) : nil
         spawn.inputToken = keys
         // The person's own new workspace with a terminal in the window they type in: every key from now is that terminal's
         // and waits for it, and the keyboard stays its until their next intent (dogfood v2.2.3: the keys went to the Chief).
-        let terminalWindow = byPerson && show && hasOpenWindow && target == sourceWindow?.state.id
-            && !WorkspaceCreation.opensPage(spawn, on: daemon ?? services.daemon, tabs: services.agentTabs) ? sourceWindow : nil
+        let terminalWindow = decision.holdsTerminalKeys ? sourceWindow : nil
         let creationKeys = services.keyRouter.creationInputCoordinator, terminalKeys = creationKeys.beginWorkspace(in: terminalWindow), keyWindow = terminalWindow?.window
         // Automation never competes with the person (CLAUDE.md, "Go past Chrome where cmux is scripted"): a script's, the
         // CLI's, MCP's or the socket's workspace with focus is made and listed without being shown (its create and tasks run
         // without view change), and shown once it exists only if no text input has the person's keyboard then.
-        let quiet = !byPerson && show && hasOpenWindow ? ActionRunScope(origin: ActionRunScope.current?.origin ?? invocation.origin, allowsViewChange: false) : nil
+        let quiet = decision.quiet ? ActionRunScope(origin: ActionRunScope.current?.origin ?? invocation.origin, allowsViewChange: false) : nil
         // In this turn: the row, and for Cmd-N's page the workspace itself, show before any daemon reply.
         let start = { BenchSpans.measure("cmdN.start") { windows.startWorkspace(spawn, on: daemon, into: target) } }
         let create = quiet.map { ActionRunScope.carrying($0, start) } ?? start()

@@ -1,6 +1,8 @@
 import CmuxAgentQuestion
 public import Foundation
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 
 /// An in-memory owner for Home, used until the messaging backend lands and in
 /// tests, previews and demos. It behaves like a real owner: it assigns seqs and
@@ -471,9 +473,6 @@ public actor MockHomeSource: HomeSource {
         heldSubmits.removeAll()
         for submit in waiting { submit.resume() }
     }
-
-    /// Submits waiting for `releaseSubmits` now.
-    public var heldSubmitCount: Int { heldSubmits.count }
 
     /// Changes a mock conversation's owner for local-versus-cloud UI fixtures, through the
     /// same summary event as the owner. This source never reaches a real conversation service.
