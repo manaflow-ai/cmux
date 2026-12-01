@@ -33,6 +33,12 @@ from bench_launch import BenchApp, LaunchError  # noqa: E402
 
 FAKE = os.path.normpath(os.path.join(HERE, "../../cmux-tui/crates/acpmux/tests/fake_agent.py"))
 REDRAW_COUNTERS = ("rebuilds", "priority_shows")
+# The fleet step's --artifact folder (cmux-ci run ... --artifact artifacts/ephemeral-churn), relative to the checkout.
+DEFAULT_OUT = os.path.normpath(os.path.join(HERE, "../../artifacts/ephemeral-churn"))
+
+
+class NoSessionsReachedApp(RuntimeError):
+    """The churn ran but the app never saw a session: a 0 redraw count that measures nothing."""
 
 
 def acp(sock, method, params=None, timeout=10):
@@ -77,10 +83,11 @@ def main():
     parser.add_argument("--hold", type=float, default=20, help="seconds each session runs before its CLI ends (default 20)")
     parser.add_argument("--warmup", type=float, default=5, help="idle seconds after launch before measuring")
     parser.add_argument("--priority", choices=("on", "off"), default="on", help="the Priority view (default on)")
-    parser.add_argument("--out", default=os.environ.get("CMUX_CI_ARTIFACT_DIR") or None)
+    parser.add_argument("--out", default=os.environ.get("CMUX_CI_ARTIFACT_DIR") or DEFAULT_OUT)
     parser.add_argument("--json", help="also write the result here (split-spring.sh's report.json)")
     parser.add_argument("--tag", help="the build's tag (split-spring.sh passes it; BenchApp reads the bundle's)")
     opts, _ = parser.parse_known_args()  # split-spring.sh passes its own flags too
+    os.makedirs(opts.out, exist_ok=True)
 
     bench_config = {"appearance": {"backgroundOpacity": 1}}
     if opts.priority == "on":
@@ -95,7 +102,9 @@ def main():
     acp_env = {"ACPMUX_HOME": acp_home, "ACPMUX_SOCKET": acp_sock, "ACPMUX_LOGIN_ENV": "0",
                "ACPMUX_REGISTRY_FETCH": "0", "ACPMUX_HEALTH_FETCH": "0", "ACPMUX_PROBE_HARNESSES": "fake"}
     # BASE_ENV's ACPMUX_AGENT_LAUNCH=deny refuses every agent (None drops it); the only harness here is the fake one.
-    bench.extra_env.update({**acp_env, "ACPMUX_AGENT_LAUNCH": None})
+    # BASE_ENV's CMUX_NEXT_AGENT_PANE_MOCK=1 gives the app a mock agent host and no acpmux at all
+    # (AcpmuxEnvironment.app returns nil): the sidebar then never sees a session and every counter reads 0.
+    bench.extra_env.update({**acp_env, "ACPMUX_AGENT_LAUNCH": None, "CMUX_NEXT_AGENT_PANE_MOCK": None})
     acpmux = os.path.join(bench.app, "Contents/Resources/bin/acpmux")
     cli_env = {**os.environ, **acp_env}
     results = {"rate_per_min": opts.rate, "seconds": opts.seconds, "hold_s": opts.hold, "priority": opts.priority,
@@ -107,6 +116,10 @@ def main():
         deadline = time.time() + 60
         while time.time() < deadline and "error" in acp(acp_sock, "_acpmux/status"):
             time.sleep(0.5)
+        # The app starts the daemon in ACPMUX_HOME: no answer means the app runs no acpmux (a mock host, another home).
+        status = acp(acp_sock, "_acpmux/status")
+        if "error" in status:
+            raise NoSessionsReachedApp(f"the app started no acpmux at {acp_sock} in 60 s: {status['error']}")
         time.sleep(opts.warmup)
         bench.rpc("debug.sidebar_perf", {"reset": True})
         bench.rpc("debug.frames", {"action": "start"})
@@ -150,6 +163,13 @@ def main():
             "counters_per_s": {k: round(v / elapsed, 2) for k, v in sorted(numeric.items())},
             "frames": {k: frames.get(k) for k in ("p50_ms", "p95_ms", "p99_ms", "max_ms", "missed", "frames", "main_p95_ms")},
         })
+        # Sessions started and the sidebar did no work at all: they never reached the app, so the run measured
+        # nothing. Fail loudly instead of reporting 0 redraws/s.
+        if started > 0 and not any(numeric.values()):
+            raise NoSessionsReachedApp(f"{started} sessions started but every debug.sidebar_perf counter is 0")
+    except NoSessionsReachedApp as error:
+        results["no_sessions_reached_app"] = str(error)
+        raise
     except LaunchError as error:
         results["launch_failure"] = {"reason": error.reason, "detail": error.report.get("detail")}
         raise
