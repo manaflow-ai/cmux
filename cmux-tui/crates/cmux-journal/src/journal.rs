@@ -1,6 +1,7 @@
 //! The public handle ([`Journal`]): append, durable LSNs, waits, listeners, seal.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -40,7 +41,13 @@ pub struct JournalStats {
     pub failures: u64,
     /// The last failure, while the writer has not recovered from it, or why the writer stopped.
     pub failing: Option<String>,
+    /// The last failure was a full disk or quota (`ENOSPC`, `EDQUOT`), and the writer has not
+    /// synced since: [`Journal::on_out_of_space`] heard it.
+    pub out_of_space: bool,
 }
+
+/// Hears the writer's first failure for a full disk ([`Journal::on_out_of_space`]).
+pub(crate) type SpaceListener = Arc<dyn Fn() + Send + Sync>;
 
 pub(crate) struct State {
     pub(crate) pending: Vec<u8>,
@@ -75,8 +82,15 @@ pub(crate) struct Shared {
     /// Called with the new written LSN after each batch's write, before its sync
     /// ([`Journal::on_written`]).
     pub(crate) written_listeners: Mutex<Vec<Listener>>,
+    /// Called when a failure for a full disk follows a sync or another kind of failure
+    /// ([`Journal::on_out_of_space`]).
+    pub(crate) space_listeners: Mutex<Vec<SpaceListener>>,
     /// The live segments, oldest first: recovery's, then each one the writer makes.
     pub(crate) segments: Mutex<Vec<LiveSegment>>,
+    /// `stats.durable_lsn`, stored by the writer under `state`'s lock beside it: read without
+    /// that lock ([`Journal::durable_lsn`]), so an append's caller that asks for it after each
+    /// record does not queue behind every other appender (acpmux's store, #47421's stress test).
+    pub(crate) durable_lsn: AtomicU64,
 }
 
 impl Shared {
@@ -270,7 +284,9 @@ impl Journal {
             durable: Condvar::new(),
             listeners: Mutex::new(Vec::new()),
             written_listeners: Mutex::new(Vec::new()),
+            space_listeners: Mutex::new(Vec::new()),
             segments: Mutex::new(recovered.live),
+            durable_lsn: AtomicU64::new(start),
         });
         let report = recovered.report;
         let lock = recovered.lock;
@@ -394,7 +410,7 @@ impl Journal {
     /// Every record up to this LSN is synced (survives a crash of any process and a kernel
     /// panic).
     pub fn durable_lsn(&self) -> Lsn {
-        self.shared.lock().stats.durable_lsn
+        self.shared.durable_lsn.load(Ordering::Acquire)
     }
 
     /// Every record up to this LSN is fully synced (survives a power loss).
@@ -431,6 +447,19 @@ impl Journal {
     pub fn on_written(&self, listener: impl Fn(Lsn) + Send + Sync + 'static) {
         self.shared
             .written_listeners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Arc::new(listener));
+    }
+
+    /// Calls `listener` on the writer's thread when a write, sync or segment creation fails for
+    /// a full disk or quota, unless the last failure was one already and nothing synced since
+    /// ([`JournalStats::out_of_space`]). The writer retries after its backoff as for any failure:
+    /// space the listener frees (a reserve file) lets the retry write. The rules of
+    /// [`Journal::on_durable`] hold.
+    pub fn on_out_of_space(&self, listener: impl Fn() + Send + Sync + 'static) {
+        self.shared
+            .space_listeners
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(Arc::new(listener));
@@ -473,6 +502,11 @@ impl Journal {
     /// whose delete fails stays live, and a later call deletes it.
     pub fn retire_through(&self, compacted: Lsn) -> std::io::Result<usize> {
         let _held = self.held()?;
+        self.retire_held(compacted)
+    }
+
+    /// [`Journal::retire_through`], with the lock's guard held by the caller.
+    fn retire_held(&self, compacted: Lsn) -> std::io::Result<usize> {
         let compacted = compacted.min(self.durable_lsn());
         let retiring: Vec<LiveSegment> = {
             let mut live = self.shared.segments.lock().unwrap_or_else(PoisonError::into_inner);
@@ -571,6 +605,17 @@ impl Journal {
     /// appends are refused, and retirements and damage clears fail. A seal that fails keeps the
     /// lock: the drop's last attempt may still write what is pending.
     pub fn seal(&self, timeout: Duration) -> Result<Lsn, SealError> {
+        self.seal_compacted(timeout, 0)
+    }
+
+    /// [`Journal::seal`] for a caller whose compaction point is `compacted` at the seal (its last
+    /// checkpoint). When that covers every record, the folder is handed over holding no record:
+    /// an empty segment after the last LSN, made fully synced once the writer ended, and every
+    /// segment before it retired ([`Journal::retire_through`]). So the next open reads one header,
+    /// not the newest segment's records (up to `segment_bytes`, 64 MiB, read at every start: a
+    /// clean restart's read grew with the history written since the last rotation). A failure
+    /// in this step keeps the segments as they are (the next open reads them, as without it).
+    pub fn seal_compacted(&self, timeout: Duration, compacted: Lsn) -> Result<Lsn, SealError> {
         let deadline = Instant::now().checked_add(timeout);
         let mut state = self.shared.lock();
         state.closed = true;
@@ -579,7 +624,13 @@ impl Journal {
             let last = state.stats.next_lsn.saturating_sub(1);
             if state.stats.full_durable_lsn >= last {
                 drop(state);
-                self.hand_over();
+                self.end_writer();
+                if compacted >= last {
+                    // Its failure is not the seal's: every record is fully synced in the
+                    // segments it kept, which the next open reads.
+                    let _ = self.hand_over_empty(last);
+                }
+                self.release_lock();
                 return Ok(last);
             }
             let now = Instant::now();
@@ -607,6 +658,44 @@ impl Journal {
     /// leaves empty), then lets go of the lock: the order the lock's docs give. A retirement or a
     /// damage clear under way on another thread ends first: it holds the lock's guard.
     fn hand_over(&self) {
+        self.end_writer();
+        self.release_lock();
+    }
+
+    /// The seal's empty hand-over ([`Journal::seal_compacted`]): the writer ended, every record
+    /// through `last` fully synced and in the caller's compaction point. A crash between the new
+    /// segment and the deletes leaves segments that recovery skips (the compaction point covers
+    /// them) or reads as before.
+    fn hand_over_empty(&self, last: Lsn) -> std::io::Result<()> {
+        let held = self.held()?;
+        let newest =
+            self.shared.segments.lock().unwrap_or_else(PoisonError::into_inner).last().copied();
+        let Some(newest) = newest else { return Ok(()) };
+        // The newest segment holds a record when the last LSN is past the one before it.
+        if last > newest.prev_last {
+            let header = format::SegmentHeader {
+                journal_id: self.journal_id,
+                seq: newest.seq.saturating_add(1),
+                first_lsn: last.saturating_add(1),
+                prev_last: last,
+            };
+            drop(recovery::make_segment(self.storage.as_ref(), &self.dir, &header)?);
+            self.shared
+                .segments
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(LiveSegment { seq: header.seq, prev_last: header.prev_last });
+            let mut state = self.shared.lock();
+            state.stats.segments_created = state.stats.segments_created.saturating_add(1);
+        }
+        self.retire_held(last)?;
+        drop(held);
+        Ok(())
+    }
+
+    /// Ends the writer (one last attempt at what is pending, which a seal that kept everything
+    /// leaves empty). The lock stays.
+    fn end_writer(&self) {
         {
             let mut state = self.shared.lock();
             state.closed = true;
@@ -617,6 +706,10 @@ impl Journal {
         if let Some(handle) = writer {
             let _ = handle.join();
         }
+    }
+
+    /// Lets go of the lock, after the writer ended: the next open takes the folder.
+    fn release_lock(&self) {
         drop(self.lock.lock().unwrap_or_else(PoisonError::into_inner).take());
     }
 }

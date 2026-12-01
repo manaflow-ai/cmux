@@ -4,9 +4,10 @@ import CmuxNextDevices
 import CmuxScreenKit
 import Observation
 
-/// The Mac's name, measured latency and session controls. Wide panes use one
-/// row, medium panes separate status and controls, and narrow panes put
-/// secondary commands in More. Observation updates the existing views.
+/// The Mac's name, who started the view when an agent did, measured latency and
+/// session controls. Wide panes use one row, medium panes separate status and
+/// controls, and narrow panes put secondary commands in More. Observation
+/// updates the existing views.
 @MainActor
 final class MacScreenToolbarView: MacScreenThemedView {
     private let model: MacScreenPaneModel
@@ -14,6 +15,8 @@ final class MacScreenToolbarView: MacScreenThemedView {
     private let dot = MacScreenFill(\.tertiary, shape: .circle)
     private let icon = MacScreenGlyph("desktopcomputer", font: MacScreenType.body)
     private let name = MacScreenText("", font: MacScreenType.emphasized)
+    /// "Started by …" beside the name while an agent's start shows (the name's tooltip says it at any width).
+    private let starter = MacScreenText("", font: MacScreenType.caption, ink: \.secondary)
     private let stats = MacScreenText("", font: MacScreenType.stats, ink: \.secondary)
     private let access: MacScreenMenuButton
     private let fullScreen: MacScreenButton
@@ -38,6 +41,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
     /// beside the whole name, so the name and the rate never truncate for the codec. Nil: the stats slot shows one text.
     private var statsLines: (full: String, short: String, room: CGFloat)?
     private var hintSlot = false
+    private var starterSlot = false
     private var controlsShown = false
     private var accessIsViewOnly: Bool?
     private var reportedHeight: CGFloat?
@@ -108,7 +112,8 @@ final class MacScreenToolbarView: MacScreenThemedView {
         super.init(frame: .zero)
         wantsLayer = true
         stats.setAccessibilityIdentifier("macScreen.stats")
-        for view in [dot, icon, name, stats, access, segments, hint, displayButton, quality, sendKeys, record, refresh, fullScreen, more, connect, disconnect, disconnectGlyph, line] as [NSView] {
+        starter.setAccessibilityIdentifier("macScreen.startedBy")
+        for view in [dot, icon, name, starter, stats, access, segments, hint, displayButton, quality, sendKeys, record, refresh, fullScreen, more, connect, disconnect, disconnectGlyph, line] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
@@ -203,6 +208,10 @@ final class MacScreenToolbarView: MacScreenThemedView {
         dot.fill = statusColor
         let title = Self.title(model)
         if name.stringValue != title { name.stringValue = title }
+        let startedBy = model.startedBy?.label
+        starterSlot = startedBy != nil
+        if starter.stringValue != startedBy ?? "" { starter.stringValue = startedBy ?? "" }
+        setThemedTip(startedBy, on: name)
         let session = model.session
         let live = model.isLive
         statsSlot = session != nil && live
@@ -235,6 +244,8 @@ final class MacScreenToolbarView: MacScreenThemedView {
         controlsShown = model.showsSessionControls
         let pill = isPill
         let bar = self.bar
+        // The reveal sets Disconnect apart: read here so a change of the setting lays the bar out again.
+        _ = model.topBarReveal
         segments.showsTitles = bar != .icons
         // The controls-only bar shows no name: the status dot carries it.
         setThemedTip(bar == .controls ? title : nil, on: dot)
@@ -283,7 +294,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
     /// or interface scale change shows at once (the views are made once).
     private func applyType() {
         let fonts: [(MacScreenText, NSFont)] = [(name, MacScreenType.emphasized), (stats, MacScreenType.stats),
-                                                (hintText, MacScreenType.caption)]
+                                                (hintText, MacScreenType.caption), (starter, MacScreenType.caption)]
         var changed = false
         for (label, font) in fonts where label.font != font {
             label.font = font
@@ -406,6 +417,18 @@ final class MacScreenToolbarView: MacScreenThemedView {
             let recordItem = NSMenuItem(title: L.t("macScreen.record.title", "Record Screen"), action: nil, keyEquivalent: "")
             recordItem.submenu = recordMenu()
             menu.addItem(recordItem)
+        }
+        MacScreenRemoteTerminalMenu.add(to: menu, model: model, actions: actions, window: window)
+        if model.viewerLook.style.toolbarAutoHide, model.topBarReveal.rules.autoHide, model.topBarReveal.rules.pin {
+            // The bar fades while live; this keeps it up for this tab (the handle and ⌃⌥⎋ bring a faded one back).
+            menu.addItem(.separator())
+            let keep = NSMenuItem.macScreen(L.t("macScreen.toolbar.keepShown", "Keep Toolbar Shown"),
+                                            checked: model.keepsToolbarShown) { [weak self] in
+                guard let self else { return }
+                model.keepsToolbarShown.toggle()
+            }
+            keep.setAccessibilityIdentifier("macScreen.keepToolbarShown")
+            menu.addItem(keep)
         }
         if pill {
             // The pill's More also holds what the bar shows as buttons: Full Screen.
@@ -640,6 +663,13 @@ final class MacScreenToolbarView: MacScreenThemedView {
     /// A one-row bar's whole width: its header (none but the dot for the controls-only bar) and its controls, the
     /// display picker while there is more than one display. The pane caps it at its own width; the layout folds the
     /// display picker into More, then hides the icon, then truncates the name.
+    /// The extra room before Disconnect on a one-row floating bar whose reveal sets it apart; 0 otherwise.
+    private func leaveApartGap(_ controls: [NSView]) -> CGFloat {
+        guard bar.oneRow, model.topBarReveal.rules.leaveApart,
+              controls.contains(where: { $0 === disconnect || $0 === disconnectGlyph }) else { return 0 }
+        return Metrics.space3
+    }
+
     private var oneRowWidth: CGFloat {
         let gap = Metrics.space2
         var header = Metrics.space3 * 2 + Metrics.space2 + gap
@@ -650,7 +680,8 @@ final class MacScreenToolbarView: MacScreenThemedView {
             header += icon.intrinsicContentSize.width + gap + nameRoom + gap + statsRoom + hintRoom
         }
         let controls = oneRowControls.filter { $0 !== displayButton || model.displays.count > 1 }
-        return ceil(header + controls.reduce(0) { $0 + controlWidth($1) + gap })
+        let apart = model.topBarReveal.rules.leaveApart ? Metrics.space3 : 0
+        return ceil(header + controls.reduce(0) { $0 + controlWidth($1) + gap } + apart)
     }
 
     /// A one-row bar's controls, every one it may show; Connect and Disconnect take turns in one place.
@@ -706,7 +737,9 @@ final class MacScreenToolbarView: MacScreenThemedView {
         quality.themedToolTip = model.session.map { Self.qualityTitle($0.preferences.quality) }
         let controls = arrangedControls(for: bounds.width)
         let widths = controls.map(controlWidth)
-        let controlsWidth = widths.reduce(0, +) + gap * CGFloat(max(0, controls.count - 1))
+        // Disconnect set apart (``MacScreenTopBarRules/leaveApart``): a click meant for More never ends the session.
+        let apart = leaveApartGap(controls)
+        let controlsWidth = widths.reduce(0, +) + gap * CGFloat(max(0, controls.count - 1)) + apart
         let headerRight = stacked ? bounds.width - padding : bounds.width - padding - controlsWidth - gap
         var x = padding
         func place(_ view: NSView, width: CGFloat, y: CGFloat) {
@@ -730,11 +763,16 @@ final class MacScreenToolbarView: MacScreenThemedView {
         let statsWidth = min(Self.textWidth(stats), max(0, headerRight - x - nameFloor - gap))
         stats.isHidden = !statsSlot || bare
         name.isHidden = bare
-        let remaining = max(0, headerRight - x - (statsSlot ? statsWidth + gap : 0))
+        var remaining = max(0, headerRight - x - (statsSlot ? statsWidth + gap : 0))
+        // Who started the view comes before the release hint; each shows only where the whole name still fits.
+        let starterWidth = Self.textWidth(starter)
+        starter.isHidden = !starterSlot || bare || remaining < Self.textWidth(name) + gap + starterWidth
+        if !starter.isHidden { remaining -= starterWidth + gap }
         let hintWidth = hint.fittingSize.width
         hint.isHidden = !hintSlot || bare || remaining < Self.textWidth(name) + gap + hintWidth
         let nameWidth = max(0, remaining - (hint.isHidden ? 0 : hintWidth + gap))
         if !bare { place(name, width: nameWidth, y: 0) }
+        if !starter.isHidden { place(starter, width: starterWidth, y: 0) }
         if statsSlot && !bare { place(stats, width: statsWidth, y: 0) }
         if !hint.isHidden { place(hint, width: hintWidth, y: 0) }
         // The release hint remains available on the access control at every width.
@@ -742,6 +780,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
         x = stacked ? padding : bounds.width - padding - controlsWidth
         var y: CGFloat = stacked ? rowHeight : 0
         for (control, measured) in zip(controls, widths) {
+            if !stacked, apart > 0, control === disconnect || control === disconnectGlyph { x += apart }
             let width = min(measured, max(0, bounds.width - padding * 2))
             if stacked && x > padding && x + width > bounds.width - padding { x = padding; y += rowHeight }
             place(control, width: width, y: y)

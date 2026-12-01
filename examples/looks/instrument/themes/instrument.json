@@ -3,13 +3,13 @@
 // No accent hue: no accent colour is set, so the accent is the ink and selection is the neutral fill; the palette's hues are for status. Corners: panes 12 = control 8 + inset 4.
 {
   "name": "Instrument",
-  "description": "Instrument v0.1 (look 0.2.0), dark: a dense, quiet frame computed from three numbers; no accent colour, colour means status.",
+  "description": "Dark, dense, no accent color.",
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
   "colors": {
     "background": "#1a1a1a",
     "foreground": "#f0f0f0",
-    "selection": "#343434",
+    "selection": "#767676",
     "0": "#343434",
     "1": "#ff6b6b",
     "2": "#8ad48a",

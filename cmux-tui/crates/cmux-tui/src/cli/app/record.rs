@@ -42,6 +42,7 @@ pub(super) const MAX_FRAMES: u64 = 1800;
 /// of ms to capture and encode; eight cover 60 fps with room, measured on a mini at 40 fps with six.
 const CONNECTIONS: usize = 8;
 /// One capture's own deadline. A frame that misses it is a failed frame, not a failed recording.
+// timeout: a capture that misses it is one failed frame of the recording, counted in its report, never a failed recording.
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 /// The extensions `--out` encodes to a movie.
 const MOVIE_EXTENSIONS: &[&str] = &["mp4", "mov", "m4v"];
@@ -212,7 +213,11 @@ pub(super) fn run(global: &GlobalArgs, request: Request) -> i32 {
     let dropped = (asked as usize).saturating_sub(frames.len());
     let report_frames = timeline(&ok, request.fps);
     let masked = masked_areas(&ok);
-    let first = ok[0].result.as_ref().map(|value| value["result"].clone()).unwrap_or(Value::Null);
+    let first = ok
+        .first()
+        .and_then(|frame| frame.result.as_ref().ok())
+        .map(|value| field(value, "result").clone())
+        .unwrap_or(Value::Null);
     let seconds = elapsed.as_secs_f64();
     let reached = if seconds > 0.0 { ok.len() as f64 / seconds } else { 0.0 };
     let mut report = json!({
@@ -224,12 +229,12 @@ pub(super) fn run(global: &GlobalArgs, request: Request) -> i32 {
         "seconds": (seconds * 100.0).round() / 100.0,
         "dropped": dropped,
         "failed": failed,
-        "width": first["width"],
-        "height": first["height"],
-        "scale": first["scale"],
+        "width": field(&first, "width"),
+        "height": field(&first, "height"),
+        "scale": field(&first, "scale"),
         "masked_areas": masked,
         // `side-copy`: the app captured raw (a side copy with no Cloud sign-in, SideCopyCapture.swift).
-        "unmasked": first["unmasked"],
+        "unmasked": field(&first, "unmasked"),
         "frames_dir": place.frames.to_string_lossy(),
     });
     let index = json!({"fps": request.fps, "frames": report_frames});
@@ -257,14 +262,14 @@ pub(super) fn run(global: &GlobalArgs, request: Request) -> i32 {
             None => {
                 let args = ffmpeg_args(&place.frames, movie);
                 let words: Vec<String> = args.iter().map(|arg| shell_word(arg)).collect();
-                report["encode_command"] = json!(format!("ffmpeg {}", words.join(" ")));
-                note = Some(messages.no_ffmpeg.replace("{dir}", &place.frames.to_string_lossy()))
+                put(&mut report, "encode_command", json!(format!("ffmpeg {}", words.join(" "))));
+                note = Some(messages.no_ffmpeg.replace("{dir}", &place.frames.to_string_lossy()));
             }
             Some(ffmpeg) => match encode(&ffmpeg, &place.frames, movie) {
                 Ok(()) => {
                     let _ = std::fs::remove_dir_all(&place.frames);
-                    report["frames_dir"] = Value::Null;
-                    report["path"] = json!(movie.to_string_lossy());
+                    put(&mut report, "frames_dir", Value::Null);
+                    put(&mut report, "path", json!(movie.to_string_lossy()));
                 }
                 Err(error) => {
                     note = Some(
@@ -278,10 +283,10 @@ pub(super) fn run(global: &GlobalArgs, request: Request) -> i32 {
         }
     }
     if report.get("path").is_none_or(Value::is_null) {
-        report["path"] = json!(place.frames.to_string_lossy());
+        put(&mut report, "path", json!(place.frames.to_string_lossy()));
     }
     if let Some(note) = &note {
-        report["note"] = json!(note);
+        put(&mut report, "note", json!(note));
     }
     match global.output {
         OutputMode::Human => {
@@ -370,10 +375,12 @@ fn shoot(stream: &mut UnixStream, request: &Request, file: &Path) -> Result<Valu
         Some(FRAME_TIMEOUT),
         deadline,
     ) {
-        Ok(Ok(value)) if value["result"]["path"].is_string() => Ok(value),
+        Ok(Ok(value)) if field(field(&value, "result"), "path").is_string() => Ok(value),
         Ok(Ok(value)) => Err(json!({
             "code": "record.no_image",
-            "message": value["error"]["message"].as_str().unwrap_or("the capture gave no image"),
+            "message": field(field(&value, "error"), "message")
+                .as_str()
+                .unwrap_or("the capture gave no image"),
         })),
         Ok(Err(error)) => Err(error),
         Err(error) => Err(json!({"code": "app.transport", "message": error})),
@@ -400,7 +407,7 @@ fn masked_areas(frames: &[&Frame]) -> Vec<String> {
     let mut areas: Vec<String> = frames
         .iter()
         .filter_map(|frame| frame.result.as_ref().ok())
-        .filter_map(|value| value["result"]["masked_areas"].as_array())
+        .filter_map(|value| field(field(value, "result"), "masked_areas").as_array())
         .flatten()
         .filter_map(|area| area.as_str().map(str::to_owned))
         .collect();
@@ -425,11 +432,11 @@ fn ffmpeg() -> Option<PathBuf> {
 pub(super) fn concat_list(frames: &[Value]) -> String {
     let mut list = String::from("ffconcat version 1.0\n");
     for frame in frames {
-        let file = frame["file"].as_str().unwrap_or_default();
-        let seconds = frame["duration_ms"].as_u64().unwrap_or(0) as f64 / 1000.0;
+        let file = field(frame, "file").as_str().unwrap_or_default();
+        let seconds = field(frame, "duration_ms").as_u64().unwrap_or(0) as f64 / 1000.0;
         let _ = writeln!(list, "file '{file}'\nduration {seconds:.3}");
     }
-    if let Some(file) = frames.last().and_then(|frame| frame["file"].as_str()) {
+    if let Some(file) = frames.last().and_then(|frame| field(frame, "file").as_str()) {
         let _ = writeln!(list, "file '{file}'");
     }
     list
@@ -502,7 +509,7 @@ fn fill(template: &str, pairs: &[(&str, String)]) -> String {
 
 /// The summary printed without `--json`.
 pub(super) fn human(report: &Value, messages: &crate::localization::RecordMessages) -> String {
-    let text = |key: &str| match &report[key] {
+    let text = |key: &str| match field(report, key) {
         Value::String(text) => text.clone(),
         Value::Null => String::new(),
         other => other.to_string(),
@@ -522,167 +529,49 @@ pub(super) fn human(report: &Value, messages: &crate::localization::RecordMessag
             ],
         )
     );
-    let areas: Vec<&str> =
-        report["masked_areas"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if report["unmasked"].is_string() {
+    let areas: Vec<&str> = field(report, "masked_areas")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if field(report, "unmasked").is_string() {
         let _ = writeln!(out, "{}", messages.unmasked);
     } else if !areas.is_empty() {
         let _ = writeln!(out, "{}", messages.masked.replace("{areas}", &areas.join(", ")));
     }
-    if report["dropped"].as_u64().unwrap_or(0) + report["failed"].as_u64().unwrap_or(0) > 0 {
+    if field(report, "dropped").as_u64().unwrap_or(0)
+        + field(report, "failed").as_u64().unwrap_or(0)
+        > 0
+    {
         let _ = writeln!(
             out,
             "{}",
             fill(messages.skipped, &[("dropped", text("dropped")), ("failed", text("failed"))])
         );
     }
-    if let Some(note) = report["note"].as_str() {
+    if let Some(note) = field(report, "note").as_str() {
         let _ = writeln!(out, "{note}");
     }
-    if let Some(command) = report["encode_command"].as_str() {
+    if let Some(command) = field(report, "encode_command").as_str() {
         let _ = writeln!(out, "  {command}");
     }
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// A JSON object's field, or null when it is missing or the value is not an object (no indexing panic path).
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
+    static NULL: Value = Value::Null;
+    value.get(key).unwrap_or(&NULL)
+}
 
-    fn words(text: &str) -> Vec<String> {
-        text.split_whitespace().map(str::to_owned).collect()
-    }
-
-    #[test]
-    fn parse_defaults_and_bounds() {
-        let Ok(AppCommand::Record(request)) = parse(Noun::Window, &words("record")) else {
-            panic!()
-        };
-        assert_eq!(
-            (request.seconds, request.fps, request.target, request.out),
-            (5, 30, None, None)
-        );
-        let Ok(AppCommand::Record(request)) = parse(
-            Noun::Pane,
-            &words("record --target pane_1 --seconds 10 --fps 60 --out /tmp/a.mp4"),
-        ) else {
-            panic!()
-        };
-        assert_eq!(request.noun, Noun::Pane);
-        assert_eq!(request.target.as_deref(), Some("pane_1"));
-        assert_eq!((request.seconds, request.fps), (10, 60));
-        assert_eq!(request.out.as_deref(), Some("/tmp/a.mp4"));
-        for bad in [
-            "record --seconds 0",
-            "record --seconds 61",
-            "record --fps 0",
-            "record --fps 61",
-            "record --seconds 60 --fps 60",
-            "record --bogus 1",
-            "record --fps x",
-        ] {
-            assert!(parse(Noun::Window, &words(bad)).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn window_record_is_the_recording_not_an_app_action() {
-        let parsed = super::super::parse(&words("window record --fps 10 --seconds 2")).unwrap();
-        let Some(AppCommand::Record(request)) = parsed else { panic!("{parsed:?}") };
-        assert_eq!((request.noun, request.fps, request.seconds), (Noun::Window, 10, 2));
-        assert!(super::super::parse(&words("window record --fps 0")).is_err());
-    }
-
-    #[test]
-    fn the_encode_reads_the_folders_list_at_the_frames_own_times() {
-        let args = ffmpeg_args(Path::new("/f"), Path::new("/x/clip.mp4"));
-        let at = |word: &str| args.iter().position(|arg| arg == word).unwrap();
-        assert_eq!(args[at("-i") + 1], "/f/frames.ffconcat");
-        assert_eq!(args[at("-fps_mode") + 1], "vfr");
-        assert_eq!(args[at("-enc_time_base") + 1], "1/1000");
-        assert!(!args.iter().any(|arg| arg == "-r"), "ffmpeg 9 refuses -r with vfr: {args:?}");
-        assert_eq!(args.last().unwrap(), "/x/clip.mp4");
-        assert_eq!(shell_word("/a b/c's"), "'/a b/c'\\''s'");
-        assert_eq!(shell_word("pad=ceil(iw/2)*2"), "'pad=ceil(iw/2)*2'");
-        assert_eq!(shell_word("-fps_mode"), "-fps_mode");
-    }
-
-    #[test]
-    fn a_relative_out_is_the_callers() {
-        let Ok(AppCommand::Record(request)) = parse(Noun::Window, &words("record --out clip.mp4"))
-        else {
-            panic!()
-        };
-        let out = request.out.unwrap();
-        assert!(Path::new(&out).is_absolute() && out.ends_with("clip.mp4"), "{out}");
-    }
-
-    #[test]
-    fn destinations() {
-        let temporary = Path::new("/var/t");
-        assert_eq!(
-            destination(Some("/x/clip.MP4"), 7, temporary),
-            Destination { frames: "/x/clip.MP4.frames".into(), movie: Some("/x/clip.MP4".into()) }
-        );
-        assert_eq!(
-            destination(Some("/x/shots"), 7, temporary),
-            Destination { frames: "/x/shots".into(), movie: None }
-        );
-        assert_eq!(
-            destination(None, 7, temporary),
-            Destination {
-                frames: "/var/t/cmux-recordings/record-7.frames".into(),
-                movie: Some("/var/t/cmux-recordings/record-7.mp4".into()),
-            }
-        );
-    }
-
-    fn frame(index: u64, at_ms: u64) -> Frame {
-        Frame {
-            index,
-            at_ms,
-            file: format!("frame-{index:05}.png"),
-            result: Ok(json!({"result": {"path": "p", "masked_areas": ["tab-strip", "chat"]}})),
-        }
-    }
-
-    #[test]
-    fn the_timeline_keeps_each_frames_time() {
-        let frames = [frame(0, 0), frame(1, 40), frame(3, 100)];
-        let refs: Vec<&Frame> = frames.iter().collect();
-        let rows = timeline(&refs, 25);
-        let durations: Vec<u64> =
-            rows.iter().map(|row| row["duration_ms"].as_u64().unwrap()).collect();
-        assert_eq!(durations, vec![40, 60, 40]);
-        assert_eq!(masked_areas(&refs), vec!["chat".to_owned(), "tab-strip".to_owned()]);
-        let list = concat_list(&rows);
-        assert!(
-            list.starts_with("ffconcat version 1.0\nfile 'frame-00000.png'\nduration 0.040\n"),
-            "{list}"
-        );
-        assert!(list.ends_with("duration 0.040\nfile 'frame-00003.png'\n"), "{list}");
-    }
-
-    #[test]
-    fn the_summary_names_masks_and_skips() {
-        let messages = &crate::localization::catalog().app_control.record;
-        let report = json!({"frames": 120, "seconds": 4.02, "fps": 29.9, "asked_fps": 30, "path": "/x/clip.mp4",
-                            "masked_areas": ["chat"], "dropped": 2, "failed": 0});
-        let text = human(&report, messages);
-        assert!(
-            text.contains("120") && text.contains("/x/clip.mp4") && text.contains("chat"),
-            "{text}"
-        );
-        assert!(text.contains('2'), "{text}");
-    }
-
-    #[test]
-    fn a_side_copy_recording_says_nothing_was_masked() {
-        let messages = &crate::localization::catalog().app_control.record;
-        let report = json!({"frames": 3, "seconds": 1, "fps": 3, "asked_fps": 3, "path": "/x",
-                            "masked_areas": [], "unmasked": "side-copy", "dropped": 0, "failed": 0});
-        let text = human(&report, messages);
-        assert!(text.contains(messages.unmasked), "{text}");
-        assert!(!text.contains("Masked in grey"), "{text}");
+/// Sets a field of the report object (the report is always an object; anything else is left alone).
+fn put(report: &mut Value, key: &str, value: Value) {
+    if let Some(object) = report.as_object_mut() {
+        object.insert(key.to_owned(), value);
     }
 }
+
+#[cfg(test)]
+#[path = "record_tests.rs"]
+mod tests;

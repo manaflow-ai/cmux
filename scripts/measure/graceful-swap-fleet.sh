@@ -93,7 +93,18 @@ if [[ "$vdisplay_hz" != 0 ]]; then
       sleep 1  # bounded wait for the helper's own ready line
     done
     echo "graceful-swap-fleet: display: $(grep -m1 '^ready\|^error' "$vd/out" 2>/dev/null || echo 'the virtual display never reported')"
-    sleep 2  # WindowServer settles the new main display before the app opens on it
+    # Until a new process sees the virtual display as its main display (what the app opens on), 15 s.
+    # Only when the helper's ready line says it made the display main (main=ID).
+    vd_id="$(sed -n 's/^ready \([0-9]*\) [0-9.]* main=\1 .*/\1/p' "$vd/out" 2>/dev/null | head -1 || true)"
+    if [[ -n "$vd_id" ]]; then
+      vd_main="" vd_deadline=$((SECONDS + 15))
+      while (( SECONDS < vd_deadline )); do
+        vd_main="$("$vd/VDisplay.app/Contents/MacOS/VDisplay" probe 2>/dev/null | awk '$1 == "main" {print $2}' || true)"
+        [[ "$vd_main" == "$vd_id" ]] && break
+        sleep 0.2
+      done
+      [[ "$vd_main" == "$vd_id" ]] || echo "warning: a new process still sees display ${vd_main:-?} as main, not the virtual display $vd_id, after 15 s" >&2
+    fi
   else
     echo "graceful-swap-fleet: the virtual display helper did not compile; the films are of the real display"
   fi
@@ -102,9 +113,9 @@ status=0
 CMUX_BENCH_LAUNCH=direct python3 scripts/measure/graceful-swap-fleet.py --app "$app" --tree "$tree" --out "$out/gsw" \
   ${film_args[@]+"${film_args[@]}"} || status=$?
 # The artifact: the trigger films and the first two of each latency series (with their frame times), every run's
-# run.json, marks and transient frames, the latency receipts and the summary. The other latency films stay behind.
+# run.json, marks and transient frames, the latency receipts, the summary and diagnostics/dev-server.log. The other latency films stay behind.
 root="$PWD"
-(cd "$out/gsw" && find . \( -path ./scratch -prune \) -o -type f \( -path './runs/*' -o -path './latency/*' -o -name summary.json \
+(cd "$out/gsw" && find . \( -path ./scratch -prune \) -o -type f \( -path './runs/*' -o -path './latency/*' -o -path './diagnostics/*' -o -name summary.json \
     -o \( -path './films/*' ! -name '*-[0-9][0-9].mov*' \) -o -path './films/*-0[01].mov*' \) -print0 \
   | tar -cf "$root/graceful-swap-fleet.tar" --null -T -) || true
 echo "graceful-swap-fleet: artifact $(du -h graceful-swap-fleet.tar 2>/dev/null | cut -f1)"

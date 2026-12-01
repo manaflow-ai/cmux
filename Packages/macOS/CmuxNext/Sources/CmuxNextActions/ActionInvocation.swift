@@ -144,6 +144,19 @@ public nonisolated struct ActionInvocation: Sendable, Hashable {
     /// run may take over a remote session another daemon holds (HQ #4877 G5).
     public var isPersonsRequest: Bool { origin == .user || origin == .cli }
 
+    /// A run the CLI, MCP or a script started: a browser tab it opens is an agent's, where no saved password fills in
+    /// (plans/cmux-next/browser.md). Whether it opens behind: Rust's (cmux-window-rules `tabs::browser_placement`);
+    /// never over the person's page (agent-browser-passkey-DESIGN.md 3.1).
+    public var isScripted: Bool { [.cli, .mcp, .script].contains(origin) }
+
+    /// The tab an agent's new tab opens right after: the tab such a run names (`browser right`'s and `new-tab`'s name
+    /// the agent's own tab), unless it opens beside its caller. Never the strip's end. Leo 2026-11-30: "you should be
+    /// able to open up a tab not at the rightmost part of the pane but immediately to the right of your own tab".
+    public var agentTabAnchorID: String? {
+        guard isScripted, !besideCaller, let target, target.kind == .tab else { return nil }
+        return target.id
+    }
+
     public subscript(_ name: String) -> ActionValue? {
         arguments[name]
     }
@@ -190,7 +203,7 @@ public extension ActionInvocation {
     /// that gets what automation must not (raw screen pixels, a read of a folder macOS guards). A run
     /// the control socket carries is automation even when it claims the `user` origin, and so is a
     /// run that names a caller (an app, an agent chat or a terminal), even during the person's gesture in it.
-    var isPersonsOwnRun: Bool {
+    nonisolated var isPersonsOwnRun: Bool {
         origin == .user && !viaControlSocket && callerApp == nil && callerAgentSession == nil && callerTerminal == nil
     }
 }

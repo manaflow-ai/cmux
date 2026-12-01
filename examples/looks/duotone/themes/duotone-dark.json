@@ -4,14 +4,14 @@
 // one for light ink.
 {
   "name": "Duotone Dark",
-  "description": "Two tones of one gray, Dark: the work #202020, the chrome #191919, one lightness step apart; the selected row is neutral.",
+  "description": "Two dark grays, no color.",
 
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
   // background: the work tone. foreground: the ink. selection: the terminal's text selection, the
   // one blue (with the cursor below). There is no accent colour: the accent is neutral, so the
   // selected row, focus and Send draw in the ink, never in a hue.
-  "colors": { "background": "#202020", "foreground": "#e8e8e8", "selection": "#2b3a55" },
+  "colors": { "background": "#202020", "foreground": "#e8e8e8", "selection": "#657694" },
   "appearance.accent": "neutral",
   "ghostty": [
     "background = #202020",

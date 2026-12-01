@@ -116,6 +116,42 @@ function startTop(fold: TurnFold, id: string): number | undefined {
   return index === undefined ? undefined : topAt(fold.startRows, index) - topAt(fold.startRows, fold.startAt);
 }
 
+/// The fold copies each thread holds, recorded where a fold puts one in (`placeCopy`), so the
+/// transcript's sweep reads only them and never walks the thread's rows.
+const placedCopies = new WeakMap<HTMLElement, Set<HTMLElement>>();
+
+/// Puts a fold's `copy` in `thread` before `before`, and records it for `sweepFoldCopies`. Every fold
+/// puts its copies in through here.
+export function placeCopy(thread: HTMLElement, copy: HTMLElement, before: Node | null): void {
+  thread.insertBefore(copy, before);
+  let copies = placedCopies.get(thread);
+  if (!copies) placedCopies.set(thread, (copies = new Set()));
+  copies.add(copy);
+}
+
+/// Takes out of `thread` every fold copy (`placeCopy`) that no playing fold owns, and answers how many
+/// it took. A copy lives only while its fold plays: the fold that made it takes it out when it ends
+/// (`settleTurnEnd`, `settleTurnFold`). One left behind drew a turn's folded messages at full ink over
+/// the rows the reader scrolled to, until the page reloaded (CMUX-896). `owned`: whether a playing
+/// fold holds the copy. O(1) when the thread holds no copy, else O(copies put in since the last sweep).
+export function sweepFoldCopies(thread: HTMLElement | null, owned: (copy: HTMLElement) => boolean): number {
+  const copies = thread ? placedCopies.get(thread) : undefined;
+  if (!thread || !copies || copies.size === 0) return 0;
+  let taken = 0;
+  for (const copy of copies) {
+    // Taken out already (its fold ended): forgotten. Put in again, it is recorded again.
+    if (copy.parentElement !== thread) {
+      copies.delete(copy);
+      continue;
+    }
+    if (owned(copy)) continue;
+    copy.remove();
+    copies.delete(copy);
+    taken += 1;
+  }
+  return taken;
+}
+
 /// A copy of `row` that can sit in the thread for a moment: no ids, nothing focusable or found.
 /// How many px of `node`'s bottom its clip-path hides now (tailGlide.ts clips the row above a row
 /// gliding down under it), or 0. One style read, only while something plays on the row.
@@ -133,6 +169,11 @@ export function clippedBottom(node: HTMLElement): number {
 /// copy is taken (tailGlide.ts, over the row gliding under it) keeps that clip on the copy: a clone
 /// takes none of the row's animations, so the copy drew its whole box at once, its last lines over
 /// the row under it (the turn-end fold's ghost of the reply over the live line).
+/// A drawn row that is a running turn's clock: the live line, or the turn's header in its running
+/// phase (turns.ts `turnHeaderId`), which holds the ended line's chevron slot unseen (WorkingFor.tsx).
+export const isLiveClockNode = (node: Element) =>
+  node.classList.contains("acpmux-working") || node.querySelector(".cv-worked__chevron.is-reserved") !== null;
+
 export function ghostOf(row: HTMLElement): HTMLElement {
   const clip = clippedBottom(row);
   const copy = row.cloneNode(true) as HTMLElement;
@@ -189,9 +230,14 @@ export function clippedBottomOf(copy: HTMLElement): number {
 /// so each overlap is linear in it too, and the clip at the first and the last frame, played on the
 /// same clock, covers every frame between (the largest of lines, read at both ends, is never under
 /// any of them). O(mounted rows) per copy, from what the pass already read.
-export function coverClip(copy: CoverPath, rows: readonly CoverPath[], own: number): [Keyframe, Keyframe] | undefined {
+export function coverClip(
+  copy: CoverPath,
+  rows: readonly CoverPath[],
+  own: number,
+  ownEnd = own,
+): [Keyframe, Keyframe] | undefined {
   let bottomFrom = own;
-  let bottomTo = own;
+  let bottomTo = ownEnd;
   let topFrom = 0;
   let topTo = 0;
   for (const row of rows) {
@@ -266,14 +312,15 @@ export function startTurnFold(
   return fold;
 }
 
-/// Ends `fold`: its watcher stops, the thread's state attribute goes, and it lets go of every row it
-/// tracked. Running animations finish on their own; copies drop themselves when theirs end.
+/// Ends `fold`: its watcher stops, the thread's state attribute goes, and any leftover copies are removed.
 export function endTurnFold(thread: HTMLElement | null, fold: TurnFold | undefined): void {
   if (!fold) return;
   const stop = fold.stop;
   fold.stop = undefined;
   stop?.();
   fold.until = 0;
+  for (const copy of fold.copies.values()) copy.remove();
+  fold.copies.clear();
   fold.moving.clear();
   fold.animations.clear();
   fold.startIndex = undefined;
@@ -283,17 +330,28 @@ export function endTurnFold(thread: HTMLElement | null, fold: TurnFold | undefin
   thread.removeAttribute(TURN_FOLD_ATTR);
 }
 
-/// Ends `fold` at once, drawn where it lands: its animations finish and the copies of rows it hid go
-/// now. Before another toggle measures its line, and when the chat changes.
+/// Ends `fold` at once, drawn where it lands: the copies of rows it hid go now and its animations finish.
+/// Before another toggle measures its line, when the page hides, and when the chat changes.
 export function settleTurnFold(thread: HTMLElement | null, fold: TurnFold | undefined, ghosts: Set<HTMLElement>): void {
   if (!fold) return;
   fold.until = 0;
-  for (const animation of fold.animations) animation.finish();
-  fold.animations.clear();
-  fold.moving.clear();
+  for (const copy of fold.copies.values()) copy.remove();
   fold.copies.clear();
   for (const ghost of ghosts) ghost.remove();
   ghosts.clear();
+  for (const animation of fold.animations) {
+    try {
+      animation.finish();
+    } catch {
+      try {
+        animation.cancel();
+      } catch {
+        // Ignore already-detached animations.
+      }
+    }
+  }
+  fold.animations.clear();
+  fold.moving.clear();
   endTurnFold(thread, fold);
 }
 
@@ -383,7 +441,7 @@ export function playTurnFold(
     const place = index.get(row.id);
     // A live clock is replaced by Worked for or the activity line, rather than folded work.
     // Keeping its old words as a fading copy draws two clocks while the replacement is present.
-    if (place === undefined && node.classList.contains("acpmux-working")) continue;
+    if (place === undefined && isLiveClockNode(node)) continue;
     // Still a row, past the mounted ones: the copy slides on to its place. Gone (the close hid it):
     // it fades out where it was, under the rows sliding over it, over the whole fold (a shorter fade
     // left a blank band behind).
@@ -405,7 +463,7 @@ export function playTurnFold(
     }
     if (Object.keys(first).length === 0 && !exits) continue;
     const ghost = ghostOf(node);
-    thread.insertBefore(ghost, below);
+    placeCopy(thread, ghost, below);
     ghosts.add(ghost);
     fold.copies.set(row.id, ghost);
     const drop = () => {

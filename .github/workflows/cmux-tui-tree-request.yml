@@ -15,8 +15,18 @@ name: cmux-tui tree request
 # its tree is not published, and no active cmux-tui artifacts run has the same
 # key, it re-runs the commit's own cmux-tui artifacts run (cancelled or
 # failed). A commit that is not on feat-cmux-next is refused: that run has the
-# R2 publish credentials. A commit that never had a run (it was never a pushed
-# head) is reported for trusted fleet publication.
+# R2 publish credentials. A commit that never had a run takes the run of a
+# feat-cmux-next commit beside it with the same key; when none of those has a
+# run either it is reported for trusted fleet publication.
+#
+# With pr=N instead it asks for an open same-repository pull request's head: one
+# dispatch of cmux-tui-artifacts.yml on the PR's branch, which publishes the
+# head's tree, commit manifest and cmux-tui/<sha>/mac-live.json, so
+# `cmux app try N` goes live for a daemon-only PR (cmuxterm-hq
+# docs/design/nightly-live-updates.md, "PR heads"). Lane branches never build on
+# push and a lane cannot dispatch one, so this is their on-request build:
+#   gh workflow run cmux-tui-tree-request.yml --repo manaflow-ai/cmux \
+#     --ref feat-cmux-next -f pr=<number>
 
 on:
   # GitHub dispatches only a workflow it knows, and it learns a file that is
@@ -30,33 +40,71 @@ on:
     inputs:
       commit:
         description: "Full 40-hex feat-cmux-next commit whose cmux-tui tree to publish"
-        required: true
+        required: false
+        default: ""
+        type: string
+      pr:
+        description: "Or an open same-repository pull request whose head's tree and mac-live.json to build"
+        required: false
+        default: ""
         type: string
 
 # Requests for one commit run one at a time, so the second sees the first's
 # re-run (an active run) and starts nothing.
 concurrency:
-  group: cmux-tui-tree-request-${{ inputs.commit }}
+  group: cmux-tui-tree-request-${{ inputs.commit || format('pr-{0}', inputs.pr) }}
   cancel-in-progress: false
 
 permissions: {}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   request:
     name: request the cmux-tui tree publish
-    if: ${{ github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
-    timeout-minutes: 10
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && inputs.pr == '' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Up to an hour waiting out the installation's API limit (gh_budget_wait.sh below), then the few calls.
+    timeout-minutes: 70
     permissions:
       # actions: write re-runs a cmux-tui artifacts run.
       actions: write
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.ref }}
+          sparse: scripts/ci
+          # The steps below run git (cat-file, merge-base, checkout, fetch): without a .git every request
+          # failed "not on feat-cmux-next; nothing is published" (job 142050009756, 2026-11-30).
+          keep-git: true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           ref: ${{ github.ref }}
@@ -73,10 +121,16 @@ jobs:
         shell: bash
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git reset -q --hard HEAD
+            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
+            if git rev-parse --git-dir >/dev/null 2>&1; then
+              git reset -q --hard HEAD
+            fi
             if ! git config --bool core.sparseCheckout | grep -qx true; then
               git sparse-checkout disable 2>/dev/null || true
-              git reset -q --hard HEAD
+              # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
+              if git rev-parse --git-dir >/dev/null 2>&1; then
+                git reset -q --hard HEAD
+              fi
             fi
           fi
 
@@ -98,11 +152,36 @@ jobs:
           echo "$COMMIT is on feat-cmux-next ($TIP)."
           git checkout --quiet --detach "$COMMIT"
 
+      # Every workflow shares the installation's hourly API limit. A request that meets it waits for the reset and
+      # tries again rather than failing: run 46170141626 (2026-11-28 17:24Z), dispatched to publish the tree the NEXT
+      # nightly's signing step needs, got HTTP 403 on its first runs listing (core 0 left) and requested nothing.
+      # CI_POOL_FIRST: the calls go out on a CI pool App first (quota-goblin-N, each its own installation hour), then
+      # github.token, and gh_budget_wait.sh moves a rate-limited call to the next pool at once. On github.token alone a
+      # request that met the spent hour slept on its runner until the reset: 23 of 86 requests in the 24 h to
+      # 2026-11-30 22:30Z held a cmux-gcp-nightly-x64 runner 617 min doing nothing, then all re-ran their artifacts runs
+      # in one burst at :56 (runs 46493779628, 46494824640 at 19:56Z). No pool, a refused mint: github.token, as before.
+      - name: Mint the CI pool's tokens
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read"}'
+        run: python3 scripts/ci/ci_pool_tokens.py
+
+      - name: Wait out the API limit on every gh call
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 70
+
       - name: Dispatch one publisher when the tree is missing
         id: request
         env:
+          # The wait ends inside the job's 70 minutes.
+          GH_BUDGET_WAIT_MAX_SECONDS: 3600
           COMMIT: ${{ inputs.commit }}
-          GH_TOKEN: ${{ github.token }}
+          TIP: ${{ github.sha }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
         run: |
@@ -129,10 +208,11 @@ jobs:
           # source.json without its binaries. The query string bypasses a 404
           # the CDN edge cached.
           base="https://files.cmux.com/cmux-tui/tree/$key"
-          if curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
-              "$base/source.json?request=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/source.json" \
+          tree_published() {
+            curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
+              "$base/source.json?request=$GITHUB_RUN_ID-$(date +%s)" -o "$RUNNER_TEMP/source.json" \
             && curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
-              "$base/completion.json?request=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/completion.json" \
+              "$base/completion.json?request=$GITHUB_RUN_ID-$(date +%s)" -o "$RUNNER_TEMP/completion.json" \
             && python3 - "$key" "$RUNNER_TEMP/source.json" "$RUNNER_TEMP/completion.json" <<'PY'
           import json, re, sys
           key, source_path, completion_path = sys.argv[1:]
@@ -148,7 +228,8 @@ jobs:
               re.fullmatch(r"[0-9a-f]{64}", str(binaries.get(name, ""))) for name in names)
           sys.exit(0 if ok else 1)
           PY
-          then
+          }
+          if tree_published; then
             report published
             exit 0
           fi
@@ -175,7 +256,7 @@ jobs:
               # one comes through origin with the same filter (no shallow file,
               # no full blob download).
               git cat-file -e "$candidate^{commit}" 2>/dev/null \
-                || git fetch -q --no-tags --filter=blob:none origin "$candidate" 2>/dev/null || continue
+                || git fetch --no-recurse-submodules -q --no-tags --filter=blob:none origin "$candidate" 2>/dev/null || continue
               prefetch_key_inputs "$candidate"
               [[ "$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$candidate" 2>/dev/null)" == "$key" ]] || continue
             fi
@@ -191,23 +272,240 @@ jobs:
           # cancelled while pending (before cx-73f2 a newer push replaced it) or
           # failed. A re-run keeps the commit, event and ref, needs only
           # actions: write, and its tree-preflight builds a key that is still
-          # missing. A commit that never had a run is reported for trusted
-          # fleet publication, not built from this request job.
-          latest="$(gh api "repos/$REPOSITORY/actions/workflows/cmux-tui-artifacts.yml/runs?head_sha=$COMMIT&per_page=50" \
-            --jq '[.workflow_runs[]
-                   | select((.event == "push" and .head_branch == "feat-cmux-next")
-                            or (.event == "workflow_dispatch" and .head_branch == "feat-cmux-next"))]
-                  | sort_by(.id) | last | if . == null then "" else "\(.id)\t\(.status)\t\(.html_url)" end')"
+          # missing. A commit that never had a run takes a same-key neighbour's
+          # run (below); with none it is reported for trusted fleet
+          # publication, not built from this request job.
+          # One commit's newest cmux-tui artifacts run on feat-cmux-next: "id status url attempt conclusion"
+          # (tab-separated), or nothing.
+          run_of() {
+            gh api "repos/$REPOSITORY/actions/workflows/cmux-tui-artifacts.yml/runs?head_sha=$1&per_page=50" \
+              --jq '[.workflow_runs[]
+                     | select((.event == "push" and .head_branch == "feat-cmux-next")
+                              or (.event == "workflow_dispatch" and .head_branch == "feat-cmux-next"))]
+                    | sort_by(.id) | last | if . == null then "" else "\(.id)\t\(.status)\t\(.html_url)\t\(.run_attempt)\t\(.conclusion // "")" end'
+          }
+          # same-key-neighbour:begin
+          # A commit with no run of its own (GitHub started no cmux-tui artifacts run for its push) shares its key
+          # with the feat-cmux-next commits next to it that left the tree inputs alone, and any of their runs
+          # publishes that key. Run 46310051590 (2026-11-29 21:04Z) asked for d0a8b3a81e80, which had no run; its
+          # parent 904f0b478 (run 46307867043) and its next three children had one each and the same key
+          # 49d5100cfb29, every one green having built nothing, and the request failed with the key unpublished.
+          # Walks outward from the commit, nearest first, older and newer in turn, each side until its key changes;
+          # prints "commit id status url attempt conclusion" of the first run found. At most SAME_KEY_LOOKUPS run
+          # listings (each is one API call) over SAME_KEY_SPAN commits a side.
+          same_key_neighbour_run() {
+            local span="${SAME_KEY_SPAN:-40}" lookups="${SAME_KEY_LOOKUPS:-8}" older_open=1 newer_open=1 i side c found
+            local -a older=() newer=()
+            mapfile -t older < <(git rev-list --first-parent --max-count=$((span + 1)) "$COMMIT" | tail -n +2)
+            mapfile -t newer < <(git rev-list --first-parent --reverse "$COMMIT..$TIP" | sed -n "1,${span}p")
+            for ((i = 0; i < span; i++)); do
+              for side in older newer; do
+                if [[ "$side" == older ]]; then
+                  (( older_open )) || continue
+                  c="${older[i]:-}"
+                else
+                  (( newer_open )) || continue
+                  c="${newer[i]:-}"
+                fi
+                if [[ -n "$c" ]]; then prefetch_key_inputs "$c"; fi
+                if [[ -z "$c" || "$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$c" 2>/dev/null || true)" != "$key" ]]; then
+                  if [[ "$side" == older ]]; then older_open=0; else newer_open=0; fi
+                  continue
+                fi
+                (( lookups-- > 0 )) || return 0
+                found="$(run_of "$c")" || return 1
+                if [[ -n "$found" ]]; then
+                  printf '%s\t%s\n' "$c" "$found"
+                  return 0
+                fi
+              done
+              (( older_open || newer_open )) || break
+            done
+          }
+          # newest-same-key:begin
+          # The newest feat-cmux-next commit after COMMIT that still has COMMIT's key and has a run: "commit id status
+          # url attempt conclusion", or nothing. Walks first-parent toward the tip until the key changes (at most
+          # SAME_KEY_SPAN commits), then lists runs newest first (at most SAME_KEY_LOOKUPS listings).
+          # 2026-11-30 (ci250k): whole-run second attempts of cmux-tui artifacts cost about 3,105 min/day, 93
+          # attempts; 36 of them (996 min) re-ran a coalesced feat-cmux-next run (built nothing), e.g. run
+          # 46315079365, about 236 min. Coalescing leaves every push of a window green and empty, so requests for
+          # several commits of one tree each re-ran their own run and built the same key twice or more. Every
+          # request for the key now re-runs the same run, the newest one: a second request finds it in progress
+          # (active above) or its re-run refused as already running (below), and builds nothing more.
+          newest_same_key_run() {
+            local span="${SAME_KEY_SPAN:-40}" lookups="${SAME_KEY_LOOKUPS:-8}" c found i
+            local -a newer=() same=()
+            mapfile -t newer < <(git rev-list --first-parent --reverse "$COMMIT..$TIP" | sed -n "1,${span}p")
+            for c in ${newer[@]+"${newer[@]}"}; do
+              [[ -n "$c" ]] || break
+              prefetch_key_inputs "$c"
+              [[ "$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$c" 2>/dev/null || true)" == "$key" ]] || break
+              same+=("$c")
+            done
+            for ((i = ${#same[@]} - 1; i >= 0; i--)); do
+              (( lookups-- > 0 )) || return 0
+              found="$(run_of "${same[i]}")" || return 1
+              if [[ -n "$found" ]]; then
+                printf '%s\t%s\n' "${same[i]}" "$found"
+                return 0
+              fi
+            done
+          }
+          # newest-same-key:end
+          # same-key-neighbour:end
+          # A newer push with the same key serves the request: its run is the one to (re-)run, never an older one.
+          # With none, the commit's own run, then a same-key neighbour's (above), so a tree with no other producer
+          # still builds.
+          latest=""
+          run_commit="$COMMIT"
+          newest="$(newest_same_key_run)"
+          if [[ -n "$newest" ]]; then
+            run_commit="${newest%%$'\t'*}"
+            latest="${newest#*$'\t'}"
+            echo "$run_commit, newer than $COMMIT on feat-cmux-next, has the same key $key and a run; that run serves the request."
+          else
+            latest="$(run_of "$COMMIT")"
+          fi
           if [[ -z "$latest" ]]; then
-            echo "::error::no cmux-tui artifacts run exists for $COMMIT (it was never a pushed branch head). This tree has no artifact yet; re-run after a trusted feat-cmux-next push publishes the same tree."
+            neighbour="$(same_key_neighbour_run)"
+            if [[ -n "$neighbour" ]]; then
+              run_commit="${neighbour%%$'\t'*}"
+              latest="${neighbour#*$'\t'}"
+              echo "$COMMIT has no cmux-tui artifacts run of its own; $run_commit beside it on feat-cmux-next has the same key $key and a run, which publishes the same tree."
+            fi
+          fi
+          if [[ -z "$latest" ]]; then
+            echo "::error::no cmux-tui artifacts run exists for $COMMIT or for a feat-cmux-next commit beside it with the same key $key (GitHub started none for those pushes). This tree has no artifact yet; re-run after a trusted feat-cmux-next push publishes the same tree."
             report unpublishable
             exit 1
           fi
-          IFS=$'\t' read -r run_id run_status run_url <<<"$latest"
+          IFS=$'\t' read -r run_id run_status run_url run_attempt run_conclusion <<<"$latest"
           if [[ "$run_status" != completed ]]; then
             report publishing "$run_url"
             exit 0
           fi
-          gh api -X POST "repos/$REPOSITORY/actions/runs/$run_id/rerun" >/dev/null
-          echo "Re-ran cmux-tui artifacts run $run_id for $COMMIT."
+          # A coalesced run (it built nothing) re-runs in full; a run that built and failed re-runs only its
+          # failed jobs, so the legs that passed are not built again; at 3 failed attempts it stops
+          # (scripts/ci/cmux_tui_tree_request_rerun.py).
+          # A run whose build leg failed on a Rust compile error is not re-run: the same source fails the same way.
+          # PUBLISHED_AFTER_WAIT: the check above ran before the first gh call, and gh_budget_wait.sh can hold that
+          # call up to an hour (every request queued in one API hour fires at its reset, about :56). On 2026-11-30
+          # run 46525583135 checked at 22:21Z, waited 2,075 s, and requests of that burst re-ran runs whose tree
+          # had been published in between (7e3a3405a2 at 22:34Z, re-run 46517677637 at 22:56Z). One more pair of
+          # CDN reads (no API) before any re-run.
+          if tree_published; then
+            echo "cmux-tui tree $key was published while this request waited; nothing to re-run."
+            report published
+            exit 0
+          fi
+          how="$(RUN_ID="$run_id" python3 scripts/ci/cmux_tui_tree_request_rerun.py --attempt "${run_attempt:-1}" --conclusion "${run_conclusion:-}")"
+          # Another request for this key may have re-run it first: then it is publishing, not a failure, and not a
+          # second build.
+          rerun_or_report() {
+            gh api -X POST "$1" >/dev/null && return 0
+            [[ "$(gh api "repos/$REPOSITORY/actions/runs/$run_id" --jq .status)" != completed ]] || exit 1
+            echo "cmux-tui artifacts run $run_id for $run_commit is already re-running."
+            report publishing "$run_url"
+            exit 0
+          }
+          case "$how" in
+            compile-error)
+              echo "::error::cmux-tui artifacts run $run_id for $run_commit failed a build leg on a Rust compile error; a re-run builds the same source and fails the same way, so it is not re-run. The next push of a new tree builds it; re-run it by hand (gh run rerun $run_id) if the error was the runner's. Read why it fails: $run_url"
+              report failed "$run_url"
+              exit 1 ;;
+            cap)
+              echo "::error::cmux-tui artifacts run $run_id for $run_commit failed $run_attempt attempts; not re-running it again. Read why it fails: $run_url"
+              report failed "$run_url"
+              exit 1 ;;
+            failed-jobs)
+              rerun_or_report "repos/$REPOSITORY/actions/runs/$run_id/rerun-failed-jobs" ;;
+            full)
+              rerun_or_report "repos/$REPOSITORY/actions/runs/$run_id/rerun" ;;
+            *) echo "::error::unexpected re-run decision '$how'"; exit 1 ;;
+          esac
+          echo "Re-ran cmux-tui artifacts run $run_id ($how, after attempt $run_attempt: $run_conclusion) for $run_commit."
           report publishing "$run_url"
+      - name: Drop the mirror-borrowing git store
+        # keep-git above: the sparse mirror checkout keeps a .git that borrows the mirror; a step timeout can kill
+        # the checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+
+  # pr=N: build the PR head on its own branch (see the header). It checks out nothing: one PR read, one live-file
+  # read, at most one dispatch. The dispatched run is the branch's own push-equivalent run: pin refs are refused there.
+  request-pr:
+    name: request the pull request head's tree and Mac live update
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && inputs.pr != '' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Up to an hour waiting out the installation's API limit (below), then the two calls.
+    timeout-minutes: 70
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
+
+      - name: Dispatch cmux-tui artifacts on the pull request's branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[1-9][0-9]*$ ]] || { echo "::error::pr must be a pull request number, not '$PR'"; exit 1; }
+          # Every workflow shares the installation's hourly API limit. A request that meets it waits for the limit's
+          # reset (GET /rate_limit does not count) and tries again, for up to an hour, rather than dropping the build:
+          # runs 45865019093 and 45876639934 read the PR, then their dispatch got HTTP 403 and #55037 never built.
+          deadline=$(( $(date +%s) + 3600 ))
+          # Only the attempt that succeeds prints: a refused `gh api` still writes GitHub's error JSON to stdout,
+          # and run 45946359448 read that "{" as #60628's state after its wait, so nothing built.
+          past_limit() {
+            local err out; err="$(mktemp)"; out="$(mktemp)"
+            until "$@" > "$out" 2> "$err"; do
+              if ! grep -qi 'rate limit' "$err" || (( $(date +%s) >= deadline )); then cat "$err" >&2; return 1; fi
+              local reset wait
+              reset="$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)"
+              wait=$(( reset - $(date +%s) ))
+              # A secondary limit leaves the hourly one unspent: back off a minute.
+              if grep -qi secondary "$err" || (( wait < 1 )); then wait=60; fi
+              (( wait <= deadline - $(date +%s) )) || wait=$(( deadline - $(date +%s) + 1 ))
+              echo "$(head -c 200 "$err"); waiting ${wait}s for the installation's API limit to reset" >&2
+              # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+              if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+                until_z="$(date -u -d "@$(($(date +%s) + wait))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait))" +%H:%MZ)"
+                echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+                exit 1
+              fi
+              sleep "$wait"
+            done
+            cat "$out"
+          }
+          info="$(past_limit gh api "repos/$REPO/pulls/$PR" --jq '[.state, .head.ref, .head.sha, (.head.repo.full_name // "")] | @tsv')"
+          IFS=$'\t' read -r state branch sha head_repo <<< "$info"
+          if [[ "$state" == closed || "$state" == merged ]]; then
+            # A request queued behind its PR's merge or close has no head branch left to build: nothing to build, not a
+            # red (the same rule as cmux-next-fast-gates.yml's resolve, 2026-11-30: 10 of 10 resolve jobs failed on it).
+            echo "::notice title=nothing to build::#$PR is $state; a tree request builds only open pull requests"
+            echo "#$PR is $state: nothing is built" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$state" != open || "$head_repo" != "$REPO" || ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::#$PR is not an open pull request from a branch of $REPO ($state, ${head_repo:-no repo}); nothing is built"
+            exit 1
+          fi
+          if [[ "$branch" == cmux-tui-pin-* || "$branch" == main || "$branch" == feat-cmux-next ]]; then
+            echo "::error::#$PR's branch $branch is not a pull request branch this builds; nothing is built"
+            exit 1
+          fi
+          if curl --fail --silent --max-time 15 -o /dev/null "https://files.cmux.com/cmux-tui/$sha/mac-live.json?tree-request=$GITHUB_RUN_ID"; then
+            echo "#$PR head ${sha:0:12} already has cmux-tui/$sha/mac-live.json: \`cmux app try $PR\` reads it; nothing is built" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The tree only: the PR's own run tests the daemon (daemon_tests=false, as the hot verify look asks).
+          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false
+          echo "requested the cmux-tui tree and Mac live update of #$PR head ${sha:0:12} on $branch: files.cmux.com/cmux-tui/$sha/mac-live.json once it publishes, then \`cmux app try $PR\`" >> "$GITHUB_STEP_SUMMARY"

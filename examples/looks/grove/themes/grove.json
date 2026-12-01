@@ -3,7 +3,7 @@
 // is sampled from moss, lichen, bark, fog and earth pigments, and checked for contrast in DESIGN.md.
 {
   "name": "Grove",
-  "description": "Unbleached paper by day, night forest by dark; moss accent, frosted-air sidebar, a painted grove behind the glass.",
+  "description": "Forest colors, light and dark.",
 
   // One terminal theme per appearance, and cmux's own surfaces follow it.
   "appearance.theme": "light:Builtin Light,dark:Builtin Dark",
@@ -36,7 +36,7 @@
     "Builtin Light/15": "#e9e4d3",
     "Builtin Dark/background": "#151c16",
     "Builtin Dark/foreground": "#dfd9c6",
-    "Builtin Dark/selection": "#2b3a2c",
+    "Builtin Dark/selection": "#697a6a",
     "Builtin Dark/accent": "#a7c080",
     "Builtin Dark/cursor": "#d6a85c",
     "Builtin Dark/0": "#2b342b",

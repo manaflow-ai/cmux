@@ -6,7 +6,7 @@
 // app, replace the sixteen colors, the background and the foreground, and re-derive those three.
 {
   "name": "Cell",
-  "description": "The terminal's character cell, dark: one palette of sixteen terminal colors, surfaces derived from its background and foreground, 4 px corners, one-pixel lines, no glass.",
+  "description": "Dark terminal colors everywhere.",
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
   // Each terminal color is checked over the page: 1 to 6 and 9 to 14 at 4.5:1 or more, 8 (the dim
@@ -14,7 +14,7 @@
   "colors": {
     "background": "#15171b",
     "foreground": "#d7dbe2",
-    "selection": "#24344f",
+    "selection": "#637594",
     "accent": "#7aa8f2",
     "0": "#262a31",
     "1": "#e8727b",
@@ -124,7 +124,7 @@
   "appearance.surfaces.newTabPage.opacity": 1,
   "appearance.surfaces.home.color": "#15171b",
   "appearance.surfaces.home.opacity": 1,
-  "appearance.surfaces.sidebar.color": "#1d1f23",
+  "appearance.surfaces.sidebar.color": "#15171b",
   "appearance.surfaces.sidebar.opacity": 1,
   "appearance.surfaces.tabBar.color": "#1d1f23",
   "appearance.surfaces.tabBar.opacity": 1,

@@ -122,7 +122,7 @@ for arm in base head; do
     depth=()
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
     for remote in origin /Users/Shared/cmux-build-fleet/git/cmux.git https://github.com/manaflow-ai/cmux.git; do
-      git fetch --quiet ${depth[@]+"${depth[@]}"} "$remote" "$ref" 2>/dev/null && break
+      git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} "$remote" "$ref" 2>/dev/null && break
     done
   fi
   git worktree add --quiet --detach "$scratch/$arm" "$ref" || { echo "CHAT-TYPING-AB cannot check out $arm $ref" >&2; exit 3; }
@@ -151,7 +151,18 @@ if (( hz > 0 )); then
     display_line="$display_line: $(head -c 300 "$vd/clang.err" 2>/dev/null | tr '\n' ' ')"
   fi
   if [[ "$display_line" =~ ^ready\ ([0-9]+)\ [0-9.]+\ main=([0-9]+) ]] && [[ "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" ]]; then
-    sleep 2  # let WindowServer settle the new main display before the first app opens on it
+    # Until a new process sees the virtual display as its main display (what the app opens on), 15 s.
+    # Only when the helper's ready line says it made the display main (main=ID).
+    vd_id="$(sed -n 's/^ready \([0-9]*\) [0-9.]* main=\1 .*/\1/p' "$vd/out" 2>/dev/null | head -1 || true)"
+    if [[ -n "$vd_id" ]]; then
+      vd_main="" vd_deadline=$((SECONDS + 15))
+      while (( SECONDS < vd_deadline )); do
+        vd_main="$("$vd/VDisplay.app/Contents/MacOS/VDisplay" probe 2>/dev/null | awk '$1 == "main" {print $2}' || true)"
+        [[ "$vd_main" == "$vd_id" ]] && break
+        sleep 0.2
+      done
+      [[ "$vd_main" == "$vd_id" ]] || echo "warning: a new process still sees display ${vd_main:-?} as main, not the virtual display $vd_id, after 15 s" >&2
+    fi
   else
     echo "CHAT-TYPING-AB VDISPLAY-FALLBACK no $hz Hz main display of this step ($display_line); the arms make their own"
     if [ -n "$vdisplay_pid" ]; then kill "$vdisplay_pid" 2>/dev/null; wait "$vdisplay_pid" 2>/dev/null; vdisplay_pid=""; fi
@@ -164,9 +175,13 @@ for i in $(seq 1 "$rounds"); do
   for arm in base head; do
     mkdir -p "$out/$arm-$i"
     # The arm's own split-spring.sh, as the perf cron's chat-anim part runs it (its lines stream to the step's log), on
-    # this step's display (or, after a fallback, the arm's own --vdisplay).
-    (cd "$scratch/$arm" && bash scripts/measure/split-spring.sh --app-cache ${arm_display[@]+"${arm_display[@]}"} --suite=budgets --only=acp) 2>&1 |
-      tee "$out/$arm-$i/log" | grep -E "^split-spring:|PERF-BUDGETS|typing|first chat|error" | head -n 80
+    # this step's display (or, after a fallback, the arm's own --vdisplay). Each arm builds into its own DerivedData:
+    # both arms' split-spring.sh use reload.sh --tag split-spring, whose shared ~/Library DerivedData made every round
+    # of both arms fail rc 65 ("cmux_layout_reducer_ffi.h has been modified", "Multiple commands produce"). The filter
+    # keeps reading past its 80 lines: `head` closing the pipe killed the arm with SIGPIPE (rc 141).
+    (cd "$scratch/$arm" && CMUX_DERIVED_DATA="$scratch/$arm/.build/DerivedData/chat-typing-ab-$arm" \
+      bash scripts/measure/split-spring.sh --app-cache ${arm_display[@]+"${arm_display[@]}"} --suite=budgets --only=acp) 2>&1 |
+      tee "$out/$arm-$i/log" | grep -E "^split-spring:|PERF-BUDGETS|typing|first chat|error" | awk 'NR <= 80'
     echo "${PIPESTATUS[0]}" > "$out/$arm-$i/rc"
     for f in report.json acp.json display.txt; do
       [ -f "$scratch/$arm/artifacts/split-spring/$f" ] && cp "$scratch/$arm/artifacts/split-spring/$f" "$out/$arm-$i/$f"
@@ -219,7 +234,7 @@ for arm in ("base", "head"):
             modes = json.load(open(os.path.join(d, "acp.json"))).get("modes") or {}
             for mode, r in modes.items():
                 summ = (r.get("summary", r) if isinstance(r, dict) else {}) or {}
-                for part in ("to_listener", "to_work"):
+                for part in ("to_listener", "to_before_input", "to_edited", "to_work"):
                     p50, p95 = stat(summ.get(f"typing_{part}"))
                     if p95 is not None:
                         rows[f"acp.{mode}.typing.{part}"] = {"p50": p50, "p95": p95}

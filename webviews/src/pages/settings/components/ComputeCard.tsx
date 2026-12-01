@@ -2,14 +2,21 @@
 // Settings > Team > Compute: who on the team uses what Cloud compute, and the team's monthly
 // allotment scaled down, held or up in one click. The card renders `computeModel` (../computeAllotment.ts)
 // and nothing else: the sentence, the dial's figures, the rows and their notes are derived there.
-// Three layouts are on trial in the gallery (ledger, meter, inbox); the card is in no Settings
-// category yet. It reads once when it mounts and after each click; it never polls.
+// Three layouts are on trial in the gallery (ledger, meter, inbox); Settings > Cloud mounts the ledger,
+// read-only, behind Labs labs.teamCompute (CloudComputeCard.tsx). It reads once when it mounts and
+// after each click; it never polls.
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { Disclosure } from "../../../ui/Disclosure";
 import { Switch } from "../../../ui/Switch";
-import { computeModel, type ComputeModel, type DialOption, type MemberRow } from "../computeAllotment";
+import {
+  computeModel,
+  HOLD_SWITCH_SECONDS,
+  type ComputeModel,
+  type DialOption,
+  type MemberRow,
+} from "../computeAllotment";
 import { useStore } from "../context";
 import type { AllotmentPosition, AllotmentSet, AllotmentView } from "../ops";
 import { settingsKeys } from "../queries";
@@ -17,18 +24,36 @@ import { locale } from "../strings";
 
 export type ComputeLayout = "ledger" | "meter" | "inbox";
 
+/** How the team's hold for its people is offered, on trial in the gallery: every choice in a row,
+ * one switch, or the choices tucked under Advanced. Absent: the card draws no hold control. */
+export type HoldControl = "choices" | "switch" | "advanced";
+
 export type ComputeCardViewProps = {
   model: ComputeModel;
   layout: ComputeLayout;
   busy?: boolean;
   error?: string | null;
+  /** The host serves only the read: no dial buttons, no Auto switch, nothing that cannot work. */
+  readOnly?: boolean;
+  /** Gallery only for now: the app's card passes none, so nothing is drawn there. */
+  holdControl?: HoldControl;
   onSet(run: AllotmentSet): void;
 };
 
 const ALLOTMENT_KEY = [...settingsKeys.all, "allotment"] as const;
 
-/** The card on the settings store: one read on mount, the view a click answers replaces it. */
-export function ComputeCard({ layout = "ledger" }: { layout?: ComputeLayout }) {
+/** The card on the settings store: one read on mount, the view a click answers replaces it.
+ * `readOnly`: the host serves no `cmux.settings.cloud.allotment.set`, so nothing is offered to click.
+ * `explainUnavailable`: a read that answered nothing draws one plain line instead of nothing. */
+export function ComputeCard({
+  layout = "ledger",
+  readOnly = false,
+  explainUnavailable = false,
+}: {
+  layout?: ComputeLayout;
+  readOnly?: boolean;
+  explainUnavailable?: boolean;
+}) {
   const store = useStore();
   const query = useQuery(
     { queryKey: ALLOTMENT_KEY, queryFn: () => store.allotment(), staleTime: Infinity },
@@ -37,7 +62,7 @@ export function ComputeCard({ layout = "ledger" }: { layout?: ComputeLayout }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const view = query.data;
-  if (!view) return null;
+  if (!view) return explainUnavailable && query.isFetched ? <ComputeUnavailable /> : null;
   const onSet = async (run: AllotmentSet) => {
     setBusy(true);
     try {
@@ -54,6 +79,7 @@ export function ComputeCard({ layout = "ledger" }: { layout?: ComputeLayout }) {
       layout={layout}
       busy={busy}
       error={error}
+      readOnly={readOnly}
       onSet={(run) => void onSet(run)}
     />
   );
@@ -63,10 +89,12 @@ export function ComputeCard({ layout = "ledger" }: { layout?: ComputeLayout }) {
 export function ComputeCardDemo({
   view,
   layout,
+  holdControl,
   answer,
 }: {
   view: AllotmentView;
   layout: ComputeLayout;
+  holdControl?: HoldControl;
   answer(view: AllotmentView, run: AllotmentSet): AllotmentView;
 }) {
   const [current, setCurrent] = useState(view);
@@ -74,19 +102,51 @@ export function ComputeCardDemo({
     <ComputeCardView
       model={computeModel(current, "en")}
       layout={layout}
+      holdControl={holdControl}
       onSet={(run) => setCurrent((before) => answer(before, run))}
     />
   );
 }
 
-/** The card itself: a dumb renderer of `model`. */
-export function ComputeCardView({ model, layout, busy = false, error = null, onSet }: ComputeCardViewProps) {
+/** The read answered no view: allotments are off for the team, Cloud is signed out, or the read failed. */
+function ComputeUnavailable() {
   return (
-    <section className="group" data-card="compute" data-compute-layout={layout} aria-busy={busy}>
+    <section className="group" data-card="compute" data-compute-unavailable="">
+      <h3 className="group-title">Compute</h3>
+      <div className="rows">
+        <div className="row">
+          <p className="row-help m-0" style={{ whiteSpace: "normal" }}>
+            Your team's compute allotment isn't available. Sign in to Cloud, or check again later.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The card itself: a dumb renderer of `model`. */
+export function ComputeCardView({
+  model,
+  layout,
+  busy = false,
+  error = null,
+  readOnly = false,
+  holdControl,
+  onSet,
+}: ComputeCardViewProps) {
+  const hold = readOnly ? undefined : holdControl;
+  return (
+    <section
+      className="group"
+      data-card="compute"
+      data-compute-layout={layout}
+      data-compute-read-only={readOnly ? "" : undefined}
+      aria-busy={busy}
+    >
       <h3 className="group-title">Compute</h3>
       <div className="rows">
         {layout === "inbox" ? (
-          <Inbox model={model} busy={busy} onSet={onSet} />
+          <Inbox model={model} busy={busy} readOnly={readOnly} onSet={onSet} />
         ) : (
           <>
             <div className="row">
@@ -95,7 +155,13 @@ export function ComputeCardView({ model, layout, busy = false, error = null, onS
               </p>
             </div>
             {layout === "meter" ? (
-              <Meter model={model} busy={busy} onSet={onSet} />
+              <Meter model={model} busy={busy} readOnly={readOnly} onSet={onSet} />
+            ) : readOnly ? (
+              <div className="row">
+                <p className="row-help m-0" data-compute-allotment="">
+                  {model.meter.allotLabel} a month
+                </p>
+              </div>
             ) : (
               <div className="row flex flex-wrap items-start justify-between gap-4">
                 <Dial model={model} busy={busy} onSet={onSet} />
@@ -104,6 +170,21 @@ export function ComputeCardView({ model, layout, busy = false, error = null, onS
             )}
             {!model.empty && <MemberTable model={model} />}
           </>
+        )}
+        {hold === "choices" && (
+          <div className="row flex flex-col gap-2" data-compute-hold="choices">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <span>Keep people's machines ready</span>
+              <HoldChoices model={model} busy={busy} onSet={onSet} />
+            </div>
+            <HoldLine model={model} />
+          </div>
+        )}
+        {hold === "switch" && (
+          <div className="row flex flex-col gap-2" data-compute-hold="switch">
+            <HoldSwitch model={model} busy={busy} onSet={onSet} />
+            <HoldLine model={model} />
+          </div>
         )}
         {error && (
           <div className="row">
@@ -117,6 +198,15 @@ export function ComputeCardView({ model, layout, busy = false, error = null, onS
             <p className="row-help m-0 pt-2" data-compute-hard-cap="">
               {model.hardCap}
             </p>
+            {hold === "advanced" && (
+              <div className="flex flex-col gap-2 pt-3" data-compute-hold="advanced">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <span>Keep people's machines ready</span>
+                  <HoldChoices model={model} busy={busy} onSet={onSet} />
+                </div>
+                <HoldLine model={model} />
+              </div>
+            )}
           </Disclosure>
         </div>
       </div>
@@ -124,11 +214,16 @@ export function ComputeCardView({ model, layout, busy = false, error = null, onS
   );
 }
 
-type PartProps = { model: ComputeModel; busy: boolean; onSet(run: AllotmentSet): void };
+type PartProps = { model: ComputeModel; busy: boolean; readOnly?: boolean; onSet(run: AllotmentSet): void };
 
+// Equal columns, each as wide as the widest figure, so every figure sits centred under its own button.
 function Dial({ model, busy, onSet }: PartProps) {
   return (
-    <fieldset aria-label="Allotment" className="m-0 flex gap-1 border-0 p-0" data-compute-dial="">
+    <fieldset
+      aria-label="Allotment"
+      className="m-0 grid auto-cols-fr grid-flow-col gap-3 border-0 p-0"
+      data-compute-dial=""
+    >
       {model.options.map((option) => (
         <DialButton key={option.position} option={option} busy={busy} locked={model.locked} onSet={onSet} />
       ))}
@@ -148,7 +243,7 @@ function DialButton({
   onSet(run: AllotmentSet): void;
 }) {
   return (
-    <div className="flex flex-col items-center gap-1" data-compute-option={option.position}>
+    <div className="flex flex-col items-stretch gap-1" data-compute-option={option.position}>
       <Button
         variant={option.proposed ? "solid" : "subtle"}
         disabled={busy || locked || option.disabled}
@@ -157,7 +252,7 @@ function DialButton({
       >
         {option.label}
       </Button>
-      <span className="row-help" data-compute-figure="">
+      <span className="row-help text-center whitespace-nowrap" data-compute-figure="">
         {option.figure}
       </span>
     </div>
@@ -179,13 +274,69 @@ function AutoSwitch({ model, busy, onSet }: PartProps) {
   );
 }
 
+/** `.row-help` is one clipped line on this page (unlayered sheet, so a utility class loses): table text wraps instead. */
+const WRAP = { whiteSpace: "normal" } as const;
+
+/** What the chosen hold does, in one line that wraps. */
+function HoldLine({ model }: { model: ComputeModel }) {
+  return (
+    <p className="row-help m-0" style={WRAP} data-compute-ready-line="">
+      {model.hold.line}
+    </p>
+  );
+}
+
+/** Every hold in a row; the chosen one is solid. One click sends one set. */
+function HoldChoices({ model, busy, onSet }: PartProps) {
+  return (
+    <fieldset aria-label="Keep people's machines ready" className="m-0 flex gap-1 border-0 p-0">
+      {model.hold.options.map((option) => (
+        <Button
+          key={option.seconds ?? "off"}
+          size="sm"
+          variant={option.selected ? "solid" : "subtle"}
+          aria-pressed={option.selected}
+          disabled={busy}
+          data-compute-hold-option={option.seconds ?? "off"}
+          onClick={() => onSet({ person_hold_seconds: option.seconds })}
+        >
+          {option.label}
+        </Button>
+      ))}
+    </fieldset>
+  );
+}
+
+/** One switch: on holds for the longest choice, off clears the hold. */
+function HoldSwitch({ model, busy, onSet }: PartProps) {
+  const label = useId();
+  return (
+    <span className="flex items-center justify-between gap-4">
+      <span id={label}>Keep people's machines ready</span>
+      <Switch
+        aria-labelledby={label}
+        checked={model.hold.seconds !== null}
+        disabled={busy}
+        onCheckedChange={(on) => onSet({ person_hold_seconds: on ? HOLD_SWITCH_SECONDS : null })}
+      />
+    </span>
+  );
+}
+
 function MemberTable({ model }: { model: ComputeModel }) {
   const cell = "py-1 pr-4 text-left align-top";
   return (
     <div className="row">
-      <table className="w-full border-collapse" data-compute-table="">
+      {/* Fixed columns at the row's own width: the table can never be wider than the card, and a long note wraps. */}
+      <table className="border-collapse" style={{ width: "100%", tableLayout: "fixed" }} data-compute-table="">
+        <colgroup>
+          <col style={{ width: "34%" }} />
+          <col style={{ width: "17%" }} />
+          <col style={{ width: "19%" }} />
+          <col style={{ width: "30%" }} />
+        </colgroup>
         <thead>
-          <tr className="row-help">
+          <tr className="row-help" style={WRAP}>
             <th className={cell} scope="col">
               Member
             </th>
@@ -207,10 +358,12 @@ function MemberTable({ model }: { model: ComputeModel }) {
           <tr data-compute-member="spares">
             <td className={cell}>
               <div>{model.spares.member}</div>
-              <div className="row-help">{model.spares.detail}</div>
+              <div className="row-help" style={WRAP}>
+                {model.spares.detail}
+              </div>
             </td>
             <td className={cell}>{model.spares.month}</td>
-            <td className={`${cell} row-help`} colSpan={2}>
+            <td className={`${cell} row-help`} style={WRAP} colSpan={2}>
               {model.spares.note}
             </td>
           </tr>
@@ -224,12 +377,14 @@ function MemberLine({ row, cell }: { row: MemberRow; cell: string }) {
   return (
     <tr data-compute-member={row.member}>
       <td className={cell}>
-        <div>{row.member}</div>
-        <div className="row-help">{row.detail}</div>
+        <div>{row.name}</div>
+        <div className="row-help" style={WRAP}>
+          {row.detail}
+        </div>
       </td>
       <td className={cell}>{row.month}</td>
       <td className={cell}>{row.share}</td>
-      <td className={`${cell} row-help`} data-compute-note="">
+      <td className={`${cell} row-help`} style={WRAP} data-compute-note="">
         {row.note}
       </td>
     </tr>
@@ -239,7 +394,7 @@ function MemberLine({ row, cell }: { row: MemberRow; cell: string }) {
 /** The accent at falling strengths, one per member in the bar and its legend. */
 const strength = (index: number) => Math.max(0.3, 1 - index * 0.12);
 
-function Meter({ model, busy, onSet }: PartProps) {
+function Meter({ model, busy, readOnly = false, onSet }: PartProps) {
   const { meter } = model;
   const option = (position: AllotmentPosition) => model.options.find((candidate) => candidate.position === position)!;
   const step = (position: "down" | "up", label: string, name: string) => {
@@ -280,10 +435,10 @@ function Meter({ model, busy, onSet }: PartProps) {
           style={{ left: `${Math.min(meter.allot, 0.85) * 100}%` }}
           data-compute-dial=""
         >
-          {step("down", "-", "Scale down")}
+          {!readOnly && step("down", "-", "Scale down")}
           <span className="row-help whitespace-nowrap">{meter.allotLabel}</span>
-          {step("up", "+", "Scale up")}
-          {!option("hold").proposed && (
+          {!readOnly && step("up", "+", "Scale up")}
+          {!readOnly && !option("hold").proposed && (
             <Button
               size="sm"
               disabled={busy || model.locked || option("hold").disabled}
@@ -312,7 +467,7 @@ function Meter({ model, busy, onSet }: PartProps) {
                 style={{ opacity: strength(index) }}
                 aria-hidden="true"
               />
-              <span>{row.member}</span>
+              <span>{row.name}</span>
               <span className="row-help">{row.month}</span>
             </li>
           ))}
@@ -323,7 +478,7 @@ function Meter({ model, busy, onSet }: PartProps) {
             </span>
           </li>
         </ul>
-        <AutoSwitch model={model} busy={busy} onSet={onSet} />
+        {!readOnly && <AutoSwitch model={model} busy={busy} onSet={onSet} />}
       </div>
     </div>
   );
@@ -333,7 +488,7 @@ function Tick({ at }: { at: number }) {
   return <div className="absolute -top-1 -bottom-1 w-px bg-fg" style={{ left: `${Math.min(at, 1) * 100}%` }} />;
 }
 
-function Inbox({ model, busy, onSet }: PartProps) {
+function Inbox({ model, busy, readOnly = false, onSet }: PartProps) {
   const cards: ReactNode =
     model.reasons.length === 0 ? (
       <div className="row">
@@ -345,22 +500,24 @@ function Inbox({ model, busy, onSet }: PartProps) {
       model.reasons.map((reason) => (
         <div key={reason.key} className="row flex items-start justify-between gap-4" data-compute-reason={reason.key}>
           <p className="m-0">{reason.text}</p>
-          <div className="flex shrink-0 gap-2">
-            {reason.accept && (
-              <Button
-                size="sm"
-                variant="solid"
-                disabled={busy}
-                data-compute-accept={reason.accept}
-                onClick={() => onSet({ action: reason.accept! })}
-              >
-                Accept
+          {!readOnly && (
+            <div className="flex shrink-0 gap-2">
+              {reason.accept && (
+                <Button
+                  size="sm"
+                  variant="solid"
+                  disabled={busy}
+                  data-compute-accept={reason.accept}
+                  onClick={() => onSet({ action: reason.accept! })}
+                >
+                  Accept
+                </Button>
+              )}
+              <Button size="sm" disabled={busy} data-compute-not-now="" onClick={() => onSet({ action: "hold" })}>
+                Not now
               </Button>
-            )}
-            <Button size="sm" disabled={busy} data-compute-not-now="" onClick={() => onSet({ action: "hold" })}>
-              Not now
-            </Button>
-          </div>
+            </div>
+          )}
         </div>
       ))
     );
@@ -369,7 +526,7 @@ function Inbox({ model, busy, onSet }: PartProps) {
       {cards}
       <div className="row flex items-center justify-between gap-4">
         <span data-compute-hold-line="">{model.holdLine}</span>
-        <AutoSwitch model={model} busy={busy} onSet={onSet} />
+        {!readOnly && <AutoSwitch model={model} busy={busy} onSet={onSet} />}
       </div>
       {!model.empty && (
         <div className="row">

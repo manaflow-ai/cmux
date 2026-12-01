@@ -143,6 +143,7 @@ pub(crate) fn start_host_runtime(
         exit_published: AtomicBool::new(false),
         exit_record_path: Path::new(&launch.record_path).with_extension("exit"),
         exit_publish_requests,
+        exit_publisher: Mutex::new(None),
         force_pty_drain: AtomicBool::new(false),
         pty_drain_waker: Mutex::new(pty_drain_waker),
         termination_started: AtomicBool::new(false),
@@ -176,53 +177,72 @@ pub(crate) fn start_host_runtime(
         read_pty_output(&reader_host, pty_reader, pty_poll_fd, pty_drain_waiter);
     })?;
     let child_host = shared.clone();
-    thread::Builder::new().name("terminal-host-child".into()).spawn(move || {
-        let observed_without_reaping = child.wait_exit_observed();
-        if observed_without_reaping {
-            child_host.mark_child_waitable();
-            let mut drain = exited_drain::ExitedDrain::start();
-            loop {
-                let signal = child_host.child_signal_lock.lock().recover_poison();
-                let escalation_complete =
-                    child_host.group_escalation_complete.load(Ordering::Acquire);
-                #[cfg(unix)]
-                let escalation_failed = child_host.group_escalation_failed.load(Ordering::Acquire);
-                #[cfg(not(unix))]
-                let escalation_failed = false;
-                let termination_started = child_host.termination_started.load(Ordering::Acquire);
-                let pty_drained = child_host.pty_drained.load(Ordering::Acquire);
-                if escalation_complete || escalation_failed || (!termination_started && pty_drained)
-                {
-                    let mut exit = child.wait_and_disarm();
+    thread::Builder::new()
+        .name("terminal-host-child".into())
+        // Waits on the child, then publishes its exit record: no deep work.
+        .stack_size(super::LIGHT_HOST_THREAD_STACK_BYTES)
+        .spawn(move || {
+            let observed_without_reaping = child.wait_exit_observed();
+            if observed_without_reaping {
+                child_host.mark_child_waitable();
+                let mut drain = exited_drain::ExitedDrain::start();
+                loop {
+                    let signal = child_host.child_signal_lock.lock().recover_poison();
+                    let escalation_complete =
+                        child_host.group_escalation_complete.load(Ordering::Acquire);
                     #[cfg(unix)]
-                    if escalation_failed {
-                        exit =
-                            TerminalExit::unknown(session_cleanup::SESSION_CLEANUP_FAILED_REASON);
+                    let escalation_failed =
+                        child_host.group_escalation_failed.load(Ordering::Acquire);
+                    #[cfg(not(unix))]
+                    let escalation_failed = false;
+                    let termination_started =
+                        child_host.termination_started.load(Ordering::Acquire);
+                    let pty_drained = child_host.pty_drained.load(Ordering::Acquire);
+                    if escalation_complete
+                        || escalation_failed
+                        || (!termination_started && pty_drained)
+                    {
+                        let mut exit = child.wait_and_disarm();
+                        #[cfg(unix)]
+                        if escalation_failed {
+                            exit = TerminalExit::unknown(
+                                session_cleanup::SESSION_CLEANUP_FAILED_REASON,
+                            );
+                        }
+                        child_host.child_reaped.store(true, Ordering::Release);
+                        drop(signal);
+                        *child_host.child_exit.0.lock().recover_poison() = Some(exit);
+                        break;
                     }
-                    child_host.child_reaped.store(true, Ordering::Release);
                     drop(signal);
-                    *child_host.child_exit.0.lock().recover_poison() = Some(exit);
-                    break;
+                    let state = child_host.child_exit.0.lock().recover_poison();
+                    drain.wait(&child_host, state);
                 }
-                drop(signal);
-                let state = child_host.child_exit.0.lock().recover_poison();
-                drain.wait(&child_host, state);
+                child_host.child_exit.1.notify_all();
+                child_host.publish_exit_if_drained();
+            } else {
+                // Native Unix PTYs always expose a PID and support waitid;
+                // retain a conservative fallback for alternate backends.
+                let exit = child.wait_and_disarm();
+                child_host.child_reaped.store(true, Ordering::Release);
+                child_host.mark_child_waitable();
+                let mut exited = child_host.child_exit.0.lock().recover_poison();
+                *exited = Some(exit);
+                child_host.child_exit.1.notify_all();
+                child_host.publish_exit_if_drained();
             }
-            child_host.child_exit.1.notify_all();
-            child_host.publish_exit_if_drained();
-        } else {
-            // Native Unix PTYs always expose a PID and support waitid;
-            // retain a conservative fallback for alternate backends.
-            let exit = child.wait_and_disarm();
-            child_host.child_reaped.store(true, Ordering::Release);
-            child_host.mark_child_waitable();
-            let mut exited = child_host.child_exit.0.lock().recover_poison();
-            *exited = Some(exit);
-            child_host.child_exit.1.notify_all();
-            child_host.publish_exit_if_drained();
-        }
-    })?;
+        })?;
     Ok(shared)
+}
+
+/// The work class of this host's parser and PTY reader threads right now: the focused pane's while the person is
+/// typing into it or resizing it (this host process noted that itself), a visible pane's otherwise.
+pub(crate) fn host_work_class() -> cmux_interactivity::WorkClass {
+    if cmux_interactivity::is_interacting() {
+        cmux_interactivity::WorkClass::FocusedPane
+    } else {
+        cmux_interactivity::WorkClass::VisiblePane
+    }
 }
 
 /// The PTY reader (thread `terminal-host-pty`): reads the program's output
@@ -241,12 +261,16 @@ pub(crate) fn read_pty_output(
     let mut kitty_media = KittyMediaRewriter::new();
     let mut kitty_scratch = Vec::new();
     let mut forced_at = None;
+    let mut qos = cmux_interactivity::Follower::new();
     while let Ok(true) = wait_for_pty_readable_or_forced_drain(
         pty_poll_fd,
         &mut pty_drain_waiter,
         &reader_host.force_pty_drain,
         &mut forced_at,
     ) {
+        // The terminal being typed into or resized (its host noted it, `HostShared::write_input`, the parser's
+        // resize) serves its output at user-interactive QoS; otherwise the visible pane's default.
+        qos.follow(host_work_class());
         let mut count = match pty_reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => count,

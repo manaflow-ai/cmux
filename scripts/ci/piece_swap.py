@@ -17,7 +17,7 @@ crate, a Swift module; any other file alone), and taking a piece out is the comm
                           web or daemon piece swaps out live; `cmux app try undo` swaps it back in)
 
 The post-merge batch (scripts/ci/post_merge_batch.py, .github/workflows/cmux-next-post-merge.yml) calls this when its
-bisect names one first-red commit. When every piece is in a class .github/piece-swap.json lists (only `drill` ships):
+bisect names one first-red commit. When every piece is in a class .github/piece-swap.json lists (`drill`, `web-ui`, `rust-core`):
   1. suspects: only pieces the red suite's own paths read (the batch calls a suite only for those paths);
   2. drill down: one probe run of the red job per step at the commit with half the suspects swapped out; green means
      the bad piece is in the half that is out. log2(pieces) runs name the one piece;
@@ -108,6 +108,15 @@ def split(files: list[str], classifier: Classifier) -> list[Piece]:
     return [pieces[k] for k in sorted(pieces)]
 
 
+LOCKFILES = ("Cargo.lock", "package-lock.json", "bun.lock", "bun.lockb", "pnpm-lock.yaml", "yarn.lock",
+             "Package.resolved", "uv.lock", "go.sum")
+
+
+def is_lockfile(path: str) -> bool:
+    """A file a package manager writes from its manifests: it is right only beside the manifests it was made from."""
+    return path.rsplit("/", 1)[-1] in LOCKFILES
+
+
 def decide(pieces: list[Piece], config: dict, env) -> tuple[bool, str]:
     """(swap pieces out, why). False keeps the existing whole revert pull request."""
     if str(env.get("NEXT_PIECE_SWAP", "")).strip() == "0":
@@ -118,6 +127,10 @@ def decide(pieces: list[Piece], config: dict, env) -> tuple[bool, str]:
     off = sorted({p.cls for p in pieces if p.cls not in enabled})
     if off:
         return False, f"class {', '.join(off)} is not listed in .github/piece-swap.json"
+    locks = sorted(f for p in pieces for f in p.files if is_lockfile(f))
+    if locks:
+        return False, (f"it changes {', '.join(locks)}: a lockfile goes with every manifest it pins, so swapping pieces "
+                       "out leaves one without the other (cmux#68573: Cargo.lock out, the 0.2.11 Cargo.toml in)")
     never = sorted({p.cls for p in pieces if p.swap == "never"})
     if never:
         return False, f"class {', '.join(never)} cannot be swapped out piece by piece"
