@@ -32,6 +32,7 @@ pub const AREAS: &[&str] = &[
     "chief_settings",
     "cloud",
     "dock",
+    "home_service",
     "welcome",
     "mapping",
 ];
@@ -50,6 +51,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         "chief_settings" => crate::chief_settings::call(name, request),
         "cloud" => crate::cloud::call(name, request),
         "dock" => crate::dock::call(name, request),
+        "home_service" => crate::home_service::call(name, request),
         "welcome" => crate::welcome::call(name, request),
         "mapping" => crate::mapping::call(name, request),
         _ => Err(OpError::Unknown),
@@ -68,6 +70,7 @@ pub fn op_names() -> Vec<String> {
             "chief_settings" => crate::chief_settings::OPS.to_vec(),
             "cloud" => crate::cloud::OPS.to_vec(),
             "dock" => crate::dock::OPS.to_vec(),
+            "home_service" => crate::home_service::OPS.to_vec(),
             "welcome" => crate::welcome::OPS.to_vec(),
             "mapping" => crate::mapping::OPS.to_vec(),
             _ => Vec::new(),
