@@ -39,7 +39,7 @@ PIPELINE_ROOTS = (
 # The split pipeline's jobs: each one, with the one-job gate on, is skipped (a root, or it needs a root's success).
 PIPELINE_JOBS = PIPELINE_ROOTS + (
     "build-nightly-ghostty-cli-helper", "prepare-nightly-variant-primary", "prepare-nightly-variant",
-    "pick-nightly-sign-runner", "build-sign-notarize-nightly", "verify-signed-nightly",
+    "build-sign-notarize-nightly", "verify-signed-nightly",
     "verify-final-dmg-nightly", "await-nightly-tree-marker",
     "recover-nightly-next-notarization", "verify-recovered-nightly-next", "publish-nightly",
 )
@@ -137,13 +137,14 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual((steps[retry].get("with") or {}).get("overwrite"), True)
 
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
-        # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes the one
-        # shared nightly-next-one-push group, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
+        # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
+        # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
         self.assertEqual(self.job.get("concurrency"), {
-            # One build at a time across both signer Macs, even with NIGHTLY_NEXT_SLOTS=2 (#62030):
-            # docs/ci/nightly-workflow-notes.md#note-33.
+            # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                     "inputs.nightly_next_loop_retry != '') && 'nightly-next-one-push' || "
+                     "inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_SLOTS == '2' && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
+                     "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
+                     "needs.pick-nightly-next-signer.outputs.host || 'cmux15') || 'nightly-next-one-push') || "
                      "format('nightly-next-one-{0}', github.run_id) }}",
             "cancel-in-progress": False})
 
@@ -290,8 +291,19 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(min(publication), second + 1, "the second check sits right before the publication secrets")
         # The post-feed deltas are their own job now (nightly-next-deltas, ask-c0123d25e8): past the publication
         # check this job holds no signing secret, and the release no longer waits for the deltas.
+        # One exception: the pre-warming .pkg's notarization (docs/ci/nightly-workflow-notes/
+        # 2026-11-30-nightly-next-pkg-in-one.md) runs the workflow commit's tooling behind its own stray check,
+        # with no step from the bundle after the publication check.
         late = [i for i in signing if i > second]
-        self.assertEqual([names[i] for i in late], [])
+        pkg = [i for i in late if steps[i].get("id") == "one-pkg"]
+        self.assertEqual([names[i] for i in late if i not in pkg], [])
+        for i in pkg:
+            fence = steps[i - 1]
+            self.assertEqual(fence.get("id"), "one-pkg-fence")
+            self.assertIn("refuse_stray_processes.py", fence.get("run", ""))
+            self.assertIn('"$PUBLISH_TOOLING/ci/nightly-steps/next-pkg.sh"', steps[i].get("run", ""))
+            self.assertNotIn("APPLE_CERTIFICATE", blobs[i])
+            self.assertFalse([n for n in names[second:i] if n in self.BUNDLE_RUNNERS])
         hand = steps[names.index("Hand the deltas job its inputs")]
         self.assertIs(hand.get("continue-on-error"), True)
         self.assertNotIn("secrets.", yaml.safe_dump(hand))
@@ -300,7 +312,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
 
         runners = [names.index(n) for n in self.BUNDLE_RUNNERS]
         before = [i for i in signing if i < sparkle]
-        after = [i for i in signing if i > sparkle]
+        after = [i for i in signing if i > sparkle and i not in pkg]
         # Past the Sparkle check only the Sparkle key: the one secret whose step follows the bundle's checks
         # (the pre-feed appcast).
         self.assertTrue(after)
