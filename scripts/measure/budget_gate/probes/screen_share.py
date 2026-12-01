@@ -13,8 +13,8 @@ target, the stages read the rd target's key split (targets/rd.sh, the host's tim
 with the bench), each a p50 on the host's clock:
 
   Input       null: not split out of the key press's time
-  Screen      render (input injected -> the display showed it)
-  Capture     sck + pickup + gate (display -> encode start; a sum of medians)
+  Screen      render (input injected -> the ScreenCaptureKit capture callback)
+  Capture     pickup + gate (capture callback -> encode start; a sum of medians)
   Encode      the host timing log's encode
   Send + Network + Reassembly   transport (capture-to-decoded minus encode and decode): one
               number for the three stages, judged against the sum of their budgets
@@ -38,20 +38,44 @@ TITLE = "Screen share budget gate"
 ERROR_TITLE = "screen share budget"
 BUDGET_SCHEMA = "cmux.screen-share-budget/1"
 RESULTS_SCHEMA = "cmux.screen-stream-eval/1"
-# "Budget per stage", p50 on a 60 Hz LAN pair (ms). screen-share-vs.py's BUDGET_ROWS carry the
-# same numbers; screen-stream-eval/test_budget_gate.py keeps the two equal.
-BUDGETS = {
+# "Budget per stage", p50 on a 60 Hz LAN pair (ms): the "Screen sharing" [[area]]'s stage_budget_ms in
+# docs/benches/relevance-map.toml, the same file a PR's area lookup reads (Leo, c-b8f3358600: "fast retrieval of bench
+# reference per product area"). screen-share-vs.py's BUDGET_ROWS carry the same numbers;
+# screen-stream-eval/test_budget_gate.py keeps the two equal. FALLBACK_BUDGETS judge a run when the map does not load,
+# and the gate says so on its own line (fail open, loudly).
+FALLBACK_BUDGETS = {
     "Input": 3,
-    "Screen": 12,
-    "Capture": 8,
+    "Screen": 22,
+    "Capture": 1,
     "Encode": 8,
-    "Send": 8,
-    "Network": 2,
+    "Send": 6,
+    "Network": 1,
     "Reassembly": 1,
     "Decode": 5,
     "Present": 10,
     "Total": 57,
 }
+AREA = "Screen sharing"
+MAP = Path(__file__).resolve().parents[4] / "docs/benches/relevance-map.toml"
+
+
+def map_budgets(path=MAP):
+    """(budgets, None) from the map's AREA stage_budget_ms, else (FALLBACK_BUDGETS, why the map was not used)."""
+    try:
+        import tomllib  # noqa: PLC0415 - 3.11+; an older python falls back below
+        doc = tomllib.loads(Path(path).read_text())
+    except Exception as error:  # noqa: BLE001 - the gate still judges on the fallback
+        return dict(FALLBACK_BUDGETS), f"{path} does not load ({type(error).__name__}: {error})"
+    for area in doc.get("area", []):
+        got = area.get("stage_budget_ms") if area.get("name") == AREA else None
+        if isinstance(got, dict) and got and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+                                                 for v in got.values()):
+            return {k: got[k] for k in got}, None
+    return dict(FALLBACK_BUDGETS), f"{path} has no [[area]] {AREA!r} with a stage_budget_ms of positive numbers"
+
+
+BUDGETS, BUDGETS_FALLBACK = map_budgets()
+BUDGETS_SOURCE = f"docs/benches/relevance-map.toml [[area]] {AREA!r} stage_budget_ms"
 TRANSPORT = ("Send", "Network", "Reassembly")
 
 # (regex, kind, stage): the eval step's log lines, in the order a run reaches them. A kind repeats
@@ -96,6 +120,36 @@ def stages_from_budget(record):
     return out
 
 
+# Screen is the shared Mac's own app and WindowServer: the key until the display showed the change. An AppKit window's
+# commit lands one vsync late, so its p50 is about draw + 1.5 frames and its p95 about 2 frames (cmuxterm-hq goal
+# screen-share-input ## Ceiling, re-derived 2026-11-29: commit to display 26.6 ms p50 at 60 Hz, runs 46180501019,
+# 46180773625). No cmux change shortens it, so a budget under 2 frames at the measured rate fails every run on
+# physics, not on a regression (screen-stream-eval runs 46180501019, 46180773625, 46254659134: 27.3-28.3 ms against
+# 12). The Screen cell carries that floor; the gate judges Screen against max(budget, floor).
+SCREEN_FLOOR_FRAMES = 2
+
+
+def _screen_hz(parts):
+    return next((v for v in (parts.get("mode_hz"), parts.get("refresh_hz"))
+                 if isinstance(v, int) and not isinstance(v, bool) and v > 0), None)
+
+
+def _screen_source(parts):
+    """"render", with the display's rate when the marker logged it ("render @ 60 Hz"): Screen
+    waits for a vsync, so its floor is set by the Hz and the row says which."""
+    hz = _screen_hz(parts)
+    return f"render @ {hz} Hz" if hz else "render"
+
+
+def _screen_cell(parts):
+    """Screen's cell, with floor_ms (SCREEN_FLOOR_FRAMES vsyncs at the measured rate) when the marker logged it."""
+    cell = _cell(_p50(parts.get("render_ms")), _screen_source(parts))
+    hz = _screen_hz(parts)
+    if cell and hz:
+        cell["floor_ms"] = round(SCREEN_FLOOR_FRAMES * 1000 / hz, 1)
+    return cell
+
+
 def stages_from_results(results, target_name="rd"):
     """[(stage names, cell)] from results.json's TARGET_NAME (its embedded budget record when it
     has one, else its key split)."""
@@ -106,7 +160,7 @@ def stages_from_results(results, target_name="rd"):
         return stages_from_budget(target["budget"])
     split = (target.get("split") or {}).get("key") or {}
     parts = split.get("input_to_capture_parts") or {}
-    capture = [_p50(parts.get(k)) for k in ("sck_ms", "pickup_ms", "gate_ms")]
+    capture = [_p50(parts.get(k)) for k in ("pickup_ms", "gate_ms")]
     encode = _p50(parts.get("encode_ms"))
     if encode is None:
         encode = _p50(split.get("encode_ms"))
@@ -114,8 +168,8 @@ def stages_from_results(results, target_name="rd"):
     not_split = {"null": "not split out of the key press's time until the stage ledger"}
     return [
         (("Input",), not_split),
-        (("Screen",), _cell(_p50(parts.get("render_ms")), "render")),
-        (("Capture",), _cell(sum(capture), "sck + pickup + gate") if None not in capture else None),
+        (("Screen",), _screen_cell(parts)),
+        (("Capture",), _cell(sum(capture), "pickup + gate") if None not in capture else None),
         (("Encode",), _cell(encode, "encode")),
         (TRANSPORT, _cell(_p50(split.get("transport_ms")), "transport")),
         (("Decode",), _cell(_p50(split.get("decode_ms")), "decode")),

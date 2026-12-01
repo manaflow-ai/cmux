@@ -26,10 +26,25 @@ use std::sync::{Mutex, OnceLock};
 /// `omitted`, so a fleet of many builds costs a bounded map.
 const MAX_ROWS: usize = 256;
 
-/// Puts this build's `abi` and `build` into a hello's `_meta.acpmux` map.
+/// Puts this build's `abi`, `abiMin` (the oldest revision it still speaks, `protocol/range.rs`)
+/// and `build` into a hello's `_meta.acpmux` map. Every hello carries the range: the local
+/// client's, and a peer link's to another daemon.
 pub fn stamp(meta: &mut serde_json::Map<String, Value>) {
     meta.insert("abi".to_owned(), json!(crate::protocol::ABI));
+    meta.insert(
+        crate::protocol::range::ABI_MIN_FIELD.to_owned(),
+        json!(crate::protocol::range::ABI_MIN),
+    );
     meta.insert("build".to_owned(), json!(crate::hub::build()));
+}
+
+/// A hello's `_meta` holding only [`stamp`]'s keys: what the daemon's own in-process and
+/// side-channel clients (mesh read, outbox, watchdog, workflow) send, so `abi.peers` reads each
+/// at its revision instead of `pre-hello`, and a compat downgrade can target them.
+pub fn meta() -> Value {
+    let mut mux = serde_json::Map::new();
+    stamp(&mut mux);
+    json!({ "acpmux": mux })
 }
 
 /// How a peer's ABI revision stands against this build's.
@@ -128,6 +143,6 @@ pub fn status() -> Value {
     json!({"abi": crate::protocol::ABI, "peers": peers, "omitted": omitted})
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "abi_hello_tests.rs"]
 mod tests;
