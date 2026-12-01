@@ -5,13 +5,9 @@ import Testing
 /// A sparse `ObservedMap`: reads of keys with no value make no slot (NIGHTLY a4a8e83: every tab's
 /// title read `SubagentTabTitles`, 152 ms of `_AccessList.addAccess` on the main thread), yet a
 /// reader of an absent key still hears it get a value, and a reader of a present key hears only it.
-/// At file scope, not nested: a type nested in a `@MainActor` struct is main-actor isolated, and the Sendable
-/// `onChange` closure could not set `fired`.
-private final class ObservedMapSparseFlag: @unchecked Sendable { var fired = false }
-
 @MainActor
 struct ObservedMapSparseTests {
-    private typealias Flag = ObservedMapSparseFlag
+    nonisolated final class Flag: @unchecked Sendable { var fired = false } // the target defaults to MainActor
 
     private func observe(_ read: @escaping () -> Void) -> Flag {
         let flag = Flag()
