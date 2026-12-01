@@ -133,8 +133,7 @@ fn a_color_shell_screen_restores_cell_for_cell() {
 #[test]
 fn the_phone_keeps_the_macs_columns_and_never_rewraps() {
     // A line longer than the phone's own 45 columns: on the Mac's 72 it wraps once at 72, and so must the phone.
-    let long: Vec<u8> = (0..130).map(|i| b'a' + (i % 26) as u8).collect();
-    let mut before = long.clone();
+    let mut before: Vec<u8> = (0..130).map(|i| b'a' + (i % 26) as u8).collect();
     before.extend(b"\r\n$ ");
     check("long line", 72, 38, &before, b"");
     let mut m = mac(72, 38);
