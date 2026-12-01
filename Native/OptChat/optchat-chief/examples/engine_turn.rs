@@ -7,19 +7,66 @@
 //!   cargo run --example engine_turn -- --harness codex --cwd /tmp/chief-e2e "Say hello in five words."
 //! ```
 //!
-//! It creates a session (an engine thread) the way the Chief's turn does,
-//! sends the prompt, waits for the turn's answer, folds the session's events
-//! with `fold::TurnFold` and prints the entries and the reply. Exit 0 only
-//! when the turn ended without an error and the fold produced a reply.
+//! It creates a session (an engine thread) the way the Chief's turn does:
+//! a turn preset with a system prompt, env and `--setting-sources`, a
+//! session env, a stop condition and a tag longer than the engine's old
+//! 64-character cap. It prints the thread's `sessionOptions` as the engine
+//! stored them, sends the prompt, waits for the turn's answer, folds the
+//! session's events with `fold::TurnFold` and prints the entries, the reply
+//! and the session summary. Exit 0 only when the turn ended without an
+//! error, the fold produced a reply, the session's folder is set and the
+//! engine kept the options.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use optchat_chief::acpmux::{AgentPort, SessionSpec, TurnSignal, chief_tags};
+use optchat_chief::acpmux::{AgentPort, Preset, SessionSpec, TurnSignal, chief_tags};
+use optchat_chief::engine_port::wire::{Connection, StreamItem};
 use optchat_chief::engine_port::{EnginePort, Source};
 use optchat_chief::fold::TurnFold;
-use serde_json::json;
+use serde_json::{Value, json};
+
+const PRESET: &str = "optchat-chief-e2e";
+
+/// The first `sessionOptions` anywhere in `value`.
+fn find_options(value: &Value) -> Option<Value> {
+    match value {
+        Value::Object(map) => map
+            .get("sessionOptions")
+            .cloned()
+            .or_else(|| map.values().find_map(find_options)),
+        Value::Array(items) => items.iter().find_map(find_options),
+        _ => None,
+    }
+}
+
+/// The thread's `sessionOptions` from a fresh `subscribeThread` snapshot.
+fn stored_options(source: &Source, thread: &str) -> Option<Value> {
+    let endpoint = source.read().ok()?;
+    let (closed_tx, _closed_rx) = channel();
+    let conn = Connection::open(&endpoint, closed_tx).ok()?;
+    let (tx, rx) = channel();
+    let id = conn
+        .subscribe(
+            "orchestration.subscribeThread",
+            json!({"threadId": thread}),
+            move |item| {
+                if let StreamItem::Value(v) = item {
+                    let _ = tx.send(v);
+                }
+            },
+        )
+        .ok()?;
+    let found = rx
+        .recv_timeout(Duration::from_secs(15))
+        .ok()
+        .and_then(|snapshot| find_options(&snapshot));
+    conn.interrupt(&id);
+    conn.close();
+    found
+}
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -36,7 +83,24 @@ fn main() {
     let prompt = prompt.unwrap_or_else(|| "Reply with exactly: engine port ok".into());
     std::fs::create_dir_all(&cwd).expect("creating the cwd");
     let source = Source::from_env().expect("no engine endpoint (CMUX_ENGINE_WS_URL + CMUX_ENGINE_TOKEN_FILE)");
-    let port = EnginePort::new(source);
+    // A turn preset as host.rs builds one: system prompt, env (one name the
+    // engine refuses, logged), isolation args.
+    let preset = Preset {
+        name: PRESET.into(),
+        harness: harness.clone(),
+        env: BTreeMap::from([
+            ("OPTCHAT_E2E_PRESET".into(), "1".into()),
+            ("CLAUDE_CODE_DISABLE_CLAUDE_MDS".into(), "1".into()),
+        ]),
+        args: vec![
+            "--setting-sources".into(),
+            "project,local".into(),
+            "--tools".into(),
+            "Bash,Read".into(),
+        ],
+        system_prompt: Some("You are the end-to-end Chief.".into()),
+    };
+    let port = EnginePort::with_presets(source.clone(), Some(preset), Vec::new());
     let (events_tx, events_rx) = channel();
     port.spawn_link(
         Arc::new(move |e| {
@@ -53,11 +117,30 @@ fn main() {
         harness,
         policy: "approve-all".into(),
         model,
-        tags: chief_tags("e2e", "turn"),
+        tags: {
+            let mut tags = chief_tags("e2e", "turn");
+            tags.insert("cmux.e2e.long".into(), "x".repeat(100));
+            tags
+        },
+        env: BTreeMap::from([
+            ("CMUX_WORKSPACE_ID".into(), "ws_e2e".into()),
+            ("OPTCHAT_TURN_SEAL".into(), "seal".into()),
+        ]),
+        stop_condition: Some("The reply says engine port ok.".into()),
         ..SessionSpec::default()
     };
     let session = port.new_session(&spec).expect("new session");
     eprintln!("session {session}");
+    let options = stored_options(&source, &session);
+    println!("sessionOptions: {options:?}");
+    let options_ok = options.as_ref().is_some_and(|o| {
+        o["systemPrompt"]["mode"] == "replace"
+            && o["settingSources"] == json!(["project", "local"])
+            && o["stopCondition"] == "The reply says engine port ok."
+            && o.to_string().contains("CMUX_WORKSPACE_ID")
+            && o.to_string().contains("OPTCHAT_E2E_PRESET")
+            && !o.to_string().contains("ws_e2e")
+    });
     let (tx, rx) = channel();
     let started = Instant::now();
     port.start_prompt(&session, vec![json!({"type": "text", "text": prompt})], "e2e-1", tx)
@@ -87,7 +170,20 @@ fn main() {
     let reply = fold.final_text();
     println!("ended: {ended:?}");
     println!("reply: {reply:?}");
+    let summary = port.session(&session).ok().flatten();
+    let cwd = summary.as_ref().map(|s| s.cwd.clone()).unwrap_or_default();
+    let long_tag = summary
+        .as_ref()
+        .and_then(|s| s.tags.get("cmux.e2e.long"))
+        .map_or(0, String::len);
+    println!("session cwd: {cwd:?}, long tag value: {long_tag} chars");
+    println!("options kept: {options_ok}");
     let _ = port.end_session(&session);
-    let ok = answer.is_ok() && ended.is_some_and(|e| e.error.is_none()) && reply.is_some();
+    let ok = answer.is_ok()
+        && ended.is_some_and(|e| e.error.is_none())
+        && reply.is_some()
+        && !cwd.is_empty()
+        && long_tag == 100
+        && options_ok;
     std::process::exit(if ok { 0 } else { 1 });
 }

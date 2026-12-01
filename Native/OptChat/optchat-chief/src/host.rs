@@ -1425,15 +1425,14 @@ fn start(
         });
     // The agent port: the cmux engine (engine_port) when the app runs one,
     // else the home acpmux daemon with the Chief's presets.
-    let engine_port = engine_source
-        .clone()
-        .map(crate::engine_port::EnginePort::new);
-    let acpmux_agents = match &engine_port {
-        Some(port) => {
+    // The engine takes the presets per thread (`sessionOptions`).
+    let (engine_port, acpmux_agents) = match engine_source.clone() {
+        Some(source) => {
+            let port = crate::engine_port::EnginePort::with_presets(source, preset, required);
             log(format!("agents: {}", port.describe()));
-            None
+            (Some(port), None)
         }
-        None => Some(Acpmux::new(acpmux_socket.clone(), preset, required)),
+        None => (None, Some(Acpmux::new(acpmux_socket.clone(), preset, required))),
     };
     let agents: Arc<dyn AgentPort> = match (&engine_port, &acpmux_agents) {
         (Some(port), _) => port.clone(),

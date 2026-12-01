@@ -11,10 +11,18 @@
 //!
 //! Names and tags: the engine has thread titles and a list of string tags. A
 //! session's name is its title and a `cmux.name=<name>` tag; each acpmux tag
-//! `k: v` is a `k=v` tag (the engine caps a tag at 64 characters: a longer
-//! one stays only in this process, and host.log says so).
+//! `k: v` is a `k=v` tag (the engine caps a tag at 512 characters; a longer
+//! one is not set, and host.log says so). Every Chief session carries
+//! `cmux.chief=<home id>`, which keeps it out of the person's thread lists.
+//!
+//! Presets: acpmux kept the Chief's presets (system prompt, env, args) in
+//! its config; the engine takes them per thread at `thread.create` as
+//! `sessionOptions` (`systemPrompt`, `environment`, `settingSources`,
+//! `stopCondition`). The port keeps the presets in memory and sends the
+//! resolved options with each new session.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -25,7 +33,7 @@ use serde_json::{Value, json};
 use super::discovery::Source;
 use super::translate::{Effect, ThreadLog, TurnRoute, is_live_run};
 use super::wire::{Connection, StreamItem};
-use crate::acpmux::{AgentEvent, AgentPort, SessionSpec, SteerWait, TurnSignal};
+use crate::acpmux::{AgentEvent, AgentPort, Preset, SessionSpec, SteerWait, TurnSignal};
 
 pub type Sink = Arc<dyn Fn(AgentEvent) + Send + Sync>;
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
@@ -34,8 +42,16 @@ pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 pub const NAME_TAG: &str = "cmux.name";
 /// The tag that holds the harness the Chief asked for (an alias like `claude`).
 pub const HARNESS_TAG: &str = "cmux.harness";
-/// The engine's longest tag.
-const TAG_MAX: usize = 64;
+/// The engine's longest tag (`THREAD_TAG_MAX_LENGTH`).
+const TAG_MAX: usize = 512;
+/// `sessionOptions` limits (engine `threadSessionOptions.ts`).
+const ENV_MAX_KEYS: usize = 32;
+const ENV_VALUE_MAX: usize = 4096;
+const STOP_CONDITION_MAX: usize = 4000;
+const SYSTEM_PROMPT_MAX: usize = 400_000;
+/// Claude Code's own default when no `--setting-sources` is given (what an
+/// acpmux session without isolation args loaded): user, project and local.
+const DEFAULT_SETTING_SOURCES: [&str; 3] = ["user", "project", "local"];
 /// How long `events` waits for a new subscription's first snapshot.
 const SYNC_WAIT: Duration = Duration::from_secs(15);
 
@@ -52,8 +68,6 @@ struct State {
     /// `server.getConfig`'s providers.
     providers: Vec<Value>,
     threads: HashMap<String, ThreadLog>,
-    /// Tags the engine could not hold, by thread.
-    extra_tags: HashMap<String, BTreeMap<String, String>>,
     /// prompt id -> engine message id.
     prompts: HashMap<String, (String, String)>,
     /// The first shell snapshot of this connection came.
@@ -93,10 +107,40 @@ pub struct EnginePort {
     source: Source,
     conn: Mutex<Option<Arc<Connection>>>,
     shared: Arc<Shared>,
+    presets: Mutex<Presets>,
+}
+
+/// The Chief's presets, as acpmux kept them: the turn sessions' preset and
+/// those sessions name in `SessionSpec::preset`.
+#[derive(Default)]
+struct Presets {
+    turn: Option<String>,
+    by_name: HashMap<String, Preset>,
 }
 
 impl EnginePort {
     pub fn new(source: Source) -> Arc<EnginePort> {
+        EnginePort::with_presets(source, None, Vec::new())
+    }
+
+    /// A port whose sessions start with `turn` (when they name no preset) or
+    /// the preset they name, as `Acpmux::new`. What a preset holds that the
+    /// engine does not take is logged once here.
+    pub fn with_presets(
+        source: Source,
+        turn: Option<Preset>,
+        required: Vec<Preset>,
+    ) -> Arc<EnginePort> {
+        let mut presets = Presets {
+            turn: turn.as_ref().map(|p| p.name.clone()),
+            by_name: HashMap::new(),
+        };
+        for preset in turn.into_iter().chain(required) {
+            if let Some(lost) = preset_losses(&preset) {
+                crate::log::log(format!("engine: preset {} {lost}", preset.name));
+            }
+            presets.by_name.insert(preset.name.clone(), preset);
+        }
         Arc::new(EnginePort {
             source,
             conn: Mutex::new(None),
@@ -106,7 +150,94 @@ impl EnginePort {
                 sink: Mutex::new(None),
                 log: Mutex::new(None),
             }),
+            presets: Mutex::new(presets),
         })
+    }
+
+    /// The preset a session starts with: the one it names (required: never a
+    /// session without it), else the turn preset.
+    fn preset_for(&self, spec: &SessionSpec) -> Result<Option<Preset>, String> {
+        let presets = lock(&self.presets);
+        match &spec.preset {
+            Some(name) => presets.by_name.get(name).cloned().map(Some).ok_or_else(|| {
+                format!(
+                    "the preset {name} is not installed, and this session never starts without it"
+                )
+            }),
+            None => Ok(presets
+                .turn
+                .as_ref()
+                .and_then(|name| presets.by_name.get(name))
+                .cloned()),
+        }
+    }
+
+    /// Creates the thread of a session that starts with `preset` (None: the
+    /// harness's own configuration), then tags it.
+    fn create(&self, spec: &SessionSpec, preset: Option<&Preset>) -> Result<String, String> {
+        if spec.peer.is_some() {
+            return Err("the engine port runs sessions on this machine only".into());
+        }
+        let (options, dropped) = session_options(spec, preset);
+        if !dropped.is_empty() {
+            self.shared.log(&format!(
+                "engine: session {} starts without {}",
+                spec.name,
+                dropped.join("; ")
+            ));
+        }
+        let selection = self.model_selection(spec)?;
+        let project = self.project_for(&spec.cwd)?;
+        let thread = crate::analytics::uuid_v4();
+        let title = if spec.name.trim().is_empty() {
+            "Chief session".to_owned()
+        } else {
+            spec.name.clone()
+        };
+        self.dispatch(json!({
+            "type": "thread.create",
+            "commandId": crate::analytics::uuid_v4(),
+            "threadId": thread,
+            "projectId": project,
+            "title": title,
+            "titleRenamed": true,
+            "modelSelection": selection,
+            "runtimeMode": runtime_mode(&spec.policy),
+            "interactionMode": "default",
+            "branch": null,
+            "worktreePath": null,
+            "createdBy": "agent",
+            "creationSource": "mcp",
+            "sessionOptions": options,
+        }))
+        .map_err(|e| format!("creating session {}: {e}", spec.name))?;
+        // Name, harness and the Chief's tags; an untagged Chief session would
+        // count as one of the person's agents, so a failed tag ends it.
+        let mut tags = spec.tags.clone();
+        tags.insert(NAME_TAG.to_owned(), spec.name.clone());
+        tags.insert(HARNESS_TAG.to_owned(), spec.harness.clone());
+        for (k, v) in &tags {
+            let tag = format!("{k}={v}");
+            if tag.chars().count() > TAG_MAX || tag.chars().any(char::is_control) {
+                self.shared.log(&format!(
+                    "engine: session {} goes without tag {k} (longer than the engine's {TAG_MAX} characters, or a control character)",
+                    spec.name
+                ));
+                continue;
+            }
+            if let Err(e) = self.dispatch(json!({
+                "type": "thread.tag.set",
+                "commandId": crate::analytics::uuid_v4(),
+                "threadId": thread,
+                "tag": tag,
+                "tagged": true,
+            })) {
+                let _ = self.end_session(&thread);
+                return Err(format!("tagging session {}: {e}", spec.name));
+            }
+        }
+        self.watch(&thread)?;
+        Ok(thread)
     }
 
     pub fn describe(&self) -> String {
@@ -342,7 +473,7 @@ impl EnginePort {
     fn summary(&self, id: &str) -> Option<SessionSummary> {
         let state = lock(&self.shared.state);
         let row = state.rows.get(id)?;
-        Some(summary_of(row, state.extra_tags.get(id), &state.projects))
+        Some(summary_of(row, &state.projects))
     }
 
     /// A port for one short command (`chief agents ...`): linked, its first
@@ -364,8 +495,8 @@ impl EnginePort {
         let state = lock(&self.shared.state);
         Ok(state
             .rows
-            .iter()
-            .map(|(id, row)| summary_of(row, state.extra_tags.get(id), &state.projects))
+            .values()
+            .map(|row| summary_of(row, &state.projects))
             .collect())
     }
 
@@ -589,8 +720,8 @@ fn on_shell(shared: &Arc<Shared>, conn: &Weak<Connection>, item: StreamItem) {
                 }
                 let list: Vec<SessionSummary> = state
                     .rows
-                    .iter()
-                    .map(|(id, row)| summary_of(row, state.extra_tags.get(id), &state.projects))
+                    .values()
+                    .map(|row| summary_of(row, &state.projects))
                     .collect();
                 // The Chief's own threads (its tags) are watched from the start:
                 // their approvals and background turns reach the brain.
@@ -611,7 +742,7 @@ fn on_shell(shared: &Arc<Shared>, conn: &Weak<Connection>, item: StreamItem) {
                     } else {
                         state.rows.insert(id.to_owned(), row.clone());
                     }
-                    let mut summary = summary_of(row, state.extra_tags.get(id), &state.projects);
+                    let mut summary = summary_of(row, &state.projects);
                     if archived {
                         summary.status = SessionStatus::Closed;
                     }
@@ -631,7 +762,7 @@ fn on_shell(shared: &Arc<Shared>, conn: &Weak<Connection>, item: StreamItem) {
                 if let Some(id) = item["threadId"].as_str()
                     && let Some(row) = state.rows.remove(id)
                 {
-                    let mut summary = summary_of(&row, state.extra_tags.get(id), &state.projects);
+                    let mut summary = summary_of(&row, &state.projects);
                     summary.status = SessionStatus::Closed;
                     effects.push(Effect::Agent(AgentEvent::SessionChanged(summary)));
                 }
@@ -747,19 +878,12 @@ pub fn harness_catalog_of(providers: &[Value]) -> Value {
 }
 
 /// A shell row as an acpmux session summary.
-fn summary_of(
-    row: &Value,
-    extra: Option<&BTreeMap<String, String>>,
-    projects: &HashMap<String, String>,
-) -> SessionSummary {
+fn summary_of(row: &Value, projects: &HashMap<String, String>) -> SessionSummary {
     let mut tags = BTreeMap::new();
     for tag in row["tags"].as_array().into_iter().flatten() {
         if let Some((k, v)) = tag.as_str().and_then(|t| t.split_once('=')) {
             tags.insert(k.to_owned(), v.to_owned());
         }
-    }
-    if let Some(extra) = extra {
-        tags.extend(extra.clone());
     }
     let name = tags
         .remove(NAME_TAG)
@@ -854,81 +978,13 @@ fn runtime_mode(policy: &str) -> &'static str {
 
 impl AgentPort for EnginePort {
     fn new_session(&self, spec: &SessionSpec) -> Result<String, String> {
-        if spec.peer.is_some() {
-            return Err("the engine port runs sessions on this machine only".into());
-        }
-        if spec.stop_condition.is_some() {
-            self.shared.log(&format!(
-                "engine: session {} runs without its stop condition (the engine has none)",
-                spec.name
-            ));
-        }
-        let selection = self.model_selection(spec)?;
-        let project = self.project_for(&spec.cwd)?;
-        let thread = crate::analytics::uuid_v4();
-        let title = if spec.name.trim().is_empty() {
-            "Chief session".to_owned()
-        } else {
-            spec.name.clone()
-        };
-        self.dispatch(json!({
-            "type": "thread.create",
-            "commandId": crate::analytics::uuid_v4(),
-            "threadId": thread,
-            "projectId": project,
-            "title": title,
-            "titleRenamed": true,
-            "modelSelection": selection,
-            "runtimeMode": runtime_mode(&spec.policy),
-            "interactionMode": "default",
-            "branch": null,
-            "worktreePath": null,
-            "createdBy": "agent",
-            "creationSource": "mcp",
-        }))
-        .map_err(|e| format!("creating session {}: {e}", spec.name))?;
-        // Name, harness and the Chief's tags; an untagged Chief session would
-        // count as one of the person's agents, so a failed tag ends it.
-        let mut tags = spec.tags.clone();
-        tags.insert(NAME_TAG.to_owned(), spec.name.clone());
-        tags.insert(HARNESS_TAG.to_owned(), spec.harness.clone());
-        let mut extra = BTreeMap::new();
-        for (k, v) in &tags {
-            let tag = format!("{k}={v}");
-            if tag.chars().count() > TAG_MAX || tag.chars().any(char::is_control) {
-                extra.insert(k.clone(), v.clone());
-                continue;
-            }
-            if let Err(e) = self.dispatch(json!({
-                "type": "thread.tag.set",
-                "commandId": crate::analytics::uuid_v4(),
-                "threadId": thread,
-                "tag": tag,
-                "tagged": true,
-            })) {
-                let _ = self.end_session(&thread);
-                return Err(format!("tagging session {}: {e}", spec.name));
-            }
-        }
-        if !extra.is_empty() {
-            self.shared.log(&format!(
-                "engine: session {} keeps tags {:?} in this process only (longer than the engine's {TAG_MAX} characters)",
-                spec.name,
-                extra.keys().collect::<Vec<_>>()
-            ));
-            lock(&self.shared.state)
-                .extra_tags
-                .insert(thread.clone(), extra);
-        }
-        if !spec.env.is_empty() {
-            self.shared.log(&format!(
-                "engine: session {} runs without its env {:?} (the engine takes no per-thread env)",
-                spec.name,
-                spec.env.keys().collect::<Vec<_>>()
-            ));
-        }
-        self.watch(&thread)?;
-        Ok(thread)
+        let preset = self.preset_for(spec)?;
+        self.create(spec, preset.as_ref())
+    }
+
+    /// No preset: a session on a harness of its own (brain/chief_inbox.rs).
+    fn new_plain_session(&self, spec: &SessionSpec) -> Result<String, String> {
+        self.create(spec, None)
     }
 
     fn start_prompt(
@@ -979,7 +1035,6 @@ impl AgentPort for EnginePort {
     fn end_session(&self, session: &str) -> Result<(), String> {
         let subscription = {
             let mut state = lock(&self.shared.state);
-            state.extra_tags.remove(session);
             state.threads.remove(session).and_then(|t| t.subscription)
         };
         if let (Some(id), Ok(conn)) = (subscription, self.conn())
@@ -1002,7 +1057,7 @@ impl AgentPort for EnginePort {
         let found: Vec<String> = state
             .rows
             .iter()
-            .filter(|(id, row)| summary_of(row, state.extra_tags.get(*id), &state.projects).name == name)
+            .filter(|(_, row)| summary_of(row, &state.projects).name == name)
             .map(|(id, _)| id.clone())
             .collect();
         match found.len() {
@@ -1017,8 +1072,8 @@ impl AgentPort for EnginePort {
         let state = lock(&self.shared.state);
         Ok(state
             .rows
-            .iter()
-            .map(|(id, row)| summary_of(row, state.extra_tags.get(id), &state.projects).name)
+            .values()
+            .map(|row| summary_of(row, &state.projects).name)
             .collect())
     }
 
@@ -1176,8 +1231,162 @@ impl AgentPort for EnginePort {
         self.steer_with(session, blocks, prompt_id)
     }
 
+    /// Presets live in this port; every one it was given is "installed".
+    fn preset_installed(&self, preset: &str) -> Option<bool> {
+        Some(lock(&self.presets).by_name.contains_key(preset))
+    }
+
+    /// A preset with a system prompt starts its sessions with it
+    /// (`sessionOptions.systemPrompt`, mode `replace`): the cached layout.
+    fn system_prompt(&self, preset: &str) -> bool {
+        lock(&self.presets)
+            .by_name
+            .get(preset)
+            .is_some_and(|p| p.system_prompt.is_some())
+    }
+
+    /// Sessions that start after it use the new text (empty: none).
+    fn set_system_prompt(&self, preset: &str, text: &str) -> Result<(), String> {
+        if text.chars().count() > SYSTEM_PROMPT_MAX {
+            return Err(format!(
+                "the system prompt of preset {preset} is longer than the engine's {SYSTEM_PROMPT_MAX} characters"
+            ));
+        }
+        match lock(&self.presets).by_name.get_mut(preset) {
+            Some(p) if p.system_prompt.is_some() => {
+                p.system_prompt = Some(text.to_owned());
+                Ok(())
+            }
+            Some(_) => Err(format!("the preset {preset} has no system prompt")),
+            None => Err(format!("the preset {preset} is not installed")),
+        }
+    }
+
     /// The engine has no folder trust: nothing to record.
     fn trust_folder(&self, _cwd: &std::path::Path) -> Result<(), String> {
         Ok(())
     }
+}
+
+/// Whether the engine takes `key` in `sessionOptions.environment`.
+fn env_key_allowed(key: &str) -> bool {
+    let mut chars = key.chars();
+    chars.next().is_some_and(|c| c.is_ascii_uppercase())
+        && key.len() <= 128
+        && key
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        && !key.starts_with("CMUX_ENGINE_")
+        && (key.starts_with("CMUX_") || key.starts_with("OPTCHAT_"))
+}
+
+fn env_value_allowed(value: &str) -> bool {
+    value.chars().count() <= ENV_VALUE_MAX && !value.contains('\0')
+}
+
+/// The `--setting-sources` of a preset's args, as engine setting sources.
+fn setting_sources(args: &[String]) -> Option<Vec<String>> {
+    let value = args.iter().enumerate().find_map(|(i, a)| match a.strip_prefix("--setting-sources") {
+        Some("") => args.get(i + 1).map(String::as_str),
+        Some(rest) => rest.strip_prefix('='),
+        None => None,
+    })?;
+    Some(
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|s| matches!(*s, "user" | "project" | "local"))
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// What `preset` holds that a session on the engine goes without: env names
+/// outside `CMUX_*`/`OPTCHAT_*` and Claude Code args other than
+/// `--setting-sources`. None: nothing.
+fn preset_losses(preset: &Preset) -> Option<String> {
+    let mut lost = String::new();
+    let env: Vec<&str> = preset
+        .env
+        .iter()
+        .filter(|(k, v)| !env_key_allowed(k) || !env_value_allowed(v))
+        .map(|(k, _)| k.as_str())
+        .collect();
+    if !env.is_empty() {
+        let _ = write!(lost, "env {env:?} (not CMUX_*/OPTCHAT_*)");
+    }
+    let mut args = Vec::new();
+    let mut words = preset.args.iter();
+    while let Some(word) = words.next() {
+        if word == "--setting-sources" {
+            words.next();
+        } else if !word.starts_with("--setting-sources=") {
+            args.push(word.as_str());
+        }
+    }
+    if !args.is_empty() {
+        if !lost.is_empty() {
+            lost.push_str(", ");
+        }
+        let _ = write!(lost, "args {args:?}");
+    }
+    (!lost.is_empty()).then(|| format!("goes without {lost} on the engine"))
+}
+
+/// `thread.create.sessionOptions` for a session of `spec` that starts with
+/// `preset`, and what it goes without (names only, never values).
+fn session_options(spec: &SessionSpec, preset: Option<&Preset>) -> (Value, Vec<String>) {
+    let mut options = serde_json::Map::new();
+    let mut dropped = Vec::new();
+    if let Some(text) = preset
+        .and_then(|p| p.system_prompt.as_deref())
+        .filter(|t| !t.trim().is_empty())
+    {
+        // acpmux passed the preset's text as `--system-prompt-file`: it
+        // replaces Claude Code's own prompt.
+        options.insert("systemPrompt".into(), json!({"mode": "replace", "text": text}));
+    }
+    // The preset's env (what it cannot carry is logged at `with_presets`),
+    // then the session's own over it.
+    let mut env = serde_json::Map::new();
+    let preset_env = preset.into_iter().flat_map(|p| &p.env);
+    for (k, v) in preset_env.filter(|(k, v)| env_key_allowed(k) && env_value_allowed(v)) {
+        env.insert(k.clone(), json!(v));
+    }
+    for (k, v) in &spec.env {
+        if env_key_allowed(k) && env_value_allowed(v) {
+            env.insert(k.clone(), json!(v));
+        } else {
+            env.remove(k);
+            dropped.push(format!("env {k}"));
+        }
+    }
+    while env.len() > ENV_MAX_KEYS {
+        if let Some(k) = env.keys().next_back().cloned() {
+            env.remove(&k);
+            dropped.push(format!("env {k} (over {ENV_MAX_KEYS} names)"));
+        }
+    }
+    if !env.is_empty() {
+        options.insert("environment".into(), Value::Object(env));
+    }
+    let sources = preset
+        .and_then(|p| setting_sources(&p.args))
+        .unwrap_or_else(|| DEFAULT_SETTING_SOURCES.map(str::to_owned).to_vec());
+    options.insert("settingSources".into(), json!(sources));
+    if let Some(goal) = spec
+        .stop_condition
+        .as_deref()
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+    {
+        let goal: String = goal.chars().take(STOP_CONDITION_MAX).collect();
+        if goal.len() < spec.stop_condition.as_deref().map_or(0, |g| g.trim().len()) {
+            dropped.push(format!(
+                "the end of its stop condition (over {STOP_CONDITION_MAX} characters)"
+            ));
+        }
+        options.insert("stopCondition".into(), json!(goal.trim_end()));
+    }
+    (Value::Object(options), dropped)
 }

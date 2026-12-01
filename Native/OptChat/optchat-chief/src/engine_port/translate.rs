@@ -600,6 +600,7 @@ fn acp_usage(usage: &Value) -> Option<Value> {
     Some(json!({
         "inputTokens": input,
         "cachedReadTokens": usage.get("cachedInputTokens").and_then(Value::as_u64).unwrap_or(0),
+        "cachedWriteTokens": usage.get("cacheWriteInputTokens").and_then(Value::as_u64).unwrap_or(0),
         "outputTokens": usage.get("outputTokens").and_then(Value::as_u64).unwrap_or(0),
     }))
 }
