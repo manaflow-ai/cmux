@@ -93,7 +93,9 @@ final class ExtensionActionToolbar {
         for view in leaving.values { view.removeFromSuperview() }
         leaving = [:]
         guard let host else {
-            render([], showsPuzzle: false)
+            // A restored Chromium tab's stand-in shows the puzzle its page will (Chrome shows it on every tab), so the
+            // toolbar keeps its width when the page takes over (relaunch, first frame is the final one).
+            render([], showsPuzzle: Self.standsInForChromium(tab))
             crashIndicator.update(store: nil, in: slot, before: puzzle)
             return
         }
@@ -123,6 +125,11 @@ final class ExtensionActionToolbar {
     /// (Chromium), extensions installed or not, so Chrome's puzzle, its menu and the pinned icons are one click away.
     static func showsPuzzle(host: (any BrowserExtensionActionHosting)?) -> Bool {
         host?.showsExtensionToolbar ?? false
+    }
+
+    /// Whether `tab` stands in for a restored Chromium page while the page is made (`DeferredBrowserTab.restoresPage`).
+    static func standsInForChromium(_ tab: any BrowserTab) -> Bool {
+        tab.engineKind == .cef && (tab as? DeferredBrowserTab)?.restoresPage == true
     }
 
     /// The visible actions: pinned, in Chromium's order, capped.
@@ -359,13 +366,13 @@ final class ExtensionActionToolbar {
     func dragTarget(_ id: String, dx: CGFloat) -> Int? {
         let shown = visibleIDs
         guard let from = shown.firstIndex(of: id) else { return nil }
-        let step = OmnibarStyle.buttonSize + OmnibarStyle.buttonSpacing
+        let step = OmnibarStyle.buttonSize(scale: OmnibarStyle.scale(of: slot)) + OmnibarStyle.buttonSpacing(scale: OmnibarStyle.scale(of: slot))
         return min(max(from + Int((dx / step).rounded()), 0), shown.count - 1)
     }
 
     private func dragMoved(_ id: String, dx: CGFloat) {
         guard let target = dragTarget(id, dx: dx), let from = visibleIDs.firstIndex(of: id) else { return }
-        let step = OmnibarStyle.buttonSize + OmnibarStyle.buttonSpacing
+        let step = OmnibarStyle.buttonSize(scale: OmnibarStyle.scale(of: slot)) + OmnibarStyle.buttonSpacing(scale: OmnibarStyle.scale(of: slot))
         for (index, other) in visibleIDs.enumerated() {
             var shift: CGFloat = 0
             if other == id {
