@@ -32,29 +32,43 @@
     "timer: a setTimeout from prefill (src/agent-session/acpmux/StuckBanner.test.tsx) is still pending"
   ],
   "src/agent-session/acpmux/autoResumeStatus.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/backgroundExitCode.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/backgroundTasks/backgroundTasks.test.ts": [
     "module state: src/agent-session/acpmux/subagents/subagentRows.ts `agentReads` changed since it loaded"
   ],
   "src/agent-session/acpmux/chatOpenPacedList.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/chatOpenTrips.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
+  "src/agent-session/acpmux/chips/useHoverCard.test.tsx": [
+    "module state: src/agent-session/acpmux/chips/useHoverCard.ts `nextBridgeId` is still set",
+    "timer: a setTimeout from <anonymous> (src/agent-session/acpmux/chips/useHoverCard.test.tsx) is still pending"
+  ],
   "src/agent-session/acpmux/claimChecks.test.tsx": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/chips/replyFolders.ts `ReplyFoldersContext` changed since it loaded",
     "module state: src/agent-session/acpmux/conversation/turnActions.ts `TurnActionsContext` changed since it loaded",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/cloudErgonomics/cloudErgonomics.test.tsx": [
@@ -200,7 +214,8 @@
   "src/agent-session/acpmux/conversation/SelectionReply.test.tsx": [
     "timer: a setTimeout from <anonymous> (src/agent-session/acpmux/conversation/SelectionReply.test.tsx) is still pending",
     "timer: a setTimeout from <anonymous> (src/agent-session/acpmux/conversation/SelectionReply.tsx) is still pending",
-    "timer: a setTimeout from select (src/agent-session/acpmux/conversation/SelectionReply.test.tsx) is still pending"
+    "timer: a setTimeout from select (src/agent-session/acpmux/conversation/SelectionReply.test.tsx) is still pending",
+    "timer: a setTimeout from selectAcross (src/agent-session/acpmux/conversation/SelectionReply.test.tsx) is still pending"
   ],
   "src/agent-session/acpmux/conversation/SentMessageGroup.test.tsx": [
     "listener: a \"storage\" listener on globalThis from <anonymous> (src/agent-session/acpmux/conversation/transcriptView.ts), added as it loaded"
@@ -222,7 +237,8 @@
   ],
   "src/agent-session/acpmux/conversation/ThoughtRow.test.tsx": [
     "listener: a \"storage\" listener on globalThis from <anonymous> (src/agent-session/acpmux/conversation/transcriptView.ts), added as it loaded",
-    "module state: src/agent-session/acpmux/conversation/ThoughtRow.tsx `choices` holds entries it did not hold when loaded"
+    "module state: src/agent-session/acpmux/conversation/ThoughtRow.tsx `choices` holds entries it did not hold when loaded",
+    "module state: src/agent-session/acpmux/conversation/thoughtChoices.ts `thoughtChoices` holds entries it did not hold when loaded"
   ],
   "src/agent-session/acpmux/conversation/ToolDetail.test.tsx": [
     "listener: a \"storage\" listener on globalThis from <anonymous> (src/agent-session/acpmux/conversation/transcriptView.ts), added as it loaded"
@@ -232,6 +248,7 @@
     "module state: src/agent-session/acpmux/conversation/ThoughtRow.tsx `choices` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/conversation/imageEntries.ts `headless` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/conversation/imageEntries.ts `sizes` holds entries it did not hold when loaded",
+    "module state: src/agent-session/acpmux/conversation/thoughtChoices.ts `thoughtChoices` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/conversation/toolGroupRowModel.ts `stepProbe` changed since it loaded",
     "module state: src/agent-session/acpmux/conversation/transcriptView.ts `own` is still set"
   ],
@@ -240,7 +257,9 @@
   ],
   "src/agent-session/acpmux/conversation/TruncatedRowsReachable.test.tsx": [
     "listener: a \"storage\" listener on globalThis from <anonymous> (src/agent-session/acpmux/conversation/transcriptView.ts), added as it loaded",
-    "module state: src/agent-session/acpmux/conversation/imageEntries.ts `headless` holds entries it did not hold when loaded"
+    "module state: src/agent-session/acpmux/conversation/cornerActions.ts `looked` is still set",
+    "module state: src/agent-session/acpmux/conversation/imageEntries.ts `headless` holds entries it did not hold when loaded",
+    "timer: a setTimeout from resetTranscriptDisclosure (src/agent-session/acpmux/conversation/transcriptDisclosureModel.ts) is still pending"
   ],
   "src/agent-session/acpmux/conversation/TurnFooter.test.tsx": [
     "listener: a \"storage\" listener on globalThis from <anonymous> (src/agent-session/acpmux/conversation/transcriptView.ts), added as it loaded",
@@ -295,10 +314,13 @@
   "src/agent-session/acpmux/conversation/disclosureBound.test.tsx": [
     "listener: a \"storage\" listener on globalThis from <anonymous> (src/agent-session/acpmux/conversation/transcriptView.ts), added as it loaded",
     "module state: src/agent-session/acpmux/conversation/transcriptView.ts `own` is still set",
-    "timer: a setTimeout from resetTranscriptDisclosure (src/agent-session/acpmux/conversation/transcriptDisclosureModel.ts) is still pending"
+    "timer: a setTimeout from resetTranscriptDisclosure (src/agent-session/acpmux/conversation/transcriptDisclosureModel.ts) is still pending",
+    "timer: a setTimeout from save (src/agent-session/acpmux/conversation/transcriptDisclosureModel.ts) is still pending (with other files)"
   ],
   "src/agent-session/acpmux/conversation/exportClient.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/conversation/exportMarkdown.test.ts": [
@@ -329,8 +351,10 @@
     "module state: src/agent-session/acpmux/conversation/turnActions.ts `TurnActionsContext` changed since it loaded"
   ],
   "src/agent-session/acpmux/conversation/forkPending.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/conversation/headerToggle.test.ts": [
@@ -338,11 +362,13 @@
   ],
   "src/agent-session/acpmux/conversation/heldMessage.test.tsx": [
     "listener: a \"storage\" listener on globalThis from <anonymous> (src/agent-session/acpmux/conversation/transcriptView.ts), added as it loaded",
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/SentVideoTile.tsx `reads` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/conversation/incomingOpened.ts `opened` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/conversation/queuedMessages.ts `version` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/conversation/hugePrompt.test.tsx": [
@@ -397,6 +423,13 @@
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `prefixWalks` changed since it loaded",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set"
   ],
+  "src/agent-session/acpmux/conversation/sendStateCoherence.test.tsx": [
+    "listener: a \"storage\" listener on globalThis from <anonymous> (src/agent-session/acpmux/conversation/transcriptView.ts), added as it loaded",
+    "module state: src/agent-session/acpmux/conversation/relativeTime.ts `lastWords` is still set",
+    "module state: src/agent-session/acpmux/conversation/transcriptDisclosureModel.ts `choices` is still set",
+    "module state: src/agent-session/acpmux/i18n.ts `followed` is still set",
+    "module state: src/agent-session/acpmux/i18n.ts `translators` holds entries it did not hold when loaded"
+  ],
   "src/agent-session/acpmux/conversation/thoughts.test.ts": [
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `prefixWalks` changed since it loaded",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
@@ -419,11 +452,17 @@
   "src/agent-session/acpmux/conversation/toolResultMarkdown.test.tsx": [
     "module state: src/agent-session/acpmux/chips/replyFolders.ts `ReplyFoldersContext` changed since it loaded"
   ],
+  "src/agent-session/acpmux/conversation/transcriptHeights.test.ts": [
+    "module state: src/agent-session/acpmux/conversation/transcriptHeights.ts `chats` is still set"
+  ],
   "src/agent-session/acpmux/conversation/transcriptSelectionCopy.test.ts": [
     "timer: a setTimeout from <anonymous> (src/agent-session/acpmux/conversation/transcriptSelectionCopy.test.ts) is still pending"
   ],
   "src/agent-session/acpmux/conversation/turnEndFold.test.ts": [
     "module state: src/agent-session/acpmux/conversation/turnEndFold.ts `timings` holds entries it did not hold when loaded"
+  ],
+  "src/agent-session/acpmux/conversation/turnFold.test.ts": [
+    "timer: a setTimeout from startTurnFold (src/agent-session/acpmux/conversation/turnFold.ts) is still pending"
   ],
   "src/agent-session/acpmux/conversation/turnFoldStyle.test.ts": [
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `prefixWalks` changed since it loaded",
@@ -440,24 +479,34 @@
     "listener: a \"storage\" listener on globalThis from <anonymous> (src/agent-session/acpmux/conversation/transcriptView.ts), added as it loaded"
   ],
   "src/agent-session/acpmux/conversation/whoElseCalls.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/daemonGoneSilent.test.ts": [
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/deepseekTodos.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/dictationSources.test.tsx": [
     "module state: src/agent-session/acpmux/composerSettings.ts `current` is still set"
   ],
   "src/agent-session/acpmux/failedPromptRetry.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
+  ],
+  "src/agent-session/acpmux/flickerLog.test.ts": [
+    "module state: src/agent-session/acpmux/i18n.ts `followed` is still set (with other files)",
+    "timer: a setInterval from arm (src/agent-session/acpmux/flickerLog.ts) is still pending"
   ],
   "src/agent-session/acpmux/harnessSwitch.test.ts": [
     "module state: src/agent-session/acpmux/harnessProfiles.ts `harnessProfiles` changed since it loaded",
@@ -475,11 +524,15 @@
     "timer: a setTimeout from _associateRange (node_modules/jsdom/lib/jsdom/living/selection/Selection-impl.js) is still pending"
   ],
   "src/agent-session/acpmux/header/archiveClose.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/header/deleteChat.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/header/miniRow.test.ts": [
@@ -497,40 +550,52 @@
     "timer: a setTimeout from snapNextDraw (src/agent-session/acpmux/conversation/transcriptView.ts) is still pending"
   ],
   "src/agent-session/acpmux/heldPromptGesture.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/direct.ts `notices` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/heldPrompts.test.tsx": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
     "module state: src/agent-session/acpmux/needsYou/model.ts `pairReads` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/hiddenTools.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/icons/Icon.test.tsx": [
     "module state: src/agent-session/acpmux/icons/iconsContextModel.ts `IconsContext` changed since it loaded"
   ],
   "src/agent-session/acpmux/inlinePrompt.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/imageEntries.ts `entries` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/conversation/imageEntries.ts `entryChars` is still set",
     "module state: src/agent-session/acpmux/conversation/imageEntries.ts `headless` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/liveChatWatch.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/direct.ts `notices` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/liveProgressClient.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/liveToolOutput.test.tsx": [
@@ -542,17 +607,35 @@
     "module state: src/agent-session/acpmux/liveToolOutput.ts `tails` holds entries it did not hold when loaded"
   ],
   "src/agent-session/acpmux/lostPrompt.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
+  "src/agent-session/acpmux/lostPromptRow.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
+    "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
+    "module state: src/agent-session/acpmux/direct.ts `knownCommands` holds entries it did not hold when loaded",
+    "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/rowChanges.ts `serial` is still set",
+    "module state: src/agent-session/acpmux/rowUpdates.ts `generation` is still set",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
+    "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded",
+    "timer: a setTimeout from <anonymous> (src/agent-session/acpmux/lostPrompt.ts) is still pending",
+    "timer: a setTimeout from readHostTail (src/agent-session/acpmux/tailCache.ts) is still pending"
+  ],
   "src/agent-session/acpmux/memoryOfferClient.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/mockPaging.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded",
     "timer: a setTimeout from <anonymous> (src/agent-session/acpmux/mockPaging.test.ts) is still pending"
   ],
@@ -564,7 +647,9 @@
     "module state: src/agent-session/acpmux/multiplayer/Faces.tsx `inlined` holds entries it did not hold when loaded"
   ],
   "src/agent-session/acpmux/multiplayer/livePresence.test.tsx": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/multiplayer/presenceClient.test.ts": [
@@ -574,7 +659,9 @@
     "module state: src/agent-session/acpmux/perf.ts `acpmuxPerf` changed since it loaded"
   ],
   "src/agent-session/acpmux/museTodos.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/newtab/AllChatsList.test.tsx": [
@@ -591,7 +678,8 @@
     "module state: src/agent-session/acpmux/newtab/strings.ts `translators` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/perf.ts `acpmuxPerf` changed since it loaded",
     "module state: src/agent-session/acpmux/toastAvoidance.ts `posted` is still set",
-    "module state: src/agent-session/acpmux/toastAvoidance.ts `unsupported` is still set"
+    "module state: src/agent-session/acpmux/toastAvoidance.ts `unsupported` is still set",
+    "timer: a setTimeout from <anonymous> (node_modules/prosemirror-view/dist/index.js) is still pending"
   ],
   "src/agent-session/acpmux/newtab/agentHomeTrust.test.tsx": [
     "module state: src/agent-session/acpmux/useFolderTrustAsk.ts `known` is still set"
@@ -617,7 +705,9 @@
     "timer: a setTimeout from <anonymous> (src/agent-session/acpmux/outsideDictation.test.tsx) is still pending"
   ],
   "src/agent-session/acpmux/peerStateEvents.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/permissions/cardHeight.test.ts": [
@@ -632,67 +722,93 @@
     "module state: src/agent-session/acpmux/chatDisplay.ts `raw` is still set"
   ],
   "src/agent-session/acpmux/presetApprovalClient.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/promptAccepted.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/promptBudgetSend.test.ts": [
-    "module state: src/agent-session/acpmux/conversation/imageEntries.ts `headless` holds entries it did not hold when loaded",
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/promptCoachClient.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/chatDisplay.ts `raw` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded",
     "timer: a setTimeout from <anonymous> (src/agent-session/acpmux/promptCoachClient.test.ts) is still pending",
     "timer: a setTimeout from rememberPromptCoachDismissed (src/agent-session/acpmux/conversation/promptCoachDismissed.ts) is still pending"
   ],
   "src/agent-session/acpmux/promptDelivery.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/imageEntries.ts `entries` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/conversation/imageEntries.ts `entryChars` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/direct.ts `notices` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/promptRefusedNotice.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/direct.ts `notices` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
+  "src/agent-session/acpmux/question/HatQuestionsDismiss.test.tsx": [
+    "module state: src/agent-session/acpmux/i18n.ts `followed` is still set",
+    "module state: src/agent-session/acpmux/i18n.ts `translators` holds entries it did not hold when loaded"
+  ],
   "src/agent-session/acpmux/questionAnswerTicket.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/queueAuthor.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/queuePausedState.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded",
     "timer: a setTimeout from <anonymous> (src/agent-session/acpmux/direct.ts) is still pending"
   ],
   "src/agent-session/acpmux/queuedMessageRecords.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/races/direct.test.ts": [
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/reconnectPrompt.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/remoteControl.test.ts": [
@@ -701,7 +817,9 @@
     "module state: src/agent-session/acpmux/remoteControl.ts `current` is still set"
   ],
   "src/agent-session/acpmux/requestBudget.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/rowEstimates.test.ts": [
@@ -713,18 +831,24 @@
     "module state: src/agent-session/acpmux/model.ts `notePrepared` holds entries it did not hold when loaded"
   ],
   "src/agent-session/acpmux/selfHeal.test.tsx": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/sendHeldWhileLoading.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/sendUploads.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/senderIdentity.test.ts": [
@@ -733,8 +857,10 @@
     "module state: src/agent-session/acpmux/threadMinimap/promptMarks.ts `PromptMarksSession` changed since it loaded"
   ],
   "src/agent-session/acpmux/sentFromRows.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/session-info/sectionOrder.test.ts": [
@@ -744,50 +870,72 @@
     "module state: src/agent-session/acpmux/sessionIndex.ts `lastIndexed` is still set"
   ],
   "src/agent-session/acpmux/sessionStartFailure.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/shell/ShellRow.test.tsx": [
     "module state: src/agent-session/acpmux/shell/shellRowModel.ts `ShellActionsContext` changed since it loaded"
   ],
   "src/agent-session/acpmux/socketToken.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/stallLog.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
+  ],
+  "src/agent-session/acpmux/startFailure.missingAgent.test.ts": [
+    "module state: src/agent-session/acpmux/startMode.ts `askers` holds entries it did not hold when loaded",
+    "module state: src/agent-session/acpmux/startMode.ts `listeners` holds entries it did not hold when loaded",
+    "module state: src/agent-session/acpmux/startMode.ts `memory` is still set",
+    "timer: a setTimeout from schedule (src/agent-session/acpmux/harnessSwitch.ts) is still pending"
   ],
   "src/agent-session/acpmux/started/startedSessions.test.tsx": [
     "module state: src/agent-session/acpmux/subagents/senderIconLook.ts `current` is still set"
   ],
   "src/agent-session/acpmux/stopHeldMessages.test.tsx": [
     "listener: a \"storage\" listener on globalThis from <anonymous> (src/agent-session/acpmux/conversation/transcriptView.ts), added as it loaded",
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/conversation/queuedMessages.ts `version` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/stopping.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/direct.ts `notices` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded",
     "timer: a setTimeout from <anonymous> (src/agent-session/acpmux/direct.ts) is still pending"
   ],
   "src/agent-session/acpmux/stringReplyId.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/subagentReportFixture.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/subagentRootChange.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/subagents/SenderIcon.test.tsx": [
@@ -831,20 +979,27 @@
   ],
   "src/agent-session/acpmux/transportDeadlines.test.ts": [
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/turnPrompt.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/turnRetry.live.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/typedPromptGesture.test.ts": [
+    "module state: src/agent-session/acpmux/attention.ts `page` is still set",
     "module state: src/agent-session/acpmux/conversation/prefixFlatMap.ts `serial` is still set",
     "module state: src/agent-session/acpmux/mock.ts `MockAcpmuxSocket` changed since it loaded",
+    "module state: src/agent-session/acpmux/tailCache.ts `shownThrough` holds entries it did not hold when loaded",
     "module state: src/agent-session/acpmux/wire.ts `acpWire` changed since it loaded"
   ],
   "src/agent-session/acpmux/worktreeSetup.test.tsx": [
