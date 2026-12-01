@@ -16,6 +16,12 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
+mod lane_microvm;
+pub use lane_microvm::{
+    LANE_MICROVM_CAPABILITY, LaneVmCreateParams, LaneVmCreateResult, LaneVmImage, LaneVmMoveParams,
+    LaneVmMoveProgressEvent, LaneVmMoveResult, LaneVmMoveStage, LaneVmResumeParams,
+    LaneVmResumeResult, LaneVmSuspendParams, LaneVmSuspendReason, LaneVmSuspendResult,
+};
 mod machine_metadata;
 pub use machine_metadata::{
     MACHINE_METADATA_CLIENT_CAPABILITY, MachineDescriptor, MachinePlatform,
@@ -372,6 +378,12 @@ pub enum ProviderRequest {
     PurgeWorkspace(WorkspaceMutationParams),
     InvokeAction(InvokeActionParams),
     CloseMachine(CloseMachineParams),
+    /// `lane-microvm-v1` (RFD 0202): lane microVM lifecycle, each version-fenced.
+    LaneVmCreate(LaneVmCreateParams),
+    LaneVmSuspend(LaneVmSuspendParams),
+    LaneVmResume(LaneVmResumeParams),
+    LaneVmMove(LaneVmMoveParams),
+    LaneVmDelete(MachineMutationParams),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -513,13 +525,68 @@ impl EventEnvelope {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "event", content = "params", rename_all = "snake_case")]
 pub enum ProviderEvent {
     SnapshotChanged(SnapshotChangedEvent),
     ConnectionClosed(ConnectionClosedEvent),
     ConnectionProgress(ConnectionProgressEvent),
     Notice(ProviderNotice),
+    /// Sent only to a client whose `lane-microvm-v1` the provider accepted.
+    LaneVmMoveProgress(LaneVmMoveProgressEvent),
+    /// An event a newer provider sends that this client doesn't know: skipped, never a parse failure.
+    Unknown,
+}
+
+const KNOWN_EVENTS: [&str; 5] = [
+    "snapshot_changed",
+    "connection_closed",
+    "connection_progress",
+    "notice",
+    "lane_vm_move_progress",
+];
+
+/// `{"event": NAME, "params": ...}`; a NAME this build doesn't know reads as [`ProviderEvent::Unknown`]
+/// whatever its params (`#[serde(other)]` takes only a variant with no content).
+impl<'de> Deserialize<'de> for ProviderEvent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(tag = "event", content = "params", rename_all = "snake_case")]
+        enum Known {
+            SnapshotChanged(SnapshotChangedEvent),
+            ConnectionClosed(ConnectionClosedEvent),
+            ConnectionProgress(ConnectionProgressEvent),
+            Notice(ProviderNotice),
+            LaneVmMoveProgress(LaneVmMoveProgressEvent),
+        }
+        /// Any other name; its params are skipped unread.
+        #[derive(Deserialize)]
+        struct Other {
+            event: String,
+            #[serde(default, rename = "params")]
+            _params: serde::de::IgnoredAny,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Frame {
+            Known(Known),
+            Other(Other),
+        }
+        Ok(match Frame::deserialize(deserializer)? {
+            Frame::Known(Known::SnapshotChanged(event)) => Self::SnapshotChanged(event),
+            Frame::Known(Known::ConnectionClosed(event)) => Self::ConnectionClosed(event),
+            Frame::Known(Known::ConnectionProgress(event)) => Self::ConnectionProgress(event),
+            Frame::Known(Known::Notice(event)) => Self::Notice(event),
+            Frame::Known(Known::LaneVmMoveProgress(event)) => Self::LaneVmMoveProgress(event),
+            // A known name whose params don't read is a broken frame, not a newer event.
+            Frame::Other(Other { event, .. }) if KNOWN_EVENTS.contains(&event.as_str()) => {
+                return Err(D::Error::custom(format!(
+                    "invalid params for provider event `{event}`"
+                )));
+            }
+            Frame::Other(_) => Self::Unknown,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -628,6 +695,9 @@ pub struct ScopeDescriptor {
 pub enum ScopeKind {
     Personal,
     Team,
+    /// A newer provider's scope kind: the scope still lists, labelled as shared.
+    #[serde(other)]
+    Unsupported,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -719,6 +789,10 @@ pub enum ActionFieldKind {
     Text,
     Email,
     Integer,
+    /// A newer provider's field kind: an action with one is not offered (like
+    /// [`ProviderActionTarget::Unsupported`]).
+    #[serde(other)]
+    Unsupported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

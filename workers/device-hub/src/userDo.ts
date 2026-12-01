@@ -812,15 +812,29 @@ export class UserDO extends DurableObject<Env> {
     this.sql.exec("DELETE FROM offline WHERE device_id = ?", me.id);
     // Everyone refetches, including this device: its cached list may say it is offline.
     this.broadcast({ type: "devices.changed" });
-    // A request waiting on this host went to a socket it no longer has (it dropped, or this one
-    // replaces it): send it again so the prompt reaches the host it waits on.
-    await this.resendPendingRequests(me.id);
-    // The same for an approved session's host ticket: pushed into the socket that dropped, it was
-    // lost, and the viewer waits on a host that never heard of the session.
-    await this.resendHostTickets(me.id, c);
     // The silence check: a device that never pings after connecting goes offline at the bound.
     await this.scheduleAlarm();
+    // The 101 does not wait on the resends: each approved session's resend asks billing (up to its
+    // 5 s bound) and mints a relay, one session after another, and the app gives its socket 15 s to
+    // connect. A host with a few stale approved sessions and a slow billing answer never connected.
+    this.ctx.waitUntil(this.resendOnOpen(me.id, c));
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  /**
+   * What a device that just connected missed while its socket was down. A request waiting on this
+   * host went to a socket it no longer has (it dropped, or this one replaces it): send it again so
+   * the prompt reaches the host it waits on. The same for an approved session's host ticket: pushed
+   * into the socket that dropped, it was lost, and the viewer waits on a host that never heard of
+   * the session. Runs after the socket is accepted, so a slow one delays the frame, never the open.
+   */
+  private async resendOnOpen(deviceId: string, c: CallContext) {
+    try {
+      await this.resendPendingRequests(deviceId);
+      await this.resendHostTickets(deviceId, c);
+    } catch (err) {
+      console.warn(`device-hub: resend to device ${deviceId} failed (${err instanceof Error ? err.message : String(err)})`);
+    }
   }
 
   async webSocketMessage(ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {
@@ -1386,17 +1400,20 @@ export class UserDO extends DurableObject<Env> {
     const approved = this.sql
       .exec("SELECT * FROM sessions WHERE state = 'approved' AND host_id = ? ORDER BY created_at", hostId)
       .toArray() as unknown as SessionRow[];
-    for (const s of approved) {
-      try {
-        const answer = await this.sessionEntitlement(s, c);
-        const tickets = await this.issueTickets(s, c, await this.relayIce(s.id, answer), answer, TICKET_TTL_S, false);
-        const host = tickets?.find((t) => t.role === "host");
-        if (host) this.send(hostId, { type: "session.ticket", ...host });
-      } catch (err) {
-        // The socket opens regardless; the viewer's own wait ends a session that stays unserved.
-        console.warn(`device-hub: host ticket for session ${s.id} not resent (${err instanceof Error ? err.message : String(err)})`);
-      }
-    }
+    // Together, not one after another: each asks billing, so N sessions cost one bound, not N.
+    await Promise.all(
+      approved.map(async (s) => {
+        try {
+          const answer = await this.sessionEntitlement(s, c);
+          const tickets = await this.issueTickets(s, c, await this.relayIce(s.id, answer), answer, TICKET_TTL_S, false);
+          const host = tickets?.find((t) => t.role === "host");
+          if (host) this.send(hostId, { type: "session.ticket", ...host });
+        } catch (err) {
+          // The socket is open regardless; the viewer's own wait ends a session that stays unserved.
+          console.warn(`device-hub: host ticket for session ${s.id} not resent (${err instanceof Error ? err.message : String(err)})`);
+        }
+      }),
+    );
   }
 
   /** Approves, or ends the session (approve_failed) when the Session DO or tickets cannot be set up. */
@@ -1406,7 +1423,9 @@ export class UserDO extends DurableObject<Env> {
     } catch (err) {
       console.error("session approve failed", err instanceof Error ? err.message : String(err));
       const current = this.session(s.id);
-      if (current) await this.endSession(current, "approve_failed", "revoked", true);
+      // `step` names which part of the setup threw (init, entitlement, relay, tickets), never its message:
+      // the viewer's tab and probes can then tell a relay or billing failure from a Session DO one.
+      if (current) await this.endSession(current, "approve_failed", "revoked", true, { step: approveStep(err) });
       throw new ApiError(500, "internal", "could not start the session");
     }
   }
@@ -1430,7 +1449,7 @@ export class UserDO extends DurableObject<Env> {
     const viewer = this.device(s.viewer_id)!;
     const host = this.device(s.host_id)!;
     const stub = this.env.SESSION_DO.get(this.env.SESSION_DO.idFromName(s.id));
-    const init = await internalCall(
+    const init = await atStep("init", internalCall(
       stub,
       "https://session.do/internal/init",
       {
@@ -1442,13 +1461,14 @@ export class UserDO extends DurableObject<Env> {
         host: { id: host.id, key: host.signing_key },
       },
       `session ${s.id} init`,
-    );
+    ));
     // Ended during init: endSession closed the Session DO (a close that got there
     // first makes init refuse), so there is nothing to start.
     if (!this.stillOpen(s.id)) return;
-    if (!init.ok) throw new Error(`session init ${init.status}`);
-    const answer = await entitled;
-    const tickets = await this.issueTickets(s, c, await this.relayIce(s.id, answer), answer, TICKET_TTL_S, false, pushed);
+    if (!init.ok) throw stepError("init", new Error(`session init ${init.status}`));
+    const answer = await atStep("entitlement", entitled);
+    const ice = await atStep("relay", this.relayIce(s.id, answer));
+    const tickets = await atStep("tickets", this.issueTickets(s, c, ice, answer, TICKET_TTL_S, false, pushed));
     if (!tickets) return;
     for (const ticket of tickets) this.send(ticket.role === "viewer" ? viewer.id : host.id, { type: "session.ticket", ...ticket });
   }
@@ -1923,4 +1943,28 @@ export class UserDO extends DurableObject<Env> {
     }
     return json({ ok: false }, 404);
   }
+}
+
+/** The approve() setup steps a `session.revoked` `approve_failed` names in its `step` (PROTOCOL.md). */
+export type ApproveStep = "init" | "entitlement" | "relay" | "tickets";
+const APPROVE_STEP = Symbol("approveStep");
+
+function stepError(step: ApproveStep, err: unknown): unknown {
+  if (err && typeof err === "object" && !(APPROVE_STEP in err)) (err as Record<symbol, ApproveStep>)[APPROVE_STEP] = step;
+  return err;
+}
+
+/** Awaits `p`, tagging what it throws with `step` (the first tag wins). */
+async function atStep<T>(step: ApproveStep, p: Promise<T>): Promise<T> {
+  try {
+    return await p;
+  } catch (err) {
+    throw stepError(step, err);
+  }
+}
+
+/** The step a failed approve() threw at, else `unknown`. */
+export function approveStep(err: unknown): ApproveStep | "unknown" {
+  if (!err || typeof err !== "object") return "unknown";
+  return (err as Record<symbol, ApproveStep | undefined>)[APPROVE_STEP] ?? "unknown";
 }

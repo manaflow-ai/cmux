@@ -90,8 +90,8 @@ pub(super) async fn ask(
     }
 }
 
-/// The preflight answer's `envLacking` names.
-fn lacking(answer: &Value) -> Vec<String> {
+/// The preflight answer's `envLacking` names (and a hub move's `moved` answer's).
+pub(super) fn lacking(answer: &Value) -> Vec<String> {
     answer
         .get("envLacking")
         .and_then(Value::as_array)
@@ -132,6 +132,6 @@ pub(super) fn refusal_code(e: &anyhow::Error) -> Option<&'static str> {
     .find(|code| message.strip_prefix(code).is_some_and(|rest| rest.starts_with(':')))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_move_target_ask_tests.rs"]
 mod tests;
