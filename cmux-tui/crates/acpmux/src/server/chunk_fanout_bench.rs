@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! What a streamed reply costs the daemon when many clients have its chat open (Leo, 2026-11-25:
 //! "you guys should all be trying to optimize the fuck outta things"): 32 connections attached to
 //! one chat as event streams, as the app's, the iPhone's and the web pane's are, and 5,000
