@@ -45,8 +45,6 @@ package nonisolated struct SidebarWorkspaceSnapshot: Codable, Hashable, Sendable
 
     /// The longest saved text: a row draws one truncated line of each.
     static let textLimit = 200
-    /// The most entries saved past the drawn ones' count: the "N more" line only counts them.
-    static let hiddenEntryLimit = 999
 
     /// What the status block draws (`SidebarWorkspaceStatus.lines`): the drawn entries, how many more
     /// fold into "N more", the log line and the progress label. Icons and images arrive live.
@@ -62,28 +60,30 @@ package nonisolated struct SidebarWorkspaceSnapshot: Codable, Hashable, Sendable
             var text: String
         }
 
-        init(_ status: SidebarWorkspaceStatus) {
-            let shown = status.entries.prefix(SidebarWorkspaceStatus.visibleEntryLimit)
-            let entries = shown.map {
-                Entry(key: SidebarWorkspaceSnapshot.cut($0.key) ?? "", text: SidebarWorkspaceSnapshot.cut($0.text) ?? "")
-            }
-            self.entries = entries.isEmpty ? nil : entries
-            let hidden = min(status.entries.count - shown.count, SidebarWorkspaceSnapshot.hiddenEntryLimit)
-            hiddenEntries = hidden > 0 ? hidden : nil
-            log = status.log.flatMap { SidebarWorkspaceSnapshot.cut($0.text) }
-            logLevel = status.log?.level.rawValue
-            progressLabel = SidebarWorkspaceSnapshot.cut(status.progressLabel)
+        /// The status block's lines as the `sidebar_snapshot` rules read them (`save_reported`, `restore_reported`).
+        private struct Wire: Codable {
+            var entries: [Entry]; var log: String?; var log_level: String?; var progress_label: String?
+        }
+        private struct Request: Encodable { var rule: String; var status: Wire?; var visible: Int?; var reported: Reported? }
+        private struct Reply: Decodable { var reported: Reported?; var status: Wire? }
+
+        /// What `status` saves: the drawn entries and labels cut, the count of the rest; nil when it draws nothing.
+        static func saving(_ status: SidebarWorkspaceStatus) -> Reported? {
+            let wire = Wire(entries: status.entries.map { Entry(key: $0.key, text: $0.text) }, log: status.log?.text,
+                            log_level: status.log?.level.rawValue, progress_label: status.progressLabel)
+            let request = Request(rule: "save_reported", status: wire, visible: SidebarWorkspaceStatus.visibleEntryLimit)
+            return RustSidebarClient.call("sidebar_snapshot", request, as: Reply.self)?.reported
         }
 
+        /// The saved block as the row draws it: blank entries stand for the folded ones (its "N more" line counts
+        /// them), an unknown log level reads info; nil when it draws nothing.
         var status: SidebarWorkspaceStatus? {
-            var rows = (entries ?? []).map { SidebarWorkspaceStatus.Entry(key: $0.key, text: $0.text) }
-            // Blank entries stand for the folded ones: the row counts them in its "N more" line.
-            let hidden = max(0, min(hiddenEntries ?? 0, SidebarWorkspaceSnapshot.hiddenEntryLimit))
-            rows += Array(repeating: SidebarWorkspaceStatus.Entry(key: "", text: ""), count: hidden)
-            let level = logLevel.flatMap(SidebarWorkspaceStatus.LogLevel.init(rawValue:)) ?? .info
-            let line = log.map { SidebarWorkspaceStatus.LogLine(level: level, text: $0) }
-            let status = SidebarWorkspaceStatus(entries: rows, log: line, progressLabel: progressLabel)
-            return status.isEmpty ? nil : status
+            let request = Request(rule: "restore_reported", reported: self)
+            guard let wire = RustSidebarClient.call("sidebar_snapshot", request, as: Reply.self)?.status else { return nil }
+            let level = wire.log_level.flatMap(SidebarWorkspaceStatus.LogLevel.init(rawValue:)) ?? .info
+            return SidebarWorkspaceStatus(entries: wire.entries.map { SidebarWorkspaceStatus.Entry(key: $0.key, text: $0.text) },
+                                          log: wire.log.map { SidebarWorkspaceStatus.LogLine(level: level, text: $0) },
+                                          progressLabel: wire.progress_label)
         }
     }
 
@@ -138,7 +138,7 @@ package nonisolated struct SidebarWorkspaceSnapshot: Codable, Hashable, Sendable
             progressIsError = bar.isError ? true : nil
         }
         taskStatus = ws.taskStatus?.rawValue
-        reported = ws.reported.map(Reported.init).flatMap { $0.status == nil ? nil : $0 }
+        reported = ws.reported.flatMap(Reported.saving)
     }
 
     /// The saved row, `.stale` until the live tree replaces it.
