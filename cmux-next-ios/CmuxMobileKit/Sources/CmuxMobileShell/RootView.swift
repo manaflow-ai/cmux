@@ -1029,7 +1029,6 @@ private struct LiveCallHost: ViewModifier {
                 voice.openKeySettings = { [shell] in shell.openChiefCallSettings() }
                 // One audio line at a time: voice mode ends a Chief call, a Chief call ends voice mode.
                 voice.endOtherAudio = { [call] in call.close() }
-                AgentChatLauncher.shared.handler = { [shell] prompt in shell.startAgentChat(prompt: prompt) }
                 ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messagingChief = subject }
                 ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messagingChiefText = ChiefTextDraft(text: text) }
             }
@@ -1048,7 +1047,6 @@ private struct LiveCallHost: ViewModifier {
             .onDisappear {
                 ChiefCallLauncher.shared.handler = nil
                 voice.install(accountID: nil)
-                AgentChatLauncher.shared.handler = nil
                 ChiefMessenger.shared.compose = nil
                 ChiefMessenger.shared.composeText = nil
             }

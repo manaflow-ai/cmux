@@ -59,30 +59,6 @@ import Testing
         #expect(LiveWorkspaceCreationBackend.unreadSurfaces(of: ws, in: quiet).isEmpty)
     }
 
-    /// The trust question stays on the Mac: the phone says what to do, step by step.
-    @Test func trustStepsSayWhatToDo() {
-        let text = LiveWorkspaceCreationBackend.trustSteps(folder: "proj")
-        #expect(text.hasPrefix("Claude isn't trusted in proj."))
-        #expect(text.contains("1. On the Mac, open this workspace in cmux and choose Trust when it asks."))
-        #expect(text.contains("2. Here, open this workspace's terminal, type claude, press Return"))
-        #expect(text.hasSuffix("Then start the chat again."))
-        // Another agent's chat names that agent, and has no claude step.
-        let codex = LiveWorkspaceCreationBackend.trustSteps(folder: "proj", agent: "Codex", family: "codex")
-        #expect(codex == "Codex isn't trusted in proj. On the Mac, open this workspace in cmux and choose Trust when it asks, then start the chat again.")
-    }
-
-    /// The cmux model service down on the Mac (`route.unavailable`): a plain sentence, never
-    /// the Mac's command line (round 3 live: the phone said only "Couldn't open an agent chat").
-    @Test func aModelServiceThatIsDownSaysSo() {
-        let down = LiveWorkspaceCreationBackend.routeUnavailable(
-            "the local CodeRouter is not running (Resource temporarily unavailable (os error 35)); start it with `acpmux router serve`")
-        #expect(down == "cmux's model service isn't running on the Mac. Quit and reopen cmux on the Mac, then try again, or choose another agent.")
-        let signedOut = LiveWorkspaceCreationBackend.routeUnavailable(
-            "the cmux model router is not connected (open cmux to sign the local router in)")
-        #expect(signedOut.hasPrefix("cmux's model service isn't signed in on the Mac."))
-        #expect(!down.contains("acpmux") && !signedOut.contains("router"))
-    }
-
     /// Open Folder… types `cd` with the same rules as Recent Directories.
     @Test func openFolderSharesTheTypedCdRules() {
         #expect(LiveWorkspaceCreationBackend.changeDirectoryLine("~/code/app") == "cd ~/'code/app' && clear\n")
@@ -117,15 +93,6 @@ import Testing
         #expect(LiveWorkspaceCreationBackend.chatFolder("~/elsewhere", known: known) == nil)
         #expect(LiveWorkspaceCreationBackend.chatFolder(nil, known: known) == nil)
         #expect(LiveWorkspaceCreationBackend.chatFolderRefusal.contains("Open Folder…"))
-    }
-
-    @Test func queueRecordsMapToTheChat() throws {
-        let records = AcpmuxRecords(sessionID: "s1")
-        func json(_ string: String) -> JSONValue { try! JSONDecoder().decode(JSONValue.self, from: Data(string.utf8)) }
-        #expect(records.map(json(#"{"seq":1,"dir":"mux","kind":"queue_updated","msg":{"promptId":"p1","text":"new text"}}"#))
-                == [.queueUpdated(promptId: "p1", text: "new text")])
-        #expect(records.map(json(#"{"seq":2,"dir":"mux","kind":"queue_order","msg":{"promptId":"p2","order":["p2","p1"]}}"#))
-                == [.queueOrder(["p2", "p1"])])
     }
 }
 

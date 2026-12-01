@@ -401,11 +401,9 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         await settle { store.macConnection["m1"] == .connected }
         let session = try #require(live.sessions["m1"])
         session.outdated = false
-        session.chatsError = "acpmux channel closed"
         session.daemonError = "list-workspaces reply is not an object"
         live.phaseChanged(session)
         #expect(store.macLinkStatus["m1"] == "Connected")
-        #expect(store.macLinkDiagnostics["m1"]?.contains("acpmux channel closed") == true)
         #expect(store.macLinkDiagnostics["m1"]?.contains("list-workspaces reply is not an object") == true)
 
         // Fail a redial synchronously so Retry must bypass its backoff.
