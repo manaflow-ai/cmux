@@ -1593,6 +1593,10 @@ path = "tests/test_ci_tui_routes_avoid_nightly_label.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_spec_clippy_kill_rerun.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_spec_sims_post_merge.py"
 lane = "linux-guard"
 

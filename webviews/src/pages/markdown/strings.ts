@@ -9,7 +9,7 @@ export const L = {
   disconnected: "page.disconnected",
   stillOpening: "page.stillOpening",
   modeLabel: "mode.label",
-  edit: "edit.button",
+  renameFile: "file.rename",
   rich: "mode.rich",
   source: "mode.source",
   saved: "status.saved",
