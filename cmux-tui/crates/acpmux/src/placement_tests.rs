@@ -568,6 +568,7 @@ fn owned_first() -> Value {
             "ovh-a": {"provider": "ovh", "lanes": lanes},
             "hetzner-a": {"provider": "hetzner-robot", "lanes": lanes},
             "cherry-a": {"provider": "cherry", "lanes": lanes},
+            "scw-a": {"provider": "scaleway", "lanes": lanes},
             "named": {"lanes": lanes}
         }
     })
