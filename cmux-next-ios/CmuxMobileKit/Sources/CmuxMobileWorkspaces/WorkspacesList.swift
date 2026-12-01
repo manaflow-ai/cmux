@@ -2364,25 +2364,9 @@ struct NewWorkspaceButton: View, Equatable {
     }
 
     @ViewBuilder private func starts(_ options: WorkspaceCreationOptions) -> some View {
-        newAgentChat
-        // A plain tap opens an agent chat; the terminal stays one item away.
+        // No New Agent Chat and no agent workspace: agent chats are not on this iPhone.
         Button("New Terminal Workspace", systemImage: "apple.terminal") { create(.terminal, nil) }
             .accessibilityIdentifier("workspaces.newTerminal")
-        let harnesses = options.agents.filter { !$0.isEmpty }
-        if harnesses.count == 1, let harness = harnesses.first {
-            Button("New \(Self.agentName(harness)) Workspace", systemImage: "sparkle") { create(.agent(harness), nil) }
-                .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
-        } else if harnesses.count > 1 {
-            Menu {
-                ForEach(harnesses, id: \.self) { harness in
-                    Button(Self.agentName(harness), systemImage: "sparkle") { create(.agent(harness), nil) }
-                        .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
-                }
-            } label: {
-                Label("New Agent Workspace", systemImage: "sparkle")
-            }
-            .accessibilityIdentifier("workspaces.newAgentWorkspace")
-        }
         if options.browser {
             Button("New Browser Workspace", systemImage: "globe") { create(.browser, nil) }
                 .accessibilityIdentifier("workspaces.newBrowser")

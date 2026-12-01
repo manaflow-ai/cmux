@@ -110,21 +110,8 @@ import CmuxTabsKit
         #expect(source.paletteText("cmux://tab/tab_00000000000000000000000000000002").map(\.id) == ["link.open"])
         #expect(source.paletteText("!make test").map(\.id) == ["newTab.terminal"])
         #expect(source.paletteText("github.com").map(\.id) == ["newTab.address", "newTab.search"])
-        #expect(source.paletteText("why is CI red").map(\.id) == ["newTab.chat", "newTab.search"])
+        #expect(source.paletteText("why is CI red").map(\.id) == ["newTab.search"])
         #expect(source.paletteText(" ").isEmpty)
-    }
-
-    /// A prompt opens a new agent chat on the Mac and goes to it.
-    @Test func aPromptOpensANewChat() async throws {
-        let (store, source) = make()
-        let before = Set(store.workspace(id: "ws-cmux")!.tabs.map(\.id))
-        try #require(source.paletteText("summarize the diff").first).run()
-        #expect(source.pendingTabTitle == "New Agent Chat")
-        for _ in 0..<200 where source.openedTab == nil { await Task.yield() }
-        let opened = try #require(source.openedTab)
-        #expect(!before.contains(opened))
-        #expect(store.workspace(id: "ws-cmux")?.tabs.first { $0.id == opened }?.kind == .agent)
-        #expect(source.activeTabID == opened)
     }
 
     /// Mute Chat Notifications is the chat menu's, phone-local, and reads Unmute once muted.

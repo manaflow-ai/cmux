@@ -444,16 +444,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// What the Mac can open in this workspace right now, then what it can't
     /// yet with why (a tap says why instead of opening). Every option that
-    /// opens becomes a real tab on the Mac. Agent chats are one model-agnostic
-    /// entry, as on the Mac (New Agent Chat: its default agent), plus a chooser
-    /// for another agent or model.
+    /// opens becomes a real tab on the Mac. No agent chat: agent chats are not
+    /// on this iPhone, whatever the backend lists.
     public var newTabOptions: [TabsKitNewTabOption] {
         guard let workspace = workspaceSnapshot, let creator else { return [] }
-        let kinds = creator.backend.tabKinds(on: workspace.macID)
+        let kinds = creator.backend.tabKinds(on: workspace.macID).filter { $0.family != "agent" }
         var options: [TabsKitNewTabOption] = []
         for kind in kinds {
             options.append(Self.option(kind))
-            if case .agent = kind { options.append(Self.chooseAgentOption) }
         }
         // Launch Claude Teams and Launch Codex Teams (the Mac's palette rows): a terminal that
         // runs the team, while this Mac opens terminals for the phone.
@@ -461,7 +459,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             options += AgentTeamsLaunch.allCases.map(Self.teamsOption)
         }
         for (kind, _) in creator.backend.unavailableTabKinds(on: workspace.macID)
-        where !kinds.contains(where: { $0.family == kind.family }) {
+        where kind.family != "agent" && !kinds.contains(where: { $0.family == kind.family }) {
             var option = Self.option(kind)
             option.id = Self.unavailablePrefix + option.id
             options.append(option)
@@ -2397,11 +2395,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The backend's agent chats (nil: this backend has none).
     var chatsBackend: (any AgentChatsBackend)? { creator?.backend as? any AgentChatsBackend }
 
-    /// Whether the Mac's chats can be listed now.
-    public var canListAgentChats: Bool {
-        guard let workspace, let chatsBackend else { return false }
-        return chatsBackend.canListAgentChats(on: workspace.macID)
-    }
+    /// Whether the Mac's chats can be listed now: never, agent chats are not on this iPhone
+    /// (Search Agent Chats is not offered).
+    public var canListAgentChats: Bool { false }
 
     /// The Chats list is pushed over the workspace.
     public var showsAgentChats = false
