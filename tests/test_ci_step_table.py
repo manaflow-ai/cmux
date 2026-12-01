@@ -2499,7 +2499,10 @@ class PipelineTest(unittest.TestCase):
 
             def ran(red: str, route: str) -> str:
                 env = dict(os.environ, TOOLING_TESTS_BASE_RED=red, ROUTE=route, TIER="pr")
-                env.pop("PATHS_FILE", None)
+                # The linux job's own env on a landing head (the router's nightly gate) sets ROUTER_ONLY and the
+                # PR scope; this test runs inside that job, so it must not inherit them (#70956 went red on it).
+                for leaked in ("PATHS_FILE", "ROUTER_ONLY", "CI_PR_PIPELINE_LINUX_PR_SCOPE"):
+                    env.pop(leaked, None)
                 return subprocess.run(["bash", "-e", "-c", run["run"]], cwd=tmp, env=env, capture_output=True,
                                       text=True, check=True).stdout
 
