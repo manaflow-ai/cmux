@@ -57,36 +57,49 @@ USERS = {
 }
 # Reads the graph names that would route every change: the step runs on every pull request regardless.
 TOO_WIDE = {"**", "*", ""}
+# How far a whole-tree step's sources are followed: the test file, then what it names, imports or runs, then what
+# those name (a tests/ helper's reads, a script's own config). Deeper, every big tool a helper imports pulls in its
+# own reads, and release-notary would route on most product changes (scripts/ci/guard_read_paths.py --rate).
+FOLLOW = 2
 
 
 class ReadTree(graph.Tree):
     """guard_step_inputs.Tree that keeps going past a whole-tree verdict: every source a step reaches is followed and
     every path it names kept, so a step the selection runs always still has the reads its text shows."""
 
-    def reach(self, path: str, changed: frozenset[str]) -> graph.Inputs:
+    @functools.lru_cache(maxsize=None)
+    def named(self, current: str, changed: frozenset[str]) -> graph.Inputs:
+        """A shell or JavaScript source stops at its first walk or git read; what it names is still read."""
+        found = self.source(current, changed)
+        out = graph.Inputs(files=set(found.files), data=set(found.data), folders=set(found.folders),
+                           modules=set(found.modules), patterns=set(found.patterns), whole=found.whole)
+        for token in set(graph.PATH_TOKEN.findall(self.read(current) or "")):
+            self.place(token, str(Path(current).parent), out, changed)
+        return out
+
+    @functools.lru_cache(maxsize=None)
+    def near(self, path: str, depth: int) -> graph.Inputs:
+        """What `path` reaches within DEPTH hops (1: the file and what its own text names, imports, runs or reads),
+        followed past a whole-tree verdict. The data files it reads are reads; the paths they name are not."""
         inputs = graph.Inputs()
-        todo, seen = [path], set()
-        while todo:
-            current = todo.pop()
-            if current in seen:
-                continue
-            seen.add(current)
-            inputs.files.add(current)
-            found = self.source(current, changed)
-            if found.whole and not inputs.whole:
-                inputs.whole = found.whole
-            if found.whole and not current.endswith(".py"):
-                # A shell or JavaScript source stops at its first walk or git read; what it names is still read.
-                for token in graph.PATH_TOKEN.findall(self.read(current) or ""):
-                    self.place(token, str(Path(current).parent), found, changed)
-            inputs.folders |= found.folders
-            inputs.modules |= found.modules
-            inputs.patterns |= found.patterns
-            # A data file a step reads is a read; the paths it names are not (guard_step_inputs follows them one
-            # level for its selection): nightly.yml names most of the app's folders, and a test pinning its text
-            # reads none of them, so following them would route release-notary on every product change.
-            inputs.files |= found.data
-            todo.extend(sorted(found.files - seen))
+        level, seen = [path], set()
+        for _ in range(depth):
+            following: list[str] = []
+            for current in level:
+                if current in seen:
+                    continue
+                seen.add(current)
+                inputs.files.add(current)
+                found = self.source(current, frozenset())
+                if found.whole and not current.endswith(".py"):
+                    found = self.named(current, frozenset())
+                inputs.folders |= found.folders
+                inputs.modules |= found.modules
+                inputs.patterns |= found.patterns
+                inputs.files |= found.data
+                following.extend(sorted(found.files - seen))
+            level = following
+        inputs.files |= {f for f in level if f not in seen}
         return inputs
 
 
@@ -109,25 +122,34 @@ def _steps(root: Path) -> dict[str, tuple[str, tuple]]:
     return out
 
 
-def _step_reads(tree: ReadTree, step: tuple) -> set[str]:
+def _globs(tree: ReadTree, inputs: graph.Inputs) -> set[str]:
+    out = set(inputs.files) | {f"{folder}/**" for folder in inputs.folders if folder} | set(inputs.patterns)
+    out |= {f"**/{stem}.py" for stem in inputs.modules if stem in tree.by_stem}  # an unresolved name is no file
+    return {glob for glob in out if glob not in TOO_WIDE and not glob.startswith(("/", "../"))}
+
+
+def _step_reads(tree: ReadTree, step: tuple, depth: int = None) -> set[str]:
+    """A step the selection can bound reads what it says (its inputs); a whole-tree step reads at least what its
+    sources name within FOLLOW hops."""
+    depth = FOLLOW if depth is None else depth
+    exact = graph.inputs_of(tree, step)
+    if not exact.whole:
+        return _globs(tree, exact)
     _name, run, working_directory, env = step
     files, why = graph.command_files(run, working_directory)
     if why:  # not plain test invocations: the paths the command names are still what it runs
         files = [token for token in graph.PATH_TOKEN.findall(run) if token in tree.files]
-    out: set[str] = set()
+    out = graph.Inputs()
     for key, value in env:
-        for token in graph.PATH_TOKEN.findall(f"{key}={value}"):
-            if token in tree.files:
-                out.add(token)
+        out.files |= {token for token in graph.PATH_TOKEN.findall(f"{key}={value}") if token in tree.files}
     for path in files:
-        if path not in tree.files:
-            continue
-        reached = tree.reach(path, frozenset())
-        out |= reached.files
-        out |= {f"{folder}/**" for folder in reached.folders if folder}
-        out |= reached.patterns
-        out |= {f"**/{stem}.py" for stem in reached.modules}
-    return {glob for glob in out if glob not in TOO_WIDE and not glob.startswith(("/", "../"))}
+        if path in tree.files:
+            near = tree.near(path, depth)
+            out.files |= near.files
+            out.folders |= near.folders
+            out.patterns |= near.patterns
+            out.modules |= near.modules
+    return _globs(tree, out)
 
 
 def reads(step_name: str, root: Path = ROOT) -> set[str]:
