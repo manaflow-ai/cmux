@@ -844,6 +844,13 @@ pub(super) trait Runner {
     fn cmux(&mut self, args: &[String]) -> Ran;
     fn pause(&mut self, duration: Duration);
     fn now(&mut self) -> Instant;
+    /// Up to `max` for `id`'s pushed state to settle (vm_ready/state_push.rs): its status, else None. A runner
+    /// that hears no pushes pauses `max`.
+    fn wait_state(&mut self, id: &str, team: Option<&str>, max: Duration) -> Option<String> {
+        let _ = (id, team);
+        self.pause(max);
+        None
+    }
     /// A new machine's name: the run's prefix and 16 hex characters from the OS's random source, so it is another
     /// machine's only by a negligible chance ([`unused_name`] still refuses one that is).
     fn fresh_name(&mut self) -> String;
@@ -1052,6 +1059,11 @@ impl Runner for SelfRunner {
         std::thread::sleep(duration);
     }
 
+    #[cfg(unix)]
+    fn wait_state(&mut self, id: &str, team: Option<&str>, max: Duration) -> Option<String> {
+        super::vm_ready::state_push::wait(&self.global, id, team, max)
+    }
+
     fn now(&mut self) -> Instant {
         Instant::now()
     }
@@ -1092,24 +1104,6 @@ impl Runner for SelfRunner {
         let mut stream = super::app::connect_command(&self.global).ok()?;
         super::app::request_by(&mut stream, method, params, timeout, self.until).ok()
     }
-}
-
-/// A new machine's name for [`Runner::fresh_name`] (also the Chief's `cloud_chat_start`, mcp/cloud_tools.rs).
-pub(super) fn fresh_machine_name() -> String {
-    // The app reads this shape as generated (`record::is_generated_name`), never as a title.
-    cmux_cloud_machine::record::chat_machine_name(&uuid::Uuid::new_v4().simple().to_string())
-}
-
-/// The globals a step needs to reach the same app.
-pub(super) fn forwarded_globals(global: &GlobalArgs) -> Vec<String> {
-    let mut words = Vec::new();
-    if let Some(socket) = &global.app_socket {
-        words.extend(["--app-socket".to_owned(), socket.display().to_string()]);
-    }
-    if let Some(socket) = &global.socket {
-        words.extend(["--socket".to_owned(), socket.display().to_string()]);
-    }
-    words
 }
 
 /// What the command answers: the result object, or an error object and its exit code.
@@ -1851,7 +1845,8 @@ fn steps(
                 }
                 if let Some(name) = applied.chat_name {
                     answer.set("chat_name", json!(name));
-                    progress.chat = Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
+                    progress.chat =
+                        Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
                 }
             }
         }
@@ -2061,7 +2056,8 @@ fn send_prompt(
     }
     // `--effort` and `--mode` on a chat this run started (`one_exec` is a send to a running chat): set before the
     // prompt, never after it. A `--name` start set them already, in the exec that named it ([`steps`]).
-    let settings = if one_exec || request.chat_name.is_some() { Vec::new() } else { link_settings(request) };
+    let settings =
+        if one_exec || request.chat_name.is_some() { Vec::new() } else { link_settings(request) };
     let mut settings_set = settings.is_empty();
     // The tab a settings-only link round trip may still use: none once the link was tried with the prompt.
     let mut settings_tab = tab;
@@ -3496,6 +3492,8 @@ pub(in crate::cli) mod direct;
 mod fault;
 mod folder;
 mod fresh;
+mod globals;
+pub(super) use globals::{forwarded_globals, fresh_machine_name};
 mod internal;
 mod link_send;
 mod make_room;
@@ -3512,10 +3510,14 @@ use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 use repo::REPO_WITH_FOLDER;
 use repo::{in_clone, repo_ask};
 mod settings_exec;
-use settings_exec::{apply_settings, link_settings, settings_script};
+#[cfg(test)]
+use settings_exec::settings_script;
+use settings_exec::{apply_settings, link_settings};
 mod chat_name;
 pub(super) use chat_name::ChatName;
-use chat_name::{name_refused, name_script, name_tries};
+#[cfg(test)]
+use chat_name::name_tries;
+use chat_name::{name_refused, name_script};
 mod start_fault;
 use folder::local_folder;
 use internal::link_wait;

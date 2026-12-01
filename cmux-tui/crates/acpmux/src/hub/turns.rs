@@ -23,10 +23,9 @@ mod prompt_blocks;
 mod prompt_entry;
 mod run_prompt;
 
+pub(super) use acceptance::release_acceptance;
 use acceptance::*;
-pub(super) use acceptance::{KEPT_ACCEPTS, release_acceptance};
 pub(super) use agent_blocks::agent_blocks;
-use prompt_blocks::*;
 pub(super) use prompt_blocks::{acp_prompt_blocks, remove_pdf_attachments};
 
 /// A prompt not written to its agent: a Stop came while its model-sized copies were made, or

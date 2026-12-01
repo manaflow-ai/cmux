@@ -517,9 +517,7 @@ impl Hub {
                             super::start_mode::SYNTHETIC_FULL_ACCESS_ID,
                         );
                 if !synthetic_echo {
-                    if m.mode_set_by_cmux
-                        .as_deref()
-                        .is_some_and(super::start_mode::is_full_access)
+                    if m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
                         && reported != m.mode_set_by_cmux.as_deref()
                     {
                         m.mode_set_by_cmux = None;

@@ -57,7 +57,7 @@ scale. Ranks match the RFD: 1 is the highest risk.
 | 3 | Agent pane transport (daemon → pane) | `Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane` | `AgentPaneTransportBudgets`, `AgentPaneTransportBench`, `AgentPaneTransportBenchParse`, `AgentPaneBridgeHopBench`, `AgentPageProviderBridgeGapBench`, `ChatTailJSONPathBench`, `AcpmuxPaneInboundScanBench`, `app-stream-bytes` | `AgentPaneTransportBudgets`: inbound scan at 4,000 frames, send path at 10,000, key check on a 1 MB events page, chat tail at its 400-record bound, each at n and 10n; the others 300-1,000 frames; app-stream-bytes uses 20 chats | yes: `AgentPaneTransportBudgets` by `cmux-next-pane-transport-bench.yml` (by path, fleet Mac): over a per-unit budget at 10n, or cost per unit growing over 3x from n to 10n, fails; the rest env-gated or no threshold | No 100k-row chat through the pane (the tail is bounded at 400 records; the 100k-row chat is the chat index's, gap 4); the WebView round trip (`AgentPaneTransportBench`) stays env-gated. |
 | 4 | acpmux daemon (send, watch, list) | `cmux-tui/crates/acpmux` | `v2`, `icount`, `turn_overhead`, `acpmux-watch-bytes`, `agent-turn`, `daemon-latency`, `coord-sim`, `session-benches`, `AcpmuxChatRowsBench` | 20 chats; `AcpmuxChatRowsBench` 100k rows (ratio ≤ 1.2) | partly: cmux-tui-spec checks that v2 emits its rows; its acpmux tests job runs v2 row 8 (`v2_pr08_*`: 20 live chats against 11k/500, 30 peers, ≤ 1.2x, under 180 s); `AcpmuxChatRowsBench` when its target runs | The other v2 rows' timing runs after merge only. |
 | 4 | acpmux core | `cmux-tui/crates/acpmux-core` | `v2`, `icount` | synthetic | no timing on a PR | Same as above. |
-| 5 | Chat index and transcripts (Rust) | `cmux-tui/crates/cmux-chat-index` | `chat-size`, `transcript-shifts` | 1 MB-4 GB; 50k rows | no | Manual or cron only. |
+| 5 | Chat index and transcripts (Rust) | `cmux-tui/crates/cmux-chat-index` | `at_scale_budgets` and the counted tests in `tests/scale_stress.rs`, `chat-size`, `transcript-shifts` | `at_scale_budgets`: 10,789 chats plus one 100,000-row, 1 GB transcript; `chat-size` 1 MB-4 GB | yes: `cmux-chat-index-bench.yml` by path (Linux, release): an unchanged rescan reading over 16 KB or its CPU per chat over 5x that at a tenth of the chats, the first page over 2 ms CPU, the 1 GB chat's first read holding over 32 MB, one appended row reading over 1 MB, or the start from the cache reading over 16 KB fails | Opening a Claude Code chat's turns is acpmux's adopt reader, not this crate's (`read_turns` has no Claude Code arm); the stress sweep's wall times (cold scan, save, load at 100k chats) stay by hand (`CMUX_STRESS=1`); `chat-size` and `transcript-shifts` stay manual. |
 | 6 | Agent chat transcript (web) | `webviews/src/agent-session` | `webviews/bench/transcript-*.bench.ts`, `webviews/bench/chat-*.bench.ts`, `webviews/bench/million-event-chat.bench.ts`, `snappy`, `typing`, `pane-resize-drag` | 100k rows and 1M events exist; `webviews/test/transcript-rows-at-scale.test.ts` at 100,000 rows | yes: the area's `checks` in `bench-relevance-pr.yml` by path (counts: a streamed token makes at most 4 drawn rows new, every earlier turn reused); chat-open-perf-report stays report only | Times stay report only: about 150 web benches never fail a pull request. |
 | 6 | Sidebar chat list (web) | `webviews/src/sidebar` | `webviews/bench/sidebar-chats-*.bench.ts`, `webviews/bench/all-chats-list.bench.ts`, `webviews/bench/session-*.bench.ts` | session-scale fixtures; 1,000-row Sidebar chats | yes: the area's `checks` in `bench-relevance-pr.yml` by path (counts: one changed chat draws one row, in Sidebar chats and All chats) | The `session-*` and `all-chats-list` benches (times) still do not run on a pull request. |
 | 6 | Diff view | `webviews/src/diff-viewer`, `webviews/src/find`, `webviews/src/diff-stream.ts` | `diff-stream`, `diff-find-scale` | 100k-line file, 10k-file stream | no | Find and stream op counts and budgets in `webviews/test/diff-find-scale.test.ts`; the stream bench is the area's `run`. |
@@ -68,9 +68,9 @@ scale. Ranks match the RFD: 1 is the highest risk.
 | 8 | Tabs, panes, spaces | `Packages/macOS/CmuxNext/Sources/CmuxNextPages` | `TabSwitchPathBench`, `TabSwitchCycleBench`, `TabSwitchViewSwapBench`, `TabStripSelectionBench`, `TabStripFollowsPaneTickBench`, `SpaceSwitchBench`, `PaneMotionBench`, `PaneContentPolicyBench`, `LayoutDragBench`, `PageHostPoolClaimReadyBenchmark`, `KeyRouterBench` | 30 tabs | partly: ungated suites run when their target runs, without a budget, except `PaneMotionBench` (env-gated) | No fail threshold on a pull request. |
 | 9 | Palette and omnibar | `Packages/macOS/CmuxNext/Sources/CmuxNextPalette` | `PaletteBenchmarkTests`, `CmdPRankBench`, `OmniboxPhaseABenchmarkTests`, `OmnibarOpenTabsPerKeyBench`, `omnibar`, `newtab` | 1,000-2,000 items | yes when the target runs (median and p99 budgets) | `CmdPRankBench` is env-gated. |
 | 9 | Search All Windows | `Packages/macOS/CmuxNext/Sources/CmuxNextPalette/GlobalSearch`, `cmux-tui/crates/cmux-palette-ranker/src/global_search.rs` | `global_search::stress_sweep` | 1.2M lines (50 agent tabs × 24k) | tests by path: key 12 of a typed query tests at most 2% of the lines | Timing is the stress sweep by hand; the bound on PRs is the scanned-lines count (RFD 0199 section 9). |
-| 10 | iOS workspace sync and live link | `cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive` | `WorkspaceSyncPerformanceTests`, `LinkSmoothnessBenchTests`, `CloseTabRoundTripBench`, `ResumeLiveBenchTests`, `ResumeMatrixBenchTests`, `TerminalLoadBench`, `TranscriptReadFirstR1Bench`, `mobile-flows` | not at 1,100 workspaces | tests by path | Budget is counts the kit tests assert (whole catch-up list, 1 round trip per tab close, 0 whole-tree reads on an unchanged redial); no iOS bench gates a pull request. |
+| 10 | iOS workspace sync and live link | `cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive` | `WorkspaceSyncPerformanceTests` (`streamingEventsAtElevenHundredWorkspaces`), `LinkSmoothnessBenchTests`, `CloseTabRoundTripBench`, `ResumeLiveBenchTests`, `ResumeMatrixBenchTests`, `TerminalLoadBench`, `TranscriptReadFirstR1Bench`, `mobile-flows` | 1,100 workspaces, 32 streaming agents (the sync test); others smaller | tests by path: `cmux-next-ios-kit.yml` kit tests (macOS swift test) | Budget is counts the kit tests assert: at 1,100 workspaces no event refetches the list or republishes the tree, and a row publication carries only changed rows (at most 32); also the whole catch-up list, 1 round trip per tab close, 0 whole-tree reads on an unchanged redial. Main-thread CPU is printed, not budgeted. |
 | 10 | iOS terminal | `cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal` | `TerminalHistoryWindowBench`, `TerminalScrollBenchUITests`, `phone-speed` | synthetic; 100 and 10,000 lines | `phone-speed-icount` (Callgrind Ir within 10% of its baseline) | The Swift view layer has no counted budget yet; `phone-speed` counts the projection it renders through. |
-| 11 | Cloud relay and sync | `cmux-tui/crates/cmux-relay` | `cloud-turn`, `bytes-path`, `projection-scale`, `projection-way-back` | real relay; N files | no | Manual only. |
+| 11 | Cloud relay and sync | `cmux-tui/crates/cmux-relay` | `relay::forward_bench::at_scale_budgets` and the cached-route model check; `forward_bench` (p95, ignored), `cloud-turn`, `bytes-path`, `projection-scale`, `projection-way-back` | 1,100 registered daemons, 20 and 2,000 ready circuits, 1 KB frames; real relay; N files | yes: `cmux-relay-bench.yml` by path (Linux, release): a cached frame's thread CPU at 2,000 circuits at most 3x its CPU at 20, every frame delivered once and whole, no wait on the relay-wide lock | Real-network latency (`cloud-turn`, `bytes-path`, projection) stays manual. |
 | 11 | Cloud wire | `cmux-tui/crates/cmux-cloud-wire` | `bytes-path` | per folder kind | no | Manual only. |
 | 12 | Browser chrome | `Packages/macOS/CmuxNext/Sources/CmuxNextBrowser` | `BrowserChromeSwitchBench`, `BrowserChromeMemoryBench`, `xbench`, `web-vitals` | n/a | the switch bench checks one render per switch | No time budget. |
 | 13 | New Tab (web) | `webviews/src/agent-session/acpmux/newtab`, `webviews/src/agent-session/acpmux/NewTabPage.tsx`, `webviews/src/agent-session/acpmux/newTabModel.ts`, `webviews/src/agent-session/acpmux/projectRepos.ts`, `webviews/src/agent-session/acpmux/ProjectChooser.tsx`, `webviews/src/agent-session/acpmux/lastPick.ts` | `webviews/bench/project-picker-open.bench.ts`, `webviews/bench/new-tab-scale.bench.tsx`, `webviews/bench/new-tab-omnibar-keystroke.bench.ts` | 1,000-10,000 projects | for-paths --run (needs Chromium; fails open without it) | No budget yet (RFD 0199 area 2). |
@@ -170,6 +170,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `phone-speed` | iOS terminal | echo, stream and rotate at 100 and 10,000 rows of scrollback (Callgrind Ir, #63285) | yes (`phone-speed-icount`, when its inputs change) |
 | `overload-duress` | acpmux daemon (pool outage, daemon kill, VM hibernate; RFD 0205) | throwaway acpmux home per case | no |
 | `persona-walk` | first run | fresh install | no |
+| `png-off-main` | main-thread hangs (PNG encode on main vs detached) | 2800x1800 PNG, idle and under memory pressure | no |
 | `phone-speed` | iOS | 100 and 10,000 terminal lines | yes (`phone-speed-icount`) |
 | `post-update` | update | n/a | no |
 | `projection-scale` | cloud | N files | no |
@@ -205,42 +206,52 @@ whether it fails on a number.
 | `AcpmuxChatRowsBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/AcpmuxChatRowsBench.swift` | none | 100k-row p95 within 1.2× of 100 rows |
 | `AcpmuxPaneInboundScanBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxPaneInboundScanBench.swift` | none | no |
 | `ActionBudgetMonitorBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextActionsTests/ActionBudgetMonitorBench.swift` | `CMUX_ACTION_BUDGET_BENCH` | no |
-| `AgentCLIHybridBenchUITests` | `cmux-next-ios/UITests/AgentCLIHybridBenchUITests.swift` | UI test plan | no |
 | `AgentCLIHybridBenchCodexUITests` | `cmux-next-ios/UITests/AgentCLIHybridBenchUITests.swift` | UI test plan | no |
 | `AgentCLIHybridBenchHybridOnlyUITests` | `cmux-next-ios/UITests/AgentCLIHybridBenchUITests.swift` | UI test plan | no |
+| `AgentCLIHybridBenchUITests` | `cmux-next-ios/UITests/AgentCLIHybridBenchUITests.swift` | UI test plan | no |
 | `AgentCursorTailBenchTests` | `Packages/macOS/CmuxRemote/Tests/CmuxRemoteComputerUseTests/AgentCursorTailBenchTests.swift` | `CMUX_TAIL_BENCH` | no |
 | `AgentCursorVisibilityResolveBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentCursorVisibilityResolveBench.swift` | `CMUX_AGENT_CURSOR_VISIBILITY_BENCH` | no |
 | `AgentPageProviderBridgeGapBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPageProviderBridgeGapBench.swift` | `CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS=901` | no |
 | `AgentPaneBridgeHopBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneBridgeHopBench.swift` | `CMUX_PANE_TRANSPORT_BENCH` | no |
 | `AgentPaneTransportBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBench.swift` | `CMUX_PANE_TRANSPORT_BENCH` | no |
-| `AgentPaneTransportBudgets` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift` | none | per-unit budget at 10n and a 3x flat-cost ratio on four transport paths |
 | `AgentPaneTransportBenchParse` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBenchParse.swift` | `CMUX_PANE_TRANSPORT_BENCH` | no |
+| `AgentPaneTransportBudgets` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift` | none | per-unit budget at 10n and a 3x flat-cost ratio on four transport paths |
 | `AnimationFrameBenchUITests` | `cmux-next-ios/UITests/AnimationFrameBenchUITests.swift` | none (UI test target) | no |
 | `BrowserChromeMemoryBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeMemoryBench.swift` | none | no |
 | `BrowserChromeSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeSwitchBench.swift` | none | one render per switch |
-| `ChiefFaceFlushBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBenchTests.swift` | none | one flush under 250 ms at 1,104 rows × 5 Chiefs, 160 KB |
+| `ChangingBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/ChangingBytesTests.swift` | none | yes |
 | `ChatTailJSONPathBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/ChatTailJSONPathBench.swift` | `CMUX_CHAT_TAIL_BENCH` | after faster than before |
+| `ChiefFaceFlushBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBenchTests.swift` | none | one flush under 250 ms at 1,104 rows × 5 Chiefs, 160 KB |
 | `ChiefLiveLayoutPerformanceTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests.swift` | `CMUX_CHIEF_LIVE_PERF` | no |
 | `ClassicUpgradeSimulationPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ClassicUpgradeSimulationPerfTests.swift` | `CMUX_CLASSIC_UPGRADE_PERF` | no |
 | `CloseTabRoundTripBench` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/CloseTabRoundTripBench.swift` | `CMUX_TRACE_FILE` | yes |
+| `CloudTeamIDCheckTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextCloudUITests/CloudTeamIDCheckTests.swift` | none | yes |
 | `CmdPRankBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextPaletteTests/CmdPRankBench.swift` | `CMUX_CMDP_RANK_BENCH` | no |
+| `CmdWEmptiedSplitPaneLeavesInItsTurnTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CmdWEmptiedSplitPaneLeavesInItsTurnTests.swift` | none | no |
 | `CmuxDialogLatencyBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/CmuxDialogLatencyBench.swift` | `CMUX_DIALOG_BENCH` | no |
+| `ConfigFileParseCacheTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/ConfigFileParseCacheTests.swift` | none | yes |
 | `ExtensionsMenuPerformanceTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/ExtensionsMenuPerformanceTests.swift` | a display | yes: open and hover within a frame, calibrated to the host (`FrameBudgetCalibration`) |
+| `FolderNameIndexSpeedTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextFilesTests/FolderNameIndexSpeedTests.swift` | none | yes |
 | `HomeBackgroundLoadPerfTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeBackgroundLoadPerfTests.swift` | none | yes: frame under background load p95 < 4 ms, live-line store pass p95 < 2 ms |
+| `HomeComposerPastePicturesCostTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeComposerPastePicturesCostTests.swift` | none | yes: a count |
+| `HomeComposerTypingLatencyTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeComposerTypingLatencyTests.swift` | none | yes |
 | `HomeListLoadPerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/HomeListLoadPerfTests.swift` | none | yes: five whole-list reads on one task allocate < 10 MB |
 | `HomeStateChangePerfTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeStateChangePerfTests.swift` | none | yes: a commit derives ≤ 40 rows again |
 | `HomeStreamingPerfTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeStreamingPerfTests.swift` | none | yes: streaming frame p95 < 12 ms, p99 < 20 ms |
+| `InspectElementNativeCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/InspectElementNativeCostTests.swift` | none | no |
 | `InstantPerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/InstantPerfTests.swift` | `CMUX_INSTANT_PERF_STRICT` makes the small-case budget fail (else warns) | yes: small p95 frame within one frame |
-| `KeyRouterBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KeyRouterBench.swift` | `CMUX_BENCH` | no |
 | `KeyboardInjectBenchUITests` | `cmux-next-ios/UITests/KeyboardInjectBenchUITests.swift` | UI test plan | no |
 | `KeyboardMotionBenchUITests` | `cmux-next-ios/UITests/KeyboardMotionBenchUITests.swift` | `cmux-next-ios-keyboard-motion.yml` (push) | no |
+| `KeyRouterBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KeyRouterBench.swift` | `CMUX_BENCH` | no |
 | `LargeSessionChiefFacesPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LargeSessionChiefFacesPerfTests.swift` | none | yes: a large-session sidebar flush under `flushBound` |
 | `LayoutDragBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LayoutDragBench.swift` | `CMUX_DRAG_BENCH` | no |
 | `LinkSmoothnessBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LinkSmoothnessBenchTests.swift` | none | yes |
 | `MachineWorkspaceResourceLookupBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MachineWorkspaceResourceLookupBenchTests.swift` | none | a lookup at 11,000 workspaces at most 4x one at 110 (#61663) |
+| `MacScreenHomeManyHostsPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeManyHostsPerfTests.swift` | none | none (prints build, presence and permission storm ms at 150 hosts, #67572) |
 | `MainTaskRecordBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/MainTaskRecordBench.swift` | `CMUX_MAIN_TASK_RECORD_BENCH` | no |
 | `MobileBenchFlowsUITests` | `cmux-next-ios/UITests/MobileBenchFlowsUITests.swift` | `mobile-flows` harness | no |
 | `OmnibarOpenTabsPerKeyBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OmnibarOpenTabsPerKeyTests.swift` | `CMUX_OMNIBAR_TABS_BENCH` | no |
+| `OmnibarOpenTabsPerKeyTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OmnibarOpenTabsPerKeyTests.swift` | none | yes: a count |
 | `OmniboxPhaseABenchmarkTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/OmniboxPhaseABenchmarkTests.swift` | none | p99 under 8-10 ms |
 | `OutgoingGradientDrawCostBench` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/OutgoingGradientDrawCostBench.swift` | none | no |
 | `PageHostPoolClaimReadyBenchmark` | `Packages/macOS/CmuxNext/Tests/CmuxNextPagesTests/PageHostPoolClaimReadyBenchmark.swift` | `CMUX_PAGE_CLAIM_BENCH` | no |
@@ -248,6 +259,8 @@ whether it fails on a number.
 | `PaneContentPolicyBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PaneContentPolicyBench.swift` | `CMUX_PANE_BENCH` | no |
 | `PaneMotionBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PaneMotionBench.swift` | `CMUX_PANE_BENCH` | layout p95 |
 | `PeerTurnEndCostBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PeerTurnEndCostBench.swift` | `CMUX_PEER_TURN_END_BENCH` | no |
+| `PersonalSidebarOrderCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PersonalSidebarOrderCostTests.swift` | none | no |
+| `PhoneViewBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/PhoneViewBytesTests.swift` | `CMUX_VNC_PHONE_BYTES` | no |
 | `RemoteDecodeRangeBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextRemoteViewTests/RemoteDecodeRangeBenchTests.swift` | `CMUX_RD_DECODE_BENCH` | no |
 | `ResumeLiveBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/ReconnectChainTimingTests.swift` | `CMUX_RESUME_LIVE_BENCH` | yes |
 | `ResumeMatrixBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/ReconnectChainTimingTests.swift` | `CMUX_RESUME_LIVE_BENCH` | no |
@@ -255,10 +268,19 @@ whether it fails on a number.
 | `RotateBenchUITests` | `cmux-next-ios/UITests/RotateBenchUITests.swift` | UI test plan | no |
 | `SentryScrubCostBench` | `Packages/Shared/CmuxSentryTelemetry/Tests/CmuxSentryScrubbingTests/SentryScrubCostBench.swift` | `CMUX_SENTRY_SCRUB_BENCH` | no |
 | `SidebarBridgeBytesPerRowTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytesPerRowTests.swift` | none (`cmux-next-sidebar-bench.yml` by path) | yes: bytes sent per row ≤ 2 KB on a remap and a tick at 1,104 rows × 5 Chiefs, 160 KB |
+| `SidebarChiefLagTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChiefLagTests.swift` | none | yes |
+| `SidebarCustomizationScaleTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarCustomizationScaleTests.swift` | none | yes |
+| `SidebarDragMoveCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarDragMoveCostTests.swift` | none | yes |
+| `SidebarFaceCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarFaceCostTests.swift` | none | no |
+| `SidebarFleetScaleBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarFleetScaleBenchTests.swift` | none | no (prints before and after at 583 machines, cmux#67633; expects equal sections and one machine-id index build) |
 | `SidebarHoverCardRetargetBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarHoverCardRetargetBenchTests.swift` | `CMUX_HOVER_RETARGET_BENCH` | p95 under 8 ms scaled |
+| `SidebarHugeGroupTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarHugeGroupTests.swift` | `CMUX_SIDEBAR_HUGE_BENCH` | yes |
 | `SidebarLagBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarLagBench.swift` | none (a harness other tests drive) | yes, through `SidebarChiefLagTests` (cmux#61230) |
+| `SidebarLagTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarLagTests.swift` | none | yes |
 | `SidebarScrollBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarScrollBench.swift` | none (a harness other tests drive) | yes, through `SidebarChiefLagTests` (cmux#61230) |
+| `SidebarScrollCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarScrollCostTests.swift` | none | yes |
 | `SidebarStructuralChangeBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarStructuralChangeBenchTests.swift` | none | no (prints 100 vs 10,789) |
+| `SidebarWorkspaceLookupCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarWorkspaceLookupCostTests.swift` | none | yes |
 | `SnappySendBenchUITests` | `cmux-next-ios/UITests/SnappySendBenchUITests.swift` | UI test plan | no |
 | `SnapshotSaveGatePerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/SnapshotSaveGatePerfTests.swift` | none | yes: a gated event costs ≤ 0.05 ms |
 | `SpaceSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SpaceSwitchBench.swift` | none | no |
@@ -270,22 +292,24 @@ whether it fails on a number.
 | `TerminalHistoryWindowBench` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalHistoryWindowBench.swift` | `CMUX_VIEWPORT_WINDOW_BENCH` | no |
 | `TerminalLaunchFrameKeeperBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TerminalLaunchFrameKeeperBenchTests.swift` | `CMUX_KEEP_FRAMES_BENCH` | no |
 | `TerminalLoadBench` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TerminalLoadBench.swift` | `CMUX_TERMINAL_LOAD_BENCH` | no |
-| `TerminalScrollBenchUITests` | `cmux-next-ios/UITests/TerminalScrollBenchUITests.swift` | UI test plan | yes |
+| `TerminalPredictionLatencyTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextTerminalTests/TerminalPredictionLatencyTests.swift` | none | yes |
 | `TerminalReadFirstR1Bench` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TerminalReadFirstR1Bench.swift` | `CMUX_READ_FIRST_R1` | no |
+| `TerminalScrollBenchUITests` | `cmux-next-ios/UITests/TerminalScrollBenchUITests.swift` | UI test plan | yes |
 | `TranscriptReadFirstR1Bench` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TranscriptReadFirstR1Bench.swift` | none | no |
 | `WorkspaceCacheSaveBurstPerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/WorkspaceCacheSaveBurstPerfTests.swift` | none | burst of 50 or 500 saves writes ≤ 2 times, wall ≤ 3 single writes |
 | `WorkspacesCachePerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/WorkspacesCachePerfTests.swift` | none | no |
 | `WorkspaceSyncPerformanceTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/WorkspaceSyncPerformanceTests.swift` | none | no |
 
 A row whose path cell reads "pending <branch>" is a suite on an open branch: the test lets it be absent until the branch lands, then wants its path.
-
 ## Rust benches
 
 | bench | on PR |
 |---|---|
 | `cmux-tui/crates/acpmux/benches/v2.rs` | cmux-tui-spec checks that it emits its gate rows, without timing; timed after merge in cmux-next-quality-report |
 | `cmux-tui/crates/acpmux/benches/icount.rs` | no (baseline file kept beside it) |
+| `cmux-tui/crates/acpmux/benches/stderr_clean.rs` | no (by hand: harness stderr cleaning, ns per line) |
 | `cmux-tui/crates/acpmux/benches/turn_overhead.rs` | no |
+| `cmux-tui/crates/cmux-chat-markdown/benches/parse.rs` | no (by hand: chat transcript parse, median of 2000) |
 | `cmux-tui/crates/cmux-api-compat/benches/rex_parity.rs` | no |
 | `cmux-tui/crates/cmux-api-compat/benches/version_pin.rs` | no |
 | `cmux-tui/crates/cmux-launch-record/benches/read.rs` | no |
@@ -324,6 +348,8 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/diff-*.bench.ts*` | diff viewer | no (perf cron) |
 | `webviews/bench/diff-stream.bench.ts` | diff stream (`diff-stream`), the Diff view area's `run`; its find op counts, oracle and budgets are the test `webviews/test/diff-find-scale.test.ts` (`diff-find-scale`, run in webviews tests) | via `for-paths --run` |
 | `webviews/bench/model-picker-search.bench.ts` | model picker keystroke at 5,000 models (`model-picker-search`) | via `for-paths --run` |
+| `webviews/bench/anchor-scroll.bench.ts` | anchored menu updates while its scroller scrolls | no |
+| `webviews/bench/browser-sidebar-search-keystroke.bench.tsx` | browser sidebar search, per-keystroke main-thread cost | no |
 | `webviews/bench/new-tab-*.bench.ts*` | new tab | no |
 | `webviews/bench/*-visible-only.bench.ts` | page virtualization | no |
 | `webviews/bench/apps-catalog-*.bench.ts` | apps catalog | no |
@@ -356,6 +382,7 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/visible-lists.bench.ts` | lists | no |
 | `webviews/bench/update-one.bench.ts` | lists | no |
 | `webviews/bench/render-counts.bench.ts` | renders | no |
+| `webviews/bench/reference-scopes.bench.ts` | bare #N reference scopes per streamed chunk, 6,000 rows | no |
 | `webviews/bench/ui-stability.bench.ts` | layout shift | no |
 | `webviews/bench/settled-page.bench.ts` | page settle | no |
 | `webviews/bench/first-load-after-restart.bench.ts` | restart | no |

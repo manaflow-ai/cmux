@@ -8,7 +8,7 @@ import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
-import CmuxNextWorkspaceRepair
+import CmuxNextSettings; import CmuxNextWorkspaceRepair
 import Foundation
 
 /// Move to Cloud (cmuxterm-hq#1874 slice 3): the one action behind the palette's
@@ -236,6 +236,7 @@ struct CloudMove {
         }
         try place.advance(session, "sync")
         progress.enter(.copy, name: name)
+        let carry = (CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), services.cloud.machineAPI, machine.machineID); async let carryGitHub: Void = { _ = await carry.1.carryGitHubLogin(carry.2, if: carry.0) }()
         let remote = try await sync(folder, to: machineSocket, machine: name, cli: cli, retry: again, progress: progress)
         try place.advance(session, "freeze") // the CLI's answer names no phases: freeze before the move, commit after it
         let owner = await Self.ownerAnswer(machine)
@@ -271,7 +272,7 @@ struct CloudMove {
         }
         let shown = CloudMoveRetries.Shown(session: movedSession, harness: record.harness, machineID: machine.machineID, folder: remote.chat,
                                            name: Self.movedName(workspace, folder: chat), key: moved.transferID ?? movedSession)
-        services.cloud.moveRetries[tab.id] = .show(shown)
+        services.cloud.moveRetries[tab.id] = .show(shown); await carryGitHub
         try await finish(shown, on: machine, tab: tab, progress: progress, credential: credential)
         return name
     }
@@ -281,8 +282,8 @@ struct CloudMove {
         let retry = CloudMoveRetries.Retry.show(shown)
         services.cloud.place.begin(session: shown.session, toCloud: true, trigger: invocation["trigger"]?.stringValue, from: CloudPlaceFlows.thisMac,
                                    to: services.machines.machineName(shown.machineID) ?? "", cargo: .init())
-        guard let session = services.machines.session(shown.machineID) else {
-            // Gone from the loaded machine list: deleted, so a Retry could never reach it and none is kept.
+        guard let session = try await services.cloud.confirm.session(shown.machineID, unread: { Failure(message: $0, retry: retry) }) else {
+            // Gone by its own record (an unread one is no deleted machine: it throws, Retry kept): deleted, so a Retry could never reach it.
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(shown.machineID), retry: retry)
         }
@@ -358,7 +359,7 @@ struct CloudMove {
         // The machine a chat leaves is never its target (an update of it names it as the machine to rerun on).
         if let named, (named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named) != except {
             let id = named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named
-            guard let session = machines.session(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
+            guard let session = try await services.cloud.confirm.session(id, unread: { Failure(message: $0, retry: .move(machineID: id)) }) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
             progress?.reaching(session.machine)
             return try await Self.connected(session, invocation)
         }

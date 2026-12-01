@@ -920,7 +920,7 @@ img.cv-user__image {
 :root[data-prompt-pending-look="clock"] .cv-user__pending-words {
   display: none;
 }
-:root[data-prompt-pending-look="dim"] .cv-user:has(.cv-user__actions--pending) .cv-user__bubble {
+:root[data-prompt-pending-look="dim"] .cv-user__body[data-actions-pending] > .cv-user__bubble {
   color: var(--cv-text-muted);
 }
 .cv-user__status--failed {
@@ -1912,7 +1912,7 @@ img.cv-user__image {
     --cv-table-fade-right calc(var(--agent-motion-in, 120ms) * 4 / 3) var(--agent-ease-out, ease-out);
 }
 .cv-table-block.cv-enter tbody tr {
-  animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) both;
+  animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) backwards;
 }
 :root:is([data-cmux-motion="reduced"], [data-cmux-motion="off"]) .cv-table-wrap {
   transition: none;
@@ -2040,12 +2040,6 @@ img.cv-user__image {
 }
 .cv-iconbtn.cv-codeblock__action[aria-pressed="true"] {
   color: var(--cv-text);
-}
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
-   OVER A PICTURE): Copy's glyph read 1.7:1 on the busy picture. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-iconbtn.cv-codeblock__action {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
 }
 .cv-codeblock__body {
   display: block;
@@ -2567,7 +2561,7 @@ pre.cv-math-source {
      so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. A look
      may give arrivals their own step (--cmux-motion-arrive, 0 to 600 ms; 0 lands rows in place);
      off or reduced motion drops it (below), so the host's clock rules again. */
-  --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms)));
+  --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms))); /* motion-allow: a look's own arrive step, falling back to the scale */
   /* Never a size container (nor .acpmux-stage above it): WebKit re-resolves a size container's whole
      subtree on every width change, so a pane drag restyled every mounted row each step (23 ms a step at
      2000 turns, 2 ms without; Leo, 2026-11-29: "we don't fucking adjust fast like Claude Code does when
@@ -5400,11 +5394,6 @@ button.cv-video-frames__frame:focus-visible {
   margin-inline-start: calc(0.3em - var(--cv-tool-gap));
   white-space: nowrap;
 }
-/* A tag reads as one, "Failed", while its text stays the row's word ("failed") for Find and copy. */
-.cv-command > .cv-command__failed::first-letter,
-.cv-tool > .cv-tool__failed:not(.cv-tool__icon)::first-letter {
-  text-transform: uppercase;
-}
 /* "Background command completed" muted, then what the command did in the transcript's ink, as
    Claude Code desktop notes a background command's end (CommandRow.tsx, BackgroundTaskNote.tsx). */
 :is(.cv-command__title, .cv-bgtask__title) {
@@ -5781,6 +5770,11 @@ button.cv-video-frames__frame:focus-visible {
   padding-inline: var(--ds-space-1);
   border-radius: 6px;
   white-space: nowrap;
+  /* One line, never two: its box is the one line model.ts places (`lineRow()`), so a line with actions
+     (DisclosureRow.tsx `fit`, a `.cv-fit-row` that wraps, cardFit.css) never puts its words on a second
+     line under a long sender, out of the box and over the next row (Leo, 2026-11-29: "ok so failed
+     tasks make overlays we need to help this"). The sender gives way instead, cut by its ellipsis. */
+  flex-wrap: nowrap;
   user-select: none;
 }
 /* No plate under the line on hover, as a sent message's and a tool's line have none (cmux#28113
@@ -5864,6 +5858,15 @@ button.cv-video-frames__frame:focus-visible {
   max-width: 100%;
   height: var(--cv-message-line);
   gap: var(--cv-row-icon-gap);
+}
+/* Beside the line's toggle, the sender shrinks at 1. The toggle's basis is 0 and its floor is 8em
+   (DisclosureRow.css), so once that floor holds it, the sender is all that is left to shrink. Flex
+   gives the shrinking items only their factors' sum of the overflow when that sum is under 1, so at
+   0.0001 the sender kept its whole name and ran the title off the line's end (Leo, 2026-11-29: "ok
+   so failed tasks make overlays we need to help this"). The toggle has no basis to shrink, so this
+   cuts the name only when the line is full. */
+.cv-received > .cv-disclosure__line > .cv-received__sender {
+  flex-shrink: 1;
 }
 .cv-received__mark {
   display: inline-flex;
@@ -6648,7 +6651,7 @@ a.cv-sha:focus-visible {
   color: var(--cv-footer-ink);
 }
 /* Continue is a labelled button (its own width, .cv-turn-continue below) and keeps its small arrow. */
-.cv-turn-actions:not(.cv-turn-actions--empty) .cv-iconbtn:not(.cv-turn-retry-menu, .cv-turn-continue, .cv-turn-try-another) {
+.cv-turn-actions:not(.cv-turn-actions--empty) .cv-iconbtn:not(.cv-turn-retry-menu, .cv-turn-continue) {
   width: var(--cv-footer-button);
 }
 .cv-turn-actions:not(.cv-turn-actions--empty) .cv-message-footer-row .cv-iconbtn:not(.cv-turn-continue, .cv-turn-retry-menu) > svg {
@@ -6719,6 +6722,11 @@ a.cv-sha:focus-visible {
   height: 20px;
   border-radius: var(--ds-radius-control);
 }
+/* A user row's Edit or Fork before its turn ends (UserBubble.tsx ReservedAction): its box only. */
+.cv-iconbtn--reserved {
+  visibility: hidden;
+  pointer-events: none;
+}
 /* Continue on a stopped last turn (TurnRows.tsx): a quiet text button with the footer's icon-button
    hover pill, its label then an arrow. */
 .cv-turn-actions .cv-iconbtn.cv-turn-continue {
@@ -6729,13 +6737,6 @@ a.cv-sha:focus-visible {
   margin-inline-start: -2px;
   font-size: var(--text-caption);
   letter-spacing: var(--text-caption--letter-spacing);
-  white-space: nowrap;
-}
-/* Try another approach (a Cloud chat's latest turn) is a labelled button too: its own width, never
-   the 24 square the icon buttons take, so its label never runs over Copy, Fork or Pin. */
-.cv-turn-actions .cv-iconbtn.cv-turn-try-another {
-  width: auto;
-  padding-inline: calc(var(--ds-space-1) * 1.5);
   white-space: nowrap;
 }
 /* A stopped turn's one muted word (TurnRows.tsx `stoppedWord`), in the time's caption size and the
@@ -7271,6 +7272,29 @@ a.cv-sha:focus-visible {
     opacity: 1;
   }
 }
+/* `cv-enter` at its ease-out (cubic-bezier(0, 0, 0.58, 1)) values, three jumps between each: a streamed
+   block's entrance (`.cv-enter` below says why stepped). */
+@keyframes cv-enter-stepped {
+  0% {
+    opacity: 0;
+    animation-timing-function: steps(3, end);
+  }
+  25% {
+    opacity: 0.378;
+    animation-timing-function: steps(3, end);
+  }
+  50% {
+    opacity: 0.685;
+    animation-timing-function: steps(3, end);
+  }
+  75% {
+    opacity: 0.907;
+    animation-timing-function: steps(3, end);
+  }
+  100% {
+    opacity: 1;
+  }
+}
 /* The recap card's live entrances (the rules under prefers-reduced-motion: no-preference). */
 @keyframes cv-recap-rise {
   from {
@@ -7321,8 +7345,21 @@ a.cv-sha:focus-visible {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* A streamed block's entrance (Markdown.tsx `enter`) holds nothing once it ends (backwards, not
+     both): its end, opacity 1, is the block's own rest. With `both` every block that streamed in kept a
+     finished animation in effect for the life of the reply (52 in one composer-typing L1 run, all of
+     them 0 ms under the minimal motion), and WebKit resolved each of them on every style pass of the
+     streaming reply: a key typed under the stream painted in 36 to 38 ms at p95 against 16 at rest
+     (Leo: "improve performance (chat, everything related)"). The fresh words and a table's rows below
+     end the same way. */
+  /* Stepped, not smooth: while a smooth fade of a streamed block ran, WebKit spent a key typed in the
+     composer 6 ms more to paint (composer-typing L1 webkit, to_paint p95 32 -> 26; L3, 100k rows,
+     31 -> 25.5), and a reply starts a block about every 300 ms. Any jump timing kept that cost off,
+     3 to 5 steps alike, so the fade takes 12: the ease-out curve's own values at each quarter, three
+     steps in each, frame-paced at the arrival's 180 ms (Leo: "improve performance (chat, everything
+     related)"). */
   .cv-enter {
-    animation: cv-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) both;
+    animation: cv-enter-stepped var(--agent-motion-arrive, 80ms) linear backwards;
   }
   /* A row's entry holds nothing once it ends (backwards, not both): its end is the row's own rest
      (opacity 1, no translate), and a translate held past it would win over the one a row's glide
@@ -7334,7 +7371,7 @@ a.cv-sha:focus-visible {
      visible transcript when a subagent or command arrives; the row's measured box is already in
      the layout, so only its ink fades in. Message rows keep their dedicated presentation motion. */
   .acpmux-row.acpmux-row--enter:not(.acpmux-user):not(.acpmux-assistant) {
-    animation: cv-enter-fade var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) both;
+    animation: cv-enter-fade var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) backwards;
   }
   /* A call's row arriving while the live line hands its words over (Thinking.tsx `useRoll`) waits
      the roll out, so the call's name leaves the line before it lands in its row, never drawn twice
@@ -7385,8 +7422,12 @@ a.cv-sha:focus-visible {
     animation: cv-recap-bead var(--agent-motion-move, 180ms) var(--agent-ease-out, ease-out) 0s both;
     transform-origin: 50% 0;
   }
+  /* Backwards, not both: every message row has one, so with `both` every prompt and reply ever drawn
+     kept a finished opacity animation in effect (114 in one composer-typing L1 run), each resolved
+     again on every style pass while a reply streams, which held WebKit's typed key behind the stream.
+     The fade ends at opacity 1, the row's own rest, so nothing on screen changes. */
   .acpmux-row__message-presentation {
-    animation: cv-message-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) both;
+    animation: cv-message-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) backwards;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -7394,7 +7435,7 @@ a.cv-sha:focus-visible {
   .acpmux-row--enter,
   /* An arriving prompt or reply (acpmux-row--message-enter) fades too, with no reveal or rise. */
   .acpmux-row--message-enter .acpmux-row__message-presentation {
-    animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) both;
+    animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) backwards;
   }
   /* A sent prompt, its pictures and the thinking row that came with it are in place at once, never
      the ordinary fade (Leo 2026-11-11: "that slow settle animation is just so bad. Like, just do
@@ -7476,11 +7517,11 @@ a.cv-sha:focus-visible {
      being sent takes the send's clock; a picture drawn again in an older prompt fades on the
      ordinary one. */
   .cv-user .cv-enter {
-    animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) both;
+    animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) backwards;
   }
   .acpmux-user.acpmux-row--message-enter .cv-user .cv-enter {
     animation: cv-enter-fade var(--agent-motion-send-fade, var(--agent-motion-send, 180ms)) var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1))
-      both;
+      backwards;
   }
   /* Backwards fill only: the clip is the entrance's, and once it ends the bubble draws unclipped. */
   .acpmux-user.acpmux-row--message-enter .cv-user__bubble {
@@ -7490,7 +7531,7 @@ a.cv-sha:focus-visible {
   /* The text comes in a beat behind the bubble's edge, so no letter shows cut at the edge. */
   .acpmux-user.acpmux-row--message-enter .cv-user__bubble > * {
     animation: cv-message-enter calc(var(--agent-motion-send-fade, var(--agent-motion-send, 180ms)) * 0.7)
-      var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--agent-motion-send, 180ms) * 0.3) both;
+      var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--agent-motion-send, 180ms) * 0.3) backwards;
   }
   [data-send-entrance="grow"] .acpmux-user.acpmux-row--message-enter .cv-user__bubble {
     transform-origin: right bottom;
@@ -7661,18 +7702,41 @@ a.cv-sha:focus-visible {
 }
 /* Opacity only, so it runs under Reduce Motion too (desktop.css exempts it). */
 .cv-code-handoff.is-fading .cv-code-handoff__real {
-  animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) both;
+  animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) backwards;
 }
 
-/* R104: the newest revealed characters fade in (RevealedMarkdown); opacity only, on the
- * compositor. The text holds its final layout while transparent, so no line ever reflows (Leo,
+/* R104: the newest revealed characters fade in (RevealedMarkdown): their ink goes from clear to the
+ * text's own colour. The text holds its final layout while clear, so no line ever reflows (Leo,
  * 2026-11-03: "hey even u have that text fading in! i want that..."). One of the host's fade-in steps
  * (120 ms): three (360 ms) left the newest words faint a third of a second behind the stream, which
  * read as lag (Leo, 2026-11-09: "thinking, tool calls, etc... cannot lag nor can they take long").
- * A zero token (motion off, the minimal motion under load) makes it zero. */
+ * A zero token (motion off, the minimal motion under load) makes it zero.
+ * Unless a look sets its curve (--cmux-ease-stream, else its --cmux-ease-out), the fade jumps through its
+ * ease-out (cubic-bezier(0, 0, 0.58, 1)) values at each eighth instead of easing smoothly: with a reply
+ * streaming 60 chunks a second several word fades are always running, and a smooth one WebKit repaints
+ * every frame, which kept a key typed in the composer from its frame (composer-typing L1 webkit,
+ * keydown to frame p95 23 -> 18.5 ms over 6 runs, noise 2; Leo: "improve performance (chat, everything
+ * related)"). Eight steps over 120 ms is one a frame at 60 Hz, so the fade reads the same.
+ * The fade is drawn in the colour, not in opacity: an opacity below 1 makes WebKit paint each fading span
+ * into its own group, and a streaming reply always has several, which still cost a key typed in the
+ * composer its frame. The same fade drawn as ink costs nothing more than the text it paints
+ * (composer-typing L1 webkit, keydown to paint p95: opacity 25-26 ms, ink 19-20 ms, no fade 18-19 ms,
+ * 3 runs each, noise 24-26). The look's --cmux-motion-stream and --cmux-ease-stream time it as before. */
+@keyframes cv-fresh-ink {
+  from {
+    color: transparent;
+  }
+}
 .cv-fresh {
-  animation: cv-enter-fade var(--cmux-motion-stream, var(--agent-motion-in, 120ms)) /* motion-allow: the look sets the word fade (cmux.agentPane.style/1, #62388); unset, the micro step */
-    var(--cmux-ease-stream, var(--agent-ease-out, ease-out)) both;
+  animation: cv-fresh-ink var(--cmux-motion-stream, var(--agent-motion-in, 120ms)) /* motion-allow: the look sets the word fade (cmux.agentPane.style/1, #62388); unset, the micro step */
+    var(
+      --cmux-ease-stream,
+      var(
+        --cmux-ease-out,
+        linear(0 0%, 0 12.5%, 0.189 12.5%, 0.189 25%, 0.378 25%, 0.378 37.5%, 0.532 37.5%, 0.532 50%, 0.685 50%, 0.685 62.5%, 0.796 62.5%, 0.796 75%, 0.907 75%, 0.907 87.5%, 0.954 87.5%, 0.954 100%, 1 100%)
+      )
+    )
+    backwards;
 }
 
 /* Footnotes (Markdown.tsx): a superscript number that scrolls to its note, and the notes
@@ -7904,7 +7968,7 @@ a.cv-sha:focus-visible {
   box-sizing: border-box;
   padding: 4px 4px 4px var(--ds-space-3);
   border-radius: calc(var(--ds-radius-control) + 4px);
-  box-shadow: var(--ui-popup-drop, 0 4px 16px rgb(0 0 0 / 25%));
+  box-shadow: var(--ui-popup-shadow, 0 4px 16px rgb(0 0 0 / 25%));
 }
 .acpmux-image-lightbox .acpmux-image-viewer-title {
   flex: 0 1 auto;
@@ -9161,9 +9225,14 @@ button.cv-user__file-open:focus-visible {
    Under a bubble it is laid in the turn gap with no layout height, a waiting steer's (Send now
    first) as a sent prompt's, so sending a steer moves nothing (#27580 left the steer's row in flow:
    the row lost 28px on send and the transcript shifted). A waiting prompt of images alone has no
-   bubble, so its row stays in flow (model.ts userMetaHeight). */
-.cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__actions,
-.cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__body > .cv-user__actions {
+   bubble, so its row stays in flow (model.ts userMetaHeight). A waiting steer's controls mark their
+   prompt `data-steer-pending` (PendingSteer.tsx) and a bubble comes before the row in its box: no
+   `:has()` here, which Chromium answered by restyling every prompt's row in the pane whenever the
+   rail under the transcript gained an entry, each older page of a scroll up. */
+.cv-user:not([data-steer-pending]) > .cv-user__actions,
+.cv-user > .cv-user__bubble ~ .cv-user__actions,
+.cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions,
+.cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions {
   position: absolute;
   right: calc(-1 * var(--cv-action-inset));
   top: calc(100% + (var(--grid-gap-turn) - var(--cv-meta-row)) / 2);
@@ -9173,8 +9242,10 @@ button.cv-user__file-open:focus-visible {
 /* Over the live line the gap is the block gap (24), not the turn gap (transcriptGrid.ts waiting
    rule), so the row is centred in that: its 28 hit box overhangs the gap by 2 on each side
    (grid.md Rule 6 allows 6), and its 16 glyphs keep 4 to the bubble and 4 to the live line. */
-article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__actions,
-article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__body > .cv-user__actions {
+article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__actions,
+article.acpmux-row--before-indicator .cv-user > .cv-user__bubble ~ .cv-user__actions,
+article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions,
+article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions {
   top: calc(100% + (var(--grid-gap-block) - var(--cv-meta-row)) / 2);
 }
 /* A person's own message right over another of theirs: the two stick together, the footer gap apart
@@ -9185,8 +9256,10 @@ article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), 
   .cv-user__bubble {
     anchor-name: --cv-user-bubble;
   }
-  article.acpmux-row--before-own-message .cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__actions,
-  article.acpmux-row--before-own-message .cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__body > .cv-user__actions {
+  article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__actions,
+  article.acpmux-row--before-own-message .cv-user > .cv-user__bubble ~ .cv-user__actions,
+  article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions,
+  article.acpmux-row--before-own-message .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions {
     position-anchor: --cv-user-bubble;
     top: auto;
     bottom: anchor(bottom);
@@ -9366,12 +9439,6 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   min-width: 0;
   height: 100%;
   cursor: default;
-}
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
-   OVER A PICTURE): "Working for" read 4.39:1. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-worked__toggle {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
 }
 /* The label and its chevron, hugging (#55615), and an unseen copy of them at the widest time in the
    same cell: the cell is as wide as the wider, so the slack while the seconds tick sits after the

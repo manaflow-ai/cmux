@@ -12,7 +12,8 @@ import type { Root } from "react-dom/client";
 import type { PageClient } from "../src/pages/shared/pageClient";
 import type { IndexEntry, ReleaseNotes } from "../src/pages/changelog/types";
 import type { UpdateHighlights } from "../src/pages/changelog/updateHighlights";
-import { rowRenders } from "./support/commitRenders";
+import { importWithDom } from "./support/importWithDom";
+const { rowRenders } = await importWithDom(() => import("./support/commitRenders"));
 import { teardownDom } from "./support/domTeardown";
 
 /// Each day's date drawn, by date.

@@ -1823,7 +1823,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
         # gateway label since cmux#68646 (no variable picks it), so no mini's reused workspace reaches them either.
         self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile",
                                            "fast-tier", "fast-tier-fleet-mac", "generated-files",
-                                           "release-compile", "swift-canary", "swift-test"])
+                                           "release-compile", "release-compile-fleet", "swift-canary", "swift-test"])
 
 
 
@@ -3280,7 +3280,7 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                                  "ubuntu-24.04")
                 fork_pr = self.context(**{"github.event.pull_request.head.repo.full_name": "someone/cmux"})
                 self.assertEqual(evaluate(runs_on, fork_pr), "ubuntu-24.04")
-        self.assertEqual(evaluate(str(jobs[JOB]["timeout-minutes"]), self.context()), 20)
+        self.assertEqual(evaluate(str(jobs[JOB]["timeout-minutes"]), self.context()), 30)
 
 
 class ReleaseCompileOnCmuxNextSwiftPullRequests(unittest.TestCase):

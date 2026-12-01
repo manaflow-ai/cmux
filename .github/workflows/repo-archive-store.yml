@@ -40,6 +40,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/repo-archive-store-bucket.py
             scripts/ci/deadline_http.py
             .gitmodules
