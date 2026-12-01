@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! Component benches (`#[ignore]`) for acpmux session reads, at 5 and at 500
 //! chats (a dogfood daemon held 524 on 2026-11-19), 90% of them closed, each with a session.json
 //! shaped like a real one (about 5 KB: agent info, capabilities, modes, config options, models,

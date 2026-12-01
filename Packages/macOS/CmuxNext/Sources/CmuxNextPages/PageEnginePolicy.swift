@@ -48,6 +48,8 @@ public nonisolated struct PageEnginePolicy: Sendable, Hashable {
         guard preference == .chromium else { return .webKit(.personChoseWebKit) }
         let blocker = options.chromiumAgentChat && page.chromiumBlocker == .agentChat ? nil : page.chromiumBlocker
         if let reason = blocker ?? options.requiresWebKit { return .webKit(reason) }
+        // Chromium's page window refuses click-through (``PageWebKitReason/firstClick``).
+        if options.acceptsFirstMouse { return .webKit(.firstClick) }
         guard !liveWebOverride else { return .webKit(.liveWebOverride) }
         guard chromiumAvailable else { return .webKit(.chromiumUnavailable) }
         guard chromiumServes else { return .webKit(.notServedByChromium) }

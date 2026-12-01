@@ -45,6 +45,9 @@ public nonisolated protocol AgentSessionRemoteClient: Sendable {
     func typing(_ on: Bool) async throws
     /// Whether the person's window shows the chat now (`agent-session-presence-v1`).
     func view(_ visible: Bool) async throws
+    /// The person's attention state and last on-screen sequence when supported by the owning
+    /// daemon (`agent-session-attention-v1`). The default keeps older clients visible-only.
+    func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws
     /// The person's model, mode and option picks for the chat (`agent-session-settings-v1`):
     /// acpmux's `session/set_model`, `session/set_mode` and `session/set_config_option` on that
     /// machine, answered as acpmux answers them (a config option answers `{configOptions}`).
@@ -64,6 +67,15 @@ public nonisolated protocol AgentSessionRemoteClient: Sendable {
     /// The composer's `/btw <question>` on that machine (`agent-session-btw-v1`): acpmux's inline
     /// side question about the chat, `{text}` or `{refused: {reason}}`.
     func btw(_ question: String) async throws -> Data
+    /// Whether that machine's daemon forks this chat through a turn there (`agent-session-fork-v1`).
+    func servesFork() async -> Bool
+    /// Whether that machine's daemon also forks this chat as it is now (`agent-session-fork-live-v1`).
+    func servesLiveFork() async -> Bool
+    /// Fork from here and Fork Conversation (`agent-session-fork-v1`): that machine's acpmux forks
+    /// this chat through the turn `throughSeq` ends, or as it is now with `throughSeq` nil
+    /// (`agent-session-fork-live-v1`), leaving it as it is. Answers `{sessionId}`: the fork's id on
+    /// that machine.
+    func fork(throughSeq: Int?) async throws -> Data
     /// Whether that machine's daemon opens a side chat of this chat there (`agent-session-side-v1`).
     func servesSide() async -> Bool
     /// New side chat and `/side [prompt]` (`agent-session-side-v1`): that machine's acpmux forks
@@ -71,6 +83,9 @@ public nonisolated protocol AgentSessionRemoteClient: Sendable {
     /// `prompt`. Answers `{sessionId, prompted, notSent?}`: the side chat's id on that machine, and
     /// why acpmux did not take `prompt` when it did not.
     func side(throughSeq: Int?, prompt: String?, promptID: String) async throws -> Data
+    /// The app's answer to a call an agent in the chat made on that machine (`.hostCall`,
+    /// `agent-session-host-call-v1`, cmux#66086): `result` (JSON) or a refusal's code and message.
+    func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws
 }
 
 extension AgentSessionRemoteClient {
@@ -96,6 +111,9 @@ extension AgentSessionRemoteClient {
     /// A daemon without `agent-session-presence-v1` shows no one: typing and view go nowhere.
     public func typing(_ on: Bool) async throws {}
     public func view(_ visible: Bool) async throws {}
+    public func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws {
+        try await view(visible)
+    }
     /// A daemon without `agent-session-settings-v1` changes nothing: the pick says so.
     public func setModel(_ modelId: String) async throws -> Data { throw Self.settingsUnsupported }
     public func setMode(_ modeId: String) async throws -> Data { throw Self.settingsUnsupported }
@@ -115,6 +133,12 @@ extension AgentSessionRemoteClient {
     }
     /// A daemon without `agent-session-login-v1` offers no sign-in.
     public func servesLogin() async -> Bool { false }
+    /// A daemon without `agent-session-fork-v1` forks nothing there.
+    public func servesFork() async -> Bool { false }
+    public func servesLiveFork() async -> Bool { false }
+    public func fork(throughSeq: Int?) async throws -> Data {
+        throw AgentSessionRemoteError(code: "agent_session.fork_unsupported", message: "Update cmux on that machine to fork this chat there.")
+    }
     /// A daemon without `agent-session-side-v1` opens no side chat there.
     public func servesSide() async -> Bool { false }
     public func side(throughSeq: Int?, prompt: String?, promptID: String) async throws -> Data {
@@ -123,6 +147,8 @@ extension AgentSessionRemoteClient {
     public func login(_ op: String, _ fields: [String: String]) async throws -> Data {
         Data(#"{"refused":{"reason":"unsupported"}}"#.utf8)
     }
+    /// A daemon without `agent-session-host-call-v1` sends no call to answer.
+    public func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws {}
     /// A daemon without `agent-session-btw-v1` asks no side question.
     public func btw(_ question: String) async throws -> Data {
         throw AgentSessionRemoteError(code: "agent_session.btw_unsupported", message: "Update cmux on that machine to ask a side question here.")
@@ -143,16 +169,20 @@ public nonisolated struct AgentSessionPage: Sendable, Equatable {
     public var beforeSeq: UInt64?
     public var limit: Int?
     public var kinds: [String]?
+    /// The page's byte budget (the pane's `maxBytes`), sent where the daemon serves
+    /// `agent-session-page-bytes-v1`; nil leaves acpmux's default.
+    public var maxBytes: Int?
     /// The page's `_acpmux/watch` read: the wire answers it as a sessions list, so the page never
     /// gets its records. Never sent to the daemon.
     public var listing: Bool
 
     public init(afterSeq: UInt64? = nil, beforeSeq: UInt64? = nil, limit: Int? = nil, kinds: [String]? = nil,
-                listing: Bool = false) {
+                maxBytes: Int? = nil, listing: Bool = false) {
         self.afterSeq = afterSeq
         self.beforeSeq = beforeSeq
         self.limit = limit
         self.kinds = kinds
+        self.maxBytes = maxBytes
         self.listing = listing
     }
 }
@@ -167,6 +197,10 @@ public nonisolated enum AgentSessionRemoteEvent: Sendable, Equatable {
     case changed(Data)
     /// Who is in the chat now (`_acpmux/presence` params, the whole set on every change).
     case presence(Data)
+    /// An agent in the chat asks this app for one operation on the chat's own place here
+    /// (`{callId, operation, params}`, `agent-session-host-call-v1`, cmux#66086); the wire checks
+    /// it against ``CloudCallerPolicy`` and answers with ``AgentSessionRemoteClient/hostReply``.
+    case hostCall(Data)
     /// The attachment ended (`lagged`, `overflow`, `acpmux_closed`, `detached`, or the daemon
     /// connection dropped); the page reconnects and replays from the newest seq it holds.
     case closed(String)
