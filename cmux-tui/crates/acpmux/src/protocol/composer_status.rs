@@ -370,7 +370,7 @@ pub fn machine_link_item(
     use MachineLink::*;
     let kind = StatusKind::MachineLink;
     let (level, words, action) = match link {
-        Connected | Paused => return None,
+        Connected | Paused | Idle => return None,
         _ if removed => (StatusLevel::Attention, "removed".to_owned(), None),
         Connecting | Reconnecting | Degraded | Restarting => return None,
         Offline => {
@@ -522,6 +522,6 @@ pub fn composer_status(facts: &SessionFacts<'_>) -> ComposerStatus {
     ComposerStatus { items, facts: out }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "composer_status_tests.rs"]
 mod tests;

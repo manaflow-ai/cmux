@@ -134,7 +134,7 @@ await requireBrowserLane("background-tasks-drill-perf.test.ts", async () => {
     const page = await open("alone");
     const panel = await sample(
       page,
-      ".acpmux-bg__group .acpmux-bg__name:not(:disabled)",
+      '.acpmux-bg__row[data-kind="agent"] > .acpmux-bg__row-open:not(:disabled)',
       ".acpmux-bg__transcript [data-row-id]",
       ".acpmux-bg__head button",
     );

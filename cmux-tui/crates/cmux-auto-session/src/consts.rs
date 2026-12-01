@@ -12,6 +12,14 @@ pub const RENEW_MS: u64 = 10_000;
 /// takeover p50/p95 unchanged.
 pub const RENEW_RETRY_MS: u64 = 3_000;
 
+/// The longest a failed import waits before it is tried again. The first retry is at the next
+/// tick, as before; each failure after it doubles the wait from [`RENEW_MS`] up to this. An
+/// import that can never finish (a base commit the remote does not have, a deleted branch, a
+/// session that cannot start after a good clone) cost a mirror fetch or a whole clone of the
+/// repository every [`RENEW_MS`], per chat: 360 an hour, 16 with this. Local to this machine;
+/// the store does not know it.
+pub const IMPORT_RETRY_MAX_MS: u64 = 5 * 60_000;
+
 /// A renewal answered later than this after it was sent counts as slow (see
 /// [`RENEW_RETRY_MS`]).
 pub const RENEW_SLOW_MS: u64 = 2_000;
@@ -26,6 +34,11 @@ pub const SELF_STOP_MS: u64 = 35_000;
 /// A wish to move a chat by hand waits this long for its holder to give the chat. After it the
 /// store drops the wish and the chat stays where it is.
 pub const MOVE_MS: u64 = 120_000;
+
+/// A Cloud machine given a chat has this long to be heard from (a renewal, or an ack of the chat
+/// or of a message). After it the store gives the chat back to the laptop that stands by, or parks
+/// it, blocked `no_machine`: a machine that never came up does not keep a chat "resuming" for good.
+pub const ASSIGN_ACK_MS: u64 = 180_000;
 
 /// While a turn streams, a copy goes to the Cloud at most this often.
 pub const STREAM_COPY_MS: u64 = 5_000;

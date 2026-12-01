@@ -41,10 +41,16 @@ pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_AVATAR_BYTES: usize = 1024;
 /// The one `approval` value: the owner approves each of the person's prompts.
 pub const APPROVAL_OWNER: &str = "owner";
-/// A link guest's id: on no tailnet and with no account (`cmux-tui-core`
-/// `agent_session_shares.rs` binds `guest:<share_id>.<guest_id>`). Every prompt of theirs waits
-/// for the owner, `approval` or not: a guest's prompt never runs unapproved.
+/// The one guest role that runs without owner approval. This marker is stamped by the trusted
+/// sharing daemon for a named invite and is never accepted from a link URL or Web client.
+pub const DRIVE_ROLE: &str = "drive";
+/// The per-connection identity of a shared chat guest, including a named invitee.
 pub const GUEST_PREFIX: &str = "guest:";
+/// The `hold` value of a person's prompt to a chat that runs on its owner's own sign-in, with
+/// `cloud.autoCloud` on ([`on_owner_login`]).
+pub const OWNER_LOGIN: &str = "owner_login";
+/// What the person whose prompt waits on [`OWNER_LOGIN`] is told (`ownerLogin` on the answer).
+pub const OWNER_LOGIN_HINT: &str = "This chat runs on its owner's own sign-in, so the owner approves each of your messages. To drive a chat yourself, start your own Cloud chat with your own sign-in.";
 
 /// Whether `id` is a link guest's (`GUEST_PREFIX`).
 pub fn is_guest(id: &str) -> bool {
@@ -66,6 +72,9 @@ pub struct Author {
     pub avatar: Option<String>,
     /// `approval: "owner"`: each prompt waits for the owner's approval (`hub/queue_approve.rs`).
     pub awaits_owner: bool,
+    /// `hold: "owner_login"`: it waits because the chat runs on its owner's own sign-in
+    /// ([`on_owner_login`]).
+    pub owner_login: bool,
 }
 
 impl Author {
@@ -83,19 +92,86 @@ impl Author {
         }
         if self.awaits_owner {
             p.set("approval", json!(APPROVAL_OWNER));
+            if self.owner_login {
+                p.set("hold", json!(OWNER_LOGIN));
+            }
+        } else if is_guest(&self.id) {
+            p.set("role", json!(DRIVE_ROLE));
         }
         p
     }
 }
 
-/// Whether a prompt's provenance says each version of it waits for the owner (`approval`, or a
-/// link guest's `from`): an edit by its author waits again (`hub/queue_approve.rs`).
+/// A person's prompt with `cloud.autoCloud` on (cmuxterm-hq
+/// docs/findings/2026-11-29-autocloud-first-run-cases.md G5): a chat runs on its owner's own
+/// Claude or ChatGPT sign-in, which the plans allow for "ordinary, individual usage" only, so
+/// every other person's prompt waits for the owner, a member's and a Drive guest's too. The
+/// person still watches the chat; to drive one they start their own Cloud chat on their own agent
+/// VM with their own sign-in ([`OWNER_LOGIN_HINT`]). The platform's `CLOUD_CHATS_OWNER_ONLY`
+/// is the same rule for the prompts it carries (cmux-platform `Machines.ts`
+/// `machine.chat_owner_login`). `auto_cloud` is read only for a person's prompt; with it off
+/// nothing changes.
+pub fn on_owner_login(author: Option<Author>, auto_cloud: impl FnOnce() -> bool) -> Option<Author> {
+    let mut author = author?;
+    if !author.owner_login && auto_cloud() {
+        author.awaits_owner = true;
+        author.owner_login = true;
+    }
+    Some(author)
+}
+
+/// The author of a `session/prompt` that runs here: [`of_prompt`], held by [`on_owner_login`]
+/// when this machine's `cloud.autoCloud` is on.
+pub fn of_person_prompt(params: &Value) -> Result<Option<Author>, RpcError> {
+    Ok(on_owner_login(of_prompt(params)?, crate::fork_place::enabled))
+}
+
+/// How a prompt forwarded to a peer is held: `None` when it is not a person's prompt that waits
+/// for the owner, else `Some(owner_login)` ([`on_owner_login`], read with this machine's
+/// `cloud.autoCloud`). `server/peer_forward.rs` names the hold to the peer ([`mark_forward_hold`]).
+/// The second value is whether it is held at all.
+pub fn forward_hold(prompt: bool, params: &Value) -> Result<(Option<bool>, bool), RpcError> {
+    if !prompt {
+        return Ok((None, false));
+    }
+    let author = on_owner_login(author(params)?, crate::fork_place::enabled);
+    let hold = author.filter(|a| a.awaits_owner).map(|a| a.owner_login);
+    Ok((hold, hold.is_some()))
+}
+
+/// Names a held prompt's hold on the forwarded author: `approval: "owner"`, and
+/// `hold: "owner_login"` when the chat runs on its owner's own sign-in.
+pub fn mark_forward_hold(author: &mut serde_json::Map<String, Value>, hold: Option<bool>) {
+    author.insert("approval".into(), json!(APPROVAL_OWNER));
+    if hold == Some(true) {
+        author.insert("hold".into(), json!(OWNER_LOGIN));
+    }
+}
+
+/// Marks a queued prompt's answer as waiting for the owner, with [`OWNER_LOGIN_HINT`] when it
+/// waits because the chat runs on its owner's own sign-in (`hub/queue.rs`).
+pub fn mark_awaiting(accepted: &mut Value, provenance: Option<&Value>) {
+    accepted.set("awaitingOwner", json!(true));
+    if owner_login(provenance) {
+        accepted.set("ownerLogin", json!(OWNER_LOGIN_HINT));
+    }
+}
+
+/// Whether this version of the prompt needs approval, including after restore or a queue edit.
+/// Guest records without a Drive grant (including records from older builds) stay held.
 pub fn awaits_owner(provenance: Option<&Value>) -> bool {
     of_provenance(provenance).is_some_and(|from| {
-        is_guest(from)
-            || provenance.and_then(|p| p.get("approval")).and_then(Value::as_str)
-                == Some(APPROVAL_OWNER)
+        let field = |key: &str| provenance.and_then(|p| p.get(key)).and_then(Value::as_str);
+        field("approval") == Some(APPROVAL_OWNER)
+            || (is_guest(from) && field("role") != Some(DRIVE_ROLE))
     })
+}
+
+/// Whether a prompt's provenance waits because the chat runs on its owner's own sign-in
+/// ([`on_owner_login`]).
+pub fn owner_login(provenance: Option<&Value>) -> bool {
+    of_provenance(provenance).is_some()
+        && provenance.and_then(|p| p.get("hold")).and_then(Value::as_str) == Some(OWNER_LOGIN)
 }
 
 /// The `initialize` feature of a daemon that holds a prompt for the owner: a peer forwards one,
@@ -163,14 +239,21 @@ pub fn author(params: &Value) -> Result<Option<Author>, RpcError> {
         }
     };
     let required = |key: &str| field(key)?.ok_or_else(|| value_refused(key));
+    let id = required("id")?;
+    let drive = raw.get("role").and_then(Value::as_str) == Some(DRIVE_ROLE);
     let awaits_owner = match raw.get("approval") {
         None | Some(Value::Null) => false,
         Some(Value::String(value)) if value == APPROVAL_OWNER => true,
         _ => return Err(value_refused("approval")),
     };
-    let id = required("id")?;
-    // A link guest's prompt waits for the owner even when its sender left `approval` off.
-    let awaits_owner = awaits_owner || is_guest(&id);
+    // A forwarding daemon's owner-login hold (`on_owner_login`): it waits for the owner too.
+    let owner_login = match raw.get("hold") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(value)) if value == OWNER_LOGIN => true,
+        _ => return Err(value_refused("hold")),
+    };
+    // Only the daemon's explicit Drive grant exempts a guest from the default hold.
+    let awaits_owner = awaits_owner || owner_login || (is_guest(&id) && !drive);
     Ok(Some(Author {
         id,
         name: required("name")?,
@@ -178,6 +261,7 @@ pub fn author(params: &Value) -> Result<Option<Author>, RpcError> {
         node: field("node")?,
         avatar: field("avatar")?,
         awaits_owner,
+        owner_login,
     }))
 }
 
@@ -198,6 +282,7 @@ fn value_refused(key: &str) -> RpcError {
         "name" => format!("1 to {MAX_NAME_CHARS} characters"),
         "id" => format!("tailnet:<login>, user_<id> or guest:<id>, 1 to {MAX_FIELD_BYTES} bytes"),
         "approval" => format!("\"{APPROVAL_OWNER}\""),
+        "hold" => format!("\"{OWNER_LOGIN}\""),
         "avatar" => format!("an https:// URL, 9 to {MAX_AVATAR_BYTES} bytes"),
         _ => format!("1 to {MAX_FIELD_BYTES} bytes"),
     };
@@ -315,6 +400,6 @@ pub fn answered_by(device: Option<Value>, author: Option<&Author>) -> Option<Val
     Some(by)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "author_tests.rs"]
 mod tests;

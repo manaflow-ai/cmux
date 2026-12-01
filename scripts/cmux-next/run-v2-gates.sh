@@ -78,7 +78,11 @@ run_acpmux_test() {
 # line order. An unknown group or a line of another shape fails the script by name.
 # The script keeps to bash 3.2, a Mac's stock bash: no associative arrays.
 gates_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/v2-gates.d"
-gate_groups="book client core acpmux-lib tui-core-lib acpmux-v2-connection"
+# Groups run in this order. tui-core-lib goes last: from a cold target its build alone took 31 to
+# 35 minutes on a 4-CPU pool runner (runs 45275598234, 45363239143) for one row (7c), so when the
+# step's limit cuts the run it costs that row, not acpmux-v2-connection's five 4.x rows (Nov 24,
+# goal v2-gate-home-reports). acpmux-v2-connection follows acpmux-lib on the same gate profile.
+gate_groups="book client core acpmux-lib acpmux-v2-connection tui-core-lib"
 
 # Each group word and the runner it starts. A group's timing line is named by its word.
 gate_runner() {
@@ -195,10 +199,56 @@ tui_core_native_ready() {
   fi
 }
 
+# acpmux-lib builds one test shard at a time (crates/acpmux/build.rs `test_shards`). The lib test
+# rustc with every shard's test modules peaks past 19 GiB, and a 16 GiB runner killed it with
+# signal 9 before any gate ran, so its 27 marked gates reported no measure and the nightly went red
+# (run 46511824193, Nov 30). scripts/ci/acpmux-test-shards.py places each filter; a shard with a gate
+# builds with ACPMUX_TEST_SHARD set to it, then runs its filters. A filter that names no test is
+# said by name and runs nothing. A caller's ACPMUX_TEST_SHARD wins: one build, every filter.
+acpmux_lib_gates() {
+  if [[ -n ${ACPMUX_TEST_SHARD:-} ]]; then
+    run_gates acpmux-lib
+    return
+  fi
+  local line filters="" placed shard filter shards
+  for line in ${gate_lines[@]+"${gate_lines[@]}"}; do
+    if [[ ${line%% *} == acpmux-lib ]]; then filters="$filters ${line#* }"; fi
+  done
+  [[ -n $filters ]] || return 0
+  # shellcheck disable=SC2086 # the filters are words of [A-Za-z0-9_]
+  if ! placed=$(python3 -I "$gates_dir/../../ci/acpmux-test-shards.py" --each $filters); then
+    echo "v2 gates: acpmux-test-shards.py could not place the acpmux-lib gates; building every shard" >&2
+    run_gates acpmux-lib
+    return
+  fi
+  local saved=("${gate_lines[@]}") kept=()
+  for shard in hub server cli rest; do
+    kept=()
+    while IFS=$'\t' read -r filter shards; do
+      [[ ,$shards, == *",$shard,"* ]] && kept+=("acpmux-lib $filter")
+    done <<<"$placed"
+    ((${#kept[@]})) || continue
+    gate_lines=("${kept[@]}")
+    echo "v2 gates: acpmux-lib shard $shard:$(printf ' %s' "${kept[@]#acpmux-lib }")"
+    export ACPMUX_TEST_SHARD=$shard
+    run_gates acpmux-lib
+    unset ACPMUX_TEST_SHARD
+  done
+  gate_lines=("${saved[@]}")
+  while IFS=$'\t' read -r filter shards; do
+    [[ $shards == none ]] && printf 'v2 gates: acpmux-lib filter %s names no test; it did not run\n' "$filter" >&2
+  done <<<"$placed"
+  return 0
+}
+
 # A group's gates; tui-core-lib first gets or checks its native build inputs, once per run.
 group_gates() {
   if [[ $1 == tui-core-lib ]] && ! tui_core_native_ready; then
     failed=1
+    return
+  fi
+  if [[ $1 == acpmux-lib ]]; then
+    acpmux_lib_gates
     return
   fi
   run_gates "$1"
