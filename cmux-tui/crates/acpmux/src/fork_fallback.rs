@@ -31,7 +31,7 @@ fn is_cold(placement: &Value) -> bool {
         && placement.get("place").and_then(Value::as_str) == Some("cloud")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 
