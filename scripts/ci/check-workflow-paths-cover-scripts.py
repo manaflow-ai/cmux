@@ -4,7 +4,7 @@
 A workflow whose `push` trigger has a `paths:` (or `paths-ignore:`) filter runs on the base branch only for the files
 the filter admits. When a step runs a tracked script outside the filter, a fix to that script lands and never re-runs
 the workflow, so a red on the base stays up until something else touches a listed path (2026-11-29: #67615 fixed
-scripts/ci/r2-ephemeral-token.py, which `cmux-vmd host artifacts` runs, and feat-cmux-next stayed red for hours).
+scripts/ci/r2-ephemeral-token.py, which a publish workflow runs, and feat-cmux-next stayed red for hours).
 
 workflow_paths_cover_inputs.py follows the inputs of the *tests* a filtered event runs, and it leaves push-only
 filters out. This checks the other half: every tracked file a `push` event's step runs directly (a command's first
@@ -38,7 +38,7 @@ import workflow_paths_cover_inputs as w  # noqa: E402  (GitHub's paths glob and 
 
 RELEASE = re.compile(r"deploy|release|publish|rollout|graduate|roll|rebake|repin|shelf|signed")
 # A workflow whose own fix is in flight in another PR; drop the entry when that PR merges.
-PENDING = {".github/workflows/cmux-vmd-host-artifacts.yml": "#67815"}
+PENDING: dict[str, str] = {}
 
 
 def listed_reason(name: str, patterns: list[str]) -> str | None:
