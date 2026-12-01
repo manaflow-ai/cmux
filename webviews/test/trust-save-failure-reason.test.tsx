@@ -98,3 +98,22 @@ test("a save that failed with no message shows only the generic line", async () 
   expect(latest!.ask && "reason" in latest!.ask ? latest!.ask.reason : undefined).toBeUndefined();
   expect(host.querySelector(".acpmux-trust-ask [role=alert]")).toBeNull();
 });
+
+// Leo 2026-11-29 (screenshot of the card): "Couldn't save that. Try again. ... The folder
+// /home/cmux/.acpmux no longer exists. Pick another folder." with Trust folder / Not now, "this
+// weird thing happened". A folder that is gone can never be trusted: the card says only that,
+// with no Trust or Not now to press again.
+test("a save refused because the folder is gone says so and offers no Trust", async () => {
+  const gone = "/home/cmux/.acpmux";
+  const missing = Object.assign(new Error(`The folder ${gone} no longer exists. Pick another folder.`), {
+    code: "transport.path_invalid",
+    details: { reason: "path.missing", path: gone },
+  });
+  await act(async () => root.render(<Chat trust={refusingHost(missing)} key="gone" />));
+  await act(async () => latest!.trust());
+  expect(latest!.ask).toMatchObject({ state: "failed", gone: true });
+  const card = host.querySelector(".acpmux-trust-ask")!;
+  expect(card.textContent).toContain(`${gone} no longer exists`);
+  expect(card.textContent).not.toContain("Couldn't save that");
+  expect(card.querySelectorAll("button").length).toBe(0);
+});

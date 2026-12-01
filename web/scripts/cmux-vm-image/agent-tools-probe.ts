@@ -36,7 +36,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEVBOX_WORK_HOME, DEVBOX_WORK_USER } from "../../services/vms/images/workUser";
+import { DEVBOX_WORK_HOME, DEVBOX_WORK_USER } from "../../services/vms/workUser";
 import { A11Y_TEMPLATE_UNIT, A11Y_UNIT, AGENT_DISPLAY, AGENT_DISPLAY_SIZE, AGENT_TOOLS_BIN, CUA_REFUSE_DIR, DESKTOP_CHECK_SCRIPT, DESKTOP_CHECK_SECONDS, DESKTOP_SESSION_UNIT, DESKTOP_STARTER, AGENT_XAUTHORITY, CUA_UNIT, DISPLAY_TEMPLATE_UNIT, DISPLAY_UNIT, NO_NEW_PRIVS_ENV, RD_HOST_DIR, RD_PEER_UID, RD_RUN_DIR, RD_SOCKET, RD_SOCKET_UNIT, RD_START_SCRIPT, RD_UNIT, RD_USER, RD_XAUTHORITY, WORK_USER_CMUX_JSON } from "./agent-tools";
 import { createVm, deleteVm, firstExec, freestyleClient, Ledger, run, type Vm } from "./guest";
 import { BROWSER_CHECKS, checkRegressionGate, ensureOutputFile, harnessEnsureScript, LIVE_FAILING_FILE, liveBootImage, liveFailingLines, pickerHarnesses, regressionGate } from "./harness-gate";
@@ -95,7 +95,8 @@ export function attachedComputerUse(servers: readonly RecordedServer[]): { name:
 
 /**
  * Problems with the `cmux` server of the default launch: acpmux (#48374) serves it from the daemon's
- * MCP gateway as loopback HTTP (`/mcp/<session>/tools`); a stdio `cmux` from the tool dir is also right
+ * MCP gateway as loopback HTTP (`/mcp/<session>`, or its `/tools` and `/tools/<server>` endpoints, mcp_gateway.rs);
+ * a stdio `cmux` from the tool dir is also right
  * (an acpmux without the gateway). Empty when it is attached one of those ways.
  */
 export function gatewayProblems(servers: readonly RecordedServer[]): string[] {
@@ -110,16 +111,20 @@ export function gatewayProblems(servers: readonly RecordedServer[]): string[] {
   }
   const problems: string[] = [];
   if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) problems.push(`cmux url ${cmux.url} is not loopback`);
-  if (!/^\/mcp\/[^/]+\/tools$/.test(url.pathname)) problems.push(`cmux url ${cmux.url} is not a gateway tool endpoint`);
+  if (!/^\/mcp\/[^/]+(\/tools(\/[^/]+)?)?$/.test(url.pathname)) problems.push(`cmux url ${cmux.url} is not a gateway tool endpoint`);
   return problems;
 }
 
 /**
  * Tools of a Computer Use server that would record video or install software: role cua-video (ffmpeg,
- * libx264) stays off on cmux machines, so CU_SERVER must list none.
+ * libx264) stays off on cmux machines, so CU_SERVER must list none. One exception: cmux-computer-use's
+ * `record` tool (#50070) encodes with the desktop's own H.264 encoder, which only the macOS worker has, so
+ * on a cmux machine it is listed but refused. It passes when `recordCall` (the probe's call to it) was
+ * refused as unsupported.
  */
-export function videoToolProblems(tools: readonly string[]): string[] {
-  return tools.filter((t) => /ffmpeg|video|record|install/i.test(t)).map((t) => `lists ${t}`);
+export function videoToolProblems(tools: readonly string[], recordCall?: { isError: boolean; text: string }): string[] {
+  const recordRefused = recordCall !== undefined && recordCall.isError && /unsupported|H\.264 encoder/i.test(recordCall.text);
+  return tools.filter((t) => /ffmpeg|video|record|install/i.test(t) && !(t === "record" && recordRefused)).map((t) => `lists ${t}`);
 }
 /**
  * The tools server NAME must list, as acpmux launched it (`args`). In code mode (no `--all-tools`, acpmux
@@ -171,13 +176,22 @@ export function agentStepPlan(options: Pick<ProbeOptions, "modelRoute" | "vmId">
   return { run: false, status: "UNVERIFIED", reason: "no model route: a raw clone has no coderouter edge and the probe takes no credential; the tools acpmux attaches are checked without a model" };
 }
 
-/** A `claude` stand-in that appends its command line (one argument per line, then RECORD_END) to `out`. */
+/**
+ * A `claude` stand-in that appends its command line (one argument per line, then RECORD_END) to `out`.
+ * acpmux starts claude more than once at a time (the session, and live_models/claude.rs's `-p` model list
+ * beside it), so each launch is built in its own file and appended with one write: in roll 45906244147 the
+ * printf-per-line appends of the session and a model-list launch interleaved, the session's record lost
+ * its MCP_CONFIG_LINE to the next record, and the probe read no servers at all.
+ */
 export function recorderScript(out: string): string {
   return [
     "#!/bin/sh",
     "# cmux agent tools probe: records the launch acpmux makes; calls no model.",
     // acpmux passes --mcp-config as a 0600 file it deletes when the session ends: keep its JSON (one line) too.
-    `{ cfg=; prev=; for a in "$@"; do printf '%s\\n' "$a"; [ "$prev" = --mcp-config ] && cfg="$a"; prev="$a"; done; if [ -n "$cfg" ] && [ -f "$cfg" ]; then printf '${MCP_CONFIG_LINE}%s\\n' "$(tr -d '\\n' < "$cfg")"; fi; printf '\\036\\n'; } >> ${sq(out)}`,
+    // acpmux starts its model listing (live_models) beside the chat's launch: each launch's record is built in its
+    // own file and appended in one write, so two launches never interleave their lines (roll 45906244147's
+    // attempt 2 had the chat's arguments and a model listing's in one record).
+    `rec=${sq(out)}.$$; { cfg=; prev=; for a in "$@"; do printf '%s\\n' "$a"; [ "$prev" = --mcp-config ] && cfg="$a"; prev="$a"; done; if [ -n "$cfg" ] && [ -f "$cfg" ]; then printf '${MCP_CONFIG_LINE}%s\\n' "$(tr -d '\\n' < "$cfg")"; fi; printf '\\036\\n'; } > "$rec"; cat "$rec" >> ${sq(out)}; rm -f "$rec"`,
     `if [ "\${1:-}" = --version ]; then echo "2.1.267 (Claude Code)"; exit 0; fi`,
     `echo "cmux agent tools probe: recorder, no model" >&2`,
     "exit 3",
@@ -188,10 +202,15 @@ export function recorderScript(out: string): string {
 /** A server of the launch: a stdio command, or (`url`) an HTTP server such as acpmux's gateway, with no command. */
 export type RecordedServer = { name: string; command: string; args: string[]; env: Record<string, string>; url?: string };
 
-/** The last recorded launch that carries `--mcp-config`: its servers and its `--plugin-dir`. */
+/**
+ * The last recorded chat launch that carries `--mcp-config`: its servers and its `--plugin-dir`. acpmux's model
+ * listing (live_models/claude.rs) passes an empty inline `--mcp-config` under `--strict-mcp-config` and can start
+ * after the chat's launch (roll 45890407908's gateway leg), so a `--strict-mcp-config` launch is never the chat's:
+ * acpmux gives such a launch no tools (agent_tools.rs `left_out`).
+ */
 export function parseRecordedLaunch(text: string): { servers: RecordedServer[]; pluginDir?: string } {
   const launches = text.split(`${RECORD_END}\n`).map((block) => block.split("\n").filter((line, i, all) => i < all.length - 1 || line !== ""));
-  const launch = launches.reverse().find((args) => args.includes("--mcp-config"));
+  const launch = launches.reverse().find((args) => args.includes("--mcp-config") && !args.includes("--strict-mcp-config"));
   if (!launch) return { servers: [] };
   // The value is a file path (acpmux writes the config to a 0600 file); an inline JSON value is read as it is.
   const value = launch[launch.indexOf("--mcp-config") + 1] ?? "";
@@ -213,8 +232,10 @@ export function parseRecordedLaunch(text: string): { servers: RecordedServer[]; 
 /**
  * MCP client over stdio (python3 on the image): starts one server from a spec file, initializes,
  * lists tools, runs `before_calls` (a shell command), makes `calls`, and writes a JSON report.
- * A call `{shell}` runs that shell command at its place instead. A call's PNG (an image content
- * item, else a PNG path in its text) is written to `copy_png_to`.
+ * A call `{shell}` runs that shell command at its place instead. A call with `until` is repeated
+ * every 2 s, for up to `until_s` seconds, until its text contains `until`; the report keeps each
+ * attempt's duration (`ms`). A call's PNG (an image
+ * content item, else a PNG path in its text) is written to `copy_png_to`.
  */
 const MCP_CLIENT_PY = String.raw`import base64, json, os, re, select, shutil, subprocess, sys, time
 spec = json.load(open(sys.argv[1]))
@@ -247,10 +268,17 @@ if spec.get("before_calls"): subprocess.run(spec["before_calls"], shell=True)
 for n, call in enumerate(spec.get("calls", [])):
     if "shell" in call:
         subprocess.run(call["shell"], shell=True); continue
-    res = rpc(10 + n, "tools/call", {"name": call["name"], "arguments": call["arguments"]}, 180)
-    body = res.get("result", {})
-    text = " ".join(c.get("text", "") for c in body.get("content", []) if c.get("type") == "text")
-    entry = {"name": call["name"], "isError": bool(body.get("isError")) or "error" in res, "expect_error": bool(call.get("expect_error")), "text": (text or str(res.get("error", "")))[:1500]}
+    deadline = time.time() + call.get("until_s", 0)
+    ms = []
+    while True:
+        t0 = time.time()
+        res = rpc(10 + n, "tools/call", {"name": call["name"], "arguments": call["arguments"]}, 180)
+        body = res.get("result", {})
+        text = " ".join(c.get("text", "") for c in body.get("content", []) if c.get("type") == "text")
+        ms.append(int((time.time() - t0) * 1000))
+        if not call.get("until") or call["until"] in text or time.time() >= deadline: break
+        time.sleep(2)
+    entry = {"name": call["name"], "isError": bool(body.get("isError")) or "error" in res, "expect_error": bool(call.get("expect_error")), "attempts": len(ms), "ms": ms, "text": (text or str(res.get("error", "")))[:1500]}
     images = [c["data"] for c in body.get("content", []) if c.get("type") == "image" and c.get("data")]
     m = re.search(r"(/[^\s\"']+\.png)", text)
     if call.get("copy_png_to") and images:
@@ -362,6 +390,33 @@ async function pngCheck(vm: Vm, check: Checker, result: ProbeResult, outDir: str
   }
 }
 
+/**
+ * How often prepare asks a clone's daemon for the probe workspace. Roll 46100096471: a fresh clone's first daemon
+ * request ran past the CLI's 30 s bound (live answered in 0.65 s), as in rolls 45914140136 (42 s) and 45916909960;
+ * the request is `show || create`, so a second ask is safe and finds the workspace the first one may have made.
+ */
+export const DAEMON_TERMINAL_TRIES = 2;
+
+/**
+ * What a clone's machine was doing while its daemon left the workspace ask unanswered, read without the daemon's
+ * socket (which is what is stuck). Rolls 46100096471 and 46107492079: `daemon status` said only "running but busy"
+ * for 67 s on the candidate while the live image answered in under 2 s, so neither run said whether the daemon was
+ * on CPU, waiting on disk (a clone pages its snapshot in), short of memory, or blocked; this says which.
+ */
+export function stallEvidenceCommand(): string {
+  return [
+    `echo "uptime: $(cut -d' ' -f1 /proc/uptime)s load: $(cut -d' ' -f1-3 /proc/loadavg)"`,
+    `for r in cpu io memory; do echo "psi-$r: $(head -1 /proc/pressure/$r 2>/dev/null || echo none)"; done`,
+    `echo "top:"; ps -eo pid,pcpu,rss,stat,etimes,comm --sort=-pcpu | head -6`,
+    `pid=$(pgrep -f 'cmux-tui server [s]tart' | head -1); if [ -n "$pid" ]; then echo "daemon $pid threads: $(ps -L -o stat= -o wchan:20= -p "$pid" | sort | uniq -c | sort -rn | head -5 | tr -s ' ' | tr '\\n' ';')"; else echo "daemon: no cmux-tui server process"; fi`,
+  ].join("; ");
+}
+
+/** The probe workspace, shown if it exists, else created: safe to run again. */
+export function workspaceEnsureCommand(cli: string): string {
+  return `${cli} workspace name:${WORKSPACE} show >/dev/null 2>&1 || ${cli} workspace create --name ${WORKSPACE} >/dev/null && echo ok`;
+}
+
 /** Static checks, the probe folder, the loopback pages and the probe workspace. */
 async function prepare(vm: Vm, check: Checker, result: ProbeResult): Promise<boolean> {
   const s = kv((await run(vm, staticCheckCommand())).stdout);
@@ -387,18 +442,42 @@ async function prepare(vm: Vm, check: Checker, result: ProbeResult): Promise<boo
   await run(vm, `chown -R ${DEVBOX_WORK_USER}:${DEVBOX_WORK_USER} ${PROBE_DIR}`);
   await run(vm, `setsid python3 -m http.server ${PAGE_PORT} --bind 127.0.0.1 --directory ${PROBE_DIR}/www >${PROBE_DIR}/www.log 2>&1 < /dev/null & echo started`, 30_000, DEVBOX_WORK_USER);
   const C = `${CURRENT_BIN}/cmux-tui --session cloud`;
-  const ws = await run(vm, `${C} workspace name:${WORKSPACE} show >/dev/null 2>&1 || ${C} workspace create --name ${WORKSPACE} >/dev/null && echo ok`, 60_000, DEVBOX_WORK_USER);
-  check("daemon-terminal", ws.code === 0, ws.stdout.trim() || ws.stderr.slice(-300));
+  const started = Date.now();
+  let ws = await run(vm, workspaceEnsureCommand(C), 60_000, DEVBOX_WORK_USER);
+  for (let attempt = 2; ws.code !== 0 && attempt <= DAEMON_TERMINAL_TRIES; attempt++) {
+    console.log(`daemon-terminal: try ${attempt - 1} of ${DAEMON_TERMINAL_TRIES} failed after ${Date.now() - started} ms (${(ws.stdout.trim() || ws.stderr.slice(-200)).replace(/\s+/g, " ")}); asking again`);
+    ws = await run(vm, workspaceEnsureCommand(C), 60_000, DEVBOX_WORK_USER);
+  }
+  result.timings.daemonTerminalMs = Date.now() - started;
+  // Roll 45916909960: a clone's daemon left a request unanswered past the CLI's 10 s read bound (wire.rs), with no
+  // evidence of what it was doing: a failure keeps the daemon's own status beside the CLI's words.
+  const status = ws.code === 0 ? "" : (await run(vm, `timeout 20 ${C} daemon status 2>&1 | tail -15`, 30_000, DEVBOX_WORK_USER).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 120)}` }))).stdout.trim().replace(/\s+/g, " ");
+  const evidence = ws.code === 0 ? "" : (await run(vm, stallEvidenceCommand(), 30_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 120)}` }))).stdout.trim().replace(/\s+/g, " ");
+  check("daemon-terminal", ws.code === 0, `${ws.stdout.trim() || ws.stderr.slice(-300)}${ws.code === 0 ? "" : ` (after ${result.timings.daemonTerminalMs} ms; daemon status: ${status.slice(-600) || "none"}; machine: ${evidence.slice(-900) || "none"})`}`);
   return ws.code === 0;
 }
 
-/** One recorded launch: a fresh daemon with `env`, a session named `name`, one prompt, then shutdown. */
-function recordSteps(name: string, env: string): string[] {
+/** How often recordSteps starts a session whose launch was not recorded (a slow clone's first daemon). */
+export const RECORD_TRIES = 2;
+
+/**
+ * One recorded launch: a fresh daemon with `env`, a session named `name`, one prompt, then shutdown, into
+ * `launches`. A try that recorded no session launch (no `--plugin-dir`) is made again, once: in roll
+ * 45914140136 the first step's session on a slow clone (its daemon terminal took 42 s, about 1 s live) was
+ * never launched within its bounds, while the next step's was. What acpmux said each try is kept.
+ */
+export function recordSteps(name: string, env: string, launches: string): string[] {
+  const out = (step: string) => `${PROBE_DIR}/${name}-${step}.txt`;
   return [
     `export ${env}`,
-    `{ ${CURRENT_BIN}/cmux-tui acp new -d -m claude -n ${name} --cwd ${WORK_DIR}; echo "exit $?"; } > ${PROBE_DIR}/${name}-new.txt 2>&1`,
-    `{ timeout 60 ${CURRENT_BIN}/cmux-tui acp send ${name} hello; echo "exit $?"; } > ${PROBE_DIR}/${name}-send.txt 2>&1`,
-    `{ timeout 60 ${CURRENT_BIN}/cmux-tui acp daemon shutdown --end-agents; echo "exit $?"; } > ${PROBE_DIR}/${name}-shutdown.txt 2>&1`,
+    `rm -f ${out("new")} ${out("send")} ${out("shutdown")}`,
+    `for try in $(seq 1 ${RECORD_TRIES}); do`,
+    `  for f in ${out("new")} ${out("send")} ${out("shutdown")}; do echo "try $try" >> "$f"; done`,
+    `  { ${CURRENT_BIN}/cmux-tui acp new -d -m claude -n ${name} --cwd ${WORK_DIR}; echo "exit $?"; } >> ${out("new")} 2>&1`,
+    `  { timeout 60 ${CURRENT_BIN}/cmux-tui acp send ${name} hello; echo "exit $?"; } >> ${out("send")} 2>&1`,
+    `  { timeout 60 ${CURRENT_BIN}/cmux-tui acp daemon shutdown --end-agents; echo "exit $?"; } >> ${out("shutdown")} 2>&1`,
+    `  grep -qx -- --plugin-dir ${launches} 2>/dev/null && break`,
+    "done",
   ];
 }
 
@@ -412,10 +491,11 @@ async function recordLaunch(vm: Vm, check: Checker, result: ProbeResult, outDir:
     `export ACPMUX_HOME=${PROBE_DIR}/acpmux-recorder ACPMUX_LOGIN_ENV=0`,
     // First the launch a person's chat gets (the gateway on), kept apart; then the same with the gateway off
     // (ACPMUX_MCP_GATEWAY=0), whose stdio servers the probe starts and calls itself.
-    ...recordSteps("gateway", `PATH=${GATEWAY_RECORDER_DIR}:$PATH`),
-    ...recordSteps("recorder", `PATH=${RECORDER_DIR}:$PATH ACPMUX_MCP_GATEWAY=0`),
+    ...recordSteps("gateway", `PATH=${GATEWAY_RECORDER_DIR}:$PATH`, GATEWAY_LAUNCHES),
+    ...recordSteps("recorder", `PATH=${RECORDER_DIR}:$PATH ACPMUX_MCP_GATEWAY=0`, LAUNCHES),
   ].join("\n");
-  result.timings.recordMs = await inTerminal(vm, "record", terminalScript("record", body), 180);
+  // Each try is bounded by its two 60 s timeouts plus `acp new`: two steps of RECORD_TRIES tries.
+  result.timings.recordMs = await inTerminal(vm, "record", terminalScript("record", body), 180 * RECORD_TRIES);
   let text = "";
   try {
     text = await readGuest(vm, LAUNCHES);
@@ -424,17 +504,25 @@ async function recordLaunch(vm: Vm, check: Checker, result: ProbeResult, outDir:
   }
   writeFileSync(path.join(outDir, "claude-launches.txt"), text);
   // What acpmux said: without a recorded launch these are the only evidence of why.
-  const said: string[] = [];
-  for (const name of ["recorder-new", "recorder-send", "recorder-shutdown"]) {
-    const out = await readGuest(vm, `${PROBE_DIR}/${name}.txt`).catch((error) => `unreadable: ${String(error).slice(0, 120)}`);
-    writeFileSync(path.join(outDir, `${name}.txt`), out);
-    said.push(`${name}: ${out.trim().replace(/\s+/g, " ").slice(-240)}`);
-  }
+  // Each leg's own: the gateway leg's were never kept, so its failure (no session launch recorded, rolls 45890407908
+  // and 45906244147) left no evidence of why.
+  const saidBy = async (leg: string): Promise<string[]> => {
+    const lines: string[] = [];
+    for (const step of ["new", "send", "shutdown"]) {
+      const name = `${leg}-${step}`;
+      const out = await readGuest(vm, `${PROBE_DIR}/${name}.txt`).catch((error) => `unreadable: ${String(error).slice(0, 120)}`);
+      writeFileSync(path.join(outDir, `${name}.txt`), out);
+      lines.push(`${name}: ${out.trim().replace(/\s+/g, " ").slice(-240)}`);
+    }
+    return lines;
+  };
+  const said = await saidBy("recorder");
+  const gatewaySaid = await saidBy("gateway");
   const gatewayText = await readGuest(vm, GATEWAY_LAUNCHES).catch(() => "");
   writeFileSync(path.join(outDir, "claude-launches-gateway.txt"), gatewayText);
   const gateway = parseRecordedLaunch(gatewayText);
   const gatewayIssues = gatewayProblems(gateway.servers);
-  check("acpmux-attaches-cmux-gateway", gatewayIssues.length === 0, `${gatewayIssues.join("; ")}${gatewayIssues.length ? ": " : ""}${gateway.servers.map((s) => `${s.name}=${s.url ?? s.command}`).join("; ") || "no launch with --mcp-config was recorded"}`);
+  check("acpmux-attaches-cmux-gateway", gatewayIssues.length === 0, `${gatewayIssues.join("; ")}${gatewayIssues.length ? ": " : ""}${gateway.servers.map((s) => `${s.name}=${s.url ?? s.command}`).join("; ") || `no launch with --mcp-config was recorded (${gatewayText.split(`${RECORD_END}\n`).filter((b) => b.trim()).length} launches recorded, none of them the chat's); ${gatewaySaid.join(" | ")}`}`);
   const launch = parseRecordedLaunch(text);
   const names = launch.servers.map((s) => `${s.name}=${s.url ?? `${s.command} ${s.args.join(" ")}`}`);
   const cu = attachedComputerUse(launch.servers);
@@ -458,6 +546,34 @@ function displayWindowCommand(page: string): string {
   ].join("\n");
 }
 
+/**
+ * Where a browser that never answered the host is stuck. The host's first CDP call (Browser.setPermission, a 10 s
+ * bound) times out on a clone of a just-baked snapshot in a large share of rolls (14 of 25 sampled failures,
+ * hq docs/findings/2026-11-23-image-roll-slot-held.md; roll 46234670709, 5 attempts of 10 s), and the host sends
+ * Chrome's stderr to /dev/null, so no failure has said why. As root: the machine's load and pressure; each of the
+ * work user's Chrome and host processes with its state, kernel wait channel, stack and open files; the host's
+ * environment names (values only for display, font, XDG, HOME and browser-host settings); then, as the work user, a
+ * timed fontconfig scan and a timed fresh headless Chrome start with its stderr kept: a start past 10 s says the cold
+ * clone is the cause, a quick one says the host's own launch is.
+ */
+export function browserStallDiagnosticsCommand(): string {
+  const user = DEVBOX_WORK_USER;
+  const asUser = `setpriv --reuid=${user} --regid=${user} --init-groups env HOME=${DEVBOX_WORK_HOME}`;
+  return [
+    `echo "== machine"; ${stallEvidenceCommand()}`,
+    `chrome=$(tr '\\0' '\\n' < /proc/$(pgrep -f 'cmux-tui server [s]tart' | head -1)/environ 2>/dev/null | sed -n 's/^CMUX_BROWSER_HOST_CHROMIUM=//p')`,
+    `for p in $(pgrep -u ${user} -f '[c]hrome|[c]mux-browser-host'); do`,
+    `  echo "== pid $p $(awk '{print "state="$3}' /proc/$p/stat 2>/dev/null) wchan=$(cat /proc/$p/wchan 2>/dev/null) etime=$(ps -o etime= -p $p 2>/dev/null | tr -d ' ')"`,
+    `  tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-300; echo`,
+    `  sed 's/^/  stack /' /proc/$p/stack 2>/dev/null | head -12`,
+    `  ls -l /proc/$p/fd 2>/dev/null | awk 'NR>1 {print "  fd "$9" "$10" "$11}' | grep -v -E 'socket:|pipe:|anon_inode:|/dev/null' | head -20`,
+    "done",
+    `h=$(pgrep -u ${user} -f '[c]mux-browser-host serve' | head -1); [ -n "$h" ] && { echo "== host env"; tr '\\0' '\\n' < /proc/$h/environ | sed -E '/^(DISPLAY|XAUTHORITY|WAYLAND_DISPLAY|FONTCONFIG_[A-Z_]*|XDG_[A-Z_]*|HOME|CMUX_BROWSER_HOST_[A-Z_]*)=/!s/=.*/=(set)/' | sort; }`,
+    `echo "== fc-list"; s=$(date +%s%N); ${asUser} timeout 60 fc-list 2>&1 | wc -l; echo "fc-list-ms=$(( ($(date +%s%N) - s) / 1000000 ))"`,
+    `echo "== fresh headless start"; d=$(mktemp -d); chown ${user} "$d"; s=$(date +%s%N); ${asUser} timeout 60 "$chrome" --headless --no-first-run --user-data-dir="$d/p" --dump-dom about:blank >"$d/out" 2>"$d/err"; echo "exit=$? chrome-start-ms=$(( ($(date +%s%N) - s) / 1000000 ))"; tail -20 "$d/err"; rm -rf "$d"`,
+  ].join("\n");
+}
+
 /** Each recorded server started as acpmux would start it, from a daemon terminal; tools listed and called. */
 async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: string, servers: RecordedServer[]): Promise<void> {
   const calls: Record<string, { before?: string; calls: unknown[] }> = {
@@ -468,7 +584,10 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
         { name: "status", arguments: {} },
         { shell: displayWindowCommand(`http://127.0.0.1:${PAGE_PORT}/cua.html`) },
         { name: "screenshot", arguments: { force: true }, copy_png_to: `${WORK_DIR}/cua.png` },
-        { name: "list_windows", arguments: {} },
+        // Chrome can still be mapping the window, titled by its URL, after the 5 s (cmux run 44955837342's bake).
+        { name: "list_windows", arguments: {}, until: CUA_PAGE_TEXT, until_s: 30 },
+        // Role cua-video stays off: a cmux machine's desktop has no H.264 encoder, so `record` must refuse.
+        { name: "record", arguments: { seconds: 1 }, expect_error: true },
       ],
     },
     [LEGACY_CU_SERVER]: {
@@ -480,7 +599,11 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
         { name: "install_ffmpeg", arguments: { confirm: true }, expect_error: true },
       ],
     },
-    cmux: { calls: [{ name: "browser_repl_eval", arguments: { session: "probe", code: `await page.goto(${JSON.stringify(`http://127.0.0.1:${PAGE_PORT}/`)}); console.log(await page.title()); screenshot()` }, copy_png_to: `${WORK_DIR}/browser.png` }] },
+    // The browser host's first call after launch sets the browser up (Browser.setPermission, a 10 s bound in the
+    // host); on a clone of a just-baked snapshot it timed out in about half the rolls (cmux run 45119294989) and
+    // answered in 631 ms on the next (45124861415). A timed-out attempt is repeated for up to 60 s, and the
+    // check names the attempts, so a slow first start shows its numbers and a host that never answers still fails.
+    cmux: { calls: [{ name: "browser_repl_eval", arguments: { session: "probe", code: `await page.goto(${JSON.stringify(`http://127.0.0.1:${PAGE_PORT}/`)}); console.log(await page.title()); screenshot()` }, copy_png_to: `${WORK_DIR}/browser.png`, until: PAGE_TITLE, until_s: 60 }] },
   };
   const lines: string[] = [];
   for (const server of servers.filter((s) => s.name in calls)) {
@@ -493,7 +616,7 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
   // Only the Computer Use server acpmux attached is judged; with none, CU_SERVER's checks fail.
   const cu = attachedComputerUse(servers) ?? { name: CU_SERVER, ok: false, legacy: false };
   for (const name of Object.keys(calls).filter((n) => n === "cmux" || n === cu.name)) {
-    let report: { tools: string[]; initialize: string; calls: Array<{ name: string; isError: boolean; text: string; expect_error?: boolean }> };
+    let report: { tools: string[]; initialize: string; calls: Array<{ name: string; isError: boolean; text: string; expect_error?: boolean; attempts: number; ms: number[] }> };
     const stderr = await readGuest(vm, `${PROBE_DIR}/mcp-${name}.stderr`).catch(() => "");
     if (stderr) writeFileSync(path.join(outDir, `mcp-${name}.stderr`), stderr);
     try {
@@ -507,12 +630,13 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
     const missing = required.filter((t) => !report.tools.includes(t));
     check(`mcp-${name}-tools`, report.initialize === "ok" && missing.length === 0, missing.length ? `missing ${missing.join(", ")} (listed: ${report.tools.slice(0, 12).join(", ")})` : `${report.tools.length} tools, including ${required.join(", ")}`);
     const failed = report.calls.filter((c) => c.isError !== (c.expect_error === true));
-    check(`mcp-${name}-calls`, report.calls.length > 0 && failed.length === 0, report.calls.map((c) => `${c.name}: ${c.isError ? "error " : ""}${c.text.slice(0, 160)}`).join(" | "));
+    check(`mcp-${name}-calls`, report.calls.length > 0 && failed.length === 0, report.calls.map((c) => `${c.name}${c.attempts > 1 ? ` (${c.attempts} attempts, ms ${c.ms.join("/")})` : ""}: ${c.isError ? "error " : ""}${c.text.slice(0, 160)}`).join(" | "));
   }
-  const ffmpeg = await run(vm, "command -v ffmpeg; dpkg-query -W -f='${Status}' ffmpeg libx264-164 2>/dev/null | grep -c 'ok installed' || true");
+  // The image carries ffmpeg for people (graduated.json); the driver must still find the refusing one first.
+  const ffmpeg = await run(vm, `PATH=${CUA_REFUSE_DIR}:$PATH; [ "$(command -v ffmpeg)" = ${CUA_REFUSE_DIR}/ffmpeg ] && [ "$(command -v ffprobe)" = ${CUA_REFUSE_DIR}/ffprobe ] && ! ffmpeg -version >/dev/null 2>&1 && echo refused || echo not-refused`);
   if (cu.legacy) {
     const cuaReport = await readGuest(vm, `${PROBE_DIR}/mcp-${LEGACY_CU_SERVER}.json`).catch(() => "");
-    check("cua-video-refused", cuaReport.includes("cua-video") && ffmpeg.stdout.trim() === "0", `install_ffmpeg ${cuaReport.includes("cua-video") ? "refused with the cua-video message" : "was not refused"}; ffmpeg/libx264 installed packages: ${ffmpeg.stdout.trim()}`);
+    check("cua-video-refused", cuaReport.includes("cua-video") && ffmpeg.stdout.trim() === "refused", `install_ffmpeg ${cuaReport.includes("cua-video") ? "refused with the cua-video message" : "was not refused"}; the driver's ffmpeg: ${ffmpeg.stdout.trim()}`);
     const units = await run(vm, `systemctl is-active ${DISPLAY_UNIT} ${CUA_UNIT} | tr '\\n' ' '`);
     check("display-and-cua-started-by-cmux-cua-mcp", units.stdout.trim() === "active active", units.stdout.trim());
   } else {
@@ -520,6 +644,22 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
   }
   const mcpBrowser = await readGuest(vm, `${PROBE_DIR}/mcp-cmux.json`).catch(() => "");
   check("browser-page-title", mcpBrowser.includes(PAGE_TITLE), `the browser host ${mcpBrowser.includes(PAGE_TITLE) ? "returned" : "did not return"} "${PAGE_TITLE}"`);
+  // A red browser call keeps what the VM knew, since the VM is deleted: the browser processes with their
+  // state and kernel wait channel, and the journal's browser lines (the host's stderr reaches the daemon's).
+  if (!mcpBrowser.includes(PAGE_TITLE)) {
+    const facts = await run(vm, [
+      "ps -eo pid,ppid,user,stat,wchan:32,etimes,args --sort=start_time | grep -E '[c]hrome|[c]mux-browser-host|[c]mux-tui server' | cut -c1-400",
+      "echo '== journal'",
+      "journalctl -m --no-pager -o short-monotonic --since -10min | grep -iE 'browser|chrom|cdp|setPermission' | tail -200 | cut -c1-400",
+      "echo '== load'; cat /proc/loadavg; nproc; free -m",
+    ].join("; "), 60_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 200)}` }));
+    writeFileSync(path.join(outDir, "browser-failure.txt"), facts.stdout);
+  }
+  if (!mcpBrowser.includes(PAGE_TITLE)) {
+    const stall = await run(vm, browserStallDiagnosticsCommand(), 180_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 200)}`, stderr: "" }));
+    writeFileSync(path.join(outDir, "browser-stall.txt"), `${stall.stdout}\n${stall.stderr}`);
+    console.log(`INFO browser-stall (browser-stall.txt):\n${stall.stdout.split("\n").slice(0, 60).join("\n")}`);
+  }
   await pngCheck(vm, check, result, outDir, "browser");
   await pngCheck(vm, check, result, outDir, "cua", AGENT_DISPLAY_SIZE);
   const host = await run(vm, `pgrep -u ${DEVBOX_WORK_USER} -f '[c]mux-browser-host serve' | wc -l; tr '\\0' ' ' < /proc/$(pgrep -u ${DEVBOX_WORK_USER} -f '[c]hrome-linux64/chrome' | head -1)/cmdline 2>/dev/null | grep -cE -- '--no-sandbox|--disable-setuid-sandbox' || true`);
@@ -557,7 +697,7 @@ function workerStartedByComputerUse(w: Record<string, string>, bus: string): boo
  * headless; the worker cannot gain privileges and finds the refusing sudo/apt first (role cua-video
  * stays off), the server lists no video or install tool, and the Chrome window is in its window list.
  */
-async function computerUseChecks(vm: Vm, check: Checker, ffmpegInstalled: string): Promise<void> {
+async function computerUseChecks(vm: Vm, check: Checker, ffmpegRefused: string): Promise<void> {
   const w = kv((await run(vm, computerUseWorkerCommand())).stdout);
   const bus = `unix:path=/run/cmux-agent-a11y-${AGENT_DISPLAY.slice(1)}/bus`;
   check(
@@ -565,13 +705,13 @@ async function computerUseChecks(vm: Vm, check: Checker, ffmpegInstalled: string
     workerStartedByComputerUse(w, bus),
     JSON.stringify({ worker: w["worker-pid"], display: w[`worker-unit-${DISPLAY_UNIT}`], a11y: w[`worker-unit-${A11Y_UNIT}`], DISPLAY: w["worker-env-DISPLAY"], headless: w["worker-env-CMUX_CU_HEADLESS"], bus: w["worker-env-DBUS_SESSION_BUS_ADDRESS"] }),
   );
-  const report = await readGuest(vm, `${PROBE_DIR}/mcp-${CU_SERVER}.json`).then((t) => JSON.parse(t) as { tools: string[]; calls: Array<{ name: string; text: string }> }).catch(() => null);
-  const listed = videoToolProblems(report?.tools ?? []);
+  const report = await readGuest(vm, `${PROBE_DIR}/mcp-${CU_SERVER}.json`).then((t) => JSON.parse(t) as { tools: string[]; calls: Array<{ name: string; isError: boolean; text: string }> }).catch(() => null);
+  const listed = videoToolProblems(report?.tools ?? [], report?.calls.find((c) => c.name === "record"));
   const firstPath = (w["worker-env-PATH"] ?? "").split(":")[0];
   check(
     "cua-video-refused",
-    report !== null && listed.length === 0 && w["worker-nnp"] === "1" && firstPath === CUA_REFUSE_DIR && ffmpegInstalled === "0",
-    `${report ? (listed.length ? listed.join(", ") : "no video or install tool") : "no report"}; worker NoNewPrivs ${w["worker-nnp"] ?? "unread"} (${NO_NEW_PRIVS_ENV}), PATH first ${firstPath || "unread"}; ffmpeg/libx264 installed packages: ${ffmpegInstalled}`,
+    report !== null && listed.length === 0 && w["worker-nnp"] === "1" && firstPath === CUA_REFUSE_DIR && ffmpegRefused === "refused",
+    `${report ? (listed.length ? listed.join(", ") : "no video or install tool") : "no report"}; worker NoNewPrivs ${w["worker-nnp"] ?? "unread"} (${NO_NEW_PRIVS_ENV}), PATH first ${firstPath || "unread"}; the driver's ffmpeg: ${ffmpegRefused}`,
   );
   const windows = report?.calls.find((c) => c.name === "list_windows")?.text ?? "";
   check("cu-window-listed", windows.includes(CUA_PAGE_TEXT), `list_windows ${windows.includes(CUA_PAGE_TEXT) ? "names" : "does not name"} the "${CUA_PAGE_TEXT}" window: ${windows.slice(0, 200)}`);
@@ -790,7 +930,10 @@ async function liveBaseline(fs: ReturnType<typeof freestyleClient>, ledger: Ledg
     warn("result", e);
     return none;
   } finally {
-    if (created) await deleteVm(created.vm, created.vmId, name, ledger);
+    if (created) {
+      await guestEvidence(created.vm, outDir);
+      await deleteVm(created.vm, created.vmId, name, ledger);
+    }
   }
 }
 
@@ -816,6 +959,33 @@ function browserGate(result: ProbeResult, live: Record<string, Check> | null, ou
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary && gate.warnings.length) {
     appendFileSync(summary, ["", "### Image browser check: already failing on the live image (not blocking)", "", ...gate.warnings.map((w) => `- **${w.check}**: ${one(w.detail).slice(0, 400)}`), ""].join("\n"));
+  }
+}
+
+/**
+ * What the guest looked like when the probe ended, kept as `guest-evidence.txt` beside the probe's files. Rolls
+ * 46234670709 and 46237724910 failed the candidate's browser, gemini and acpmux starts on timeouts ("Browser.setPermission
+ * timed out after 10000 ms", "acpmux daemon did not come up within 8s") and the artifact had no load, no process list
+ * and no daemon.log, so it could not tell a loaded guest from a broken one. Best effort: a guest that does not answer
+ * writes why instead.
+ */
+export function guestEvidenceCommand(): string {
+  return [
+    `echo '## machine'; ${stallEvidenceCommand()}`,
+    "echo '## free -m'; free -m",
+    "echo '## ps by cpu time'; ps -eo pid,user,etimes,time,pcpu,rss,args --sort=-time | cut -c1-240 | head -25",
+    `for f in $(find ${PROBE_DIR} ${DEVBOX_WORK_HOME} /root /tmp -maxdepth 6 -name daemon.log -mmin -180 2>/dev/null | head -8); do echo "## $f (tail 120)"; tail -n 120 "$f"; done`,
+    "echo '## journal warnings (last 15 min)'; journalctl --no-pager -p warning --since -15min 2>/dev/null | tail -60",
+  ].join("; ");
+}
+
+async function guestEvidence(vm: Vm, outDir: string): Promise<void> {
+  const file = path.join(outDir, "guest-evidence.txt");
+  try {
+    const r = await run(vm, `{ ${guestEvidenceCommand()}; } 2>&1`, 60_000);
+    writeFileSync(file, `${r.stdout}${r.stderr}\nexit ${r.code} in ${r.ms} ms\n`);
+  } catch (e) {
+    writeFileSync(file, `guest evidence not read: ${String(e)}\n`);
   }
 }
 
@@ -868,6 +1038,7 @@ export async function main(argv = process.argv): Promise<number> {
     error = String(e);
     console.error(`AGENT TOOLS PROBE FAILED: ${error}`);
   } finally {
+    await guestEvidence(vm, options.outDir);
     if (!options.vmId) await deleteVm(vm, vmId, name, ledger);
   }
   let gone = "kept (existing machine)";

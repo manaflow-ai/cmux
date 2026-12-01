@@ -19,5 +19,10 @@ let package = Package(
             name: "CmuxTheme",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
+        .testTarget(
+            name: "CmuxThemeTests",
+            dependencies: ["CmuxTheme"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
     ]
 )

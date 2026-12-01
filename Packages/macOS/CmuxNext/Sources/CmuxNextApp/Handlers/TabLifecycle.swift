@@ -237,10 +237,10 @@ enum TabLifecycle {
         guard let invoked = ctx.daemonPane(invocation) else { return }
         let engine = plan.engine
         if openBrowserFromDock(ctx, invocation, pane: invoked, url: url, engine: engine, profile: profileRequest) { return }
-        // From the docked agent chat, a tab in the strip (ChatColumnPlacement), not in the chat's pane; the header's Preview as an agent's.
+        // From the docked agent chat, a tab in the strip (ChatColumnPlacement); the header's Preview as an agent's. A lone chat's New Browser Tab (Shift-Cmd-L, menus, palette) stays a tab in its pane, never docks (#49625).
         let pane: PaneModel
         var docked = false
-        if invocation.origin == .user, !invocation.besideCaller, let chat = ctx.services.paneController(for: invoked) {
+        if invocation.origin == .user, !invocation.besideCaller, let chat = ctx.services.paneController(for: invoked), ChatColumnPlacement.resolve(from: chat, services: ctx.services) != .dockChat {
             let respawn = chatRespawn(ctx, url: url, engine: engine, profile: profileRequest)
             if let target = ChatColumnPlacement.route(from: chat, respawn: respawn, services: ctx.services) {
                 pane = target.pane
@@ -260,9 +260,7 @@ enum TabLifecycle {
             pane = invoked
         }
         if docked { return }
-        // A tab the CLI, MCP or a script opens is an agent's: no saved password fills in it (plans/cmux-next/browser.md). Whether it opens
-        // behind: Rust's (cmux-window-rules `tabs::browser_placement`); never over the person's page (agent-browser-passkey-DESIGN.md 3.1).
-        let scripted = [.cli, .mcp, .script].contains(invocation.origin)
+        let scripted = invocation.isScripted // an agent's tab (ActionInvocation.isScripted)
         let placement = WindowRules().browserPlacement(WindowRules.BrowserPlacementFacts(
             scripted: scripted, allowsViewChange: invocation.allowsViewChange,
             focusedHere: ctx.services.windows.active?.focusedPane?.pane.id == pane.id, besideCaller: invocation.besideCaller,
@@ -272,11 +270,18 @@ enum TabLifecycle {
         var agentTab: (@MainActor (SurfaceID) -> Void)?
         var homePlacement = false
         if placement?.agentDriven ?? scripted {
-            agentTab = { @MainActor [weak cache] surface in cache?.markAgentDriven(surface: surface) }
+            agentTab = { @MainActor [weak cache, session = invocation.callerAgentSession] surface in cache?.markAgentDriven(surface: surface, session: session) }
         }
         let beside = invocation.besideCaller ? ctx.services.paneController(for: pane) : nil // An agent's tab beside its chat: selected there, or moved out (AgentBesidePlacement).
         if invocation.besideCaller {
             agentTab = AgentBesidePlacement.placed(invocation, pane: pane, controller: beside, services: ctx.services, then: agentTab)
+            // In the column that is already there, right after the agent's own tab, else the selected one, not at the
+            // strip's end (Leo, ask-9a479b69cf: "it'd be nice if you could literally open the tab right after your existing tab").
+            if !invocation.newColumnBeside, !invocation.besideTakesFocus,
+               let anchor = AgentBesidePlacement.anchor(in: pane.tabs, session: invocation.callerAgentSession,
+                                                        sessions: cache?.agentMarks.sessions ?? [:], selected: beside?.selectedTab) {
+                agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab)
+            }
         }
         let background = placement?.background ?? (scripted || invocation.opensInBackground)
         // A script's tab aimed at Home's dock opens beside it (HomeDockOpens); an agent's beside its chat by AgentBesidePlacement.
@@ -284,6 +289,7 @@ enum TabLifecycle {
             homePlacement = HomeDockOpens.opensBeside(pane, services: ctx.services)
             agentTab = HomeDockOpens.placing(pane, services: ctx.services, focus: !background,
                                              target: url == nil ? .addressBar : .content, then: agentTab)
+            if !homePlacement, slot == nil, let id = invocation.agentTabAnchorID, let anchor = pane.tabs.first(where: { $0.id == id }) { agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab) } // right after its own tab (ActionInvocation.agentTabAnchorID)
         }
         switch profileRequest {
         case .cascade: break
