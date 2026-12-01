@@ -309,9 +309,7 @@ function SetupShelf({ choices }: { choices: MakeItYoursState }) {
                   </>
                 )}
                 {entry?.status === "kept" && (
-                  <span className="onb-make-option-detail" role="status">
-                    {strings.t("onboarding.makeItYours.setups.kept")}
-                  </span>
+                  <output className="onb-make-option-detail">{strings.t("onboarding.makeItYours.setups.kept")}</output>
                 )}
               </span>
             </li>

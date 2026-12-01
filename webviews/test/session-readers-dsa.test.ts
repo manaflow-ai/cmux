@@ -51,8 +51,6 @@ function randomEntry(g: Gen, id: number, ids: number): AcpmuxSessionEntry {
   return entry as AcpmuxSessionEntry;
 }
 
-type Edit = { list: AcpmuxSessionEntry[] };
-
 /// The next list: mostly one or a few chats replaced in place and recorded, as direct.ts makes them.
 function edit(g: Gen, list: AcpmuxSessionEntry[], next: () => number): AcpmuxSessionEntry[] {
   const roll = g.int(0, 99);

@@ -144,7 +144,7 @@ export function TextRoll({
     const width = node.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration, easing });
     width.id = TEXT_ROLL_WIDTH;
     return () => width.cancel();
-  }, [n]);
+  }, [n, cell]);
   // A roll whose animations never started lands at once: a cell under `display: none` (a folded
   // tray), or one whose styles set no roll. A page without motion.css's styles (no roll clock on the
   // cell) is left to the end events.
@@ -155,7 +155,7 @@ export function TextRoll({
     if (!clock?.trim()) return;
     if (node.getAnimations({ subtree: true }).some((animation) => animation.id !== TEXT_ROLL_WIDTH)) return;
     setState((now) => (now.n === n ? { ...now, previous: undefined, entering: undefined } : now));
-  }, [n]);
+  }, [n, cell, shown.entering]);
   const settled = (part: "previous" | "entering") => () =>
     setState((now) => (now.n !== n ? now : { ...now, [part]: undefined }));
   const named = (part: string) => (name ? `${TEXT_ROLL}__${part} ${name}__${part}` : `${TEXT_ROLL}__${part}`);

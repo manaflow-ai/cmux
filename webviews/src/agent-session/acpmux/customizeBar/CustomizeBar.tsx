@@ -1,7 +1,8 @@
-import { useId, useState, type FormEvent } from "react";
+import { useCallback, useId, useState, type FormEvent } from "react";
 import { ChevronDown } from "../conversation/icons";
 import { useT, type StringKey } from "../i18n";
 import { Button } from "../../../ui/Button";
+import { focusRoute } from "../../../ui/focusRoute";
 import { profileName, type CustomizeBarState, type CustomizePart, type CustomizeVerb } from "./customizeBarModel";
 import { customizeBarShows } from "./customizeBarShows";
 import "./CustomizeBar.css";
@@ -47,6 +48,10 @@ export function CustomizeBar({
   const bodyId = useId();
   const [open, setOpen] = useState(initiallyOpen);
   const [naming, setNaming] = useState(false);
+  // The name field opens on the person's own click on Save as profile, so it takes focus as it mounts.
+  const focusOnMount = useCallback((input: HTMLInputElement | null) => {
+    if (input) focusRoute(input, "person", "Save as profile opened the name field");
+  }, []);
   const [typed, setTyped] = useState("");
   const busy = outcome.kind === "busy";
   const previewing = state.kind === "preview";
@@ -90,8 +95,7 @@ export function CustomizeBar({
   const nameForm = naming ? (
     <form className="acpmux-customize-bar-name" onSubmit={save}>
       <input
-        // biome-ignore lint/a11y/noAutofocus: the field opens on the person's own click on Save as profile.
-        autoFocus
+        ref={focusOnMount}
         value={typed}
         placeholder={t("customizeBar.saveName")}
         aria-label={t("customizeBar.saveName")}

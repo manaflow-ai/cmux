@@ -9,17 +9,12 @@ import { afterEach, expect, jest, setSystemTime, test } from "bun:test";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { WorkingCounts } from "../src/agent-session/acpmux/conversation/workingForModel";
 import type { StartedSession } from "../src/agent-session/acpmux/started/startedSessions";
 import type { SessionSummary, SummaryBackgroundTask } from "../src/agent-session/acpmux/summary/sessionSummary";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { pageClocks } = await importWithDom(() => import("../src/ui/pageClock"));
-const { WorkingFor } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/WorkingFor"));
-const { WorkingCountsContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/workingForModel"),
-);
 const { orderedSessions } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/childSessionRowsModel"),
 );

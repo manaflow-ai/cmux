@@ -179,7 +179,7 @@ test("clicking the branch row copies the head branch, and only the latest click 
   try {
     const { body, act } = await card({ pullRequest: pullRequest(), fetchedAt: Date.now() / 1000 - 5 });
     const row = body.querySelector<HTMLButtonElement>(".acpmux-pr-card__branches")!;
-    const status = () => row.querySelector('[role="status"]')?.textContent;
+    const status = () => row.querySelector("output")?.textContent;
     expect(row.getAttribute("aria-label")).toBe("Copy: cmux/pr-cards");
 
     await act(async () => row.click());

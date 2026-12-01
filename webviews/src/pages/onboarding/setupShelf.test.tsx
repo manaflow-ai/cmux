@@ -175,7 +175,7 @@ test("every key a setup writes is one the host allows (FirstRunChoicesSettingsSo
   const block = (name: string) => {
     const match = swift.match(new RegExp(`static let ${name}: \\[\\[String\\]\\] = \\[([\\s\\S]*?)\\n\\s*\\]`));
     expect(match).not.toBeNull();
-    return [...match![1].matchAll(/\[([^\[\]]+)\]/g)].map((m) =>
+    return [...match![1].matchAll(/\[([^[\]]+)\]/g)].map((m) =>
       [...m[1].matchAll(/"([^"]+)"/g)].map((s) => s[1]).join("."),
     );
   };

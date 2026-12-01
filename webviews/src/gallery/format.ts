@@ -62,7 +62,7 @@ export type SettingsPageVariant = VariantBase & {
   accounts?: AccountsState;
   environments?: CloudEnvironmentsState;
   /** The first `reads` environment refreshes find the list unread (`environments` as given); the next serves `then`. */
-  environmentsLate?: { reads: number; then: CloudEnvironmentsState };
+  environmentsLate?: { reads: number; next: CloudEnvironmentsState };
   sharedLinks?: SharesState;
   library?: LibraryListing;
   /** The CLI refuses every library change with this text (a preview is open). */

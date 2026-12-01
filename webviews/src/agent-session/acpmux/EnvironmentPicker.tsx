@@ -300,7 +300,8 @@ export function EnvironmentPicker({
     if (!closeOnTrustAsk || !open) return;
     setPopoverOpen(false);
     setQuery("");
-    setList("main");
+    setTrail([]);
+    setListOnly("main");
   }, [closeOnTrustAsk, open, setPopoverOpen]);
   // Sandboxed or Cloud picked: no machine row is checked; a machine pick returns to Persistent.
   const sandboxed = runMode?.mode === "sandboxed";

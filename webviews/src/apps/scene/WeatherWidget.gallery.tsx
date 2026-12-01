@@ -29,7 +29,7 @@ function flatBefore(ops: readonly SceneOp[]): SceneOp[] {
   const root = ops.find((op) => op.op === "root")?.id;
   return ops.map((op) => {
     if (op.op !== "create") return op;
-    const props = { ...(op.props ?? {}) };
+    const props = { ...op.props };
     if (op.id === root) props.background = "#3A86D4";
     if (op.type === "Icon") {
       delete props.symbolRendering;

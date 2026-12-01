@@ -10,7 +10,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { MinimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
 import { teardownDom } from "./support/domTeardown";
-import { railFrame, withRail } from "./support/railFrame";
+import { withRail } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 setDefaultTimeout(120_000);
 

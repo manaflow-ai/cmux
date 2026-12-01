@@ -2,7 +2,7 @@
 // live spot's shimmer, as the fold's "Waiting for you" line and the question card's muted header draw
 // it. No coloured dot before them, no tinted pill behind them, and no dot left over once answered
 // (Lucas, 2026-11-28: one needs-you look, the question card's).
-import { afterAll, expect, jest, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { readFileSync } from "node:fs";
 import type { WaitingOn } from "../src/agent-session/acpmux/conversation/waitingOn";

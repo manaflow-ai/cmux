@@ -64,7 +64,7 @@ const value = (values: WalkValues, path: string): WalkValue => values[path] ?? n
 /** The settings the shelf reads now: the host's `walk` values (the shelf's paths come with it while
  * the experiment is on) and the step's density, which the host sends as its own field. */
 export function shelfValues(choices: MakeItYoursState): WalkValues {
-  return { ...(choices.walk ?? {}), "appearance.density": choices.density };
+  return { ...choices.walk, "appearance.density": choices.density };
 }
 
 /** Two setups are rivals when they write a key in common. */

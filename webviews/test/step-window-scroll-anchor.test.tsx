@@ -109,7 +109,8 @@ async function Harness() {
   const { useStepWindow, windowedSteps } = await import("../src/agent-session/acpmux/conversation/stepWindow");
   return function List({ heights, box }: { heights: readonly number[]; box: boolean }) {
     const list = useRef<HTMLDivElement>(null);
-    const stepKeys = useMemo(() => heights.map((_, at) => `s${at}`), [heights.length]);
+    const count = heights.length;
+    const stepKeys = useMemo(() => Array.from({ length: count }, (_, at) => `s${at}`), [count]);
     const pieces = useStepWindow({ list, keys: stepKeys });
     return (
       <div className="acpmux-scroll">

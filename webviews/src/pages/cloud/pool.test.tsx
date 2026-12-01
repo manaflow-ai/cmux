@@ -89,7 +89,7 @@ describe("pool (RFD 0081 spend limit)", () => {
     const store = await open(provider);
     await store.setSpendLimit(10);
     const action = provider.calls.find((call) => (call.params as { action?: string })?.action);
-    expect((action?.params as { action: string }).action).toBe("cmux.cloud.plan.spend_limit.set");
+    expect((action!.params as { action: string }).action).toBe("cmux.cloud.plan.spend_limit.set");
     expect(poolOf(store.getSnapshot().plan)).toMatchObject({ spend_limit_usd: 10, may_run: true });
     expect(store.getSnapshot().spendLimit).toBeUndefined();
   });

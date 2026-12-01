@@ -192,8 +192,16 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
       let frameChurn = 0;
       const observer = new MutationObserver((records) => {
         for (const record of records) {
-          for (const node of record.addedNodes) if (isRow(node)) ((state.rowsAdded += 1), (frameChurn += 1));
-          for (const node of record.removedNodes) if (isRow(node)) ((state.rowsRemoved += 1), (frameChurn += 1));
+          for (const node of record.addedNodes)
+            if (isRow(node)) {
+              state.rowsAdded += 1;
+              frameChurn += 1;
+            }
+          for (const node of record.removedNodes)
+            if (isRow(node)) {
+              state.rowsRemoved += 1;
+              frameChurn += 1;
+            }
         }
       });
       if (thread) observer.observe(thread, { childList: true });

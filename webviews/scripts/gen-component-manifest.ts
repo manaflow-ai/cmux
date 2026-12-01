@@ -57,7 +57,7 @@ const walk = (dir: string): string[] =>
     .sort();
 // Gallery fixtures and demo pages (MotionDemos, *.galleryFixtures, *Demo) are not library components.
 const isSource = (f: string) =>
-  /\.tsx$/.test(f) && !/\.(gallery|test|experiment|galleryFixtures)\.tsx$/.test(f) && !/Demos?\.tsx$/.test(f);
+  f.endsWith(".tsx") && !/\.(gallery|test|experiment|galleryFixtures)\.tsx$/.test(f) && !/Demos?\.tsx$/.test(f);
 const clean = (s: string) =>
   s
     .replace(/import\("[^"]*"\)\./g, "")
@@ -73,7 +73,7 @@ const firstSentence = (s: string) => {
 
 function galleryEntries(): (Entry & { covers: string[] })[] {
   const out: (Entry & { covers: string[] })[] = [];
-  for (const file of walk(SRC).filter((f) => /\.gallery\.tsx$/.test(f))) {
+  for (const file of walk(SRC).filter((f) => f.endsWith(".gallery.tsx"))) {
     const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "componentEntry") {
@@ -193,7 +193,7 @@ function build(): Component[] {
     const lead = (sf.getFullText().match(/^(?:\s*\/\/[^\n]*\n)+/)?.[0] ?? "")
       .split("\n")
       .map((l) => l.replace(/^\s*\/\/\s?/, ""))
-      .filter((l) => !/^l10n-allow/.test(l))
+      .filter((l) => !l.startsWith("l10n-allow"))
       .join(" ");
     const attrs = new Set<string>();
     const scan = (n: ts.Node) => {

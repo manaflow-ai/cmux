@@ -1829,7 +1829,7 @@ export class MockSettingsProvider {
     ],
   };
   /** Gallery: the first READS refreshes leave `environments` as it is (the list not read yet); the next serves THEN. */
-  environmentsLate: { reads: number; then: CloudEnvironmentsState } | null = null;
+  environmentsLate: { reads: number; next: CloudEnvironmentsState } | null = null;
   /** Every Cloud Environments gesture the page sent, in order (tests). */
   environmentRuns: CloudEnvironmentsRun[] = [];
 
@@ -1839,7 +1839,7 @@ export class MockSettingsProvider {
     switch (run.action) {
       case "refresh":
         if (this.environmentsLate && this.environmentsLate.reads-- <= 0) {
-          this.environments = this.environmentsLate.then;
+          this.environments = this.environmentsLate.next;
           this.environmentsLate = null;
         }
         return {};

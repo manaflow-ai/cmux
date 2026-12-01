@@ -97,15 +97,15 @@ test("a chat shown again draws the turn that came while it was hidden before its
     turnCount: 2,
     updatedAt: START,
   };
-  let live: { onmessage: ((message: { data: string }) => void) | null } | undefined;
   class Socket {
+    static live: Socket | undefined;
     readyState = 0;
     onopen: (() => void) | null = null;
     onclose: (() => void) | null = null;
     onerror: (() => void) | null = null;
     onmessage: ((message: { data: string }) => void) | null = null;
     constructor() {
-      live = this;
+      Socket.live = this;
       setTimeout(() => {
         this.readyState = 1;
         this.onopen?.();
@@ -151,7 +151,7 @@ test("a chat shown again draws the turn that came while it was hidden before its
     await settle();
     // A whole turn ends while another workspace shows.
     for (const event of records(turn(3), seeded.length + 1))
-      live!.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }) });
+      Socket.live!.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }) });
     await settle();
     // The hidden page drew nothing of it.
     expect(users()).toEqual(["Question 1", "Question 2"]);

@@ -37,7 +37,6 @@
 // .heap_mb, .renderer_mb_ratio, and per phase (and empty.) frame_p99, frame_max, frames_over_8ms, missed_120hz.
 //   bun bench/chat-felt-open.bench.ts [rows=100000,1000000] [rounds=7] [others=19]
 // Linux only (it reads /proc). The click starts in the page: the app's native sidebar to pane hop is not in it.
-/// <reference types="bun" />
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

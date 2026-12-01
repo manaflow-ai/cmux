@@ -40,7 +40,7 @@ export function createRowsStore(initial: readonly AcpmuxRow[] = []): RowsStore {
       // Not while the pane's draw is pending: a reader's update then restarted that render
       // (paneSettle.ts).
       whenSettled(key, () => {
-        for (const listener of [...listeners]) listener();
+        for (const listener of Array.from(listeners)) listener();
       });
     },
     subscribe(listener) {
