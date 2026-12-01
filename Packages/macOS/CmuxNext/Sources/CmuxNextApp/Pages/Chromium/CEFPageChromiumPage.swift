@@ -33,6 +33,8 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     var windowClip: CGPath? { tab.pageWindowClip }
     /// The tab's page shows in a `CALayerHost` in the window's tree (`CEFTab.pageDrawsInHostLayer`).
     var drawsInHostLayer: Bool { tab.pageDrawsInHostLayer }
+    /// The tab's frames reach its window where its view is (`CEFTab.pageDrawsInWindow`).
+    var drawsInWindow: Bool { tab.pageDrawsInWindow }
     var dockedDevTools: (page: CGRect, devTools: CGRect)? { tab.dockedDevToolsFrames }
     func devToolsImage() async -> CGImage? { try? await tab.devToolsSnapshot() }
 

@@ -245,8 +245,7 @@ impl Hub {
     /// that never got the prompt). The session shows that turn failed (`lastTurn`, its lane),
     /// recorded before the record goes out, as every turn's end is.
     pub(super) fn append_unknown_outcome(&self, session: &Session, result: Value) {
-        self.record_last_turn(session, &result);
-        self.append(session, "mux", "turn_result", result);
+        self.append_stamped_turn_result(session, result);
     }
 }
 
