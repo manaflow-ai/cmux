@@ -248,8 +248,7 @@ final class SSHService {
         logger.info("disconnected \(session.host.destination.description, privacy: .public)")
     }
 
-    /// Disconnects and removes the machine from the saved list, with its personal organization
-    /// (order, groups, pins) in the home session; false, the machine back, when not written.
+    /// Disconnects and forgets the machine (`commitForget`); false, and it is back, when not written.
     @discardableResult
     func forget(_ session: SSHMachineSession) async -> Bool {
         let pending = hide(session), written = await commitForget(pending)
@@ -277,13 +276,12 @@ final class SSHService {
         restore(pending.fields)
     }
 
-    /// Writes a hidden Forget: the home session's record with its personal organization, then the saved list
-    /// entry; false (the peer stays, the caller brings the machine back) when one did not land; true when undone.
+    /// Writes a hidden Forget (the record, its personal organization, the saved entry); false when one did not land.
     func commitForget(_ pending: SSHPeerForgets.Pending) async -> Bool {
         // A connect to the same machine while the toast showed took it back.
         peerForgets.ended(pending)
         guard stillForgotten(pending) else { return true }
-        guard await writeForget(pending) else { return false }
+        guard await writeForget(pending) else { return false } // the peer stays
         // Last, after every write: the peer goes only while the Forget still holds and no other
         // session reaches its route (checked again before each `host rm`).
         let route = pending.destination
@@ -292,13 +290,6 @@ final class SSHService {
             return stillForgotten(pending) && !machines.ssh.contains { SSHPeerForgets.sameRoute($0.host.destination, route) }
         }
         return true
-    }
-
-    /// Record first: a record or a saved entry left behind brings the machine back at launch.
-    private func writeForget(_ pending: SSHPeerForgets.Pending) async -> Bool {
-        if let forgetWrites { return await forgetWrites(pending) }
-        if let id = pending.sessionID, await !machines.local.forgetRecord(id) { return false }
-        return await forgetSavedHost(pending.machineID)
     }
 
     /// A connect to the same machine (while the toast showed, or during a write) takes it back.
