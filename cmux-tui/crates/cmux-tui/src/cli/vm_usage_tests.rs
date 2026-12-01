@@ -134,3 +134,16 @@ fn the_raw_op_keeps_the_real_ops_catalog_row() {
     assert_eq!(<Raw<CloudMachineListOp> as Op>::NAME, "cloud.machine.list");
     assert_eq!(<Raw<CloudUsageCurrentOp> as Op>::CLASS, cmux_cloud_wire::WireClass::Read);
 }
+
+#[test]
+fn an_app_answer_wrapped_in_value_reads_as_the_op_object() {
+    // Production 2026-12-01: the app answered `data: {value: {...}}` and `cmux vm usage` said "missing field `period`".
+    let wrapped = json!({"ok": true, "data": {"value": usage_answer()}});
+    let view = summarize(&op_data(&wrapped), None).expect("the wrapped answer reads");
+    assert_eq!(view.period, "2026-11");
+    let list = json!({"ok": true, "data": {"value": {"machines": [machine("running", 2, 4096)], "next_cursor": null}}});
+    assert_eq!(op_data(&list)["machines"].as_array().map(Vec::len), Some(1));
+    // A bare object (an app before the envelope) still reads, and nothing reads as null.
+    assert_eq!(op_data(&json!({"ok": true, "data": usage_answer()}))["period"], "2026-11");
+    assert_eq!(op_data(&json!({"ok": true})), Value::Null);
+}

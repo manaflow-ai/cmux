@@ -355,7 +355,7 @@ fn read_op(global: &super::GlobalArgs, op: &str, args: Value) -> Result<Value, i
         AppOp { app: "cmux/cloud".to_owned(), op: op.to_owned(), args, idempotency_key: None };
     match apps_run::execute(global, &request)? {
         Outcome::Answer(answer) if answer.get("ok") == Some(&Value::Bool(true)) => {
-            Ok(answer.get("data").cloned().unwrap_or(Value::Null))
+            Ok(op_data(&answer))
         }
         outcome => {
             let (_, err, code) = apps_run::report(&outcome, global.output);
@@ -365,6 +365,14 @@ fn read_op(global: &super::GlobalArgs, op: &str, args: Value) -> Result<Value, i
             Err(code.max(1))
         }
     }
+}
+
+/// An app op's answer as the op's own object: the app wraps it as `data.value` (`cmux apps run cmux/cloud
+/// cloud.usage.current` prints `{"value": {"period": ...}}`), so reading `data` alone answered "missing field
+/// `period`" in production 2026-12-01 and counted no machine awake. A bare object (an older app) reads as it is.
+fn op_data(answer: &Value) -> Value {
+    let data = answer.get("data").unwrap_or(&Value::Null);
+    data.get("value").filter(|value| value.is_object()).unwrap_or(data).clone()
 }
 
 /// Every page of `cloud.machine.list` (at most [`MAX_PAGES`]); `None` when the first read fails.
