@@ -10,6 +10,8 @@ import CmuxNextCompat
 /// ``activitySequence`` to know whether anything woke since its last look.
 public final class WakeupLedger: Sendable {
     public static let shared = WakeupLedger()
+    /// The deadlines that may run early on a wake that already happened (``DemandTimer`` `early`).
+    public let coalescer = WakeCoalescer()
 
     /// Seconds of history kept per owner; the rate covers the last
     /// `rateWindow` complete seconds.
@@ -78,9 +80,6 @@ public final class WakeupLedger: Sendable {
 
     /// Monotonic nanoseconds (CLOCK_UPTIME_RAW).
     public static let systemUptime: @Sendable () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
-
-    /// Increments on every recorded wakeup.
-    public var activitySequence: UInt64 { activity.load(ordering: .relaxed) }
 
     /// Records one wakeup. Cheap enough for a 120 Hz frame tick.
     public func record(_ owner: String, reason: String = "wake", count: UInt32 = 1) {
