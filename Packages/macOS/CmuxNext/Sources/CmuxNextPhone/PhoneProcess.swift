@@ -52,6 +52,7 @@ final class PhoneProcess: PhoneRunningCommand, Sendable {
         var outReader: FileHandle?
         if let stdoutFile {
             FileManager.default.createFile(atPath: stdoutFile.path, contents: nil)
+            // temp-file-allow: the caller's own named output file (a recording, a log), not a scratch file per call
             process.standardOutput = try FileHandle(forWritingTo: stdoutFile)
         } else if captureStdout {
             let outPipe = Pipe()
