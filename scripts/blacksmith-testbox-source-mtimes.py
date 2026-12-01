@@ -44,7 +44,6 @@ import hashlib
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 
@@ -316,13 +315,7 @@ def restore(repo: str, manifest: str) -> int:
         return 0
     restored = changed = skipped = 0
     known = git_clean_blobs(repo)
-    # Per entry this is one lstat per new directory, one for the entry, and the utime: compile job 142293025300
-    # (2026-12-01) spent 49 s here on 94,620 entries, nearly all of it Python path arithmetic (relpath, normpath,
-    # join and abspath, three relpath calls per entry) rather than I/O. The same checks, done on the manifest's
-    # own relative path, cost a third of the CPU.
-    hexdigits = frozenset("0123456789abcdef")
-    root = repo + os.sep
-    safe_dirs = {""}
+    safe_dirs = {repo}
     with open(manifest, encoding="utf-8", errors="strict") as handle:
         if handle.readline().rstrip("\n") != MANIFEST_VERSION:
             print("source-mtimes: unknown manifest version; ignoring it")
@@ -333,38 +326,37 @@ def restore(repo: str, manifest: str) -> int:
                 skipped += 1
                 continue
             kind, blob, mtime_ns, relative = parts
-            components = relative.split(os.sep)
-            # A normalized path inside the repo: not absolute, no "", "." or ".." component, no skipped directory.
             if (
                 len(blob) != 40
-                or not hexdigits.issuperset(blob)
+                or any(c not in "0123456789abcdef" for c in blob)
                 or not mtime_ns.isdigit()
-                or not relative
-                or any(part in ("", ".", "..") or part in SKIP_DIRS for part in components)
+                or os.path.isabs(relative)
+                or any(part in SKIP_DIRS for part in relative.split(os.sep))
             ):
                 skipped += 1
                 continue
-            path = root + relative
+            path = os.path.normpath(os.path.join(repo, relative))
+            if not path.startswith(repo + os.sep) or relative != os.path.relpath(path, repo):
+                skipped += 1
+                continue
             # Refuse any symlink on the way, so a path cannot leave the repo (each directory checked once).
+            parent = repo
             safe = True
-            parent = ""
-            for component in components[:-1]:
-                parent = parent + os.sep + component if parent else component
+            for component in os.path.relpath(path, repo).split(os.sep):
+                parent = os.path.join(parent, component)
                 if parent in safe_dirs:
                     continue
-                if os.path.islink(root + parent):
+                if os.path.islink(parent):
                     safe = False
                     break
-                safe_dirs.add(parent)
-            try:
-                info = os.lstat(path) if safe else None
-            except OSError:
-                info = None
-            if info is None or not (stat.S_ISREG(info.st_mode) if kind == "F" else stat.S_ISDIR(info.st_mode)):
+                if parent != path:
+                    safe_dirs.add(parent)
+            exists = os.path.isfile(path) if kind == "F" else os.path.isdir(path)
+            if not safe or not exists:
                 skipped += 1
                 continue
             if kind == "F":
-                identity = known.get(relative) or blob_id(path)
+                identity = known.get(os.path.relpath(path, repo)) or blob_id(path)
             else:
                 identity = listing_id(path)
             if identity != blob:
@@ -372,7 +364,7 @@ def restore(repo: str, manifest: str) -> int:
                 continue
             mtime = int(mtime_ns)
             # Never date a file into the future: that would hide a later edit.
-            if mtime > info.st_mtime_ns:
+            if mtime > os.lstat(path).st_mtime_ns:
                 skipped += 1
                 continue
             os.utime(path, ns=(mtime, mtime), follow_symlinks=False)
