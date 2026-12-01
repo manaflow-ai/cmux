@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46614777488",
+  "recorded_at": "2026-12-01T09:45:45Z",
+  "reason": "image inputs changed in 326339309062e8db3da6ae0920f207fe04f66be0..f1c4ed6975d07750802ad96706407d731f535991; cmux-tui c7592a453f29, the commit the Cloud machine channel serves (pinned 4c95b06196e5)",
+  "dry_run": false,
+  "cmux_tui": "c7592a453f29584400167f7310b25378ae7474fc",
+  "fixes": [
+    {
+      "sha": "f1c4ed6975d07750802ad96706407d731f535991",
+      "mergedAt": "2026-12-01T01:16:03-08:00",
+      "subject": "cmux-vm image: read the agent CLIs back in after each clone or resume (cmux-page-in) (#71727)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-01T09:45:45Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
