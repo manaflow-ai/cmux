@@ -134,7 +134,7 @@ fn a_publish_of_the_newest_bytes_writes_no_image_data() {
     let again = store.publish_at("win", &png(7), 20).unwrap();
     assert_eq!(again.generation, 20);
     assert_eq!(fs::metadata(&again.path).unwrap().ino(), inode, "the same file, no new data");
-    assert_eq!(store.current("win"), Some(again.clone()));
+    assert_eq!(store.current("win"), Some(again));
     let changed = store.publish_at("win", &png(8), 30).unwrap();
     assert_ne!(fs::metadata(&changed.path).unwrap().ino(), inode);
     assert_eq!(fs::read(&changed.path).unwrap(), png(8));
