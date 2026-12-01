@@ -1757,6 +1757,54 @@ fn mount(
         }
     } else if let Some(barrier) = old_barrier.take() {
         let _ = barrier.complete();
+    } else {
+        // A head sync whose daemon ended before its extend (the machine paused, a restart or a
+        // handover) left the marker short of ready, and this process holds no barrier to open.
+        // The Mac sends the whole manifest to a machine that forgot its mount
+        // (`project_head.rs` `extend`, `serve_until_gone`), so the folder is whole now: open it.
+        // Before, every later turn in the chat was refused "repository sync did not complete".
+        use cmux_git::sync_barrier::{Reopen, reopen_ended};
+        match reopen_ended(at) {
+            Ok(Reopen::Marked) => eprintln!(
+                "cmux projection {name}: mounted whole again; the sync an ended head left open is ready"
+            ),
+            Ok(Reopen::Nothing) => {}
+            // The old daemon still holds the head's sync (an overlapping handover drains it):
+            // wait for it to go, off the table's lock, while this mount stays the live one.
+            Ok(Reopen::Held) => {
+                let (named, folder, mine) = (name.to_owned(), at.to_path_buf(), projected.clone());
+                let _ = std::thread::Builder::new().name("projection-barrier-reopen".into()).spawn(
+                    move || {
+                        let until = std::time::Instant::now() + REOPEN_WAIT;
+                        while std::time::Instant::now() < until {
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                            let live = projections()
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .get(&named)
+                                .is_some_and(|current| Arc::ptr_eq(current, &mine));
+                            if !live {
+                                return;
+                            }
+                            match reopen_ended(&folder) {
+                                Ok(Reopen::Held) => continue,
+                                Ok(Reopen::Marked) => eprintln!(
+                                    "cmux projection {named}: the ended head's sync is ready, after its holder went"
+                                ),
+                                Ok(Reopen::Nothing) => {}
+                                Err(error) => eprintln!(
+                                    "cmux projection {named}: could not open the ended head's sync: {error}"
+                                ),
+                            }
+                            return;
+                        }
+                    },
+                );
+            }
+            Err(error) => {
+                eprintln!("cmux projection {name}: could not open the ended head's sync: {error}");
+            }
+        }
     }
     // RFD 0007, seed bundles: carry is on by default. The sender's live git probe adds a depth-1
     // pack and base to the manifest, and the machine switches from projection to that repository.
@@ -1850,6 +1898,11 @@ pub fn fsname_for(from: Option<&str>) -> String {
     }
     name
 }
+
+/// How long a whole remount waits for an old daemon that still holds an ended head's sync (an
+/// overlapping handover) before it leaves that sync to its holder.
+#[cfg(target_os = "linux")]
+const REOPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// The mount table's source of every projection, alone or before `:` and its Mac folder.
 pub const FSNAME: &str = "cmux-projection";
