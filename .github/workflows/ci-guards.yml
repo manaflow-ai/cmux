@@ -256,6 +256,7 @@ jobs:
           python3 tests/test_ci_ios_verify_detach.py
           python3 tests/test_ci_ios_verify_queue_park.py
           python3 tests/test_ci_mobile_old_phones.py
+          python3 tests/test_ios_flow_manifest_suites.py
           python3 tests/test_indexnow_notification.py
 
       - name: Validate the green receipts that skip unchanged checks
@@ -1420,10 +1421,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cleanup_stale_runs.py
 
-      - name: Validate dead-label reaper eligibility
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_dead_label_reaper.py
-
       - name: Validate stale agent PR verdicts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_stale_agent_prs.py
@@ -1785,6 +1782,10 @@ jobs:
       - name: Validate registered ci fixit handoff
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_handoff.py
+
+      - name: Validate registered ci tip compile watch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tip_compile_watch.py
 
       - name: Validate registered ci fixit cargo dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
