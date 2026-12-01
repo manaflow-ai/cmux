@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "tryCommand.shareLine" : {
+      "comment" : "Agent pane: /try share's answer. {line} is the one command a teammate pastes (it stays as is).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أرسل هذا السطر؛ يلصقه الشخص الآخر في طرفية، أو يكتب /try بالهدف نفسه في محادثة: {line}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pošaljite ovaj red; druga osoba ga zalijepi u terminal ili u razgovoru upiše /try s istim ciljem: {line}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send denne linje; den anden indsætter den i en terminal eller skriver /try med det samme mål i en chat: {line}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sende diese Zeile; die andere Person fügt sie in ein Terminal ein oder tippt /try mit demselben Ziel in einem Chat: {line}"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send this line; the other person pastes it in a terminal, or types /try with the same target in a chat: {line}"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envía esta línea; la otra persona la pega en una terminal o escribe /try con el mismo destino en un chat: {line}"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyez cette ligne ; l'autre personne la colle dans un terminal, ou tape /try avec la même cible dans une discussion : {line}"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invia questa riga; l'altra persona la incolla in un terminale o digita /try con lo stesso obiettivo in una chat: {line}"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この行を送ってください。相手はターミナルに貼り付けるか、チャットで同じ対象を /try で入力します: {line}"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្ញើបន្ទាត់នេះ៖ អ្នកម្នាក់ទៀតបិទភ្ជាប់វាក្នុង terminal ឬវាយ /try ជាមួយគោលដៅដដែលក្នុងការជជែក៖ {line}"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 줄을 보내세요. 상대방은 터미널에 붙여 넣거나 채팅에서 같은 대상으로 /try를 입력합니다: {line}"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send denne linjen; den andre limer den inn i en terminal, eller skriver /try med samme mål i en chat: {line}"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyślij ten wiersz; druga osoba wkleja go do terminala albo wpisuje /try z tym samym celem w czacie: {line}"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envie esta linha; a outra pessoa a cola em um terminal ou digita /try com o mesmo alvo em um chat: {line}"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправьте эту строку; другой человек вставит её в терминал или наберёт /try с той же целью в чате: {line}"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ส่งบรรทัดนี้ อีกฝ่ายวางในเทอร์มินัล หรือพิมพ์ /try ตามด้วยเป้าหมายเดียวกันในแชท: {line}"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu satırı gönder; diğer kişi onu bir terminale yapıştırır ya da bir sohbette aynı hedefle /try yazar: {line}"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Надішліть цей рядок; інша людина вставить його в термінал або набере /try з тією ж ціллю в чаті: {line}"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gửi dòng này; người kia dán nó vào terminal, hoặc gõ /try với cùng mục tiêu trong cuộc trò chuyện: {line}"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送这一行；对方粘贴到终端，或在聊天中输入 /try 加相同目标：{line}"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傳送這一行；對方貼到終端機，或在聊天中輸入 /try 加相同目標：{line}"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

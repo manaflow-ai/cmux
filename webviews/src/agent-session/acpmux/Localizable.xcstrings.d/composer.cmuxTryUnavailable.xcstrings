@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "composer.cmuxTryUnavailable" : {
+      "comment" : "Agent pane: inline refusal for /try when this cmux's agent service is older than /try",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تستطيع خدمة الوكيل في cmux هذا تشغيل /try بعد: حدّث cmux، أو شغّل cmux try في طرفية"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Servis agenta u ovom cmuxu još ne može pokrenuti /try: ažurirajte cmux ili pokrenite cmux try u terminalu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne cmux' agenttjeneste kan ikke køre /try endnu: opdater cmux, eller kør cmux try i en terminal"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Agentendienst dieses cmux kann /try noch nicht ausführen: aktualisiere cmux oder führe cmux try in einem Terminal aus"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This cmux's agent service cannot run /try yet: update cmux, or run cmux try in a terminal"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servicio de agentes de este cmux aún no puede ejecutar /try: actualiza cmux o ejecuta cmux try en una terminal"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le service d'agents de ce cmux ne peut pas encore exécuter /try : mettez cmux à jour, ou lancez cmux try dans un terminal"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il servizio agenti di questo cmux non può ancora eseguire /try: aggiorna cmux o esegui cmux try in un terminale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この cmux のエージェントサービスはまだ /try を実行できません: cmux をアップデートするか、ターミナルで cmux try を実行してください"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "សេវាភ្នាក់ងាររបស់ cmux នេះមិនទាន់អាចដំណើរការ /try បានទេ៖ ធ្វើបច្ចុប្បន្នភាព cmux ឬដំណើរការ cmux try ក្នុង terminal"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 cmux의 에이전트 서비스는 아직 /try를 실행할 수 없습니다: cmux를 업데이트하거나 터미널에서 cmux try를 실행하세요"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenttjenesten i denne cmux kan ikke kjøre /try ennå: oppdater cmux, eller kjør cmux try i en terminal"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usługa agentów tego cmux nie obsługuje jeszcze /try: zaktualizuj cmux albo uruchom cmux try w terminalu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O serviço de agentes deste cmux ainda não executa /try: atualize o cmux ou execute cmux try em um terminal"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Служба агентов этого cmux пока не умеет выполнять /try: обновите cmux или выполните cmux try в терминале"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บริการเอเจนต์ของ cmux นี้ยังรัน /try ไม่ได้: อัปเดต cmux หรือรัน cmux try ในเทอร์มินัล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu cmux'un ajan hizmeti henüz /try çalıştıramıyor: cmux'u güncelle ya da bir terminalde cmux try çalıştır"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Служба агентів цього cmux ще не вміє виконувати /try: оновіть cmux або виконайте cmux try у терміналі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dịch vụ tác tử của cmux này chưa chạy được /try: hãy cập nhật cmux, hoặc chạy cmux try trong terminal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 cmux 的智能体服务尚不能运行 /try：请更新 cmux，或在终端运行 cmux try"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 cmux 的代理服務尚無法執行 /try：請更新 cmux，或在終端機執行 cmux try"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

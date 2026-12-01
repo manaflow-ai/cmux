@@ -60,6 +60,7 @@ use helper::{Prepared, Signing, WantedHelper};
 use live::{Change, Daemon, LivePayload, Phases, Store, Wanted};
 
 mod app_build;
+mod copies;
 mod copy;
 pub(in crate::cli) mod cu_upgrade;
 mod daemon_updates;
@@ -107,6 +108,20 @@ pub(crate) enum Command {
         dry_run: bool,
     },
     Status,
+    /// `cmux try` with nothing after it (or `list`): the copies beside this cmux (copies.rs).
+    List,
+    /// `cmux try stop [N|NAME|all]`: quit copies and delete them.
+    Stop {
+        which: Option<String>,
+    },
+    /// `cmux try open N|NAME`: a copy in front.
+    Open {
+        which: Option<String>,
+    },
+    /// `cmux try <target> --share`: the one line another person runs for the same target.
+    Share {
+        target: String,
+    },
     Tip(tip::Action), // `cmux app try tip ...` (try_cmd/tip.rs), behind CMUX_APP_TRY_TIP=1
     /// `cmux app try __swap SPEC`: the detached half of an in-place app try or undo (app_build.rs).
     Swap {
@@ -137,6 +152,32 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         return tip::parse(rest.get(1..).unwrap_or_default())
             .map(Command::Tip)
             .map_err(UsageError::new);
+    }
+    // The copies: `cmux try` alone lists them, `stop` and `open` act on one (copies.rs).
+    match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] | ["list"] => return Ok(Command::List),
+        ["stop"] => return Ok(Command::Stop { which: None }),
+        ["stop", which] if !which.starts_with('-') => {
+            return Ok(Command::Stop { which: Some((*which).to_owned()) });
+        }
+        ["open"] => return Ok(Command::Open { which: None }),
+        ["open", which] if !which.starts_with('-') => {
+            return Ok(Command::Open { which: Some((*which).to_owned()) });
+        }
+        _ => {}
+    }
+    if rest.iter().any(|word| word == "--share") {
+        let words: Vec<&String> = rest.iter().filter(|word| *word != "--share").collect();
+        return match words.as_slice() {
+            [target] if resolve::classify(target).is_some() => {
+                Ok(Command::Share { target: (*target).clone() })
+            }
+            [target] if !target.starts_with('-') => {
+                Err(UsageError::new(messages().not_found.replace("{target}", target)))
+            }
+            [extra, ..] => Err(unexpected(extra)),
+            [] => Err(UsageError::new(messages().usage)),
+        };
     }
     let mut dry_run = false;
     let mut app = None;
@@ -237,6 +278,16 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
     }
 }
 
+/// The line `cmux try <target> --share` prints: what the other person pastes. A PR, branch or commit of
+/// manaflow-ai/cmux needs no checkout on their side (copies.rs keeps one for them).
+pub(crate) fn share_line(target: &str) -> Option<String> {
+    Some(match resolve::classify(target)? {
+        resolve::Spec::Pull(number) => format!("cmux try {number}"),
+        resolve::Spec::Commit(sha) => format!("cmux try {sha}"),
+        resolve::Spec::Branch(branch) => format!("cmux try {}", copy::shell_word(&branch)),
+    })
+}
+
 /// Runs `command`.
 pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let messages = messages();
@@ -262,6 +313,31 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     if let Command::Tip(action) = command {
         return tip::run(global, action);
     }
+    match command {
+        Command::List => return copies::run_list(global),
+        Command::Stop { which } => return copies::run_stop(global, which.as_deref()),
+        Command::Open { which } => return copies::run_open(global, which.as_deref()),
+        Command::Share { target } => {
+            let Some(line) = share_line(target) else {
+                return failure(
+                    "try.not_found",
+                    &messages.not_found.replace("{target}", target),
+                    global.output,
+                );
+            };
+            if global.output == OutputMode::Human {
+                // The line alone on stdout (`cmux try N --share | pbcopy`), the words on stderr.
+                println!("{line}");
+                eprintln!("{}", messages.share_hint);
+                return 0;
+            }
+            return super::super::wire::print_local_success(
+                &json!({ "line": line }),
+                global.output,
+            );
+        }
+        _ => {}
+    }
     // `status` and `undo` read the store of the app this CLI belongs to.
     let (app, _) = find_app(global, None);
     let Some(store) = store_for(app.as_deref()) else {
@@ -276,6 +352,10 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
         | Command::Link { .. }
         | Command::Swap { .. }
         | Command::Tip(_)
+        | Command::List
+        | Command::Stop { .. }
+        | Command::Open { .. }
+        | Command::Share { .. }
         | Command::Status => status(global, &store),
     }
 }
@@ -449,6 +529,20 @@ fn choose(
 fn pull_copy(spec: &resolve::Spec, plan: &Plan) -> Option<u64> {
     match (spec, plan) {
         (resolve::Spec::Pull(number), Plan::None { .. }) => Some(*number),
+        _ => None,
+    }
+}
+
+/// A branch or commit `plan` found no build for goes into a copy too, by its full commit (Leo, 2026-12-01,
+/// on `cmux app try <sha>` answering "No build of dfacd06e6751 this app can take": "this could all
+/// probably made more ergonomic").
+fn commit_copy(spec: &resolve::Spec, plan: &Plan, commit: &str) -> Option<String> {
+    match (spec, plan) {
+        (resolve::Spec::Commit(_) | resolve::Spec::Branch(_), Plan::None { .. })
+            if commit.len() == 40 =>
+        {
+            Some(commit.to_owned())
+        }
         _ => None,
     }
 }
@@ -942,6 +1036,20 @@ fn run_try(
             println!("{text}");
         }
         let source = copy::Source::Pull(number);
+        return copy::run(global, &source, named, copy::Action::Run, dry_run);
+    }
+    if !live_only
+        && let (Some(full), Plan::None { why }) = (commit_copy(&spec, &plan, &commit), &plan)
+    {
+        if global.output == OutputMode::Human {
+            let mut text = messages.commit_copy.replace("{commit}", short(&commit));
+            for reason in why {
+                text.push_str("\n  - ");
+                text.push_str(reason);
+            }
+            println!("{text}");
+        }
+        let source = copy::Source::Commit(full);
         return copy::run(global, &source, named, copy::Action::Run, dry_run);
     }
     let planned = plan_json(&plan, &commit, &app, app_commit.as_deref());

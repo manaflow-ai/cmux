@@ -656,6 +656,13 @@ pub fn table() -> Vec<(&'static str, Ask)> {
                 "target must be pr:N, branch:B, sha:S, dir:PATH or a profile name (invalid params)",
             ),
         ),
+        (
+            method::MUX_APP_TRY_RUN,
+            Any(
+                json!({"run": {"try": "run", "target": "--help"}}),
+                "target is a PR number or link, a branch, a commit or a share link (invalid params)",
+            ),
+        ),
         (method::MUX_QUEUE_TEXT, Run(json!({"sessionId": "$S", "promptId": "p1"}))),
         (
             method::MUX_MAIL_SEND,

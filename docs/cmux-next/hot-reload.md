@@ -8,6 +8,27 @@ Chromium, and it's on by default. The feature is called **cmux Live**.
 For a tagged Debug app with separate chat and pages servers, use
 [live chat editing](live-chat-editing.md). It includes the chat scenario workbench and source checks.
 
+## Try a PR, branch or commit
+
+Three things, from any terminal on your Mac (a terminal tab inside cmux works too), or with no terminal at
+all by typing the same words after `/try` in a chat's composer:
+
+```sh
+cmux try 71655          # the PR (or its link, a branch, a commit, a share link) in a copy beside your cmux
+cmux try                # the copies there are: what each is, running or not, and the next commands
+cmux try stop 71655     # quit that copy and delete it (`stop all` for every one); `cmux try undo` puts back an in-place try
+```
+
+What it touches: an open PR, branch or commit with no build of its own goes into a **copy** of your NIGHTLY (its own
+app, data and settings, the SIM icon in the Dock): your cmux is not touched, and `cmux try open 71655` brings the
+copy to the front. A commit CI already built goes into your cmux the cheapest way (live, or the build itself), and
+`cmux try undo` puts yours back. No checkout is needed: `cmux try` keeps a small one of its own (about 150 MB, a
+minute the first time, deleted with the last copy). A change that needs a real build (Swift) is requested on CI
+with your `gh` login and opens when it is ready. Lookups use your `gh` login, else git itself, so GitHub's
+anonymous API limit never stops it. `--app PATH` tries it against another cmux on this Mac (a copy or another
+build, running or not); `cmux try 71655 --share` prints the one line a teammate pastes. `cmux app try` is the same
+command.
+
 ## The loop
 
 **The quickest way to run your change: copy your nightly and swap your code in.** In your cmux checkout:
@@ -37,7 +58,7 @@ a video, click through it; compile checks, CI and suites come after the look. Of
 | Web, your working copy | `cmux customize use dir:PATH --watch` (again about 19 s after each save, on a fleet Mac), or `cmux live start` ([below](#start-in-30-seconds)) | `library off NAME`, `cmux live stop` |
 | Web, a fork's branch | `cmux customize use OWNER/REPO@REF`, from the fork's own workflow, never our CI | `library off NAME` |
 | Terminal daemon and acpmux Rust | `scripts/cmux-next/hot-apply.py apply SHA` ([below](#a-merged-commit-in-the-running-app-before-the-nightly)), about 2.7 s | `hot-apply.py rollback` |
-| A whole PR, branch or commit | `cmux app try <PR\|branch\|sha>` | `cmux app try undo` |
+| A whole PR, branch or commit | `cmux try <PR\|branch\|sha>` (or `/try` in a chat) | `cmux try stop N`, `cmux try undo` |
 | Swift, Rust the app links, resources | a build: `hot-apply.py plan SHA` says which | |
 
 To look and keep the proof in one step, `scripts/cmux-next/hot-verify.py look --source dir:.|pr:N --app APP --out DIR`

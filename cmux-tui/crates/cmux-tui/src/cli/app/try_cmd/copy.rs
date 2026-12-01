@@ -49,6 +49,8 @@ pub(crate) enum Source {
     Tree(PathBuf),
     /// A pull request's head, fetched with git.
     Pull(u64),
+    /// A commit (full sha), fetched with git: a branch or commit with no build of its own.
+    Commit(String),
 }
 
 /// One source, routed: the checkout whose engine runs (and whose git holds the change), hot-verify.py's
@@ -88,6 +90,20 @@ impl Job {
             label: format!("cmux PR #{number}"),
             arg: number.to_string(),
             pull: Some(number),
+        }
+    }
+
+    /// Commit `sha` (full; a branch's head resolves to one), run by checkout `repo`, in the copy
+    /// `sha-<12 hex>`.
+    pub(super) fn commit(sha: &str, repo: &Path) -> Self {
+        let short = sha.get(..12).unwrap_or(sha);
+        Self {
+            repo: repo.to_path_buf(),
+            source: format!("sha:{sha}").into(),
+            side: format!("sha-{short}"),
+            label: format!("cmux {short}"),
+            arg: sha.to_owned(),
+            pull: None,
         }
     }
 }
@@ -206,12 +222,18 @@ pub(super) fn run(
         Source::Pull(number) if !cfg!(target_os = "macos") => {
             return elsewhere_pull(global, *number);
         }
-        Source::Pull(number) => match pull_checkout() {
-            Some(repo) => Job::pull(*number, &repo),
-            None => {
-                let text = messages.copy_pull_no_checkout.replace("{pr}", &number.to_string());
-                return super::failure("try.no_checkout", &text, global.output);
-            }
+        Source::Commit(_) if !cfg!(target_os = "macos") => {
+            return super::failure("try.no_mac", messages.copy_elsewhere, global.output);
+        }
+        // No checkout needed: the one around this folder or $CMUX_APP_TRY_REPO's, else the one `cmux try`
+        // keeps itself (copies.rs).
+        Source::Pull(number) => match engine_repo(global) {
+            Ok(repo) => Job::pull(*number, &repo),
+            Err(code) => return code,
+        },
+        Source::Commit(sha) => match engine_repo(global) {
+            Ok(repo) => Job::commit(sha, &repo),
+            Err(code) => return code,
         },
         Source::Tree(tree) => match checkout(tree) {
             Some(tree) => Job::tree(&tree),
@@ -282,6 +304,12 @@ pub(super) fn run(
         Action::Run if code == 0 && !result.is_null() => {
             // The golden copy the engine took (`from` in its result), which `--pick` may have moved off the NIGHTLY.
             let from = result.get_str("from").map_or_else(|| from.clone(), PathBuf::from);
+            let mut result = result;
+            if result.get("side").is_none()
+                && let Some(map) = result.as_object_mut()
+            {
+                map.insert("side".to_owned(), json!(job.side));
+            }
             let text = running(&result, &from, tree_arg);
             report(global, &result, &text)
         }
@@ -315,8 +343,20 @@ fn cannot_run(global: &GlobalArgs, error: &str) -> i32 {
     super::failure("try.cannot_run", &text, global.output)
 }
 
+/// The checkout a PR's or commit's copy runs from: one named or around this folder, else the managed one
+/// (copies.rs), made here the first time. `Err` is the exit code of the failure it printed.
+fn engine_repo(global: &GlobalArgs) -> Result<PathBuf, i32> {
+    if let Some(repo) = named_checkout() {
+        return Ok(repo);
+    }
+    super::copies::managed(global.output).map_err(|error| {
+        let text = messages().copy_managed_failed_why.replace("{error}", &error);
+        super::failure("try.no_checkout", &text, global.output)
+    })
+}
+
 /// The checkout a pull request's copy runs from: $CMUX_APP_TRY_REPO's, else the one around this folder.
-fn pull_checkout() -> Option<PathBuf> {
+pub(super) fn named_checkout() -> Option<PathBuf> {
     std::env::var_os(REPO_ENV)
         .filter(|repo| !repo.is_empty())
         .and_then(|repo| checkout(Path::new(&repo)))
@@ -368,6 +408,7 @@ pub(super) fn running(result: &Value, from: &Path, tree_arg: &str) -> String {
         .replace("{socket}", &shell_word(socket))
         .replace("{layers}", &layers)
         .replace("{seconds}", &seconds)
+        .replace("{side}", result.get_str("side").unwrap_or(tree_arg))
         .replace("{tree}", tree_arg);
     match golden {
         Some(line) => format!("{line}\n{text}"),
@@ -397,7 +438,32 @@ fn needs_build(global: &GlobalArgs, job: &Job, result: &Value) -> i32 {
         Some(number) => format!("#{number}"),
         None => job.repo.to_string_lossy().into_owned(),
     };
-    let text = needs_build_text(result, &head, &job.side, &name);
+    let mut text = needs_build_text(result, &head, &job.side, &name);
+    // A PR's or commit's head: CI builds it on request (the person's `gh` login), and the try goes on once
+    // it is published, rather than leaving a command to copy (Leo, 2026-12-01: "this could all probably
+    // made more ergonomic"). A working tree's own changes are not on GitHub, so it keeps the line.
+    let requestable = job.pull.is_some() || job.source.to_string_lossy().starts_with("sha:");
+    if requestable && head.len() == 40 {
+        if global.output == OutputMode::Human {
+            eprintln!("{text}");
+        }
+        let base = super::live::files_base();
+        let ready = || matches!(super::app_build::read(&head, &base), Ok(Some(_)));
+        match super::copies::request_build_and_wait(&head, global.output, ready) {
+            Ok(()) => {
+                if global.output == OutputMode::Human {
+                    println!(
+                        "{}",
+                        messages().build_ready.replace("{commit}", head.get(..12).unwrap_or(&head))
+                    );
+                }
+                return super::run_try(global, &head, false, None, false, false, None);
+            }
+            Err(why) => {
+                text = why;
+            }
+        }
+    }
     super::super::super::wire::print_local_error(
         &json!({ "code": "try.needs_build", "message": text, "plan": result.get("plan") }),
         global.output,

@@ -218,13 +218,19 @@ impl Http {
     /// The body of `url`, `None` on a 404.
     pub(in crate::cli) fn get(&self, url: &str, limit: u64) -> Result<Option<Vec<u8>>, Failure> {
         self.runtime.block_on(async {
-            let mut response = self
+            let mut request = self
                 .client
                 .get(url)
-                .header(reqwest::header::ACCEPT, "application/json, application/gzip")
-                .send()
-                .await
-                .map_err(|error| failure(format!("{url}: {error}")))?;
+                .header(reqwest::header::ACCEPT, "application/json, application/gzip");
+            // GitHub's API, signed in as the person when they are (cli/github_read.rs): the anonymous
+            // limit is 60 reads an hour per address. The token goes to api.github.com alone.
+            if github_api(url)
+                && let Some(token) = crate::cli::github_read::token()
+            {
+                request = request.bearer_auth(token);
+            }
+            let mut response =
+                request.send().await.map_err(|error| failure(format!("{url}: {error}")))?;
             if response.status() == reqwest::StatusCode::NOT_FOUND {
                 return Ok(None);
             }
@@ -252,6 +258,11 @@ impl Http {
                 .map_err(|_| failure(format!("{url}: not JSON"))),
         }
     }
+}
+
+/// Whether `url` is GitHub's own API, the one host the person's token may go to.
+pub(super) fn github_api(url: &str) -> bool {
+    url.starts_with("https://api.github.com/")
 }
 
 /// A source someone published: what `use` fetches.
