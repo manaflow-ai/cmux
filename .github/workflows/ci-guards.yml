@@ -1295,6 +1295,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_r2_cache_prune.py
 
+      - name: Validate a census change reruns the weekly R2 census
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_storage_census_rerun.py
+
       - name: Validate the R2 binaries pruner
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cmux_binaries_prune.py

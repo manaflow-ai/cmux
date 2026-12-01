@@ -209,14 +209,17 @@ class Workflow(unittest.TestCase):
                 guard = "github.repository_owner == 'manaflow-ai' && " + guard
             expected = ("${{ (" + guard + ") && ((github.event_name == 'schedule' && "
                         "github.event.schedule == '" + cron + "') || "
-                        "(github.event_name == 'workflow_dispatch' && inputs.task == '" + task + "')) }}")
+                        + ("github.event_name == 'push' || " if task == "r2-census" else "")
+                        + "(github.event_name == 'workflow_dispatch' && inputs.task == '" + task + "')) }}")
             with self.subTest(job=job_id):
                 self.assertEqual(workflow["jobs"][job_id]["if"], expected)
 
     def test_only_main_prunes_and_only_on_an_explicit_opt_in(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
         triggers = workflow.get("on", workflow.get(True))
-        self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
+        # push exists only to rerun the read-only census (tests/test_storage_census_rerun.py); a prune never sees it.
+        self.assertEqual(set(triggers), {"schedule", "workflow_dispatch", "push"})
+        self.assertNotIn("push", workflow["jobs"]["actions-artifacts"]["if"])
         self.assertEqual(workflow["permissions"], {})
         job = workflow["jobs"]["actions-artifacts"]
         self.assertIn("github.ref == 'refs/heads/main'", job["if"])

@@ -2,13 +2,24 @@ name: Storage maintenance
 
 # One entry point for storage hygiene. Every job keeps its own credentials,
 # permissions and main-only guard. A dispatch selects one task; the weekly
-# schedule runs both the read-only census and the PR media cleanup.
+# schedule runs both the read-only census and the PR media cleanup; a push to main
+# that changes the census reruns only the census.
 on:
   schedule:
     - cron: "37 * * * *"
     - cron: "23 5 * * *"
     - cron: "53 7 * * *"
     - cron: "41 6 * * 1"
+  # The census is weekly, so a red one stayed the latest result for a week after its fix merged
+  # (run 46370356259 went red 11-30 06:59Z; the retry fix #70708 merged 12-01 03:10Z; nothing reran it).
+  # A merge that changes what the census runs reruns the read-only census at once, so its fix closes
+  # its own red. Only the census jobs accept push; every prune job stays schedule or dispatch only.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/storage-maintenance.yml
+      - scripts/ci/r2_storage_census.py
+      - scripts/ci/r2_cache_census.py
   workflow_dispatch:
     inputs:
       task:
@@ -251,7 +262,7 @@ jobs:
 
   r2-census-binaries:
     name: Census (binaries)
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
     concurrency:
       group: r2-storage-census-binaries
       cancel-in-progress: false
@@ -288,7 +299,7 @@ jobs:
 
   r2-census-cef:
     name: Census (cef)
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
     concurrency:
       group: r2-storage-census-cef
       cancel-in-progress: false
@@ -324,7 +335,7 @@ jobs:
 
   r2-census-ci-cache:
     name: Census (ci-cache)
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
     concurrency:
       group: r2-storage-census-ci-cache
       cancel-in-progress: false
