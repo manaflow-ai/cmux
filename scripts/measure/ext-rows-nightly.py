@@ -467,7 +467,18 @@ def row_web_pane(ctx: Ctx) -> dict:
         "activation": ["onInterface:cmux.pane/1"], "files": ["web/"]}, {"web/index.html": html})
     record = app_record(ctx) or {}
     pages = record.get("web_pages") or []
-    opened = ctx.rpc("action.run", {"action": "app.open", "args": {"app": CUSTOMIZE_APP}}, timeout=30)
+    # `install_customize` waits for the daemon's `apps-list`; the Mac app's own record lists again only after its
+    # `apps-changed` event (AppsClient.refresh, async). Opened at once, it resolved the previous row's manifest
+    # (sidebar_list, no pane) and refused "This app has no page to open." (step 8d7d2eff62ae31fdcab55305,
+    # cmux22, 2026-12-01). Ask again until the app's mirror holds this version; a page that never opens still fails.
+    tries = []
+
+    def open_once():
+        reply = ctx.rpc("action.run", {"action": "app.open", "args": {"app": CUSTOMIZE_APP}}, timeout=30)
+        tries.append(reply)
+        return isinstance(reply, dict) and "error" not in reply and reply
+
+    opened = wait_for(open_once, wait=15, step=0.5) or (tries[-1] if tries else None)
     tab = f"app:{CUSTOMIZE_APP}"
     snapshot = wait_for(lambda: (s := ctx.rpc("snapshot.get", {}, timeout=15)) and tab in json.dumps(s) and s,
                         wait=15)
@@ -477,7 +488,7 @@ def row_web_pane(ctx: Ctx) -> dict:
                                              if isinstance(p, dict)),
                       "open_answered": isinstance(opened, dict) and "error" not in opened,
                       "page_tab_open": bool(snapshot), "page_content_drawn": drawn["drawn"]},
-           "install": install, "web_pages": pages, "open": opened,
+           "install": install, "web_pages": pages, "open": opened, "open_tries": len(tries),
            "page_tab": find_tab(snapshot, tab) if snapshot else None, "drawing": drawn}
     if drawn.get("skipped"):
         # Not captured on this Mac (unattended, no screen-capture alert bypass): the drawing is unproven, not failed.
