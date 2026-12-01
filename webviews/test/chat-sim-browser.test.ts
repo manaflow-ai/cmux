@@ -45,8 +45,12 @@ await requireBrowserLane("chat-sim-browser.test.ts", async () => {
   const broken = (result: SimResult, prefix: string) =>
     result.violations.filter((violation) => violation.rule.startsWith(prefix)).map((v) => `${v.rowId}: ${v.detail}`);
 
-  // `CHAT_SIM_DUMP=scenario:step`: prints the drawn rows' boxes at that step (where each gap lives).
-  const dumpAt = process.env.CHAT_SIM_DUMP?.split(":");
+  // `CHAT_SIM_DUMP=scenario:step`: prints the drawn rows' boxes at that step (where each gap lives). The step is
+  // after the last colon, so a `file:PATH` scenario works too.
+  const dumpSpec = process.env.CHAT_SIM_DUMP;
+  const dumpAt = dumpSpec
+    ? [dumpSpec.slice(0, dumpSpec.lastIndexOf(":")), dumpSpec.slice(dumpSpec.lastIndexOf(":") + 1)]
+    : undefined;
   if (dumpAt)
     test(`chat simulator in Chrome: the drawn rows of ${dumpAt[0]} at step ${dumpAt[1]}`, async () => {
       const rows = await page!.evaluate(
@@ -70,6 +74,23 @@ await requireBrowserLane("chat-sim-browser.test.ts", async () => {
       console.log(summarize(result));
       expect([...new Set(broken(result, "b-"))]).toEqual([]);
       expect([...new Set(broken(result, "a-"))]).toEqual([]);
+    });
+
+  // The remount/reload detector: a long chat read again after reconnects must never remount the transcript,
+  // reload the page or replace the chat whole (Leo, 2026-11-29: "every now and then the entire chat
+  // re-renders"). `CHAT_SIM_DURESS=turns,passes` sizes it.
+  if (!dumpAt && !process.env.CHAT_SIM_SCENARIOS)
+    test("chat simulator in Chrome: a long chat with reconnects never remounts or reloads", async () => {
+      const [turns, passes] = (process.env.CHAT_SIM_DURESS ?? "60,3").split(",").map(Number);
+      const counts = await page!.evaluate(
+        ([turns, passes]) =>
+          (
+            window as unknown as { __chatSim: { duress(turns: number, passes: number): Promise<unknown> } }
+          ).__chatSim.duress(turns!, passes!),
+        [turns, passes],
+      );
+      console.log(`chat-sim duress long:${turns} x${passes}: ${JSON.stringify(counts)}`);
+      expect(counts).toEqual({ transcriptMounts: 0, reloads: 0, replaces: 0, rowRemounts: 0 });
     });
 
   // The watch mode (scripts/chat-sim-watch.ts): records handed in from the page play on fast real time and

@@ -15,7 +15,7 @@ import { subagentNamed } from "./subsessions";
 import { retrying, retryKey, sessionRetry, type RetryState } from "./retryState";
 import { resumedRun } from "./resumeState";
 import { BACKGROUND_TURN } from "../conversation/backgroundTurns";
-import { keptPrefix, noteKeptPrefix, PrefixFlatCache } from "../conversation/prefixFlatMap";
+import { keptPrefix, noteKeptPrefix, PrefixFlatCache, keptWith } from "../conversation/prefixFlatMap";
 import type { SilentTurn } from "../conversation/silentTurns";
 
 /// One running thing in the tray: a subagent (nested ones moved in under their parent), a
@@ -117,6 +117,18 @@ function childRetries(sessions: readonly StartedSession[]): (agent: Subagent) =>
 const liveSession = (session: StartedSession) =>
   session.state === "running" || session.state === "waiting" || sessionRetry(session).kind === "retrying";
 
+/// Whether the composer's hat shows. The hat lists the chat's own subagents, commands and started
+/// chats, so a pane that shows one subagent (its own pane right of the chat, or the chat's pane
+/// opened on it) draws none: the hat is the parent chat's, as its queue and turn controls are.
+export const chatHatShows = (view: {
+  quick: boolean;
+  freshView: boolean;
+  /// The subagent the pane shows, or opens on, in place of the chat.
+  subagent: string | undefined;
+  running: number;
+  finished: number;
+}): boolean => !view.quick && !view.freshView && view.subagent === undefined && view.running + view.finished > 0;
+
 /// The chat's subagents and started chats that ended, for the tray's bounded status cards: the
 /// subagents that ended last first, so the few the tray shows under what runs are the latest. A
 /// nested one stays under its parent, and a parent's place is its subtree's latest end, so a child
@@ -192,7 +204,9 @@ export function endedInFailure(item: TrayItem): boolean {
 /// When an item started, if known.
 export const itemStart = (item: TrayItem): number | undefined =>
   item.kind === "agent"
-    ? item.agent.startedAt
+    ? item.agent.startUnknown
+      ? undefined
+      : item.agent.startedAt
     : item.kind === "command"
       ? item.command.startedAt
       : item.kind === "turn"
@@ -240,10 +254,13 @@ function startedLine(
   const all = [...line.named, ...line.more];
   const id = `${SUBAGENT_STARTED}:${group.id}`;
   const at = Math.min(...all.map((agent) => agent.startedAt));
+  // Read beside a closed turn, whose fold hides the done lines, it says they finished (turns.ts `outside`).
+  const allEnded = all.every((agent) => agent.state !== "running" && agent.state !== "failed" && !awaitsOwnWork(agent));
   const key = JSON.stringify([
     at,
     group.inBackground,
     line.named.length,
+    allEnded,
     all.map(({ id, name, task, kind, prompt, harness }) => [id, name, task, kind, prompt, harness]),
   ]);
   made.add(id);
@@ -256,6 +273,7 @@ function startedLine(
     version: versionOf(key),
     subagents: all,
     startedNamed: line.named.length,
+    ...(allEnded && { startedAllEnded: true as const }),
     ...(group.inBackground !== undefined && { inBackground: group.inBackground }),
   };
   cache.set(id, { key, row });
@@ -553,7 +571,8 @@ function placeMarks(rows: readonly AcpmuxRow[], pass: MarkedRows, cache: DoneLin
   // `from`: the first row whose output may differ from the last pass's; `marked` marks come before it.
   let from = 0;
   let marked = 0;
-  let out: AcpmuxRow[] = [];
+  /// How many leading rows of the last output this one keeps.
+  let kept = 0;
   if (reuse) {
     from = keptPrefix(lastRows!, rows);
     let index = 0;
@@ -577,18 +596,19 @@ function placeMarks(rows: readonly AcpmuxRow[], pass: MarkedRows, cache: DoneLin
       at += marks[marked]! - previous - 1 + drawn[marked]!.length;
       previous = marks[marked]!;
     }
-    at += from - previous - 1;
-    out = lastOut!.slice(0, at);
+    kept = Math.min(at + from - previous - 1, lastOut!.length);
   }
-  const kept = out.length;
+  // The rows from `from` on first, then one copy of the kept ones with them (keptWith).
+  const tail: AcpmuxRow[] = [];
   let next = from;
   for (let index = marked; index < marks.length; index += 1) {
     const mark = marks[index]!;
-    for (; next < mark && next < rows.length; next += 1) out.push(rows[next]!);
-    out.push(...drawn[index]!);
+    for (; next < mark && next < rows.length; next += 1) tail.push(rows[next]!);
+    tail.push(...drawn[index]!);
     next = Math.max(next, mark + 1);
   }
-  for (; next < rows.length; next += 1) out.push(rows[next]!);
+  for (; next < rows.length; next += 1) tail.push(rows[next]!);
+  const out = kept > 0 ? keptWith(lastOut!, kept, tail) : tail;
   if (reuse) noteKeptPrefix(out, lastOut!, kept);
   lastPasses.set(cache, { ...pass, rows: new WeakRef(rows), out: new WeakRef(out) });
   return out;

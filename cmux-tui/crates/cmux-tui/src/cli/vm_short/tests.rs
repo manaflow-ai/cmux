@@ -1,8 +1,9 @@
 use serde_json::json;
 
 use super::{
-    Resolved, Short, app_list, cloud_words, confirmed, misuse, not_listed, not_loaded, parse,
-    pausable, pause_all_misuse, pause_all_requested, resolve, restore_machine, table,
+    Resolved, Short, app_list, cloud_words, confirmed, given_target, misuse, not_listed,
+    not_loaded, parse, pausable, pause_all_misuse, pause_all_requested, resolve, restore_machine,
+    table,
 };
 
 fn words(list: &[&str]) -> Vec<String> {
@@ -30,6 +31,7 @@ fn a_short_verb_takes_a_name_by_position() {
             tail: vec![],
             api_verb: true,
             command: vec![],
+            stdin: super::super::vm_exec_input::StdinMode::Auto,
         }
     );
     let resize = parse(&words(&["vm", "resize", "--size", "large", "dev"])).unwrap();
@@ -208,6 +210,25 @@ fn exec_ssh_and_move_name_the_vm_by_position() {
     // A command's own flags after `--` are the command's.
     let flags = parse(&words(&["vm", "exec", "dev", "--", "ls", "--help"])).unwrap();
     assert_eq!(flags.command, words(&["ls", "--help"]));
+    // Several words keep their argv: each is shell-quoted (`sh -c 'cat > f'`, not `sh -c cat > f`);
+    // one word is a shell line as typed.
+    let quoted = parse(&words(&["vm", "exec", "dev", "--", "sh", "-c", "cat > f"])).unwrap();
+    assert_eq!(cloud_words(&quoted, Some("vm_a1"))[3], "sh -c 'cat > f'");
+    let line = parse(&words(&["vm", "exec", "dev", "--", "ls | wc -l"])).unwrap();
+    assert_eq!(cloud_words(&line, Some("vm_a1"))[3], "ls | wc -l");
+    // `--stdin` / `--no-stdin` before the command are exec's; after `--` they are the command's.
+    use super::super::vm_exec_input::StdinMode;
+    let on = parse(&words(&["vm", "exec", "dev", "--stdin", "--", "cat"])).unwrap();
+    assert_eq!((on.stdin, on.tail.is_empty()), (StdinMode::On, true));
+    let off = parse(&words(&["vm", "exec", "--no-stdin", "dev", "cat"])).unwrap();
+    assert_eq!((off.stdin, off.named.as_deref()), (StdinMode::Off, Some("dev")));
+    let theirs = parse(&words(&["vm", "exec", "dev", "--", "tool", "--stdin"])).unwrap();
+    assert_eq!((theirs.stdin, theirs.command), (StdinMode::Auto, words(&["tool", "--stdin"])));
+    assert_eq!(
+        given_target(&words(&["--target", "machine:vm_a1"])).as_deref(),
+        Some("machine:vm_a1")
+    );
+    assert_eq!(given_target(&words(&["--target=machine:vm_b2"])).as_deref(), Some("machine:vm_b2"));
 
     let ssh = parse(&words(&["vm", "ssh", "dev"])).unwrap();
     assert_eq!(cloud_words(&ssh, Some("vm_a1")), words(&["--target", "machine:vm_a1"]));
@@ -380,4 +401,50 @@ fn pause_all_refuses_other_words() {
     let refused = check(&["vm", "pause", "--all", "--minutes", "15"]).expect("refused");
     assert!(refused.contains("--minutes"), "{refused}");
     assert_eq!(check(&["vm", "pause", "box"]), None);
+}
+
+/// Lifecycle p4 R2: a VM named while it is being made is a retry, and one whose create failed
+/// says why; neither reads as "no Cloud VM of yours has the name".
+#[test]
+fn a_vm_named_while_it_is_made_is_a_retry_and_a_failed_one_says_why() {
+    let making = json!({"machines": [{"machine_id": "vm_a1", "title": "old"}],
+        "creating": [{"creation_id": "c-1", "name": "dev", "status": "creating"}]});
+    let Resolved::Refused(error) = resolve(Some("dev"), &making) else { panic!("making") };
+    assert_eq!(error["code"], "cloud.vm_starting");
+    assert_eq!(error["retryable"], true);
+    assert!(error["message"].as_str().unwrap().contains("dev"));
+    let failed = json!({"machines": [], "creating": [
+        {"creation_id": "c-1", "name": "dev", "status": "failed", "reason": "plan limit reached"}]});
+    let Resolved::Refused(error) = resolve(Some("dev"), &failed) else { panic!("failed") };
+    assert_eq!(error["code"], "cloud.create_failed");
+    assert_eq!(error["retryable"], false);
+    assert!(error["message"].as_str().unwrap().contains("plan limit reached"), "{error}");
+    assert_eq!(error["details"]["next"], "cmux vm new");
+    // A listed VM of the same name wins; another name is still unknown.
+    let both = json!({"machines": [{"machine_id": "vm_a1", "title": "dev"}],
+        "creating": [{"creation_id": "c-1", "name": "dev", "status": "creating"}]});
+    assert!(matches!(resolve(Some("dev"), &both), Resolved::Id(id) if id == "vm_a1"));
+    let Resolved::Refused(error) = resolve(Some("nope"), &making) else { panic!("nope") };
+    assert_eq!(error["code"], "cloud.unknown_machine");
+}
+
+/// Lifecycle p4 R3: `vm ls` says why a change or a create failed, under the table.
+#[test]
+fn ls_says_why_a_vm_failed() {
+    let listed = json!({"machines": [
+        {"machine_id": "vm_a1", "title": "dev", "status": "running",
+         "error": {"code": "cloud.provider", "message": "pause did not land"}},
+        {"machine_id": "vm_b2", "title": "", "status": "paused",
+         "pending_error": {"code": "cloud.quota.exceeded", "message": "your plan allows 2 running VMs"}},
+        {"machine_id": "vm_c3", "title": "ok", "status": "running"},
+    ], "creating": [{"name": "big", "status": "failed", "reason": "no capacity\u{1b}[2J"}]});
+    let text = table(&listed);
+    assert!(text.contains("dev: last change failed: pause did not land"), "{text}");
+    assert!(text.contains("vm:vm_b2: your plan allows 2 running VMs"), "{text}");
+    assert!(text.contains("big: create failed: no capacity"), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(!text.contains("ok:"), "{text}");
+    let clean =
+        table(&json!({"machines": [{"machine_id": "vm_c3", "title": "ok", "status": "running"}]}));
+    assert_eq!(clean.lines().count(), 2, "{clean}");
 }

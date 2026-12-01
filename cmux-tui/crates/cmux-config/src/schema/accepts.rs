@@ -142,6 +142,10 @@ pub fn accepts(row: &Row, value: &Value, domains: &Domains) -> Result<(), Refusa
         Accepted::Shape(
             "a listed painting, desktop, system:<absolute path>, file:<absolute path> or youtube:<video id> (or a YouTube video address)",
         )
+    } else if row.validation == super::Validation::Domain(DomainKind::BackdropPictures) {
+        Accepted::Shape(
+            "a list of pictures: listed paintings, desktop, system:<absolute path> or file:<absolute path>",
+        )
     } else if row.validation == super::Validation::Domain(DomainKind::BackdropSchedule) {
         Accepted::Shape(
             "an object of HH:MM or dawn, sunrise, noon, sunset, dusk (with +Nm, -Nm, +Nh or -Nh) to fixed backgrounds",
@@ -268,6 +272,11 @@ fn row_accepts(row: &Row, value: &Value, domains: &Domains) -> bool {
         }
         super::Validation::Domain(DomainKind::BackdropPicture) => {
             return value.as_str().is_some_and(super::backdrop::is_picture);
+        }
+        super::Validation::Domain(DomainKind::BackdropPictures) => {
+            return value.as_array().is_some_and(|items| {
+                items.iter().all(|item| item.as_str().is_some_and(super::backdrop::is_picture))
+            });
         }
         super::Validation::Domain(DomainKind::BackdropSchedule) => {
             return super::backdrop::is_schedule(value);
@@ -587,6 +596,7 @@ fn domain_name(kind: DomainKind) -> &'static str {
         DomainKind::Sound => "sound",
         DomainKind::BackdropSelection => "backdrop_selection",
         DomainKind::BackdropPicture => "backdrop_picture",
+        DomainKind::BackdropPictures => "backdrop_pictures",
         DomainKind::BackdropSchedule => "backdrop_schedule",
         DomainKind::BackdropLocation => "backdrop_location",
         DomainKind::BackdropMemory => "backdrop_memory",
@@ -608,42 +618,5 @@ fn domain_name(kind: DomainKind) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn workspace_color_indicator_accepts_swift_legacy_values() {
-        let row = super::super::Schema::embedded()
-            .row("workspaceColors.indicatorStyle")
-            .expect("workspace color indicator row");
-        for value in [
-            "solidFill",
-            "rail",
-            "border",
-            "wash",
-            "lift",
-            "typography",
-            "washRail",
-            "blueWashColorRail",
-        ] {
-            assert!(
-                accepts(row, &Value::String(value.to_owned()), &Default::default()).is_ok(),
-                "{value}"
-            );
-        }
-        assert!(
-            accepts(row, &Value::String("__not_a_choice__".to_owned()), &Default::default())
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn app_font_takes_any_family_not_only_the_fixed_pitch_domain() {
-        let row = super::super::Schema::embedded().row("appearance.appFont").expect("app font row");
-        assert_eq!(row.validation, super::super::Validation::Domain(DomainKind::UiFontFamily));
-        let mono = Domains::published(Vec::new(), vec!["Menlo".to_owned()], Vec::new());
-        assert!(accepts(row, &json!("Avenir Next"), &mono).is_ok());
-        assert!(accepts(row, &json!("Bad#Name"), &mono).is_err());
-        assert!(accepts(row, &json!(3), &mono).is_err());
-    }
-}
+#[path = "accepts_tests.rs"]
+mod tests;
