@@ -3,6 +3,7 @@
   "sources_root": "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine",
   "output": "HomeRulesWire.generated.swift",
   "imports": [
+    "import CmuxHomeCore",
     "import CmuxNextHomeModel"
   ],
   "types": {
@@ -152,6 +153,178 @@
     "chief_brain::notices::WatchdogReply": {
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
+    },
+    "inbox::router::State": {
+      "swift": "HomeRouterRules.State",
+      "access": "internal",
+      "fields": {
+        "cloud_listed": {
+          "type": "Set<String>",
+          "default": "[]"
+        },
+        "local_participants": {
+          "type": "Set<String>",
+          "default": "[]"
+        },
+        "inbox_rev": {
+          "type": "Revision",
+          "default": "0"
+        },
+        "local_connection": {
+          "default": "\"connecting\""
+        }
+      }
+    },
+    "inbox::router::Summary": {
+      "swift": "HomeRouterRules.Summary",
+      "access": "internal"
+    },
+    "inbox::router::Event": {
+      "swift": "HomeRouterRules.Event",
+      "access": "internal",
+      "cases": {
+        "LocalConnection": {
+          "labels": [
+            "_"
+          ]
+        },
+        "CloudConnection": {
+          "labels": [
+            "_"
+          ]
+        }
+      }
+    },
+    "inbox::router::Effect": {
+      "swift": "HomeRouterRules.Effect",
+      "access": "internal",
+      "cases": {
+        "Connection": {
+          "labels": [
+            "_"
+          ]
+        },
+        "Owner": {
+          "labels": [
+            "_"
+          ]
+        },
+        "Inbox": {
+          "fields": {
+            "rev": {
+              "type": "Revision"
+            }
+          }
+        },
+        "Removed": {
+          "fields": {
+            "rev": {
+              "type": "Revision"
+            }
+          }
+        },
+        "Changed": {
+          "fields": {
+            "rev": {
+              "type": "Revision"
+            }
+          }
+        }
+      }
+    },
+    "inbox::router::Intent": {
+      "swift": "HomeRouterRules.Intent",
+      "access": "internal"
+    },
+    "inbox::router::Route": {
+      "swift": "HomeRouterRules.Route",
+      "access": "internal",
+      "cases": {
+        "ByOwner": {
+          "labels": [
+            "_"
+          ]
+        }
+      }
+    },
+    "chief_settings::card::HarnessPick": {
+      "swift": "HomeChiefCardRules.HarnessPick",
+      "access": "internal",
+      "fields": {
+        "fields": {
+          "type": "[String: String?]"
+        }
+      }
+    },
+    "chief_settings::card::PopupItem": {
+      "swift": "HomeChiefCardRules.PopupItem",
+      "access": "internal"
+    },
+    "chief_settings::card::Popup": {
+      "swift": "HomeChiefCardRules.Popup",
+      "access": "internal",
+      "fields": {
+        "selected": {
+          "type": "Int"
+        }
+      }
+    },
+    "chief_settings::card::NameCommit": {
+      "swift": "HomeChiefCardRules.NameCommit",
+      "access": "internal"
+    },
+    "chief_settings::card::PrimaryRow": {
+      "swift": "HomeChiefCardRules.PrimaryRow",
+      "access": "internal"
+    },
+    "chief_settings::card::GateLabel": {
+      "swift": "HomeChiefCardRules.GateLabel",
+      "access": "internal"
+    },
+    "chief_settings::card::GateButton": {
+      "swift": "HomeChiefCardRules.GateButton",
+      "access": "internal"
+    },
+    "chief_settings::card::GateNote": {
+      "swift": "HomeChiefCardRules.GateNote",
+      "access": "internal"
+    },
+    "chief_settings::card::GateState": {
+      "swift": "HomeChiefCardRules.GateState",
+      "access": "internal"
+    },
+    "chief_settings::card::ProfileControl": {
+      "swift": "HomeChiefCardRules.ProfileControl",
+      "access": "internal"
+    },
+    "chief_settings::card::ControlState": {
+      "swift": "HomeChiefCardRules.ControlState",
+      "access": "internal"
+    },
+    "chief_settings::card::PopupRequest": {
+      "swift": "HomeChiefCardRules.PopupRequest",
+      "access": "internal"
+    },
+    "chief_settings::card::NameRequest": {
+      "swift": "HomeChiefCardRules.NameRequest",
+      "access": "internal"
+    },
+    "chief_settings::card::PrimaryRequest": {
+      "swift": "HomeChiefCardRules.PrimaryRequest",
+      "access": "internal"
+    },
+    "chief_settings::card::GateRequest": {
+      "swift": "HomeChiefCardRules.GateRequest",
+      "access": "internal"
+    },
+    "chief_settings::names::Pick": {
+      "swift": "HomeChiefCardRules.Pick",
+      "access": "internal"
     }
+  },
+  "names": {
+    "Owner": "ConversationSummary.Owner",
+    "Gate": "HomeChiefProfileView.Gate",
+    "ProvisionAsk": "HomeChiefProfileView.ProvisionAsk"
   }
 }
