@@ -30,9 +30,20 @@ impl Hub {
             SessionStatus::Ready => 1,
             _ => 2,
         };
+        let now = crate::store::now_ms();
         let mut rows: Vec<(u8, u64, SessionRow)> = sessions
             .iter()
             .filter_map(|s| {
+                // Read before the meta lock: no lock is held across both.
+                let (call_started_at, call_bound_ms) = crate::mesh::heartbeat_call(
+                    s.turn
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .as_ref()
+                        .and_then(|t| t.doing.wchan_row())
+                        .as_ref(),
+                    now,
+                );
                 let m = s.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 (m.status != SessionStatus::Closed).then(|| {
                     let stuck_reason = mesh_failure_reason(&m);
@@ -81,6 +92,8 @@ impl Hub {
                         roles: crate::mesh::heartbeat_roles(&m.roles),
                         tags: crate::mesh::heartbeat_tags(&super::session::live_tags(&m)),
                         updated_at: (m.updated_at > 0).then_some(m.updated_at),
+                        call_started_at,
+                        call_bound_ms,
                     };
                     (rank(m.status), m.updated_at, row)
                 })

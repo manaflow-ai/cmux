@@ -215,6 +215,16 @@ export const createAnswerBy = (sentAt: number, deadlineAt: number | undefined): 
 /** A create the provider is still working on after this long answers 202 and is polled, within the send timeout. */
 export const CREATE_BACKGROUND_AFTER_SECS = 20;
 
+/** CMUX_VM_CUSTOMER_NETWORK: a provider network id; unset, empty or malformed is off. */
+export const parseCustomerNetwork = (value: string | undefined): string | null => {
+  const id = value?.trim() ?? "";
+  return /^[A-Za-z0-9_-]{1,128}$/u.test(id) ? id : null;
+};
+
+/** The network a create outside a mesh joins (RFD 0250): the customer network for a customer, none for an internal tenant or with the flag off. */
+export const customerNetworkFor = (config: UpstreamConfig, tenantId: string): string | null =>
+  config.customerNetwork === undefined || config.customerNetwork.internalTenants.has(tenantId) ? null : config.customerNetwork.id;
+
 export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: SizeRequest | undefined) => string | null): UpstreamClientService["createVm"] => {
   const http = makeUpstreamHttp(config);
   const decode = (body: unknown) => Schema.decodeUnknown(Receipt)(body).pipe(Effect.mapError(() => new UpstreamError({ operation: "createVm", status: null })));
@@ -222,7 +232,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     const journal = spec.journal;
     if (!journal) return yield* Effect.fail(new UpstreamError({ operation: "createVm", status: null }));
     const phases = spec.phases;
-    const networkId = mesh === undefined ? null : upstreamIdOf(mesh.owns);
+    const networkId = mesh !== undefined ? upstreamIdOf(mesh.owns) : customerNetworkFor(config, caller.value.tenantId);
     /** The provider's latest answer describing this creation's VM: the create's own, or an exact-slug read's. */
     let answer: unknown = null;
     const keep = (body: unknown) => Effect.sync(() => { answer = body; });
@@ -261,7 +271,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     // create journaled before it existed still matches, and a recovered VM without it is still this creation's.
     const vault = vaultTenantMetadata(spec.environment, caller.value);
     const tagged = vault === null ? customer : { ...customer, metadata: { ...metadata, [vault[0]]: vault[1] } };
-    // The mesh network to join at create is outside the digests and the receipt check too: a create journaled before
+    // The network to join at create (a mesh's, or the customer network, RFD 0250) is outside the digests and the receipt check too: a create journaled before
     // the field existed still matches, and a recovered VM is this creation's whatever network it is on. The handler's
     // idempotency fingerprint carries the mesh (a key cannot be replayed with another), and whether the VM is on the
     // network is read from the provider's answer (`joined` below), never assumed from what was sent.
