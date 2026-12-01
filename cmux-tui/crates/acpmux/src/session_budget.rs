@@ -80,9 +80,9 @@ pub(crate) const MEMORY_FLOOR: u64 = 2 << 30;
 /// that many of this host's cores bring (RAM / cores x this), so the builds the cores can run at
 /// once each get the memory a share of the cores carries, packed by cores and RAM (cmuxterm-hq
 /// RFD 0106). A lane share alone left a build no room on a host with many lanes:
-/// cherry-chi-2 (1007 GiB, 72 cores, `max_lanes` 384) gave a session 5.25 GiB and its agent host
-/// scopes 3.25 GiB, so `cargo build --release -p acpmux` died at 137 (2026-12-01) and ovh-1's
-/// tasks slice (about 3 GB) OOM-killed the acpmux lib's rustc. At 8 cores a 1 TB / 72-core box
+/// a 1007 GiB, 72-core host with `max_lanes` 384 gave a session 5.25 GiB and its agent host
+/// scopes 3.25 GiB, so `cargo build --release -p acpmux` died at 137 (2026-12-01), and a 125 GiB
+/// host's tasks slice (about 3 GB) OOM-killed the acpmux lib's rustc. At 8 cores a 1 TB / 72-core box
 /// gives 112 GiB, a 125 GiB / 48-core one 20.8 GiB, a 60 GiB / 16-core lane VM half its RAM.
 pub(crate) const BUILD_CORES: u64 = 8;
 /// What a session's task scopes leave its harness scope (the agent, its MCP servers and the

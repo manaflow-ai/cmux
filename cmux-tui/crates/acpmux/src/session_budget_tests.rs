@@ -60,15 +60,15 @@ fn memory_has_a_floor_and_a_ceiling_of_half_the_ram() {
 
 #[test]
 fn memory_is_at_least_one_builds_share_of_the_ram() {
-    // cherry-chi-2: 1007 GiB, 72 cores, 384 lanes. The lane share alone was 5.25 GiB (agent host
+    // A 1007 GiB host, 72 cores, 384 lanes. The lane share alone was 5.25 GiB (agent host
     // scopes 3.25 GiB), under one release rustc; 8 cores' share is 1007 / 72 x 8 GiB.
-    let cherry = Host { memory: 1007 * GIB, cores: 72, lanes: Some(384), ..Host::default() };
-    assert_eq!(build_share(&cherry), 1007 * GIB / 72 * BUILD_CORES);
-    assert_eq!(memory_default(&cherry), build_share(&cherry));
-    assert!(task_memory_max(0, memory_default(&cherry)) > 100 * GIB);
-    // ovh-1 and ovh-3 (125 GiB, 27 lanes): 48 cores give 20.8 GiB over the lane share's 9.3.
-    let ovh = Host { memory: 125 * GIB, cores: 48, lanes: Some(27), ..Host::default() };
-    assert_eq!(memory_default(&ovh), 125 * GIB / 48 * 8);
+    let big = Host { memory: 1007 * GIB, cores: 72, lanes: Some(384), ..Host::default() };
+    assert_eq!(build_share(&big), 1007 * GIB / 72 * BUILD_CORES);
+    assert_eq!(memory_default(&big), build_share(&big));
+    assert!(task_memory_max(0, memory_default(&big)) > 100 * GIB);
+    // A 125 GiB host with 27 lanes: 48 cores give 20.8 GiB over the lane share's 9.3.
+    let mid = Host { memory: 125 * GIB, cores: 48, lanes: Some(27), ..Host::default() };
+    assert_eq!(memory_default(&mid), 125 * GIB / 48 * 8);
     // A lane share over the build's stays (few lanes on a big host).
     let few = Host { memory: 125 * GIB, cores: 48, lanes: Some(4), ..Host::default() };
     assert_eq!(memory_default(&few), 125 * GIB / 4 * 2);
