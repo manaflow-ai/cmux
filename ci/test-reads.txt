@@ -586,6 +586,7 @@ cmux-tui/crates/acpmux-standalone/Cargo.toml
 cmux-tui/crates/acpmux-tui/src/run.rs
 cmux-tui/crates/acpmux/Cargo.toml
 cmux-tui/crates/acpmux/README.md
+cmux-tui/crates/acpmux/build.rs
 cmux-tui/crates/acpmux/docs/acpmux-schema.json
 cmux-tui/crates/acpmux/spec/acpmux-protocol.json
 cmux-tui/crates/acpmux/src/agent_credentials.rs
