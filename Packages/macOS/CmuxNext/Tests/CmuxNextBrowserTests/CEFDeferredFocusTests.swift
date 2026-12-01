@@ -617,9 +617,9 @@ import Testing
         #expect(FocusSpyShim.granted == [17])
     }
 
-    /// The cmux window that shows a test's page, as on screen. A grant waits while its window is not on screen
-    /// (`CEFTab.grantFocus`, #55174: Restart to Update shows its windows one per frame), and these windows are never
-    /// ordered in, so each test's grant was kept and never ran.
+    /// A window that reports itself on screen wherever it is. A grant waits while its window is not on screen
+    /// (`CEFTab.grantFocus`, #55174: Restart to Update shows its windows one per frame); the tests' own windows are
+    /// ordered in (#70291), but the agent render window sits off every screen, so it needs this to reach its guard.
     final class ShownWindow: NSWindow {
         override var isVisible: Bool { true }
         override var occlusionState: NSWindow.OcclusionState { .visible }
