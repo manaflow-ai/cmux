@@ -25,6 +25,25 @@ has named (rescue_inputs()), never empty. A rescued run (rescue_tried set) rescu
 it, and leaves the build queued when none is left, so a chain dispatches at most once per owned pool: no loop.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import json
 import os
@@ -41,6 +60,12 @@ BUILD_JOB = "build xcframework"
 RESCUE_MINUTES = 20.0  # coordinator (claude-sr2-coord), 2026-11-17: "If still unplaced after 20 min, it goes to Blacksmith"
 WATCH_MINUTES = 100.0  # the build's own wait in its concurrency group plus RESCUE_MINUTES, bounded
 POLL_S = 120.0  # at most WATCH_MINUTES * 60 / POLL_S (50) reads of one jobs page per run
+# A watch that cannot read its jobs cannot rescue either: the dispatch and the cancel spend the same GITHUB_TOKEN
+# budget the read was refused on. 2026-11-26 20:00-22:30Z: 17 watches held a Linux runner 236 min, 8 of them 18-42 min
+# with every read a 403 (jobs 140147823858: 21 of 21; 140154316847: 13 of 13) and none dispatched. The watch now sleeps
+# once to a rate-limit reset within RESCUE_MINUTES (time left to rescue), ends at a later one, and ends after
+# BLIND_READS unread pages in a row.
+BLIND_READS = 3
 RESCUE_SWITCHES = ("pr-rescue", "on")
 RESCUE_INPUT = "blacksmith"
 OWNED_INPUT = "owned"
@@ -121,22 +146,63 @@ def _api(method: str, path: str, token: str, body: Mapping[str, Any] | None = No
     return json.loads(raw) if raw else None
 
 
+def _refused(error: BaseException) -> str:
+    """ERROR with GitHub's reason when it is an HTTP refusal (scripts/ci/github_refusal.py)."""
+    try:
+        from github_refusal import describe  # noqa: PLC0415 - a log line only; a checkout without it says less
+    except ImportError:
+        return str(error)
+    return describe(error)
+
+
+def refused_until(error: BaseException, now: float) -> float | None:
+    """The reset time of a rate-limit refusal (403 or 429 with x-ratelimit-remaining 0, or a retry-after), else
+    None. Pure."""
+    if not isinstance(error, urllib.error.HTTPError) or error.code not in (403, 429):
+        return None
+    headers = error.headers or {}
+    try:
+        if (headers.get("retry-after") or "").strip():
+            return now + float(headers.get("retry-after"))
+        if (headers.get("x-ratelimit-remaining") or "").strip() == "0":
+            return float(headers.get("x-ratelimit-reset") or now)
+    except ValueError:
+        return None
+    return None
+
+
 def watch(env: Mapping[str, str], api: Callable[..., Any] = _api, clock: Callable[[], float] = time.time,
           sleep: Callable[[float], None] = time.sleep, out: Callable[[str], None] = print) -> str:
     """The watch loop: returns DONE, RESCUE (after dispatching and cancelling) or WAIT (the watch timed out)."""
     repo, run, attempt = env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"], env.get("GITHUB_RUN_ATTEMPT") or "1"
     token, ref = env["GH_TOKEN"], env.get("GITHUB_REF_NAME") or "feat-cmux-next"
     switch = (env.get("CI_BLACKSMITH_MACOS") or "").strip()
-    start, queued_since = clock(), None
+    start, queued_since, unread = clock(), None, 0
     while True:
         now = clock()
         try:
             page = api("GET", f"repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100", token)
             jobs = list((page or {}).get("jobs") or [])
         except (urllib.error.URLError, TimeoutError, ValueError) as error:
-            out(f"jobs unread ({type(error).__name__}: {error}); next read in {POLL_S:.0f} s")
-            jobs = None
+            jobs, reset = None, refused_until(error, now)
+            if reset is not None and reset > now + POLL_S:
+                until = time.strftime('%H:%M:%SZ', time.gmtime(reset))
+                if reset - now <= RESCUE_MINUTES * 60 and reset < start + WATCH_MINUTES * 60:
+                    # A reset this close still leaves time to rescue: one sleep to it, no reads spent meanwhile.
+                    out(f"jobs unread ({type(error).__name__}: {_refused(error)}), rate-limited until {until}: next read then")
+                    job_deadline.sleep(reset - now + 1, "GitHub read (rate limit)", sleep=sleep)
+                    continue
+                out(f"::warning::jobs unread ({type(error).__name__}: {_refused(error)}), rate-limited until {until}: the "
+                    f"watch cannot read or dispatch on this token before then, so it ends instead of holding the runner")
+                return WAIT
+            unread += 1
+            if unread >= BLIND_READS:
+                out(f"::warning::jobs unread ({type(error).__name__}: {_refused(error)}), {unread} reads in a row unread: the "
+                    f"watch cannot read or dispatch on this token, so it ends instead of holding the runner")
+                return WAIT
+            out(f"jobs unread ({type(error).__name__}: {_refused(error)}); next read in {POLL_S:.0f} s")
         if jobs is not None:
+            unread = 0
             verdict, queued_since = decide(build_job(jobs), queued_since, now)
             if verdict == DONE:
                 out(f"{BUILD_JOB} has a runner or ended: nothing to rescue")

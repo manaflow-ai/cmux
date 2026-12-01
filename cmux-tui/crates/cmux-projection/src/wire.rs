@@ -21,6 +21,11 @@
 //!
 //! Asks carry their own number, so several are in flight at once and answers may come in any
 //! order.
+//!
+//! The protocol grows by new statuses: a machine reads a status it does not know as a failed part,
+//! so an older machine fails that one read, as it did before, and the stream goes on.
+//! [`RESTATED`] (RFD 0007, hard case 7) is one: its bytes start with the file's stat now
+//! ([`Restat`], [`RESTAT_LEN`] bytes), then the asked range of the file as it is now.
 
 use std::io::{self, Read, Write};
 
@@ -45,6 +50,12 @@ pub const OK_ZSTD: u8 = 4;
 pub const ZSTD_LEVEL: i32 = 3;
 /// Bytes shorter than this go as they are: a zstd frame's own head eats what it would save.
 const ZSTD_MIN: usize = 64;
+/// The file changed on the Mac since the manifest, and the Mac re-listed it: the part is its stat
+/// now ([`Restat`]), then the asked range as the file is now (the whole file, for a batch). The
+/// bytes may stop at the stat when they would not fit the answer; the machine then asks again.
+pub const RESTATED: u8 = 5;
+/// The bytes of the [`Restat`] at the start of a [`RESTATED`] part.
+pub const RESTAT_LEN: usize = 20;
 
 /// The most bytes one read asks for.
 pub const MAX_READ: u32 = 8 * 1024 * 1024;
@@ -162,6 +173,41 @@ impl Ask {
     }
 }
 
+/// A file's stat as the Mac re-listed it after a change: its size, modification time and mode now.
+/// That version is the session's base for the file from then on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Restat {
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub mode: u32,
+}
+
+impl Restat {
+    fn encode(self) -> [u8; RESTAT_LEN] {
+        let mut out = [0u8; RESTAT_LEN];
+        for (at, byte) in self
+            .size
+            .to_le_bytes()
+            .into_iter()
+            .chain(self.mtime_ns.to_le_bytes())
+            .chain(self.mode.to_le_bytes())
+            .enumerate()
+        {
+            if let Some(slot) = out.get_mut(at) {
+                *slot = byte;
+            }
+        }
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let size = u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?);
+        let mtime_ns = i64::from_le_bytes(bytes.get(8..16)?.try_into().ok()?);
+        let mode = u32::from_le_bytes(bytes.get(16..RESTAT_LEN)?.try_into().ok()?);
+        Some(Self { size, mtime_ns, mode })
+    }
+}
+
 /// One file's part of an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
@@ -178,6 +224,31 @@ impl Part {
     #[must_use]
     pub fn status(status: u8) -> Self {
         Self { status, bytes: Vec::new() }
+    }
+
+    /// A [`RESTATED`] part: the file's stat now, then `bytes` of it as it is now.
+    #[must_use]
+    pub fn restated(stat: Restat, bytes: &[u8]) -> Self {
+        let mut out = Vec::with_capacity(RESTAT_LEN + bytes.len());
+        out.extend_from_slice(&stat.encode());
+        out.extend_from_slice(bytes);
+        Self { status: RESTATED, bytes: out }
+    }
+
+    /// A [`RESTATED`] part's stat and bytes; `None` for any other part, or a short one.
+    #[must_use]
+    pub fn restat(&self) -> Option<(Restat, &[u8])> {
+        if self.status != RESTATED {
+            return None;
+        }
+        Some((Restat::decode(&self.bytes)?, self.bytes.get(RESTAT_LEN..)?))
+    }
+
+    /// Drops a [`RESTATED`] part's bytes after its stat (the machine asks for them again).
+    pub fn keep_stat_only(&mut self) {
+        if self.status == RESTATED {
+            self.bytes.truncate(RESTAT_LEN);
+        }
     }
 }
 
@@ -214,10 +285,11 @@ fn write_answer_as(out: &mut impl Write, ask: u32, parts: &[Part], packed: bool)
 
 /// `part`'s bytes as one zstd frame, when it is a file's bytes and the frame is smaller.
 fn pack(part: &Part) -> Option<Vec<u8>> {
-    if part.status != OK || part.bytes.len() < ZSTD_MIN {
+    let level = crate::tune::zstd_level();
+    if part.status != OK || part.bytes.len() < ZSTD_MIN || level == 0 {
         return None;
     }
-    let frame = zstd::bulk::compress(&part.bytes, ZSTD_LEVEL).ok()?;
+    let frame = zstd::bulk::compress(&part.bytes, level).ok()?;
     (frame.len() < part.bytes.len()).then_some(frame)
 }
 
@@ -294,85 +366,5 @@ fn bad(why: &str) -> io::Error {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn asks_and_answers_round_trip() {
-        let asks = [
-            Ask::Read { ask: 1, entry: 9, offset: 1 << 33, len: 4096 },
-            Ask::Batch { ask: 2, entries: vec![3, 4, 5] },
-            Ask::Ping { ask: 3 },
-            Ask::Stored { ask: 4, since: 1025 },
-            Ask::Listing { ask: 5, since: 1 << 40 },
-        ];
-        let mut bytes = Vec::new();
-        for ask in &asks {
-            ask.write(&mut bytes).unwrap();
-        }
-        let mut input = bytes.as_slice();
-        for ask in &asks {
-            assert_eq!(Ask::read(&mut input).unwrap().as_ref(), Some(ask));
-        }
-        assert_eq!(Ask::read(&mut input).unwrap(), None);
-
-        let parts = vec![Part::ok(b"abc".to_vec()), Part::status(CHANGED)];
-        let mut bytes = Vec::new();
-        write_answer(&mut bytes, 7, &parts).unwrap();
-        let mut input = bytes.as_slice();
-        assert_eq!(read_answer(&mut input).unwrap(), Some((7, parts)));
-        assert_eq!(read_answer(&mut input).unwrap(), None);
-    }
-
-    #[test]
-    fn a_packed_answer_is_smaller_and_reads_back_as_the_same_parts() {
-        let text = b"fn main() { println!(\"hello\"); }\n".repeat(200);
-        // Bytes that do not compress (xorshift), as an image or an archive.
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let noise: Vec<u8> = (0..4096)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                (state >> 32) as u8
-            })
-            .collect();
-        let parts = vec![
-            Part::ok(text.clone()),
-            Part::ok(noise.clone()),
-            Part::ok(b"short".to_vec()),
-            Part::status(CHANGED),
-            Part::ok(Vec::new()),
-        ];
-        let mut plain = Vec::new();
-        write_answer(&mut plain, 9, &parts).unwrap();
-        let mut packed = Vec::new();
-        write_packed_answer(&mut packed, 9, &parts).unwrap();
-        assert!(packed.len() < plain.len() - text.len() / 2, "{} vs {}", packed.len(), plain.len());
-        // Text went as zstd; noise and the short file went as they are.
-        assert_eq!(packed[8], OK_ZSTD);
-        assert!(packed.windows(noise.len()).any(|window| window == noise.as_slice()));
-        assert_eq!(read_answer(&mut packed.as_slice()).unwrap(), Some((9, parts.clone())));
-        assert_eq!(read_answer(&mut plain.as_slice()).unwrap(), Some((9, parts)));
-    }
-
-    #[test]
-    fn a_packed_part_past_the_read_limit_is_refused() {
-        let huge = vec![0u8; MAX_READ as usize + 1];
-        let mut packed = Vec::new();
-        write_packed_answer(&mut packed, 1, &[Part::ok(huge)]).unwrap();
-        assert!(packed.len() < 4096);
-        assert!(read_answer(&mut packed.as_slice()).is_err());
-        let mut junk = Vec::new();
-        write_answer(&mut junk, 1, &[Part { status: OK_ZSTD, bytes: b"not zstd".to_vec() }])
-            .unwrap();
-        assert!(read_answer(&mut junk.as_slice()).is_err());
-    }
-
-    #[test]
-    fn an_oversized_ask_is_refused() {
-        let mut bytes = Vec::new();
-        Ask::Read { ask: 1, entry: 0, offset: 0, len: MAX_READ + 1 }.write(&mut bytes).unwrap();
-        assert!(Ask::read(&mut bytes.as_slice()).is_err());
-    }
-}
+#[path = "wire_tests.rs"]
+mod tests;

@@ -14,7 +14,8 @@ A pre-job the PR job already waits on (or a one-step job) runs `decide`. It read
 job's workflow on the base branch, newest first, and takes that job's newest decided verdict (success or failure;
 skipped, cancelled and unfinished runs are passed over, at most --runs runs, none created over --max-age-hours
 ago: a red no base push has re-judged in that long, say a workflow whose paths the fixing push did not touch,
-runs the job again). When it is a failure the PR job is
+runs the job again; base push runs skip the job often (cmux-next.yml's cargo tier: 462 of 548 on 2026-11-25, so
+12 runs held no verdict about 14% of the time), and the caller sets --runs past that). When it is a failure the PR job is
 skipped, and the annotation names the base run that is red. A green, a missing verdict, or any read that fails or
 runs past the deadline runs the job: the skip fails open.
 
@@ -34,6 +35,16 @@ format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0', docs/handbook unset-var-reads
 The miss: a PR that adds a new red inside a job already red on the base merges. The next base push run of that job
 is red where it was red already; base-red-watch bisects its new failing tests over the covered pushes.
 
+One writer per shared answer (Leo, 2026-11-28: "> scheduled job hit GitHub's shared rate limit"): a decide read
+about 7 GITHUB_TOKEN calls on every PR run (one runs list, about 6 jobs reads; the 2026-11-28 14:57Z gh-call log),
+the same answer each time. So the base push run that decides a job saves it once: `record` writes
+{workflow, job, red, url, created_at} when the job's result is success or failure, and the workflow saves that file to
+the Actions cache under `base-red-v1-<workflow>-<job>-<run id>-<attempt>`. A PR run restores the newest entry
+(actions/cache/restore restore-keys, the cache service, no REST call) and passes it as `--cached FILE`: a verdict
+for this workflow and job written within --cached-max-age-hours (default 2, never past --max-age-hours) is used with
+no API read. A missing, stale, foreign or unparseable file reads the API as before, so the cache only ever saves
+calls: the audit, full-ci and CI_SKIP_WHILE_BASE_RED apply to a cached verdict as to a read one.
+
 A workflow with several such jobs runs `decide-many` once, in one pre-job, and each job checks its own name in the
 `red_jobs` list it prints (one list read and at most --runs jobs reads in all).
 
@@ -42,7 +53,8 @@ usage:
   base_red_skip.py decide --workflow FILE --job NAME [--base feat-cmux-next] [--events push] [--dispatch-title PREFIX] [--runs 6]
       [--max-age-hours 12]
       [--audit-percent 10] -> `base_red=true|false` and `base_run=<url>` lines on stdout (for $GITHUB_OUTPUT)
-Environment: GITHUB_REPOSITORY, GH_TOKEN (actions: read), GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_EVENT_NAME.
+Environment: GITHUB_REPOSITORY, GH_TOKEN (actions: read), GH_TOKEN_FALLBACK (optional, actions: read: read with it
+once GH_TOKEN is refused with a 403 or 429), GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_EVENT_NAME.
 """
 from __future__ import annotations
 
@@ -72,9 +84,14 @@ RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 DECIDED = {"success": False, "failure": True}
 
 
+class Refused(RuntimeError):
+    """A 403 or 429: this token's quota (or its rights) refused the read; another token may still be let in."""
+
+
 def get_json(path: str, token: str, deadline: deadline_http.Deadline, sleep=time.sleep):
-    """GET PATH as JSON: a timeout, a dropped connection or a 429/5xx is tried again (READ_TRIES tries, each at
-    most READ_S, all inside DEADLINE); any other status, or the last try's failure, raises."""
+    """GET PATH as JSON: a timeout, a dropped connection or a 5xx is tried again (READ_TRIES tries, each at
+    most READ_S, all inside DEADLINE); a 403 or 429 raises Refused at once, so token_reader moves to the next token
+    instead of spending the deadline on a spent quota; any other status, or the last try's failure, raises."""
     req = urllib.request.Request(f"{API}{path}", headers={
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {token}",
@@ -90,11 +107,14 @@ def get_json(path: str, token: str, deadline: deadline_http.Deadline, sleep=time
             sleep(pause)
             left -= pause
         try:
-            status, body, _ = deadline_http.request(
+            status, body, headers = deadline_http.request(
                 req, deadline=deadline_http.Deadline(min(READ_S, left), clock=deadline.clock))
         except (OSError, http.client.HTTPException) as err:  # RequestTimeout and URLError are OSErrors
             last = f"{type(err).__name__}: {err}"
             continue
+        if status in (403, 429):
+            from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
+            raise Refused(f"GET {path}: HTTP {status} ({refusal(body, headers)})")
         if status in RETRY_STATUSES:
             last = f"HTTP {status}"
             continue
@@ -102,6 +122,33 @@ def get_json(path: str, token: str, deadline: deadline_http.Deadline, sleep=time
             raise RuntimeError(f"GET {path}: HTTP {status}")
         return json.loads(body)
     raise RuntimeError(f"GET {path}: {last or 'no time left'} (after {READ_TRIES} tries or the {deadline.seconds:g} s deadline)")
+
+
+def token_reader(tokens: list[str], deadline: deadline_http.Deadline, get=get_json):
+    """A read that moves to the next token when one is refused (403/429), and keeps it for the reads after.
+
+    The workflow's GITHUB_TOKEN shares one hourly quota with every job of the repository: on 2026-11-24 18-19Z it
+    answered 403 to 4 of 6 generated-files decides, so each ran the 20-60 min job the base already had red. The
+    jobs pass a GitHub App token as GH_TOKEN_FALLBACK, which has its own quota."""
+    state = {"at": 0}
+
+    def read(path: str):
+        errors = []
+        while state["at"] < len(tokens):
+            try:
+                return get(path, tokens[state["at"]], deadline)
+            except Refused as err:
+                errors.append(str(err))
+                state["at"] += 1
+        raise RuntimeError("; ".join(errors) or "no token to read the base with")
+    return read
+
+
+def tokens_of(env) -> list[str]:
+    """GH_TOKEN (or GITHUB_TOKEN), then GH_TOKEN_FALLBACK when set: the order token_reader tries them in."""
+    tokens = [t for t in (env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or "", env.get("GH_TOKEN_FALLBACK") or "")
+              if t]
+    return list(dict.fromkeys(tokens)) or [""]
 
 
 def base_verdicts(repo: str, workflow: str, jobs: list[str], base: str, runs: int, read, max_age_hours: float = 12.0,
@@ -118,7 +165,7 @@ def base_verdicts(repo: str, workflow: str, jobs: list[str], base: str, runs: in
         titled = event == "workflow_dispatch" and bool(dispatch_title)
         # A titled list reads one page of 100 (about 12 h of cmux-next.yml dispatches, 2026-11-24) and keeps --runs.
         query = urllib.parse.urlencode({"branch": base, "event": event, "status": "completed",
-                                        "per_page": 100 if titled else runs})
+                                        "per_page": 100 if titled else min(runs, 100)})
         listed = read(f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow)}/runs?{query}")
         kept = 0
         for run in listed.get("workflow_runs") or []:
@@ -146,7 +193,13 @@ def base_verdicts(repo: str, workflow: str, jobs: list[str], base: str, runs: in
             break  # no readable age: no verdict past here to skip on
         if age_h > max_age_hours:
             break
-        listed_jobs = read(f"/repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
+        try:
+            listed_jobs = read(f"/repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
+        except Exception:
+            # A slow GitHub ends the walk, not the verdicts already read: a red found on a newer run still skips.
+            if found:
+                break
+            raise
         for item in listed_jobs.get("jobs") or []:
             name = item.get("name")
             if name in want and name not in found and item.get("conclusion") in DECIDED:
@@ -173,19 +226,77 @@ def audited(percent: int, run_id: str, attempt: str, job: str) -> bool:
     return int.from_bytes(seed[:4], "big") % 100 < percent
 
 
+CACHED_MAX_AGE_H = 2.0
+
+
+def parse_time(text: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def cached_verdicts(paths, workflow: str, jobs, max_age_hours: float, now: dt.datetime | None = None,
+                    cached_max_age_hours: float = CACHED_MAX_AGE_H) -> dict[str, tuple[bool, str]]:
+    """{job: (red, url)} from the `record` files in PATHS that answer WORKFLOW's JOBS and are fresh; {} on any doubt."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    bound = dt.timedelta(hours=min(max_age_hours, cached_max_age_hours))
+    found: dict[str, tuple[bool, str]] = {}
+    for path in paths or ():
+        try:
+            with open(path, encoding="utf-8") as fh:
+                entry = json.load(fh)
+            if entry.get("v") != 1 or entry.get("workflow") != workflow or entry.get("job") not in jobs:
+                continue
+            if not isinstance(entry.get("red"), bool):
+                continue
+            age = now - parse_time(entry["created_at"])
+            if age < dt.timedelta(minutes=-5) or age > bound:  # a clock past now by more than skew is no answer
+                continue
+            found.setdefault(entry["job"], (entry["red"], str(entry.get("url") or "")))
+        except Exception:  # fail open: an unreadable file is no answer, so the API is read
+            continue
+    return found
+
+
+def record(args, env=os.environ, now=None) -> int:
+    """Write the base push run's verdict of ARGS.job to ARGS.out; nothing for a result that decides nothing."""
+    if args.result not in DECIDED:
+        print(f"::notice title=base-red verdict: {args.job}::result {args.result!r} decides nothing; not saved",
+              file=sys.stderr)
+        return 0
+    now = now or dt.datetime.now(dt.timezone.utc)
+    server = env.get("GITHUB_SERVER_URL", "https://github.com")
+    url = f"{server}/{env.get('GITHUB_REPOSITORY', '')}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
+    entry = {"v": 1, "workflow": args.workflow, "job": args.job, "red": DECIDED[args.result], "url": url,
+             "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as fh:
+        json.dump(entry, fh)
+    print(json.dumps(entry))
+    return 0
+
+
+def cached_of(args, jobs, now) -> dict[str, tuple[bool, str]]:
+    return cached_verdicts(getattr(args, "cached", None) or [], args.workflow, jobs,
+                           getattr(args, "max_age_hours", 12.0), now,
+                           getattr(args, "cached_max_age_hours", CACHED_MAX_AGE_H))
+
+
 def decide(args, env=os.environ, read=None, now=None) -> list[str]:
     job = args.job
     if env.get("GITHUB_EVENT_NAME") != "pull_request":
         return ["base_red=false"]
     repo = env.get("GITHUB_REPOSITORY", "")
-    token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or ""
+    cached = cached_of(args, [job], now)
     if read is None:
-        deadline = deadline_http.Deadline(DEADLINE_S)
-        read = lambda path: get_json(path, token, deadline)  # noqa: E731
+        read = token_reader(tokens_of(env), deadline_http.Deadline(DEADLINE_S))
     try:
-        red, url = base_verdict(repo, args.workflow, job, args.base, args.runs, read,
-                                getattr(args, "max_age_hours", 12.0), now, events_of(args),
-                                getattr(args, "dispatch_title", "") or "")
+        if job in cached:
+            red, url = cached[job]
+            print(f"base-red skip: {job}: the base's saved verdict answered (red={red}, {url}); no API read",
+                  file=sys.stderr)
+        else:
+            red, url = base_verdict(repo, args.workflow, job, args.base, args.runs, read,
+                                    getattr(args, "max_age_hours", 12.0), now, events_of(args),
+                                    getattr(args, "dispatch_title", "") or "")
     except Exception as err:  # fail open: an unread base runs the job
         print(f"::notice title=base-red skip: {job}::the base verdict could not be read ({err}); running it",
               file=sys.stderr)
@@ -210,14 +321,15 @@ def decide_many(args, env=os.environ, read=None, now=None) -> list[str]:
     if env.get("GITHUB_EVENT_NAME") != "pull_request" or not jobs:
         return ["red_jobs=[]"]
     repo = env.get("GITHUB_REPOSITORY", "")
-    token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or ""
     if read is None:
-        deadline = deadline_http.Deadline(DEADLINE_S)
-        read = lambda path: get_json(path, token, deadline)  # noqa: E731
+        read = token_reader(tokens_of(env), deadline_http.Deadline(DEADLINE_S))
     try:
-        found = base_verdicts(repo, args.workflow, jobs, args.base, args.runs, read,
-                              getattr(args, "max_age_hours", 12.0), now, events_of(args),
-                              getattr(args, "dispatch_title", "") or "")
+        found = cached_of(args, jobs, now)
+        missing = [j for j in jobs if j not in found]
+        if missing:
+            found.update(base_verdicts(repo, args.workflow, missing, args.base, args.runs, read,
+                                       getattr(args, "max_age_hours", 12.0), now, events_of(args),
+                                       getattr(args, "dispatch_title", "") or ""))
     except Exception as err:  # fail open: an unread base runs every job
         print(f"::notice title=base-red skip::the base verdicts could not be read ({err}); running every job",
               file=sys.stderr)
@@ -255,7 +367,17 @@ def main(argv=None) -> int:
         d.add_argument("--dispatch-title", default="", help="keep only dispatched runs whose title starts with this")
         d.add_argument("--max-age-hours", type=float, default=12.0)
         d.add_argument("--audit-percent", type=int, default=int(os.environ.get("AUDIT_PERCENT") or 10))
+        d.add_argument("--cached", action="append", default=[],
+                       help="a `record` file restored from the Actions cache (repeat it); a fresh one skips the API")
+        d.add_argument("--cached-max-age-hours", type=float, default=CACHED_MAX_AGE_H)
+    r = sub.add_parser("record", help="write a base push run's verdict for the Actions cache")
+    r.add_argument("--workflow", required=True)
+    r.add_argument("--job", required=True)
+    r.add_argument("--result", required=True, help="needs.<job>.result: success or failure is saved")
+    r.add_argument("--out", required=True)
     args = parser.parse_args(argv)
+    if args.cmd == "record":
+        return record(args)
     for line in (decide if args.cmd == "decide" else decide_many)(args):
         print(line)
     return 0

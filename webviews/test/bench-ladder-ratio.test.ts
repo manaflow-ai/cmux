@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { cycleRate, interpolate, majorGcEnds, marginalRatio, marginals, ratioInterval } from "../bench/ladderRatio";
+import {
+  cycleRate,
+  interpolate,
+  majorGcEnds,
+  marginalRatio,
+  marginals,
+  ratioInterval,
+  rungSeTarget,
+  BOUND,
+  steadyStart,
+  leastSe,
+} from "../bench/ladderRatio";
 
 describe("sim-ladder marginal ratio", () => {
   test("a constant cost per item reads flat", () => {
@@ -114,5 +125,66 @@ describe("sim-ladder whole collection cycles", () => {
     expect(ends.pid).toBe(1);
     expect(ends.ends).toEqual([370, 6_800_000, 12_100_000]);
     expect(ends.heaps).toEqual([9e8, 8e8, 8e8]);
+  });
+});
+
+describe("sim-ladder steady cycles after the forced collection", () => {
+  test("the early tight cycle is left out: chats x100 ends 41.1, 84.2, 295.4 s read 97 ms/s, not 119", () => {
+    // Cumulative CPU (ms) at each end: the tight cycle cost 227 ms/s over 43.1 s, the grown one 97 over 211.2 s.
+    const ends = [41.1, 84.2, 295.4];
+    const cpu = [0, 227 * 43.1, 227 * 43.1 + 97 * 211.2];
+    expect(steadyStart(ends)).toBe(1);
+    const all = cycleRate(ends, ends, cpu)!;
+    const steady = cycleRate(ends.slice(steadyStart(ends)), ends, cpu)!;
+    expect(all.rate).toBeCloseTo(119.3, 0);
+    expect(steady.rate).toBeCloseTo(97, 6);
+  });
+  test("two tight cycles in a row both go: x50 ends 30.2, 39.5, 108.8, 205.3 s keep from 39.5", () => {
+    expect(steadyStart([30.2, 39.5, 108.8, 205.3])).toBe(1);
+    expect(steadyStart([0, 4, 15, 100, 200])).toBe(2);
+  });
+  test("cycles of even length all count (x10: 7.5, 16.3, 31.0, 50.0 s)", () => {
+    expect(steadyStart([7.5, 16.3, 31.0, 50.0])).toBe(0);
+  });
+  test("one cycle always stays, and fewer than two ends leave nothing to drop", () => {
+    expect(steadyStart([0, 1, 100])).toBe(1);
+    expect(steadyStart([0, 100])).toBe(0);
+    expect(steadyStart([5])).toBe(0);
+    expect(steadyStart([])).toBe(0);
+  });
+});
+
+test("rungSeTarget: the lowest rung resolves the floor; the higher ones keep a flat ladder's high end under BOUND", () => {
+  // 10/50/100, x10: the 40-item span, 0.5 ms/s per item at 2 standard errors of two rungs in quadrature.
+  expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100], 10)).toBeCloseTo((0.5 * 40) / (2 * Math.SQRT2), 6);
+  // x50 and x100: (1.2 - 0.5) x 0.5 ms/s per item over the 50-item top span at 3 errors in quadrature: 4.1 ms/s.
+  const top = (0.7 * 0.5 * 50) / (3 * Math.SQRT2);
+  expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100], 50)).toBeCloseTo(top, 6);
+  expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100])).toBeCloseTo(top, 6);
+  expect(rungSeTarget("script_ms_per_s", [1, 10, 100], 1)).toBeCloseTo((0.25 * 9) / (2 * Math.SQRT2), 6);
+  // A flat ladder at half the floor read at that error: its interval's high end is under BOUND by one error.
+  const se = [rungSeTarget("cpu_window_ms_per_s", [10, 50, 100], 10), top, top];
+  const ci = ratioInterval("cpu_window_ms_per_s", [10, 50, 100], [100, 110, 122.5], se);
+  expect(ci.hi).toBeLessThan(BOUND);
+  expect(ci.hi + ci.highSe / 0.5).toBeCloseTo(BOUND, 6);
+});
+
+describe("the least window's error", () => {
+  test("is (n - 1) / n of the gap from the least to the second least", () => {
+    expect(leastSe([235, 78, 227, 89, 257, 67, 254, 87, 284, 99, 269, 280])).toBeCloseTo((11 / 12) * 11, 6);
+  });
+  test("ignores bursts above the quiet floor, unlike the mean's error", () => {
+    const quiet = [87, 73, 68, 93, 92, 85, 113, 95, 84, 95, 82, 80, 80, 81, 90, 90, 73, 91];
+    // Bursts move only n, not the gap: 21/22 of 5 here, where the mean's error reads 39.3 (base1 chats x50).
+    expect(leastSe([...quiet, 763, 813, 737, 707])).toBeCloseTo((21 / 22) * 5, 6);
+  });
+  test("is none under two samples", () => {
+    expect(leastSe([70])).toBeNull();
+  });
+  test("a flat chats ladder (baseline x10, x50 windows) reads at most 1.2 at its interval's high end", () => {
+    // 67 +- 10.1 at 10, 68 +- 4.8 at 50 and 100 (base1 2026-11-29); the mean's errors (26.4, 39.3) read 3.4 up.
+    const { hi } = ratioInterval("cpu_ms_per_s", [10, 50, 100], [67, 68, 68], [10.1, 4.8, 4.8]);
+    expect(hi).toBeLessThanOrEqual(1.2);
+    expect(ratioInterval("cpu_ms_per_s", [10, 50, 100], [67, 68, 68], [26.4, 39.3, 39.3]).hi).toBeGreaterThan(1.2);
   });
 });

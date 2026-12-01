@@ -3,8 +3,6 @@ import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { RowShimmer, ShimmerEnabledContext, ShimmerText } from "../src/agent-session/acpmux/conversation/ShimmerText";
-import { startShimmerCadence } from "../src/agent-session/acpmux/conversation/shimmerCadence";
 import {
   configureThinkingLook,
   DEFAULT_THINKING_LOOK,
@@ -13,9 +11,21 @@ import {
   THINKING_SHIMMER_BAND_KEY,
   THINKING_SHIMMER_KEY,
   THINKING_SHIMMER_PERIOD_KEY,
+  THINKING_SHIMMER_STEPS_KEY,
   thinkingLook,
 } from "../src/agent-session/acpmux/conversation/thinkingLook";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { RowShimmer, ShimmerText } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/ShimmerText"),
+);
+const { ShimmerEnabledContext } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/shimmerEnabledContext"),
+);
+const { startShimmerCadence } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/shimmerCadence"),
+);
 
 let dom: JSDOM;
 let root: Root | undefined;
@@ -275,6 +285,7 @@ test("the thinking look's defaults write nothing on the root; out-of-range value
       [THINKING_SHIMMER_KEY]: "sparkle",
       [THINKING_SHIMMER_PERIOD_KEY]: 50,
       [THINKING_SHIMMER_BAND_KEY]: 999,
+      [THINKING_SHIMMER_STEPS_KEY]: 2.5,
       [THINKING_JUMP_BUTTON_KEY]: "rocket",
     }),
   ).toEqual(DEFAULT_THINKING_LOOK);
@@ -282,8 +293,11 @@ test("the thinking look's defaults write nothing on the root; out-of-range value
     [THINKING_SHIMMER_KEY]: "continuous",
     [THINKING_SHIMMER_PERIOD_KEY]: 1250,
     [THINKING_SHIMMER_BAND_KEY]: 80,
+    [THINKING_SHIMMER_STEPS_KEY]: 30,
     [THINKING_JUMP_BUTTON_KEY]: "dots",
   });
+  expect(root.dataset.thinkingShimmerSteps).toBe("");
+  expect(root.style.getPropertyValue("--cv-shimmer-steps")).toBe("30");
   expect(root.dataset.thinkingShimmer).toBe("continuous");
   expect(root.style.getPropertyValue("--cv-shimmer-period")).toBe("1250ms");
   expect(root.style.getPropertyValue("--cv-shimmer-band")).toBe("80px");
@@ -292,12 +306,18 @@ test("the thinking look's defaults write nothing on the root; out-of-range value
     shimmer: "continuous",
     periodMs: 1250,
     bandPx: 80,
+    steps: 30,
     jumpButton: "dots",
     glyph: null,
     glyphKey: "",
     glyphSize: 0,
   });
+  // Steps time only the continuous pass: the cadenced sweep keeps its own clock.
+  configureThinkingLook({ [THINKING_SHIMMER_STEPS_KEY]: 48 });
+  expect(root.dataset.thinkingShimmerSteps).toBeUndefined();
+  expect(root.style.getPropertyValue("--cv-shimmer-steps")).toBe("");
   configureThinkingLook({});
   expect(root.style.length).toBe(0);
   expect(root.dataset.jumpButton).toBeUndefined();
+  expect(root.dataset.thinkingShimmerSteps).toBeUndefined();
 });

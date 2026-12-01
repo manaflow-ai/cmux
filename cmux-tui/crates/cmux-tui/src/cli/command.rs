@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -44,7 +45,9 @@ mod server_ensure;
 mod settings;
 #[cfg(test)]
 pub(super) use settings::KEY_ALIASES;
-pub(super) use settings::{SettingsList, human_rows as settings_human_rows, resolve_alias};
+pub(super) use settings::{
+    SettingsList, clamp_value, human_rows as settings_human_rows, resolve_alias,
+};
 mod sidebar_doc;
 mod state;
 mod terminal;
@@ -148,6 +151,15 @@ impl Flags {
         self.values.remove(name).flatten()
     }
 
+    fn take_hook_emit_budget(&mut self) -> Result<Option<Duration>, UsageError> {
+        let Some(value) = self.values.remove("deadline-ms") else { return Ok(None) };
+        let millis = value
+            .as_deref()
+            .and_then(|s| s.parse::<std::num::NonZeroU64>().ok())
+            .ok_or_else(|| UsageError::new("--deadline-ms needs a positive integer"))?;
+        Ok(Some(Duration::from_millis(millis.get())))
+    }
+
     fn required(&mut self, name: &str) -> Result<String, UsageError> {
         self.take(name).ok_or_else(|| UsageError::new(format!("--{name} is required")))
     }
@@ -174,6 +186,21 @@ struct Tokens {
     words: Vec<String>,
     flags: Flags,
     argv: Option<Vec<String>>,
+}
+
+/// Inspect an emit budget before the command parser reads the native payload from stdin.
+pub(super) fn hook_emit_budget(args: &[String]) -> Result<Option<Duration>, UsageError> {
+    if args.first().is_none_or(|word| word != "agent" && !word.starts_with('-'))
+        || !args.iter().any(|word| word == "--deadline-ms" || word.starts_with("--deadline-ms="))
+    {
+        return Ok(None);
+    }
+    // The regular parser reports tokenization errors before reading the payload.
+    let Ok(mut tokens) = tokenize(args) else { return Ok(None) };
+    if tokens.words != ["agent", "hook", "emit"] || tokens.argv.is_some() {
+        return Ok(None);
+    }
+    tokens.flags.take_hook_emit_budget()
 }
 
 pub(super) fn parse(args: &[String], surface: super::Surface) -> Result<CommandPlan, UsageError> {
@@ -327,13 +354,13 @@ fn restart_action(flags: &mut Flags) -> Result<super::lifecycle::ServerAction, U
 /// `server premigrate-registry --max-seconds <n>`: at most a day, 10 minutes
 /// by default (the app's update handoff waits for it; a partial fold still
 /// shortens the next start, and the next run resumes it).
-fn premigrate_max_duration(flags: &mut Flags) -> Result<Option<std::time::Duration>, UsageError> {
+fn premigrate_max_duration(flags: &mut Flags) -> Result<Option<Duration>, UsageError> {
     const DEFAULT_SECONDS: u64 = 600;
     const MAX_SECONDS: u64 = 86_400;
     match flags.take("max-seconds") {
-        None => Ok(Some(std::time::Duration::from_secs(DEFAULT_SECONDS))),
+        None => Ok(Some(Duration::from_secs(DEFAULT_SECONDS))),
         Some(value) => match value.parse::<u64>() {
-            Ok(seconds @ 1..=MAX_SECONDS) => Ok(Some(std::time::Duration::from_secs(seconds))),
+            Ok(seconds @ 1..=MAX_SECONDS) => Ok(Some(Duration::from_secs(seconds))),
             _ => Err(UsageError::new(
                 crate::localization::catalog().local_server.registry_premigrate_max_seconds_invalid,
             )),
@@ -341,14 +368,12 @@ fn premigrate_max_duration(flags: &mut Flags) -> Result<Option<std::time::Durati
     }
 }
 
-fn restore_wait(flags: &mut Flags) -> Result<std::time::Duration, UsageError> {
+fn restore_wait(flags: &mut Flags) -> Result<Duration, UsageError> {
     const MAX_RESTORE_WAIT_SECONDS: u64 = 3600;
     match flags.take("restore-wait-seconds") {
         None => Ok(crate::local_owner::RESTORE_DEADLINE),
         Some(value) => match value.parse::<u64>() {
-            Ok(seconds @ 1..=MAX_RESTORE_WAIT_SECONDS) => {
-                Ok(std::time::Duration::from_secs(seconds))
-            }
+            Ok(seconds @ 1..=MAX_RESTORE_WAIT_SECONDS) => Ok(Duration::from_secs(seconds)),
             _ => Err(UsageError::new(
                 crate::localization::catalog().local_server.stop_restore_wait_invalid,
             )),
@@ -1163,6 +1188,7 @@ fn parse_agent(
             const MAX_NATIVE_PAYLOAD_BYTES: u64 = 1024 * 1024;
             let source = flags.required("source")?;
             let native_event = flags.required("event")?;
+            let _ = flags.take_hook_emit_budget()?;
             let native = match flags.take("payload-json") {
                 Some(payload) => serde_json::from_str(&payload).map_err(|error| {
                     UsageError::new(format!("invalid --payload-json JSON: {error}"))
