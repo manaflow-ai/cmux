@@ -1,11 +1,13 @@
 use super::*;
 
 #[tokio::test]
-async fn antigravity_chat_accepts_its_gemini_login_and_invalidates_old_failure() {
+async fn antigravity_chat_accepts_its_own_login_and_invalidates_old_failure() {
+    // Since #69330 Antigravity signs in as its own agent (`agy acp --login`, store `$GEMINI_HOME`),
+    // not through Gemini CLI's.
     let home = tempfile::tempdir().unwrap();
     let cfg: Config = serde_json::from_value(json!({
         "harnesses": {"antigravity": {"argv": ["agy", "acp"],
-            "env": {"GEMINI_CLI_HOME": home.path()}}},
+            "env": {"GEMINI_HOME": home.path().join(".gemini")}}},
         "store": {"mode": "memory"}
     }))
     .unwrap();
@@ -21,11 +23,12 @@ async fn antigravity_chat_accepts_its_gemini_login_and_invalidates_old_failure()
     .unwrap();
     hub.install_stored_session(meta, false, false, true);
     let session = hub.resolve("agy-login").unwrap();
-    let (profile, route) = hub.login_profile(&session, "gemini").await.unwrap();
+    let (profile, route) = hub.login_profile(&session, "antigravity").await.unwrap();
     let store = home.path().join(".gemini");
-    assert_eq!(account_home("gemini", &profile.env), Some(store.clone()));
+    assert_eq!(account_home("antigravity", &profile.env), Some(store.clone()));
+    assert!(hub.login_profile(&session, "gemini").await.is_err());
     assert!(hub.login_profile(&session, "codex").await.is_err());
-    hub.login_changed("gemini", &store, route.as_deref()).await.unwrap();
+    hub.login_changed("antigravity", &store, route.as_deref()).await.unwrap();
     assert!(session.meta().auth_change.is_some());
     assert_eq!(session_evidence(&session.meta()).unwrap().state, State::Unknown);
 }
