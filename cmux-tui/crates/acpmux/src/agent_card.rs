@@ -13,7 +13,8 @@
 //! has it. The text puts what never changes first and this machine's numbers last, so a prompt
 //! cache keeps everything above them. [`refresh`] rewrites the numbers at every spawn (after a
 //! resize, or a move to another machine). `cmux capabilities` and `cmux machine info` print the
-//! same card and facts on demand. [`SWITCH_ENV`]`=0` turns the card off.
+//! same card and facts on demand, and `cmux capabilities` adds every Cloud size with its price
+//! ([`can_get`]: what the agent can get beyond this machine and how to ask). [`SWITCH_ENV`]`=0` turns the card off.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -92,17 +93,31 @@ impl MachineFacts {
         }
     }
 
-    /// One line: "This machine now: 4 vCPU, 7.8 GB RAM, 41 GB disk free of 64 GB. Tools: …".
+    /// One line: "This machine now: 4 vCPU, 7.8 GB RAM, 41 GB disk free of 64 GB. Tools: …",
+    /// for `cmux machine info`.
     pub fn line(&self) -> String {
+        self.line_with(true)
+    }
+
+    /// The card's line: [`Self::line`] without disk free. Free space moves between any two
+    /// chats on one machine, and the card sits in Claude's system prompt, which has no cache
+    /// breakpoint before it, so one changed digit there made every first turn a 0-token cache
+    /// read. The size of the disk only changes with the machine.
+    pub fn card_line(&self) -> String {
+        self.line_with(false)
+    }
+
+    fn line_with(&self, free_space: bool) -> String {
         let mut parts = vec![format!("{} vCPU", self.vcpus)];
         if let Some(ram) = self.ram_bytes {
             parts.push(format!("{} RAM", gb(ram)));
         }
-        match (self.disk_free_bytes, self.disk_total_bytes) {
+        match (self.disk_free_bytes.filter(|_| free_space), self.disk_total_bytes) {
             (Some(free), Some(total)) => {
                 parts.push(format!("{} disk free of {}", gb(free), gb(total)))
             }
             (Some(free), None) => parts.push(format!("{} disk free", gb(free))),
+            (None, Some(total)) => parts.push(format!("{} disk", gb(total))),
             _ => {}
         }
         match self.gpus.as_deref() {
@@ -155,6 +170,7 @@ fn gpus() -> Option<Vec<String>> {
 
 /// The GPUs under `nvidia` (one dir per GPU, its `information` file naming the model) and
 /// `dev` (`nvidia0`…, else `renderD128`… for any other driver).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn gpus_in(nvidia: &Path, dev: &Path) -> Vec<String> {
     let mut found: Vec<String> = std::fs::read_dir(nvidia)
         .into_iter()
@@ -330,8 +346,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "move",
         server: None,
         places: &[],
-        line: "This chat can move between Local, Cloud and AutoCloud (`cmux vm move NAME`); its work comes along.",
-        detail: "`cmux vm move NAME` moves this chat tab to that machine; the conversation and the folder follow.",
+        line: "This chat can move itself between Local, Cloud and AutoCloud (`cmux chat move --on local|cloud|auto`, or move_chat); its work comes along.",
+        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud, auto is here while the Mac is up and in the Cloud while it sleeps; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
     },
     Capability {
         id: "grow",
@@ -421,8 +437,9 @@ fn intro(place: Place) -> &'static str {
     }
 }
 
-/// The card's text.
-pub fn render(facts: &MachineFacts, enabled: &[Enabled]) -> String {
+/// The card's text: what never changes first, then what the agent can get
+/// ([`can_get::CanGet::lines`]), then this machine's numbers.
+pub fn render(facts: &MachineFacts, enabled: &[Enabled], can_get: &can_get::CanGet) -> String {
     let mut text = String::from("<where-you-are>\n");
     text.push_str(intro(facts.place));
     text.push_str("\nWhat cmux lets you do in this chat (details: `cmux capabilities`):\n");
@@ -431,9 +448,12 @@ pub fn render(facts: &MachineFacts, enabled: &[Enabled]) -> String {
         text.push_str(c.line);
         text.push('\n');
     }
-    // Last, so a prompt cache keeps everything above it when only the numbers change.
-    text.push_str(&facts.line());
-    text.push_str(" (`cmux machine info` reads them again.)\n</where-you-are>");
+    text.push_str(&can_get.lines());
+    // Only numbers that change with the machine itself: the card is in the system prompt, with
+    // no cache breakpoint before it, so any per-chat number here costs every first turn its
+    // whole cache read. Disk free is left to `cmux machine info`.
+    text.push_str(&facts.card_line());
+    text.push_str(" (`cmux machine info` reads them again, with disk free.)\n</where-you-are>");
     text
 }
 
@@ -468,7 +488,11 @@ pub fn for_env(
     }
     let place = Place::here(auto);
     let facts = MachineFacts::read(place, cwd);
-    Some(render(&facts, &enabled(place, &servers_for(remote_origin, env))))
+    Some(render(
+        &facts,
+        &enabled(place, &servers_for(remote_origin, env)),
+        &can_get::CanGet::read(),
+    ))
 }
 
 /// The card as a context part on `channel`.
@@ -514,6 +538,7 @@ pub fn cli(what: &str, json: bool, cwd: &Path) -> String {
     let facts = MachineFacts::read(place, cwd);
     let env = BTreeMap::new();
     let caps = enabled(place, &servers_for(false, &env));
+    let more = can_get::CanGet::read();
     match (what, json) {
         ("machine", true) => serde_json::to_string_pretty(&facts).unwrap_or_default(),
         ("machine", false) => facts.line(),
@@ -521,19 +546,25 @@ pub fn cli(what: &str, json: bool, cwd: &Path) -> String {
             "place": place,
             "machine": facts,
             "capabilities": caps,
+            "can_get": more,
         }))
         .unwrap_or_default(),
         _ => {
-            let mut out = render(&facts, &caps);
+            let mut out = render(&facts, &caps, &more);
             out.push_str("\n\nDetails:\n");
             for c in &caps {
                 out.push_str(&format!("- {}: {}\n", c.id, c.detail));
             }
+            out.push('\n');
+            out.push_str(&more.table());
             out
         }
     }
 }
 
-#[cfg(test)]
+#[path = "agent_card_can_get.rs"]
+pub mod can_get;
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "agent_card_tests.rs"]
 mod tests;

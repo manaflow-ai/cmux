@@ -47,6 +47,11 @@ const NON_POPUP_REVEALS = new Map<string, string>([
     "alternate label",
   ],
   ["agent-session/acpmux/conversation/CardCopy.css|.cv-disclosure__panel:hover > .cv-card-copy", "copy affordance"],
+  // Pull request card check-log external arrows open no popup.
+  [
+    "agent-session/acpmux/chips/linkCard.css|a.acpmux-pr-card__checkRow:is(:hover,:focus-visible) .acpmux-pr-card__checkArrow",
+    "external link affordance",
+  ],
   [
     "agent-session/acpmux/conversation/conversation.css|.cv-tool-output__box:hover .cv-tool-output__actions",
     "copy affordance",

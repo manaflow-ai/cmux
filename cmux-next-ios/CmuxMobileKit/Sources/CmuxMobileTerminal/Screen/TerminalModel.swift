@@ -35,6 +35,10 @@ public final class TerminalModel {
             // new tab binding arrives, even when both Macs use the same folder.
             uploaderDirectory = nil
             uploader = nil
+            for index in attachments.indices {
+                attachments[index].discardUpload(fallback: attachmentSender)
+            }
+            attachmentSender = nil
         }
     }
     /// The terminal theme the surface shows now (its card paints the same background); nil until
@@ -46,27 +50,43 @@ public final class TerminalModel {
     /// The terminal surface is first responder: keys go to the PTY as typed.
     public internal(set) var directTyping = false
     public internal(set) var isScrolledUp = false
-    /// The last line sent from the phone, while its row is off screen: the
-    /// top strip shows it, and a tap there scrolls back to it
-    /// (`TerminalLastSentStrip`). Nil hides the strip.
-    public internal(set) var lastSentStripText: String?
     /// Whether the screen shows the Mac's terminal; anything else draws the
     /// connecting placeholder over it.
     public internal(set) var connectionState: TerminalConnectionState
     /// Says when a dropped connection may show its line (after 10 s).
     @ObservationIgnored public let quietStatus: QuietStatusGate
-    /// What is going on with the connection: nil while attached and for the
-    /// first ``QuietStatusGate/threshold`` of an outage (the page keeps
-    /// showing its last frame meanwhile). It takes no row on the page: the
-    /// title pill's subtitle says the state, and the page menu offers
-    /// Reconnect (``reconnect``) only while this is set.
+    /// The one quiet status line by the composer: nil while attached and for
+    /// the first ``QuietStatusGate/threshold`` of an outage (the page keeps
+    /// showing its last frame meanwhile), then what is going on. Retry sits
+    /// beside it (``reconnect``).
     public var connectionLine: String? {
         quietStatus.isShown ? connectionState.quietLine : nil
     }
 
-    /// The page menu's Reconnect: only past the quiet bound of an outage,
-    /// and only with a recovery to run.
-    public var offersReconnect: Bool { connectionLine != nil && reconnect != nil }
+    /// The title pill's subtitle past the quiet bound of an outage, with how old the saved copy
+    /// on the page is: "Mac offline · updated 3 min ago" (nil: attached, or still in the bound).
+    public func offlineSubtitle(_ base: String?, now: Date = Date()) -> String? {
+        guard let base else { return nil }
+        guard drewLiveOutput || coldFrame != nil, let at = savedCopyAt else { return base }
+        return "\(base) · \(savedCopyAgePhrase(since: at, now: now))"
+    }
+
+    /// How old the saved copy on the page is, in a few words: "updated just now", "updated 3 min ago".
+    public func savedCopyAgePhrase(since date: Date, now: Date) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        switch seconds {
+        case ..<60: return String(localized: "updated just now")
+        case ..<3600: return String(localized: "updated \(seconds / 60) min ago")
+        case ..<86_400: return String(localized: "updated \(seconds / 3600) h ago")
+        default: return String(localized: "updated \(seconds / 86_400) d ago")
+        }
+    }
+
+    /// The link's own status line for this page's Mac (the shell sets it): a network that
+    /// blocks the link says so there, as the reason on the page's stalled panel
+    /// (``TerminalLoadStalledPanel``).
+    @ObservationIgnored public var linkStatus: (@MainActor () -> String?)?
+
     var sticky = TerminalStickyModifiers()
 
     // Composer
@@ -134,10 +154,16 @@ public final class TerminalModel {
     @ObservationIgnored private var uploaderDirectory: String?
     @ObservationIgnored private let attachmentPrestager = ComposerAttachmentPrestager()
 
+    /// The live upload queue (the Rust engine): an attachment starts sending
+    /// when it is picked, each tile shows its progress, and every stage can
+    /// be cancelled. When set, it carries attachments instead of `uploader`.
+    public var attachmentSender: (any TerminalAttachmentSending)? {
+        didSet { syncAttachmentUploads() }
+    }
     /// The composer shows its `+` menu: a Mac can receive attachments, or
     /// the DEBUG mock stands in for one so layout captures match live (SPEC M4).
     var attachmentsAvailable: Bool {
-        if hasUploader { return true }
+        if hasUploader || attachmentSender != nil { return true }
         #if DEBUG
         return session is MockTerminalSession
         #else
@@ -157,21 +183,32 @@ public final class TerminalModel {
     public internal(set) var composerPresented = true
     /// Hide Toolbar took the key row and the composer away until the next terminal tap.
     public internal(set) var chromeHidden = false
-    /// Wide (the key row's Wide key, the page menu's Wide View): the grid is
-    /// wider than the page (`TerminalHostGridLayout.wideColumns`), so a wide
-    /// table or a long line stays one row and the page pans sideways to it.
-    /// For this page's life.
-    public internal(set) var wideOutput = false
-    /// Attachments are being sent; the composer waits.
-    public internal(set) var isUploading = false
+    /// A send is waiting for its attachments to reach the Mac. The composer
+    /// stays usable: Send turns into Stop (``cancelSend()``), tiles can be
+    /// removed, and the text can be edited meanwhile.
+    public var isUploading: Bool { pendingSend != nil }
     /// Why the last send with attachments failed (shown over the composer).
     public internal(set) var attachmentError: String?
     /// The composer's text was not sent (the Mac is unreachable), or keys
     /// typed meanwhile were dropped: shown over the composer until the
     /// person sends again or edits (termfix-r13 D5, T-INPUT-17).
     public internal(set) var composerNotice: String?
-    @ObservationIgnored private var uploadTask: Task<Void, Never>?
-    @ObservationIgnored private var uploadAttemptID = UUID()
+    private struct PendingSend {
+        let attachmentIDs: Set<ComposerAttachment.ID>
+        let submissionID: UUID
+        let task: Task<Void, Never>
+    }
+    private var pendingSend: PendingSend?
+
+    @MainActor
+    private final class PendingPick {
+        weak var model: TerminalModel?
+        var task: Task<Void, Never>?
+
+        init(model: TerminalModel) { self.model = model }
+        deinit { task?.cancel() }
+    }
+    @ObservationIgnored private var pendingPicks: [ComposerAttachment.ID: PendingPick] = [:]
 
     // Artifacts
     public internal(set) var artifacts: [TerminalArtifact] = []
@@ -218,10 +255,9 @@ public final class TerminalModel {
     public var pageStarted: Bool { controller?.started == true }
 
     /// A tab rebuilt after it was cooled out of the warm set (a new, empty
-    /// surface): its page as last seen, for the tab's grid card. The page itself
-    /// never shows it (a still takes no scroll or tap): its surface shows the
-    /// kept rows live (``restoreLastRows(_:)``). Cleared once the Mac's output
-    /// is drawn, so a later dropped link never stands for the live surface.
+    /// surface): its page as last seen, which the page shows over its surface
+    /// until the Mac's terminal is attached again. Cleared on attach, so a
+    /// later dropped link never covers the live surface with it.
     public private(set) var coldFrame: UIImage?
 
     public func restoreLastFrame(_ image: UIImage?) {
@@ -229,70 +265,17 @@ public final class TerminalModel {
         coldFrame = image
         restoredFrame = image
         if snapshot == nil { snapshot = image }
-        measureColdFrame(image)
     }
 
-    /// Where the cached frame's rows end (``TerminalFrameRows``), measured when the frame is
-    /// restored; nil for no frame or a blank one.
-    public private(set) var coldFrameRows: TerminalFrameRows?
-    /// The cached frame has been measured (its rows may still be nil: a blank still).
-    public private(set) var coldFrameMeasured = false
+    /// When the saved copy the page shows was last the Mac's screen: the last live output in
+    /// this launch, else when the kept frame was written (``restoreSavedAt(_:)``).
+    /// For the offline line ("updated 3 min ago"); nil when nothing of the Mac's is shown.
+    @ObservationIgnored public private(set) var savedCopyAt: Date?
 
-    /// Measured at once, in the call that restores the frame: the page's first frame already
-    /// draws the still in its place (Leo, 2026-11-24: "the loading has layout shifts and
-    /// placeholder states that likely dont need to be so placeholder and better diffed"). A
-    /// measure off the main thread left a frame or two with nothing, then the still popped in.
-    /// The scan reads a 256 px wide copy (a few ms), once per restored still; the same still
-    /// handed to the next host (a reconnect, the warm set) is not measured again.
-    private func measureColdFrame(_ image: UIImage) {
-        coldFrameRows = TerminalFrameRowsMemo.rows(for: image)
-        coldFrameMeasured = true
-    }
-
-    /// The page as last seen, as rows (`TerminalSeed`): fed into this host's fresh surface
-    /// when its session starts (``takeSeed()``), so a restored page is live at once.
-    @ObservationIgnored private var seedRows: String?
-    /// The rows this host was given, kept for a host cooled before it drew the Mac's output.
-    @ObservationIgnored private var restoredRows: String?
-    /// The surface was fed the page's rows before the attach: it shows them live (scrollable,
-    /// taking keys), so nothing covers it while it connects.
-    public private(set) var seeded = false
-
-    /// The page's rows as last seen on this phone (a cold launch, a tab back from the warm set).
-    public func restoreLastRows(_ rows: String?) {
-        guard let rows, !rows.isEmpty else { return }
-        seedRows = rows
-        restoredRows = rows
-    }
-
-    /// The bytes this host's fresh surface shows before the Mac's replay: its kept rows, else
-    /// the Mac's screen text when it came first, each of its rows cut at the surface's `columns`
-    /// (``TerminalSeed/rows(_:clippedTo:)``). Once, at the session's start.
-    func takeSeed(columns: Int = 0) -> Data? {
-        guard !seeded else { return nil }
-        let rows: String
-        if let kept = seedRows {
-            rows = kept
-        } else if let mac = cardScreenText.flatMap(TerminalSeed.rows(fromScreenText:)) {
-            rows = TerminalSeed.rows(mac, clippedTo: columns)
-        } else {
-            return nil
-        }
-        seedRows = nil
-        seeded = true
-        return TerminalSeed.bytes(rows: rows)
-    }
-
-    /// The page's rows for the next host or launch: nil while the surface holds nothing of the
-    /// Mac's (the same gate as a frame, `TerminalFrameKeep`). Takes the surface lock: on demand.
-    public func rowsForSaving() -> String? {
-        guard drewLiveOutput, let text = controller?.surface.screenText() else { return nil }
-        return TerminalSeed.rows(fromScreenText: text)
-    }
-
-    /// What a cooled host hands the next one: its live rows, else the rows it was given.
-    public func rowsToKeep() -> String? {
-        rowsForSaving() ?? restoredRows
+    /// The kept frame was written at `date` (its file's modification time).
+    public func restoreSavedAt(_ date: Date?) {
+        guard let date else { return }
+        if savedCopyAt.map({ $0 < date }) ?? true { savedCopyAt = date }
     }
 
     /// The cached frame this host was given (`restoreLastFrame`), kept after
@@ -308,8 +291,6 @@ public final class TerminalModel {
 
     /// Set by the controller.
     weak var controller: TerminalViewController?
-    /// The composer's text view, for the controller's inset (`stripOverlap`).
-    @ObservationIgnored let composerField = ComposerFieldRef()
 
     public init(session: any TerminalSession, artifactSource: any ArtifactSource, title: String = "zsh",
                 quietStatus: QuietStatusGate = QuietStatusGate()) {
@@ -320,14 +301,30 @@ public final class TerminalModel {
         self.programName = session.programName
         self.connectionState = session.connectionState
         quietStatus.update(down: !session.connectionState.isAttached)
-        // Listening from the first terminal on: a cached frame is laid out at the keyboard's height.
+        // Listening from the first terminal on: the connecting cover ends at the composer's top at
+        // the keyboard's height.
         _ = TerminalKeyboardHeight.shared
         joystickEngine.send = { [weak self] direction in self?.joystick(direction) }
         collector = TerminalArtifactCollector { [weak self] list in self?.artifacts = list }
         sizeClaimer = TerminalSizeClaimer(clock: ContinuousClock()) { [weak self] claims in
             self?.session.setClaimsSize(claims)
         }
+        streamGate = TerminalStreamGate(clock: ContinuousClock()) { [weak self] streaming in
+            guard let self else { return }
+            self.outputStreaming = streaming
+            self.session.setStreaming(streaming)
+        }
     }
+
+    // MARK: Output stream (`TerminalStreamGate`)
+
+    /// Whether the session receives the Mac's output now: off screen past
+    /// its grace the page stops it and keeps what it shows as the cache.
+    @ObservationIgnored private var streamGate: TerminalStreamGate<ContinuousClock>!
+    /// The session receives output now. False: the page shows its cache, so
+    /// its snapshot is not the terminal's screen and a grid card reads the
+    /// Mac's screen instead (`TerminalCardLiveRefresh`).
+    @ObservationIgnored public private(set) var outputStreaming = true
 
     // MARK: Size claim (PROTOCOL.md, "Terminal size claims")
 
@@ -340,12 +337,14 @@ public final class TerminalModel {
     /// screen, behind another tab, zoomed out to the grid, mid-swipe.
     public func setPageShown(_ shown: Bool) {
         sizeClaimer.set(pageShown: shown)
+        streamGate.set(pageShown: shown)
     }
 
     /// The app is in the foreground (false: background, locked).
     public func setAppActive(_ active: Bool) {
         controller?.appActiveChanged(active)
         sizeClaimer.set(appActive: active)
+        streamGate.set(appActive: active)
     }
 
     /// A sheet of the page's own covers it (Files and Links, the photo
@@ -362,6 +361,7 @@ public final class TerminalModel {
         if connectionState.isAttached {
             drewLiveOutput = true
             if coldFrame != nil { coldFrame = nil }
+            savedCopyAt = Date()
         }
         lastDrawnOutput = CACurrentMediaTime()
         saveFrameSoon()
@@ -436,7 +436,8 @@ public final class TerminalModel {
             if connection.isAttached {
                 syncAttachmentUploads()
             } else {
-                cancelAttachmentSend()
+                // The Rust queue resumes its Mac link; legacy uploads have no reconnect owner.
+                if attachmentSender == nil { cancelAttachmentSend() }
                 attachmentPrestager.cancelAll()
             }
         }
@@ -472,23 +473,12 @@ public final class TerminalModel {
                 putComposerText(held.text)
             }
             heldComposerSend = nil
-        case .inputHeld(let bytes):
-            heldKeyBytes = max(0, bytes)
-        case .hostGrid, .hostGridOwner, .paintMark:
+        case .hostGrid, .hostGridOwner, .paintMark, .inputHeld:
             break
+        case .openLink(let url):
+            // The same Safari view a tapped public link opens in (``TerminalLinkRoute``).
+            openLink(url, action: .openOnPhone)
         }
-    }
-
-    /// Typed bytes waiting for the attach (``TerminalSessionEvent/inputHeld(bytes:)``): while
-    /// any do, the composer says so and offers Discard (``discardHeldKeys()``).
-    public internal(set) var heldKeyBytes = 0
-
-    /// The person's Discard on the pending-keys line: the held keys are never sent, and their
-    /// predicted glyphs go.
-    public func discardHeldKeys() {
-        session.discardHeldInput()
-        heldKeyBytes = 0
-        controller?.surface.prediction?.inputDropped()
     }
 
     /// Files and links in a batch of output (the screen's per-frame batch).
@@ -585,7 +575,7 @@ public final class TerminalModel {
                 // Nothing changed on the Mac (an inline program's input reaches into the
                 // history, the link dropped): the person feels it did not clear.
                 modelLog.error("clear-history failed: \(String(describing: error), privacy: .public)")
-                CmuxMobileTheme.standard.haptics.notify(.error)
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
         }
     }
@@ -722,12 +712,8 @@ public final class TerminalModel {
 
     /// Refreshes `snapshot` from the live page, rendered here on the main
     /// thread: for callers that need the picture now (the background save).
-    /// A capture of a surface that drew none of the Mac's rows (only the page background: a
-    /// solid black card) never replaces the card's picture: the card keeps its last-known
-    /// page, or shows the Mac's screen text, or nothing (`TerminalCardContent`). Once the page
-    /// drew live output, a blank capture is the real screen (a cleared terminal) and is kept.
     public func captureSnapshot() {
-        if let image = controller?.snapshot(), drewLiveOutput || !TerminalFrameKeep.isBlank(image) {
+        if let image = controller?.snapshot() {
             cardRenders += 1
             cardSnapshotAt = CACurrentMediaTime()
             snapshot = image
@@ -820,7 +806,6 @@ public final class TerminalModel {
         // through the mirror as before.
         let submit = ComposerSubmit(text: composerText, pressReturn: true, fullScreenApp: isTUI)
         let text = composerText
-        controller?.noteSent(text)
         composerSending = true
         let viaDaemon = sendThroughSession(
             submit,
@@ -921,7 +906,6 @@ public final class TerminalModel {
     @discardableResult
     public func sendVoicePrompt(_ text: String) -> Bool {
         guard connectionState.composerNotSentNotice == nil else { return false }
-        controller?.noteSent(text)
         let submit = ComposerSubmit(text: text, pressReturn: true, fullScreenApp: isTUI)
         if sendThroughSession(
             submit,
@@ -965,78 +949,158 @@ public final class TerminalModel {
 
     private func sendAttachments(pressReturn: Bool) {
         guard !isUploading else { return }
-        guard let uploader else {
+        if let loading = attachments.first(where: \.isLoading) {
+            attachmentError = "\(loading.name) is still loading from Photos."
+            return
+        }
+        if let attachmentSender {
+            sendQueued(pressReturn: pressReturn, via: attachmentSender)
+        } else if let uploader {
+            let claimed = attachmentPrestager.claim(attachments, directory: uploaderDirectory)
+            waitForAttachments(pressReturn: pressReturn) { attachment in
+                if let entry = claimed[attachment.id] {
+                    do {
+                        return try await entry.task.value
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        try Task.checkCancellation()
+                    }
+                }
+                let transfer = try await attachment.transferPayload()
+                try Task.checkCancellation()
+                return try await uploader(transfer.payload, transfer.name)
+            }
+        } else {
+            attachmentError = "Connect to the Mac to send attachments."
+        }
+    }
+
+    /// Pick-time uploads may already be done. An explicit Send starts any stopped or failed items again.
+    private func sendQueued(pressReturn: Bool, via sender: any TerminalAttachmentSending) {
+        for index in attachments.indices {
+            let owner = attachments[index].uploadSender ?? sender
+            let state = attachments[index].uploadID.flatMap { owner.progress($0)?.stage }
+            if attachments[index].uploadID == nil || state == .failed || state == .cancelled
+                || attachments[index].uploadDestination != sender.uploadDestination {
+                attachments[index].discardUpload(fallback: owner)
+                attachments[index].startUpload(via: sender)
+            }
+        }
+        guard attachments.allSatisfy({ $0.uploadID != nil }) else {
             attachmentError = "Connect to the Mac to send attachments."
             return
         }
-        let pending = attachments
+        waitForAttachments(pressReturn: pressReturn) { attachment in
+            guard let id = attachment.uploadID else { throw ComposerAttachment.Unreadable() }
+            return try await (attachment.uploadSender ?? sender).wait(id)
+        }
+    }
 
-        let directory = uploaderDirectory
-        let claimed = attachmentPrestager.claim(pending, directory: directory)
-        let attemptID = UUID()
-        uploadAttemptID = attemptID
-
-        isUploading = true
+    private func waitForAttachments(
+        pressReturn: Bool,
+        path: @escaping @MainActor (ComposerAttachment) async throws -> String
+    ) {
+        let order = attachments.map(\.id)
+        let ids = Set(order)
+        let draft = composerText
         attachmentError = nil
-        uploadTask = Task { [weak self] in
+        let submissionID = session.beginAttachmentSubmission { [weak self] in
+            self?.expireAttachmentSubmission()
+        }
+        let task = Task { [weak self] in
             var paths: [String] = []
-            for attachment in pending {
+            // New picks append. Removing an original tile cancels this task before the tray can shift.
+            for (index, id) in order.enumerated() {
+                guard !Task.isCancelled, self?.attachments.indices.contains(index) == true,
+                      let attachment = self?.attachments[index], attachment.id == id else { return }
                 do {
-                    if let entry = claimed[attachment.id] {
-                        do {
-                            paths.append(try await entry.task.value)
-                        } catch is CancellationError {
-                            throw CancellationError()
-                        } catch {
-                            let transfer = try await attachment.transferPayload()
-                            try Task.checkCancellation()
-                            paths.append(try await uploader(transfer.payload, transfer.name))
-                        }
-                    } else {
-                        let transfer = try await attachment.transferPayload()
-                        try Task.checkCancellation()
-                        paths.append(try await uploader(transfer.payload, transfer.name))
-                    }
+                    paths.append(try await path(attachment))
                 } catch {
-                    guard let self else { return }
-                    guard self.uploadAttemptID == attemptID else { return }
+                    guard let self, !Task.isCancelled else { return }
+                    self.releaseAttachmentSubmission()
                     self.attachmentPrestager.cancelClaimed()
-                    self.isUploading = false
-                    self.uploadTask = nil
-                    self.syncAttachmentUploads()
-                    if error is CancellationError { return }
                     self.attachmentError = "Couldn't send \(attachment.name): \(Self.message(error))"
                     return
                 }
             }
-            guard let self else { return }
-            guard self.uploadAttemptID == attemptID else { return }
-            self.attachmentPrestager.releaseClaimed()
-            self.isUploading = false
-            self.uploadTask = nil
-            let submit = ComposerSubmit(attachmentPaths: paths, text: self.composerText, pressReturn: pressReturn)
-            let draft = self.composerText
-            if pressReturn { self.controller?.noteSent(draft) }
-            let viaDaemon = self.sendThroughSession(
-                submit,
-                notSent: { [weak self] in self?.composerSendNotSent(draft) },
-                maybeSent: { [weak self] in self?.composerSendMaybeSent(draft) }
-            )
-            if !viaDaemon { self.controller?.surface.perform(submit) }
-            self.composerText = ""
-            self.attachments.removeAll { attachment in pending.contains { $0.id == attachment.id } }
+            guard let self, !Task.isCancelled else { return }
+            self.finishAttachmentSend(paths: paths, ids: ids, draft: draft, pressReturn: pressReturn)
         }
+        pendingSend = PendingSend(attachmentIDs: ids, submissionID: submissionID, task: task)
+    }
+
+    /// Ends only the pending terminal command. Pick-time transfers can keep resuming.
+    private func releaseAttachmentSubmission() {
+        guard let pending = pendingSend else { return }
+        pendingSend = nil
+        pending.task.cancel()
+        _ = session.endAttachmentSubmission(pending.submissionID)
+    }
+
+    private func expireAttachmentSubmission() {
+        releaseAttachmentSubmission()
+        attachmentPrestager.cancelClaimed()
+        composerNotice = TerminalConnectionState.composerSendNotSentNotice
+    }
+
+    private func finishAttachmentSend(paths: [String], ids: Set<ComposerAttachment.ID>, draft: String, pressReturn: Bool) {
+        guard let pending = pendingSend,
+              session.endAttachmentSubmission(pending.submissionID), pendingSend != nil else {
+            expireAttachmentSubmission()
+            return
+        }
+        // The directory may change while the last upload finishes. Never submit an old workspace's paths.
+        if let sender = attachmentSender,
+           attachments.contains(where: { ids.contains($0.id) && $0.uploadDestination != sender.uploadDestination }) {
+            expireAttachmentSubmission()
+            return
+        }
+        pendingSend = nil
+        attachmentPrestager.releaseClaimed()
+        let submit = ComposerSubmit(attachmentPaths: paths, text: draft, pressReturn: pressReturn)
+        composerSendRefused = false
+        composerSending = true
+        let viaDaemon = sendThroughSession(
+            submit,
+            notSent: { [weak self] in self?.composerSendNotSent(draft) },
+            maybeSent: { [weak self] in self?.composerSendMaybeSent(draft) }
+        )
+        composerSending = false
+        if !viaDaemon { controller?.surface.perform(submit) }
+        guard !composerSendRefused else { return }
+        if composerText == draft { putComposerText("") }
+        for index in attachments.indices where ids.contains(attachments[index].id) {
+            attachments[index].discardUpload(fallback: attachmentSender, cancel: false)
+        }
+        attachments.removeAll { ids.contains($0.id) }
+        syncAttachmentUploads()
+    }
+
+    /// Keep the draft, completed Mac paths and any picks made after Send.
+    /// Stop active transfers in this send until the person explicitly retries.
+    public func cancelSend() {
+        guard let pendingSend else { return }
+        releaseAttachmentSubmission()
+        attachmentPrestager.cancelClaimed()
+        for index in attachments.indices where pendingSend.attachmentIDs.contains(attachments[index].id) {
+            guard let id = attachments[index].uploadID,
+                  let sender = attachments[index].uploadSender ?? attachmentSender,
+                  sender.progress(id)?.stage != .done else { continue }
+            attachments[index].discardUpload(fallback: sender)
+        }
+        attachmentError = nil
+    }
+
+    /// An attachment's upload, for its tile (nil: none yet, or no live queue).
+    func uploadProgress(_ attachment: ComposerAttachment) -> UploadProgress? {
+        guard let id = attachment.uploadID else { return nil }
+        return (attachment.uploadSender ?? attachmentSender)?.progress(id)
     }
 
     /// Stops an attachment send without discarding the draft or its tiles.
     public func cancelAttachmentSend() {
-        guard isUploading else { return }
-        uploadAttemptID = UUID()
-        attachmentPrestager.cancelClaimed()
-        uploadTask?.cancel()
-        uploadTask = nil
-        isUploading = false
-        syncAttachmentUploads()
+        cancelSend()
     }
 
     static func message(_ error: any Error) -> String {
@@ -1045,6 +1109,10 @@ public final class TerminalModel {
 
 
     func addAttachment(_ attachment: ComposerAttachment) {
+        var attachment = attachment
+        if attachment.uploadID == nil, attachment.hasContents, let attachmentSender {
+            attachment.startUpload(via: attachmentSender)
+        }
         attachments.append(attachment)
         syncAttachmentUploads()
     }
@@ -1055,9 +1123,79 @@ public final class TerminalModel {
         controller?.presentFilePreview(request)
     }
 
+    enum PickedContents {
+        case image(Data, thumbnail: UIImage?)
+        case movie(PickedMovieCopy, thumbnail: UIImage?, byteCount: Int?)
+    }
+
+    /// Each Photos request belongs to one tile, even when a reconnect replaces the terminal.
+    func loadPickedAttachment(
+        _ tile: ComposerAttachment,
+        load: @escaping @MainActor () async throws -> PickedContents
+    ) {
+        addAttachment(tile)
+        let pick = PendingPick(model: self)
+        pendingPicks[tile.id] = pick
+        pick.task = Task { [weak pick] in
+            do {
+                let contents = try await load()
+                guard !Task.isCancelled, let pick, let model = pick.model else { return }
+                model.pendingPicks[tile.id] = nil
+                model.attachmentLoaded(tile.id, contents)
+            } catch {
+                guard !Task.isCancelled, let pick, let model = pick.model else { return }
+                model.removeAttachment(tile.id)
+                model.attachmentError = String(
+                    format: String(localized: "terminal.photos.loadFailed", defaultValue: "Couldn't load %1$@ from Photos: %2$@", bundle: .module),
+                    tile.name, Self.message(error)
+                )
+            }
+        }
+    }
+
+    func adoptAttachments(from previous: TerminalModel) {
+        guard attachments.isEmpty, self !== previous else { return }
+        previous.releaseAttachmentSubmission()
+        previous.attachmentPrestager.cancelAll()
+        attachments = previous.attachments
+        previous.attachments.removeAll()
+        pendingPicks = previous.pendingPicks
+        previous.pendingPicks.removeAll()
+        for pick in pendingPicks.values { pick.model = self }
+        syncAttachmentUploads()
+    }
+
+    /// A Photos placeholder keeps its place as its image bytes or movie arrive.
+    func attachmentLoaded(_ id: ComposerAttachment.ID, _ contents: PickedContents) {
+        guard let index = attachments.firstIndex(where: { $0.id == id && $0.isLoading }) else { return }
+        switch contents {
+        case let .image(data, thumbnail):
+            attachments[index].data = data
+            attachments[index].byteCount = data.count
+            attachments[index].thumbnail = thumbnail
+        case let .movie(copy, thumbnail, byteCount):
+            attachments[index].pickedMovie = copy
+            attachments[index].fileURL = copy.url
+            attachments[index].byteCount = byteCount
+            attachments[index].thumbnail = thumbnail
+        }
+        attachments[index].isLoading = false
+        if let attachmentSender { attachments[index].startUpload(via: attachmentSender) }
+        syncAttachmentUploads()
+    }
+
     func removeAttachment(_ id: ComposerAttachment.ID) {
-        if isUploading { cancelAttachmentSend() }
-        attachments.removeAll { $0.id == id }
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+        pendingPicks.removeValue(forKey: id)?.task?.cancel()
+        var removed = attachments.remove(at: index)
+        let wasPending = pendingSend?.attachmentIDs.contains(id) == true
+        removed.discardUpload(fallback: attachmentSender)
+        if wasPending {
+            // Invalidate the path list. Other tiles still in the tray keep their pick-time transfers.
+            releaseAttachmentSubmission()
+            attachmentPrestager.cancelClaimed()
+            attachmentError = nil
+        }
         syncAttachmentUploads()
         if attachments.isEmpty { attachmentError = nil }
     }
@@ -1066,7 +1204,7 @@ public final class TerminalModel {
 
 
     func syncAttachmentUploads() {
-        guard connectionState.isAttached else {
+        guard attachmentSender == nil, connectionState.isAttached else {
             attachmentPrestager.cancelAll()
             return
         }
@@ -1123,6 +1261,37 @@ public final class TerminalModel {
         return cut.hasSuffix("\n") ? cut + "\n" : cut + " "
     }
 
+    /// Demo driver `live-attach` (the pair-e2e rig's attachment leg): a picked video, as the Photos
+    /// picker hands it over (a file on the phone), starts uploading at once like any pick.
+    public func demoAttachVideo(at url: URL) {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        addAttachment(ComposerAttachment(kind: .video, name: url.lastPathComponent, byteCount: size, fileURL: url))
+    }
+
+    /// Demo driver `live-attach`: the first tile's X, as a tap on it does.
+    public func demoRemoveFirstAttachment() {
+        if let id = attachments.first?.id { removeAttachment(id) }
+    }
+
+    /// Demo driver `live-attach`: the first tile's upload, for the rig's log ("none" without one).
+    public func demoUploadState() -> String {
+        guard let first = attachments.first, let p = uploadProgress(first) else { return "none" }
+        return "\(p.stage) \(p.ackedBytes)/\(p.totalBytes) attempt \(p.attempt)"
+    }
+
+    /// Demo driver `live-attach`: whether the first tile's upload moves bytes (past the Mac's first ack).
+    public var demoUploadAcked: Bool {
+        guard let first = attachments.first, let p = uploadProgress(first) else { return false }
+        return p.stage == .uploading && p.ackedBytes > 0 && p.ackedBytes < p.totalBytes
+    }
+
+    /// Demo driver `live-attach`: the surface's screen as text, for the rig's read-back of a sent
+    /// command's output (nil before the Mac's output is drawn).
+    public func demoScreenText() -> String? {
+        guard drewLiveOutput else { return nil }
+        return controller?.surface.screenText()
+    }
+
     /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a
     /// live session reports it. A state that is not attached holds until the
     /// next `demoConnection`, so the mock shell's output (which a live link
@@ -1130,6 +1299,13 @@ public final class TerminalModel {
     public func demoConnection(_ state: TerminalConnectionState) {
         demoHeldConnection = state.isAttached ? nil : state
         ingest(.connection(state))
+    }
+
+    /// Demo drivers (`ws-terminal-outage`): the session dropped `bytes` of held input
+    /// (``TerminalSessionEvent/inputNotSent(bytes:)``), as a live session does when the
+    /// Mac stays away past its hold, or when keys in flight when the link fell cannot go again.
+    public func demoInputDropped(bytes: Int) {
+        ingest(.inputNotSent(bytes: bytes))
     }
 
     /// Demo drivers (`ws-terminal-armed`): arms a modifier as its key-row tap does.
@@ -1140,23 +1316,12 @@ public final class TerminalModel {
     }
     #endif
 
-    #if DEBUG
-    /// DEBUG, for TerminalComposerTapBleedUITests: how many key-row keys fired and the last
-    /// one's identifier ("3:ctrl-c"), read through the composer's `terminal.keyBar.fired` probe.
-    var keyBarFired = "0"
-    @ObservationIgnored private var keyBarFiredCount = 0
-    #endif
-
     func keyBar(_ key: KeyBarKey) {
-        #if DEBUG
-        keyBarFiredCount += 1
-        keyBarFired = "\(keyBarFiredCount):\(key.identifier)"
-        #endif
         guard let surface = controller?.surface else { return }
         // Keys that leave the terminal (classic: paste, zoom, compose, hide)
         // first turn off an armed modifier, so it cannot linger unseen.
         let resetsModifiers: Bool = switch key {
-        case .paste, .zoomOut, .zoomIn, .wide, .composer, .hideChrome, .launcher: true
+        case .paste, .zoomOut, .zoomIn, .composer, .hideChrome, .launcher: true
         default: false
         }
         if resetsModifiers { surface.input.sticky.reset() }
@@ -1184,7 +1349,6 @@ public final class TerminalModel {
         case .zoomOut, .zoomIn: zoom(larger: key == .zoomIn)
         case .composer: composeKeyTapped()
         case .hideChrome: setChromeHidden(true)
-        case .wide: setWide(!wideOutput)
         }
         sticky = surface.input.sticky
     }
@@ -1218,24 +1382,6 @@ public final class TerminalModel {
         controller?.dockChanged()
     }
 
-    /// Wide on or off: the page claims the wide grid (or the page's own
-    /// again) and pans sideways while it is wider than the page.
-    func setWide(_ on: Bool) {
-        guard wideOutput != on else { return }
-        wideOutput = on
-        controller?.wideChanged()
-    }
-
-    /// Wide View, the dedicated view for wide output (Leo, 2026-11-23: "being
-    /// able to flip [it] horizontally and actually have a dedicated view would
-    /// help too"): Wide on and the key row, composer and keyboard away, so the
-    /// grid has the whole page. A tap on the terminal brings them back (as
-    /// Hide Toolbar); Wide stays on until its key turns it off.
-    public func openWideView() {
-        setWide(true)
-        setChromeHidden(true)
-    }
-
     /// Hide Toolbar: the key row, the composer and the keyboard go away until
     /// the next terminal tap. The composer and its draft stay as they were.
     func setChromeHidden(_ hidden: Bool) {
@@ -1263,12 +1409,6 @@ public final class TerminalModel {
     public func scrollToBottom() {
         controller?.scrollToBottom(animated: true)
     }
-
-    /// The top strip's tap: back to the last line sent from the phone, with
-    /// a short scroll and a brief highlight on its row.
-    public func jumpToLastSent() {
-        controller?.jumpToLastSent()
-    }
 }
 
 /// A photo, video or file waiting in the composer, with its bytes (or the
@@ -1284,8 +1424,34 @@ public struct ComposerAttachment: Identifiable, Sendable {
     /// A file on the phone (a picked video's local copy, a picked file),
     /// streamed to the Mac at send without reading it whole.
     public var fileURL: URL?
+    var pickedMovie: PickedMovieCopy?
+    /// Its upload in the live queue, started when it was picked.
+    public var uploadID: String?
+    /// A rebuilt terminal has a new sender. An export still belongs to the sender that started it.
+    var uploadSender: (any TerminalAttachmentSending)?
+    var uploadDestination: AttachmentDestination?
 
-    public init(kind: Kind, name: String, thumbnail: UIImage? = nil, byteCount: Int? = nil, data: Data? = nil, fileURL: URL? = nil) {
+    @MainActor mutating func startUpload(via sender: any TerminalAttachmentSending) {
+        let destination = sender.uploadDestination
+        uploadID = sender.start(self)
+        uploadSender = uploadID == nil ? nil : sender
+        uploadDestination = uploadID == nil ? nil : destination
+    }
+
+    @MainActor mutating func discardUpload(fallback: (any TerminalAttachmentSending)?, cancel: Bool = true) {
+        if let id = uploadID, let sender = uploadSender ?? fallback {
+            if cancel { sender.cancel(id) }
+            sender.forget(id)
+        }
+        uploadID = nil
+        uploadSender = nil
+        uploadDestination = nil
+    }
+    /// Photos is still copying it out (a tile shows at once; removable meanwhile).
+    public var isLoading: Bool
+
+    public init(kind: Kind, name: String, thumbnail: UIImage? = nil, byteCount: Int? = nil, data: Data? = nil, fileURL: URL? = nil, isLoading: Bool = false) {
+        self.isLoading = isLoading
         self.kind = kind
         self.name = name
         self.thumbnail = thumbnail
@@ -1300,8 +1466,11 @@ public struct ComposerAttachment: Identifiable, Sendable {
 
     /// The attachment as the file preview reads it.
     public var localFile: LocalFile {
-        LocalFile(id: id.uuidString, name: name, data: data, isImage: kind == .image, fileURL: fileURL)
+        LocalFile(id: id.uuidString, name: name, data: data, isImage: kind == .image, fileURL: fileURL, pickedMovie: pickedMovie)
     }
+
+    /// Bytes or a file to send (a demo tile has neither).
+    var hasContents: Bool { data != nil || fileURL != nil }
 
     func payload() throws -> LinkUpload.Payload {
         if let data { return .data(data) }

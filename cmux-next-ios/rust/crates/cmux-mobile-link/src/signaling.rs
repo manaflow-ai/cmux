@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use crate::send_queue::{SendQueue, Signal};
 
 /// A Mac as the backend reports it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MacPresence {
     pub device_id: String,
@@ -32,6 +32,11 @@ pub struct MacPresence {
     pub last_seen_at: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_user_id: Option<String>,
+    /// The peer relay this Mac offers its owner's other devices (RFD 0142 T-d, PROTOCOL.md
+    /// "Peer relays"): set while it is online and said so with [`SignalingClient::send_peer_relay`];
+    /// absent from a Worker before it and from a Mac that offers none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_relay: Option<crate::peer_relay::PeerRelayOffer>,
 }
 
 /// `payload` of a `signal` message, tagged by `kind`.
@@ -89,6 +94,9 @@ pub enum SignalPayload {
         /// path label `turn-tls`); absent from older phones.
         #[serde(rename = "relayedTls", default, skip_serializing_if = "Vec::is_empty")]
         relayed_tls: Vec<String>,
+        /// The hop/1 allocation among `relayed`. Older peers send plain WireGuard to its port.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hop: Option<String>,
         /// The WireGuard protocol version ([`WG_VERSION`]); absent (0) from
         /// older peers, which still send relay frames and their marker.
         #[serde(default, skip_serializing_if = "is_zero")]
@@ -147,6 +155,9 @@ pub enum SignalPayload {
         relayed: Vec<String>,
         #[serde(rename = "relayedTls", default, skip_serializing_if = "Vec::is_empty")]
         relayed_tls: Vec<String>,
+        /// The hop/1 allocation among `relayed`. Older peers send plain WireGuard to its port.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hop: Option<String>,
         /// Which of `endpoints` are public addresses the sender's router
         /// mapped for it (PCP, NAT-PMP or UPnP-IGD; PROTOCOL.md "Mapped
         /// endpoints"); absent from older peers, which offer none, and older
@@ -162,7 +173,14 @@ pub enum SignalPayload {
     /// way, so the peer joins too. Sent only to a peer that offered the
     /// relay (`relay` in its `wg-init` / `wg-resp`).
     #[serde(rename = "wg-relay")]
-    WgRelay {},
+    WgRelay {
+        /// The phone's early cue names the peer relay its dial picked (RFD 0142 T-d,
+        /// PROTOCOL.md "Peer relays"), by device id: the Mac joins that device's relay at the
+        /// URL in its own presence book, or the PoP's when it holds no such offer. Absent:
+        /// the PoP's, as before. Older Macs ignore it.
+        #[serde(rename = "peerRelay", default, skip_serializing_if = "Option::is_none")]
+        peer_relay: Option<String>,
+    },
     /// From the service, never from a peer: the dialer's own relay ticket
     /// (`relayTicket` on the envelope), sent back the moment the service
     /// forwards a `wg-init` that set `ticketEarly` (PROTOCOL.md "Early relay
@@ -195,9 +213,10 @@ pub struct SignalEnvelope {
     /// sender. Clients never set it (the backend overwrites it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_user_id: Option<String>,
-    /// Stamped by the backend on forwarded `wg-*` signals (API 0.17.0): this
-    /// device's own ticket for the session's WebSocket relay, which a relay
-    /// join presents (PROTOCOL.md "WebSocket relay"). Clients never set it.
+    /// This device's own ticket for the session's WebSocket relay, if a backend
+    /// stamps one on forwarded `wg-*` signals; a relay join then presents it. The
+    /// production backend stamps none: a join is admitted by its Bearer token and
+    /// the session its hub bound (PROTOCOL.md "WebSocket relay"). Clients never set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_ticket: Option<String>,
 }
@@ -247,7 +266,7 @@ pub enum SignalMessage {
     Presence {
         mac: MacPresence,
     },
-    Signal(SignalEnvelope),
+    Signal(Box<SignalEnvelope>),
     /// Backend → Mac: sealed replies held for it (API 0.13.0).
     Mailbox {
         items: Vec<MailboxItem>,
@@ -401,6 +420,11 @@ pub(crate) fn next_keepalive(now: tokio::time::Instant) -> tokio::time::Instant 
 
 struct Shared {
     device_id: String,
+    // Use the currently attached signaling identity for a new relay ticket
+    // after a PoP explicitly refuses the one a sleeping phone had.
+    ice_base: String,
+    token: String,
+    build_space: Option<crate::build_space::BuildSpace>,
     /// Counts inbound frames (any kind); `probe` waits for it to move.
     inbound: tokio::sync::watch::Sender<u64>,
     opened: std::time::Instant,
@@ -427,6 +451,17 @@ struct Shared {
     link_stat_sent: Mutex<Option<std::time::Instant>>,
     /// An older Worker refused `link_stat`: none is sent on this socket again.
     link_stat_refused: std::sync::atomic::AtomicBool,
+    /// When the last `peer_relay` went out ([`SignalingClient::send_peer_relay`]); an older
+    /// Worker's refusal of it is swallowed as `link_stat`'s is.
+    peer_relay_sent: Mutex<Option<std::time::Instant>>,
+    /// An older Worker refused `peer_relay`: none is sent on this socket again.
+    peer_relay_refused: std::sync::atomic::AtomicBool,
+    /// The peer relay offers this socket heard in `hello` and `presence` (RFD 0142 T-d).
+    peer_relays: Mutex<crate::peer_relay::PeerRelayBook>,
+    /// Whether a `wg-relay` for an unknown session opens one (relay first on this
+    /// side): the phone's early cue to join the relay (PROTOCOL.md "Early join"). Else
+    /// it is dropped, as a Mac before relay first drops it.
+    early_relay_cue: std::sync::atomic::AtomicBool,
     /// A socket to a Mac's local hub (`local_hub.rs`), not the Worker: its
     /// sessions never move onto a Worker socket, nor a Worker's onto it.
     local: std::sync::atomic::AtomicBool,
@@ -552,6 +587,13 @@ async fn open_socket(
 }
 
 impl SignalingClient {
+    pub(crate) async fn fresh_ice(&self) -> Result<crate::api::IceConfig, crate::api::ApiError> {
+        crate::api::ApiClient::new(&self.shared.ice_base, &self.shared.token)
+            .with_build_space(self.shared.build_space.clone())
+            .ice()
+            .await
+    }
+
     /// Connect with `Authorization: Bearer <token>` and no build space.
     pub async fn connect(
         base_url: &str,
@@ -586,14 +628,22 @@ impl SignalingClient {
         egress: &crate::egress::Egress,
     ) -> Result<Self, SignalingError> {
         crate::install_crypto_provider();
-        let url = signal_url(base_url, team_id, device_id)?;
-        Self::open(url, token, device_id, build_space, egress).await
+        let mut url = signal_url(base_url, team_id, device_id)?;
+        // This network's netcheck when one is cached and the switch is on (PROTOCOL.md "Relay
+        // placement", `netcheck.rs`); a connect never waits on a measurement.
+        crate::netcheck::append_query(&mut url, base_url, build_space);
+        let client = Self::open(url, base_url, token, device_id, build_space, egress).await?;
+        // Measured after the upgrade, in the background: the next connect and relay join on this
+        // network carry it.
+        crate::netcheck::refresh_in_background(base_url, token, build_space, egress);
+        Ok(client)
     }
 
     /// Open the socket at `url` (a [`signal_url`], maybe with more query),
     /// leaving this device as `egress` says.
     async fn open(
         url: String,
+        base_url: &str,
         token: &str,
         device_id: &str,
         build_space: Option<&crate::build_space::BuildSpace>,
@@ -637,6 +687,11 @@ impl SignalingClient {
         let (mailbox_tx, mailbox_rx) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             device_id: device_id.to_owned(),
+            ice_base: base_url
+                .strip_prefix("ws")
+                .map_or_else(|| base_url.to_owned(), |suffix| format!("http{suffix}")),
+            token: token.to_owned(),
+            build_space: build_space.cloned(),
             inbound: tokio::sync::watch::channel(0).0,
             opened: std::time::Instant::now(),
             last_inbound: Mutex::new((std::time::Instant::now(), std::time::SystemTime::now())),
@@ -649,6 +704,10 @@ impl SignalingClient {
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
             link_stat_sent: Mutex::new(None),
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
+            peer_relay_sent: Mutex::new(None),
+            peer_relay_refused: std::sync::atomic::AtomicBool::new(false),
+            peer_relays: Mutex::default(),
+            early_relay_cue: std::sync::atomic::AtomicBool::new(false),
             local: std::sync::atomic::AtomicBool::new(false),
             hub_version: std::sync::atomic::AtomicU32::new(0),
         });
@@ -759,7 +818,7 @@ impl SignalingClient {
         );
         // A hub on this network: never through a proxy (its address is local).
         let local = crate::egress::Egress { proxy: crate::egress::ProxyConfig::Direct, ..Default::default() };
-        let client = Self::open(url, token, device_id, None, &local).await?;
+        let client = Self::open(url, base_url, token, device_id, None, &local).await?;
         client.shared.local.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(client)
     }
@@ -883,14 +942,14 @@ impl SignalingClient {
         session_id: &str,
         payload: SignalPayload,
     ) -> Result<(), SignalingError> {
-        let message = SignalMessage::Signal(SignalEnvelope {
+        let message = SignalMessage::Signal(Box::new(SignalEnvelope {
             to: to.to_owned(),
             from: self.shared.device_id.clone(),
             session_id: session_id.to_owned(),
             payload,
             from_user_id: None,
             relay_ticket: None,
-        });
+        }));
         let text = serde_json::to_string(&message).expect("signal serializes");
         self.shared.out.push_signal(Signal::Text(text))
     }
@@ -910,6 +969,35 @@ impl SignalingClient {
         *self.shared.link_stat_sent.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(std::time::Instant::now());
         self.shared.out.push_signal(Signal::Text(text))
+    }
+
+    /// Offer this device as a peer relay at `url` to its owner's other devices (`peer_relay`,
+    /// PROTOCOL.md "Peer relays"; an empty `url` withdraws it). The service puts it in this
+    /// device's presence while its socket is open. Sent only while [`crate::peer_relay::enabled`]
+    /// and until an older Worker refused the frame on this socket: `Ok(false)` when not sent.
+    pub fn send_peer_relay(&self, url: &str) -> Result<bool, SignalingError> {
+        if !crate::peer_relay::enabled()
+            || self.shared.peer_relay_refused.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Ok(false);
+        }
+        let text = serde_json::json!({"type": "peer_relay", "url": url}).to_string();
+        *self.shared.peer_relay_sent.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(std::time::Instant::now());
+        self.shared.out.push_signal(Signal::Text(text)).map(|()| true)
+    }
+
+    /// The peer relay offers this socket heard over hub presence (RFD 0142 T-d), as of now.
+    pub fn peer_relays(&self) -> crate::peer_relay::PeerRelayBook {
+        self.shared.peer_relays.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Let a `wg-relay` that arrives for an unknown session open it (default off: it is
+    /// dropped). The answer then joins the relay at once, with the Bearer token (and a
+    /// relay ticket only if the service stamped one), and waits for the `wg-init`
+    /// ([`crate::dial::answer`]).
+    pub fn accept_early_relay_cue(&self, accept: bool) {
+        self.shared.early_relay_cue.store(accept, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether this socket still sends `link_stat`: false once an older Worker refused one.
@@ -963,23 +1051,30 @@ impl Shared {
         }
     }
 
-    /// Whether `text` is an older Worker's refusal of the `link_stat` this socket just sent: a
-    /// session-less `bad_request "unknown frame type"` within [`LINK_STAT_ANSWER_WITHIN`] of it.
-    /// It stops this socket's stats; it never reaches a dial (it would fail every dial in flight).
+    /// Whether `text` is an older Worker's refusal of the `link_stat` or `peer_relay` this socket
+    /// just sent: a session-less `bad_request "unknown frame type"` within
+    /// [`LINK_STAT_ANSWER_WITHIN`] of it (the later of the two, when both went out). It stops
+    /// that frame on this socket; it never reaches a dial (it would fail every dial in flight).
     fn answers_link_stat(&self, text: &str) -> bool {
         if !text.contains(UNKNOWN_FRAME_TYPE) {
             return false;
         }
-        let sent = *self.link_stat_sent.lock().unwrap_or_else(PoisonError::into_inner);
-        if sent.is_none_or(|at| at.elapsed() >= LINK_STAT_ANSWER_WITHIN) {
-            return false;
-        }
+        let recent = |sent: &Mutex<Option<std::time::Instant>>| {
+            (*sent.lock().unwrap_or_else(PoisonError::into_inner))
+                .filter(|at| at.elapsed() < LINK_STAT_ANSWER_WITHIN)
+        };
+        let (refused, frame) = match (recent(&self.link_stat_sent), recent(&self.peer_relay_sent)) {
+            (None, None) => return false,
+            (Some(stat), Some(peer)) if stat >= peer => (&self.link_stat_refused, "link_stat"),
+            (Some(_), None) => (&self.link_stat_refused, "link_stat"),
+            _ => (&self.peer_relay_refused, "peer_relay"),
+        };
         match serde_json::from_str::<SignalMessage>(text) {
             Ok(SignalMessage::Error { code, message, session_id: None })
                 if code == "bad_request" && message == UNKNOWN_FRAME_TYPE =>
             {
-                self.link_stat_refused.store(true, std::sync::atomic::Ordering::Relaxed);
-                tracing::debug!("this Worker does not take link_stat; not sending it on this socket");
+                refused.store(true, std::sync::atomic::Ordering::Relaxed);
+                tracing::debug!(frame, "this Worker does not take the frame; not sending it on this socket");
                 true
             }
             _ => false,
@@ -1000,9 +1095,11 @@ impl Shared {
         match message {
             SignalMessage::Hello { you, macs, hub_version } => {
                 self.hub_version.store(hub_version, std::sync::atomic::Ordering::Relaxed);
+                self.peer_relays.lock().unwrap_or_else(PoisonError::into_inner).hello(&macs);
                 let _ = self.events.send(SignalingEvent::Hello { you, macs });
             }
             SignalMessage::Presence { mac } => {
+                self.peer_relays.lock().unwrap_or_else(PoisonError::into_inner).presence(&mac);
                 let _ = self.events.send(SignalingEvent::Presence(mac));
             }
             SignalMessage::Error { code, message, session_id } => {
@@ -1014,6 +1111,7 @@ impl Shared {
             }
             SignalMessage::MailboxAck { .. } => {}
             SignalMessage::Signal(envelope) => {
+                let envelope = *envelope;
                 let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(tx) = sessions.get(&envelope.session_id) {
                     if tx.send(SessionEvent::Signal(envelope.clone())).is_err() {
@@ -1021,10 +1119,14 @@ impl Shared {
                     }
                     return;
                 }
-                if !matches!(
-                    envelope.payload,
-                    SignalPayload::WebrtcOffer { .. } | SignalPayload::WgInit { .. }
-                ) {
+                let early_cue = matches!(envelope.payload, SignalPayload::WgRelay { .. })
+                    && self.early_relay_cue.load(std::sync::atomic::Ordering::Relaxed);
+                if !early_cue
+                    && !matches!(
+                        envelope.payload,
+                        SignalPayload::WebrtcOffer { .. } | SignalPayload::WgInit { .. }
+                    )
+                {
                     tracing::debug!(
                         session = envelope.session_id,
                         "dropping a signal for an unknown session"
@@ -1189,6 +1291,9 @@ mod tests {
         let rx = events.subscribe();
         let shared = super::Shared {
             device_id: "d".into(),
+            ice_base: String::new(),
+            token: String::new(),
+            build_space: None,
             local: std::sync::atomic::AtomicBool::new(false),
             hub_version: std::sync::atomic::AtomicU32::new(0),
             inbound: tokio::sync::watch::channel(0).0,
@@ -1203,6 +1308,10 @@ mod tests {
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
             link_stat_sent: Mutex::new(None),
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
+            peer_relay_sent: Mutex::new(None),
+            peer_relay_refused: std::sync::atomic::AtomicBool::new(false),
+            peer_relays: Mutex::default(),
+            early_relay_cue: std::sync::atomic::AtomicBool::new(false),
         };
         (shared, rx)
     }
@@ -1318,6 +1427,7 @@ mod tests {
             version: 0,
             relay: Some(RELAY_NOW.into()),
             ticket_early,
+            hop: None,
         };
         let quiet = serde_json::to_value(init(false)).unwrap();
         assert!(quiet.get("ticketEarly").is_none(), "{quiet}");
@@ -1332,7 +1442,7 @@ mod tests {
 
     #[test]
     fn wire_shapes_match_the_contract() {
-        let offer = SignalMessage::Signal(SignalEnvelope {
+        let offer = SignalMessage::Signal(Box::new(SignalEnvelope {
             to: "mac".into(),
             from: "phone".into(),
             session_id: "s".into(),
@@ -1343,7 +1453,7 @@ mod tests {
             },
             from_user_id: None,
             relay_ticket: None,
-        });
+        }));
         let json: serde_json::Value = serde_json::to_value(&offer).unwrap();
         assert_eq!(
             json,
@@ -1379,6 +1489,7 @@ mod tests {
             relayed_tls: Vec::new(),
             mapped: vec!["203.0.113.7:4000".into()],
             mapped_by: Some("upnp".into()),
+            hop: None,
         };
         let value = serde_json::to_value(&new).unwrap();
         assert_eq!(value["mapped"], serde_json::json!(["203.0.113.7:4000"]));

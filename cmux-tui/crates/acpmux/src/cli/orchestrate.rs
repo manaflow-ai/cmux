@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::sync::Arc;
 
-pub(crate) const SKILL: &str = include_str!("../../skills/acpmux/SKILL.md");
+pub(crate) const SKILL: &str = include_str!("../../skills/agents/SKILL.md");
 mod presets;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod wait_tests;
 pub(crate) use presets::{defaults, preset};
 
@@ -275,7 +275,7 @@ async fn wait_inner(
         }
     }
     if code != 0 {
-        std::process::exit(code);
+        crate::cli::errors::exit_code(code);
     }
     Ok(())
 }
@@ -383,11 +383,17 @@ fn wait_notice(name: &str, r: &Value) -> String {
 }
 
 /// Exit code a waited-on session contributes: 2 while it waits for a
-/// permission, 1 when its last turn failed, otherwise 0.
+/// permission, 1 when its last turn failed and no newer turn runs, otherwise 0.
+/// A failed `lastTurn` with a live `turn` is the turn before it (one a pause or
+/// a daemon restart cut short, now retried), the same reading `failed_turn` makes,
+/// so the exit code never says failed while the row prints no error.
 fn session_exit_code(s: &Value) -> i32 {
+    let turn_running = s.get("turn").is_some_and(|t| !t.is_null());
     if s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0 {
         2
-    } else if s.pointer("/lastTurn/status").and_then(Value::as_str) == Some("failed") {
+    } else if !turn_running
+        && s.pointer("/lastTurn/status").and_then(Value::as_str) == Some("failed")
+    {
         1
     } else {
         0
@@ -558,7 +564,7 @@ pub(crate) fn split_target(spec: &str) -> (String, Option<String>) {
 }
 
 /// `HARNESS[/MODEL]` as written.
-fn split_target_raw(spec: &str) -> (String, Option<String>) {
+pub(crate) fn split_target_raw(spec: &str) -> (String, Option<String>) {
     match spec.split_once('/') {
         Some((h, m)) if !m.is_empty() => (h.to_owned(), Some(m.to_owned())),
         Some((h, _)) => (h.to_owned(), None),
@@ -679,7 +685,12 @@ pub(crate) async fn ensure(
                     let cwd = match (&host, cwd.clone()) {
                         (_, Some(c)) => Some(c),
                         (Some(_), None) => None,
-                        (None, None) => Some(default_ensure_cwd(std::env::current_dir()?)),
+                        (None, None) => {
+                            Some(default_ensure_cwd(crate::cli::session_folder::implicit_cwd(
+                                std::env::current_dir()?,
+                                &crate::config::home(),
+                            )?))
+                        }
                     };
                     if let Some(c) = cwd {
                         p.set("cwd", json!(c));
@@ -743,7 +754,7 @@ fn unreadable_fallback(
     home.filter(|h| denied && std::fs::read_dir(h).is_ok())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod ensure_cwd_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

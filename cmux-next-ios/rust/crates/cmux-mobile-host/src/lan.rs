@@ -43,6 +43,105 @@ fn enabled() -> bool {
     !cfg!(test) && std::env::var("CMUX_MOBILE_LAN").map_or(true, |v| v.trim() != "0")
 }
 
+/// `transport.tailnetCarrier` (RFD 0164 T5). `CMUX_TAILNET_CARRIER` wins, as in the Mac daemon
+/// (cmux-tui-util `user_settings::tailnet_carrier`); then cmux-next.json. Default off; off in
+/// this crate's unit tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Carrier {
+    /// No tailnet hint, no LocalAPI call.
+    Off,
+    /// The enroll reply carries this Mac's tailnet addresses; a link that
+    /// arrives over Tailscale is kept only while tailscaled says its path
+    /// is direct (no DERP, no peer relay).
+    DirectOnly,
+    /// As `DirectOnly`, and a relayed tailnet path is kept too.
+    On,
+}
+
+impl Carrier {
+    /// The enroll reply carries the Mac's tailnet addresses.
+    fn hints(self) -> bool {
+        self != Self::Off
+    }
+}
+
+fn tailnet_carrier() -> Carrier {
+    let env = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(value) = env("CMUX_TAILNET_CARRIER") {
+        return carrier(value.to_str());
+    }
+    if cfg!(test) {
+        return Carrier::Off;
+    }
+    std::fs::read_to_string(next_config_path(env)).map_or(Carrier::Off, |text| carrier_in_config(&text))
+}
+
+/// `direct-only` (or `direct_only`) and `on`; anything else, absent included, is off.
+fn carrier(value: Option<&str>) -> Carrier {
+    match value.map(str::trim) {
+        Some("direct-only" | "direct_only") => Carrier::DirectOnly,
+        Some("on") => Carrier::On,
+        _ => Carrier::Off,
+    }
+}
+
+fn carrier_in_config(text: &str) -> Carrier {
+    serde_json::from_str::<Value>(&cmux_json::strip_jsonc(text)).ok().map_or(Carrier::Off, |document| {
+        carrier(document.pointer("/transport/tailnetCarrier").and_then(Value::as_str))
+    })
+}
+
+/// Whether to keep a link the mesh accepted from `remote` (RFD 0164 T5). Only `DirectOnly`
+/// with a tailnet source asks `path` (tailscaled's read-only view of that peer); a relayed
+/// answer (DERP or a peer relay) drops the link, so the phone's race settles on another path.
+/// No answer keeps it: an unknown path is not a relayed one.
+fn keep_accepted(
+    mode: Carrier,
+    remote: Option<std::net::SocketAddr>,
+    path: impl FnOnce(std::net::IpAddr) -> Option<cmux_tailnet_local::PeerPath>,
+) -> bool {
+    if mode != Carrier::DirectOnly {
+        return true;
+    }
+    let Some(remote) = remote.filter(|remote| cmux_tailnet_local::is_tailnet_ip(remote.ip())) else {
+        return true;
+    };
+    !path(remote.ip()).is_some_and(|path| path.is_relayed())
+}
+
+/// tailscaled's path to `ip` now: the cached view, else one read bounded by `READ_WAIT`.
+async fn tailnet_path(ip: std::net::IpAddr) -> Option<cmux_tailnet_local::PeerPath> {
+    const READ_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+    tokio::task::spawn_blocking(move || {
+        let local = cmux_tailnet_local::TailnetLocal::global();
+        match local.snapshot() {
+            Some(view) => view.path_hint(ip),
+            None => local.refresh_blocking(READ_WAIT).ok()?.path_hint(ip),
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The settings file, as `cmux_config::location::config_path_from` finds it:
+/// `CMUX_NEXT_CONFIG_FILE` (a leading `~` is the home), else
+/// `$HOME/.config/<cmux-next on macOS, cmux elsewhere>/cmux-next.json`.
+fn next_config_path(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> std::path::PathBuf {
+    use std::path::PathBuf;
+    if let Some(path) = env("CMUX_NEXT_CONFIG_FILE") {
+        let path = PathBuf::from(path);
+        if let Ok(rest) = path.strip_prefix("~")
+            && let Some(home) = env("HOME")
+        {
+            return PathBuf::from(home).join(rest);
+        }
+        return path;
+    }
+    let dir = if cfg!(target_os = "macos") { "cmux-next" } else { "cmux" };
+    PathBuf::from(env("HOME").unwrap_or_default()).join(".config").join(dir).join("cmux-next.json")
+}
+
 /// Start the mesh and serve the links it accepts; `None` when it is off or
 /// its socket could not be had (logged; the relayed paths are unaffected).
 pub async fn start(
@@ -96,6 +195,24 @@ pub async fn start(
     });
     Some(tokio::spawn(async move {
         while let Some(accepted) = host.accept().await {
+            let mode = tailnet_carrier();
+            let remote = accepted.remote;
+            let path = match (mode, remote) {
+                (Carrier::DirectOnly, Some(remote)) if cmux_tailnet_local::is_tailnet_ip(remote.ip()) => {
+                    tailnet_path(remote.ip()).await
+                }
+                _ => None,
+            };
+            let kind = path.as_ref().map(cmux_tailnet_local::PeerPath::kind);
+            if !keep_accepted(mode, remote, |_| path) {
+                tracing::info!(
+                    phone = accepted.device_id,
+                    ?remote,
+                    path = kind,
+                    "tailnet direct-only: relayed link dropped"
+                );
+                continue;
+            }
             let timeline = Timeline::new();
             timeline.mark("lan_accepted");
             let (device_id, connected) = lan::answer(accepted, LinkConfig::default());
@@ -130,10 +247,111 @@ pub(crate) async fn enroll(peer: &Peer, args: &Value, sender: &ChannelSender) ->
     };
     let request: LanEnrollRequest = serde_json::from_value(args.clone())
         .map_err(|error| Refusal::new("bad_request", format!("lan args: {error}")))?;
-    let reply =
-        host.enroll(&peer.device_id, &request).await.map_err(|reason| Refusal::new("bad_request", reason))?;
-    tracing::info!(phone = peer.device_id, "LAN direct path enrolled");
+    let carrier = tailnet_carrier().hints();
+    let reply = host
+        .enroll_hinting(&peer.device_id, &request, carrier)
+        .await
+        .map_err(|reason| Refusal::new("bad_request", reason))?;
+    tracing::info!(
+        phone = peer.device_id,
+        tailnet = reply.tailnet.as_ref().map_or(0, |hint| hint.addresses.len()),
+        "LAN direct path enrolled"
+    );
     let body = serde_json::to_vec(&reply).map_err(|error| Refusal::new("internal", error.to_string()))?;
     let _ = sender.send(Bytes::from(body)).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_carrier_setting_reads_like_the_mac_daemon() {
+        assert_eq!(carrier(None), Carrier::Off, "absent is off");
+        assert_eq!(carrier(Some("off")), Carrier::Off);
+        assert_eq!(carrier(Some("bogus")), Carrier::Off, "unknown is off");
+        assert_eq!(carrier(Some("on")), Carrier::On);
+        assert_eq!(carrier(Some(" direct-only ")), Carrier::DirectOnly);
+        assert_eq!(carrier(Some("direct_only")), Carrier::DirectOnly);
+        assert!(Carrier::On.hints() && Carrier::DirectOnly.hints() && !Carrier::Off.hints());
+        assert_eq!(carrier_in_config("{}"), Carrier::Off);
+        assert_eq!(carrier_in_config("not json"), Carrier::Off);
+        assert_eq!(carrier_in_config(r#"{"transport": {"tailnetCarrier": "off"}}"#), Carrier::Off);
+        assert_eq!(
+            carrier_in_config(
+                "{\n  // chosen in Settings\n  \"transport\": {\"tailnetCarrier\": \"on\",},\n}"
+            ),
+            Carrier::On
+        );
+        assert_eq!(
+            carrier_in_config(r#"{"transport": {"tailnetCarrier": "direct-only"}}"#),
+            Carrier::DirectOnly
+        );
+    }
+
+    /// tailscaled's status as the fixture shows it: `desk` (100.64.0.2) has a `CurAddr`
+    /// (direct), `cafe-box` (100.64.0.3) is active with none (DERP), `office-router`
+    /// (100.64.0.6) rides a peer relay.
+    fn fixture_path(ip: std::net::IpAddr) -> Option<cmux_tailnet_local::PeerPath> {
+        let json = include_bytes!(
+            "../../../../../cmux-tui/crates/cmux-tailnet-local/tests/fixtures/status_mixed.json"
+        );
+        cmux_tailnet_local::parse_status(json, cmux_tailnet_local::Source::Supplied).ok()?.path_hint(ip)
+    }
+
+    #[test]
+    fn direct_only_keeps_a_direct_tailnet_link_and_drops_a_relayed_one() {
+        let at = |ip: &str| Some(std::net::SocketAddr::new(ip.parse().unwrap(), 51820));
+        assert!(matches!(fixture_path("100.64.0.2".parse().unwrap()), Some(p) if p.is_direct()));
+        assert!(matches!(
+            fixture_path("100.64.0.3".parse().unwrap()),
+            Some(cmux_tailnet_local::PeerPath::Derp { .. })
+        ));
+        assert!(keep_accepted(Carrier::DirectOnly, at("100.64.0.2"), fixture_path), "direct is kept");
+        assert!(!keep_accepted(Carrier::DirectOnly, at("100.64.0.3"), fixture_path), "DERP is dropped");
+        assert!(
+            !keep_accepted(Carrier::DirectOnly, at("100.64.0.6"), fixture_path),
+            "a peer relay is dropped"
+        );
+        assert!(
+            keep_accepted(Carrier::DirectOnly, at("100.64.0.99"), fixture_path),
+            "an unknown peer is kept"
+        );
+        assert!(keep_accepted(Carrier::DirectOnly, None, fixture_path), "no path yet is kept");
+    }
+
+    #[test]
+    fn on_keeps_a_relayed_link_and_off_never_asks_tailscaled() {
+        let at = |ip: &str| Some(std::net::SocketAddr::new(ip.parse().unwrap(), 51820));
+        assert!(keep_accepted(Carrier::On, at("100.64.0.3"), fixture_path), "on keeps DERP");
+        let never = |_: std::net::IpAddr| -> Option<cmux_tailnet_local::PeerPath> {
+            panic!("off and on make no LocalAPI call")
+        };
+        assert!(keep_accepted(Carrier::Off, at("100.64.0.3"), never));
+        assert!(keep_accepted(Carrier::On, at("100.64.0.3"), never));
+        assert!(
+            keep_accepted(Carrier::DirectOnly, at("192.168.1.5"), never),
+            "a LAN source is not asked about"
+        );
+    }
+
+    #[test]
+    fn the_settings_file_is_where_the_mac_app_keeps_it() {
+        use std::ffi::OsString;
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| OsString::from(value))
+            }
+        };
+        assert_eq!(
+            next_config_path(env(&[("CMUX_NEXT_CONFIG_FILE", "~/x.json"), ("HOME", "/h")])),
+            std::path::PathBuf::from("/h/x.json")
+        );
+        let dir = if cfg!(target_os = "macos") { "cmux-next" } else { "cmux" };
+        assert_eq!(
+            next_config_path(env(&[("HOME", "/h")])),
+            std::path::PathBuf::from(format!("/h/.config/{dir}/cmux-next.json"))
+        );
+    }
 }

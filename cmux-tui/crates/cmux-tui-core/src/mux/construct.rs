@@ -216,8 +216,10 @@ impl Mux {
         // One stage S1 switch for the mux (R-DAEMON-STATE): on, the values a person's key reads are published (the
         // state's routes, the client registry's facts, the link peers, the host proxy authors) and the surface
         // admission budget reserves with atomics.
-        let input_lane = crate::rds_switch::InputLaneSwitch::from_env();
+        let input_lane = Arc::new(crate::rds_switch::InputLaneSwitch::from_env());
         let lane_on = input_lane.on();
+        let apps = Arc::<crate::apps::AppsSlot>::default();
+        let scripts = Arc::<crate::scripts::ScriptsSlot>::default();
         // Opened before the struct build so that the open has its own entry.
         let opening = Instant::now();
         let committed_snapshots = crate::resource_api::CommittedSnapshots::open(
@@ -466,7 +468,19 @@ impl Mux {
             exit_settles: Arc::default(),
             terminal_respawns: terminal_respawn::TerminalRespawns::from_env(),
             daemon_shutdown_waker: Mutex::new(None),
-            control_clients: crate::server::ClientRegistry::new(input_lane),
+            clients: (crate::server_hooks::server_hooks().new_clients)(
+                Arc::clone(&input_lane),
+                Arc::clone(&apps),
+                Arc::clone(&scripts),
+            ),
+            apps,
+            tasks: Default::default(),
+            scripts,
+            browser_host: Default::default(),
+            remote_host: Default::default(),
+            remote_agents: Default::default(),
+            computer_use: Default::default(),
+            input_lane,
             tree_reply_flight: Default::default(),
             workspace_delta: Default::default(),
             #[cfg(unix)]
@@ -497,7 +511,7 @@ impl Mux {
             shell_runs: crate::shell_runs::ShellRuns::default(),
             history: crate::history_ops::HistoryHost::default(),
             surface_operation_admission: Arc::new(
-                crate::server::ServerSurfaceOperationAdmission::new(lane_on),
+                crate::worker_admission::ServerSurfaceOperationAdmission::new(lane_on),
             ),
             pairing: PairingBroker::new(),
             #[cfg(test)]
@@ -507,6 +521,13 @@ impl Mux {
         mux.exit_settles.bind(Arc::downgrade(&mux));
         if let Some(from_version) = agent_roster_unmarked_from {
             mux.agent_roster_worker.unmarked_from.store(from_version, Ordering::Release);
+        }
+        // A migrated roster is stale before its owner takes any of its work:
+        // the replay of its tail below reconciles projections only from a
+        // roster that is not, and a short replay can finish before the
+        // rebuild starts.
+        if agent_roster_rebuild {
+            mux.agent_roster_worker.stale.store(true, Ordering::Release);
         }
         // The agent roster's one owner: every fold and snapshot save runs there.
         mux.start_agent_roster_worker()?;
@@ -524,6 +545,12 @@ impl Mux {
                         .with(|gate| gate.borrow_mut().take());
             }
             mux.continue_agent_roster_replay(replay);
+            #[cfg(test)]
+            if let Some(seam) = agent_roster_restore::AFTER_REPLAY_SCHEDULED_FOR_TEST
+                .with(|seam| seam.borrow_mut().take())
+            {
+                seam(&mux);
+            }
         }
         // A stale roster (a reducer version bump) is served now and rebuilt
         // from the whole journal in the owner while the daemon serves.

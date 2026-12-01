@@ -307,6 +307,25 @@ def remap_link(argv, tmp, k):
 WARM_BUILD_S = 4800  # the untimed warm build from a cold slot (see Loop.reload's warm call)
 
 
+def failure_lines(text, limit=1500):
+    """A failed reload.sh's compiler `error:` lines, from its output and the xcodebuild log it names
+    (`==> log: PATH`), else its tail. Step 2e5202168283826e8d6f9ade kept only the tail, xcodebuild's list of
+    the failed target's files, and lost the error itself."""
+    logs = re.findall(r"^==> log: (\S.*?)\s*$", text, re.M)
+    build_log = ""
+    if logs and os.path.exists(logs[-1]):
+        build_log = open(logs[-1], errors="replace").read()
+    seen, errors = set(), []
+    for line in (build_log + "\n" + text).splitlines():
+        line = line.strip()
+        if re.search(r"(^|\s)(error|fatal error):\s", line) and line not in seen:
+            seen.add(line)
+            errors.append(line)
+    if not errors:
+        return text[-limit:]
+    return ("%d error line(s): " % len(errors) + " | ".join(errors[:12]))[:limit * 2]
+
+
 def timed(argv, cwd=None, timeout=600):
     t = time.monotonic()
     p = subprocess.run(argv, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
@@ -326,12 +345,18 @@ class Loop:
         if ANCHOR not in self.original:
             raise RuntimeError("edit anchor not found in %s: %s" % (args.edit, ANCHOR))
         self.notes, self.rounds, self.floors = [], [], dict((s, []) for s in STAGES)
-        self.front_tab, self.front_drift = None, []  # hold_front
+        self.front_tab, self.front_workspace, self.front_drift = None, None, []  # hold_front
         self.started = now_ms()
         self.watch = Watcher()
         self.launches = []  # Popen of every launch-ready this run started
+        # console-session.sh runs the app as the console user, who may not be this runner's user. mkdtemp's 0700 dir and a
+        # home the app cannot write left it binding no socket: step 73f0f7a4's seed got "control socket never answered"
+        # (Errno 2, no socket file). launch-ready.sh opens both to 0777 for the same reason.
         self.sock_dir = tempfile.mkdtemp(prefix="dlc.", dir="/tmp")
+        os.chmod(self.sock_dir, 0o777)
         self.home = os.path.join(self.out, "home")
+        os.makedirs(self.home, exist_ok=True)
+        os.chmod(self.home, 0o777)
         os.makedirs(os.path.join(self.out, "logs"), exist_ok=True)
         self.app = None
 
@@ -364,7 +389,7 @@ class Loop:
         t1 = now_ms()
         text = open(logpath, errors="replace").read()
         if rc != 0:
-            raise RuntimeError("reload.sh %s exited %d: %s" % (label, rc, text[-1500:]))
+            raise RuntimeError("reload.sh %s exited %d: %s" % (label, rc, failure_lines(text)))
         m = re.findall(r"^App path:[ \t]*\n[ \t]*(\S.*\.app)[ \t]*$", text, re.M)  # reload.sh: the path on the next line
         if not m:
             raise RuntimeError("reload.sh %s printed no App path" % label)
@@ -465,21 +490,76 @@ class Loop:
         if os.path.exists(sock):
             os.unlink(sock)
         p, outp, _, pid = self.launch("prime", 40)
-        seed = subprocess.run(["/usr/bin/python3", "-I", "scripts/measure/launch-ready-seed.py", sock, "--windows", "1",
+        # In the app's session too, as launch-ready.sh runs its seed: the socket is the console user's.
+        seed = subprocess.run(["scripts/ci/frame-pacing/console-session.sh", "/usr/bin/python3", "-I",
+                               os.path.join(self.repo, "scripts/measure/launch-ready-seed.py"), sock, "--windows", "1",
                                "--workspaces", "1", "--front", "tab", "--stay"], cwd=self.repo, capture_output=True,
-                              text=True, timeout=180)
+                              text=True, timeout=180, env=dict(os.environ, GITHUB_WORKSPACE=self.repo))
         with open(os.path.join(self.out, "logs", "seed.out"), "w") as f:
             f.write(seed.stdout + seed.stderr)
         # The terminal tab the seed left in front, read while the priming app still runs: every quit leaves it in front
         # again (hold_front), since the typed key needs a restored terminal.
-        self.front_tab = self.seeder().front().get("tab") if seed.returncode == 0 else None
+        front = self.seeder().front() if seed.returncode == 0 else {}
+        self.front_tab, self.front_workspace = front.get("tab"), front.get("workspace")
+        # 2026-11-28 step 73f0f7a49094b79bef04f5bb: the seed saw no socket file in 120 s ("socket_exists": false) while
+        # the priming launch still showed its window. Whether the app was alive then and where it bound a socket, if
+        # anywhere, are read before finish_launch ends it, since the step returns only report.json.
+        where = "" if seed.returncode == 0 else self.socket_census(pid)
         self.finish_launch("prime", p, outp)
         if seed.returncode != 0:
             # The step returns only report.json, so carry the priming launch's own words too.
             prime = " | ".join("%s: %s" % (os.path.basename(f), open(f, errors="replace").read()[-500:].strip())
                                for f in (outp, outp + ".err") if os.path.exists(f))
-            raise RuntimeError("seed of a terminal front failed: " + (seed.stdout + seed.stderr)[-800:]
+            raise RuntimeError("seed of a terminal front failed: " + (seed.stdout + seed.stderr)[-800:] + " (" + where + ")"
                                + (" (prime launch: %s)" % prime if prime else ""))
+
+    def socket_census(self, pid):
+        """At a failed seed: the priming app alive or not, the socket folder's entries with their owner and mode, and
+        every socket under the app's home (the app's own default path, when it did not take CMUX_NEXT_SOCKET_PATH)."""
+        def entry(path):
+            try:
+                st = os.lstat(path)
+                return "%s uid %d mode %o" % (path, st.st_uid, st.st_mode & 0o7777)
+            except OSError as error:
+                return "%s %s" % (path, error.strerror)
+        found = []
+        for root, _, files in os.walk(self.home):
+            found += [os.path.join(root, f) for f in files if f.endswith(".sock") or "socket" in f]
+            if len(found) > 8:
+                break
+        return "app pid %s %s; step uid %d; sock dir %s [%s]; sockets under the app home: %s" % (
+            pid, "alive" if pid and alive(pid) else "gone", os.getuid(), entry(self.sock_dir),
+            ", ".join(entry(os.path.join(self.sock_dir, n)) for n in sorted(os.listdir(self.sock_dir))) or "empty",
+            ", ".join(entry(f) for f in found[:8]) or "none")
+
+    @staticmethod
+    def terminal_tabs(top, workspace):
+        """The terminal tabs in snapshot.get's topology: those of the workspace whose key or id is WORKSPACE first,
+        then the rest (tab ids, in order). A terminal tab is `kind` "terminal" (ControlTopologyMapper.tab; its `page` is
+        null, set only for store page tabs), as graceful-swap-fleet.py and snappy-bench.py read it. 2026-11-29 steps
+        ddd764d90218285b1de77de4 and 6c9bd8912ee55f7425ec399e: matching `page == "terminal"` found none in a restored
+        session, so floor1 failed "no terminal tab restored" whenever the relaunch renamed the seeded tab."""
+        def tabs(node):
+            if isinstance(node, dict):
+                if (str(node.get("id", "")).startswith("tab_") and node.get("kind") == "terminal"
+                        and not node.get("page") and not node.get("dead")):
+                    yield node["id"]
+                for value in node.values():
+                    yield from tabs(value)
+            elif isinstance(node, list):
+                for value in node:
+                    yield from tabs(value)
+        ours, rest = [], []
+        for ws in top.get("workspaces") or []:
+            (ours if workspace and workspace in (ws.get("key"), ws.get("id")) else rest).extend(tabs(ws))
+        return ours + rest
+
+    @staticmethod
+    def tab_census(ws):
+        """A workspace's tabs as snapshot.get shows them (screens > panes > tabs): id, kind, page, dead, for a failure."""
+        return {"key": ws.get("key"), "tabs": [{k: t.get(k) for k in ("id", "kind", "page", "dead")}
+                                               for screen in ws.get("screens") or [] for pane in screen.get("panes") or []
+                                               for t in pane.get("tabs") or []]}
 
     def seeder(self):
         """launch-ready-seed.py's Seed on this app's control socket, for its front() and action()."""
@@ -501,8 +581,40 @@ class Loop:
         front = seed.front()
         if front.get("tab") == self.front_tab and not front.get("home"):
             return
-        self.front_drift.append({"launch": label, "front": front})
-        log(label, "front drifted off the seeded tab", json.dumps(front))
+        # 2026-11-27 step 8b00d1c5fa633db4a07602df: floor1's restored front was the docked Home and tab.focus on the
+        # seeded tab's id answered not_found: the relaunched session names its tabs anew. The seeded tab is the
+        # restored terminal tab of the seeded workspace (by its model key), whatever its id is now.
+        top = seed.topology()
+        tabs = self.terminal_tabs(top, self.front_workspace)
+        drift = {"launch": label, "front": front}
+        if self.front_tab not in tabs:
+            if not tabs:
+                # 2026-11-30 steps b849d03055316459f904fd61 and e380f783 (after #69587): floor1 restored the seeded
+                # workspace with only its conversation tab; the terminal the seed opened with newSurface in the priming
+                # launch was not in the restored session. Open one again (untimed, before the quit's clock), counted
+                # in front_drift as "opened", so the next launch restores a terminal for the probe's key.
+                census = [self.tab_census(w) for w in top.get("workspaces") or []]
+                seed.action("newSurface")
+                end = time.time() + FRONT_WAIT_S
+                while time.time() < end and not seed.front_is_terminal():  # bounded wait for the app's own tab
+                    time.sleep(0.1)
+                front = seed.front()
+                if not seed.front_is_terminal():
+                    raise RuntimeError("launch %s: no terminal tab restored to keep in front, and newSurface opened none "
+                                       "in %d s (front %s; workspaces %s)" % (label, FRONT_WAIT_S, json.dumps(front),
+                                                                             json.dumps(census)[:900]))
+                drift["opened"] = {"from": self.front_tab, "to": front.get("tab"), "restored": census}
+                self.front_tab, self.front_workspace = front.get("tab"), front.get("workspace") or self.front_workspace
+                self.front_drift.append(drift)
+                log(label, "no terminal tab restored; opened one", json.dumps(drift)[:600])
+                return
+            drift["retargeted"] = {"from": self.front_tab, "to": tabs[0]}
+            self.front_tab = tabs[0]
+            if front.get("tab") == self.front_tab and not front.get("home"):
+                self.front_drift.append(drift)
+                return
+        self.front_drift.append(drift)
+        log(label, "front drifted off the seeded tab", json.dumps(drift))
         seed.action("tab.focus", target="tab:%s" % self.front_tab)
         end = time.time() + FRONT_WAIT_S
         while time.time() < end:  # measurement script: a bounded wait for the app's own front
@@ -522,6 +634,19 @@ class Loop:
             raise RuntimeError("launch %s: app %d ended by itself" % (label, pid))
         self.hold_front(label)
         return p, outp, pid
+
+    def settle_session(self):
+        """One untimed launch after the priming one, quit with the same SIGTERM as the floors: hold_front puts (or opens) a
+        terminal tab in front before that quit, so floor1 starts from a session a quit-and-relaunch has kept, not only
+        from the seed's. 2026-11-30 steps b849d030 and e380f783: the seed's terminal was not restored at floor1."""
+        p, outp, pid = self.idle_instance("settle")
+        os.kill(pid, signal.SIGTERM)
+        if wait_exit(pid, 60) is None:
+            raise RuntimeError("settle: app %d did not quit in 60 s" % pid)
+        try:
+            p.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            p.terminate()
 
     def run_floors_launch(self, n):
         """quit, launch and ready floors: n no-change launches; each is quit idle with one SIGTERM, as reload's quit."""
@@ -682,6 +807,7 @@ def main():
     try:
         loop = Loop(args)
         loop.prepare()
+        loop.settle_session()
         loop.run_floors_launch(args.rounds)
         loop.run_rounds(args.rounds)
         loop.restore()
