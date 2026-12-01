@@ -72,6 +72,10 @@ path = "tests/test_ci_apt_skips_baked_packages.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_backend_push_scope.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_base_linux_failed_twice.py"
 lane = "linux-guard"
 
