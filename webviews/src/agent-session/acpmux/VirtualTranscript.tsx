@@ -22,6 +22,7 @@ import { LayeredMap } from "./conversation/layeredMap";
 import { setEffectKeyframes } from "./conversation/keyframeKinds";
 import { dockClearSpans, dockClearStops } from "./conversation/dockClear";
 import { keptLayouts } from "./transcriptKeptLayouts";
+import { turnRenderCache } from "./conversation/turnRenderCache";
 import { isAgentMotionOff } from "../shared/motion";
 import { LoadFadeWindow } from "../shared/loadFade";
 import { entranceAllowed, pageAway } from "../shared/pageReveal";
@@ -80,7 +81,14 @@ import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scro
 import { AnchoredTranscript, anchoredListEnabled } from "./conversation/AnchoredTranscript";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
-import { finishCarry, notePinPass, pinLiveLine, refreshPinned, pinnedLiveRow } from "./conversation/pinnedLiveLine";
+import {
+  finishCarry,
+  notePinPass,
+  pinLiveLine,
+  pinMovesRow,
+  refreshPinned,
+  pinnedLiveRow,
+} from "./conversation/pinnedLiveLine";
 import {
   createFollowChase,
   type FollowChase,
@@ -647,6 +655,29 @@ const FLOOR_HOLD_MS = 1000;
 /// How long after a send from the latest row new rows (the prompt's row, its reply's first rows:
 /// acpmux's echo, the live line) still rise on its glide.
 const SEND_RISE_MS = 1000;
+
+/// The room a send's cleared card gave back that the rows are not drawn down by (TranscriptView's
+/// `sendHeldPx`): what the last pass held (`before.held`), less what grew since, gone once a prompt's
+/// row came at the tail (before the live line; O(rows that came)), plus what this pass would draw
+/// the rows down by within a send's window against the lift the last pass drew.
+function sendHoldPx(
+  before: { readonly held: number; readonly lift: number },
+  placedRows: readonly { readonly kind: string; readonly id: string }[],
+  rows: readonly { readonly kind: string; readonly id: string }[],
+  pass: { unheldLift: number; rowsGrew: number; following: boolean; sessionSwitched: boolean; sendWindow: boolean },
+): number {
+  const { unheldLift, rowsGrew, following, sessionSwitched, sendWindow } = pass;
+  let promptCame = false;
+  if (before.held > 0)
+    for (let index = rows.length - 1; index >= Math.max(0, placedRows.length - 2); index -= 1) {
+      const row = rows[index]!;
+      if (row.kind === "user" && row.id !== placedRows[index]?.id) promptCame = true;
+    }
+  const heldBefore = sessionSwitched || !following || promptCame ? 0 : Math.max(0, before.held - Math.max(0, rowsGrew));
+  const drawnDownBy =
+    following && !sessionSwitched && sendWindow ? Math.max(0, unheldLift - (before.lift + before.held)) : 0;
+  return Math.max(0, Math.min(unheldLift, heldBefore + drawnDownBy));
+}
 
 /// Tokens a send's commit reads on the scroller and thread (warmMotionTokens keeps them read).
 const SEND_MOTION_TOKENS = ["--agent-motion-send", "--agent-motion-move", "--agent-motion-in"] as const;
@@ -1601,21 +1632,19 @@ function TranscriptView({
       const y = Number.parseFloat(parts[1]!);
       return Number.isFinite(y) ? y : 0;
     };
-    const rowTop = (id: string, drawn: number) => {
-      const name = cssEscape(id);
-      const row = thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${name}"]`);
-      return row ? row.getBoundingClientRect().top - drawn : undefined;
-    };
+    const rowOf = (id: string) =>
+      thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(id)}"]`) ?? undefined;
+    const rowTop = (row: HTMLElement | undefined, drawn: number) =>
+      row ? row.getBoundingClientRect().top - drawn : undefined;
     const before = chaseAnchor.current;
     // Read only for a move it chases; an at-once pass never uses it.
-    const now = before && !moveAtOnce ? rowTop(before.id, drawnBy()) : undefined;
-    // Followed again after reader input held it: go on home from where it is drawn.
-    resumeFollowMotion();
-    chase.fit(below);
-    // A turn's end folding moves rows itself (turnEndFold.ts): that motion is not a move to chase.
-    const turnEnding = thread.current?.hasAttribute(TURN_END_ATTR) === true;
-    if (before && now !== undefined && !moveAtOnce && !turnEnding)
-      chase.shift(thread.current, now - before.top, below, held, arrived, sent);
+    const drawnNow = before && !moveAtOnce ? drawnBy() : 0;
+    const now = before && !moveAtOnce ? rowTop(rowOf(before.id), drawnNow) : undefined;
+    // The row in view now, the next pass's anchor, read with `now` before the chase below writes the
+    // thread's translate: a row's top less the thread's translate is its layout top either side of that
+    // write, so reading it after cost the frame a forced style recalc and layout on every streamed
+    // commit (bench/orchestrator-16.bench.ts ORCH_LAYOUT=1: chaseFollow's second read, 132 forced passes
+    // in 15 s, 13 ms/s of style). A row the pin draws on its own (pinnedLiveLine.ts) is read after.
     const view = pinView.current;
     const first = visibleLayoutRange(
       placed,
@@ -1624,7 +1653,16 @@ function TranscriptView({
       0,
     ).first;
     const id = shown[Math.min(first, shown.length - 1)]?.id;
-    const top = id === undefined ? undefined : rowTop(id, drawnBy());
+    const anchorRow = id === undefined ? undefined : rowOf(id);
+    let top = anchorRow ? rowTop(anchorRow, before && !moveAtOnce ? drawnNow : drawnBy()) : undefined;
+    // Followed again after reader input held it: go on home from where it is drawn.
+    resumeFollowMotion();
+    chase.fit(below);
+    // A turn's end folding moves rows itself (turnEndFold.ts): that motion is not a move to chase.
+    const turnEnding = thread.current?.hasAttribute(TURN_END_ATTR) === true;
+    if (before && now !== undefined && !moveAtOnce && !turnEnding)
+      chase.shift(thread.current, now - before.top, below, held, arrived, sent);
+    if (anchorRow && pinMovesRow(thread.current, anchorRow)) top = rowTop(anchorRow, drawnBy());
     chaseAnchor.current = id !== undefined && top !== undefined ? { id, top } : undefined;
   };
   /// When the view last changed size: passes settling rows after it never glide.
@@ -3128,6 +3166,20 @@ function TranscriptView({
     setSendsAt(sends);
     setSteered(working);
   }
+  /// A send's window for the room its cleared card gives back (`sendHeldPx` below): open from the
+  /// render a send comes in until SEND_RISE_MS later, as `sendRiseUntil` is. Render-phase state, set
+  /// as `sendsAt` is, so the lift reads no ref or clock for it. Another chat's count opens none.
+  const [sendWindowFor, setSendWindowFor] = useState(() => ({ sends, sessionId, open: false }));
+  if (sends !== sendWindowFor.sends || sessionId !== sendWindowFor.sessionId)
+    setSendWindowFor({ sends, sessionId, open: sessionId === sendWindowFor.sessionId });
+  useEffect(() => {
+    if (!sendWindowFor.open) return;
+    const timer = setTimeout(
+      () => setSendWindowFor((current) => (current === sendWindowFor ? { ...current, open: false } : current)),
+      SEND_RISE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [sendWindowFor]);
   // Under the scrollbar fade (host theme, applyPaneTheme), the scrollbar fades with the scrolling marks, and to its near look as the pointer reaches its bar (scrollers.ts; thumbMotion.experiment.ts).
   useEffect(
     () =>
@@ -3388,6 +3440,10 @@ function TranscriptView({
   const cardBase = useRef(0);
   /// How far the composer's growth drew the rows up (`lift` below) as of the last pass.
   const appliedLift = useRef(0);
+  /// As of the last pass (its layout effect writes it, render reads it once): the room a send's
+  /// cleared card gave back that the rows were not drawn down by (`held`, `sendHeldPx` below; what
+  /// comes next fills it), and the lift the rows were drawn by (`lift`, as `appliedLift`).
+  const sendPass = useRef({ held: 0, lift: 0 });
   /// Composer growth kept out of the room under the last row (`lifted` below) as of that pass.
   const liftedBefore = useRef(0);
   /// Runs before the offset is written where rows lay out, not where a lift draws them: the view
@@ -3782,9 +3838,14 @@ function TranscriptView({
       rowWidth,
       cache,
       (row, measureWidth) => registry[rowKind(row)]?.measure?.(row, measureWidth),
-      // A chat shown again takes row heights from the layout it left, by id, version and text, so its estimate
-      // measures only changed rows (conversation/keptLayouts.ts).
-      sameSession ? keptLayouts.seed(sessionId, rows, rowHeights.current.heights, gridScale()) : undefined,
+      // A chat shown again takes row heights from the layout it left, by id, version and text, or from
+      // the disk-backed per-turn render cache by content hash (conversation/turnRenderCache.ts).
+      sameSession
+        ? keptLayouts.seed(sessionId, rows, rowHeights.current.heights, gridScale(), {
+            width: rowWidth,
+            lookKey: `${String(chatLook)}:${String(attachmentView)}`,
+          })
+        : undefined,
       kept,
       sessionId,
       resizing,
@@ -3831,7 +3892,24 @@ function TranscriptView({
       view: attachmentView,
       registry: rowHeights.current.registry,
     });
+    turnRenderCache.putRowHeights(
+      last.rows,
+      rowHeights.current.heights,
+      last.width,
+      gridScale(),
+      `${String(chatLook)}:${String(attachmentView)}`,
+    );
   }, [sessionId, drawn, estimated, chatLook, attachmentView]);
+  // Batch-hydrate finished turns' parsed markdown and measured heights from IndexedDB on chat open / older page.
+  useEffect(() => {
+    if (scaledRowWidth <= 0 || rows.length === 0) return;
+    void turnRenderCache.hydrateRows(
+      rows,
+      scaledRowWidth,
+      gridScale(),
+      `${String(chatLook)}:${String(attachmentView)}`,
+    );
+  }, [sessionId, rows, scaledRowWidth, chatLook, attachmentView]);
   // Chats offered ahead (`layoutAhead`) are measured here, one per idle slot, with the current look, so a
   // first show measures none of the unchanged rows (settled-page bench, chat_switch: the estimate measured every row's text).
   const aheadWith = useRef({ sessionId, chatLook, attachmentView, registry, width: scaledRowWidth });
@@ -4346,7 +4424,23 @@ function TranscriptView({
     running: working === true,
     tailBase: tailBase.current,
   });
-  const { room, lifted, lifting, lift, rowsHeight, rowsEnd, kept: readerKept } = under;
+  const { room, lifted, lifting, lift: unheldLift, rowsHeight, rowsEnd, kept: readerKept } = under;
+  // A send clears the composer's card in a pass of its own, before or after the pass that brings its
+  // prompt's rows (an optimistic row draws first; the field clears once acpmux takes the prompt).
+  // Drawn down by the lines the cleared card gave back in one pass and up by the prompt in the other,
+  // the rows bounced: 46 px down and 175 up for a three-line draft (the frame judge's `follow
+  // reversed` in every state that sends, #46151). Within a send's window the room the cleared card
+  // gives back stays where the rows are drawn (`sendPass`) until the rows move anyway: the pass that
+  // brings a prompt's row gives it all back in its rise (one move, 129 px up), and before that what
+  // grows (the reply's lines, a prompt that drew first) fills it, so the rows never move down for it.
+  const sendHeldPx = sendHoldPx(sendPass.current, placedRows, rows, {
+    unheldLift,
+    rowsGrew,
+    following,
+    sessionSwitched,
+    sendWindow: sendWindowFor.open,
+  });
+  const lift = unheldLift - sendHeldPx;
   rowsEndRef.current = rowsEnd;
   const totalHeight = under.total;
   const layout = useMemo(() => ({ ...measured.layout, totalHeight }), [measured, totalHeight]);
@@ -5612,6 +5706,7 @@ function TranscriptView({
     // A hold for a vanished line is room the rows still have: it stays once scrolled up.
     heldRoom.current.room = under.next.heldRoom;
     appliedLift.current = lift;
+    sendPass.current = { held: sendHeldPx, lift };
     liftedBefore.current = lifted;
     // A following view keeps the card height it began at; any other takes the card's.
     if (!lifting) cardRest.current = dockCard;
