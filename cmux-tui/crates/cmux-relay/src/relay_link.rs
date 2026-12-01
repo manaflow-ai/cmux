@@ -63,15 +63,16 @@ struct Member {
 
 /// A link ticket for `device` in `session`, good until `expires_unix` (seconds).
 pub fn issue_link_ticket(secret: &[u8], session: &str, device: &str, expires_unix: u64) -> String {
-    let signature =
-        URL_SAFE_NO_PAD.encode(mac(secret, session, device, expires_unix).finalize().into_bytes());
+    let signature = mac(secret, session, device, expires_unix)
+        .map(|mac| URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
+        .unwrap_or_default();
     format!("{TICKET_PREFIX}.{expires_unix}.{signature}")
 }
 
-fn mac(secret: &[u8], session: &str, device: &str, expires_unix: u64) -> HmacSha256 {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(secret).expect("HMAC takes any key length");
+fn mac(secret: &[u8], session: &str, device: &str, expires_unix: u64) -> Option<HmacSha256> {
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(secret).ok()?;
     mac.update(format!("{TICKET_CONTEXT}\n{session}\n{device}\n{expires_unix}").as_bytes());
-    mac
+    Some(mac)
 }
 
 fn verify_link_ticket(
@@ -91,7 +92,9 @@ fn verify_link_ticket(
     else {
         return false;
     };
-    expiry > now_unix && mac(secret, session, device, expiry).verify_slice(&signature).is_ok()
+    expiry > now_unix
+        && mac(secret, session, device, expiry)
+            .is_some_and(|mac| mac.verify_slice(&signature).is_ok())
 }
 
 fn id_ok(text: &str) -> bool {
@@ -167,39 +170,45 @@ impl Relay {
         let (mut writer, mut reader) = socket.split();
         let (tx, mut rx) = mpsc::channel::<Message>(OUTBOUND_FRAMES);
         let id = self.inner.next_connection_id.fetch_add(1, Ordering::Relaxed);
-        let writing = tokio::spawn(async move {
+        // The writer runs beside the reader in this task: it ends once every sender is gone
+        // (the reader's, and the session's after `leave`).
+        let writing = async move {
             while let Some(message) = rx.recv().await {
                 if writer.send(message).await.is_err() {
                     break;
                 }
             }
             let _ = writer.close().await;
-        });
+        };
         self.inner.link.join(&session, Member { device, id, tx: tx.clone() });
         let idle = self.inner.config.idle_timeout.max(Duration::from_secs(1));
-        while let Ok(Some(Ok(message))) = tokio::time::timeout(idle, reader.next()).await {
-            match message {
-                Message::Binary(bytes) => {
-                    if bytes.len() < FRAME_HEADER
-                        || bytes.len() > FRAME_HEADER + FRAME_MAX_PAYLOAD
-                        || bytes[0] != FRAME_VERSION
-                    {
-                        continue;
+        let reading = async move {
+            while let Ok(Some(Ok(message))) = tokio::time::timeout(idle, reader.next()).await {
+                match message {
+                    Message::Binary(bytes) => {
+                        if bytes.len() < FRAME_HEADER
+                            || bytes.len() > FRAME_HEADER + FRAME_MAX_PAYLOAD
+                            || bytes.first() != Some(&FRAME_VERSION)
+                        {
+                            continue;
+                        }
+                        let mut frame = bytes.to_vec();
+                        if let Some(peer) = frame.get_mut(2..FRAME_HEADER) {
+                            peer.copy_from_slice(device.as_bytes());
+                        }
+                        self.inner.link.forward(&session, id, &Message::Binary(frame.into()));
                     }
-                    let mut frame = bytes.to_vec();
-                    frame[2..FRAME_HEADER].copy_from_slice(device.as_bytes());
-                    self.inner.link.forward(&session, id, &Message::Binary(frame.into()));
+                    Message::Text(text) if text.as_str() == "ping" => {
+                        let _ = tx.try_send(Message::Text("pong".into()));
+                    }
+                    Message::Close(_) => break,
+                    _ => {}
                 }
-                Message::Text(text) if text.as_str() == "ping" => {
-                    let _ = tx.try_send(Message::Text("pong".into()));
-                }
-                Message::Close(_) => break,
-                _ => {}
             }
-        }
-        self.inner.link.leave(&session, id);
-        drop(tx);
-        writing.abort();
+            self.inner.link.leave(&session, id);
+            drop(tx);
+        };
+        tokio::join!(writing, reading);
     }
 }
 

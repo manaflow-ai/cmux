@@ -24,7 +24,7 @@ async fn own_relay() -> (String, Relay) {
     let relay = Relay::new(config).expect("relay config");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    relay.spawn_server(listener);
+    tokio::spawn(relay.serve_on(listener));
     (format!("http://{address}"), relay)
 }
 
@@ -59,10 +59,8 @@ async fn the_relay_rung_comes_up_through_our_relay_when_cloudflare_is_unreachabl
         let (phone_id, mac_id) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
         let (phone, mac) = (endpoint(&cloudflare, &own, &phone_id), endpoint(&cloudflare, &own, &mac_id));
         let started = Instant::now();
-        let phone_rung =
-            RelayRung { endpoint: &phone, session_id: &session, peer_device: &mac_id, ticket: None };
-        let mac_rung =
-            RelayRung { endpoint: &mac, session_id: &session, peer_device: &phone_id, ticket: None };
+        let phone_rung = RelayRung::new(&phone, &session, &mac_id, None);
+        let mac_rung = RelayRung::new(&mac, &session, &phone_id, None);
         let (phone_join, mac_join) = tokio::join!(phone_rung.join_racing(), mac_rung.join_racing());
         let (Ok((mut phone_link, phone_won)), Ok((mut mac_link, mac_won))) = (phone_join, mac_join) else {
             continue;

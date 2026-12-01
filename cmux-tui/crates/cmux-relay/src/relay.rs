@@ -349,11 +349,14 @@ impl Relay {
         (AdmissionListener::new(listener, &self.inner.config), self.router())
     }
 
-    /// Serves this relay on `listener` in a task (embedders and tests); the task ends with the
-    /// server. Expiry cleanup is [`Self::spawn_cleanup`]'s, as with `server_parts`.
-    pub fn spawn_server(&self, listener: TcpListener) -> JoinHandle<std::io::Result<()>> {
+    /// Serves this relay on `listener` until the server ends (embedders and tests; the caller
+    /// owns the task). Expiry cleanup is [`Self::spawn_cleanup`]'s, as with `server_parts`.
+    pub fn serve_on(
+        &self,
+        listener: TcpListener,
+    ) -> impl Future<Output = std::io::Result<()>> + Send + 'static {
         let (listener, router) = self.server_parts(listener);
-        tokio::spawn(async move { axum::serve(listener, router).await })
+        async move { axum::serve(listener, router).await }
     }
 
     fn router(&self) -> Router {

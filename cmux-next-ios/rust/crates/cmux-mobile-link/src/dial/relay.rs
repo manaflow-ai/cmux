@@ -173,7 +173,17 @@ impl Carrier for RelayRung<'_> {
     }
 }
 
-impl RelayRung<'_> {
+impl<'a> RelayRung<'a> {
+    /// The rung joining `session_id` as `endpoint`'s device, taking `peer_device`'s frames.
+    pub fn new(
+        endpoint: &'a RelayEndpoint,
+        session_id: &'a str,
+        peer_device: &'a str,
+        ticket: Option<&'a str>,
+    ) -> Self {
+        Self { endpoint, session_id, peer_device, ticket }
+    }
+
     /// [`Carrier::open`] on this rung's own endpoint, with the failure as the relay's own (the
     /// session's retries read [`RelayFailure::is_final`]).
     pub async fn join(&self) -> Result<RelayCarrier, RelayFailure> {
