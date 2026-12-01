@@ -5870,6 +5870,37 @@ export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STAL
   return out;
 }
 
+/** The name cmux-platform placement gives a machine it makes for a client key (spares, warm fills): cmux-sha256([team, clientKey])[:40]. */
+export const PLACEMENT_NAME = /^cmux-[0-9a-f]{40}$/;
+/**
+ * The placement-named machines (PLACEMENT_NAME) on the production probe account that outlived every run that could
+ * use them: made more than `maxAgeMs` ago (STALE_JOURNEY_MS, past every job that runs a journey there; cmuxterm-hq's
+ * probe reaper takes the same names at the same 180 min) and with no activity in the last IDLE_JOURNEY_MS (a row
+ * with no activity time counts as idle). A failed one is dead whatever its activity. Each run's warm (--preclaim-login,
+ * the app's warm-spare) scopes its spare to the run's own install, so a fill the warm started for a run that then
+ * went cold is never claimed by a later run, and nothing deleted it: the account's team filled with them (run
+ * 46569132736, journey-production: quota_headroom used 8/5, held by 18 live `cmux-<40 hex>` machines aged 3.4-3.7 h,
+ * running with no activity time, paused or failed) while the sweep took only `cloud journey auto jr-*` names.
+ * The account is the journeys' alone, so this name is no person's machine there; the journey runs it only on prod.
+ */
+export function stalePlacementMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS): StaleMachine[] {
+  const at = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : NaN);
+  const out: StaleMachine[] = [];
+  for (const r of rows) {
+    if (!r || r.status === "deleted" || r.status === "deleting") continue;
+    const name = typeof r.name === "string" ? r.name : "";
+    if (!PLACEMENT_NAME.test(name)) continue;
+    const made = at(r.created_at);
+    // No creation time, no age: never picked.
+    if (!Number.isFinite(made) || nowMs - made <= maxAgeMs) continue;
+    const active = at(r.last_active_at);
+    if (r.status !== "failed" && Number.isFinite(active) && nowMs - active <= IDLE_JOURNEY_MS) continue;
+    const id = String(r.id ?? r.machine_id ?? "");
+    if (id) out.push({ id, name, status: String(r.status ?? "?"), created: new Date(made).toISOString() });
+  }
+  return out;
+}
+
 /**
  * The installs earlier journey runs registered and never revoked: kind cli, named `cloud journey jr-<tag>` (the
  * name only the journey's install token step gives), not revoked, whose tag is more than `maxAgeMs` old. A run
@@ -7432,7 +7463,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       try {
         const rows = await listAllMachines((params) => api.read("cloud.machine.list", params), 20, { partial: true });
         sweptRows = rows;
-        const stale = staleJourneyMachines(rows, Date.now());
+        // On the production probe account, the warms' leftover placement-named spares too (stalePlacementMachines).
+        const stale = [...staleJourneyMachines(rows, Date.now()), ...(backend.name === "prod" ? stalePlacementMachines(rows, Date.now()) : [])];
         const failed: string[] = [];
         for (const m of stale) {
           // Each row is logged before its delete, so a wrong pick can be traced to the machine it took.
