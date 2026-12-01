@@ -39,7 +39,7 @@ fn turn(
     tools: u64,
     output: usize,
 ) -> u64 {
-    let mut put = |r: EventRecord| store.append(id, &r).unwrap();
+    let put = |r: EventRecord| store.append(id, &r).unwrap();
     put(rec(
         seq,
         "mux",
