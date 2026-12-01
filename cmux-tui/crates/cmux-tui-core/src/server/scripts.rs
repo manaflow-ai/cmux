@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use super::{MessageWriter, Response, send_response};
 use crate::mux::Mux;
 use crate::scripts::{Answer, FORBIDDEN, LogBudget, ScriptsSlot, UNAVAILABLE, timeout_from};
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 #[derive(Deserialize)]
 #[serde(tag = "cmd")]
@@ -121,14 +122,14 @@ fn args_object(args: Value) -> Value {
 
 /// Why `client` may not run scripts, if it may not.
 fn refusal(mux: &Mux, client: u64) -> Option<ScriptError> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         return Some(ScriptError::new(FORBIDDEN, "scripts need a local connection"));
     }
     // A page relay carries a page's requests (origin page); a script must
     // never run with more than its caller's rights.
     let page = {
         let state =
-            mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.clients.get(&client).is_some_and(|record| {
             record.origin.derive() == crate::request_origin::RequestOrigin::Page
         })
@@ -212,8 +213,7 @@ pub(super) fn try_handle(
             let tag = request_id;
             let log = log_sink(writer, budget.clone(), Arc::new(move || ("request", tag.clone())));
             answer_later(writer, id, move || {
-                mux.control_clients
-                    .scripts
+                mux.scripts
                     .run(
                         &mux,
                         client,
@@ -243,8 +243,7 @@ pub(super) fn try_handle(
                         ("session", json!(read_tag.get().cloned().unwrap_or_default()))
                     }),
                 );
-                let session =
-                    mux.control_clients.scripts.open(&mux, client, request_key, sink, budget)?;
+                let session = mux.scripts.open(&mux, client, request_key, sink, budget)?;
                 let _ = session_tag.set(session.clone());
                 Ok(json!({ "session": session }))
             })
@@ -252,8 +251,7 @@ pub(super) fn try_handle(
         Command::Eval { session, code, args, timeout_ms } => {
             let mux = mux.clone();
             answer_later(writer, id, move || {
-                mux.control_clients
-                    .scripts
+                mux.scripts
                     .eval(
                         client,
                         request_key,
@@ -266,7 +264,7 @@ pub(super) fn try_handle(
             })
         }
         Command::Close { session } => {
-            let closed = mux.control_clients.scripts.close(client, &session);
+            let closed = mux.scripts.close(client, &session);
             reply(writer, id, Ok(json!({ "closed": closed })))
         }
     })
