@@ -11932,8 +11932,7 @@ export class AcpmuxDirectClient {
     if (rereading) {
       const { cause: _cause, landings: _landings, ...shown } = this.cleared!;
       this.drawn = shown;
-    }
-    else this.noteReplace(publishedRows);
+    } else this.noteReplace(publishedRows);
     const shownRows = rereading ?? publishedRows;
     const progressSource = this.subagents.progressSource;
     markAgentProgressSource(shownRows, progressSource);
