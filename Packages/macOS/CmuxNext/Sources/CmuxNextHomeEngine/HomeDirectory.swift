@@ -259,7 +259,8 @@ public final class HomeDirectory {
         var step: Any = NSNull()
         var event: Any = NSNull()
         var thrown: (any Error)?
-        while true {
+        // Each turn awaits one owner call; a flow is a few calls plus one per invited person.
+        for _ in 0..<Self.maxFlowCalls {
             let request: [String: Any] = ["flow": flow, "chiefs": Self.encode(chiefs), "step": step, "event": event,
                                           "nonce": UUID().uuidString.lowercased()]
             guard let answer = Self.rule("directory.step", request) as? [String: Any] else { return (["badReply": true], thrown) }
@@ -282,7 +283,10 @@ public final class HomeDirectory {
                 event = ["kind": "error", "error": Self.failure(error)]
             }
         }
+        return (["badReply": true], thrown)
     }
+
+    private static let maxFlowCalls = 512
 
     /// ``run(_:)`` for a flow that throws: the owner's refusal, a call's own error, or a reply it could not read.
     private func runThrowing(_ flow: [String: Any]) async throws -> [String: Any] {
