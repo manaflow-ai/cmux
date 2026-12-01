@@ -85,7 +85,8 @@ pub(super) async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Resul
                         notify,
                         result_line,
                         None,
-                        false, // A moved wait retains the chat's sandbox.
+                        // by_person false: a re-armed wait is the agent's, so it runs inside the chat's sandbox.
+                        false,
                         call,
                         crate::session_budget::TaskClass::Task,
                     )

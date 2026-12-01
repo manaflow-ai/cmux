@@ -19,6 +19,8 @@ fn an_unwrapped_or_malformed_launch_has_no_boundary() {
     assert_eq!(launch_prefix(exec, &s(&["-f", "x", "claude"])), None);
     // No program after the parameters: not a launch this module made.
     assert_eq!(launch_prefix(exec, &s(&["-p", "x", "-D", "A=b"])), None);
+    // A parameter flag missing its value is not a program either.
+    assert_eq!(launch_prefix(exec, &s(&["-p", "x", "-D"])), None);
 }
 
 #[test]

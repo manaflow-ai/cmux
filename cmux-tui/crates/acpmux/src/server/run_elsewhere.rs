@@ -242,6 +242,8 @@ async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Value, RpcErr
             false,
             false,
             None,
+            // by_person: only the person starts a run elsewhere (refused to the chat's agent
+            // above), and its ssh or carrier runner needs to reach outside the chat's sandbox.
             true,
             None,
             Default::default(),

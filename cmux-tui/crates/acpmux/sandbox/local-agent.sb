@@ -80,7 +80,8 @@
 
 ;; Credentials a local agent never reads, though their tools keep working:
 ;; private keys, cloud and registry tokens, browser cookies and profiles,
-;; and system or user Keychains.
+;; and system or user Keychains. Keychain items stay reachable through the
+;; security service (mach-lookup), which Claude Code needs for its own sign-in.
 (deny file-read* file-write*
   (subpath (string-append (param "HOME") "/.ssh"))
   (subpath (string-append (param "HOME") "/.secrets"))
@@ -94,6 +95,7 @@
   (subpath (string-append (param "HOME") "/.azure"))
   (literal (string-append (param "HOME") "/.netrc"))
   (literal (string-append (param "HOME") "/.git-credentials"))
+  (literal (string-append (param "HOME") "/.config/git/credentials"))
   (literal (string-append (param "HOME") "/.npmrc"))
   (literal (string-append (param "HOME") "/.pypirc"))
   (literal (string-append (param "HOME") "/.docker/config.json"))
@@ -115,6 +117,7 @@
   (subpath (string-append (param "AGENT_HOME") "/.azure"))
   (literal (string-append (param "AGENT_HOME") "/.netrc"))
   (literal (string-append (param "AGENT_HOME") "/.git-credentials"))
+  (literal (string-append (param "AGENT_HOME") "/.config/git/credentials"))
   (literal (string-append (param "AGENT_HOME") "/.npmrc"))
   (literal (string-append (param "AGENT_HOME") "/.pypirc"))
   (literal (string-append (param "AGENT_HOME") "/.docker/config.json"))
