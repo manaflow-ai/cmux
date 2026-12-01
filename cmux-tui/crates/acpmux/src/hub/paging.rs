@@ -713,7 +713,9 @@ impl Hub {
         };
         if limit == 0 || !newest {
             let mut found = 0usize;
-            let needle = filter.line_needle();
+            // The subagent id's searcher, built once for the page, not once per line
+            // (`store::Needle`).
+            let needle = filter.line_needle().map(|n| crate::store::Needle::new(&n));
             // A line of a kind the filter never wants passes unparsed, as a page read back does
             // (`skip` below): a kinds page read forward from the start parsed the chat's every
             // line, and the app asks for one on each open (about 30% of the daemon's busy CPU
@@ -722,10 +724,7 @@ impl Hub {
                 let wanted = crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
                     seq >= before || !filter.surely_skips(dir, kind)
                 });
-                wanted
-                    && needle
-                        .as_deref()
-                        .is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
+                wanted && needle.as_ref().is_none_or(|needle| needle.in_line(line))
             };
             self.store.scan_matching(id, after, &may_match, &mut |rec| {
                 if rec.seq >= before {
@@ -770,9 +769,9 @@ impl Hub {
         let indexed = filter.reads_indexed_kinds();
         // A subagent's page passes the chat's other lines on a byte search, unparsed, as its
         // forward page does; a line that starts a prompt is still read for the superseded fold.
-        let needle = filter.line_needle();
+        let needle = filter.line_needle().map(|n| crate::store::Needle::new(&n));
         let may_match = |line: &[u8], dir: &[u8], kind: &[u8]| {
-            needle.as_deref().is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
+            needle.as_ref().is_none_or(|needle| needle.in_line(line))
                 || (omit && crate::store::starts_prompt(dir, kind))
         };
         let back = |skip: &dyn Fn(&[u8], &[u8]) -> bool,

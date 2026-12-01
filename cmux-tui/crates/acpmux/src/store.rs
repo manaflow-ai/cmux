@@ -842,6 +842,7 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
 }
 
 mod log_line;
+pub(crate) use log_line::{Needle, SPAWN_AGENT, SUBAGENT_OBJECT};
 pub use log_line::{RecordHead, line_head};
 
 /// Where a log line is: its segment's number and the byte offset its line starts at

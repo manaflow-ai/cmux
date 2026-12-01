@@ -1488,3 +1488,60 @@ fn late_subagent_read_perf() {
         std::fs::remove_dir_all(&root).ok();
     }
 }
+
+/// Real-log open time of a subagent's newest page (and the old forward-from-0 read), on a copy of
+/// a session dir: ACPMUX_PERF_SESSIONS (dir holding the session), ACPMUX_PERF_SESSION, ACPMUX_PERF_SUBAGENT.
+#[test]
+#[ignore = "a measurement on a real log"]
+fn subagent_open_real_log_perf() {
+    let (Ok(dir), Ok(id), Ok(sub)) = (
+        std::env::var("ACPMUX_PERF_SESSIONS"),
+        std::env::var("ACPMUX_PERF_SESSION"),
+        std::env::var("ACPMUX_PERF_SUBAGENT"),
+    ) else {
+        return;
+    };
+    let runs_n: usize =
+        std::env::var("ACPMUX_PERF_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+    let hub = hub(Box::new(LocalStore::new(std::path::PathBuf::from(dir), 8 << 20).unwrap()));
+    let filter = transcript(true).of_subagent(Some(&sub));
+    let pct = |runs: &mut Vec<f64>, p: f64| {
+        runs.sort_by(f64::total_cmp);
+        runs[((runs.len() as f64 * p).ceil() as usize).clamp(1, runs.len()) - 1]
+    };
+    let (mut newest, mut forward) = (Vec::new(), Vec::new());
+    let mut counts = (0, 0);
+    for run in 0..runs_n {
+        let t = std::time::Instant::now();
+        let page = hub
+            .events_page(&id, 0, Some(u64::MAX), OPEN_LIMIT, Some(256 * 1024), true, &filter)
+            .unwrap();
+        newest.push(t.elapsed().as_secs_f64() * 1000.0);
+        counts.0 = page.events.len();
+        // The pre-#62227 pane: forward pages from seq 0 until none is left, drawn at the end.
+        let t = std::time::Instant::now();
+        let (mut after, mut n) = (0u64, 0usize);
+        loop {
+            let page = hub
+                .events_page(&id, after, None, OPEN_LIMIT, Some(256 * 1024), false, &filter)
+                .unwrap();
+            n += page.events.len();
+            match page.events.last() {
+                Some(last) if page.has_more => after = last.seq,
+                _ => break,
+            }
+        }
+        forward.push(t.elapsed().as_secs_f64() * 1000.0);
+        counts.1 = n;
+        println!("RUN {run}: newest {:.1} ms forward {:.1} ms", newest[run], forward[run]);
+    }
+    println!(
+        "REAL {id} sub {sub}: newest page p50 {:.1} ms p95 {:.1} ms ({} events); forward-from-0 whole read p50 {:.1} ms p95 {:.1} ms ({} events)",
+        pct(&mut newest, 0.5),
+        pct(&mut newest, 0.95),
+        counts.0,
+        pct(&mut forward, 0.5),
+        pct(&mut forward, 0.95),
+        counts.1
+    );
+}
