@@ -1270,7 +1270,7 @@ async fn prepare_request<'m>(
                 Some(token) => {
                     let home = crate::config::home();
                     let check = move || crate::sender_token::matches(&home, &token);
-                    Some(tokio::task::spawn_blocking(check).await.unwrap_or(false))
+                    Some(crate::stamp_pool::run(check).await.unwrap_or(false))
                 }
                 None => None,
             };
