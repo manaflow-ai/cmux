@@ -395,14 +395,22 @@ fn a_probe_with_no_answer_holds_a_live_page_until_a_minute_without_progress() {
     assert!(h.tick(12_000).is_empty());
     assert_eq!(part(&h, ID).map(|p| p.state), Some(State::Slow));
     assert_eq!(h.next_tick_ms(), Some(60_000));
-    let reload = h.tick(60_000);
+    // The hold ends: one last probe, and only its going unanswered reloads.
+    let last = h.tick(60_000);
+    assert_eq!(
+        last.iter().map(|a| (a.action, a.attempt)).collect::<Vec<_>>(),
+        vec![(RepairAction::ProbePage, 0)]
+    );
+    assert!(h.tick(61_999).is_empty(), "the last probe has its 2 s too");
+    let reload = h.tick(62_000);
     assert_eq!(
         reload.iter().map(|a| (a.action, a.attempt)).collect::<Vec<_>>(),
         vec![(ReloadPage, 1)],
         "the probe counts toward no attempt"
     );
     // A result for the probe after the reload went out changes nothing.
-    h.repair_result(ID, RepairAction::ProbePage, Some(probe[0].token), false, 60_100);
+    h.repair_result(ID, RepairAction::ProbePage, Some(probe[0].token), false, 62_100);
+    h.repair_result(ID, RepairAction::ProbePage, Some(last[0].token), true, 62_100);
     assert_eq!(part(&h, ID).map(|p| p.attempt), Some(1));
     assert_eq!(receipts(&h, ID), vec![(ReloadPage, Outcome::Started)]);
 }
@@ -499,4 +507,88 @@ fn a_held_page_reloads_after_a_minute_with_no_progress_and_long_frames_hold_it()
     h.event(ID, "busy", 40_000, None);
     assert!(run(&mut h, 40_000 + hung - 1).is_empty(), "a long frame at 40 s is progress");
     assert_eq!(run(&mut h, 40_000 + hung), vec![(40_000 + hung, ReloadPage, 1)]);
+}
+
+/// Leo's NIGHTLY 1cec498 (2026-12-01, after #69211): two chats he was looking at were reloaded by app
+/// health in 2.9 h. A chat at rest beats no more, so a key or click the page never counts (a menu
+/// shortcut, a scrollbar click, a key up) times it as ignoring input; if that one probe went unanswered
+/// (the host's 1.5 s wait under a main-thread stall), a minute with no beat followed, as it always does
+/// at rest, and the live chat was reloaded under him. Now the hold ends with one last probe: the page
+/// at rest answers it and nothing reloads; a page that misses that one too is reloaded.
+#[test]
+fn a_resting_chat_that_answers_the_last_probe_before_a_reload_is_not_reloaded() {
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Agent chat", 0);
+    h.beat(ID, 0);
+    h.rest(ID, 1_000);
+    // Input the page does not count: no beat follows it.
+    h.input(ID, 1, 0, 5_000);
+    let first = h.tick(15_000);
+    assert_eq!(first.iter().map(|a| a.action).collect::<Vec<_>>(), vec![RepairAction::ProbePage]);
+    // The host's wait ran out under a stall: unanswered.
+    h.repair_result(ID, RepairAction::ProbePage, Some(first[0].token), false, 16_500);
+    assert_eq!(part(&h, ID).map(|p| p.state), Some(State::Slow));
+    // At rest: no beat and no long frame for the whole minute.
+    let hold_end = 5_000 + crate::policy::PAGE_HUNG_MS;
+    assert!(h.tick(hold_end - 1).is_empty());
+    let last = h.tick(hold_end);
+    assert_eq!(
+        last.iter().map(|a| (a.action, a.attempt)).collect::<Vec<_>>(),
+        vec![(RepairAction::ProbePage, 0)],
+        "a probe, not a reload"
+    );
+    h.repair_result(ID, RepairAction::ProbePage, Some(last[0].token), true, hold_end + 200);
+    assert_eq!(part(&h, ID), None, "its answer ends the episode");
+    let mut t = hold_end;
+    while t < hold_end + 300_000 {
+        assert!(h.tick(t).is_empty(), "no reload of a live chat at rest at {t}");
+        t += 1_000;
+    }
+    assert!(receipts(&h, ID).is_empty());
+}
+
+/// A probe answered after its 2 s window (the host's wait and the model's window race when the main
+/// thread stalls) is still the page's answer: it ends the episode, with no hold and no reload. A late
+/// `no answer` changes nothing.
+#[test]
+fn a_probe_answered_after_its_window_still_ends_the_episode() {
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Agent chat", 0);
+    h.beat(ID, 0);
+    let probe = h.tick(10_000);
+    assert_eq!(probe[0].action, RepairAction::ProbePage);
+    assert!(h.tick(12_000).is_empty());
+    assert_eq!(part(&h, ID).map(|p| p.state), Some(State::Slow), "held after the window");
+    h.repair_result(ID, RepairAction::ProbePage, Some(probe[0].token), false, 12_400);
+    assert_eq!(part(&h, ID).map(|p| p.state), Some(State::Slow));
+    h.repair_result(ID, RepairAction::ProbePage, Some(probe[0].token), true, 12_500);
+    assert_eq!(part(&h, ID), None, "the late answer is the page's beat");
+    assert!(h.tick(13_000).is_empty());
+    assert!(receipts(&h, ID).is_empty());
+}
+
+/// A page that misses the last probe too is hung: it is reloaded once that probe's 2 s pass.
+#[test]
+fn a_page_that_misses_the_last_probe_too_is_reloaded() {
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Agent chat", 0);
+    h.beat(ID, 0);
+    let first = h.tick(10_000);
+    h.repair_result(ID, RepairAction::ProbePage, Some(first[0].token), false, 11_500);
+    let last = h.tick(crate::policy::PAGE_HUNG_MS);
+    assert_eq!(last.iter().map(|a| a.action).collect::<Vec<_>>(), vec![RepairAction::ProbePage]);
+    h.repair_result(
+        ID,
+        RepairAction::ProbePage,
+        Some(last[0].token),
+        false,
+        crate::policy::PAGE_HUNG_MS + 1_500,
+    );
+    assert_eq!(
+        h.tick(crate::policy::PAGE_HUNG_MS + 1_500)
+            .iter()
+            .map(|a| (a.action, a.attempt))
+            .collect::<Vec<_>>(),
+        vec![(ReloadPage, 1)]
+    );
 }
