@@ -387,7 +387,7 @@ let prodDir = "";
 try {
   const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "rail-hover-bench-"));
   releases.push(["traces", () => (KEEP_TRACES ? log(`traces kept in ${tmp}`) : fs.rmSync(tmp, { recursive: true, force: true }))]); // prettier-ignore
-  const daemon = Bun.serve({
+  const daemon = Bun.serve<Conn>({
     port: 0,
     hostname: "127.0.0.1",
     fetch(request, server) {
@@ -396,7 +396,7 @@ try {
     },
     websocket: {
       open(ws) {
-        if ((ws.data as Conn).load) loadSockets.add(ws);
+        if (ws.data.load) loadSockets.add(ws);
       },
       close(ws) {
         loadSockets.delete(ws);
@@ -404,7 +404,7 @@ try {
       message(ws, raw) {
         const message = JSON.parse(String(raw)) as { id?: number; method: string };
         if (message.id !== undefined)
-          ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answer(message.method, ws.data as Conn) }));
+          ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answer(message.method, ws.data) }));
       },
     },
   });
