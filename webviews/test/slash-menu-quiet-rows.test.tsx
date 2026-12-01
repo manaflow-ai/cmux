@@ -143,7 +143,10 @@ test("every row shows what its command does", async () => {
   const all = rows();
   expect(all.length).toBe(4);
   expect(active()).toBe(0);
-  expect(details(all[0]!)).toEqual(["Clear the history but keep a summary"]);
+  // Skills and prompts list first (slashCommands.ts skillsFirst, Lucas 2026-11-25); the skill's row
+  // keeps its tag, since the list holds two sources.
+  expect(details(all[0]!)).toEqual(["Review with the team checklist", "Skill"]);
+  expect(details(all[1]!)).toEqual(["Clear the history but keep a summary"]);
   const mention = all.find((row) => shown(row, ".acpmux-slash-name") === "/mention")!;
   expect(details(mention)).toEqual(["Mention a file"]);
   // Shown, so not said twice to a screen reader.
@@ -153,10 +156,12 @@ test("every row shows what its command does", async () => {
 test("the argument follows the highlight", async () => {
   const field = await composer(chat(), "/");
   await press(field, "ArrowDown");
+  await press(field, "ArrowDown");
   const all = rows();
-  expect(active()).toBe(1);
-  expect(details(all[0]!)).toEqual(["Clear the history but keep a summary"]);
-  expect(details(all[1]!)).toEqual(["<file>", "Mention a file"]);
+  // The skill's row first (skillsFirst), then the agent's commands in their own order.
+  expect(active()).toBe(2);
+  expect(details(all[1]!)).toEqual(["Clear the history but keep a summary"]);
+  expect(details(all[2]!)).toEqual(["<file>", "Mention a file"]);
 });
 
 test("two rows of one name keep where each comes from", async () => {

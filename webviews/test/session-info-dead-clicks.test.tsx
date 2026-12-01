@@ -191,10 +191,13 @@ async function deadClicks(container: HTMLElement, calls: string[]): Promise<{ de
   return { dead, clicked: tried.size };
 }
 
-/// Chevrons drawn outside anything that clicks.
+/// Chevrons drawn outside anything that clicks. The crown bar's chevron sits beside its head button, which
+/// stretches over the whole bar (crownHat.css `.acpmux-crown__head-btn::after`, the chevron is
+/// `pointer-events: none`), so a click on it lands on that button.
+const STRETCHED_BAR = ".acpmux-crown__bar:has(> .acpmux-crown__head-btn:not(:disabled))";
 const loneChevrons = (container: HTMLElement) =>
   [...container.querySelectorAll('[data-icon^="disclosure."]')]
-    .filter((icon) => !icon.closest(CLICKABLE))
+    .filter((icon) => !icon.closest(CLICKABLE) && !icon.closest(STRETCHED_BAR))
     .map((icon) => describe(icon.parentElement ?? icon));
 
 /// Disabled buttons a `:hover` rule would still light up.

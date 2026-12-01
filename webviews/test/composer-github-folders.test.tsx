@@ -624,7 +624,7 @@ test("repository search survives an outside click, Back returns, and Escape clos
   }
 });
 
-test("Cloud lists this Mac's folders with the repositories but no typed paths; a Git URL row clones on the machine (cmux#53226, cmux#65405)", async () => {
+test("Cloud lists this Mac's folders with the repositories and a typed Mac path; a Git URL row clones on the machine (cmux#53226, cmux#65405, cmux#63257)", async () => {
   const gh = host({ "github.status": ready, "github.repos.list": installed });
   rememberAddedRepo({ fullName: "acme/api", private: true }, 2);
   rememberAddedRepo({ fullName: "acme/web", private: false }, 1);
@@ -650,8 +650,11 @@ test("Cloud lists this Mac's folders with the repositories but no typed paths; a
     // This Mac's folders are listed too: a Cloud start copies the picked one to the machine.
     expect(labels(".ui-combobox-scroll [role=option]")).toEqual(["acme/api", "acme/web", "app", "notes"]);
     expect(option("acme/api")?.querySelector(".acpmux-location-action-icon svg")).toBeTruthy();
+    // A typed Mac path is offered too: Cloud from this Mac copies it as it copies a listed folder (cmux#63257).
     await type("/Users/me/elsewhere");
-    expect(doc().querySelectorAll("[data-use-path]").length).toBe(0);
+    expect([...doc().querySelectorAll("[data-use-path]")].map((row) => row.textContent)).toEqual([
+      "Use /Users/me/elsewhere",
+    ]);
     await type("");
     await openSources();
     expect(labels(".acpmux-add-project-palette [data-source]")).toEqual([
