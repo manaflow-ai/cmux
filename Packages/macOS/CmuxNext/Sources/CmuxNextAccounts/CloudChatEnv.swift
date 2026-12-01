@@ -16,6 +16,35 @@ private let chatEnvLogger = Logger(subsystem: "com.cmuxterm.app.next", category:
 /// `cmux cloud deliver-secrets` delivers them again (``withChatValues(_:machine:root:)``) instead of clearing them.
 /// A folder value is read from the folder's file at each delivery and never kept.
 public enum CloudChatEnv {
+    /// Delivers `vars` for a chat started in `cwd` (this Mac's folder) to machine `machineID`, throwing a retryable
+    /// ``CloudMoveFailure`` if the user picked variables and delivery failed or was refused by the machine.
+    @MainActor
+    public static func deliverOrThrow(_ vars: [AgentPaneCloudEnvVar], cwd: String?, machineID: String, api: CloudDaemon, root: URL) async throws {
+        guard !vars.isEmpty else { return }
+        let ledgerURL = Ledger.url(root)
+        let chat = await Task.detached(priority: .userInitiated) {
+            Ledger.record(vars, cwd: cwd, machine: machineID, at: ledgerURL)
+            return Ledger.values(machine: machineID, at: ledgerURL)
+        }.value
+        guard !chat.isEmpty else { return }
+        let declared = await declaredValues(machineID, api: api)
+        do {
+            let delivered = try await api.deliverSealedSecrets(machineID, values: Ledger.merged(declared: declared, chat: chat))
+            guard case .wrote = delivered else {
+                chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): the machine refused")
+                throw CloudMoveFailure(message: deliveryFailed, sendAgain: true)
+            }
+        } catch let failure as CloudMoveFailure {
+            throw failure
+        } catch {
+            chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): transport failed")
+            throw CloudMoveFailure(message: deliveryFailed, sendAgain: true)
+        }
+    }
+
+    static let deliveryFailed = String(localized: "cloudStart.envDeliveryFailed",
+                                       defaultValue: "Cloud couldn't deliver your environment variables to the machine. Retry, or start without them.", bundle: .localizedModule)
+
     /// Delivers `vars` for a chat started in `cwd` (this Mac's folder) to machine `machineID`, with the machine's own
     /// declared secrets. Answers the names delivered (none when it could not); never throws, never logs a value.
     @MainActor
