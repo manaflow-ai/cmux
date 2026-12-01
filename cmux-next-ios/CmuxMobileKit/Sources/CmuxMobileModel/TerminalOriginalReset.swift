@@ -35,4 +35,13 @@ public enum TerminalOriginalReset {
         defaults.set(true, forKey: doneKey)
         return removed
     }
+
+    #if DEBUG
+    /// The UI test's projection-era phone: Fit to Phone Off globally and for zsh, reset not run yet.
+    public static func seedProjectionEraForTesting(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: doneKey)
+        defaults.set(false, forKey: keys[0])
+        defaults.set(false, forKey: perProgramPrefix + "zsh")
+    }
+    #endif
 }
