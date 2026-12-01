@@ -1353,6 +1353,7 @@ fn start_warm(
 /// An answered call's times: the whole call, the provider's head and first body bytes (ms from `taken_at`), and
 /// `taken_at` itself, the wall clock (unix ms) when the gateway took the call.
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Default))]
 struct CallTiming {
     total_ms: u128,
     head_ms: u128,

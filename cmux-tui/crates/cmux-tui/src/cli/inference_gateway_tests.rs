@@ -843,19 +843,20 @@ fn a_refused_call_line_names_its_retry_after_and_reason() {
     for name in ["retry-after", "x-subrouter-reason", "x-subrouter-queue-eta"] {
         long.insert(name, HeaderValue::from_str(&"9".repeat(80)).unwrap());
     }
-    // A vm_ machine id is 23 characters; taken_at is unix ms (13 digits).
+    // A vm_ machine id is 23 characters; taken_at is unix ms (13 digits). head_ms is left at 0 (one digit), so the
+    // bound is 200 less the 5 digits a 600 s head would add.
     let timing = CallTiming {
         total_ms: 600_000,
-        head_ms: 600_000,
         first_ms: Some(600_000),
         taken_at: 1_795_900_000_123,
+        ..Default::default()
     };
     let line = format!(
         "{}{}",
         call_line("vm_3007199124fc8f3cbf97", "POST", "/v1/messages", 529, &timing),
         refusal_note(529, &long)
     );
-    assert!(format!("cmux inference gateway: {line}").len() <= 200, "{}", line.len());
+    assert!(format!("cmux inference gateway: {line}").len() <= 195, "{}", line.len());
 }
 
 /// A Codex login sends its access token only as ChatGPT's bearer and its account only as `chatgpt-account-id`;
