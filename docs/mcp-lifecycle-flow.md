@@ -21,6 +21,10 @@ person sees, and the test that keeps it working. The hub's state lives in Rust
 | Token rejected | the server (401) | refreshed once, quietly; only a failed refresh asks to sign in again | `a_rejected_token_is_refreshed_once_before_asking_for_a_sign_in`, `a_token_revoked_mid_session_*` |
 | Refused API key | the server | "bad key", not a sign-in loop | `a_refused_key_is_a_bad_key_not_a_sign_in` |
 | Unsafe target | add | refused before anything runs | `unsafe_targets_are_refused_before_anything_runs` |
+| Stdio binary missing | add, or reconnect | the row turns `failed` with the start error, within 10 s | `a_local_server_that_cannot_run_fails_with_its_own_reason_and_settings_shows_it` (#70839) |
+| Crashes on start | add, or reconnect | `failed`, with the last lines the server printed (secrets masked) | as above |
+| Never answers | add, or reconnect | `failed`: "the server did not answer within 60 s; it said: ..." | `a_local_server_that_never_answers_fails_within_its_bound_and_says_the_bound` (#70839) |
+| Drops mid-session | the server | `failed` with its reason; Retry while it is still broken stays `failed`; Retry once fixed reconnects | `a_server_that_drops_mid_session_comes_back_or_settings_shows_why_and_retry_fixes_it` (#70839) |
 | Remove | the chief, or Settings > Remove (asks once more) | the row goes, for every chief | `a_server_one_chief_connects_is_there_for_every_chief_and_removal_goes_everywhere`, `settings_lists_and_removes_saved_servers_through_the_cli`, `mcpServers.test.tsx` Remove |
 
 ## Bugs found and fixed
@@ -31,8 +35,7 @@ person sees, and the test that keeps it working. The hub's state lives in Rust
 
 ## Not yet covered
 
-- The failure cases a person meets outside a sign-in: a stdio binary that is missing, one that
-  crashes on start, a `list` that hangs (#68823 put a bound on each list), and a server that drops
-  mid-session. Each needs a plain reason, a Retry and a bound in the row, with a journey test.
+- Settings has no Retry button on a failed local row yet; the RC freeze holds new buttons. The chief's
+  reconnect is the Retry today.
 - A walk on a fresh profile on a fleet Mac (`cmux app try`), with screenshots and a video, has not
   been recorded yet.
