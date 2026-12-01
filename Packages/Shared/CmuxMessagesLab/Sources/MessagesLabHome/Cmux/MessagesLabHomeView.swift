@@ -239,6 +239,13 @@ public final class MessagesLabHomeView: NSView {
         set { projection.onChiefRetry = newValue }
     }
 
+    /// Sign in on a signed-out Chief's failed-turn card: the app runs the agent's own login in a
+    /// terminal tab (`accounts.reauthenticate`). Unset: the card has no Sign in.
+    public var onChiefSignIn: ((String) -> Void)? {
+        get { projection.onChiefSignIn }
+        set { projection.onChiefSignIn = newValue }
+    }
+
     /// The stop button's tooltip while the Chief works; nil: "Stop".
     public var stopToolTip: String? {
         get { controller.stopToolTip }
@@ -888,7 +895,8 @@ public final class MessagesLabHomeView: NSView {
                 guard case let .custom(custom) = part, custom.kind == HomeTableRowProvider.kind,
                       let payload = HomeTableRowProvider.payload(custom) else { continue }
                 let width: CGFloat = 700
-                let loaded = HomeTableGrid(payload.table, available: width).pictureRects(at: .zero).filter { !$0.loading }
+                let grid = HomeTableGrid(payload.table, available: width)
+                let loaded = grid.pictureRects(at: grid.cardOrigin(.zero)).filter { !$0.loading }
                 guard let target = loaded[checked: min(max(0, index), loaded.count - 1)],
                       controller.openTablePicture(custom, at: CGPoint(x: target.rect.midX, y: target.rect.midY), width: width),
                       let viewer = controller.pictureViewer else { continue }

@@ -21,6 +21,10 @@
 //!   network): `{revision, updates: [{app, name, ref, current_version,
 //!   current_commit, version, commit, install_app}], fetched_at, stale,
 //!   refreshing, error?}`. Catalog apps ship with cmux and never list.
+//!   The background update check's offers (`update_offers.rs`: a git app
+//!   whose repository has a newer commit for its ref) list too, after the
+//!   Community rows; `check: true` runs that check now (the network) and
+//!   answers `checked_at`.
 //! - `apps.update {app, idempotency_key, grant_optional?}` installs that
 //!   row's `install_app` through `apps.install` (user origin, its consent
 //!   card, its answer); an app with no update is `apps.update.none`.
@@ -65,7 +69,6 @@ const KINDS: [(&str, &str, bool); 2] =
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 200;
 const MAX_README: usize = 512 << 10;
-const MAX_SYNCED: usize = 500;
 const SYNCED_KINDS: [&str; 5] = ["extension", "setup", "theme", "snippet", "plugin"];
 
 /// Reads one registry URL. An implementation bounds the time and the body
@@ -86,7 +89,7 @@ impl RegistryFetch for HttpRegistryFetch {
             .build()
             .map_err(|e| e.to_string())?;
         runtime.block_on(async move {
-            let client = reqwest::Client::builder()
+            let client = cmux_egress::client_builder("cmux_tui_core::apps::community")
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(REQUEST_TIMEOUT)
                 .build()
@@ -187,6 +190,12 @@ impl Community {
             error: state.error.clone(),
         };
         (status, due && start)
+    }
+
+    /// Claims a refresh when one is due (the cache is past its TTL and not
+    /// backing off); the caller then runs [`Self::refresh`].
+    pub(super) fn claim_due_refresh(&self) -> bool {
+        self.status(false, true).1
     }
 
     /// Fetches the whole index (bounded) and replaces the cache; a failure
@@ -608,8 +617,8 @@ pub(super) struct InstallsResult {
 
 /// One update (`apps.updates.list` `updates[]`): an installed git app whose
 /// Community row names another reviewed commit than the one installed.
-#[derive(Debug, Clone, Serialize)]
-pub(super) struct UpdateRow {
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub(crate) struct UpdateRow {
     /// The installed app id (`apps.update {app}`).
     pub app: String,
     pub name: String,
@@ -634,6 +643,10 @@ pub(super) struct UpdatesListParams {
     /// Fetch now even when the cache is fresh (still answers from the cache).
     #[serde(default)]
     refresh: Option<bool>,
+    /// Run the update check now (`update_offers.rs`: the index when due, and
+    /// each git app's repository) and answer after it.
+    #[serde(default)]
+    check: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -646,6 +659,9 @@ pub(super) struct UpdatesListResult {
     refreshing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// With `check`: when the check ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checked_at: Option<u64>,
 }
 
 /// `apps.update {app, idempotency_key, grant_optional?}`.
@@ -658,7 +674,7 @@ pub(super) struct UpdateParams {
     grant_optional: Option<bool>,
 }
 
-fn short_commit(commit: &str) -> String {
+pub(super) fn short_commit(commit: &str) -> String {
     commit.chars().take(7).collect()
 }
 
@@ -711,9 +727,19 @@ pub(super) fn wants(args: &Value) -> bool {
 }
 
 fn registry_base() -> String {
-    std::env::var(REGISTRY_ENV)
-        .ok()
+    named_registry_base(std::env::var(REGISTRY_ENV).ok())
+}
+
+/// `CMUX_EXTENSIONS_REGISTRY` when it is https (or local), its host let through the egress gate;
+/// else [`DEFAULT_REGISTRY`].
+fn named_registry_base(value: Option<String>) -> String {
+    value
         .filter(|base| base.starts_with("https://") || base.starts_with("http://127.0.0.1"))
+        .inspect(|base| {
+            // The person named this host (CMUX_EXTENSIONS_REGISTRY); a redirect off it is
+            // still checked.
+            cmux_egress::allow_named(base);
+        })
         .unwrap_or_else(|| DEFAULT_REGISTRY.to_string())
 }
 
@@ -788,7 +814,7 @@ impl Supervisor {
 
     /// Tells clients (and the App Store page) to read the catalog again; an
     /// `apps-changed` with no app, so nothing reconciles or activates.
-    fn community_changed(&self) {
+    pub(super) fn community_changed(&self) {
         let (sinks, revision) = {
             let inner = self.inner.lock().recover_poison();
             (inner.sinks.clone(), inner.mirror.revision)
@@ -958,7 +984,9 @@ impl Supervisor {
                 .collect();
             (installed, inner.mirror.revision)
         };
-        (updates_from(index, &sources, &installed), revision)
+        let mut updates = updates_from(index, &sources, &installed);
+        self.merge_git_offers(&mut updates, &sources, &installed);
+        (updates, revision)
     }
 
     /// The updates the cached index knows of, by app id; never starts a
@@ -975,9 +1003,14 @@ impl Supervisor {
         &self,
         p: UpdatesListParams,
     ) -> Result<UpdatesListResult, ApiError> {
+        let checked_at = (p.check == Some(true)).then(|| {
+            self.check_extension_updates_now();
+            now_ms()
+        });
         let status = self.community_status(p.refresh == Some(true));
         let (updates, revision) = self.community_updates(status.index.as_deref());
         Ok(UpdatesListResult {
+            checked_at,
             revision,
             updates,
             fetched_at: status.index.as_ref().map(|i| i.fetched_at),
@@ -1016,9 +1049,8 @@ impl Supervisor {
     }
 
     fn community_synced_put(&self, p: SyncedPutParams) -> Result<Value, ApiError> {
-        if p.items.len() > MAX_SYNCED {
-            return Err(bad_request(format!("at most {MAX_SYNCED} synced items")));
-        }
+        // Synced items are not capped by count: the account sends its whole list in this one
+        // request, which the request line bound already bounds, and each item costs one check.
         for item in &p.items {
             item.check().map_err(bad_request)?;
         }

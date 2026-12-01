@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import io
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -33,8 +36,15 @@ def run(**over):
     return base
 
 
-def why(r):
-    return shed.verdict(r, REPO, TIPS)
+def why(r, newer=()):
+    """newer: other listed runs; a base run is superseded only behind a newer run of its own workflow."""
+    return shed.verdict(r, REPO, TIPS, newest=shed.newest_base_runs([r, *newer]))
+
+
+def newer_push(r):
+    """A later push run of r's workflow on r's branch."""
+    return run(head_branch=r["head_branch"], event="push", path=r["path"], name=r["name"], head_sha="later",
+               created_at="2026-11-19T21:00:00Z")
 
 
 class VerdictTests(unittest.TestCase):
@@ -71,7 +81,8 @@ class VerdictTests(unittest.TestCase):
 
     def test_base_push_runs_are_shed_only_when_a_newer_push_replaced_them(self):
         base = dict(head_branch="feat-cmux-next", event="push")
-        self.assertEqual(why(run(**base)), "superseded-base")
+        old = run(**base)
+        self.assertEqual(why(old, [newer_push(old)]), "superseded-base")
         # The tip's own run is never touched: the newest head is always tested.
         self.assertEqual(why(run(**base, head_sha="base")), "keep:current-push")
         # Only push runs: any other base event answers one event, not one commit.
@@ -90,6 +101,55 @@ class VerdictTests(unittest.TestCase):
             self.assertEqual(why(run(event="push", path=path)), "superseded", path)
         for name in ("Nightly NEXT", "Dev build", "Promote", "Release", "Publish"):
             self.assertEqual(why(run(**base, name=name)), "keep:protected-workflow", name)
+
+
+    def test_a_path_filtered_base_run_is_kept_until_its_own_workflow_runs_again(self):
+        # 2026-11-29: cmux-mobile-ffi.yml runs only on its paths, so its runs are almost never at the tip. Each
+        # unrelated merge shed its queued run (46232701513, 46233535519, 46234469660) and the FFI release never ran.
+        ffi = dict(head_branch="feat-cmux-next", event="push", name="cmux-mobile-ffi",
+                   path=".github/workflows/cmux-mobile-ffi.yml")
+        old = run(**ffi, created_at="2026-11-29T06:15:59Z")
+        newest = run(**ffi, created_at="2026-11-29T06:39:34Z")
+        other = run(head_branch="feat-cmux-next", event="push", head_sha="base", created_at="2026-11-29T06:50:00Z")
+        self.assertEqual(why(newest, [old, other]), "keep:newest-of-workflow")
+        self.assertEqual(why(old, [newest, other]), "superseded-base")
+        # Another branch's or another workflow's newer run does not supersede it.
+        self.assertEqual(why(old, [other, run(**{**ffi, "head_branch": "main"}, created_at="2026-11-29T07:00:00Z")]),
+                         "keep:newest-of-workflow")
+        # Same created_at: the higher run id is the newer one.
+        twin = run(**ffi, created_at="2026-11-29T06:15:59Z")
+        self.assertEqual(why(old, [twin]), "superseded-base")
+        self.assertEqual(why(twin, [old]), "keep:newest-of-workflow")
+        # Lane branches are unchanged: the branch tip alone supersedes.
+        self.assertEqual(why(run(event="push", path=ffi["path"])), "superseded")
+        picks, counts = shed.plan([old, newest, other], REPO, TIPS, 10)
+        self.assertEqual([(r["id"], w) for r, w in picks], [(old["id"], "superseded-base")])
+
+
+class RetiredRouteTests(unittest.TestCase):
+    NEXT = ".github/workflows/cmux-next.yml"
+
+    def test_tip_pr_run_of_a_retired_route_created_before_the_move_is_shed(self):
+        r = run(head_sha="tip", path=self.NEXT, name="cmux-next \u00b7 abc", created_at="2026-11-25T00:17:22Z")
+        self.assertEqual(why(r), "retired-route")
+        self.assertEqual([w for _, w in shed.plan([r], REPO, TIPS, 10)[0]], ["retired-route"])
+
+    def test_runs_after_the_move_other_workflows_events_and_retries_are_kept(self):
+        self.assertEqual(why(run(head_sha="tip", path=self.NEXT, created_at="2026-11-25T01:00:00Z")),
+                         "keep:current-pull_request")
+        self.assertEqual(why(run(head_sha="tip", created_at="2026-11-25T00:17:22Z")), "keep:current-pull_request")
+        self.assertEqual(why(run(head_sha="tip", path=self.NEXT, event="push", created_at="2026-11-25T00:17:22Z")),
+                         "keep:current-push")
+        self.assertEqual(why(run(head_branch="feat-cmux-next", head_sha="base", event="push", path=self.NEXT,
+                                 created_at="2026-11-25T00:17:22Z")), "keep:current-push")
+        self.assertEqual(why(run(head_sha="tip", path=self.NEXT, run_attempt=2, created_at="2026-11-25T00:17:22Z")),
+                         "keep:attempt")
+
+    def test_in_progress_retired_run_is_shed_only_when_unstarted(self):
+        r = run(status="in_progress", head_sha="tip", path=self.NEXT, created_at="2026-11-25T00:17:22Z")
+        self.assertEqual([x["id"] for x in shed.needs_jobs([r], REPO, TIPS, 5)], [r["id"]])
+        self.assertEqual(shed.verdict(r, REPO, TIPS, {r["id"]: [job(), job(status="completed")]}), "retired-route")
+        self.assertEqual(shed.verdict(r, REPO, TIPS, {r["id"]: [job(status="in_progress")]}), "keep:running")
 
 
 def job(status="queued", **over):
@@ -135,7 +195,9 @@ class BaseAutofixCarrierTests(unittest.TestCase):
     def test_only_the_base_push_run_of_that_workflow_is_kept(self):
         # Another base push workflow in the same state is still shed, and so is this workflow on a lane branch.
         other = self.carrier(path=".github/workflows/ci.yml", name="CI", status="queued")
-        self.assertEqual(self.why(other), "superseded-base")
+        later = dict(other, id=other["id"] + 1, created_at="2026-11-24T10:20:00Z")
+        self.assertEqual(shed.verdict(other, "manaflow-ai/cmux", {"feat-cmux-next": "newer-tip"},
+                                      newest=shed.newest_base_runs([other, later])), "superseded-base")
         self.assertEqual(self.why(self.carrier(head_branch="feature", status="queued")), "superseded")
 
 
@@ -166,11 +228,13 @@ class UnstartedTests(unittest.TestCase):
         a = run(status="in_progress", created_at="2026-11-19T20:03:00Z")
         b = run(status="in_progress", created_at="2026-11-19T20:01:00Z")
         c = run(status="in_progress", created_at="2026-11-19T20:02:00Z", head_branch="feat-cmux-next", event="push")
-        kept = [run(status="in_progress", head_sha="tip"), run(), run(status="in_progress", name="Nightly NEXT"),
+        kept = [newer_push(c), run(status="in_progress", head_sha="tip"), run(), run(status="in_progress", name="Nightly NEXT"),
                 run(status="in_progress", head_branch="feat-cmux-next", event="workflow_run")]
         got = shed.needs_jobs([a, b, c, a, *kept], REPO, TIPS, 300)
         self.assertEqual([r["id"] for r in got], [b["id"], c["id"], a["id"]])
-        self.assertEqual([r["id"] for r in shed.needs_jobs([a, b, c], REPO, TIPS, 2)], [b["id"], c["id"]])
+        self.assertEqual([r["id"] for r in shed.needs_jobs([a, b, c, kept[0]], REPO, TIPS, 2)], [b["id"], c["id"]])
+        # Without a newer run of its workflow, the base run is not shed, so its jobs are not read.
+        self.assertEqual([r["id"] for r in shed.needs_jobs([a, b, c], REPO, TIPS, 300)], [b["id"], a["id"]])
         self.assertEqual(shed.needs_jobs([a, b], REPO, TIPS, 0), [])
         self.assertEqual(shed.needs_jobs([a, b], REPO, TIPS, -1), [])
 
@@ -200,11 +264,12 @@ class PlanTests(unittest.TestCase):
         idle = run(status="in_progress", created_at="2026-11-19T20:02:00Z")
         busy = run(status="in_progress", created_at="2026-11-19T20:03:00Z")
         unread = run(status="in_progress", created_at="2026-11-19T20:04:00Z")
+        later = newer_push(base)
         jobs = {idle["id"]: [job()], busy["id"]: [job("in_progress")]}
-        picks, counts = shed.plan([base, idle, busy, unread], REPO, TIPS, 10, jobs)
+        picks, counts = shed.plan([base, idle, busy, unread, later], REPO, TIPS, 10, jobs)
         self.assertEqual([(r["id"], w) for r, w in picks], [(base["id"], "superseded-base"), (idle["id"], "superseded")])
         self.assertEqual(counts, {"superseded-base": 1, "superseded": 1, "keep:running": 1,
-                                  "keep:status-in_progress": 1})
+                                  "keep:status-in_progress": 1, "keep:newest-of-workflow": 1})
 
 
 class WindowTests(unittest.TestCase):
@@ -247,14 +312,75 @@ class WorkflowTests(unittest.TestCase):
 
     def test_runs_on_owned_label_never_blacksmith_or_hosted(self):
         runs_on = self.job["runs-on"]
-        self.assertEqual(runs_on, "${{ vars.CI_CONTROL_RUNNER || 'cmux-gcp-nightly-x64' }}")
+        self.assertEqual(runs_on, "cmux-gcp-pr-control-jit-x64")  # CI_CONTROL_RUNNER's label, as a literal (cmux#53974)
+        self.assertNotIn("vars.", runs_on)
         for bad in ("blacksmith", "ubuntu-", "RUNNER_POOLS", "LINUX_RUNNER", "cmux-fleet-linux"):
             self.assertNotIn(bad, runs_on)
 
     def test_token_scope_and_serialized_sweeps(self):
         self.assertEqual(self.doc["permissions"], {})
         self.assertEqual(self.job["permissions"], {"actions": "write", "contents": "read"})
+        self.assertEqual(self.job["environment"], {"name": "ci-bot", "deployment": False})
         self.assertEqual(self.doc["concurrency"]["cancel-in-progress"], False)
+
+    def test_shed_uses_app_token_with_workflow_fallback(self):
+        mint = next(step for step in self.job["steps"] if step.get("id") == "cmux-bot-token")
+        self.assertEqual(mint["if"], "vars.CMUX_BOT_APP_ID != ''")
+        self.assertTrue(mint["continue-on-error"])
+        self.assertEqual(mint["with"]["permission-actions"], "write")
+        self.assertEqual(mint["with"]["permission-contents"], "read")
+        cancel = next(step for step in self.job["steps"] if step.get("name") == "Cancel queued runs nobody will read")
+        self.assertEqual(cancel["env"]["GH_TOKEN"], "${{ steps.cmux-bot-token.outputs.token || github.token }}")
+
+
+class SweepTests(unittest.TestCase):
+    """main() over a fake GitHub: what the sweep cancels after its read right before each cancel."""
+
+    def sweep(self, queued, jobs):
+        cancelled: list[int] = []
+
+        class FakeGitHub:
+            calls = 0
+
+            def __init__(self, repo, token):
+                pass
+
+            def branch_tips(self):
+                return dict(TIPS)
+
+            def queued_runs(self, since, until, status="queued"):
+                return ([r for r in queued if r["status"] == status], 0)
+
+            def run_jobs(self, run_id):
+                return jobs.get(run_id)
+
+            def cancel(self, run_id):
+                cancelled.append(run_id)
+
+        real, env = shed.GitHub, dict(os.environ)
+        shed.GitHub = FakeGitHub
+        os.environ.update({"GH_REPO": REPO, "GH_TOKEN": "x"})
+        os.environ.pop("GITHUB_STEP_SUMMARY", None)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                shed.main(["--spacing", "0"])
+        finally:
+            shed.GitHub = real
+            os.environ.clear()
+            os.environ.update(env)
+        return cancelled, out.getvalue()
+
+    def test_a_run_listed_queued_with_a_job_running_is_never_cancelled(self):
+        # cmux run 45904512885 (cloud-move-kill.yml, PR #51760), 2026-11-26 22:58Z: listed queued on a superseded
+        # head while its cut and pause-src drills ran mid-move on runners; the sweep cancelled it.
+        drill, idle, unread = run(), run(), run()
+        jobs = {drill["id"]: [{"name": "build", "status": "completed", "runner_name": "pool-1"},
+                              {"name": "drill (cut)", "status": "in_progress", "runner_name": "pool-2"}],
+                idle["id"]: [{"name": "build", "status": "queued", "runner_id": 0, "runner_name": None, "steps": []}],
+                unread["id"]: None}
+        cancelled, out = self.sweep([drill, idle, unread], jobs)
+        self.assertEqual(cancelled, [idle["id"]])
+        self.assertEqual(out.count("kept: a job started since the first read"), 2)
 
 
 if __name__ == "__main__":

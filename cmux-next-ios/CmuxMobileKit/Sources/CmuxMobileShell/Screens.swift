@@ -120,12 +120,12 @@ struct WorkspacesScreen: View {
         }
     }
 
-    /// The shell's banner, less a link chip ("Mac offline", "Can't reach") while the list's Mac
+    /// The shell's banner, less a link state ("Mac offline", "Can't reach") while the list's Mac
     /// panel says the same with its last-seen time and Retry (cmux#52200 walk: the chip sat over
     /// the panel's icon). A banner with words to read (pairing, signed out) still shows.
     private var workspacesBanner: ConnectionBannerState? {
         guard let banner = shell.banner else { return nil }
-        if banner.chip != nil, shell.workspacesPath.isEmpty, shell.workspacesMacPanelShown { return nil }
+        if banner.isLinkState, shell.workspacesPath.isEmpty, shell.workspacesMacPanelShown { return nil }
         return banner
     }
 
@@ -147,7 +147,8 @@ struct WorkspacesScreen: View {
                     shell.settingsPath = [.account]
                 },
                 filter: shell.macFilter,
-                macPanelShown: { shown in if shell.workspacesMacPanelShown != shown { shell.workspacesMacPanelShown = shown } }
+                macPanelShown: { shown in if shell.workspacesMacPanelShown != shown { shell.workspacesMacPanelShown = shown } },
+                rememberedWorkspaceID: shell.lastWorkspaceID
             ) { workspace in
                 // Two-pane: a workspace replaces the open one beside the list instead of stacking on it.
                 if layout.twoPane { shell.workspacesPath = [workspace] } else { shell.workspacesPath.append(workspace) }

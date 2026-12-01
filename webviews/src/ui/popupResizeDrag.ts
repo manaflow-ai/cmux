@@ -1,8 +1,10 @@
 // A drag on a popup's edge or corner sets its size; the edges nearest its anchor stay put. The model
-// menu (QuickModelColumns.tsx) and every composer dropdown (PopupResize.tsx) share this drag and the
-// size store, so they all resize the same way (cmux#51745): a menu that opens up grows from its top
+// menu (QuickModelColumns.tsx) and the composer dropdowns whose lists grow (folders, through
+// PopupResize.tsx) share this drag and the size store, so they resize the same way: a menu that opens up grows from its top
 // edge, the side edge away from the chip, and the corner between them; one that opens down grows
 // from its bottom edge, the same side edge, and that corner.
+
+import { watchPress } from "./pressRelease";
 
 /// One size the person dragged a popup to, in px, kept in local storage under `key`. The sizes kept
 /// under `retired` keys (an older default's) are dropped once, so an update that changes the default
@@ -14,10 +16,12 @@ export function sizeStore(key: string, least: number, retired: readonly string[]
   } catch {
     // A blocked store has nothing to drop.
   }
+  // A size kept under a floor raised since reads as the floor, not the default.
   const stored = (): number | undefined => {
     try {
-      const value = Number(globalThis.localStorage?.getItem(key));
-      return Number.isFinite(value) && value >= least ? Math.round(value) : undefined;
+      const raw = globalThis.localStorage?.getItem(key);
+      const value = raw == null ? Number.NaN : Number(raw);
+      return Number.isFinite(value) && value > 0 ? Math.max(least, Math.round(value)) : undefined;
     } catch {
       return undefined;
     }
@@ -198,9 +202,6 @@ export function startPopupResize(
   const end = () => {
     if (frame) view?.cancelAnimationFrame(frame);
     if (moved) apply();
-    grip.removeEventListener("pointermove", move);
-    grip.removeEventListener("pointerup", end);
-    grip.removeEventListener("pointercancel", end);
     delete grip.dataset.dragging;
     dragging = false;
     if (pin()) placed.disconnect();
@@ -209,8 +210,9 @@ export function startPopupResize(
       ...(vertical && Math.abs(height - startHeight) >= 1 ? { height } : {}),
     });
   };
-  grip.addEventListener("pointermove", move);
-  grip.addEventListener("pointerup", end);
-  grip.addEventListener("pointercancel", end);
+  // The drag ends where the press does, also where the page never hears its pointerup (released over
+  // another window, or after the window lost focus mid-drag) and when the grip goes mid-drag (its lost
+  // capture): watchPress (pressRelease.ts) removes its listeners as it ends.
+  watchPress(popup.ownerDocument, { pointerId: event.pointerId, move, end: () => end() });
   return true;
 }

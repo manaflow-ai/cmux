@@ -34,6 +34,8 @@ use crate::resource::{ResourceError, ResourceOperation};
 use crate::resource_router::ParsedResourceRequest;
 use crate::{Mux, ResourceTarget};
 
+mod chase;
+pub(super) mod github;
 mod send;
 #[cfg(test)]
 #[path = "diff_comments/send_tests.rs"]
@@ -54,6 +56,8 @@ pub(super) const MAX_ROOT_BYTES: usize = 4096;
 /// The largest stored comment, serialized.
 pub(super) const MAX_COMMENT_BYTES: usize = 64 * 1024;
 /// The most comments one root keeps.
+/// Measured: the bytes of one save; a root's comments are one JSON file rewritten whole on each
+/// change, so 500 × MAX_COMMENT_BYTES (64 KiB) bounds that write at 32 MiB.
 pub(super) const MAX_COMMENTS: usize = 500;
 /// The most ids one delete names.
 pub(super) const MAX_DELETE_IDS: usize = 500;
@@ -83,6 +87,8 @@ pub(super) fn dispatch(
     mux.resolve_resource_path(ResourceTarget::Session, &request.selectors)?;
     let root = root(&request.fields)?;
     let store = Store::open(mux, operation)?;
+    // A restart's threads still awaiting an answer get their chase timers back.
+    chase::arm_stored_once(mux, &store);
     match request.envelope.operation {
         ResourceOperation::DiffCommentsList => {
             let file = store.read(root).map_err(|error| io_failed(operation, &error))?;
@@ -352,6 +358,10 @@ pub(super) struct File {
 }
 
 impl File {
+    pub(super) fn root(&self) -> &str {
+        &self.root
+    }
+
     fn position(&self, id: &str) -> Option<usize> {
         self.comments
             .iter()
@@ -374,7 +384,7 @@ impl File {
 
 /// The session's diff comment directory.
 pub(super) struct Store {
-    directory: PathBuf,
+    pub(super) directory: PathBuf,
 }
 
 impl Store {
@@ -430,8 +440,25 @@ impl Store {
         })
     }
 
+    /// Keeps a pull request's GitHub review comments as `root`'s threads
+    /// (`github::import`), once each however often it runs.
+    pub(super) fn import_github(
+        &self,
+        root: &str,
+        comments: &[Value],
+    ) -> io::Result<github::Imported> {
+        self.exclusive(root, || {
+            let mut file = self.read(root)?;
+            let imported = github::import(&mut file, comments, &rfc3339(now_ms()));
+            if imported != github::Imported::default() {
+                self.write(root, &file)?;
+            }
+            Ok(imported)
+        })
+    }
+
     /// Runs `body` holding `root`'s lock, shared by every connection.
-    fn exclusive<T>(&self, root: &str, body: impl FnOnce() -> T) -> T {
+    pub(super) fn exclusive<T>(&self, root: &str, body: impl FnOnce() -> T) -> T {
         static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
         let lock = LOCKS
             .get_or_init(Mutex::default)

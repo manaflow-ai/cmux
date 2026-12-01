@@ -223,3 +223,35 @@ async fn the_deadline_ends_a_pending_wait_with_a_timeout() {
     let app = error.downcast_ref::<AppError>().expect("a typed error");
     assert_eq!(app.code, Code::Timeout);
 }
+
+#[test]
+fn a_cancel_a_newer_run_replaced_is_no_red() {
+    let none = json!({"statuses": []});
+    let with = |id: u64, status: &str, conclusion: Option<&str>| {
+        let mut r = run("risk evidence", status, conclusion);
+        r["id"] = json!(id);
+        r
+    };
+    let cancelled = with(45437464016, "completed", Some("cancelled"));
+    let passed = vec![cancelled.clone(), with(45437534352, "completed", Some("success"))];
+    assert!(matches!(pr_state(&open_pull(), &passed, &none, Duration::ZERO), State::Green { .. }));
+    let queued = vec![cancelled.clone(), with(45437534352, "queued", None)];
+    assert!(matches!(
+        pr_state(&open_pull(), &queued, &none, Duration::ZERO),
+        State::Pending { .. }
+    ));
+    let alone = vec![cancelled];
+    let State::Red { note } = pr_state(&open_pull(), &alone, &none, Duration::ZERO) else {
+        panic!("a lone cancel is red");
+    };
+    assert_eq!(note, "cancelled, no newer run: risk evidence");
+}
+
+#[test]
+fn a_named_github_api_passes_the_egress_gate_and_nothing_else_does() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let api = api_url(Some("https://ci-wait-named-test.org/api/v3".into()));
+    assert_eq!(api, "https://ci-wait-named-test.org/api/v3");
+    assert!(cmux_egress::check("ci-wait-named-test.org", "test").is_ok());
+    assert!(cmux_egress::check("unrelated-ci-wait-test.org", "test").is_err());
+}

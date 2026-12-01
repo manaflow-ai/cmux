@@ -36,6 +36,9 @@ pub(in crate::cli) const AGENT_POLICIES: [&str; 3] = ["ask", "approve-reads", "d
 /// What `continue` sends when no text is given.
 pub(in crate::cli) const CONTINUE_TEXT: &str = "Continue.";
 
+/// Codex agent chats must keep working until they can report a result or a blocker.
+pub(in crate::cli) const CODEX_AGENT_CHAT_STOP_CONDITION: &str = "Keep working until the requested task is complete. Report the verified result to Chief, or state what blocks it; a progress update alone is not completion.";
+
 /// A new chat's settings (`chat new` flags).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::cli) struct NewChat {
@@ -70,16 +73,25 @@ pub(in crate::cli) struct NewChat {
     /// (`_meta.acpmux.peer`, as `acpmux new --on` and New Agent Chat's Environment picker start
     /// one), its tab here. With no `--cwd` the peer picks its folder.
     pub peer: Option<String>,
+    /// Who placed it on the peer (`--placed-by autoCloud`, `_meta.acpmux.placedBy`): set by Auto
+    /// placement (`chat_start.rs`) so the machine it lands on yields it to its owner (acpmux
+    /// `hub/owner_return.rs`). Not for people to type.
+    pub placed_by: Option<String>,
+    /// Role addresses it claims as it starts (`--role topic:T`, repeatable;
+    /// `_meta.acpmux.roles`, acpmux `hub/start_roles.rs`): one address every sender can reach it
+    /// by, set by `cmux chat --topic` (`chat_start/topic.rs`).
+    pub roles: Vec<String>,
 }
 
 const NEW_USAGE: &str = "agents chat new [--workspace <ws>|--pane <pane>|--top] [--peer <machine>] \
      [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] \
-     [--attach <file>]... [--] [<prompt>]; or agents chat new --on <target> [cmux chat flags] \
+     [--attach <file>]... [--role <topic:T>]... [--] [<prompt>]; or agents chat new --on <target> [cmux chat flags] \
      [--] <prompt> (cmux chat --help)";
 
 /// `agents chat new`'s own flags that place a chat in this app's workspaces or pick its
 /// approvals: a chat `--on TARGET` is placed and run by its target (`cmux chat --on`).
-const PLACED_HERE: &[&str] = &["--workspace", "--pane", "--top", "--policy", "--peer"];
+const PLACED_HERE: &[&str] =
+    &["--workspace", "--pane", "--top", "--policy", "--peer", "--placed-by"];
 
 /// `cmux … agents chat new --on TARGET …` as `cmux … chat new --on TARGET …`, the start `cmux
 /// chat --on` makes (chat_start.rs): a Cloud chat with its folder or `--no-folder`, harness,
@@ -164,6 +176,11 @@ pub(in crate::cli) fn parse_new(words: &[&str]) -> Result<NewChat, UsageError> {
             index += 1;
             continue;
         }
+        if flag == "--role" {
+            chat.roles.push(value.to_owned());
+            index += 1;
+            continue;
+        }
         let slot = match flag {
             "--workspace" => &mut chat.workspace,
             "--pane" => &mut chat.pane,
@@ -175,6 +192,7 @@ pub(in crate::cli) fn parse_new(words: &[&str]) -> Result<NewChat, UsageError> {
             "--policy" => &mut chat.policy,
             "--cwd" => &mut chat.cwd,
             "--peer" => &mut chat.peer,
+            "--placed-by" => &mut chat.placed_by,
             other => {
                 return Err(UsageError::new(format!(
                     "agents chat new: unknown flag {other:?}; usage: {NEW_USAGE}"
@@ -307,6 +325,12 @@ pub(in crate::cli) fn checked_attachments(
             Ok(path)
         })
         .collect()
+}
+
+/// Whether `error` says this machine has no cmux app to open a tab in, as against an app that
+/// refused or failed the open.
+fn no_app(error: &Value) -> bool {
+    matches!(error["code"].as_str(), Some("app.not_found" | "app.unreachable" | "socket.no_app"))
 }
 
 fn not_run(code: &str, message: impl Into<String>) -> CallFailure {
@@ -640,10 +664,14 @@ fn session_meta(chat: &NewChat, workspace_key: &str) -> Map<String, Value> {
         ("policy", &chat.policy),
         ("name", &chat.name),
         ("peer", &chat.peer),
+        ("placedBy", &chat.placed_by),
     ] {
         if let Some(value) = value {
             meta.insert(name.into(), json!(value));
         }
+    }
+    if !chat.roles.is_empty() {
+        meta.insert("roles".into(), json!(chat.roles));
     }
     if chat.peer.is_none() {
         meta.insert("env".into(), json!({"CMUX_WORKSPACE_ID": uuid_form(workspace_key)}));
@@ -652,7 +680,15 @@ fn session_meta(chat: &NewChat, workspace_key: &str) -> Map<String, Value> {
         // agent's name (acpmux `NewRequest::suffix_taken_name`).
         meta.insert("ifNameTaken".into(), json!("suffix"));
     }
+    if chat.harness.as_deref().is_some_and(is_codex_harness) && chat.prompt.is_some() {
+        meta.insert("stopCondition".into(), json!(CODEX_AGENT_CHAT_STOP_CONDITION));
+    }
     meta
+}
+
+fn is_codex_harness(harness: &str) -> bool {
+    let lower = harness.trim().to_ascii_lowercase();
+    lower == "codex" || lower.starts_with("codex/") || lower.starts_with("codex-")
 }
 
 /// `chat new`: the chat, its tab, and its first prompt.
@@ -779,7 +815,10 @@ pub(in crate::cli) fn new(
             result.set("opened", json!("pending"));
             result.set("open_error", error);
         }
-        Err(error) if new_workspace => {
+        // No app on this machine (a fleet host, a lane VM): nothing could show a tab, and
+        // the chat needs none, since `chat send|read|wait` reach it by its id through acpmux
+        // (RFD 0183: a start needs no app). It stays, and the receipt says no tab shows it.
+        Err(error) if new_workspace && !no_app(&error) => {
             // No workspace has the chat's key, so no chat verb could ever reach it: it ends.
             // Its prompt went beside the tab, so the agent may have started on it; the error
             // carries the prompt's receipt so the caller sees it was sent.

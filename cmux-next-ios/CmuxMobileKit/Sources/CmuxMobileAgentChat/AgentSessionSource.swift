@@ -126,6 +126,10 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// `_meta.acpmux.fullAccess`, read on each connection; false after acpmux refuses it).
     case fullAccess(Bool)
     case status(AgentSessionSummary.Status)
+    /// The session's footer facts (`composerStatus.facts` on its row, RFD 0130): a whole row's
+    /// (attach, the chat's own `session_changed`) or a census row's, which leaves out the facts
+    /// that repeat the row's fields (``AgentFooterFacts/updated(with:)``).
+    case footerFacts(AgentFooterFacts)
     /// A call the source made for the person failed (refused allow, trust gate, link down).
     case clientError(String)
     /// A prompt that never reached the agent (an attachment upload failed, the
@@ -142,6 +146,17 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// Several records applied as one change (a replayed history), so no
     /// half-replayed state (a past turn still "Working") is ever on screen.
     case batch([AgentSessionEvent])
+}
+
+extension AgentSessionEvent {
+    /// The source's or link's state (still reading history, connected, what models and modes
+    /// the Mac offers), not a change to the chat's turns, ask or queue.
+    var isLinkState: Bool {
+        switch self {
+        case .historyLoading, .status, .fullAccess, .modelsAvailable, .modesAvailable, .earlierHistory: true
+        default: false
+        }
+    }
 }
 
 /// A person's action in the chat, encoded by the source into acpmux calls:
@@ -260,6 +275,10 @@ public protocol AgentSessionSource: AnyObject {
     var summary: AgentSessionSummary { get }
     /// Every record from the start of the session (history replay), then live records.
     func events() -> AsyncStream<AgentSessionEvent>
+    /// ``events()`` split into what the source already holds (a kept transcript read from
+    /// disk), which the store applies before the chat's first frame, and the stream of
+    /// everything after it. The head is not yielded again on the stream.
+    func eventsWithHead() -> (head: [AgentSessionEvent], rest: AsyncStream<AgentSessionEvent>)
     func send(_ intent: AgentClientIntent)
 
     // ACP parity (web UI acpmux/checkpoints and acpmux/handoff). Sources
@@ -287,6 +306,10 @@ public protocol AgentSessionSource: AnyObject {
     /// The bytes of an attachment a recorded prompt names but this phone does not hold (an
     /// image another device or an earlier launch sent), or nil when the source can't read it.
     func attachmentData(_ attachment: AgentAttachment) async -> Data?
+    /// The composer's attachments now, on every change: a source that uploads files at Send may
+    /// start them now, while the message is typed, and stop those taken off. Sources that send
+    /// nothing ahead do nothing.
+    func prestageAttachments(_ attachments: [AgentAttachment])
     /// The whole record of a tool call output the Mac sent cut (``ACPToolOutputCut``), as the
     /// update it made, or nil when the source can't read it (the person opens it again to retry).
     func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate?
@@ -333,7 +356,11 @@ public protocol AgentSessionSource: AnyObject {
 }
 
 extension AgentSessionSource {
+    public func eventsWithHead() -> (head: [AgentSessionEvent], rest: AsyncStream<AgentSessionEvent>) {
+        ([], events())
+    }
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
+    public func prestageAttachments(_ attachments: [AgentAttachment]) {}
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
     public var loadsHistory: Bool { false }

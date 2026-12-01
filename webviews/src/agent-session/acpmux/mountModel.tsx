@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { AcpmuxApp, type InitialChat } from "./App";
 import { PaneBoundary } from "./PaneBoundary";
 import { AcpmuxDirectClient, nextFrame } from "./direct";
+import { watchKeys } from "./schedule/keyFrame";
 import { UiProvider } from "../../ui/UiProvider";
 import { nativePopupHost } from "../../ui/popupHost";
 import { installNativeMenu } from "../../ui/nativeMenu";
@@ -23,6 +24,7 @@ import { reportHostGlass } from "../../ui/glass/hostGlass";
 import { chatUnderHoverCard, hostGlassCover } from "./chatUnderGlass";
 import { installUiPointer, type UiPointerControl } from "./uiPointer/picker";
 import { reportChatSnapshot } from "./chatSnapshot/live";
+import { PaneViewContext } from "./paneViewStore";
 
 // The chat's snapshot drew in the document's first frame (chatSnapshot/boot.ts): the host shows the
 // page now, before the handshake, instead of keeping its loading state until the rows are read.
@@ -42,6 +44,8 @@ reportChatSnapshot(postNative);
 
 // One transcript snapshot per display frame, however many deltas land in it.
 AcpmuxDirectClient.scheduleFrame = nextFrame;
+// A key here, or in any other chat page of this renderer, keeps stream work out of its frame.
+watchKeys();
 document.documentElement.dataset.cmuxWebviewKind = "acpmux-agent-session";
 // The native context menu learns which message is under the pointer (conversation/messageMenu.ts).
 installMessageMenuReporter(document);
@@ -91,7 +95,8 @@ export function mountAcpmux(initialChat?: InitialChat): void {
   // shared page host its batches are the `diag.flicker` op, on the old host the pane's own WebKit
   // handler takes them.
   startFlickerLog(window, pageHostClient() ? pageHostFlickerSend() : undefined);
-  // `?mounts=N` (dev host only, with `#sessions=`): N panes in this one document, each its own chat, so a bench can
+  // `?mounts=N` (dev host only, with `#sessions=`): N panes in this one document, each its own chat and pane view
+  // (paneViewStore.ts: its own header, tab row, notices and cards), so a bench can
   // measure what a hidden chat costs as a view in a shared document (bench/chat-pages-memory.bench.ts SHARED=1).
   const mounts = Math.max(1, Math.min(64, Number(new URLSearchParams(location.search).get("mounts")) || 1));
   for (let index = 0; index < mounts; index += 1) {
@@ -102,11 +107,16 @@ export function mountAcpmux(initialChat?: InitialChat): void {
       root.append(container);
     }
     createRoot(container).render(
-      <UiProvider container={container} popupHost={popupHost}>
-        <PaneBoundary onRetry={() => window.location.reload()}>
-          <AcpmuxApp initialChat={initialChat} />
-        </PaneBoundary>
-      </UiProvider>,
+      <PaneViewContext.Provider value={mounts > 1 ? `mount-${index}` : null}>
+        <UiProvider container={container} popupHost={popupHost}>
+          <PaneBoundary
+            onRetry={() => window.location.reload()}
+            onFailed={() => void postNative("pane.renderFailed").catch(() => undefined)}
+          >
+            <AcpmuxApp initialChat={initialChat} />
+          </PaneBoundary>
+        </UiProvider>
+      </PaneViewContext.Provider>,
     );
   }
 }

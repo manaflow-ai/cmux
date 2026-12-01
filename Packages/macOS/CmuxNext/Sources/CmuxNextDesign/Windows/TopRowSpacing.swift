@@ -17,10 +17,12 @@ public struct TopRowSpacing {
     public init() {}
 
     /// Every top-row button's height and largest width: the band's toggle, Back and Forward, and the sidebar's +.
-    public static var buttonSide: CGFloat { Metrics.sidebarHeaderHeight }
+    /// A look's `appearance.metrics.toolbarButtonSize` sets it; unset, the sidebar header's height.
+    public static var buttonSide: CGFloat { Metrics.lookOverride(.toolbarButtonSize) ?? Metrics.sidebarHeaderHeight }
 
     /// Classic's 6 pt between its 20 pt buttons, three tenths of a button on the half-point grid.
-    public static var groupGap: CGFloat { (buttonSide * 0.3 * 2).rounded() / 2 }
+    /// A look's `appearance.metrics.toolbarButtonGap` sets it.
+    public static var groupGap: CGFloat { Metrics.lookOverride(.toolbarButtonGap) ?? spacing.groupGap }
 
     /// The one ink gap between the lights and the toggle's glyph and between consecutive glyphs: classic's
     /// button gap plus two margins of an arrow (``glyphExtent``) in its button.
@@ -30,12 +32,19 @@ public struct TopRowSpacing {
     /// them proportional/same size, especially the arrows"): the +'s extent, so every glyph's ink is this tall.
     public static var glyphExtent: CGFloat { Metrics.addGlyphExtent }
     /// The box Chrome's arrows draw in: their ink is 0.6 of it (design/icons/chromium manifest, 14.4 of the 24 grid).
-    public static var arrowIconSize: CGFloat { (glyphExtent / 0.6 * 2).rounded() / 2 }
+    public static var arrowIconSize: CGFloat { spacing.arrowIconSize }
     /// The panel toggle's point size: its ink stands about 0.95 of it tall (SidebarToggleGlyph).
-    public static var toggleGlyphPointSize: CGFloat { (glyphExtent / 0.95 * 2).rounded() / 2 }
+    public static var toggleGlyphPointSize: CGFloat { spacing.toggleGlyphPointSize }
+
+    /// `window.topRowSpacing`, `window.topRowSlots` and `window.topRowLeadingGap` (cmux-design-core `window/top_row.rs`).
+    private nonisolated struct Spacing: Decodable, Sendable { let groupGap, arrowIconSize, toggleGlyphPointSize: CGFloat }
+    private static var spacing: Spacing {
+        Metrics.memo.core.value("window.topRowSpacing", ["buttonSide": buttonSide, "glyphExtent": glyphExtent],
+                   else: Spacing(groupGap: 0, arrowIconSize: glyphExtent, toggleGlyphPointSize: glyphExtent))
+    }
 
     /// Where one glyph's ink sits in its image (``GlyphInkMeasure``).
-    public struct Glyph: Equatable, Sendable {
+    public nonisolated struct Glyph: Equatable, Sendable, Encodable {
         /// The image's width.
         public var imageWidth: CGFloat
         /// The ink's leading and trailing x in the image.
@@ -47,66 +56,39 @@ public struct TopRowSpacing {
             self.imageWidth = imageWidth
             self.ink = ink
         }
-
-        /// The ink's width.
-        var width: CGFloat { ink.upperBound - ink.lowerBound }
-        /// The ink's center from the image's center (a button centers the image, not the ink).
-        var centerOffset: CGFloat { (ink.lowerBound + ink.upperBound - imageWidth) / 2 }
     }
 
     /// The band's buttons at full width: each button's x and width (the first starts at 0), the
     /// band's full width, and the first glyph's leading ink inset from the band's origin.
-    public struct Slots: Equatable, Sendable {
+    public nonisolated struct Slots: Equatable, Sendable, Decodable {
+        /// One button's leading x and width.
+        public nonisolated struct Frame: Equatable, Sendable, Decodable { public var x, width: CGFloat }
         /// Each button's leading x and width, in band order.
-        public var frames: [(x: CGFloat, width: CGFloat)]
+        public var frames: [Frame]
         /// The band's full width: its last button's trailing edge.
         public var width: CGFloat
         /// How far the first glyph's ink sits right of the band's origin.
         public var leadingInk: CGFloat
-
-        public static func == (lhs: Slots, rhs: Slots) -> Bool {
-            lhs.width == rhs.width && lhs.leadingInk == rhs.leadingInk
-                && lhs.frames.map(\.x) == rhs.frames.map(\.x) && lhs.frames.map(\.width) == rhs.frames.map(\.width)
-        }
     }
 
     /// Lays the band's buttons out so consecutive glyphs sit `gap` apart, ink to ink, each button
     /// centered on its image and at most `side` wide, bounded by the midpoints between its glyph and
-    /// its neighbors'.
+    /// its neighbors' (`window.topRowSlots`).
     /// - Parameter side: The buttons' largest width (``buttonSide``).
     /// - Parameter gap: The ink gap between consecutive glyphs (``glyphGap``).
     /// - Parameter glyphs: Each button's glyph, in band order.
     /// - Returns: The buttons' frames, the band's width and its first glyph's ink inset.
     public static func slots(side: CGFloat, gap: CGFloat, glyphs: [Glyph]) -> Slots {
-        guard let first = glyphs.first else { return Slots(frames: [], width: 0, leadingInk: 0) }
-        // Ink centers, from the first button's image center at side / 2.
-        var centers = [side / 2 + first.centerOffset]
-        for (previous, next) in zip(glyphs, glyphs.dropFirst()) {
-            centers.append(centers[centers.count - 1] + previous.width / 2 + gap + next.width / 2)
-        }
-        // The tile edges between neighbors: halfway across each gap.
-        let edges = zip(centers, glyphs).map { $0 + $1.width / 2 + gap / 2 }
-        var frames: [(x: CGFloat, width: CGFloat)] = []
-        for index in glyphs.indices {
-            let middle = centers[index] - glyphs[index].centerOffset // the button centers its image here
-            var half = side / 2
-            if index > 0 { half = min(half, middle - edges[index - 1]) }
-            if index < glyphs.count - 1 { half = min(half, edges[index] - middle) }
-            half = max(0, half)
-            frames.append((middle - half, half * 2))
-        }
-        let shift = frames[0].x // the band starts at its first button
-        frames = frames.map { ($0.x - shift, $0.width) }
-        let leadingInk = centers[0] - first.width / 2 - shift
-        return Slots(frames: frames, width: (frames.last.map { $0.x + $0.width } ?? 0), leadingInk: leadingInk)
+        Metrics.memo.core.value("window.topRowSlots", SlotsRequest(side: side, gap: gap, glyphs: glyphs), else: Slots(frames: [], width: 0, leadingInk: 0))
     }
+    private nonisolated struct SlotsRequest: Encodable { let side, gap: CGFloat; let glyphs: [Glyph] }
 
     /// The gap from the lights' trailing edge to the band: `gap` less the toggle glyph's ink inset in
     /// the band, so the glyph sits `gap` right of the lights. Never under `space1`, so the button
-    /// stays clear of the lights.
+    /// stays clear of the lights (`window.topRowLeadingGap`).
     /// - Parameter gap: The ink gap after the lights (``glyphGap``).
     /// - Parameter leadingInk: The toggle glyph's ink inset from the band's origin (``Slots/leadingInk``).
     public static func leadingGap(gap: CGFloat, leadingInk: CGFloat) -> CGFloat {
-        max(Metrics.space1, gap - leadingInk)
+        Metrics.memo.core.value("window.topRowLeadingGap", ["gap": gap, "leadingInk": leadingInk, "space1": Metrics.space1], else: gap)
     }
 }

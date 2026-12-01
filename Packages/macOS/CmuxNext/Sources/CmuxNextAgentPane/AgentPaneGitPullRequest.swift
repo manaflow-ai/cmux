@@ -180,8 +180,15 @@ public nonisolated struct AgentPaneGitPullRequest: Equatable, Sendable {
     /// Why a gh step failed: its last line that is not a warning or an address (gh names the
     /// reason last, after warnings such as uncommitted changes).
     static func message(_ outcome: AgentPaneGitProcess.Outcome) -> String {
+        // gh is installed but signed out: say so, instead of gh's own "To get started with GitHub CLI" text.
+        if isSignedOut(outcome.text) { return gitHubSignedOutMessage }
         let lines = outcome.text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         return lines.last { !$0.isEmpty && !$0.hasPrefix("Warning:") && !isPullRequestURL($0) } ?? outcome.message
+    }
+
+    /// gh's answer when it has no GitHub login ("gh auth login" is the step it names).
+    static func isSignedOut(_ text: String) -> Bool {
+        text.contains("gh auth login") || text.contains("not logged into any GitHub hosts")
     }
 
     /// An https address, the only kind the page links.
@@ -189,17 +196,18 @@ public nonisolated struct AgentPaneGitPullRequest: Equatable, Sendable {
         text.hasPrefix("https://") && !text.contains(where: \.isWhitespace)
     }
 
-    /// `gh` in the App's PATH or the user's usual install folders.
-    static func gitHubCLI(_ app: [String: String] = ProcessInfo.processInfo.environment) -> String? {
-        AgentPaneGitProcess.toolFolders(app).map { $0 + "/gh" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    /// `gh` in the login shell's PATH, the App's PATH or the user's usual install folders.
+    static func gitHubCLI(_ app: [String: String] = ProcessInfo.processInfo.environment,
+                          loginPath: String? = AgentPaneGitProcess.rememberedLoginPath()) -> String? {
+        AgentPaneGitProcess.toolFolders(app, loginPath: loginPath).map { $0 + "/gh" }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 }
 
 extension AgentPaneGitPullRequest {
-    /// No `gh` in the user's usual install folders.
-    nonisolated static var noGitHubCLIMessage: String {
-        String(localized: "agentPane.error.gitNoGitHubCLI", defaultValue: "Install the GitHub CLI (gh) to open a pull request.",
-               bundle: .localizedModule)
+    /// `gh` is installed but has no GitHub login.
+    nonisolated static var gitHubSignedOutMessage: String {
+        String(localized: "agentPane.error.gitGitHubSignedOut",
+               defaultValue: "Sign in to GitHub: run gh auth login in a terminal, then try again.", bundle: .localizedModule)
     }
 
     /// The repository has no branch checked out.
@@ -207,15 +215,9 @@ extension AgentPaneGitPullRequest {
         String(localized: "agentPane.error.gitDetached", defaultValue: "Check out a branch to open a pull request.", bundle: .localizedModule)
     }
 
-    /// The branch has no upstream, or commits its upstream lacks. Kept for the
-    /// Changes page's existing wording; Create PR now invokes the Rust push.
-    nonisolated static var pushFirstMessage: String {
-        String(localized: "agentPane.error.gitPushFirst",
-               defaultValue: "Push this branch first; the pull request opens from what's on the remote.", bundle: .localizedModule)
-    }
-
     /// The Create PR caller did not provide the session-host push wire.
     nonisolated static var pushUnavailableMessage: String {
+        // retry-prompt-ok: pushing a branch is a side effect the person started
         String(localized: "agentPane.error.gitPushUnavailable",
                defaultValue: "The branch could not be pushed; reconnect the chat and try again.", bundle: .localizedModule)
     }
@@ -234,13 +236,8 @@ extension AgentPaneGitPullRequest {
     }
 
     nonisolated static var sessionRepositoryMessage: String {
+        // retry-prompt-ok: opening a pull request is a side effect the person started
         "The pull request folder is not this chat's repository. Refresh the chat and try again."
-    }
-
-    /// The branch is behind its upstream (pushed from elsewhere).
-    nonisolated static var pullFirstMessage: String {
-        String(localized: "agentPane.error.gitPullFirst",
-               defaultValue: "This branch is behind its remote. Pull first, then open the pull request.", bundle: .localizedModule)
     }
 
     /// `git.pullRequest` arrived without a real click or key press in the pane.
