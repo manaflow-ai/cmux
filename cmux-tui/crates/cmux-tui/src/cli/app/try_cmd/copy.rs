@@ -452,7 +452,10 @@ fn needs_build(global: &GlobalArgs, job: &Job, result: &Value) -> i32 {
         match super::copies::request_build_and_wait(&head, global.output, ready) {
             Ok(()) => {
                 if global.output == OutputMode::Human {
-                    println!("{}", messages().build_ready.replace("{commit}", head.get(..12).unwrap_or(&head)));
+                    println!(
+                        "{}",
+                        messages().build_ready.replace("{commit}", head.get(..12).unwrap_or(&head))
+                    );
                 }
                 return super::run_try(global, &head, false, None, false, false, None);
             }

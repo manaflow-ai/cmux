@@ -71,7 +71,8 @@ function deps(result: Promise<{ ok: boolean; output: string; line?: string }>, s
 }
 
 test("/try starts at once and says what opened, and how to get back, when it ends", async () => {
-  const words = "Opened cmux PR #71655 beside your cmux. Your own cmux was not touched.\n  get rid of it: cmux try stop 71655";
+  const words =
+    "Opened cmux PR #71655 beside your cmux. Your own cmux was not touched.\n  get rid of it: cmux try stop 71655";
   const { d, toasts, notes, sent } = deps(Promise.resolve({ ok: true, output: words }));
   expect(runTryCommand("71655", d)).toBe(true);
   expect(sent).toEqual([{ try: "run", target: "71655" }]);

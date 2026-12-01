@@ -450,8 +450,11 @@ pub(super) fn curl_get_authorized(
     let auth = match token {
         Some(token) => {
             let mut file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-            std::io::Write::write_all(&mut file, format!("Authorization: Bearer {token}\n").as_bytes())
-                .map_err(|e| e.to_string())?;
+            std::io::Write::write_all(
+                &mut file,
+                format!("Authorization: Bearer {token}\n").as_bytes(),
+            )
+            .map_err(|e| e.to_string())?;
             Some(file)
         }
         None => None,

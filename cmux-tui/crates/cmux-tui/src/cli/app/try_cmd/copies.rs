@@ -48,7 +48,10 @@ pub(super) fn parse(rest: &[String]) -> Option<Result<Command, UsageError>> {
     let targets: Vec<&str> = words.into_iter().filter(|word| *word != "--share").collect();
     let unexpected = |value: &str| {
         UsageError::new(
-            crate::localization::catalog().app_control.unexpected_argument.replace("{value}", value),
+            crate::localization::catalog()
+                .app_control
+                .unexpected_argument
+                .replace("{value}", value),
         )
     };
     Some(match targets.as_slice() {
@@ -129,7 +132,8 @@ impl SideCopy {
 /// `name`'s meaning, from the names `cmux try` gives its copies.
 pub(crate) fn describe(name: &str) -> String {
     let messages = super::messages();
-    if let Some(number) = name.strip_prefix("pr-").filter(|n| n.bytes().all(|b| b.is_ascii_digit())) {
+    if let Some(number) = name.strip_prefix("pr-").filter(|n| n.bytes().all(|b| b.is_ascii_digit()))
+    {
         return messages.copy_what_pr.replace("{pr}", number);
     }
     if let Some(sha) = name.strip_prefix("sha-") {
@@ -164,7 +168,10 @@ pub(crate) fn list(root: &Path) -> Vec<SideCopy> {
             let marker_path = dir.join(".side-instance");
             let marker = std::fs::read_to_string(&marker_path).ok()?;
             let field = |key: &str| {
-                marker.lines().find_map(|line| line.strip_prefix(&format!("{key}="))).map(str::to_owned)
+                marker
+                    .lines()
+                    .find_map(|line| line.strip_prefix(&format!("{key}=")))
+                    .map(str::to_owned)
             };
             if marker.lines().any(|line| line == "state=making") {
                 return None;
@@ -176,8 +183,16 @@ pub(crate) fn list(root: &Path) -> Vec<SideCopy> {
                 .and_then(|made| now.duration_since(made).ok())
                 .map(|age| age.as_secs());
             let pid = std::fs::read_to_string(dir.join("pid")).ok();
-            let running = pid.as_deref().and_then(|pid| pid.trim().parse::<u32>().ok()).is_some_and(|pid| runs_from(pid, &app));
-            Some(SideCopy { name: entry.file_name().to_string_lossy().into_owned(), app, running, age_s })
+            let running = pid
+                .as_deref()
+                .and_then(|pid| pid.trim().parse::<u32>().ok())
+                .is_some_and(|pid| runs_from(pid, &app));
+            Some(SideCopy {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                app,
+                running,
+                age_s,
+            })
         })
         .collect();
     copies.sort_by(|a, b| a.name.cmp(&b.name));
@@ -186,7 +201,8 @@ pub(crate) fn list(root: &Path) -> Vec<SideCopy> {
 
 /// Whether process `pid` runs the executable inside `app`.
 fn runs_from(pid: u32, app: &Path) -> bool {
-    let Ok(output) = Process::new("ps").args(["-o", "comm=", "-p", &pid.to_string()]).output() else {
+    let Ok(output) = Process::new("ps").args(["-o", "comm=", "-p", &pid.to_string()]).output()
+    else {
         return false;
     };
     let exe = String::from_utf8_lossy(&output.stdout).trim().to_owned();
@@ -195,7 +211,10 @@ fn runs_from(pid: u32, app: &Path) -> bool {
 
 /// The copies `which` names: `all`, a PR number (`pr-N`), or a copy's name. With nothing named, the one copy
 /// there is. `Err` says why none was picked.
-pub(crate) fn select<'a>(copies: &'a [SideCopy], which: Option<&str>) -> Result<Vec<&'a SideCopy>, String> {
+pub(crate) fn select<'a>(
+    copies: &'a [SideCopy],
+    which: Option<&str>,
+) -> Result<Vec<&'a SideCopy>, String> {
     let messages = super::messages();
     let names = || copies.iter().map(|copy| copy.name.as_str()).collect::<Vec<_>>().join(", ");
     match which.map(str::trim) {
@@ -210,11 +229,9 @@ pub(crate) fn select<'a>(copies: &'a [SideCopy], which: Option<&str>) -> Result<
             } else {
                 word.to_owned()
             };
-            copies
-                .iter()
-                .find(|copy| copy.name == wanted)
-                .map(|copy| vec![copy])
-                .ok_or_else(|| messages.copies_unknown.replace("{name}", word).replace("{names}", &names()))
+            copies.iter().find(|copy| copy.name == wanted).map(|copy| vec![copy]).ok_or_else(|| {
+                messages.copies_unknown.replace("{name}", word).replace("{names}", &names())
+            })
         }
     }
 }
@@ -237,9 +254,16 @@ pub(crate) fn list_text(copies: &[SideCopy]) -> String {
     }
     let mut text = messages.copies_header.to_owned();
     for copy in copies {
-        let state = if copy.running { messages.copy_state_running } else { messages.copy_state_stopped };
+        let state =
+            if copy.running { messages.copy_state_running } else { messages.copy_state_stopped };
         let age = copy.age_s.map(age_words).unwrap_or_else(|| "?".to_owned());
-        text.push_str(&format!("\n  {:<14} {:<26} {:<9} {}", copy.name, copy.what(), state, messages.copy_age.replace("{age}", &age)));
+        text.push_str(&format!(
+            "\n  {:<14} {:<26} {:<9} {}",
+            copy.name,
+            copy.what(),
+            state,
+            messages.copy_age.replace("{age}", &age)
+        ));
     }
     let first = copies[0].name.strip_prefix("pr-").unwrap_or(&copies[0].name);
     text.push('\n');
@@ -367,7 +391,10 @@ pub(super) fn engine_checkout(output: OutputMode) -> Option<PathBuf> {
 pub(super) fn managed(output: OutputMode) -> Result<PathBuf, String> {
     let home = home().ok_or("HOME is not set")?;
     let dir = managed_dir(&home);
-    let url = std::env::var(GIT_URL_ENV).ok().filter(|url| !url.trim().is_empty()).unwrap_or_else(|| GIT_URL.to_owned());
+    let url = std::env::var(GIT_URL_ENV)
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or_else(|| GIT_URL.to_owned());
     let say = |text: &str| {
         if output == OutputMode::Human {
             eprintln!("{text}");
@@ -391,8 +418,18 @@ pub(super) fn managed(output: OutputMode) -> Result<PathBuf, String> {
     if engine.is_file() {
         // Bring the engine to the tip; a failure (offline) keeps the one there.
         let path = dir.to_string_lossy().into_owned();
-        let _ = git(&["-C", &path, "fetch", "-q", "--no-tags", "origin", "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next"])
-            .and_then(|()| git(&["-C", &path, "checkout", "-q", "--detach", "refs/remotes/origin/feat-cmux-next"]));
+        let _ = git(&[
+            "-C",
+            &path,
+            "fetch",
+            "-q",
+            "--no-tags",
+            "origin",
+            "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next",
+        ])
+        .and_then(|()| {
+            git(&["-C", &path, "checkout", "-q", "--detach", "refs/remotes/origin/feat-cmux-next"])
+        });
         return Ok(dir);
     }
     say(super::messages().copy_managed_cloning);
@@ -402,10 +439,25 @@ pub(super) fn managed(output: OutputMode) -> Result<PathBuf, String> {
     }
     let path = dir.to_string_lossy().into_owned();
     let since = format!("--shallow-since={SHALLOW_SINCE}");
-    git(&["clone", "-q", "--filter=blob:none", "--no-checkout", "--single-branch", "--branch", "feat-cmux-next", &since, &url, &path])?;
+    git(&[
+        "clone",
+        "-q",
+        "--filter=blob:none",
+        "--no-checkout",
+        "--single-branch",
+        "--branch",
+        "feat-cmux-next",
+        &since,
+        &url,
+        &path,
+    ])?;
     git(&["-C", &path, "sparse-checkout", "set", "--no-cone", "/scripts/"])?;
     git(&["-C", &path, "checkout", "-q", "feat-cmux-next"])?;
-    if engine.is_file() { Ok(dir) } else { Err(format!("{} has no {}", dir.display(), super::copy::ENGINE)) }
+    if engine.is_file() {
+        Ok(dir)
+    } else {
+        Err(format!("{} has no {}", dir.display(), super::copy::ENGINE))
+    }
 }
 
 /// Deletes the managed checkout (the last copy is gone); whether there was one.
@@ -426,9 +478,21 @@ const BUILD_POLL: Duration = Duration::from_secs(30);
 pub(crate) fn build_request_argv(commit: &str) -> Vec<String> {
     let short = commit.get(..12).unwrap_or(commit);
     [
-        "workflow", "run", "reload-build.yml", "-R", super::resolve::REPO, "--ref", "feat-cmux-next",
-        "-f", &format!("tag=try-{short}"), "-f", &format!("ref={commit}"),
-        "-f", "release=true", "-f", "publish=true",
+        "workflow",
+        "run",
+        "reload-build.yml",
+        "-R",
+        super::resolve::REPO,
+        "--ref",
+        "feat-cmux-next",
+        "-f",
+        &format!("tag=try-{short}"),
+        "-f",
+        &format!("ref={commit}"),
+        "-f",
+        "release=true",
+        "-f",
+        "publish=true",
     ]
     .iter()
     .map(|word| (*word).to_owned())

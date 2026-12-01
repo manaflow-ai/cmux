@@ -14,10 +14,7 @@ fn app_try_resolve_reads_git_when_the_api_refuses() {
         asked.borrow_mut().push(name.to_owned());
         Ok(Some(COMMIT.to_owned()))
     };
-    assert_eq!(
-        resolve_with(&Spec::Pull(71655), |_| limited(), git),
-        Ok(COMMIT.to_owned())
-    );
+    assert_eq!(resolve_with(&Spec::Pull(71655), |_| limited(), git), Ok(COMMIT.to_owned()));
     assert_eq!(
         resolve_with(&Spec::Branch("lane/x".into()), |_| limited(), git),
         Ok(COMMIT.to_owned())
@@ -28,15 +25,9 @@ fn app_try_resolve_reads_git_when_the_api_refuses() {
     assert_eq!(resolve_with(&Spec::Pull(1), offline, git), Ok(COMMIT.to_owned()));
     // Git has no such ref: not found; git cannot ask either: the API's own refusal stands.
     let none = |_: &str| Ok(None);
-    assert_eq!(
-        resolve_with(&Spec::Pull(2), |_| limited(), none),
-        Err(Unresolved::NotFound)
-    );
+    assert_eq!(resolve_with(&Spec::Pull(2), |_| limited(), none), Err(Unresolved::NotFound));
     let down = |_: &str| Err("git: no network".to_owned());
-    assert_eq!(
-        resolve_with(&Spec::Pull(3), |_| limited(), down),
-        Err(Unresolved::RateLimited)
-    );
+    assert_eq!(resolve_with(&Spec::Pull(3), |_| limited(), down), Err(Unresolved::RateLimited));
     // A short sha has no ref to list: the API's answer is the only one.
     let never =
         |_: &str| -> Result<Option<String>, String> { panic!("git is not asked for a commit") };
@@ -51,4 +42,3 @@ fn app_try_resolve_reads_git_when_the_api_refuses() {
         Ok(COMMIT.to_owned())
     );
 }
-

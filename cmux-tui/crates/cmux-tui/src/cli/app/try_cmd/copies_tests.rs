@@ -1,7 +1,12 @@
 use super::*;
 
 fn copy(name: &str, running: bool) -> SideCopy {
-    SideCopy { name: name.into(), app: PathBuf::from(format!("/side/{name}/cmux.app")), running, age_s: Some(300) }
+    SideCopy {
+        name: name.into(),
+        app: PathBuf::from(format!("/side/{name}/cmux.app")),
+        running,
+        age_s: Some(300),
+    }
 }
 
 #[test]
@@ -31,7 +36,10 @@ fn copies_list_reads_markers_and_skips_half_made_ones() {
 fn copies_describe_names_what_each_copy_holds() {
     let messages = super::super::messages();
     assert_eq!(describe("pr-71655"), messages.copy_what_pr.replace("{pr}", "71655"));
-    assert_eq!(describe("sha-dfacd06e6751"), messages.copy_what_commit.replace("{commit}", "dfacd06e6751"));
+    assert_eq!(
+        describe("sha-dfacd06e6751"),
+        messages.copy_what_commit.replace("{commit}", "dfacd06e6751")
+    );
     assert_eq!(describe("try-cmux-abc123"), messages.copy_what_tree);
     assert_eq!(describe("launch-demo"), messages.copy_what_other);
 }
@@ -61,7 +69,9 @@ fn copies_list_text_says_what_each_is_and_the_next_commands() {
     assert!(text.contains("cmux try open 71655"), "{text}");
     assert!(text.contains("cmux try stop 71655"), "{text}");
     let messages = super::super::messages();
-    assert!(text.contains(messages.copy_state_running) && text.contains(messages.copy_state_stopped));
+    assert!(
+        text.contains(messages.copy_state_running) && text.contains(messages.copy_state_stopped)
+    );
     let empty = list_text(&[]);
     assert!(empty.contains("cmux try 12345") && empty.contains("/try 12345"), "{empty}");
     let json = json_of(&[copy("pr-1", true)]);
@@ -101,10 +111,16 @@ fn copies_build_request_is_one_reload_build_dispatch_for_the_commit() {
 
 #[test]
 fn copies_managed_checkout_lives_in_the_caches_folder() {
-    assert_eq!(managed_dir(Path::new("/Users/p")), PathBuf::from("/Users/p/Library/Caches/cmux-next/app-try/repo"));
     assert_eq!(
-        side_root(Some(Path::new("/Users/p"))).filter(|_| std::env::var_os("CMUX_SIDE_ROOT").is_none()),
-        std::env::var_os("CMUX_SIDE_ROOT").is_none().then(|| PathBuf::from("/Users/p/Library/Application Support/cmux-side"))
+        managed_dir(Path::new("/Users/p")),
+        PathBuf::from("/Users/p/Library/Caches/cmux-next/app-try/repo")
+    );
+    assert_eq!(
+        side_root(Some(Path::new("/Users/p")))
+            .filter(|_| std::env::var_os("CMUX_SIDE_ROOT").is_none()),
+        std::env::var_os("CMUX_SIDE_ROOT")
+            .is_none()
+            .then(|| PathBuf::from("/Users/p/Library/Application Support/cmux-side"))
     );
 }
 
@@ -174,17 +190,23 @@ mod moved_from_try_cmd {
     fn app_try_a_commit_or_branch_with_no_build_goes_into_a_copy() {
         let none = Plan::None { why: vec!["no live build".into()] };
         assert_eq!(
-            super::super::super::commit_copy(&Spec::Commit(COMMIT.into()), &none, COMMIT).as_deref(),
+            super::super::super::commit_copy(&Spec::Commit(COMMIT.into()), &none, COMMIT)
+                .as_deref(),
             Some(COMMIT)
         );
         assert_eq!(
-            super::super::super::commit_copy(&Spec::Branch("lane/x".into()), &none, COMMIT).as_deref(),
+            super::super::super::commit_copy(&Spec::Branch("lane/x".into()), &none, COMMIT)
+                .as_deref(),
             Some(COMMIT)
         );
         // A PR keeps its own copy (pr-N); a plan with a build takes the build.
         assert_eq!(super::super::super::commit_copy(&Spec::Pull(5), &none, COMMIT), None);
         assert_eq!(
-            super::super::super::commit_copy(&Spec::Commit(COMMIT.into()), &Plan::Have { build: json!({}) }, COMMIT),
+            super::super::super::commit_copy(
+                &Spec::Commit(COMMIT.into()),
+                &Plan::Have { build: json!({}) },
+                COMMIT
+            ),
             None
         );
         let job = copy::Job::commit(COMMIT, Path::new("/cache/repo"));
