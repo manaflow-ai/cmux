@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46602527366",
+  "recorded_at": "2026-12-01T08:21:08Z",
+  "reason": "cmux-tui 4c95b06196e5 changes the image's cmux-tui (pinned 87d1cac516f5)",
+  "dry_run": false,
+  "cmux_tui": "4c95b06196e5ca2890c183666e4b76d22b74cd1b",
+  "fixes": [
+    {
+      "sha": "4c95b06196e5ca2890c183666e4b76d22b74cd1b",
+      "mergedAt": "2026-11-30T23:03:24-08:00",
+      "subject": "mobile-link: a parked link stays silent under load (lane hello, held rekey) (#69962)"
+    },
+    {
+      "sha": "6c000b99f2a9eccefb50847655f381a2e0550b54",
+      "mergedAt": "2026-12-01T06:56:45Z",
+      "subject": "acpmux: a new host ends the old host's running shells live, so tray times stop (#69998)"
+    },
+    {
+      "sha": "1cec498309f76ac4594408751f1936468f4f0c67",
+      "mergedAt": "2026-12-01T06:53:59Z",
+      "subject": "swift_parity: a key missing from a hand-added dump action is named, with every action that lacks it (#41094)"
+    },
+    {
+      "sha": "7956298ef7cf5a6f54b97092b927b85628f8fe36",
+      "mergedAt": "2026-11-30T22:21:54-08:00",
+      "subject": "acpmux: the stamp pool holds no test hook; usage_stats waits for its turn's read"
+    },
+    {
+      "sha": "7094672ad4e0270f5bb0ce764dc2cd9af0d39d46",
+      "mergedAt": "2026-11-30T22:21:54-08:00",
+      "subject": "cmux-tui: clear the 17 panic-ratchet hits #69337 and #69509 added"
+    },
+    {
+      "sha": "27ccec714f8b7226482428c5d23526dc47909d41",
+      "mergedAt": "2026-12-01T06:16:01Z",
+      "subject": "acpmux: copies of other machines' chats dropped by a bound are logged once a minute, not one line each (#70663)"
+    },
+    {
+      "sha": "737abdf2c6e320079db090779c5b4038a48ee8e2",
+      "mergedAt": "2026-12-01T06:07:17Z",
+      "subject": "cmux-relay: many relay connections on one client WebSocket (/v1/relay/mux) (#71009)"
+    },
+    {
+      "sha": "f8568fd00d0ba9934723194cc4c802c856297ae7",
+      "mergedAt": "2026-12-01T06:03:38Z",
+      "subject": "acpmux: a peer's closed chat past the bound is not announced, and a peer purge is its ids (#70850)"
+    },
+    {
+      "sha": "13c137993a97f85abfac9b35f9e98989a990434c",
+      "mergedAt": "2026-12-01T06:02:00Z",
+      "subject": "acpmux: ping held hub circuits on the busy keepalive period (#70488)"
+    },
+    {
+      "sha": "00469f125af14faed582cee50097369139daa6e5",
+      "mergedAt": "2026-12-01T06:00:53Z",
+      "subject": "cmux-remote: a refused handshake names its reason instead of closing the link (#70449)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T08:21:08Z",
+    "snapshot_id": "sh-5f00ee909657423ca28eb2b902019264",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46602527366): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5e2a555ace74f9e82417670899eede0d06ada752",
+    "image": "cloud-native-auto-4c95b061-46602527366-1",
+    "revision": "ci-46602527366-1",
+    "at": "2026-12-01T08:21:08Z"
+  },
+  "rolled_back": false
+}
