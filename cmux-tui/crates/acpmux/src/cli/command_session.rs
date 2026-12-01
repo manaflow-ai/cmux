@@ -96,6 +96,10 @@ pub enum SessionCmd {
         /// released). Default 12h.
         #[arg(long = "for", value_name = "DURATION")]
         hold_for: Option<String>,
+        /// With `--fleet`: the order its chats thaw in when it lifts, comma-separated entries
+        /// as in `--allow` (first match first, the rest after); default: the hold's own.
+        #[arg(long, value_delimiter = ',')]
+        thaw_order: Option<Vec<String>>,
     },
     /// Release a held session (`session hold`): it runs its next prompt as usual. With
     /// `--fleet`: lift the fleet hold.
@@ -114,10 +118,18 @@ pub enum SessionCmd {
     /// wait, or hand its work off. Reads FACTS (a JSON file, `-` for stdin: its host, how it
     /// died, what was tried, which hosts admit one more session) and prints one JSON step,
     /// `{"step": "restart"|"move"|"successor"|...}`. Runs nothing; the caller runs the step
-    /// (`session restart`, `session move`) and asks again on its next pass.
+    /// (`session restart`, `session move`) and asks again on its next pass. Name the session
+    /// (`HOST/NAME`) and this machine's hub fills what it knows first: whether its host is down
+    /// and since when, which peers answer, its row and how much of its chat the copy here keeps;
+    /// FACTS, when given, lie over those field by field. `--show-facts` prints both.
     Route {
+        /// The dead session, `HOST/NAME`.
+        session: Option<String>,
         #[arg(long, value_name = "FILE")]
-        facts: PathBuf,
+        facts: Option<PathBuf>,
+        /// Print `{facts, step}`: the facts the step was decided on, then the step.
+        #[arg(long)]
+        show_facts: bool,
     },
     /// Rename a session.
     Rename {
@@ -164,8 +176,9 @@ pub enum SessionCmd {
         /// conversation with its first prompt.
         #[arg(long)]
         harness: Option<String>,
-        /// The model the fork starts on (with --harness).
-        #[arg(long, short, requires = "harness")]
+        /// The model the fork runs, on --harness or the chat's own harness (MODEL or
+        /// HARNESS/MODEL). A model the harness does not list fails the fork.
+        #[arg(long, short)]
         model: Option<String>,
     },
     /// Change mode, model, a config option, or the permission policy: key=value.
@@ -202,8 +215,9 @@ pub enum SessionCmd {
     /// Move a chat between Local (this Mac), Cloud (stays in cmux Cloud) and AutoCloud (here
     /// while the Mac is up, in the Cloud while it sleeps), through Auto mode's fenced handoff. The
     /// person may make any move; a chat's own agent may move it off the Mac only while the
-    /// AutoCloud setting is on, and back to local never (the answer says needs_person and the
-    /// command). `cmux chat move SESSION --on PLACE` runs this.
+    /// AutoCloud setting is on, and back to local, also from the Cloud machine it runs on (else
+    /// the answer says needs_person and the command). `cmux chat move SESSION --on PLACE` runs
+    /// this.
     Place {
         session: String,
         /// local, cloud or auto (autocloud).
@@ -258,6 +272,9 @@ pub enum SessionCmd {
         #[arg(long)]
         after_turn: bool,
     },
+    /// Print a chat's last agent reply from the daemon's per-chat slot: no read of its log
+    /// (`hub/reply_slot.rs`). A reply ends at a tool call, a thought, a plan or a new prompt.
+    LastMessage(LastMessageArgs),
     /// Print the last raw events as JSON lines; -f keeps following.
     Tail {
         session: String,
@@ -442,6 +459,15 @@ pub struct SessionInboxOpts {
     /// Print that digest and change nothing.
     #[arg(long)]
     pub dry_run: bool,
+}
+
+/// `acpmux session last-message SESSION [-n N]`.
+#[derive(Args)]
+pub struct LastMessageArgs {
+    pub session: String,
+    /// How many replies, newest last (at most 8).
+    #[arg(long, short = 'n', default_value_t = 1)]
+    pub count: usize,
 }
 
 /// `acpmux session inbox NAME [--thread T [--mark-read]]`, flattened (`session_inbox.rs`).

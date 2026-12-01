@@ -222,3 +222,64 @@ fn a_no_is_reused_for_a_burst_only_so_a_name_that_starts_resolving_routes_the_ne
     assert_eq!(hung.reused("coderouter.cmux.internal", now + Duration::from_secs(9)), Some(false));
     assert_eq!(hung.reused("coderouter.cmux.internal", now + Duration::from_secs(11)), None);
 }
+
+/// The young machine's route wait is spent once per machine: a turn that fails after it waits for
+/// what is left, then none (app-chat-production 2026-11-27: the moved chat's "has no model route"
+/// took 20.8 s, a fresh 20 s wait minutes after the machine's route was first found missing).
+#[test]
+fn the_route_wait_runs_once_per_machine_not_per_turn() {
+    let first = Instant::now();
+    assert_eq!(wait_left(None, first, ROUTE_WAIT), ROUTE_WAIT);
+    assert_eq!(wait_left(Some(first), first, ROUTE_WAIT), ROUTE_WAIT);
+    assert_eq!(
+        wait_left(Some(first), first + Duration::from_secs(15), ROUTE_WAIT),
+        Duration::from_secs(5)
+    );
+    assert_eq!(
+        wait_left(Some(first), first + Duration::from_secs(150), ROUTE_WAIT),
+        Duration::ZERO
+    );
+    assert_eq!(wait_left(Some(first), first, Duration::ZERO), Duration::ZERO);
+
+    // The earliest "no" is kept; a "yes" clears it, so a later outage gets a whole wait again.
+    let later = first + Duration::from_secs(30);
+    assert_eq!(missing_from(None, false, first), Some(first));
+    assert_eq!(missing_from(Some(first), false, later), Some(first));
+    assert_eq!(missing_from(Some(first), true, later), None);
+    assert_eq!(missing_from(None, false, later), Some(later));
+}
+
+#[test]
+fn an_own_mode_claude_gets_no_pair_from_any_fill() {
+    let plane = validate(parse(BAKED)).unwrap();
+    let own = for_fill(plane.clone(), true);
+    assert!(!own.contains_key("ANTHROPIC_BASE_URL"));
+    assert!(!own.contains_key("ANTHROPIC_API_KEY"));
+    assert_eq!(own["OPENAI_BASE_URL"], "https://coderouter.cmux.internal/v1");
+    assert_eq!(own.len(), 3);
+    // The command fill adds only what is missing: an own-mode child gets no Claude pair.
+    let added = missing(&own, |_| false);
+    assert!(added.iter().all(|(k, _)| !CLAUDE_PAIR.contains(&k.as_str())));
+    assert_eq!(for_fill(plane.clone(), false), plane);
+}
+
+#[test]
+fn claude_chooses_own_from_the_pin_then_the_recorded_choice() {
+    assert!(chooses_own(None, Some("own\n")));
+    assert!(chooses_own(Some("own"), Some("team\n")));
+    assert!(chooses_own(Some(" own "), None));
+    assert!(!chooses_own(Some("team"), Some("own\n")));
+    assert!(!chooses_own(None, Some("team\n")));
+    assert!(!chooses_own(None, None));
+    assert!(!chooses_own(None, Some("")));
+    assert!(!chooses_own(Some(""), Some("ownish\n")));
+}
+
+#[test]
+fn same_host_ignores_the_path_not_the_host() {
+    assert!(same_host("https://coderouter.cmux.internal/", "https://coderouter.cmux.internal"));
+    assert!(same_host("https://coderouter.cmux.internal/v1", "https://CODEROUTER.cmux.internal"));
+    assert!(!same_host("https://other.example", "https://coderouter.cmux.internal"));
+    assert!(!same_host("http://coderouter.cmux.internal", "https://coderouter.cmux.internal"));
+    assert!(!same_host("https://", "https://"));
+}
