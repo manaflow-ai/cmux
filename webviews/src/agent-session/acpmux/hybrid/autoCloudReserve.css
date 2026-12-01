@@ -1,0 +1,39 @@
+/* Session Info's AutoCloud row (AutoCloudReserveRow.tsx): the reserve slider and the agents' live use under it. */
+.acpmux-autocloud-row {
+  align-items: flex-start;
+}
+.acpmux-autocloud-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step, 2px);
+}
+.acpmux-autocloud-head {
+  display: flex;
+  align-items: center;
+  gap: var(--grid-gap);
+  min-width: 0;
+}
+.acpmux-autocloud-track {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.acpmux-autocloud-track input[type="range"] {
+  inline-size: 100%;
+  margin: 0;
+  accent-color: var(--ds-accent, currentColor);
+}
+.acpmux-autocloud-row:not([data-on]) .acpmux-autocloud-track {
+  opacity: 0.5;
+}
+.acpmux-autocloud-row[data-over] .acpmux-autocloud-line {
+  color: var(--agent-warning, inherit);
+}
+.acpmux-autocloud-line {
+  color: var(--agent-muted);
+  font-size: var(--text-detail);
+  letter-spacing: var(--text-detail--letter-spacing);
+  overflow-wrap: anywhere;
+}
