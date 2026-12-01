@@ -136,6 +136,10 @@ import UIKit
                 "New Workspace toolbar button stayed disabled after setup answered: \(describeItems(in: window))")
         #expect(after.control?.isEnabled ?? true,
                 "New Workspace toolbar control stayed disabled after setup answered: \(describeItems(in: window))")
+        #expect(after.item.menu != nil,
+                "New Workspace toolbar button lost its long-press menu after enabling: \(describeItems(in: window))")
+        #expect(after.item.primaryAction != nil,
+                "New Workspace toolbar button lost its tap action after enabling: \(describeItems(in: window))")
 
         if let control = after.control {
             control.sendActions(for: .primaryActionTriggered)
