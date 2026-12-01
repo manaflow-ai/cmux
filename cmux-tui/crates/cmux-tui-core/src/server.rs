@@ -2842,26 +2842,8 @@ struct MutationRequest {
     expected_revision: Option<u64>,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-enum LayoutRequest {
-    Leaf {
-        #[serde(default)]
-        cwd: Option<String>,
-        #[serde(default)]
-        command: Option<Vec<String>>,
-    },
-    Split {
-        dir: String,
-        ratio: f32,
-        a: Box<LayoutRequest>,
-        b: Box<LayoutRequest>,
-    },
-    Stack {
-        panes: Vec<PaneId>,
-        expanded: PaneId,
-    },
-}
+mod layout_request;
+use layout_request::{LayoutRequest, layout_request_to_spec};
 
 #[derive(Serialize)]
 struct Response {
@@ -3180,29 +3162,6 @@ use connection_frame::{
     auth_token, constant_time_eq, handle_connection_frame, handle_request,
     handle_request_with_cancellation, pairing_request, zeroize_string,
 };
-
-fn layout_request_to_spec(layout: LayoutRequest) -> anyhow::Result<LayoutSpec> {
-    match layout {
-        LayoutRequest::Leaf { cwd, command } => {
-            Ok(LayoutSpec::Leaf(LayoutLeafSpec { cwd, command }))
-        }
-        LayoutRequest::Split { dir, ratio, a, b } => Ok(LayoutSpec::Split {
-            dir: parse_split_dir(&dir)?,
-            ratio,
-            a: Box::new(layout_request_to_spec(*a)?),
-            b: Box::new(layout_request_to_spec(*b)?),
-        }),
-        LayoutRequest::Stack { panes, expanded } => {
-            if panes.is_empty() {
-                anyhow::bail!("stack must contain at least one pane");
-            }
-            let Some(expanded_index) = panes.iter().position(|pane| *pane == expanded) else {
-                anyhow::bail!("stack expanded pane must be a member");
-            };
-            Ok(LayoutSpec::Stack { pane_count: panes.len(), expanded_index })
-        }
-    }
-}
 
 use tree_json::tree_delta_json;
 // Tests below `server` build trees through these; the daemon reaches them via `tree_wire`.
