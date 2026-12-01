@@ -414,6 +414,33 @@ fn a_prewarm_records_the_copied_folders_trust_before_it_warms() {
     assert!(chat.sent("acp.trust.set").is_empty());
 }
 
+/// An early prewarm names `workspace_key` instead of `surface` for an explicit folder so the agent
+/// can trust and start booting while the app creates the workspace and tab (`agent-session-prewarm-early-v1`).
+#[test]
+fn an_early_prewarm_warms_by_workspace_key_without_a_surface() {
+    let mut chat = connect("prewarm-early", AgentStartHost::OwnerCloud, false);
+    let early = json!({"cmd":"agent-session-prewarm","workspace_key":"chat-early-1",
+        "cwd":chat.cwd,"harness":"claude","vm_kind":"owner","trust_copied":true});
+    let warmed = chat.client.request(early);
+    assert_eq!(warmed["ok"], json!(true), "{warmed}");
+    assert_eq!(warmed["data"], json!({"accepted": true, "trusted": true}), "{warmed}");
+    let hints = chat.sent("_acpmux/prewarm");
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0]["params"]["workspaceId"], json!("chat-early-1"));
+    assert_eq!(hints[0]["params"]["cwd"], json!(chat.cwd));
+
+    // Rejects missing cwd, missing both surface and workspace_key, or both supplied together.
+    let no_cwd = json!({"cmd":"agent-session-prewarm","workspace_key":"chat-early-1",
+        "harness":"claude","vm_kind":"owner"});
+    assert_code(&chat.client.request(no_cwd), "agent_session.bad_request");
+    let neither = json!({"cmd":"agent-session-prewarm","cwd":chat.cwd,
+        "harness":"claude","vm_kind":"owner"});
+    assert_code(&chat.client.request(neither), "agent_session.bad_request");
+    let both = json!({"cmd":"agent-session-prewarm","surface":chat.surface,
+        "workspace_key":"chat-early-1","cwd":chat.cwd,"harness":"claude","vm_kind":"owner"});
+    assert_code(&chat.client.request(both), "agent_session.bad_request");
+}
+
 #[test]
 fn withdrawal_by_binding_reaches_only_the_owners_guest_without_a_bound_tab() {
     let bindings = json!([format!("saved-key:{}", "a".repeat(64))]);

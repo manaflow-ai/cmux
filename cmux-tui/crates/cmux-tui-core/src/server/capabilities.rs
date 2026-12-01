@@ -149,6 +149,10 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(
             agent_session_attach::agent_session_start::AGENT_SESSION_PREWARM_TRUST_CAPABILITY,
         );
+        // Before the chat tab exists, keyed by workspace_key for an explicit folder (agent_session_prewarm.rs).
+        capabilities.push(
+            agent_session_attach::agent_session_start::AGENT_SESSION_PREWARM_EARLY_CAPABILITY,
+        );
         // With no folder, the chat's own `~/chats/<id>` (agent_session_prewarm.rs).
         if agent_session_attach::chat_folder_prewarm_on() {
             capabilities.push(AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY);
