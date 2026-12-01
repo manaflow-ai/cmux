@@ -293,7 +293,10 @@ impl CursorSink for Overlay {
 enum Op {
     /// Put the tip at this point (global desktop points, top-left origin) and show it,
     /// z-ordered directly above `window_id` when set (hidden if occluded or off-screen).
-    Show { tip: Point, window_id: Option<u32> },
+    Show {
+        tip: Point,
+        window_id: Option<u32>,
+    },
     Hide,
 }
 
@@ -469,9 +472,12 @@ fn apply(op: Op) {
             }
             Op::Show { tip, window_id } => {
                 let placement = match window_id {
-                    Some(_) => {
-                        placement_for(tip, window_id, &cgwindows::on_screen(), std::process::id() as i32)
-                    }
+                    Some(_) => placement_for(
+                        tip,
+                        window_id,
+                        &cgwindows::on_screen(),
+                        std::process::id() as i32,
+                    ),
                     None => Placement::AlwaysOnTop,
                 };
                 if placement == Placement::Hidden {
@@ -498,7 +504,8 @@ fn apply(op: Op) {
                             let _: () = msg_send![p, setFrameOrigin: NsPoint { x, y }];
                             // NSWindowOrderingModeAbove = 1: right above the target window,
                             // behind any foreground window (like cmux) covering it.
-                            let _: () = msg_send![p, orderWindow: 1isize, relativeTo: window_id as isize];
+                            let _: () =
+                                msg_send![p, orderWindow: 1isize, relativeTo: window_id as isize];
                         }
                         Placement::AlwaysOnTop => {
                             // NSScreenSaverWindowLevel: above menus and full-screen apps.
