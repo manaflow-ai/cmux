@@ -62,7 +62,6 @@ import { harnessProfiles } from "../harnessProfiles";
 import { setStartModeSource } from "../startMode";
 import { setAttachmentView } from "../composerSettings";
 import { setStartRecoveryPreview } from "../startRecoveryPreview";
-import { setComputerUsePreviewControls } from "../computerUse/computerUsePreview";
 import { setPromptSurfaces } from "../surfaces/promptSurface";
 import { preparedMockTransport } from "../mockTransport";
 import { BridgeSocket } from "../bridgeSocket";
@@ -123,7 +122,6 @@ import type { ChatFind } from "../conversation/chatFind";
 import {
   forkRefusal,
   forkToTarget,
-  latestForkSeq,
   messageMenuSessionMatches,
   messageMenuTarget,
   openReportedImage,
@@ -288,7 +286,6 @@ export type PaneSnapshotArgs = {
   setLocalMachineName: React.Dispatch<React.SetStateAction<string | undefined>>;
   setAutoCloudStartKey: React.Dispatch<React.SetStateAction<string | undefined>>;
   setCloudMachineID: React.Dispatch<React.SetStateAction<string | undefined>>;
-  cloudMachineIDRef: React.RefObject<string | undefined>;
   setCloudRepositoryAvailable: React.Dispatch<React.SetStateAction<boolean>>;
   setCloudChatIdentity: React.Dispatch<React.SetStateAction<CloudChatIdentity | undefined>>;
   cloudIdentityBound: React.RefObject<boolean>;
@@ -483,7 +480,6 @@ export function paneSnapshotEffect({
   setLocalMachineName,
   setCloudMachineID,
   setAutoCloudStartKey,
-  cloudMachineIDRef,
   setCloudRepositoryAvailable,
   setCloudChatIdentity,
   cloudIdentityBound,
@@ -789,7 +785,7 @@ export function paneSnapshotEffect({
       // allowance, a signed-in account and an explicit pick; nothing creates a paid VM without one.
       setPromptSurfaces(on === true);
       setStartRecoveryPreview(on === true);
-      setComputerUsePreviewControls(on === true);
+      // Computer Use preview dragging/full-size/chip is on by default (no longer behind Labs).
       // Workflows no longer follow Advanced > Labs; only applyWorkflowLabs switches them.
     },
     applyLiveTree(on) {
@@ -2575,14 +2571,6 @@ export function paneSnapshotEffect({
             persist: persistSession,
             focus: () => focusComposer(),
           });
-        },
-        // Cloud's Try another approach is native-owned: it snapshots the machine, then asks the
-        // child acpmux to fork its latest transcript before opening a sibling. postNative, never
-        // callNative, which would pick this same page action again.
-        "chat.tryAnotherApproach": async ({ throughSeq }) => {
-          if (!cloudMachineIDRef.current || Number(throughSeq) !== latestForkSeq(snapshotRef.current?.rows ?? []))
-            return undefined;
-          return postNative("chat.tryAnotherApproach", { throughSeq: Number(throughSeq) });
         },
         // Edit and resend (cx-ncc.60): fork through the turn before the prompt, then send the edited
         // text with the prompt's attachments; the original chat is unchanged.

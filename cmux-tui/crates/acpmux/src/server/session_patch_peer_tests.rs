@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! A peer daemon's link gets row patches when it asks (`sessionChangedDelta: 2`), of the masked
 //! row (`peer_text.rs`); one that does not ask, as every link before this change, gets whole
 //! rows as before; and `_acpmux/session_resync` sends a row whole again with the next `rowSeq`.

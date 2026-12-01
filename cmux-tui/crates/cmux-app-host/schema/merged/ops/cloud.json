@@ -557,7 +557,7 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "06cef7c508952184"
+      "digest": "eee5fd726629e4e8"
     },
     "cloud.vm.agent_key_create": {
       "source": "local",
