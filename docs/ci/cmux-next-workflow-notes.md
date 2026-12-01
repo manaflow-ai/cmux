@@ -1228,8 +1228,13 @@ autoland re-runs once as infrastructure. The fleet's app compile (app-compile-fl
 the same outage.
 
 `tests/test_ci_cmux_next_compile_status.py` serves 530 from a local HTTP server to the real step and real curl.
-Its `UnboundedRetryDetector` fails on any `curl --retry-all-errors` in this workflow without a fixed bound, and on
-one that reads our own service (a cmux.com host) with a bound over 5 minutes.
+Its `UnboundedRetryDetector` fails on any retrying curl (any `--retry` but a literal 0) in this workflow, or in a
+scripts/cmux-next script it names, without a total bound, and on one that reads our own service (a cmux.com host)
+with a bound over 5 minutes. A total bound is `--retry-max-time N` with `--max-time M` (curl sleeps for no retry that
+would pass N, Retry-After included, and each attempt stops at M: at most N + M), or an outer `timeout N` or perl's
+alarm. A retry count with `--retry-delay` is none: a Retry-After header overrides the delay (a 503 with
+`Retry-After: 8` kept `--retry 2 --retry-delay 1 --max-time 1` busy 16 s). `RetryAfterBound` checks each shape
+against real curl and a local 503.
 
 ## note-83
 
@@ -5397,3 +5402,24 @@ A generated request carries its schema capability and the app refuses to send it
 leaves it out. A test's stand-in daemon that answered `set-viewport-pane-width` without `viewport-column-resize-v1`
 kept the daemon tests red on feat-cmux-next (#56679 generated the request, #69977 fixed the stand-in);
 check-daemon-capabilities.sh checks only the real daemon, so this checks the stand-ins.
+
+## note-same-tree-refill
+
+Above `same-tree-refill:` in `.github/workflows/cmux-next.yml`.
+
+DEFERRED_TREE_HAS_A_FILLER (cmux#51086). A pull request's daemon and scheme tiers wait on the publisher of
+their cmux-tui tree (the wait marker). On 2026-11-22 cmux#50471 (0d0b49cc, tree ca63fe36) deferred to run
+45060021944 while the rate limit hid its state; that run hung in a download, was cancelled, and its failed
+notify was refused on the spent quota, so nothing filled the pull request's `(same-tree)` status, and every
+re-run of the pull request's run deferred to it again. When the probe could not read the publisher
+(rate-limited) or read that it ended without publishing, it writes `tree_refill=1`, and this job of the pull
+request's own run takes the tier: it waits out the rate limit (up to an hour, on Linux), then starts the
+tree jobs (published), leaves a live publisher to finish, re-runs a publisher that ended unpublished once
+(attempt 3 is its last), or reports the tiers red. `scripts/ci/cmux_next_tree_refill.py`.
+
+## note-pool-token-pick
+
+The pool tokens (quota-goblin-9008/9009, leo-workspace gh-app-roles.json push.actions_secrets) are each their own installation
+hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it unseen (2026-11-29 20:40Z:
+932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or expired, is passed over; none left mints the routing
+App as before (scripts/ci/pool-token-pick.sh).
