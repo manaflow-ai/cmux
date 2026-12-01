@@ -50,7 +50,7 @@ class BudgetTable(unittest.TestCase):
                             {"g2g": [20.0, 30.0, 40.0]}, label="after", rev="abc")
         rows = rows_named(b)
         self.assertEqual([r["row"] for r in b["rows"]],
-                         ["Input", "Screen", "Capture", " Frame lead", " Gate wait", " Readback", "Encode", "Send", "Network", "Reassembly",
+                         ["Input", "Screen", " Draw", " Composite", "Capture", " Frame lead", " Gate wait", " Readback", "Encode", "Send", "Network", "Reassembly",
                           "Decode", "Present", "Total"])
         self.assertEqual(rows["Input"]["cmux"]["source"], "up + inject")
         self.assertEqual(sorted([rows["Input"]["cmux"]["p50"], rows["Input"]["cmux"]["p95"]]), [1.5, 3.5])
@@ -1380,6 +1380,35 @@ class LocalMac(unittest.TestCase):
         self.assertEqual(o.viewer.argv("true")[0], "ssh")
 
 
+class MarkerPresent(unittest.TestCase):
+    """--marker-present metal: every marker launch gets --metal (cmux and apple legs alike), the rig
+    passes it on, and each row says so; appkit, the default, leaves flags and rows as they were."""
+
+    def orchestrator(self, *extra):
+        a = vs.build_parser().parse_args(["run", "--host", "cmux20", "--viewer", "cmux17", "--host-ip", "10.0.0.2",
+                                          "--via", "ssh", *extra])
+        return vs.Orchestrator(a)
+
+    def rows(self, o):
+        out = io.StringIO()
+        o.out = None
+        with contextlib.redirect_stdout(out):
+            o.log({"stack": "cmux"})
+        return json.loads(out.getvalue())
+
+    def test_metal_adds_the_flag_and_records_it(self):
+        o = self.orchestrator("--marker-present", "metal")
+        self.assertEqual(o.marker_flags(["--tick", "--motion"]), ["--tick", "--motion", "--metal"])
+        self.assertEqual(o.marker_flags([]), ["--metal"])
+        self.assertIn("--metal", vs.MARKER_FLAGS)
+        self.assertEqual(self.rows(o)["marker_present"], "metal")
+
+    def test_appkit_is_the_default_and_unchanged(self):
+        o = self.orchestrator()
+        self.assertEqual(o.marker_flags(["--verbose"]), ["--verbose"])
+        self.assertNotIn("marker_present", self.rows(o))
+
+
 class ClockProbeDeadline(unittest.TestCase):
     """A clock probe at a silent-but-for-one-reply peer stops at --max-seconds, not after count misses."""
 
@@ -1690,6 +1719,40 @@ class HostEnv(unittest.TestCase):
     def test_other_names_are_refused(self):
         with self.assertRaises(ValueError):
             vs.checked_env(["CMUX_RD_TIMING_LOG=/tmp/x"])
+
+
+class ReachAdmissionTest(unittest.TestCase):
+    """A plain reach call's bound adds the driver host's fan-out admission (REACH_ADMIT_S): on 2026-11-29
+    every clock probe of the rate leg, parked behind its own clock-serve on the driver host, timed out at 80 s."""
+
+    def test_reach_run_bound_adds_admission(self):
+        seen = {}
+
+        def fake_run(argv, **kw):
+            seen["timeout"] = kw["timeout"]
+            return argparse.Namespace(returncode=0, stdout="ok\n", stderr="")
+
+        real = vs.subprocess.run
+        vs.subprocess.run = fake_run
+        try:
+            vs.Remote("cmux17", "reach").run("true", timeout=80)
+            self.assertEqual(seen["timeout"], 80 + vs.REACH_ADMIT_S)
+            vs.Remote("cmux17", "ssh").run("true", timeout=80)
+            self.assertEqual(seen["timeout"], 80)
+            self.assertEqual(vs.SpoolRemote("cmux17").admit_s, 0)
+        finally:
+            vs.subprocess.run = real
+
+    def test_readline_admission_only_before_first_line(self):
+        import queue
+        import time
+        proc = argparse.Namespace(lines=queue.Queue(), admit_s=0.4)
+        threading.Timer(0.2, proc.lines.put, ("first\n",)).start()
+        # The deadline is already past: only the admission wait lets the first line in.
+        self.assertEqual(vs.readline(proc, time.time() - 0.01), "first\n")
+        started = time.time()
+        self.assertIsNone(vs.readline(proc, time.time() + 0.05))
+        self.assertLess(time.time() - started, 0.3)
 
 
 if __name__ == "__main__":

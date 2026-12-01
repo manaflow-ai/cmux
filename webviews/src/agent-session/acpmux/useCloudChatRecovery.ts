@@ -6,6 +6,9 @@ import { useT } from "./i18n";
 
 type Props = {
   cloud?: CloudChatIdentity;
+  /// The machine a Resume wakes when the chat has no handshake identity yet (a chat opened while its
+  /// machine already slept): the app's paused link names it (cloudSleep.ts `cloudSleepingMachine`).
+  wakeMachine?: string;
   session?: string;
   active: boolean;
   recheck(): Promise<void>;
@@ -60,6 +63,7 @@ export async function beforeDeadline<T>(
 // `slow`, and Resume machine asks the machine to wake again while the reads continue.
 export function useCloudChatRecovery({
   cloud,
+  wakeMachine,
   session,
   active,
   recheck,
@@ -142,7 +146,16 @@ export function useCloudChatRecovery({
     // next one starts (`retry`): a slow machine is never a terminal resume failure, and a call that
     // never answers no longer stops the reads for good. The card reads again only while resuming.
     const read = async () => {
-      if (disposed || !identity || !active) return;
+      if (disposed || !active) return;
+      // A chat with no handshake identity yet (opened while its machine slept) woken by its paused
+      // link's machine (`wakeMachine`): no list read can name its machine, so the resume asks the pane
+      // to connect each second; the handshake then gives the identity and the reads above take over.
+      if (!identity) {
+        if (!resuming) return;
+        await beforeDeadline(recheck(), performance.now() + readMs, left.signal).catch(() => undefined);
+        retry();
+        return;
+      }
       if (resuming && lastReadRechecked) {
         goneReads = settledNow.current ? goneReads + 1 : 0;
         if (goneReads >= 2) {
@@ -202,7 +215,8 @@ export function useCloudChatRecovery({
   const resume = () => {
     // Past the slow bound a click wakes the machine again; the reads already running go on.
     const again = resuming && slow;
-    if (!cloud || (resuming && !again) || (resumeInFlight.current && !again)) return;
+    const machine = cloud?.id ?? wakeMachine;
+    if (!machine || (resuming && !again) || (resumeInFlight.current && !again)) return;
     resumeInFlight.current = true;
     setError(false);
     setChatGone(false);
@@ -210,7 +224,7 @@ export function useCloudChatRecovery({
     // Send the native call synchronously from the click: it consumes this gesture. The existing
     // attach path resumes this machine for either Cloud backend without opening another workspace.
     const attempt = ++resumeAttempt.current;
-    const action = postNative("cloudMachine.attach", { id: cloud.id });
+    const action = postNative("cloudMachine.attach", { id: machine });
     setResuming(true);
     void action.catch(() => {
       if (resumeAttempt.current === attempt) {
