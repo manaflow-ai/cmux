@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Which agent chats are large enough to run in a renderer apart from the one small chats share
 /// (`CEFOwnChatRenderer`): a chat of millions of events kept every small chat in its renderer waiting behind its
