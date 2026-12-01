@@ -474,7 +474,7 @@ check '[[ $status == 0 ]] && grep -qx "fallback=" "$TMP/gh-output"' "past the wi
 cp "$ROOT/scripts/ci/nightly_fallback_covers.py" "$TMP/src/scripts/ci/"
 # check-daemon-capabilities-fresh.py loads gen-daemon-capabilities.py since #57018 (base run 46008833629).
 cp "$ROOT/scripts/cmux-next/check-app-capability-references.py" "$ROOT/scripts/cmux-next/check-daemon-capabilities-fresh.py" \
-  "$ROOT/scripts/cmux-next/gen-daemon-capabilities.py" "$TMP/src/scripts/cmux-next/"
+  "$ROOT/scripts/cmux-next/gen-daemon-capabilities.py" "$ROOT/scripts/cmux-next/daemon_capability_needs.py" "$TMP/src/scripts/cmux-next/"
 pending
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "fallback=" "$TMP/gh-output" && grep -q "lacks .language-packs-v1." "$TMP/summary"' \
   "a fallback whose client lacks a capability the tip's app lists is dropped at resolve time"
