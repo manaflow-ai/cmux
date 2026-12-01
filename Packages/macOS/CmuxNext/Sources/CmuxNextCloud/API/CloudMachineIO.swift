@@ -61,7 +61,13 @@ public struct CloudMachineIO: Sendable {
     @concurrent static func run(_ binary: URL, arguments: [String], stdin: Data, timeout: Duration,
                                 work: BackgroundWork) async throws -> Data {
         try Task.checkCancellation()
-        let output = try await work.run(.userVisible, mayBlock: .files) { try TemporaryOutput() }
+        // The answer comes back over a pipe a reader thread drains while the child runs (a large answer cannot
+        // fill it and stall the child), so no call creates a file: a per-call temp file was ~420 FSEvents a minute.
+        let output = Pipe()
+        let outReader = output.fileHandleForReading, outWriter = output.fileHandleForWriting
+        _ = fcntl(outReader.fileDescriptor, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(outWriter.fileDescriptor, F_SETFD, FD_CLOEXEC)
+        let answer = PipeAnswer(outReader)
         let process = Process()
         process.executableURL = binary
         process.arguments = arguments
@@ -75,20 +81,21 @@ public struct CloudMachineIO: Sendable {
         // A child that exits before reading it all makes the write fail (EPIPE), never SIGPIPE the app.
         _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = input
-        process.standardOutput = output.handle
+        process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         // From here on only the child's lock touches the process.
         let child = Child(process)
         let status: Int32? = await withTaskCancellationHandler {
             await withTaskGroup(of: Int32?.self) { group in
+                answer.start()
                 group.addTask {
                     await withCheckedContinuation { (continuation: CheckedContinuation<Int32?, Never>) in
                         // Not started (cancelled first, or it could not start): nothing ran, and its exit
                         // handler is never set, so this is the one resume.
-                        guard child.launch(exited: { continuation.resume(returning: $0) }) else {
-                            continuation.resume(returning: nil)
-                            return
-                        }
+                        let launched = child.launch(exited: { continuation.resume(returning: $0) })
+                        // The child holds its own copy of the write end: closing ours gives the reader its EOF.
+                        try? outWriter.close()
+                        if !launched { continuation.resume(returning: nil) }
                     }
                 }
                 group.addTask {
@@ -115,10 +122,11 @@ public struct CloudMachineIO: Sendable {
             child.kill()
         }
         try? reader.close()
+        try? outWriter.close()
         guard child.started else { throw NoAnswer(dispatched: false) }
         try Task.checkCancellation()
         guard status != nil else { throw NoAnswer(dispatched: true) }
-        return try await work.run(.userVisible, mayBlock: .files) { output.contents() }
+        return try await work.run(.userVisible, mayBlock: .files) { answer.contents() }
     }
 
     /// Child environment with standard Homebrew / user tool directories appended to `PATH` when a
@@ -180,21 +188,32 @@ private final class Child: Sendable {
     }
 }
 
-/// An unlinked temp file for the child's stdout: a large answer cannot fill a pipe and stall it.
-private struct TemporaryOutput: Sendable {
-    let handle: FileHandle
+/// The child's stdout, drained on its own thread until EOF (the child's exit, or a kill, closes its end).
+private final class PipeAnswer: Sendable {
+    private let handle: FileHandle
+    private let data = Mutex(Data())
+    private let done = DispatchSemaphore(value: 0)
 
-    init() throws {
-        var template = Array((NSTemporaryDirectory() + "cmux-machine-io.XXXXXX").utf8CString)
-        let fd = mkstemp(&template)
-        guard fd >= 0 else { throw CloudMachineIO.NoAnswer(dispatched: false) }
-        template.withUnsafeBufferPointer { buffer in if let base = buffer.baseAddress { _ = unlink(base) } }
-        handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    init(_ handle: FileHandle) { self.handle = handle }
+
+    func start() {
+        let thread = Thread { [self] in
+            // concurrency-allow: on its own reader thread; EOF comes when the child exits or is killed
+            while let chunk = try? handle.read(upToCount: 65536), !chunk.isEmpty {
+                data.withLock { $0.append(chunk) }
+            }
+            try? handle.close()
+            done.signal()
+        }
+        thread.name = "cmux.cloud.machine-io.stdout"
+        thread.start()
     }
 
+    /// Waits for EOF (bounded: a grandchild holding the pipe open cannot hang the call), then the bytes read.
     func contents() -> Data {
-        // concurrency-allow: a local temp file read once after the child exited, on the BackgroundWork files lane (run)
-        (try? handle.seek(toOffset: 0)).flatMap { _ in try? handle.blockingReadToEnd() } ?? Data()
+        // concurrency-allow: bounded wait on the BackgroundWork files lane (run)
+        _ = done.wait(timeout: .now() + 5)
+        return data.withLock { $0 }
     }
 }
 
