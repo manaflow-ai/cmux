@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "build": "4675756871301",
+  "notes": "notes/4675756871301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 69855,
+      "title": "carrier ssh: pace the dial's key asks and honour a 429's Retry-After",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69855/hv-430a0085dee1-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
