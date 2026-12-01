@@ -141,7 +141,7 @@ final class FeedService {
         guard auth.isSignedIn else { throw FeedServiceError.signedOut }
         guard let route = FeedOwnerCall.Route(path: path) else { throw FeedServiceError.badReply }
         let auth = auth
-        return try FeedOwnerCall.read(try await FeedOwnerCall(baseURL: apiBaseURL, credential: { try await auth.tokens().access },
-                                                              team: team, configuration: auth.configuration, machineIO: auth.machineIO).send(route, body))
+        return try await FeedOwnerCall(baseURL: apiBaseURL, credential: { try await auth.tokens().access },
+                                       team: team, configuration: auth.configuration, machineIO: auth.machineIO).call(route, body)
     }
 }
