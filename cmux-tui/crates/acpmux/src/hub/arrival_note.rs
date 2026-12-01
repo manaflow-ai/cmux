@@ -10,16 +10,17 @@
 //! with". The "where you are" card (`agent_card.rs`) already says what the machine is at every
 //! spawn; this says that the chat just moved, from where, and what that means, once per arrival.
 //!
-//! A move writes `device` on both ends of the chat's log (`transfer_out` on the source,
-//! `transferred_in` here; `device_facts.rs`), and the log travels with the chat, so the note is
-//! built from the log alone: no protocol change, and any client that moves a chat (the app's
+//! The source names its device in its `transfer_begin` answer (the manifest every client hands
+//! the target), and the target writes it with its own on `transferred_in` (`fromDevice`,
+//! `device`; `device_facts.rs`), so the note is built from the log alone: one additive manifest
+//! field, and any client that moves a chat (the app's
 //! Move to Cloud, `acpmux session move`, an agent's `cmux chat move`, a place-menu move, AutoCloud)
 //! gets it. The note goes as a hidden `cmux-arrival` context block (`context_inventory::
 //! RULE_SOURCES`), never shown as the person's words; a mux `arrival_noted` record with the
 //! arrival's `transferId` marks it told, so a restart or a later prompt never tells it twice.
 //!
 //! Cost: nothing for a chat that never moved (ownership epoch 0). A moved chat reads its log's
-//! three kinds once per epoch per process (the kind index; the same keyed read the moved prompt
+//! two kinds once per epoch per process (the kind index; the same keyed read the moved prompt
 //! fence makes), then nothing until it moves again. `ACPMUX_ARRIVAL_NOTE=0` turns it off.
 
 use std::collections::HashMap;
@@ -56,12 +57,13 @@ fn on(value: Option<&str>) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Arrival {
     pub transfer_id: String,
-    /// The source's `transfer_out` device; none from a source older than this note.
+    /// The source's device (`transferred_in.fromDevice`); none from a source older than this
+    /// note, or a move from a dead machine's snapshot.
     pub from: Option<Device>,
 }
 
-/// The newest arrival in `records` (one log's `transfer_out`, `transferred_in` and
-/// `arrival_noted` records, in seq order) that no `arrival_noted` after it told.
+/// The newest arrival in `records` (one log's `transferred_in` and `arrival_noted` records, in
+/// seq order) that no `arrival_noted` after it told.
 pub(crate) fn untold(records: &[EventRecord]) -> Option<Arrival> {
     let at = records.iter().rposition(|r| r.kind == "transferred_in")?;
     let (landed, after) = records.get(at..)?.split_first()?;
@@ -69,13 +71,8 @@ pub(crate) fn untold(records: &[EventRecord]) -> Option<Arrival> {
         return None;
     }
     let transfer_id = landed.msg["transferId"].as_str().unwrap_or_default().to_owned();
-    // The source wrote its `transfer_out` with the same id before the bundle was cut.
-    let from = records
-        .iter()
-        .rev()
-        .filter(|r| r.kind == "transfer_out" && r.seq < landed.seq)
-        .find(|r| transfer_id.is_empty() || r.msg["transferId"].as_str() == Some(&transfer_id))
-        .and_then(|r| Device::of(&r.msg["device"]));
+    // The source named itself in its begin answer, the manifest this side kept.
+    let from = Device::of(&landed.msg["fromDevice"]);
     Some(Arrival { transfer_id, from })
 }
 
@@ -178,14 +175,10 @@ impl Hub {
         }
         let mut records = Vec::new();
         let read = crate::qos::off_worker(|| {
-            self.store.scan_kinds(
-                &session.id,
-                &["transfer_out", "transferred_in", NOTED],
-                &mut |r: EventRecord| {
-                    records.push(r);
-                    true
-                },
-            )
+            self.store.scan_kinds(&session.id, &["transferred_in", NOTED], &mut |r: EventRecord| {
+                records.push(r);
+                true
+            })
         });
         let mark = |table: &mut HashMap<String, u64>| {
             if table.len() >= MAX_CHECKED {

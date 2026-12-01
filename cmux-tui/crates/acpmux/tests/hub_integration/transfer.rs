@@ -1318,7 +1318,7 @@ async fn agent_said(c: &mut TestClient, id: &str) -> String {
 }
 
 /// A moved chat's agent is told where it landed, once per arrival (Leo, 2026-12-01: "thsi is the
-/// handoff state we need"): both ends of the log name their device, the first prompt there
+/// handoff state we need"): the arrival names both devices, the first prompt there
 /// carries a hidden note (the device it came from, this machine's system, CPU, RAM and disk, its
 /// working folder, what came along, how to move back), a later prompt does not, and the move
 /// back tells it again. The person's words stay as they were.
@@ -1337,12 +1337,12 @@ async fn a_moved_chats_agent_is_told_where_it_landed_once_per_arrival() {
     assert!(!agent_said(&mut a, &id).await.contains("just moved here"), "never moved yet");
 
     move_whole(&mut a, &mut b, &id, json!({"host": "b", "sessionId": id})).await;
-    let out = records(&mut b, &id, "transfer_out").await;
-    let device = &out.last().expect("the source's transfer_out travelled")["device"];
-    assert!(device["name"].as_str().is_some_and(|n| !n.is_empty()), "{out:?}");
-    assert!(device["arch"].as_str().is_some_and(|n| !n.is_empty()), "{out:?}");
     let landed = records(&mut b, &id, "transferred_in").await;
-    assert!(landed.last().is_some_and(|r| r["device"]["place"].is_string()), "{landed:?}");
+    let arrival = landed.last().expect("transferred_in");
+    let device = &arrival["fromDevice"];
+    assert!(device["name"].as_str().is_some_and(|n| !n.is_empty()), "{landed:?}");
+    assert!(device["arch"].as_str().is_some_and(|n| !n.is_empty()), "{landed:?}");
+    assert!(arrival["device"]["place"].is_string(), "{landed:?}");
 
     b.request(method::SESSION_PROMPT, prompt(&id, "p-where", "where are we")).await.unwrap();
     let said = agent_said(&mut b, &id).await;

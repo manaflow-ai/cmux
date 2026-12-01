@@ -39,31 +39,30 @@ fn facts() -> MachineFacts {
     }
 }
 
-/// The newest arrival not told yet, with the device its own move's `transfer_out` named; an
-/// aborted move's `transfer_out` is not taken for it, and a told arrival is not owed.
+/// The newest arrival not told yet, with the device its source named; a told arrival is not
+/// owed, and a later arrival (the move back) is owed again.
 #[test]
 fn the_owed_arrival_is_the_newest_untold_one_with_its_own_source() {
     assert_eq!(untold(&[]), None, "a chat that never moved owes nothing");
-    let log = vec![
-        record(3, "transfer_out", json!({"transferId": "t-aborted", "device": cloud()})),
-        record(5, "transfer_out", json!({"transferId": "t1", "device": mac()})),
-        record(6, "transferred_in", json!({"transferId": "t1"})),
-    ];
+    let log = vec![record(
+        6,
+        "transferred_in",
+        json!({"transferId": "t1", "fromDevice": mac(), "device": cloud()}),
+    )];
     let owed = untold(&log).unwrap();
     assert_eq!(owed.transfer_id, "t1");
     assert_eq!(owed.from, Some(mac()));
     let mut told = log.clone();
     told.push(record(9, NOTED, json!({"transferId": "t1"})));
     assert_eq!(untold(&told), None, "told once");
-    // Back the other way: a newer arrival after the told one is owed again.
-    told.push(record(12, "transfer_out", json!({"transferId": "t2", "device": cloud()})));
-    told.push(record(13, "transferred_in", json!({"transferId": "t2"})));
+    told.push(record(
+        13,
+        "transferred_in",
+        json!({"transferId": "t2", "fromDevice": cloud(), "device": mac()}),
+    ));
     assert_eq!(untold(&told).unwrap().from, Some(cloud()));
-    // A source older than the note wrote no device: still owed, from "another machine".
-    let old = vec![
-        record(1, "transfer_out", json!({"transferId": "t3"})),
-        record(2, "transferred_in", json!({"transferId": "t3"})),
-    ];
+    // A source older than the note named no device: still owed, from "another machine".
+    let old = vec![record(2, "transferred_in", json!({"transferId": "t3", "fromDevice": null}))];
     assert_eq!(untold(&old).unwrap().from, None);
 }
 

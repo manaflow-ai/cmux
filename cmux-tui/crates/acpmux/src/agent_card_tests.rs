@@ -142,7 +142,8 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
 fn every_harness_gets_the_card_with_this_machines_numbers() {
     let home = tempfile::tempdir().unwrap();
     let vcpus = std::thread::available_parallelism().unwrap().get();
-    let want = format!("This machine now: {vcpus} vCPU");
+    // The system, architecture and CPU model come first; the count after them.
+    let want = format!(" {vcpus} vCPU");
     let mut cfg = crate::config::Config::default();
     let claude = profile(json!({"kind":"claude-stdio","argv":["claude"]}));
     let codex = profile(json!({"argv":["codex","app-server"],
@@ -202,7 +203,10 @@ fn a_spawn_refreshes_stale_numbers_on_the_same_channel() {
     let text = parts[0].text.as_deref().unwrap();
     assert_ne!(text, stale);
     let vcpus = std::thread::available_parallelism().unwrap().get();
-    assert!(text.contains(&format!("This machine now: {vcpus} vCPU")), "{text}");
+    assert!(
+        text.contains("This machine now: ") && text.contains(&format!(" {vcpus} vCPU")),
+        "{text}"
+    );
     assert_eq!(parts[0].channel.as_deref(), Some(DEVELOPER_INSTRUCTIONS));
     assert!(!refresh(&mut parts, &env, Path::new("/"), false), "unchanged numbers: no rewrite");
     let mut none: Vec<ContextPart> = Vec::new();
