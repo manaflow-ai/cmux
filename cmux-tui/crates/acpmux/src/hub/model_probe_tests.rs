@@ -663,6 +663,12 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     h.record_probe_error("acme", "Gemini API key is missing or not configured.".into()).await;
     assert!(changes.try_recv().is_err(), "unchanged probe error should not re-announce");
 
+    // A different error announces again; repeating that one does not.
+    h.record_probe_error("acme", "Antigravity sign-in expired.".into()).await;
+    assert!(changes.try_recv().is_ok(), "changed probe error should announce");
+    h.record_probe_error("acme", "Antigravity sign-in expired.".into()).await;
+    assert!(changes.try_recv().is_err(), "unchanged updated probe error should not re-announce");
+
     // Clearing the error announces once and removes `probeError` from `models_catalog`.
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_ok(), "clearing probe error should announce");

@@ -555,6 +555,7 @@ impl Hub {
             self.note_start_level(session, &child, true);
             self.save_meta(session);
             let meta_now = session.meta();
+            self.clear_probe_error(&meta_now.harness).await;
             self.remember_models(&meta_now.harness, &meta_now);
             return Ok(child);
         }
@@ -709,7 +710,6 @@ impl Hub {
                 &meta.harness,
                 "ACP session/new authenticated the harness",
             );
-            self.clear_probe_error(&meta.harness).await;
             if had_history {
                 session.rehydrate.store(true, Ordering::SeqCst);
                 self.append(
@@ -745,6 +745,7 @@ impl Hub {
         self.note_start_level(session, &child, true);
         self.save_meta(session);
         let meta_now = session.meta();
+        self.clear_probe_error(&meta_now.harness).await;
         self.remember_models(&meta_now.harness, &meta_now);
         Ok(child)
     }

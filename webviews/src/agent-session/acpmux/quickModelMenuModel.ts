@@ -304,10 +304,11 @@ function geminiUnderCodex(tabs: QuickTab[]): QuickTab[] {
 }
 
 /// The route a family's tab opens on: the chat's own when it runs this family and can start, else
-/// the one picked last in it that lists models and can start (lastPick.ts), else the first that does
-/// (Antigravity in the Gemini tab while Gemini CLI fails its probe, not signed in), else the route the tab is named for while the chat's own is missing here
-/// (Antigravity in the Antigravity tab when neither it nor Gemini CLI is installed), else the chat's own,
-/// else the first.
+/// the one picked last in it that lists models and can start (lastPick.ts, preferring working
+/// Antigravity over legacy Gemini CLI in the Gemini/Antigravity tab even before Gemini CLI's probe
+/// fails), else the first preferred route that lists models, else the first route that lists models,
+/// else the route the tab is named for while the chat's own is missing here (Antigravity in the
+/// Antigravity tab when neither it nor Gemini CLI is installed), else the chat's own, else the first.
 export function leadRoute(tab: QuickTab, running: string | undefined): QuickFamily {
   const listsModels = (route: QuickFamily) =>
     !route.launch &&
