@@ -29,6 +29,49 @@ struct CloudSetupTests {
         })
     }
 
+    /// cmux#69377: the machines' login reads run at once, so a start no login serves shows Set up Cloud after one round
+    /// trip, not one per machine; each read still counts.
+    @Test func machineLoginReadsRunTogether() async {
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        setup.claudeMachines = { ["a", "b", "c"].map { CloudMachine(id: $0) } }
+        var inFlight = 0, most = 0
+        setup.readClaudeMachineLogin = { id in
+            inFlight += 1
+            most = max(most, inFlight)
+            try? await Task.sleep(for: .milliseconds(50))
+            inFlight -= 1
+            return id != "b"
+        }
+        #expect(await setup.readyClaudeMachines() == ["a", "c"])
+        #expect(most == 3)
+    }
+
+    /// cmux#69377: the picker's legacy `cloud.setupState` and a start read one readiness: a Claude login on one of the
+    /// person's machines makes Claude ready for both, and no connection, login or gateway makes it not ready for both.
+    @Test func servingIsTheStartsReadiness() async {
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        setup.claudeMachines = { [CloudMachine(id: "signed-in")] }
+        var signedIn = true
+        setup.readClaudeMachineLogin = { _ in signedIn }
+        #expect(await setup.serving() == ["claude": true, "codex": false])
+        signedIn = false
+        #expect(await setup.serving() == ["claude": false, "codex": false])
+        #expect(await setup.refusal(harness: "claude", model: nil)?.family == "claude")
+    }
+
+    /// A Cloud Claude start goes on the machine's own login (`.claudeMachineLogin`, the app's `.own` start) only when that
+    /// machine's live sign-in check passed: no live login, no `.own`, so no launch without a model route (2026-11-29).
+    @Test func onlyALiveClaudeLoginChoosesTheMachineLogin() async {
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        #expect(await setup.launchReadiness(harness: "claude", model: nil, readyClaude: true).choice == .claudeMachineLogin)
+        #expect(await setup.launchReadiness(harness: "claude", model: nil, readyClaude: false).choice != .claudeMachineLogin)
+        setup.claudeMachines = { [CloudMachine(id: "vm_1")] }
+        setup.readClaudeMachineLogin = { _ in false }
+        #expect(await setup.readyClaudeMachines(machine: "vm_1").isEmpty)
+        setup.readClaudeMachineLogin = { _ in true }
+        #expect(await setup.readyClaudeMachines(machine: "vm_1") == ["vm_1"])
+    }
+
     @Test func onlyLiveOwnerLoginsInTheSelectedEnvironmentAreReady() async {
         let setup = CloudSetup(read: { .init(personal: [], organization: []) })
         var wrong = CloudMachine(id: "wrong")
@@ -56,6 +99,19 @@ struct CloudSetupTests {
         setup.openConnectionSettings = { _, _, _, _, _ in Issue.record("an existing login must skip Settings") }
         #expect(await setup.setUp(.setUpClaude, family: "claude", environment: "env_b")
                 == .init(machine: "right", usesMachineLogin: true, environment: "env_b", bindsEnvironment: true))
+    }
+
+    @Test func servedWithoutPinnedMachineNeverProbesRunningMachines() async {
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        setup.claudeMachines = { [CloudMachine(id: "vm_a"), CloudMachine(id: "vm_b")] }
+        var probed: [String] = []
+        setup.readMachineLogin = { id, agent in
+            probed.append("\(id):\(agent)")
+            return true
+        }
+        let state = await setup.served()
+        #expect(probed.isEmpty)
+        #expect(state.families["claude"] == false)
     }
 
     @Test func aSavedClaudeTokenFromTheCLIServesACloudStart() async throws {
@@ -171,6 +227,16 @@ struct CloudSetupTests {
     @Test func aPersonalConnectionServingTheFamilyStarts() async {
         let connections = Connections(.init(personal: [.init(id: "claude-login", families: ["claude"])], organization: []))
         #expect(await setup(connections).decide(harness: "claude", model: "claude-opus-5-5") == .start)
+    }
+
+    /// A spare's home warm carries no credential, so it is skipped for a person whose home chat launches on their own
+    /// connection (its agent would never be taken); the organization's key or no read leaves it on.
+    @Test func aHomeChatOnTheOwnersConnectionSkipsTheUncredentialedWarm() async {
+        let own = Connections(.init(personal: [.init(id: "claude-login", families: ["claude"])], organization: []))
+        #expect(await setup(own).homeChatCarriesConnection())
+        let team = Connections(.init(personal: [], organization: CloudSetup.Snapshot.organization(keys: [("claude", true)])))
+        #expect(await !setup(team).homeChatCarriesConnection())
+        #expect(await !CloudSetup().homeChatCarriesConnection())
     }
 
     @Test func noConnectionShowsSetUpNamingTheModel() async {
