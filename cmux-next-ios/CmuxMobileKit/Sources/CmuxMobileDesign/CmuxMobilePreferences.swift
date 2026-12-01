@@ -42,6 +42,17 @@ public enum CmuxMobilePreferences {
         /// Developer switch: how the dock's preview card becomes the page at the lift
         /// (`TabsKitQuickSlideLanding`'s raw values): `snapshot`, `early`, `live`.
         public static let quickSlideLanding = "devswitch.tabs.quickSlideLanding"
+        /// Settings → Advanced → Site Monograms on Tab Cards (taste prototype, off by default): a
+        /// browser card with no picture yet shows its site's letter on the site's hue, not the globe.
+        public static let tabCardMonograms = "cmuxMobile.settings.tabCardMonograms"
+        /// Settings → Advanced → Keep Sends While Offline (off by default until tested on a real
+        /// phone): a chat send made with the Mac out of reach is kept on this phone, across an
+        /// app kill, and goes once, in order, when any link is back, instead of coming back to the
+        /// composer after 30 s (Leo, 2026-12-01: "you can just type and you can just send").
+        public static let keepSendsOffline = "cmuxMobile.settings.keepSendsOffline"
+        /// Settings → Needs You Look (the Mac's `notifications.attention.mark`, the same values):
+        /// `badge` (default) or `glow`, a waiting workspace row that glows until it is opened.
+        public static let attentionMark = "cmuxMobile.settings.attentionMark"
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.
         public static let hiddenMenuItems = "cmuxMobile.settings.hiddenMenuItems"
         /// Developer switch `shell.toolbarPlacement`: where a workspace's chrome sits around its top
@@ -85,6 +96,11 @@ public enum CmuxMobilePreferences {
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
         defaults.object(forKey: Key.horizontalTabs) == nil ? defaultHorizontalTabs : defaults.bool(forKey: Key.horizontalTabs)
     }
+    public static let defaultTabCardMonograms = false
+    public static let defaultKeepSendsOffline = false
+    /// Off until Leo picks it up (2026-11-24: "don't unilaterally MERGE ui stuff yet ... having people be able to
+    /// easily toggle" it).
+    public static let defaultSwipeDownCollapsesComposer = false
     /// `FollowUpBehavior.steer.rawValue`: a message sent while the agent works
     /// interrupts it instead of waiting for the turn to end.
     public static let steerFollowUp = "steer"
@@ -167,6 +183,16 @@ public enum CmuxMobilePreferences {
     /// `FollowUpBehavior.queue.rawValue`.
     public static let queueFollowUp = "queue"
 
+    /// Whether browser cards with no picture show the site monogram (off by default).
+    public static func tabCardMonograms(_ defaults: UserDefaults = .standard) -> Bool {
+        // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
+        defaults.object(forKey: Key.tabCardMonograms) == nil ? defaultTabCardMonograms : defaults.bool(forKey: Key.tabCardMonograms)
+    }
+
+    /// Whether chat sends are kept while the Mac is out of reach (off by default).
+    public static func keepSendsOffline(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: Key.keepSendsOffline) == nil ? defaultKeepSendsOffline : defaults.bool(forKey: Key.keepSendsOffline)
+    }
     public static func compactWorkspaceList(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: Key.compactWorkspaceList)
     }
