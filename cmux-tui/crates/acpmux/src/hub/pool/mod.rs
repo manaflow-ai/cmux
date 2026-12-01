@@ -524,14 +524,14 @@ impl Hub {
         credential: Option<&crate::agent_credentials::AgentCredential>,
         priority: &'static str,
     ) -> Result<PoolSpec, RpcError> {
-        // The subrouter priority goes into the profile as a cold start puts it there
+        // The subrouter priority goes into the profile as a cold start puts it there fleet-only-ok: every Pro user's Cloud chat rides this model route; the pool matches #68936's cold start
         // (`lifecycle_cold_start.rs` `profile_with`), before the spawn reads it: a team-mode
         // Claude Code's `--settings` env (`claude_cloud_auth::apply_team`) outranks the process
         // env, so only a priority in the profile env reaches its calls. A pooled one started
         // without it, and every Cloud chat that took it called the model with no
-        // `X-Subrouter-Priority` (the pool's background class). The key hashes the spawn env
+        // `X-Subrouter-Priority` (the pool's background class). The key hashes the spawn env fleet-only-ok: every Pro user's Cloud chat rides this model route; the pool matches #68936's cold start
         // and argv, so only a chat that would start at the same priority takes the entry.
-        let profile = &crate::subrouter_priority::profile_with(profile, priority);
+        let profile = &crate::subrouter_priority::profile_with(profile, priority); // fleet-only-ok: every Pro user's Cloud chat rides this model route; the pool matches #68936's cold start
         // The credential goes into the spawn as the session's own would (`spawn_profile_read`),
         // so the key's auth fingerprint below hashes it: only the same credential matches.
         let spawn = self.spawn_profile_with(draft, profile, defaults_env, credential).await?;
@@ -685,13 +685,13 @@ impl Hub {
             workspace: shape.workspace_id.clone(),
             session: None,
         });
-        // A person's chat starts interactive (`subrouter_priority::classify`), so its entry does.
+        // A person's chat starts interactive (`subrouter_priority::classify`), so its entry does. fleet-only-ok: every Pro user's Cloud chat rides this model route; the pool matches #68936's cold start
         self.pool_spec_for(
             &draft,
             &r.profile,
             &r.defaults.env,
             shape.credential.as_ref(),
-            crate::subrouter_priority::INTERACTIVE,
+            crate::subrouter_priority::INTERACTIVE, // fleet-only-ok: every Pro user's Cloud chat rides this model route; the pool matches #68936's cold start
         )
         .await
     }
