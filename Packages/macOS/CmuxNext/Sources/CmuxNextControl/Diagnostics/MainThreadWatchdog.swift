@@ -247,7 +247,7 @@ public final class MainThreadWatchdog: Sendable {
 
     /// The hang-file counters `perf.hangs` and `debug.hangs` add to their counters: hang files skipped for host
     /// load, and the recorder's files, bytes, symbolications and queue CPU since launch (zeros with no recorder).
-    public var hangFileCounters: [String: JSONValue] {
+    var hangFileCounters: [String: JSONValue] {
         let recorder = episodes?.counters ?? HangEpisodeRecorder.Counters()
         return [
             "host_load_hang_files_skipped": JSONValue(Int(clamping: hostLoadHangFilesSkipped)),
