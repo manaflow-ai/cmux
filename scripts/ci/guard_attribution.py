@@ -67,7 +67,6 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import glaeda_log  # noqa: E402
 import pr_status  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -586,9 +585,7 @@ class GitHub:
         return self.job_log_for_id(job["id"]) if job else ""
 
     def job_log_for_id(self, job_id: int) -> str:
-        kept = glaeda_log.cached_job_log(self.repo, job_id)  # this host's glaeda-gh kept it: no API call
-        return kept if kept is not None else str(
-            self.request("GET", f"repos/{self.repo}/actions/jobs/{job_id}/logs", text=True))
+        return str(self.request("GET", f"repos/{self.repo}/actions/jobs/{job_id}/logs", text=True))
 
     def failed_log(self, run_id: int, *, run_attempt: int | None = None,
                    job_name: str | None = None) -> str:

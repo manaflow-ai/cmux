@@ -1,4 +1,3 @@
-import CmuxEgress
 import CryptoKit
 public import Foundation
 
@@ -27,43 +26,8 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
     /// keeps them equal). The agent pane has its own override (`CMUX_NEXT_AGENT_PANE_DEV_URL`); an
     /// app page is never served from it.
     static let pageIDs: Set<String> = [
-        "cmux.apps",
-        "cmux.artifacts",
-        "cmux.bookmarks",
-        "cmux.changelog",
-        "cmux.chief-inspector",
-        "cmux.chief-usage",
-        "cmux.chief-views",
-        "cmux.cloud",
-        "cmux.cloud-progress",
-        "cmux.cookie-import",
-        "cmux.debug-settings",
-        "cmux.diff",
-        "cmux.editor",
-        "cmux.feed",
-        "cmux.forum",
-        "cmux.files",
-        "cmux.github",
-        "cmux.glass-parity",
-        "cmux.group-editor",
-        "cmux.history",
-        "cmux.home-channels",
-        "cmux.icon-picker",
-        "cmux.keybindings",
-        "cmux.markdown",
-        "cmux.onboarding",
-        "cmux.passwords",
-        "cmux.server-cards",
-        "cmux.settings",
-        "cmux.sidebar-chats",
-        "cmux.setup-card",
-        "cmux.stash",
-        "cmux.stats",
-        "cmux.task-manager",
-        "cmux.tasks",
-        "cmux.site-settings",
-        "cmux.site-data",
-        "cmux.certificate",
+        "cmux.apps", "cmux.artifacts", "cmux.changelog", "cmux.chief-inspector", "cmux.chief-usage", "cmux.chief-views", "cmux.cloud", "cmux.coderouter", "cmux.debug-settings", "cmux.diff", "cmux.editor", "cmux.files", "cmux.github", "cmux.history", "cmux.home-channels",
+        "cmux.icon-picker", "cmux.import-history", "cmux.keybindings", "cmux.markdown", "cmux.mobile-pairing", "cmux.passwords", "cmux.settings", "cmux.stats",
     ]
 
     /// The agent chat's page host (`cmux.agent`), which the server serves at `/agent-pane/` (the
@@ -139,20 +103,6 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         return URL(string: base + path + query)
     }
 
-    /// Whether `request` is `page`'s document (its root or its entry), the request a dev server
-    /// must answer with HTML.
-    static func isDocument(_ request: URL, page: PageDescriptor) -> Bool {
-        let components = request.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        return components.isEmpty || components == [page.entry]
-    }
-
-    /// Whether `contentType` (a `Content-Type` value) is HTML. A document answer that is not (a
-    /// proxy's text error, a missing type) is not used: drawn as text it showed the page's source.
-    public static func isHTML(_ contentType: String?) -> Bool {
-        guard let essence = contentType?.split(separator: ";", maxSplits: 1).first else { return false }
-        return essence.trimmingCharacters(in: .whitespaces).lowercased() == "text/html"
-    }
-
     /// The page's policy plus the server: the Vite client's HMR socket and its reconnect ping.
     func csp(for page: PageDescriptor) -> PageCSP {
         var csp = page.csp
@@ -200,7 +150,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
 
     /// Sends `request` (``request(for:)``).
     @concurrent public static func fetch(_ request: URLRequest) async -> (Data, HTTPURLResponse)? {
-        guard let (data, response) = try? await CmuxEgress.shared(site: "CmuxNextPages.PageDevServer").data(for: request),
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse else { return nil }
         return (data, http)
     }

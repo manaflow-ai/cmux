@@ -25,14 +25,14 @@ final class BrowserTitleAttention {
             (seen[key], marked) = (nil, [])
             return false
         }
-        guard !selected, !tab.titleText.isEmpty else {
+        guard !selected, !tab.title.isEmpty else {
             if selected { marked.remove(key) }
             seen[key] = nil
             return marked.contains(key)
         }
-        if let last = seen[key], last.url == tab.url, last.title != tab.titleText,
+        if let last = seen[key], last.url == tab.url, last.title != tab.title,
            cache.existingBrowser(key)?.tab.state.isLoading != true { marked.insert(key) }
-        seen[key] = (tab.url, tab.titleText)
+        seen[key] = (tab.url, tab.title)
         return marked.contains(key)
     }
 

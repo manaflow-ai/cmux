@@ -1,4 +1,3 @@
-import CmuxEgress
 public import Foundation
 import Network
 import CmuxNextCompat
@@ -11,26 +10,24 @@ public nonisolated final class RemoteRdLoopbackCarrier: RemoteRdByteCarrier {
 
     public init(endpoint: RemoteRdLoopbackEndpoint) {
         let port = NWEndpoint.Port(rawValue: endpoint.port) ?? .any
-        connection = CmuxEgress.connection(host: NWEndpoint.Host.ipv4(.loopback), port: port, using: .tcp, site: "CmuxNextRemoteView.RemoteRdLoopbackCarrier")
+        connection = NWConnection(host: NWEndpoint.Host.ipv4(.loopback), port: port, using: .tcp)
     }
 
     public func start(queue: DispatchQueue, events: @escaping @Sendable (RemoteRdCarrierEvent) -> Void) {
-        handler.store(events)
+        handler.withLock { $0 = events }
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             switch state {
             case .ready:
                 emit(.ready)
                 receiveNext()
-            case let .failed(error):
-                emit(.closed(reason: "loopback connection failed: \(error)"))
-            case .cancelled:
-                emit(.closed(reason: "loopback connection cancelled"))
-            case let .waiting(error):
+            case .failed, .cancelled:
+                emit(.closed)
+            case .waiting:
                 // A loopback host that refuses the connection (no listener)
                 // only makes the connection wait for a path change that never
                 // comes: end the session so the viewer says why (cx-erey).
-                emit(.closed(reason: "loopback host refused the connection: \(error)"))
+                emit(.closed)
             default:
                 break
             }
@@ -40,28 +37,26 @@ public nonisolated final class RemoteRdLoopbackCarrier: RemoteRdByteCarrier {
 
     public func send(_ bytes: Data) {
         connection.send(content: bytes, completion: .contentProcessed { [weak self] error in
-            guard let error else { return }
-            self?.emit(.closed(reason: "loopback send failed: \(error)"))
+            guard error != nil else { return }
+            self?.emit(.closed)
         })
     }
 
     public func cancel() {
-        handler.store(nil)
+        handler.withLock { $0 = nil }
         connection.cancel()
     }
 
     private func emit(_ event: RemoteRdCarrierEvent) {
-        handler.load()?(event)
+        handler.withLock { $0 }?(event)
     }
 
     private func receiveNext() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if let data, !data.isEmpty { emit(.data(data)) }
-            if let error {
-                emit(.closed(reason: "loopback receive failed: \(error)"))
-            } else if isComplete {
-                emit(.closed(reason: "loopback host ended the stream"))
+            if isComplete || error != nil {
+                emit(.closed)
             } else {
                 receiveNext()
             }

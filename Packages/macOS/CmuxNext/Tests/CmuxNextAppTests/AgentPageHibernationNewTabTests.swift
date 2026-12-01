@@ -36,7 +36,7 @@ struct AgentPageHibernationNewTabTests {
         let context = context ?? AgentPaneNewTab(kind: .agent, cwd: "/tmp/hibernation-newtab")
         rig.tabs.newTabPages[key] = (context, NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in }))
         let view = try #require(rig.tabs.view(for: key))
-        rig.hibernation.pages.pageBuilt(key)
+        rig.hibernation.pageBuilt(key)
         return view
     }
 
@@ -156,15 +156,13 @@ struct AgentPageHibernationNewTabTests {
         #expect(rig.displaced.isEmpty)
     }
 
-    /// The New Tab cap leaves chats to their own rule: a hidden idle chat goes by default (IdleChatReleaseTests).
-    @Test func hiddenIdleChatsFollowTheirOwnReleaseNotTheNewTabCap() async throws {
+    @Test func hiddenChatsRetainTheirExistingDefaultEvenUnderMemoryPressure() throws {
         let rig = rig()
         defer { rig.window.closeAfterTest() }
-        _ = try rig.hiddenChat("tab_chat", session: "same-session")
+        let chat = try rig.hiddenChat("tab_chat", session: "same-session")
         rig.hibernation.update(setting: .fallback, pressure: .critical)
-        #expect(!rig.hibernation.pages.newTabIsExcess("tab_chat"))
         rig.advance(minutes: 120)
-        await rig.settle { rig.tabs.existingView("tab_chat") == nil }
-        #expect(rig.tabs.existingView("tab_chat") == nil, "a hidden idle chat kept its page by default")
+        #expect(rig.tabs.existingView("tab_chat") === chat)
+        #expect(rig.hibernation.keepsPage("tab_chat") == .keepsState)
     }
 }

@@ -1,14 +1,11 @@
 // cx-ae9eb: the model rail listed a harness this Mac's acpmux found signed out like any other, so a
 // pick started a chat that failed on its first turn ("authentication failed"). At the composer's
 // boundary: the real catalog and compact picker, and what the pane sends. A signed-out harness's
-// tab offers Log In (its login command) in place of its models; a search lists them, and a pick of
-// one signs in before any chat starts on it (harnessSetup.ts).
+// tab offers Log In (its login command) in place of its models, and no pick or search reaches them.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
-import { until } from "./support/until";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -76,8 +73,12 @@ afterEach(() => {
   dom.window.localStorage.clear();
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 type Sent = { method: "model" | "harness" | "effort"; value: string };
@@ -249,10 +250,7 @@ test("a signed-out harness offers its own Log In alone, never credits or a key t
   const card = dom.window.document.querySelector<HTMLElement>(".acpmux-cols-card");
   expect(card, "the account card").not.toBeNull();
   const labels = [
-    // The card is its own popover beside the menu (cmux#66084), so its rows sit outside .acpmux-cols.
-    ...dom.window.document.querySelectorAll<HTMLElement>(
-      ".acpmux-cols .acpmux-cols-row, .acpmux-cols button, .acpmux-cols-card .acpmux-cols-row, .acpmux-cols-card button",
-    ),
+    ...dom.window.document.querySelectorAll<HTMLElement>(".acpmux-cols .acpmux-cols-row, .acpmux-cols button"),
   ].map((item) => item.textContent);
   expect(labels).toContain("Log In");
   expect(labels).toContain(`Sign in to ${codex.name}…`);
@@ -263,17 +261,10 @@ test("a signed-out harness offers its own Log In alone, never credits or a key t
   expect(sent).toEqual([]);
 });
 
-// Lawrence 2026-11-07 ("search for any model ... it needs to 'just work'"): a search lists a
-// signed-out harness's models too, after the ready ones and marked Signed out, and a pick of one
-// opens its login (the pick's own gesture) and starts no chat until it is signed in.
-test("a search lists a signed-out harness's models after the ready ones, and a pick signs in first", async () => {
-  const logins: string[] = [];
+test("a search never lists a signed-out harness's models", async () => {
   const { sent } = await mount({
     harness: "claude",
-    signIn: {
-      signedOut: { codex: "codex login" },
-      logIn: (harness, login) => void logins.push(`${harness}: ${login}`),
-    },
+    signIn: { signedOut: { codex: "codex login" }, logIn: () => undefined },
   });
   await act(async () => {
     openQuickPicker();
@@ -284,24 +275,14 @@ test("a search lists a signed-out harness's models after the ready ones, and a p
     setValue.call(input, "gpt");
     input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   });
-  // A signed-out row says so in its description (its tooltip is the name alone); only Codex is signed out here.
-  const codexRows = modelRows().filter((row) => row.getAttribute("aria-description") === "Signed out");
-  expect(codexRows.length).toBeGreaterThan(0);
-  const headings = [...dom.window.document.querySelectorAll(".acpmux-cols .acpmux-cols-group")].map(
-    (heading) => heading.textContent,
-  );
-  // Its heading says a pick signs in first.
-  expect(headings).toContain("CodexSigned out");
-  // Other providers can offer GPT models; those that are ready come first.
-  if (headings.length > 1) expect(headings[0]).not.toBe("CodexSigned out");
-  await act(async () => codexRows[0]!.click());
-  await until(
-    () => logins.length > 0,
-    () => act(async () => {}),
-  );
-  expect(logins).toEqual(["codex: codex login"]);
+  // Other providers can offer GPT models; none of these results may come from signed-out Codex.
+  expect(modelRows().length).toBeGreaterThan(0);
+  // A searched row's title is its name, its harness, then its provider ("GPT 5.3 Codex" is a model).
+  expect(modelRows().every((row) => row.title.split(" · ")[1] !== "Codex")).toBe(true);
+  const headings = [...dom.window.document.querySelectorAll(".acpmux-cols .acpmux-cols-group")];
+  expect(headings.length).toBeGreaterThan(0);
+  expect(headings.map((heading) => heading.textContent)).not.toContain("Codex");
   expect(sent).toEqual([]);
-  (await import("../src/agent-session/acpmux/harnessSetup")).resetHarnessSetupForTests();
 });
 
 // Review of #20692: a chat already running on a harness keeps its models (a stale or wrong row
@@ -316,13 +297,10 @@ test("the running chat's own harness keeps its models", async () => {
   await act(async () => {
     openQuickPicker();
   });
-  // A started chat opens the shared picker, rail and all (cmux#55750); its own harness's tab still
-  // lists its models, never Log In in their place.
-  const codex = tabFor("Codex");
-  expect(codex, "the running harness's rail tab").toBeDefined();
-  expect(codex!.getAttribute("aria-selected")).toBe("true");
+  // A started chat's harness is fixed: its menu has no rail, only that harness's models.
+  expect(dom.window.document.querySelector(".acpmux-quick-rail")).toBeNull();
   expect(modelRows().length).toBeGreaterThan(0);
-  expect(columnRows().map((row) => row.textContent)).not.toContain("Log In");
+  expect(dom.window.document.querySelector(".acpmux-quick-menu")?.textContent).not.toContain("Log In");
 });
 
 test("Starred lists no model of a signed-out harness", async () => {

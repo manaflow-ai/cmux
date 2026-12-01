@@ -2,8 +2,7 @@
   "title": "Consent card of cmux apps install --deploy self-hosted",
   "settings": {
     "labs": {
-      "previewFeatures": true,
-      "appStore": true
+      "previewFeatures": true
     }
   },
   "launch_args": [],
@@ -23,7 +22,7 @@
         "discover"
       ],
       "wait": 4,
-      "cite": "cmux-tui/crates/cmux-action-catalog/src/catalog/app_store.rs"
+      "cite": "Packages/macOS/CmuxNext/Sources/CmuxNextActions/Catalog/AppStoreActionCatalog.swift"
     },
     {
       "title": "cmux apps install manaflow-ai/hello-deploy",

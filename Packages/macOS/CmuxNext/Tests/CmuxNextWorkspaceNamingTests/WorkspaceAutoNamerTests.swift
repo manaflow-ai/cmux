@@ -76,7 +76,8 @@ struct WorkspaceAutoNamerTests {
                 workspaces: { [weak self] in
                     guard let self, includesWorkspace else { return [] }
                     return [.init(machineID: DaemonCommandScope.localMachine, workspace: workspace,
-                                  supportsNameSource: true, daemonGeneration: nil)]
+                                  supportsNameSource: true, daemonGeneration: nil,
+                                  nameSource: workspace.nameSource, nameRevision: workspace.nameRevision)]
                 },
                 selection: { [weak self] _, _ in self?.selectedTab },
                 rename: { [weak self] _, name, maySend, onFailure in

@@ -115,8 +115,9 @@ public final class ShortcutHintChipView: NSView {
                 glass.isHidden = false
                 glass.frame = bounds
                 glass.cornerRadius = radius
-                // The chip glass level (the theme tint at 1.5 times its alpha): see-through, yet the 10 pt text keeps its contrast over bright content.
-                glass.tintColor = GlassLevel.chip.tint(Palette.glassTint)
+                // The theme tint at 1.5 times its alpha: see-through, yet the 10 pt text keeps its contrast over bright content.
+                let tint = Palette.glassTint
+                glass.tintColor = tint.withAlphaComponent(min(tint.alphaComponent * 1.5, 1))
                 fill.isHidden = true
                 layer?.shadowOpacity = 0
                 layer?.shadowPath = nil
@@ -125,7 +126,7 @@ public final class ShortcutHintChipView: NSView {
     }
 
     private func makeGlass() -> GlassPanelView {
-        let glass = GlassPanelView(style: .regular) // glass-level-allow: the chip level's own glass, tinted with GlassLevel.chip below
+        let glass = GlassPanelView(style: .regular)
         glass.translatesAutoresizingMaskIntoConstraints = true
         addSubview(glass, positioned: .below, relativeTo: label)
         self.glass = glass

@@ -1,5 +1,6 @@
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextOnboarding
 import Foundation
 
 /// A classic workspace and the index of the classic window it belongs to.
@@ -11,16 +12,16 @@ struct ClassicWorkspaceTurn: Sendable {
 /// One run's state, which each workspace it makes writes.
 @MainActor
 final class ClassicMigrationRunState {
-    /// Records each step in the daemon's ledger.
-    let client: ClassicImportClient
+    var ledger: ClassicMigrationLedger
     var outcome: ClassicMigrationOutcome
     /// Who started the run (only the launch's run parks background workspaces).
-    let mode: ClassicImportMode
+    let mode: ClassicMigrationPlanner.Mode
     let plan: ClassicMigrationPlan
     /// cmux-next group ids by classic group id.
     let groups: [String: WorkspaceGroupID]
     /// The daemon of each SSH destination, connecting since the run's start.
     let hosts: [String: DaemonService]
+    let repository: ClassicMigrationRepository
     /// The window each classic window's workspaces go to, by index.
     let targets: [String]
     var unreachable = Set<String>()
@@ -31,15 +32,16 @@ final class ClassicMigrationRunState {
     let progress: (@MainActor (Double) -> Void)?
     private var handledCount = 0
 
-    init(client: ClassicImportClient, outcome: ClassicMigrationOutcome, mode: ClassicImportMode, plan: ClassicMigrationPlan,
-         groups: [String: WorkspaceGroupID], hosts: [String: DaemonService],
+    init(ledger: ClassicMigrationLedger, outcome: ClassicMigrationOutcome, mode: ClassicMigrationPlanner.Mode, plan: ClassicMigrationPlan,
+         groups: [String: WorkspaceGroupID], hosts: [String: DaemonService], repository: ClassicMigrationRepository,
          progress: (@MainActor (Double) -> Void)? = nil, targets: [String]) {
-        self.client = client
+        self.ledger = ledger
         self.outcome = outcome
         self.mode = mode
         self.plan = plan
         self.groups = groups
         self.hosts = hosts
+        self.repository = repository
         self.targets = targets
         self.progress = progress
     }

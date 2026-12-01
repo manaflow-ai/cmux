@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -24,16 +23,12 @@ const KEYS = [
   "IS_REACT_ACT_ENVIRONMENT",
 ];
 
-afterEach(async () => {
+afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
-  await settleReact();
   dom?.window.close();
   dom = undefined;
-  for (const [key, value] of saved) {
-    if (value === undefined) delete scope[key];
-    else scope[key] = value;
-  }
+  for (const [key, value] of saved) scope[key] = value;
   saved.clear();
 });
 
@@ -83,9 +78,7 @@ test("the Delete confirmation opens on its Delete button, so Return deletes", as
   let confirmed = 0;
   await renderOpen(() => confirmed++);
   const focused = document.activeElement as HTMLElement | null;
-  // The Delete button: the solid danger button Return presses.
-  expect(focused?.getAttribute("aria-keyshortcuts")).toBe("Enter");
-  expect(focused?.hasAttribute("data-danger")).toBe(true);
+  expect(focused?.classList.contains("acpmux-delete-dialog-confirm")).toBe(true);
   // Return on the focused Delete button presses it (a native button's Enter is its click).
   await act(async () => focused?.click());
   expect(confirmed).toBe(1);

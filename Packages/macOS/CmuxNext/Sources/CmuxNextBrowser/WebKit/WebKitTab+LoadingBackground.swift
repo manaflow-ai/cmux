@@ -1,4 +1,3 @@
-import CmuxNextCompat
 import Foundation
 import WebKit
 
@@ -14,12 +13,13 @@ extension WebKitTab {
     /// through KVC ("drawsBackground"), checked first; without it the tab
     /// keeps WebKit's default.
     func setDrawsPageBackground(_ draws: Bool) {
-        CheckedKVC.set("drawsBackground", to: draws, on: webView)
+        guard webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) else { return }
+        webView.setValue(draws, forKey: "drawsBackground")
     }
 
     /// A new document committed: WebKit draws no background behind it for a
     /// moment, so the pane's theme shows instead of white while the page
-    /// paints.
+    /// paints (`BrowserPageTunables.loadingBackground`).
     ///
     /// The hold is bounded in time because WebKit reports no first paint,
     /// where Chromium has one to end it exactly (`CEFFirstPaintBridge`).
@@ -30,6 +30,7 @@ extension WebKitTab {
     /// ordinary page `didFinish` ends the hold first.
     func pageDidCommit() {
         resetPageBackdrop()
+        guard BrowserPageTunables.loadingBackground.value else { return }
         setDrawsPageBackground(false)
         pageBaseHold.schedule(after: Self.pageBaseHoldLimit) { @MainActor [weak self] in
             self?.pageDidFinish()

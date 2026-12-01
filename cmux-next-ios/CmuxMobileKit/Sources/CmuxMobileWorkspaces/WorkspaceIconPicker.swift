@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
-import CmuxSpinner
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -70,7 +69,7 @@ struct WorkspaceIconPicker: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
         } else {
-            CmuxSpinner()
+            ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.colors.bg.color.ignoresSafeArea())
         }
@@ -106,7 +105,7 @@ struct WorkspaceIconPicker: View {
                     }
                 }
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(.plain)
         .accessibilityLabel(name)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier("iconPicker.symbol.\(name)")

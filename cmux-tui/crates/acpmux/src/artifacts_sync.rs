@@ -201,9 +201,9 @@ pub use client::ArtifactsClient;
 ///
 /// Each pass is bounded by `sync_once`/`pull_once`; the interval and the
 /// shutdown notification are both owned by this task, so cancellation drops
-/// the timer and no task survives daemon shutdown. `config` is the daemon's config as it
-/// starts this, and `shutdown` the hub's shutdown notification.
-pub async fn run_background(config: crate::config::Config, shutdown: &tokio::sync::Notify) {
+/// the timer and no task survives daemon shutdown.
+pub async fn run_background(hub: Arc<crate::hub::Hub>) {
+    let config = hub.config.read().await.clone();
     if !config.artifacts_sync.enabled {
         return;
     }
@@ -239,7 +239,7 @@ pub async fn run_background(config: crate::config::Config, shutdown: &tokio::syn
     let mut fresh = false;
     loop {
         tokio::select! {
-            _ = shutdown.notified() => break,
+            _ = hub.shutdown.notified() => break,
             _ = interval.tick() => {}
         }
         let token = |fresh| async move {
@@ -252,7 +252,7 @@ pub async fn run_background(config: crate::config::Config, shutdown: &tokio::syn
         // Shutdown also ends a pass in flight: a server that keeps trickling bytes never holds
         // the task past the daemon. A cancelled pass loses nothing; each file write is whole.
         tokio::select! {
-            _ = shutdown.notified() => break,
+            _ = hub.shutdown.notified() => break,
             next = sync_tick(&mut sync, token, fresh, &trailers) => fresh = next,
         }
     }
@@ -303,8 +303,6 @@ impl ArtifactsSync {
         if base.is_empty() {
             return Err(anyhow!("artifacts sync is enabled without baseUrl"));
         }
-        // The person named this host (artifactsSync.baseUrl); a redirect off it is still checked.
-        cmux_egress::allow_named(base);
         Ok(Some(Self {
             config,
             token: access_token.map(Arc::from),
@@ -344,11 +342,11 @@ impl ArtifactsSync {
             return Ok(());
         }
         if let Some(parent) = path.parent() {
-            crate::home_fs::create_dirs(parent)?;
+            fs::create_dir_all(parent)?;
         }
         let temporary = path.with_extension("json.tmp");
-        crate::home_fs::write(&temporary, &bytes)?;
-        crate::home_fs::rename(&temporary, path)?;
+        fs::write(&temporary, &bytes)?;
+        fs::rename(&temporary, path)?;
         self.saved_state = bytes;
         Ok(())
     }
@@ -783,11 +781,7 @@ impl std::error::Error for HttpStatusError {}
 /// client does) so a client built before the mesh's never panics.
 fn http_client() -> Result<Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    Ok(crate::happy_dial::http_client()
-        .default_headers(cmux_build_space::headers()?)
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(READ_TIMEOUT)
-        .build()?)
+    Ok(Client::builder().connect_timeout(CONNECT_TIMEOUT).read_timeout(READ_TIMEOUT).build()?)
 }
 
 /// The query string encoded by `url` (reqwest's own `query` needs a feature this workspace leaves off).
@@ -983,6 +977,6 @@ pub fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", digest.finalize())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "artifacts_sync_tests.rs"]
 mod tests;

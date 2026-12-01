@@ -55,7 +55,7 @@ impl Mux {
             fields.get("correlation_key").and_then(Value::as_str).unwrap_or(&mutation.id);
         self.reconcile_interrupted_resource_creation(correlation_key)?;
         crate::debug_spans::mark("creation.reconciled");
-        let effect_fields = creation_effect_fields(fields);
+        let effect_fields = semantic_creation_fields(fields);
         let preparation = {
             let mut registry = self.workspace_registry.lock().unwrap();
             crate::debug_spans::mark("creation.registry_locked");
@@ -116,11 +116,6 @@ impl Mux {
                 ResourcePatchCommit { revision, result: created_path, replayed: true }
             }
             ResourceCreationPreparation::Blocked { idempotency_key, operation } => {
-                self.report_resource_effect_indeterminate(
-                    &idempotency_key,
-                    &operation,
-                    BLOCKED_CREATION_CAUSE,
-                );
                 return Err(anyhow::Error::new(resource_effect_indeterminate(
                     &idempotency_key,
                     &operation,
@@ -233,7 +228,7 @@ impl Mux {
     ) -> anyhow::Result<ResourcePatchCommit> {
         match self.settle_resource_creation(recovery, Some(failure.clone())) {
             Ok(settlement) => {
-                creation_settlement_result(self, settlement, idempotency_key, operation_name)
+                creation_settlement_result(settlement, idempotency_key, operation_name)
             }
             Err(error) => {
                 eprintln!(
@@ -349,27 +344,19 @@ impl Mux {
                     None,
                 ) {
                     Ok(_) => Ok(ResourceCreationSettlement::NotApplied(error)),
-                    Err(commit_error) => {
+                    Err(_) => {
                         if let Some(settlement) = self.persisted_creation_settlement(&recovery)? {
                             return Ok(settlement);
                         }
-                        self.indeterminate_creation(
-                            &recovery,
-                            &format!(
-                                "the creation did not apply ({}: {}) and its failure outcome \
-                                 commit failed: {commit_error:#}",
-                                error.code, error.message
-                            ),
-                        )
+                        self.mark_resource_effect_indeterminate(&recovery.idempotency_key)?;
+                        Ok(ResourceCreationSettlement::Indeterminate)
                     }
                 }
             }
             ResourceCreationEvidence::Ambiguous => {
                 self.rollback_interrupted_workspace_creation(&recovery.intent)?;
-                self.indeterminate_creation(
-                    &recovery,
-                    &creation_cause("the creation evidence is ambiguous", failure.as_ref()),
-                )
+                self.mark_resource_effect_indeterminate(&recovery.idempotency_key)?;
+                Ok(ResourceCreationSettlement::Indeterminate)
             }
             ResourceCreationEvidence::AmbiguousLive => {
                 // The terminal's outcome is unknown, but the creation did not
@@ -388,22 +375,15 @@ impl Mux {
                     );
                 }
                 self.rollback_interrupted_workspace_creation(&recovery.intent)?;
-                self.indeterminate_creation(
-                    &recovery,
-                    &creation_cause(
-                        "the live state does not show whether the creation applied",
-                        failure.as_ref(),
-                    ),
-                )
+                self.mark_resource_effect_indeterminate(&recovery.idempotency_key)?;
+                Ok(ResourceCreationSettlement::Indeterminate)
             }
             ResourceCreationEvidence::Pending => Ok(ResourceCreationSettlement::Pending),
             ResourceCreationEvidence::TerminalClosedAfterFailure => {
                 let Some(error) = failure else {
                     self.rollback_interrupted_workspace_creation(&recovery.intent)?;
-                    return self.indeterminate_creation(
-                        &recovery,
-                        "the created terminal closed and the failure that closed it is unknown",
-                    );
+                    self.mark_resource_effect_indeterminate(&recovery.idempotency_key)?;
+                    return Ok(ResourceCreationSettlement::Indeterminate);
                 };
                 self.rollback_interrupted_workspace_creation(&recovery.intent)?;
                 match self.commit_resource_effect(
@@ -414,38 +394,16 @@ impl Mux {
                     None,
                 ) {
                     Ok(_) => Ok(ResourceCreationSettlement::NotApplied(error)),
-                    Err(commit_error) => {
+                    Err(_) => {
                         if let Some(settlement) = self.persisted_creation_settlement(&recovery)? {
                             return Ok(settlement);
                         }
-                        self.indeterminate_creation(
-                            &recovery,
-                            &format!(
-                                "the creation did not apply ({}: {}) and its failure outcome \
-                                 commit failed: {commit_error:#}",
-                                error.code, error.message
-                            ),
-                        )
+                        self.mark_resource_effect_indeterminate(&recovery.idempotency_key)?;
+                        Ok(ResourceCreationSettlement::Indeterminate)
                     }
                 }
             }
         }
-    }
-
-    /// Marks a creation indeterminate and logs `cause`, so the daemon log
-    /// says why the creation answers `mutation.indeterminate`.
-    pub(super) fn indeterminate_creation(
-        &self,
-        recovery: &ResourceCreationRecovery,
-        cause: &str,
-    ) -> anyhow::Result<ResourceCreationSettlement> {
-        self.report_resource_effect_indeterminate(
-            &recovery.idempotency_key,
-            &recovery.operation,
-            cause,
-        );
-        self.mark_resource_effect_indeterminate(&recovery.idempotency_key)?;
-        Ok(ResourceCreationSettlement::Indeterminate)
     }
 
     /// Roll back the workspace a creation staged, when it is not public.

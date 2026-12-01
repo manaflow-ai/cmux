@@ -10,7 +10,7 @@ import path from "node:path";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
+import { translatorFor } from "../src/agent-session/acpmux/i18n";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -45,7 +45,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
 const host = dom.window.document.getElementById("root")!;
 const style = dom.window.document.createElement("style");
 style.textContent = readFileSync(
@@ -55,9 +54,12 @@ style.textContent = readFileSync(
 dom.window.document.head.append(style);
 let root: Root | undefined;
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const { createRoot } = await import("react-dom/client");
@@ -227,7 +229,7 @@ test("an agent's waiting message: its line, no Read after this turn, a message's
   expect(host.textContent).not.toContain("Read after this turn");
   expect(host.querySelector(".acpmux-queued, .cv-spinner, [data-spinner]")).toBeNull();
   expect(host.querySelector(".cv-received__text")).toBeNull();
-  await act(async () => host.querySelector<HTMLButtonElement>("button.cv-agentmsg__toggle")!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>("button.cv-disclosure__toggle")!.click());
   expect(host.querySelector(".cv-received__text")?.textContent).toContain("CI is green on #24001");
   // The sender's name opens its chat.
   await act(async () => host.querySelector<HTMLButtonElement>("button.cv-received__from")!.click());

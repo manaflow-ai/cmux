@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileRealtime
-import CmuxSpinner
 import SwiftUI
 import UIKit
 
@@ -51,7 +50,7 @@ struct ChiefCallsPage: View {
                     } label: {
                         Label("Call Chief", systemImage: "phone.fill")
                             .font(theme.type.rowTitle)
-                            .foregroundStyle(theme.colors.success.color)
+                            .foregroundStyle(.green)
                     }
                     .accessibilityIdentifier("settings.chiefCalls.call")
                 }
@@ -94,7 +93,6 @@ struct ChiefCallsPage: View {
         .settingsPage("Chief Calls")
         .confirmationDialog("Remove your OpenAI API key?", isPresented: $confirmsRemove, titleVisibility: .visible) {
             Button("Remove Key", role: .destructive) { keys.remove() }
-            Button("Cancel", role: .cancel) {}
         } message: {
             Text("Chief calls stop working on this iPhone until you add a key again.")
         }
@@ -118,7 +116,7 @@ struct ChiefCallsPage: View {
                 } label: {
                     Image(systemName: "doc.on.clipboard")
                 }
-                .buttonStyle(.cmuxPressFillTinted)
+                .buttonStyle(.borderless)
                 .accessibilityLabel("Paste")
                 .accessibilityIdentifier("settings.chiefCalls.paste")
             }
@@ -128,11 +126,11 @@ struct ChiefCallsPage: View {
                         replacing = false
                         draft = ""
                     }
-                    .buttonStyle(.cmuxPressFillTinted)
+                    .buttonStyle(.borderless)
                 }
                 Spacer()
                 if keys.isChecking {
-                    CmuxSpinner()
+                    ProgressView()
                         .accessibilityLabel("Checking with OpenAI")
                 } else {
                     // The page's neutral tint is the label color (white in dark mode):
@@ -165,7 +163,7 @@ struct ChiefCallsPage: View {
                 SettingsLabel("Check Key", symbol: "checkmark.shield")
                 if keys.isChecking {
                     Spacer()
-                    CmuxSpinner()
+                    ProgressView()
                 }
             }
         }

@@ -10,7 +10,7 @@
 # push never runs.
 #
 # It submits `package-test-lane.sh compile-tests BASE` with `cmux-ci run
-# --priority idle` (after every urgent, manual and agent job), then watches the
+# --background` (after every urgent, manual and agent job), then watches the
 # step while it waits in the queue:
 #   - a newer push's run of this workflow waiting behind this one (the
 #     workflow's concurrency group holds it pending): this queued step answers
@@ -21,7 +21,7 @@
 #     the gateway runner it holds goes back to required compiles.
 # A step that has started is never cancelled here.
 #
-# Env: REF (full SHA), BASE (full SHA or --all), RUN_ID, GITHUB_REPOSITORY, WORKFLOW_FILE,
+# Env: REF, BASE (full shas), RUN_ID, GITHUB_REPOSITORY, WORKFLOW_FILE,
 # GITHUB_TOKEN; CMUX_CI_CLIENT (default ~/.local/bin/cmux-ci);
 # TIP_QUEUE_LIMIT_SECONDS (2700), TIP_POLL_SECONDS (30), TIP_STEP_TIMEOUT
 # (2400); TIP_GH_API (a command taking an API path and printing its JSON;
@@ -62,14 +62,7 @@ if ! [ -x "$client" ]; then
   finish none
 fi
 
-# The controller's `idle` request class (cmuxterm-hq#23557: queued behind every feed, named, pr and agent
-# job, and stoppable). A runner whose client predates --priority asks with --background, the same queue
-# place without the class.
-queue=(--background)
-if "$client" run --help 2>/dev/null | grep -q -- '--priority {'; then
-  queue=(--priority idle)
-fi
-"$client" run "${queue[@]}" --class light --script scripts/ci/package-test-lane.sh --ref "$REF" \
+"$client" run --background --class light --script scripts/ci/package-test-lane.sh --ref "$REF" \
   --arg=compile-tests --arg="$BASE" --timeout "$step_timeout" > "$log" 2>&1 &
 pid=$!
 started=$SECONDS
@@ -93,7 +86,7 @@ print(next((r["head_sha"] for r in runs if r["id"] > me and r["status"] in ("pen
     echo "tip test-compile: a newer push ($newer) waits behind this run; cancelling queued step $step"
   elif [ $((SECONDS - started)) -ge "$queue_limit" ]; then
     why="none"
-    echo "::warning title=tip test-compile::step $step still queued after ${queue_limit}s (the fleet is busy); cancelled, no verdict. The verified compile checkpoint did not advance."
+    echo "::warning title=tip test-compile::step $step still queued after ${queue_limit}s (the fleet is busy); cancelled, no verdict. The next push compiles from the last verified commit."
   else
     continue
   fi
@@ -109,10 +102,8 @@ errors() {
   grep -E '^/.*\.swift:[0-9]+:[0-9]+: error:' "$log" | sed -E 's|^.*/(Packages/)|\1|' | sort -u | head -n 30
 }
 if grep -q "$marker" "$log"; then
-  scope="changes since \`$BASE\`"
-  [ "$BASE" != --all ] || scope="all test targets"
   {
-    echo "Test targets that did not compile at \`$REF\` ($scope):"
+    echo "Test targets that did not compile at \`$REF\` (changes since \`$BASE\`):"
     echo
     echo '```'
     grep -E '^[A-Za-z0-9_]+ +[^ ]+ +FAILED' "$log" || true

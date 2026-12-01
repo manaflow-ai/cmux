@@ -127,14 +127,14 @@ await requireBrowserLane("background-tasks-drill-perf.test.ts", async () => {
     const old = await sample(
       before,
       ".acpmux-running-tray .acpmux-agent-line__button:not(:disabled)",
-      ".acpmux-view-corner",
-      ".cv-subagent-corner__close",
+      ".cv-subagent-of",
+      ".cv-subagent-of__pill",
     );
     await before.close();
     const page = await open("alone");
     const panel = await sample(
       page,
-      '.acpmux-bg__row[data-kind="agent"] > .acpmux-bg__row-open:not(:disabled)',
+      ".acpmux-bg__group .acpmux-bg__name:not(:disabled)",
       ".acpmux-bg__transcript [data-row-id]",
       ".acpmux-bg__head button",
     );

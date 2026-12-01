@@ -253,8 +253,7 @@ test("the installed lint engine rejects leaking effects and accepts owned handle
 
 test("removing the existing cleanup from real direct and nested interval effects fails", () => {
   for (const [index, path] of [
-    // EnvironmentPicker.tsx's interval effect lives in its model module with the hook.
-    "src/agent-session/acpmux/environmentPickerModel.ts",
+    "src/agent-session/acpmux/EnvironmentPicker.tsx",
     // SubagentGroup.tsx's nested interval moved to the page clock (#28537, ui/pageClock.ts); the
     // run board's poll is a conditional interval cleared inside a block cleanup.
     "src/agent-session/acpmux/run-board/RunBoard.tsx",

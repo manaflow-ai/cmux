@@ -1,5 +1,5 @@
-title: Bring your existing workspaces to cmux
+title: Bring your Conductor workspaces to cmux
 category: new
 action: openSettings | Open Settings
 
-Settings › Import opens your workspaces from Conductor here, each in its own folder, on its branch, with its Claude Code chats.
+In Settings › Import, Import from Conductor opens each workspace in its own folder, on its branch, with its Claude Code chats. Conductor Cloud shuts down on November 20.

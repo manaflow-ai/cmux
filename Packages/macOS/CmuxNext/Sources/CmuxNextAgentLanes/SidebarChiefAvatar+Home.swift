@@ -1,4 +1,4 @@
-public import CmuxNextHomeModel
+public import CmuxNextHome
 public import CmuxNextSidebar
 
 extension SidebarChiefAvatar {

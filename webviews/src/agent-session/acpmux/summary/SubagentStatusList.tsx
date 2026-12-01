@@ -6,44 +6,127 @@
 // each, with their live state, an unread dot, how many messages wait for them and what a working
 // one does now; a click opens its chat beside this one (`onOpenSession`). After them, the other
 // chats the agent started (`sessions`, session-info/ChildSessionRows.tsx), each opening its chat.
-import { useContext, memo } from "react";
-import { useConnectionQuietKeys } from "../../../ui/lasting";
-
+import { useContext } from "react";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
+import { formatDuration } from "../conversation/turns";
 import { AgentLine } from "../subagents/AgentLine";
-import { ResumeControl, type ResumeActions } from "../subagents/ResumeControl";
-import { useT } from "../i18n";
+import { useT, type StringKey, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
-import { SubagentHarnessContext, subagentTime, ticking, useNow } from "../subagents/subagentGroupModel";
-import { type Subagent } from "../subagents/subagentFold";
-
-import { retrying, retryLabel, sessionRetry, sessionRetryKey } from "../subagents/retryState";
-import { WaitSpinner } from "../conversation/WaitSpinner";
-import { Spinner } from "../conversation/Spinner";
+import { elapsed, running, STATE_LABEL, SubagentHarnessContext, ticking, useNow } from "../subagents/SubagentGroup";
+import { awaitsOwnWork, type Subagent } from "../subagents/subagentFold";
+import { IDLE_AFTER_MS } from "../subagents/idle";
+import { retrying, retryLabel, sessionRetry } from "../subagents/retryState";
+import { Spinner } from "../conversation/icons";
 import {
   SUBSESSION_STATE_LABEL,
   subsessionDisplayName,
   type SubsessionRow,
+  type SubsessionState,
   waitingLine,
 } from "../subagents/subsessions";
 import type { StartedSession } from "../started/startedSessions";
-import { ChildSessionRows } from "../session-info/ChildSessionRows";
-import { sessionStatus } from "../session-info/childSessionRowsModel";
+import { ChildSessionRows, sessionStatus } from "../session-info/ChildSessionRows";
 import type { SummarySubagent } from "./sessionSummary";
 import { SubagentStack } from "./SubagentStack";
-import { CountLine } from "./LiveCount";
-import { live as liveCount, type CountPart } from "./countParts";
-import { AgentIdentity } from "../subagents/AgentIdentity";
-import { foreignHarness, isRepeatedAgentKind, SUBAGENT_FALLBACK } from "../subagents/agentIdentityModel";
+import { AgentIdentity, foreignHarness, isRepeatedAgentKind, SUBAGENT_FALLBACK } from "../subagents/AgentIdentity";
 import { agentTone } from "../subagents/agentTones";
-import { useSenderIconLook } from "../subagents/senderIconLook";
 import { orderedSubagents } from "./subagentOrder";
-import { subagentStatus, subagentStateText, SUBSESSION_STATUS } from "./subagentStatusListModel";
-import { WindowedRows } from "../session-info/WindowedRows";
 
 const ROW_ICON = rowIconSize(12);
 const NO_SESSIONS: readonly StartedSession[] = [];
 const NO_STACK: readonly SummarySubagent[] = [];
+
+/// What a row says of its subagent: a subagent that asks the user for a permission or an answer
+/// is waiting on them, not running; a cancelled (stopped by the person) or disconnected (lost by
+/// acpmux) one is stopped: it ended without its result, but did not fail.
+/// An idle one runs but has done nothing for a while with no call open (``IDLE_AFTER_MS``): it
+/// stopped and waits on background work of its own. Only a caller that passes the clock asks.
+export type SubagentStatus = "running" | "waiting" | "idle" | "done" | "failed" | "stopped";
+
+export const STATUS_LABEL: Record<SubagentStatus, StringKey> = {
+  running: "subagents.state.running",
+  waiting: "subagents.state.waiting",
+  idle: "subagents.state.idle",
+  done: "subagents.state.completed",
+  failed: "subagents.state.failed",
+  stopped: "subagents.state.cancelled",
+};
+
+export function subagentStatus(agent: Subagent, waiting: ReadonlySet<string>, now?: number): SubagentStatus {
+  // Its end was interim: it waits on background work of its own, its report still to come.
+  if (awaitsOwnWork(agent)) return waiting.has(agent.id) ? "waiting" : "idle";
+  if (running(agent)) {
+    if (waiting.has(agent.id)) return "waiting";
+    return now !== undefined && isIdle(agent, now) ? "idle" : "running";
+  }
+  // acpmux waits to retry it (subagents/retryState.ts): it is about to run again.
+  if (retrying(agent)) return "running";
+  if (agent.state === "completed") return "done";
+  return agent.state === "cancelled" || agent.state === "disconnected" ? "stopped" : "failed";
+}
+
+/// The label of a subagent's status: a stopped one says how it stopped (Cancelled, Disconnected),
+/// as its transcript row does.
+/// A running subagent quiet past ``IDLE_AFTER_MS`` with no call open, and not retrying.
+export function isIdle(agent: Subagent, now: number): boolean {
+  return agent.quietSince !== undefined && !retrying(agent) && now - agent.quietSince >= IDLE_AFTER_MS;
+}
+
+export function subagentStatusLabel(agent: Subagent, waiting: ReadonlySet<string>, now?: number): StringKey {
+  const status = subagentStatus(agent, waiting, now);
+  // One whose end was interim says what it waits on; one only quiet past the window stays Idle.
+  if (status === "idle" && awaitsOwnWork(agent)) return "subagents.state.ownWork";
+  if (status !== "stopped") return STATUS_LABEL[status];
+  return agent.state === "disconnected" ? STATE_LABEL.disconnected : STATE_LABEL.cancelled;
+}
+
+/// What a subagent's line says of its state: acpmux's retry while one waits ("Retrying (2/4) after a
+/// capacity error"), else its status's word.
+export function subagentStateText(t: Translate, agent: Subagent, waiting: ReadonlySet<string>, now?: number): string {
+  const retry = retrying(agent);
+  return retry ? retryLabel(t, retry) : t(subagentStatusLabel(agent, waiting, now));
+}
+
+/// The tool calls the chat's open asks are about: the pending permission (`snapshot.permission`),
+/// the pending items of permission groups, and permission rows still pending.
+export function pendingToolCalls(
+  snapshot: Pick<AcpmuxSnapshot, "rows" | "permission" | "permissionGroups">,
+): Set<string> {
+  const calls = new Set<string>();
+  const add = (value: unknown) => {
+    if (typeof value === "string" && value) calls.add(value);
+  };
+  if (snapshot.permission?.pending) add(snapshot.permission.toolCallId);
+  for (const group of snapshot.permissionGroups?.groups ?? [])
+    for (const item of group.items)
+      if (item.state === "pending") {
+        const request = item.request as {
+          toolCall?: { toolCallId?: unknown };
+          subject?: { type?: unknown; toolCall?: { toolCallId?: unknown } };
+        };
+        add(
+          request.toolCall?.toolCallId ??
+            (request.subject?.type === "tool_call" ? request.subject.toolCall?.toolCallId : undefined),
+        );
+      }
+  for (const row of snapshot.rows)
+    if (row.kind === "permission" && row.permission?.pending) add(row.permission.toolCallId);
+  return calls;
+}
+
+/// The subagents that wait on the user: an open ask about one of their own tool calls (their
+/// view's tool calls).
+export function waitingSubagents(
+  calls: ReadonlySet<string>,
+  views: Record<string, AcpmuxRow[]> | undefined,
+): Set<string> {
+  const waiting = new Set<string>();
+  if (calls.size === 0 || !views) return waiting;
+  for (const [id, own] of Object.entries(views))
+    if (own.some((row) => row.items?.some((item) => item.tool && calls.has(item.tool.id)))) waiting.add(id);
+  return waiting;
+}
 
 /// Depth-first, attention first; the indexed walk also keeps malformed orphan/cycle records visible.
 function ordered(agents: readonly Subagent[], waiting: ReadonlySet<string>): { agent: Subagent; depth: number }[] {
@@ -52,6 +135,14 @@ function ordered(agents: readonly Subagent[], waiting: ReadonlySet<string>): { a
     (agent) => ({ waiting: 0, running: 1, idle: 1, done: 2, failed: 2, stopped: 2 })[subagentStatus(agent, waiting)],
   );
 }
+
+/// A sub-session's state as a subagent row's status, for the row's dot and the card's counts.
+export const SUBSESSION_STATUS: Record<SubsessionState, SubagentStatus> = {
+  working: "running",
+  input: "waiting",
+  failed: "failed",
+  done: "done",
+};
 
 export function SubagentStatusList({
   agents,
@@ -66,11 +157,8 @@ export function SubagentStatusList({
   onOpenSession,
   sessions = NO_SESSIONS,
   stack = NO_STACK,
-  resume,
 }: {
   agents: readonly Subagent[];
-  /// Resume on a stopped subagent's line (subagents/ResumeControl.tsx), as its end line offers it.
-  resume?: ResumeActions;
   waiting: ReadonlySet<string>;
   /// The chat's sub-sessions, after its subagents (subagents/subsessions.ts `subsessionRows`).
   subsessions?: readonly SubsessionRow[];
@@ -83,9 +171,8 @@ export function SubagentStatusList({
   autoOpen?: { on: boolean; set: (on: boolean) => void };
   /// Opens the card's Subagents tab; the title is a button only with it.
   onShowAll?: () => void;
-  /// Overall activity counts move here when the popover has no title row (the running ones as their
-  /// mark and number, LiveCount.tsx).
-  counts?: readonly CountPart[];
+  /// Overall activity counts move here when the popover has no title row.
+  counts?: string;
   /// Opens Session Info's complete Subagents section beside the chat.
   onOpenInPane?: () => void;
   /// The other chats the agent started, after the sub-sessions.
@@ -94,12 +181,7 @@ export function SubagentStatusList({
   /// when acpmux reports none.
   stack?: readonly SummarySubagent[];
 }) {
-  // The badge look picks which subagents show their family mark (foreignHarness): read here, so a
-  // change of the setting draws them again.
-  const senderBadge = useSenderIconLook().badge;
   const t = useT();
-  // A retry waits out the shared bound before its row says so (retryState.ts ``retryWords``).
-  const connectionQuiet = useConnectionQuietKeys();
   const chatHarness = useContext(SubagentHarnessContext);
   const now = useNow(agents.some(ticking));
   const title = t("summary.subagents");
@@ -107,52 +189,11 @@ export function SubagentStatusList({
     agents.filter((agent) => subagentStatus(agent, waiting) === "running").length +
     subsessions.filter((session) => session.state === "working" || sessionRetry(session).kind === "retrying").length +
     sessions.filter((child) => sessionStatus(child) === "running").length;
-  // Every subagent, drawn only as far as the card's body (a scroller) shows and a few past it, over a box
-  // as tall as the rest that its scroll reaches; the rest draw as it scrolls to them (WindowedRows). A
-  // coordinator's card drew every subagent its chat ever ran (chat-100k-flat CASES=coordinator: 2,386
-  // card body elements at 20k records, 11,772 at 100k).
-  const lines = ordered(agents, waiting);
-  const agentRow = ({ agent, depth }: { agent: Subagent; depth: number }) => {
-    const status = subagentStatus(agent, waiting);
-    return (
-      <li key={agent.id}>
-        {/* The tray's own line (subagents/AgentLine.tsx): a subagent reads the same here and above the composer. */}
-        <AgentLine
-          name={agent.name}
-          icon={SUBAGENT_FALLBACK}
-          mark={foreignHarness(agent.harness, chatHarness, senderBadge)}
-          status={status}
-          state={subagentStateText(t, agent, waiting, connectionQuiet)}
-          working={Boolean(retrying(agent))}
-          time={subagentTime(agent, now)}
-          iconSize={ROW_ICON}
-          depth={depth}
-          current={agent.id === current}
-          // Its kind is no subtitle on the line (Leo, 2026-10-31: "a lot of these subtitles
-          // are bad"): the tooltip keeps it under its task.
-          title={
-            [agent.task, agent.kind !== agent.name && !isRepeatedAgentKind(agent.kind) ? agent.kind : undefined]
-              .filter(Boolean)
-              .join("\n") || undefined
-          }
-          tone={agentTone(agent.id)}
-          onOpen={onOpen ? () => onOpen(agent.id) : undefined}
-          after={resume && <ResumeControl agent={agent} actions={resume} />}
-        />
-      </li>
-    );
-  };
-  // The running ones are their mark and their number, no word (LiveCount.tsx).
-  const parts = counts?.length ? counts : [liveCount(live, t("summary.subagents.running", { n: live }))];
-  const shown = parts.filter((part): part is CountPart => part !== false);
-  const heading =
-    shown.length > 0 ? (
-      <>
-        {title} · <CountLine parts={shown} />
-      </>
-    ) : (
-      title
-    );
+  const heading = counts
+    ? `${title} · ${counts}`
+    : live > 0
+      ? `${title} · ${t("summary.subagents.running", { n: live })}`
+      : title;
   return (
     <section className="acpmux-summary-section acpmux-summary-agents" aria-label={title}>
       <h3 className="acpmux-summary-title">
@@ -165,13 +206,37 @@ export function SubagentStatusList({
           heading
         )}
       </h3>
-      {/* The subagents' list, then the rest's: two lists with no margin or padding draw as one, and the
-          windowed rows' box ends their own list (WindowedRows reads its last row as the list's). */}
       <ul className="acpmux-summary-list">
         {agents.length === 0 && stack.length > 0 && <SubagentStack subagents={stack} />}
-        <WindowedRows items={lines} render={agentRow} />
-      </ul>
-      <ul className="acpmux-summary-list">
+        {ordered(agents, waiting).map(({ agent, depth }) => {
+          const status = subagentStatus(agent, waiting);
+          return (
+            <li key={agent.id}>
+              {/* The tray's own line (subagents/AgentLine.tsx): a subagent reads the same here and above the composer. */}
+              <AgentLine
+                name={agent.name}
+                icon={SUBAGENT_FALLBACK}
+                mark={foreignHarness(agent.harness, chatHarness)}
+                status={status}
+                state={subagentStateText(t, agent, waiting)}
+                working={Boolean(retrying(agent))}
+                time={formatDuration(elapsed(agent, now))}
+                iconSize={ROW_ICON}
+                depth={depth}
+                current={agent.id === current}
+                // Its kind is no subtitle on the line (Leo, 2026-10-31: "a lot of these subtitles
+                // are bad"): the tooltip keeps it under its task.
+                title={
+                  [agent.task, agent.kind !== agent.name && !isRepeatedAgentKind(agent.kind) ? agent.kind : undefined]
+                    .filter(Boolean)
+                    .join("\n") || undefined
+                }
+                tone={agentTone(agent.id)}
+                onOpen={onOpen ? () => onOpen(agent.id) : undefined}
+              />
+            </li>
+          );
+        })}
         {subsessions.map((session) => (
           <li key={`session:${session.sessionId}`}>
             <SubsessionStatusRow session={session} onOpen={onOpenSession} />
@@ -185,33 +250,20 @@ export function SubagentStatusList({
           {t("summary.openInPane")}
         </button>
       )}
-      {autoOpen && <AutoOpenSwitch on={autoOpen.on} set={autoOpen.set} label={t("summary.subagents.openPanes")} />}
+      {autoOpen && (
+        <label className="acpmux-summary-row acpmux-summary-autoopen">
+          <input
+            type="checkbox"
+            aria-label={t("summary.subagents.openPanes")}
+            checked={autoOpen.on}
+            onChange={(event) => autoOpen.set(event.currentTarget.checked)}
+          />
+          <span className="acpmux-summary-text">{t("summary.subagents.openPanes")}</span>
+        </label>
+      )}
     </section>
   );
 }
-
-/// The switch for opening new subagents in panes, drawn again only when its setting or label changes.
-/// The list above re-renders on the page clock while a subagent runs, and React 19 writes an input's
-/// `name` and `type` on every render of it (ReactDOMInput `updateInput`), so drawn inline it took
-/// three attribute writes a second in an idle chat, each an edge mark on the card's scroller
-/// (summary-card-idle-attributes.test.tsx). Its setter is the page's one module function
-/// (subagents/subagentPanes.ts `setAutoOpen`), so the memo holds.
-const AutoOpenSwitch = memo(function AutoOpenSwitch({
-  on,
-  set,
-  label,
-}: {
-  on: boolean;
-  set: (on: boolean) => void;
-  label: string;
-}) {
-  return (
-    <label className="acpmux-summary-row acpmux-summary-autoopen">
-      <input type="checkbox" aria-label={label} checked={on} onChange={(event) => set(event.currentTarget.checked)} />
-      <span className="acpmux-summary-text">{label}</span>
-    </label>
-  );
-});
 
 /// A sub-session's row: its name (and what it does now while it works, or what it waits on the
 /// person for), its unread dot, how many messages wait for it, and its state.
@@ -220,8 +272,6 @@ function SubsessionStatusRow({ session, onOpen }: { session: SubsessionRow; onOp
   // While acpmux retries its failed turn, it works again (subagents/retryState.ts ``sessionRetry``).
   const phase = sessionRetry(session);
   const retry = phase.kind === "retrying" ? phase.retry : undefined;
-  // Its words wait out the shared bound (retryState.ts ``retryWords``); the ring turns at once.
-  const retryLasting = useConnectionQuietKeys()(sessionRetryKey(session.sessionId), retry !== undefined);
   const status = retry ? SUBSESSION_STATUS.working : SUBSESSION_STATUS[session.state];
   // What a working one does now, or what one waiting on the person waits for.
   const line = session.waiting ? waitingLine(t, session.waiting) : session.doing;
@@ -251,20 +301,9 @@ function SubsessionStatusRow({ session, onOpen }: { session: SubsessionRow; onOp
       {session.queued ? (
         <span className="acpmux-summary-meta">{t("subsession.queued", { n: session.queued })}</span>
       ) : null}
-      <span
-        className="acpmux-summary-meta acpmux-summary-agent__state"
-        title={t(SUBSESSION_STATE_LABEL[session.state])}
-      >
-        {retry ? <WaitSpinner size={12} loading /> : session.state === "working" && <Spinner size={12} loading />}
-        {/* Working is the spinner, no word (Leo, 2026-11-23: "\"running\" doesn't need text"). A retry
-            inside the shared bound reads as working too. */}
-        {retry
-          ? retryLasting
-            ? retryLabel(t, retry)
-            : null
-          : session.state === "working"
-            ? null
-            : t(SUBSESSION_STATE_LABEL[session.state])}
+      <span className="acpmux-summary-meta acpmux-summary-agent__state">
+        {retry && <Spinner size={12} loading />}
+        {retry ? retryLabel(t, retry) : t(SUBSESSION_STATE_LABEL[session.state])}
       </span>
     </button>
   );

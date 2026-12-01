@@ -12,7 +12,7 @@ import Testing
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         #expect(session.clearsHistory)
@@ -31,7 +31,7 @@ import Testing
     @Test func clearBeforeTheAttachFailsWithoutSending() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         await #expect(throws: LinkError.self) { try await session.clearHistory() }

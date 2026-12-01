@@ -14,9 +14,9 @@ import { useChatDisplay, useChatMinimap } from "../chatDisplay";
 import { chatColumnOf, useChatSizing } from "../chatWidth";
 import type { RowsChange } from "../threadMinimap/model";
 import { stopScroll } from "../threadMinimap/scrollMotion";
-import { watchPress } from "../../../ui/pressRelease";
 import { THREAD_PADDING_TOP } from "../threadMinimap/model";
-
+import { experimentArm } from "../../../experiments/experiment";
+import { chatMinimapPlaceholder } from "./placeholder.experiment";
 import {
   firstChangedRow,
   MINIMAP_BOTTOM,
@@ -30,8 +30,9 @@ import {
   type MinimapColors,
 } from "./paint";
 import "./chatMinimap.css";
-import { REDRAW_MS, placeholderLook } from "./chatMinimapModel";
-import { writeScrollTop } from "../conversation/scrollController";
+
+/// While the rows keep changing, the picture follows at most this often.
+export const REDRAW_MS = 250;
 /// A scroll rests this long before rows measured while it moved draw (at most SCROLL_MAX_WAIT_MS late).
 const SCROLL_REST_MS = 150;
 const SCROLL_MAX_WAIT_MS = 1000;
@@ -54,14 +55,15 @@ type Props = {
   foot: number;
   /// The pane's width, for the right gutter.
   width: number;
-  /// The room the column keeps at its right (VirtualTranscript's endReserve): the minimap's own while it
-  /// is on (paint.ts MINIMAP_RESERVE), or the computer use preview's.
-  endReserve?: number;
   scrolls: boolean;
   /// Where these rows first differ from the last render's (App.tsx rowsChange), if the transcript knows.
   change?: RowsChange;
 };
 type Source = { rows: readonly AcpmuxRow[]; layout: TranscriptLayout };
+
+/// The placeholder's look: the shimmer, except in the gallery, which compares the others. Only the
+/// gallery sets an arm in globalThis.cmuxExperiments; a stored cmux.experiments override is ignored.
+export const placeholderLook = () => experimentArm(chatMinimapPlaceholder, { stored: {} });
 
 /// Draws nothing, and reads no row, unless the setting is on; the rows are tracked only then.
 export function ChatMinimap(props: Props) {
@@ -73,8 +75,8 @@ function ChatMinimapOn(props: Props) {
   const track = Math.floor(props.foot - MINIMAP_TOP - MINIMAP_BOTTOM);
   // The right gutter of the column the chat really draws (Text Width, Full Width): none, no minimap.
   const sizing = useChatSizing();
-  const column = chatColumnOf(useChatDisplay(), sizing.scale);
-  const width = minimapWidth(transcriptColumn(props.width, column, props.endReserve).insetEnd);
+  const column = chatColumnOf(sizing.width, useChatDisplay(), sizing.scale);
+  const width = minimapWidth(transcriptColumn(props.width, column).inset);
   // The rows reach the map through a ref: a token renders nothing in it.
   const source = useRef<Source>({ rows: props.rows, layout: props.layout });
   source.current = { rows: props.rows, layout: props.layout };
@@ -368,14 +370,10 @@ const Minimap = memo(function Minimap({
     const scale = drawn.current.scale;
     if (!node || scale <= 0) return;
     stopScroll(node);
-    writeScrollTop(node, physicalScrollTop(node, Math.max(0, y / scale - grab)), "minimap");
+    node.scrollTop = physicalScrollTop(node, Math.max(0, y / scale - grab));
   };
   const press = useRef<{ pointer: number; grab: number } | undefined>(undefined);
-  // Stops following the press (watchPress); the map gone mid-drag leaves no listener behind.
-  const stopPress = useRef<() => void>(undefined);
-  useEffect(() => () => stopPress.current?.(), []);
   const release = () => {
-    stopPress.current = undefined;
     press.current = undefined;
     setDragging(false);
   };
@@ -416,13 +414,6 @@ const Minimap = memo(function Minimap({
           if (!inside) seek(y);
           press.current = { pointer: event.pointerId, grab };
           setDragging(true);
-          // The drag ends on its release, also one the page never hears (over another window, or
-          // after the window lost focus mid-drag).
-          stopPress.current?.();
-          stopPress.current = watchPress(event.currentTarget.ownerDocument, {
-            pointerId: event.pointerId,
-            end: release,
-          });
           try {
             event.currentTarget.setPointerCapture?.(event.pointerId);
           } catch {}
@@ -433,6 +424,8 @@ const Minimap = memo(function Minimap({
           if (!state || state.pointer !== event.pointerId) return;
           seek(local(event), state.grab);
         }}
+        onPointerUp={release}
+        onPointerCancel={release}
         onKeyDown={(event) => {
           const node = scroller.current;
           if (!node) return;
@@ -450,7 +443,7 @@ const Minimap = memo(function Minimap({
           stopScroll(node);
           // Absolute navigation owns a new end point; relative keys keep the row-coordinate origin.
           if (event.key === "Home" || event.key === "End") clearScrollOrigin(node);
-          writeScrollTop(node, Math.max(0, node.scrollTop + delta), "keys");
+          node.scrollTop = Math.max(0, node.scrollTop + delta);
         }}
       >
         <canvas ref={canvas} className="acpmux-chat-minimap__canvas" style={{ width, height: track }} aria-hidden />

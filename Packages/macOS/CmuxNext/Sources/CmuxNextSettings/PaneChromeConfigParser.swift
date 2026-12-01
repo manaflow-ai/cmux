@@ -9,8 +9,7 @@ import CoreGraphics
 /// `layout.paneBorderColor` ("#RRGGBB" or "#RRGGBBAA"; unset follows the
 /// Ghostty theme) and `layout.paneBorderWidth` (points, 0.5 to 4; unset is
 /// one device pixel). A bad value is skipped with a diagnostic and falls
-/// back to the default. The ranges and paths are generated from
-/// schemas/settings/source/appearance.json.
+/// back to the default.
 enum PaneChromeConfigParser {
     static func parse(_ root: JSONValue) -> (overrides: PaneChromeOverrides, diagnostics: [SettingsDiagnostic]) {
         var overrides = PaneChromeOverrides()
@@ -21,11 +20,11 @@ enum PaneChromeConfigParser {
             return (overrides, diagnostics)
         }
         overrides.padding = points(members["panePadding"], path: "layout.panePadding",
-                                   range: panePaddingRange, diagnostics: &diagnostics)
+                                   range: PaneChromeOverrides.paddingRange, diagnostics: &diagnostics)
         overrides.cornerRadius = points(members["paneCornerRadius"], path: "layout.paneCornerRadius",
-                                        range: paneCornerRadiusRange, diagnostics: &diagnostics)
+                                        range: PaneChromeOverrides.cornerRadiusRange, diagnostics: &diagnostics)
         overrides.cornerPadding = points(members["cornerPadding"], path: "layout.cornerPadding",
-                                         range: cornerPaddingRange, diagnostics: &diagnostics)
+                                         range: PaneChromeOverrides.cornerPaddingRange, diagnostics: &diagnostics)
         if let value = members["paneBorder"] {
             if let text = value.stringValue, let style = PaneBorderStyle(rawValue: text) {
                 overrides.border = style
@@ -43,7 +42,7 @@ enum PaneChromeConfigParser {
             }
         }
         overrides.borderWidth = points(members["paneBorderWidth"], path: "layout.paneBorderWidth",
-                                       range: paneBorderWidthRange, diagnostics: &diagnostics)
+                                       range: PaneChromeOverrides.borderWidthRange, diagnostics: &diagnostics)
         if let value = members["paneBorderColor"] {
             if let color = value.stringValue.flatMap(color(hex:)) {
                 overrides.borderColor = color
@@ -63,19 +62,20 @@ enum PaneChromeConfigParser {
         return ThemeRGB(hex: value >> 8, alpha: Double(value & 0xFF) / 255)
     }
 
-    private static func points(_ value: JSONValue?, path: String, range: ClosedRange<Double>,
+    private static func points(_ value: JSONValue?, path: String, range: ClosedRange<CGFloat>,
                                diagnostics: inout [SettingsDiagnostic]) -> CGFloat? {
         guard let value else { return nil }
         guard let number = value.doubleValue, number.isFinite else {
             diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: path, message: "expected a number of points"))
             return nil
         }
-        if !range.contains(number) {
+        let points = CGFloat(number)
+        if !range.contains(points) {
             diagnostics.append(SettingsDiagnostic(
                 kind: .invalidValue, path: path,
                 message: "clamped to \(Int(range.lowerBound))...\(Int(range.upperBound)) points"
             ))
         }
-        return CGFloat(min(max(number, range.lowerBound), range.upperBound))
+        return min(max(points, range.lowerBound), range.upperBound)
     }
 }

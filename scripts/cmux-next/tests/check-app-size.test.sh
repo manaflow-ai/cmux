@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 tmp="$(mktemp -d)"
-git_fixture_trap_exit 'rm -rf "$tmp"'
+trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/Packages/macOS/CmuxNext/Sources/CmuxNextApp" "$tmp/scripts/cmux-next"
 cp "$root_dir/scripts/cmux-next/check-app-size.sh" "$tmp/scripts/cmux-next/"

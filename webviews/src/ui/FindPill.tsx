@@ -17,9 +17,6 @@ export type FindPillLabels = {
   close: string;
   /** The match-case toggle's name; absent where the search cannot match case (no toggle). */
   matchCase?: string;
-  /** The whole-word and regex toggles' names (terminal history find); absent: no toggle. */
-  wholeWord?: string;
-  regex?: string;
 };
 
 /** The replace row (the code editor's Replace, Opt-Cmd-F). */
@@ -52,10 +49,6 @@ export type FindPillProps = {
   icon: (role: FindPillIconRole) => ReactNode;
   matchCase?: boolean;
   onMatchCaseChange?: (matchCase: boolean) => void;
-  wholeWord?: boolean;
-  onWholeWordChange?: (wholeWord: boolean) => void;
-  regex?: boolean;
-  onRegexChange?: (regex: boolean) => void;
   inputRef?: Ref<HTMLInputElement>;
   /** Cmd-G in the field steps (default); false where a document-level handler already does. */
   commandGSteps?: boolean;
@@ -64,10 +57,6 @@ export type FindPillProps = {
   /** Ids kept for callers that address the parts (tests, keyboard scopes). */
   ids?: { root?: string; field?: string; count?: string };
   className?: string;
-  /** The pill on the App's own transient glass under the page (glass/hostGlass.ts: level popover, role toast),
-   *  as the native find pill; false keeps the page's glass. Find in Chat reads the find-glass experiment
-   *  (`experiments.findGlass`, off by default). */
-  hostGlass?: boolean;
 };
 
 function markPress(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -125,8 +114,6 @@ export function FindPill(props: FindPillProps) {
         ref={props.inputRef}
         id={ids?.field}
         className="find-pill__field"
-        // The app holds the letters typed after Cmd-F until this field has focus (PageInputReadiness.awaitFocus).
-        data-cmux-command-focus="find"
         type="search"
         value={props.query}
         placeholder={labels.placeholder}
@@ -159,32 +146,6 @@ export function FindPill(props: FindPillProps) {
           >
             Aa
           </button>
-          {labels.wholeWord !== undefined && props.onWholeWordChange ? (
-            <button
-              type="button"
-              className="find-pill__button find-pill__button--text"
-              {...pressFeedback}
-              aria-label={labels.wholeWord}
-              title={labels.wholeWord}
-              aria-pressed={props.wholeWord ? "true" : "false"}
-              onClick={() => props.onWholeWordChange?.(!props.wholeWord)}
-            >
-              ab
-            </button>
-          ) : null}
-          {labels.regex !== undefined && props.onRegexChange ? (
-            <button
-              type="button"
-              className="find-pill__button find-pill__button--text"
-              {...pressFeedback}
-              aria-label={labels.regex}
-              title={labels.regex}
-              aria-pressed={props.regex ? "true" : "false"}
-              onClick={() => props.onRegexChange?.(!props.regex)}
-            >
-              .*
-            </button>
-          ) : null}
           <span className="find-pill__separator" aria-hidden="true" />
         </>
       ) : null}
@@ -233,18 +194,11 @@ export function FindPill(props: FindPillProps) {
       props.onClose();
     }
   };
-  const rootClass = ["find-pill", "ui-glass", replace?.open ? "find-pill--replace" : "", props.className ?? ""]
+  const rootClass = ["find-pill", replace?.open ? "find-pill--replace" : "", props.className ?? ""]
     .filter(Boolean)
     .join(" ");
   return (
-    <search
-      id={ids?.root}
-      className={rootClass}
-      aria-label={labels.placeholder}
-      data-host-glass={props.hostGlass ? "popover" : undefined}
-      data-host-glass-role={props.hostGlass ? "toast" : undefined}
-      data-host-glass-cover={props.hostGlass ? "" : undefined}
-    >
+    <search id={ids?.root} className={rootClass} aria-label={labels.placeholder}>
       {replace ? (
         <>
           <div className="find-pill__row">

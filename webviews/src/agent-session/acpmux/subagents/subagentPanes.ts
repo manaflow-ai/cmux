@@ -17,9 +17,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { AcpmuxRow } from "../model";
 import type { Subagent } from "./subagentFold";
-import { foreignHarness } from "./agentIdentityModel";
 import { subagentsIn } from "./subagentRows";
-import type { SenderIconBadge } from "./senderIconLook";
 
 /// The `revealTurn` prefix that opens a pane on a subagent's view.
 export const SUBAGENT_REVEAL = "subagent:";
@@ -27,17 +25,6 @@ export const SUBAGENT_REVEAL = "subagent:";
 /// The subagent a reveal names, or undefined for a turn.
 export const revealedSubagent = (value: string) =>
   value.startsWith(SUBAGENT_REVEAL) ? value.slice(SUBAGENT_REVEAL.length) || undefined : undefined;
-
-/// The subagent reveal a page's handshake opens the pane on: the app's open (`revealTurn`, the tab's
-/// first page only) first; for a fresh page (never a reconnect, which keeps what it shows), the subagent
-/// its wake state says the released page showed (`woken`), else the one the host says this tab's last
-/// page showed (`shown`: handshake `subagentPane`, AgentPaneShownSubagent.swift), so a page built again
-/// while it shows (a crash, a reload) never comes back as the chat. Undefined for a chat's own pane.
-export function paneReveal(revealTurn: unknown, fresh?: { woken?: string; shown?: unknown }): string | undefined {
-  if (typeof revealTurn === "string" && revealedSubagent(revealTurn) !== undefined) return revealTurn;
-  const id = fresh?.woken || (typeof fresh?.shown === "string" ? fresh.shown : undefined);
-  return id ? SUBAGENT_REVEAL + id : undefined;
-}
 
 const KEY = "cmux.acpmux.subagentPanes";
 /// A subagent that started this long before the pane showed its chat still counts as new: the
@@ -77,46 +64,12 @@ export function useAutoOpenSubagents(): [boolean, (on: boolean) => void] {
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
-/// The name subagent `agent`'s pane tab shows: its own, else its task (the Agent call's
-/// description, its first line), else `fallback`, a plain "Subagent". Never the chat it came from
-/// (Leo, 2026-11-22: "the metadata about provenance or whatever like subagent of something. we
-/// shouldn't have those.").
-export function subagentTabTitle(agent: Pick<Subagent, "id" | "name" | "task"> | undefined, fallback: string): string {
+/// The name subagent `agent`'s pane tab shows: its own (its task; the Agent tool's description), else
+/// `fallback` ("Subagent of" the chat). Leo 2026-10-30: "the sidebar tab shouldn't just be named claude
+/// sr2 coord if you can just say it's SUbagent of sr2 coord".
+export function subagentTabTitle(agent: Pick<Subagent, "id" | "name"> | undefined, fallback: string): string {
   const own = agent?.name?.trim();
-  if (own && own !== agent?.id) return own;
-  const task = agent?.task
-    ?.split("\n")
-    .map((line) => line.trim())
-    .find(Boolean);
-  return task || fallback;
-}
-
-/// A pane's header: a chat's names the chat, renamable; a subagent's own pane names the subagent and
-/// says whose it is (`of`, "Subagent of <chat>") beside the name, on the same one line, so its header
-/// is as tall as a chat's (Leo, 2026-11-22: "it is prob ok to somehow denote the \"subagent of\"...
-/// at the top i feel like"; SubagentHeaderOf.gallery.tsx).
-export function paneHeading(
-  subagent: { title: string; of?: string } | undefined,
-  chat: { title: string },
-): { title: string; of?: string; renamable: boolean } {
-  if (subagent !== undefined)
-    return subagent.of
-      ? { title: subagent.title, of: subagent.of, renamable: false }
-      : { title: subagent.title, renamable: false };
-  return { title: chat.title, renamable: true };
-}
-
-/// The harness whose mark subagent `agent`'s row draws (SubagentDoneLine.tsx, the tray: AgentIdentity
-/// with `foreignHarness`), or undefined for the subagent mark (`task.ai`). Its pane's tab draws the
-/// same (`chat.subagentPane` / `chat.subagentShown` `mark`; SubagentTabTitles.swift `icon(ofTab:)`).
-/// Leo, 2026-11-12, on a subagent tab with its chat's mark beside the row's sparkle: "ICON ISN'T THE
-/// SAME".
-export function subagentRowMark(
-  agent: Pick<Subagent, "harness"> | undefined,
-  chatHarness: string | undefined,
-  badge: SenderIconBadge,
-): string | undefined {
-  return foreignHarness(agent?.harness, chatHarness, badge);
+  return own && own !== agent?.id ? own : fallback;
 }
 
 /// Asks the app for subagent `id`'s pane; false when it opened none. `title` is the subagent's own
@@ -128,8 +81,6 @@ export async function openSubagentPane(
   focus: boolean,
   title?: string,
   tone?: number,
-  mark?: string,
-  handOver?: unknown,
 ): Promise<boolean> {
   try {
     const reply = await call("chat.subagentPane", {
@@ -137,9 +88,6 @@ export async function openSubagentPane(
       focus,
       ...(title ? { title } : {}),
       ...(tone !== undefined ? { tone } : {}),
-      ...(mark ? { mark } : {}),
-      // The chat's tail, kept by the host before it opens the pane (tailCache.ts `TailHandOver`).
-      ...(handOver && typeof handOver === "object" ? { handOver } : {}),
     });
     return (reply as { opened?: unknown } | null)?.opened === true;
   } catch {
@@ -173,18 +121,15 @@ export async function showSubagent(
     panes: boolean;
     inSubagentPane: boolean;
     here: (id: string) => void;
-    /// Runs before the pane is asked for; what it returns (the chat's tail, `TailHandOver`) rides on
-    /// the request.
-    beforeOpen?: () => unknown;
+    beforeOpen?: () => void;
     title?: string;
     tone?: number;
-    mark?: string;
   },
 ): Promise<void> {
   if (options.inSubagentPane) return options.here(id);
   if (!focus && !options.panes) return;
-  const handOver = options.beforeOpen?.();
-  const opened = await openSubagentPane(call, id, focus, options.title, options.tone, options.mark, handOver);
+  options.beforeOpen?.();
+  const opened = await openSubagentPane(call, id, focus, options.title, options.tone);
   if (!opened && focus) options.here(id);
 }
 

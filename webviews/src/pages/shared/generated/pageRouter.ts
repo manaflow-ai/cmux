@@ -24,61 +24,20 @@ export const PAGE_OPERATIONS: Readonly<Record<string, PageOperations>> = {
       "apps.asset.get",
       "apps.catalog.get",
       "apps.catalog.list",
-      "apps.catalog.sections",
-      "apps.features.list",
       "apps.grants.get",
       "apps.installed.list",
-      "apps.logs",
-      "apps.updates.list"
+      "apps.logs"
     ],
     "gesture": [
-      "apps.features.set",
       "apps.grant.revoke",
-      "apps.hidden.set",
-      "apps.install"
+      "apps.hidden.set"
     ],
     "confirm": [
       "apps.grant.set",
+      "apps.install",
       "apps.set",
-      "apps.uninstall",
-      "apps.update"
+      "apps.uninstall"
     ]
-  },
-  "bookmarks": {
-    "read": [
-      "bookmarks.list",
-      "bookmarks.search"
-    ],
-    "gesture": [
-      "bookmarks.apply"
-    ],
-    "confirm": []
-  },
-  "feed": {
-    "read": [
-      "feed.github.find_work",
-      "feed.item.get",
-      "feed.items.list",
-      "feed.reports.read",
-      "feed.view.read"
-    ],
-    "gesture": [
-      "feed.github.refresh",
-      "feed.intent",
-      "feed.reports.reply"
-    ],
-    "confirm": []
-  },
-  "forum": {
-    "read": [
-      "forum.snapshot",
-      "forum.thread.get"
-    ],
-    "gesture": [
-      "forum.thread.post",
-      "forum.thread.reply"
-    ],
-    "confirm": []
   },
   "history": {
     "read": [
@@ -100,7 +59,6 @@ export const PAGE_OPERATIONS: Readonly<Record<string, PageOperations>> = {
       "chief.profile.history",
       "chief.profile.list",
       "chief.profile.update",
-      "palette.rank",
       "participant.avatar.get"
     ],
     "gesture": [
@@ -108,28 +66,6 @@ export const PAGE_OPERATIONS: Readonly<Record<string, PageOperations>> = {
       "chief.profile.delete",
       "chief.profile.undo",
       "workspace.open_url"
-    ],
-    "confirm": []
-  },
-  "stash": {
-    "read": [
-      "stash.list"
-    ],
-    "gesture": [
-      "stash.import"
-    ],
-    "confirm": []
-  },
-  "tasks": {
-    "read": [
-      "tasks.snapshot"
-    ],
-    "gesture": [
-      "tasks.archive",
-      "tasks.create",
-      "tasks.delegate",
-      "tasks.move",
-      "tasks.update"
     ],
     "confirm": []
   }
@@ -157,11 +93,9 @@ export const ROUTED_NAMESPACES: Readonly<Record<string, RoutedNamespace>> = {
       "apps.asset.get",
       "apps.catalog.get",
       "apps.catalog.list",
-      "apps.catalog.sections",
       "apps.grants.get",
       "apps.installed.list",
-      "apps.logs",
-      "apps.updates.list"
+      "apps.logs"
     ],
     "mutation": [
       "apps.grant.revoke",
@@ -169,75 +103,7 @@ export const ROUTED_NAMESPACES: Readonly<Record<string, RoutedNamespace>> = {
       "apps.hidden.set",
       "apps.install",
       "apps.set",
-      "apps.uninstall",
-      "apps.update"
-    ]
-  },
-  "apps_features": {
-    "owner": "apps.features",
-    "read": [
-      "apps.features.list"
-    ],
-    "mutation": [
-      "apps.features.set"
-    ]
-  },
-  "bookmarks": {
-    "owner": "bookmarks.tree",
-    "read": [
-      "bookmarks.children",
-      "bookmarks.export",
-      "bookmarks.list",
-      "bookmarks.rank",
-      "bookmarks.search"
-    ],
-    "mutation": [
-      "bookmarks.apply",
-      "bookmarks.import_html",
-      "bookmarks.import_source"
-    ]
-  },
-  "feed": {
-    "owner": "feed",
-    "read": [
-      "feed.github.find_work",
-      "feed.item.get",
-      "feed.items.list",
-      "feed.reports.read",
-      "feed.view.read"
-    ],
-    "mutation": [
-      "feed.github.configure",
-      "feed.github.refresh",
-      "feed.intent",
-      "feed.post",
-      "feed.presence.set",
-      "feed.reports.reply",
-      "feed.withdraw"
-    ]
-  },
-  "forum": {
-    "owner": "forum.hosted",
-    "read": [
-      "forum.snapshot",
-      "forum.thread.get"
-    ],
-    "mutation": [
-      "forum.thread.post",
-      "forum.thread.reply"
-    ]
-  },
-  "tasks": {
-    "owner": "tasks.local",
-    "read": [
-      "tasks.snapshot"
-    ],
-    "mutation": [
-      "tasks.archive",
-      "tasks.create",
-      "tasks.delegate",
-      "tasks.move",
-      "tasks.update"
+      "apps.uninstall"
     ]
   }
 };

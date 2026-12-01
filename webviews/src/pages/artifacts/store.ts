@@ -2,7 +2,6 @@
 // revision's change. React reads it through `useSyncExternalStore`; a reply for a file or revision
 // the person already left is dropped.
 import { isPageError, type PageClient } from "../shared/pageClient";
-import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
 import {
   ACTION_RUN,
   ArtifactsActions,
@@ -81,10 +80,8 @@ export class ArtifactsStore {
     if (!this.client) return this.set({ ...INITIAL, status: "unavailable" });
     await this.watchAuth();
     const request = ++this.treeRequest;
-    // A refresh keeps the tree on screen until the new one arrives; a read again after a failure keeps
-    // the failure (the page shows nothing, then one quiet line) instead of flashing "Loading…".
-    if (this.snapshot.status !== "ready" && this.snapshot.status !== "failed")
-      this.set({ status: "loading", failure: undefined });
+    // A refresh keeps the tree on screen until the new one arrives.
+    if (this.snapshot.status !== "ready") this.set({ status: "loading", failure: undefined });
     try {
       const { paths, sha, truncated } = await this.readTree(this.client);
       if (request !== this.treeRequest) return;
@@ -212,7 +209,7 @@ export class ArtifactsStore {
       this.set({ historyFailure: read.failure });
       return;
     }
-    this.set({ history: keepUnchanged(this.snapshot.history, read.history.commits), historyFailure: undefined });
+    this.set({ history: read.history.commits, historyFailure: undefined });
     const newest = read.history.commits[0];
     // Read at this head only once its newest change shows too; otherwise a refresh tries again.
     if (!newest || (await this.showCommit(newest, request, file))) this.fileHead = head;
@@ -250,15 +247,9 @@ export class ArtifactsStore {
       const before = beforeFile ? textOf(beforeFile) : undefined;
       // A binary or too-large side has no text: say so rather than diff it as empty.
       const unavailable = after === undefined || (beforeFile !== undefined && before === undefined);
-      const diff = unavailable ? { sha: commit.sha, after: "", unavailable } : { sha: commit.sha, before, after };
-      // A refresh that reads the same change keeps its object, so its row does not draw again.
-      const old = this.snapshot.diff;
-      const unchanged =
-        old?.sha === diff.sha &&
-        old.before === diff.before &&
-        old.after === diff.after &&
-        old.unavailable === diff.unavailable;
-      if (!unchanged) this.set({ diff });
+      this.set({
+        diff: unavailable ? { sha: commit.sha, after: "", unavailable } : { sha: commit.sha, before, after },
+      });
       return true;
     } catch (error) {
       if (request === this.fileRequest) this.set({ fileFailure: failureOf(error) });
@@ -300,17 +291,6 @@ export class ArtifactsStore {
   }
 }
 
-/** `next`, with each revision that reads the same as one in `previous` kept as that object, so a
- *  refresh draws only the history rows that changed. */
-function keepUnchanged(previous: readonly ArtifactCommit[], next: ArtifactCommit[]): ArtifactCommit[] {
-  if (!previous.length) return next;
-  const held = new Map(previous.map((commit) => [commit.sha, commit]));
-  return next.map((commit) => {
-    const old = held.get(commit.sha);
-    return old && JSON.stringify(old) === JSON.stringify(commit) ? old : commit;
-  });
-}
-
 /** The file's text, or undefined when it has none to show (too large, or not text). */
 export function textOf(file: ArtifactFile): string | undefined {
   if (file.tooLarge || file.content === undefined || file.encoding === "base64") return undefined;
@@ -318,11 +298,5 @@ export function textOf(file: ArtifactFile): string | undefined {
 }
 
 function failureOf(error: unknown): ArtifactsFailure {
-  // Every `cmux.artifacts.*` refusal is worded for the person (ArtifactsPageProvider); anything else
-  // shows the page's own "failed" line.
-  return isPageError(error)
-    ? error.code.startsWith("cmux.artifacts.")
-      ? { code: error.code, message: userMessage(error, { [error.code]: OWNER_SENTENCE }) }
-      : { code: error.code }
-    : { code: "cmux.artifacts.failed" };
+  return isPageError(error) ? { code: error.code, message: error.message } : { code: "cmux.artifacts.failed" };
 }

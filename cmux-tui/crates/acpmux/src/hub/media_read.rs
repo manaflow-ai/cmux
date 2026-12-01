@@ -18,11 +18,9 @@
 //!   mount point or firmlink below the root is crossed;
 //! - after the file is open, its folder's `..` chain must reach the opened root in as many steps
 //!   as the walk went down, so a folder renamed out of the root during the walk is refused;
-//! - the opened descriptor must be a regular file with one link (or, opened from the chat's own
-//!   uploads folder, an upload whose other names are the content store's,
-//!   `file_uploads/store.rs`, and then its own path is the one opened),
-//!   its own path (`F_GETPATH`, `/proc/self/fd`) inside the root's, and no part of it below the
-//!   root a dot name, nor a key file, nor under `~/Library`;
+//! - the opened descriptor must be a regular file with one link, its own path (`F_GETPATH`,
+//!   `/proc/self/fd`) inside the root's, and no part of it below the root a dot name, nor a key
+//!   file, nor under `~/Library`;
 //! - its type is sniffed from its bytes: png, jpeg, gif or webp up to [`MAX_IMAGE_BYTES`], an
 //!   mp4, mov, m4v or webm up to [`MAX_VIDEO_BYTES`]. SVG and PDF are never read.
 //!
@@ -257,16 +255,11 @@ pub fn open_in(
     if !meta.is_file() {
         return Err(refused("media.notFile", "the path is not a regular file"));
     }
-    // An upload's bytes are stored once by content (`file_uploads/store.rs`): opened from the
-    // chat's own uploads folder, its other name is the store's, and its own name is the one
-    // opened here (the fd's path may be the store's).
-    let opened = parts.iter().fold(root_path.clone(), |path, part| path.join(part));
-    let stored = sys::links(&meta) != 1;
-    if stored && !super::file_uploads::is_stored_upload(&root_path, &opened, &file) {
+    if sys::links(&meta) != 1 {
         return Err(refused("media.linked", "the file has another name (a hard link)"));
     }
     let identity = sys::identity(&meta);
-    let own = if stored { opened } else { sys::fd_path(&file).ok_or_else(unreadable)? };
+    let own = sys::fd_path(&file).ok_or_else(unreadable)?;
     let inside = own.strip_prefix(&root_path).map_err(|_| outside())?;
     if denied(inside, &own, home) {
         return Err(refused("media.denied", "the file is in a private place"));
@@ -401,9 +394,8 @@ pub async fn handle(
     if m == method::MUX_MEDIA_OPEN {
         let home = dirs::home_dir();
         let raw_path = params.get("path").and_then(Value::as_str).unwrap_or_default();
-        let path =
-            expand_reply_path(raw_path, &session.read_meta(|m| m.cwd.clone()), home.as_deref());
-        let mut roots = vec![session.read_meta(|m| m.cwd.clone()), PathBuf::from("/tmp")];
+        let path = expand_reply_path(raw_path, &session.meta().cwd, home.as_deref());
+        let mut roots = vec![session.meta().cwd.clone(), PathBuf::from("/tmp")];
         if let Some(home) = &home {
             roots.push(home.clone());
         }
@@ -632,6 +624,6 @@ mod sys {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 #[path = "media_read_tests.rs"]
 mod tests;

@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
+use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as TungsteniteError, Message};
 use tokio_util::sync::CancellationToken;
@@ -588,16 +589,6 @@ fn make_context(
     }
 }
 
-/// The relay socket for the saved pairing's backend.
-fn socket_url(config: &Config) -> String {
-    if config.managed.is_none() {
-        // The person named this host (the paired backend in the relay config); a redirect off it
-        // is still checked.
-        cmux_egress::allow_named(&config.backend);
-    }
-    websocket_url(&format!("{}/v2/relays/{}/socket", config.backend, config.device_id))
-}
-
 async fn relay_session(
     config: &mut Config,
     config_path: &Path,
@@ -610,17 +601,13 @@ async fn relay_session(
             "The relay config has no backend URL. Re-pair with: npx cmux-relay --pair",
         ));
     }
-    let socket_url = socket_url(config);
+    let socket_url =
+        websocket_url(&format!("{}/v2/relays/{}/socket", config.backend, config.device_id));
     // Reject oversized websocket messages during framing, before JSON parsing.
     let websocket_config = WebSocketConfig::default()
         .max_message_size(Some(MAX_INBOUND_FRAME_BYTES))
         .max_frame_size(Some(MAX_INBOUND_FRAME_BYTES));
-    let connect = cmux_egress::ws::connect_async_with_config(
-        socket_url.as_str(),
-        Some(websocket_config),
-        true,
-        "chatmux_relay::session",
-    );
+    let connect = connect_async_with_config(socket_url.as_str(), Some(websocket_config), true);
     let (socket, _response) = tokio::select! {
         biased;
         _ = cancellation.cancelled() => return Ok(false),
@@ -899,16 +886,9 @@ async fn relay_session(
                         if !state.managed
                             && (configured != local_trust || local_trust == Trust::Autonomous)
                         {
-                            let pending = Some(local_trust.as_str().to_owned());
-                            if config.pending_trust != pending {
-                                config.pending_trust = pending;
-                                save(config, config_path);
-                            }
+                            config.pending_trust = Some(local_trust.as_str().to_owned());
+                            save(config, config_path);
                         }
-                        let owner_changed = hello
-                            .owner_user_id
-                            .as_ref()
-                            .is_some_and(|owner| config.owner_user_id.as_ref() != Some(owner));
                         if let Some(owner) = hello.owner_user_id {
                             config.owner_user_id = Some(owner);
                         }
@@ -975,16 +955,9 @@ async fn relay_session(
                                 break Ok(connected);
                             }
                         } else if !state.managed {
-                            // A reconnect that settles the trust already saved writes no config.
-                            let trust = Some(local_trust.as_str().to_owned());
-                            if owner_changed
-                                || config.trust != trust
-                                || config.pending_trust.is_some()
-                            {
-                                config.trust = trust;
-                                config.pending_trust = None;
-                                save(config, config_path);
-                            }
+                            config.trust = Some(local_trust.as_str().to_owned());
+                            config.pending_trust = None;
+                            save(config, config_path);
                         } else {
                             config.trust = Some(hello.trust.clone());
                         }
@@ -1098,7 +1071,7 @@ async fn relay_session(
                                     "actionId": action_id,
                                     "ok": false,
                                     "code": "busy",
-                                    "message": "relay is busy: too many actions are running, so this one was not started",
+                                    "message": "relay is busy; retry this action",
                                 });
                                 let size = serde_json::to_string(&result)
                                     .map(|text| text.len() as u64)
@@ -1209,7 +1182,7 @@ async fn relay_session(
                                             "type": "pty_error",
                                             "ptyId": id,
                                             "code": "busy",
-                                            "message": if is_slow { "relay is busy: too many terminal requests are queued, so this one was not run" } else { "relay is busy: too many terminal commands are queued, so this one was not run" },
+                                            "message": if is_slow { "relay is busy; retry this terminal request" } else { "relay is busy; retry this terminal command" },
                                         }))
                                         .or_else(|| raw.get("requestId").and_then(Value::as_str).map(|id| serde_json::json!({
                                             "version": PTY_PROTOCOL_VERSION,
@@ -1217,7 +1190,7 @@ async fn relay_session(
                                             "requestId": id,
                                             "surfaces": [],
                                             "code": "busy",
-                                            "message": "relay is busy: too many terminal requests are queued, so this one was not run",
+                                            "message": "relay is busy; retry this terminal request",
                                         })));
                                     if let Some(reply) = reply {
                                         // This response is mandatory. Send it directly so a full
@@ -1317,23 +1290,4 @@ async fn relay_session(
     #[cfg(unix)]
     runtime.pty.detach_transport(&transport_id);
     result
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_paired_backend_passes_the_egress_gate_and_nothing_else_does() {
-        cmux_egress::set_mode(cmux_egress::Mode::Enforce);
-        let config = Config {
-            backend: "https://relay-session-named-test.org".into(),
-            device_id: "device".into(),
-            ..Default::default()
-        };
-        let url = socket_url(&config);
-        assert_eq!(url, "wss://relay-session-named-test.org/v2/relays/device/socket");
-        assert!(cmux_egress::check("relay-session-named-test.org", "test").is_ok());
-        assert!(cmux_egress::check("unrelated-relay-session-test.org", "test").is_err());
-    }
 }

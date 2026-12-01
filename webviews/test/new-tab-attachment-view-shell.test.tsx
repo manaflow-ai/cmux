@@ -10,14 +10,15 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { ComposerAttachment, DroppedKind, LinkItem } from "../src/agent-session/acpmux/attachments";
+import { noChat } from "../src/gallery/fixtures/acpmux";
+import {
+  type ComposerAttachment,
+  type DroppedKind,
+  inlineTokenIds,
+  type LinkItem,
+} from "../src/agent-session/acpmux/attachments";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { inlineTokenIds } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
-const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
+import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -76,8 +77,11 @@ afterEach(async () => {
   setComposerSettings({ attachmentView: "inline" });
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { scope });
+afterAll(() => {
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const noop = () => {};
@@ -160,7 +164,7 @@ test("a file dropped in shell mode waits in the strip: the command holds no atta
   expect(asked.length).toBe(0);
 });
 
-test("the both view reads as the strip: a draft's attachment shows once, in the strip", async () => {
+test("the both view shows a draft's attachment in the text and in the strip; the strip's × takes both", async () => {
   const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
   setComposerSettings({ attachmentView: "both" });
   try {
@@ -170,11 +174,21 @@ test("the both view reads as the strip: a draft's attachment shows once, in the 
     const handle = field.acpmuxMarkdownField!;
     await act(async () => handle.focus());
     await dropZip();
+    await until(() => inlineChips(field) === 1);
+    // Placed in the text, as the inline view places it, and listed in the strip too.
     await until(() => stripChips() === 1);
-    // The text keeps the attachment's mark, but its chip is not drawn there: one place only.
-    expect(host.querySelector("[data-attachment-view]")?.getAttribute("data-attachment-view")).toBe("strip");
-    expect(stripChips()).toBe(1);
+    expect(inlineChips(field)).toBe(1);
+    expect(inlineTokenIds(handle.value()).length).toBe(1);
+
+    const remove = host.querySelector<HTMLButtonElement>(".acpmux-attachments .acpmux-attachment-remove");
+    expect(remove).not.toBeNull();
+    await act(async () => remove!.click());
+    await settle();
+    expect(stripChips()).toBe(0);
+    expect(inlineChips(field)).toBe(0);
+    expect(inlineTokenIds(handle.value())).toEqual([]);
   } finally {
+    // A failure here must not leave the next tests on the both view.
     setComposerSettings({ attachmentView: "inline" });
   }
 });

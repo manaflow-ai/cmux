@@ -1,5 +1,4 @@
 import Foundation
-import CmuxNextCompat
 import UniformTypeIdentifiers
 import WebKit
 
@@ -129,12 +128,8 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         let launchServer = projected == nil ? devServer : nil
         if let devServer = launchServer ?? live.server, let remote = devServer.url(for: url, page: served.page) {
             let request = devServer.request(for: remote)
-            // The document must be HTML, or the page falls back to its bundled one (or, for the launch
-            // variable, fails): an answer drawn as text shows the page's source.
-            let document = PageDevServer.isDocument(url, page: served.page)
             if let (body, response) = await fetchDevServer(request), devServer.answered(response, to: request),
-               launchServer != nil || response.statusCode < 400,
-               !document || PageDevServer.isHTML(response.value(forHTTPHeaderField: "Content-Type")) {
+               launchServer != nil || response.statusCode < 400 {
                 let type = response.value(forHTTPHeaderField: "Content-Type").flatMap(Self.validMIMEType)
                     ?? Self.mimeType(forExtension: remote.pathExtension)
                 return Self.reply(url: url, csp: devServer.csp(for: served.page), status: response.statusCode, mimeType: type, body: body)
@@ -168,15 +163,11 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     /// A Chromium page's file while the live web loop runs: ``reply(to:range:webView:)`` for a
     /// handler of `page` at `root`, as Chromium takes it, with that reply's CSP. A 404 when there is
     /// no root or no reply.
-    /// `pinnedIn`: the host view of the Chromium page asking, whose requests read the update its
-    /// document loaded with (``WebBundleServedViews/chromiumDocument(_:)``); nil reads the active one.
     static func liveChromiumResponse(to url: URL, range: String?, page: PageDescriptor, root: URL?,
-                                     dynamicSource: (any PageDynamicResourceSource)?,
-                                     pinnedIn webView: WKWebView? = nil) async -> PageChromiumResponse {
+                                     dynamicSource: (any PageDynamicResourceSource)?) async -> PageChromiumResponse {
         guard let root else { return .notFound }
         let handler = PageSchemeHandler(page: page, root: root, dynamicSource: dynamicSource)
-        if let webView, PageDevServer.isDocument(url, page: page) { WebBundleServedViews.shared.chromiumDocument(webView) }
-        guard let reply = await handler.reply(to: url, range: range, webView: webView) else { return .notFound }
+        guard let reply = await handler.reply(to: url, range: range) else { return .notFound }
         return chromiumResponse(reply)
     }
 
@@ -201,14 +192,6 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         let fallback = mimeType(forExtension: request.path.last.map { ($0 as NSString).pathExtension } ?? "")
         let type = resource.mimeType.flatMap(validMIMEType) ?? fallback
         return PageChromiumResponse(status: 200, mimeType: type, body: resource.data)
-    }
-
-    /// The source's answer at once (``PageReadyResourceSource``), as ``dynamicResponse(to:source:)``
-    /// gives it; nil when it has none ready.
-    static func readyResponse(to request: PageResourceRequest, source: any PageReadyResourceSource) -> PageChromiumResponse? {
-        guard let resource = source.readyResource(for: request) else { return nil }
-        let fallback = mimeType(forExtension: request.path.last.map { ($0 as NSString).pathExtension } ?? "")
-        return PageChromiumResponse(status: 200, mimeType: resource.mimeType.flatMap(validMIMEType) ?? fallback, body: resource.data)
     }
 
     /// A ranged source's answer as it set it (206 and `Content-Range` for a range), else a 404 with
@@ -280,9 +263,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
 
     @concurrent nonisolated static func read(_ file: URL) async -> Data? {
         // concurrency-allow: @concurrent, so this read never runs on the main actor
-        if let data = try? Data(contentsOf: file, options: .mappedIfSafe) { return data }
-        // A page the first window never shows ships packed (PagePackedFile, CMUX-570).
-        return PagePackedFile.read(file)
+        try? Data(contentsOf: file, options: .mappedIfSafe)
     }
 
     /// Where `url` goes: a dynamic prefix of the page, else the file it names inside `root`. Nil
@@ -294,22 +275,10 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         }
         guard page.owns(url) else { return nil }
         var components = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        if components.isEmpty { components = page.entry.split(separator: "/").map(String.init) }
+        if components.isEmpty { components = [page.entry] }
         guard !components.contains(where: { $0 == ".." || $0 == "." }) else { return nil }
         if let prefix = components.first, page.dynamicPrefixes.contains(prefix) {
             return .dynamic(PageResourceRequest(prefix: prefix, path: Array(components.dropFirst()), url: url))
-        }
-        // Build-owned shared assets for the first-party pages. Keep the page's origin and CSP;
-        // only this sibling asset directory is mounted, never another page's resources. JavaScript
-        // chunks and the shared stylesheet are the only formats this mount exposes.
-        // `root` is already the page's pinned bundle/update/overlay, so chunks follow that tree.
-        if components.first == "__shared", FirstPartyPages.shippedIDs.contains(page.id.lowercased()),
-           root.lastPathComponent == page.resource, root.deletingLastPathComponent().lastPathComponent == "pages" {
-            guard components.count == 2, ["js", "css"].contains((components[1] as NSString).pathExtension.lowercased()) else { return nil }
-            let shared = root.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent()
-                .appendingPathComponent("__shared", isDirectory: true)
-            guard shared.standardizedFileURL == shared.standardizedFileURL.resolvingSymlinksInPath() else { return nil }
-            return fileURL(components: Array(components.dropFirst()), root: shared).map(Route.file)
         }
         return fileURL(components: components, root: root).map(Route.file)
     }
@@ -325,9 +294,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         let base = root.standardizedFileURL.resolvingSymlinksInPath()
         let file = components.reduce(base) { $0.appendingPathComponent($1) }.standardizedFileURL.resolvingSymlinksInPath()
         guard file.path.hasPrefix(base.path + "/") else { return nil }
-        // A NIGHTLY ships a page's string table in English only; the person's language comes in
-        // the downloaded language pack (CMUX-570).
-        return Bundle.languagePackFile(for: file) ?? file
+        return file
     }
 
     /// `type` when it is a plain `type/subtype` with an optional `charset` (no header injection),

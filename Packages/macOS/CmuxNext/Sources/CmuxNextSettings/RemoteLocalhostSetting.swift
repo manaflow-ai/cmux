@@ -11,8 +11,7 @@ public nonisolated struct RemoteLocalhostSetting: Sendable, Hashable {
     public var enabled: Bool
     public var workspaceOverrides: [String: Bool]
 
-    /// `remoteLocalhostDefault` is schemas/settings/source/browser.json's (SettingsSchema+Browser.generated.swift).
-    public static let fallback = RemoteLocalhostSetting(enabled: remoteLocalhostDefault, workspaceOverrides: [:])
+    public static let fallback = RemoteLocalhostSetting(enabled: true, workspaceOverrides: [:])
 
     public init(enabled: Bool, workspaceOverrides: [String: Bool]) {
         self.enabled = enabled

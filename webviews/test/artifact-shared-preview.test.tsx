@@ -2,7 +2,6 @@ import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "cmux-agent://pane/index.html",
@@ -45,9 +44,12 @@ Object.assign(scope, replacements);
 const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const button = (label: string) =>
@@ -105,7 +107,7 @@ test("exact agent and artifacts page origins have native rendering; other origin
 
 for (const url of trusted) {
   test(`${url} keeps passive markup scriptless and requires Run for every new document`, async () => {
-    const { ranRenders } = await import("../src/agent-session/acpmux/conversation/renderCardModel");
+    const { ranRenders } = await import("../src/agent-session/acpmux/conversation/RenderCard");
     ranRenders.clear();
     locate(url);
     await draw("<p>passive</p>");

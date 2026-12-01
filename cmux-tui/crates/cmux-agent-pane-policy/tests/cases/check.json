@@ -31,11 +31,9 @@
     "page_id": "1",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -74,11 +72,9 @@
     "page_id": "1",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -129,144 +125,6 @@
   }
  },
  {
-  "name": "first initialize with an acpmux opt-in the relay does not know goes without it, keeping the known one (cmux#46563)",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"_meta\":{\"acpmux\":{\"peerRowBatches\":true,\"someFutureFlag\":true}}}}",
-  "state": {
-   "first": true,
-   "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-   "mode_fields": null,
-   "sessions": [
-    "s1"
-   ],
-   "denies": []
-  },
-  "expect": {
-   "frame": {
-    "jsonrpc": "2.0",
-    "id": 1,
-    "method": "initialize",
-    "params": {
-     "protocolVersion": 1,
-     "_meta": {
-      "acpmux": {
-       "peerRowBatches": true,
-       "localAppToken": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      }
-     }
-    }
-   },
-   "facts": {
-    "is_first": true,
-    "method": "initialize",
-    "page_id": "1",
-    "ticket": null,
-    "other_meta": false,
-    "other_meta_keys": [],
-    "pick": null,
-    "session_id": null,
-    "needs_gesture": false,
-    "needs_click": false,
-    "needs_path_check": false,
-    "setting": null,
-    "attach_session": null,
-    "foreign_source": false,
-    "handoff_id": null,
-    "harness_enable": false,
-    "starts_local_session": false,
-    "free": true
-   }
-  }
- },
- {
-  "name": "first initialize with a daemon mode field in acpmux is still refused, not stripped",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"_meta\":{\"acpmux\":{\"peerRowBatches\":true,\"permissionMode\":\"bypassPermissions\"}}}}",
-  "state": {
-   "first": true,
-   "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-   "mode_fields": [
-    "permissionMode"
-   ],
-   "sessions": [
-    "s1"
-   ],
-   "denies": []
-  },
-  "expect": {
-   "refuse": "transport.intent_invalid",
-   "method": "initialize",
-   "id": "1",
-   "spend": null
-  }
- },
- {
-  "name": "first initialize with the page's own person key is still refused, not stripped",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"_meta\":{\"acpmux\":{\"personKey\":\"k\"}}}}",
-  "state": {
-   "first": true,
-   "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-   "mode_fields": null,
-   "sessions": [
-    "s1"
-   ],
-   "denies": []
-  },
-  "expect": {
-   "refuse": "transport.intent_invalid",
-   "method": "initialize",
-   "id": "1",
-   "spend": null
-  }
- },
- {
-  "name": "first initialize with a _meta key beside acpmux goes without it (P0 strip, cmux#49717)",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"_meta\":{\"acpmux\":{\"peerRowBatches\":true},\"other\":true}}}",
-  "state": {
-   "first": true,
-   "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-   "mode_fields": null,
-   "sessions": [
-    "s1"
-   ],
-   "denies": []
-  },
-  "expect": {
-   "frame": {
-    "jsonrpc": "2.0",
-    "id": 1,
-    "method": "initialize",
-    "params": {
-     "protocolVersion": 1,
-     "_meta": {
-      "acpmux": {
-       "peerRowBatches": true,
-       "localAppToken": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      }
-     }
-    }
-   },
-   "facts": {
-    "is_first": true,
-    "method": "initialize",
-    "page_id": "1",
-    "ticket": null,
-    "other_meta": false,
-    "other_meta_keys": [],
-    "pick": null,
-    "session_id": null,
-    "needs_gesture": false,
-    "needs_click": false,
-    "needs_path_check": false,
-    "setting": null,
-    "attach_session": null,
-    "foreign_source": false,
-    "handoff_id": null,
-    "harness_enable": false,
-    "starts_local_session": false,
-    "free": true
-   }
-  }
- },
- {
   "name": "first frame not initialize",
   "text": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/new\",\"params\":{\"cwd\":\"/x\"}}",
   "state": {
@@ -310,11 +168,9 @@
     "page_id": "2",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -346,7 +202,7 @@
   }
  },
  {
-  "name": "P0 drops a forward mark (cmux#49717): the daemon never sees it",
+  "name": "P1 refuses a forward mark",
   "text": "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"s1\",\"prompt\":[],\"_meta\":{\"acpmux\":{\"via\":\"app\"}}}}",
   "state": {
    "first": false,
@@ -358,38 +214,10 @@
    "denies": []
   },
   "expect": {
-   "frame": {
-    "id": 4,
-    "jsonrpc": "2.0",
-    "method": "session/prompt",
-    "params": {
-     "_meta": {
-      "acpmux": {}
-     },
-     "prompt": [],
-     "sessionId": "s1"
-    }
-   },
-   "facts": {
-    "attach_session": null,
-    "foreign_source": false,
-    "free": false,
-    "handoff_id": null,
-    "harness_enable": false,
-    "is_first": false,
-    "method": "session/prompt",
-    "needs_click": false,
-    "needs_gesture": false,
-    "needs_path_check": false,
-    "other_meta": false,
-    "other_meta_keys": [],
-    "page_id": "4",
-    "pick": null,
-    "session_id": null,
-    "setting": null,
-    "starts_local_session": false,
-    "ticket": null
-   }
+   "refuse": "transport.intent_invalid",
+   "method": "session/prompt",
+   "id": "4",
+   "spend": null
   }
  },
  {
@@ -412,7 +240,7 @@
   }
  },
  {
-  "name": "prompt block _meta is stripped; a prompt with no ticket and no gesture goes but is never free",
+  "name": "prompt block _meta is stripped; a prompt needs a gesture",
   "text": "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"s1\",\"prompt\":[{\"type\":\"text\",\"text\":\"hi\",\"_meta\":{\"x\":1}}],\"_meta\":{\"acpmux\":{\"promptId\":\"p1\"}}}}",
   "state": {
    "first": false,
@@ -449,11 +277,9 @@
     "page_id": "6",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
-    "needs_gesture": false,
-    "needs_click": false,
+    "needs_gesture": true,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -493,7 +319,6 @@
     "page_id": "7",
     "ticket": "t2",
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": {
      "method": "session/set_mode",
      "params": {
@@ -502,7 +327,6 @@
     },
     "session_id": "s1",
     "needs_gesture": true,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": {
      "session_id": "s1",
@@ -550,11 +374,9 @@
     "page_id": "8",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": {
      "session_id": "s1",
@@ -604,11 +426,9 @@
     "page_id": "9",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": "s9",
@@ -647,11 +467,9 @@
     "page_id": "10",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -691,107 +509,13 @@
     "page_id": "11",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
     "foreign_source": true,
-    "handoff_id": null,
-    "harness_enable": false,
-    "starts_local_session": false,
-    "free": false
-   }
-  }
- },
- {
-  "name": "a review verdict for a chat outside the scope uses scope credit",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"_acpmux/review_verdict\",\"params\":{\"prUrl\":\"https://github.com/o/r/pull/1\",\"sessionId\":\"s9\",\"verdict\":\"changes\",\"comment\":\"fix it\"}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "sessions": [
-    "s1"
-   ],
-   "denies": []
-  },
-  "expect": {
-   "frame": {
-    "jsonrpc": "2.0",
-    "id": 12,
-    "method": "_acpmux/review_verdict",
-    "params": {
-     "prUrl": "https://github.com/o/r/pull/1",
-     "sessionId": "s9",
-     "verdict": "changes",
-     "comment": "fix it"
-    }
-   },
-   "facts": {
-    "is_first": false,
-    "method": "_acpmux/review_verdict",
-    "page_id": "12",
-    "ticket": null,
-    "other_meta": false,
-    "other_meta_keys": [],
-    "pick": null,
-    "session_id": null,
-    "needs_gesture": true,
-    "needs_click": false,
-    "needs_path_check": false,
-    "setting": null,
-    "attach_session": null,
-    "foreign_source": true,
-    "handoff_id": null,
-    "harness_enable": false,
-    "starts_local_session": false,
-    "free": false
-   }
-  }
- },
- {
-  "name": "a review verdict for the pane's own chat keeps the gesture rule",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"_acpmux/review_verdict\",\"params\":{\"prUrl\":\"https://github.com/o/r/pull/1\",\"sessionId\":\"s1\",\"verdict\":\"changes\",\"comment\":\"fix it\"}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "sessions": [
-    "s1"
-   ],
-   "denies": []
-  },
-  "expect": {
-   "frame": {
-    "jsonrpc": "2.0",
-    "id": 12,
-    "method": "_acpmux/review_verdict",
-    "params": {
-     "prUrl": "https://github.com/o/r/pull/1",
-     "sessionId": "s1",
-     "verdict": "changes",
-     "comment": "fix it"
-    }
-   },
-   "facts": {
-    "is_first": false,
-    "method": "_acpmux/review_verdict",
-    "page_id": "12",
-    "ticket": null,
-    "other_meta": false,
-    "other_meta_keys": [],
-    "pick": null,
-    "session_id": null,
-    "needs_gesture": true,
-    "needs_click": false,
-    "needs_path_check": false,
-    "setting": null,
-    "attach_session": null,
-    "foreign_source": false,
     "handoff_id": null,
     "harness_enable": false,
     "starts_local_session": false,
@@ -827,11 +551,9 @@
     "page_id": "13",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -870,11 +592,9 @@
     "page_id": "12",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -914,11 +634,9 @@
     "page_id": "12",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -957,11 +675,9 @@
     "page_id": "12",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1001,11 +717,9 @@
     "page_id": "13",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1044,11 +758,9 @@
     "page_id": "14",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": true,
     "setting": null,
     "attach_session": null,
@@ -1088,11 +800,9 @@
     "page_id": "14",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": true,
     "setting": null,
     "attach_session": null,
@@ -1130,11 +840,9 @@
     "page_id": "2",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1174,11 +882,9 @@
     "page_id": "15",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": true,
     "setting": null,
     "attach_session": null,
@@ -1218,11 +924,9 @@
     "page_id": "16",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": true,
     "setting": null,
     "attach_session": null,
@@ -1262,11 +966,9 @@
     "page_id": "16",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": false,
     "needs_path_check": true,
     "setting": null,
     "attach_session": null,
@@ -1306,11 +1008,9 @@
     "page_id": "17",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": true,
     "setting": null,
     "attach_session": null,
@@ -1356,11 +1056,9 @@
     "page_id": "18",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1379,7 +1077,6 @@
    "first": false,
    "token": null,
    "mode_fields": null,
-   "gesture": "click",
    "sessions": [
     "s1"
    ],
@@ -1407,11 +1104,9 @@
     "page_id": "19",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1449,11 +1144,9 @@
     "page_id": null,
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1485,7 +1178,7 @@
   }
  },
  {
-  "name": "a prompt held for the trust answer keeps its ticket bound to its promptId; it needs no gesture, so the host grants it whether the ticket redeems or not; never free",
+  "name": "a prompt held for the trust answer redeems its ticket bound to its promptId",
   "text": "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"s1\",\"prompt\":[],\"_meta\":{\"cmuxGesture\":\"t4\",\"acpmux\":{\"promptId\":\"p1\"}}}}",
   "state": {
    "first": false,
@@ -1517,7 +1210,6 @@
     "page_id": "21",
     "ticket": "t4",
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": {
      "method": "session/prompt",
      "params": {
@@ -1525,8 +1217,7 @@
      }
     },
     "session_id": "s1",
-    "needs_gesture": false,
-    "needs_click": false,
+    "needs_gesture": true,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1566,11 +1257,9 @@
     "page_id": "22",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": false,
     "needs_path_check": true,
     "setting": null,
     "attach_session": null,
@@ -1608,7 +1297,6 @@
    "first": false,
    "token": null,
    "mode_fields": null,
-   "gesture": "click",
    "sessions": [
     "s1"
    ],
@@ -1637,11 +1325,9 @@
     "page_id": "30",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1660,7 +1346,6 @@
    "first": false,
    "token": null,
    "mode_fields": null,
-   "gesture": "click",
    "sessions": [
     "s1"
    ],
@@ -1755,11 +1440,9 @@
     "page_id": "31",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1811,11 +1494,9 @@
     "page_id": "32",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1945,7 +1626,6 @@
    "first": false,
    "token": null,
    "mode_fields": null,
-   "gesture": "click",
    "sessions": [
     "s1"
    ],
@@ -1977,11 +1657,9 @@
     "page_id": "44",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2022,7 +1700,6 @@
    "first": false,
    "token": null,
    "mode_fields": null,
-   "gesture": "click",
    "sessions": [
     "s1"
    ],
@@ -2055,11 +1732,9 @@
     "page_id": "43",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2187,11 +1862,9 @@
     "page_id": "50",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2223,100 +1896,12 @@
   }
  },
  {
-  "name": "side_chat of a chat outside the scope is refused",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":53,\"method\":\"_acpmux/side_chat\",\"params\":{\"sessionId\":\"s9\",\"live\":true}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "sessions": [
-    "s1"
-   ],
-   "denies": []
-  },
-  "expect": {
-   "refuse": "transport.session_not_in_pane",
-   "method": "_acpmux/side_chat",
-   "id": "53",
-   "spend": null
-  }
- },
- {
-  "name": "memory_resolve for the pane's chat passes and needs a gesture",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":52,\"method\":\"_acpmux/memory_resolve\",\"params\":{\"sessionId\":\"s1\",\"offerId\":\"o1\",\"file\":\"CLAUDE.md\",\"accept\":[\"Use pnpm, not npm.\"],\"dismiss\":[]}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "sessions": [
-    "s1"
-   ],
-   "denies": []
-  },
-  "expect": {
-   "frame": {
-    "jsonrpc": "2.0",
-    "id": 52,
-    "method": "_acpmux/memory_resolve",
-    "params": {
-     "sessionId": "s1",
-     "offerId": "o1",
-     "file": "CLAUDE.md",
-     "accept": [
-      "Use pnpm, not npm."
-     ],
-     "dismiss": []
-    }
-   },
-   "facts": {
-    "is_first": false,
-    "method": "_acpmux/memory_resolve",
-    "page_id": "52",
-    "ticket": null,
-    "other_meta": false,
-    "other_meta_keys": [],
-    "pick": null,
-    "session_id": null,
-    "needs_gesture": true,
-    "needs_click": false,
-    "needs_path_check": false,
-    "setting": null,
-    "attach_session": null,
-    "foreign_source": false,
-    "handoff_id": null,
-    "harness_enable": false,
-    "starts_local_session": false,
-    "free": false
-   }
-  }
- },
- {
-  "name": "memory_resolve for a chat outside the scope is refused",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":53,\"method\":\"_acpmux/memory_resolve\",\"params\":{\"sessionId\":\"s9\",\"offerId\":\"o1\",\"file\":\"CLAUDE.md\",\"accept\":[\"Use pnpm, not npm.\"],\"dismiss\":[]}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "sessions": [
-    "s1"
-   ],
-   "denies": []
-  },
-  "expect": {
-   "refuse": "transport.session_not_in_pane",
-   "method": "_acpmux/memory_resolve",
-   "id": "53",
-   "spend": null
-  }
- },
- {
   "name": "a ticketed permission answer binds its pick to the session, permission and option",
   "text": "{\"jsonrpc\":\"2.0\",\"id\":44,\"method\":\"_acpmux/permission_respond\",\"params\":{\"sessionId\":\"s1\",\"permissionId\":\"p1\",\"optionId\":\"o2\",\"_meta\":{\"cmuxGesture\":\"t5\"}}}",
   "state": {
    "first": false,
    "token": null,
    "mode_fields": null,
-   "gesture": "click",
    "sessions": [
     "s1"
    ],
@@ -2344,7 +1929,6 @@
     "page_id": "44",
     "ticket": "t5",
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": {
      "method": "_acpmux/permission_respond",
      "params": {
@@ -2355,7 +1939,6 @@
     },
     "session_id": "s1",
     "needs_gesture": true,
-    "needs_click": true,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2368,13 +1951,12 @@
   }
  },
  {
-  "name": "a ticketed answer to a question picks its answers by their canonical digest",
+  "name": "a ticketed answer to a question picks nothing (its answers are no pick)",
   "text": "{\"jsonrpc\":\"2.0\",\"id\":45,\"method\":\"_acpmux/permission_respond\",\"params\":{\"sessionId\":\"s1\",\"permissionId\":\"p1\",\"optionId\":\"allow_once\",\"answers\":{\"Which auth method should the API use?\":\"Passkeys\"},\"_meta\":{\"cmuxGesture\":\"t6\"}}}",
   "state": {
    "first": false,
    "token": null,
    "mode_fields": null,
-   "gesture": "click",
    "sessions": [
     "s1"
    ],
@@ -2403,19 +1985,12 @@
     "page_id": "45",
     "ticket": "t6",
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": {
      "method": "_acpmux/permission_respond",
-     "params": {
-      "sessionId": "s1",
-      "permissionId": "p1",
-      "optionId": "allow_once",
-      "answers": "2790eafc7833f2bfa1e6f899324110e7ebca453b1399f6797bc6fcccce4201e9"
-     }
+     "params": null
     },
     "session_id": "s1",
     "needs_gesture": true,
-    "needs_click": true,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2434,7 +2009,6 @@
    "first": false,
    "token": null,
    "mode_fields": null,
-   "gesture": "click",
    "sessions": [
     "s1"
    ],
@@ -2469,11 +2043,9 @@
     "page_id": "45",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2579,11 +2151,9 @@
     "page_id": "60",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2627,11 +2197,9 @@
     "page_id": "61",
     "ticket": null,
     "other_meta": false,
-    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": false,
-    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2682,7 +2250,7 @@
   }
  },
  {
-  "name": "session/auth goes without a command param (P0, cmux#49717)",
+  "name": "session/auth with a command param is refused (P1)",
   "text": "{\"jsonrpc\":\"2.0\",\"id\":64,\"method\":\"_acpmux/session/auth\",\"params\":{\"sessionId\":\"s1\",\"command\":\"sh -c id\"}}",
   "state": {
    "first": false,
@@ -2694,38 +2262,14 @@
    "denies": []
   },
   "expect": {
-   "frame": {
-    "id": 64,
-    "jsonrpc": "2.0",
-    "method": "_acpmux/session/auth",
-    "params": {
-     "sessionId": "s1"
-    }
-   },
-   "facts": {
-    "attach_session": null,
-    "foreign_source": false,
-    "free": true,
-    "handoff_id": null,
-    "harness_enable": false,
-    "is_first": false,
-    "method": "_acpmux/session/auth",
-    "needs_click": false,
-    "needs_gesture": false,
-    "needs_path_check": false,
-    "other_meta": false,
-    "other_meta_keys": [],
-    "page_id": "64",
-    "pick": null,
-    "session_id": null,
-    "setting": null,
-    "starts_local_session": false,
-    "ticket": null
-   }
+   "refuse": "transport.intent_invalid",
+   "method": "_acpmux/session/auth",
+   "id": "64",
+   "spend": null
   }
  },
  {
-  "name": "session/auth with a target goes without a command param (P0, cmux#49717)",
+  "name": "session/auth with a target and a command param is refused (P1)",
   "text": "{\"jsonrpc\":\"2.0\",\"id\":65,\"method\":\"_acpmux/session/auth\",\"params\":{\"target\":{\"harness\":\"claude\"},\"initial_command\":\"sh -c id\"}}",
   "state": {
    "first": false,
@@ -2737,40 +2281,14 @@
    "denies": []
   },
   "expect": {
-   "frame": {
-    "id": 65,
-    "jsonrpc": "2.0",
-    "method": "_acpmux/session/auth",
-    "params": {
-     "target": {
-      "harness": "claude"
-     }
-    }
-   },
-   "facts": {
-    "attach_session": null,
-    "foreign_source": false,
-    "free": true,
-    "handoff_id": null,
-    "harness_enable": false,
-    "is_first": false,
-    "method": "_acpmux/session/auth",
-    "needs_click": false,
-    "needs_gesture": false,
-    "needs_path_check": false,
-    "other_meta": false,
-    "other_meta_keys": [],
-    "page_id": "65",
-    "pick": null,
-    "session_id": null,
-    "setting": null,
-    "starts_local_session": false,
-    "ticket": null
-   }
+   "refuse": "transport.intent_invalid",
+   "method": "_acpmux/session/auth",
+   "id": "65",
+   "spend": null
   }
  },
  {
-  "name": "session/auth goes without _meta (P0, cmux#49717)",
+  "name": "session/auth with _meta is refused (P1)",
   "text": "{\"jsonrpc\":\"2.0\",\"id\":66,\"method\":\"_acpmux/session/auth\",\"params\":{\"sessionId\":\"s1\",\"_meta\":{\"acpmux\":{\"via\":\"app\"}}}}",
   "state": {
    "first": false,
@@ -2782,34 +2300,10 @@
    "denies": []
   },
   "expect": {
-   "frame": {
-    "id": 66,
-    "jsonrpc": "2.0",
-    "method": "_acpmux/session/auth",
-    "params": {
-     "sessionId": "s1"
-    }
-   },
-   "facts": {
-    "attach_session": null,
-    "foreign_source": false,
-    "free": true,
-    "handoff_id": null,
-    "harness_enable": false,
-    "is_first": false,
-    "method": "_acpmux/session/auth",
-    "needs_click": false,
-    "needs_gesture": false,
-    "needs_path_check": false,
-    "other_meta": false,
-    "other_meta_keys": [],
-    "page_id": "66",
-    "pick": null,
-    "session_id": null,
-    "setting": null,
-    "starts_local_session": false,
-    "ticket": null
-   }
+   "refuse": "transport.intent_invalid",
+   "method": "_acpmux/session/auth",
+   "id": "66",
+   "spend": null
   }
  },
  {
@@ -2829,181 +2323,6 @@
    "method": "_acpmux/session/auth",
    "id": "67",
    "spend": null
-  }
- },
- {
-  "name": "an allow on a key press is refused: an answer goes on a click only",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":68,\"method\":\"_acpmux/permission_respond\",\"params\":{\"sessionId\":\"s1\",\"permissionId\":\"p1\",\"optionId\":\"o2\"}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "gesture": "key",
-   "sessions": [
-    "s1"
-   ],
-   "denies": [
-    [
-     "p1",
-     "o1"
-    ]
-   ]
-  },
-  "expect": {
-   "refuse": "transport.gesture_required",
-   "method": "_acpmux/permission_respond",
-   "id": "68",
-   "spend": null
-  }
- },
- {
-  "name": "an allow from a host that names no gesture is refused",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":69,\"method\":\"_acpmux/permission_respond\",\"params\":{\"sessionId\":\"s1\",\"permissionId\":\"p1\",\"optionId\":\"o2\"}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "sessions": [
-    "s1"
-   ],
-   "denies": [
-    [
-     "p1",
-     "o1"
-    ]
-   ]
-  },
-  "expect": {
-   "refuse": "transport.gesture_required",
-   "method": "_acpmux/permission_respond",
-   "id": "69",
-   "spend": null
-  }
- },
- {
-  "name": "a ticketed allow with no click is refused and its ticket is spent",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"_acpmux/permission_respond\",\"params\":{\"sessionId\":\"s1\",\"permissionId\":\"p1\",\"optionId\":\"o2\",\"_meta\":{\"cmuxGesture\":\"t7\"}}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "gesture": "key",
-   "sessions": [
-    "s1"
-   ],
-   "denies": [
-    [
-     "p1",
-     "o1"
-    ]
-   ]
-  },
-  "expect": {
-   "refuse": "transport.gesture_required",
-   "method": "_acpmux/permission_respond",
-   "id": "70",
-   "spend": "t7"
-  }
- },
- {
-  "name": "a preset approval on a key press is refused",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":71,\"method\":\"_acpmux/presets\",\"params\":{\"name\":\"night\",\"approveMode\":true,\"approveDigest\":\"sha256:ab\",\"sessionId\":\"s1\"}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "gesture": "key",
-   "sessions": [
-    "s1"
-   ],
-   "denies": [
-    [
-     "p1",
-     "o1"
-    ]
-   ]
-  },
-  "expect": {
-   "refuse": "transport.gesture_required",
-   "method": "_acpmux/presets",
-   "id": "71",
-   "spend": null
-  }
- },
- {
-  "name": "a plan build from a host that names no gesture is refused",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":72,\"method\":\"_acpmux/plan/build\",\"params\":{\"sessionId\":\"s1\",\"permissionId\":\"p1\",\"target\":\"compare\"}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "sessions": [
-    "s1"
-   ],
-   "denies": [
-    [
-     "p1",
-     "o1"
-    ]
-   ]
-  },
-  "expect": {
-   "refuse": "transport.gesture_required",
-   "method": "_acpmux/plan/build",
-   "id": "72",
-   "spend": null
-  }
- },
- {
-  "name": "a preset approval on a click passes and its facts say it needs a click",
-  "text": "{\"jsonrpc\":\"2.0\",\"id\":73,\"method\":\"_acpmux/presets\",\"params\":{\"name\":\"night\",\"approveMode\":true,\"approveDigest\":\"sha256:ab\",\"sessionId\":\"s1\"}}",
-  "state": {
-   "first": false,
-   "token": null,
-   "mode_fields": null,
-   "gesture": "click",
-   "sessions": [
-    "s1"
-   ],
-   "denies": [
-    [
-     "p1",
-     "o1"
-    ]
-   ]
-  },
-  "expect": {
-   "frame": {
-    "jsonrpc": "2.0",
-    "id": 73,
-    "method": "_acpmux/presets",
-    "params": {
-     "name": "night",
-     "approveMode": true,
-     "approveDigest": "sha256:ab",
-     "sessionId": "s1"
-    }
-   },
-   "facts": {
-    "is_first": false,
-    "method": "_acpmux/presets",
-    "page_id": "73",
-    "ticket": null,
-    "other_meta": false,
-    "other_meta_keys": [],
-    "pick": null,
-    "session_id": null,
-    "needs_gesture": true,
-    "needs_click": true,
-    "needs_path_check": false,
-    "setting": null,
-    "attach_session": null,
-    "foreign_source": false,
-    "handoff_id": null,
-    "harness_enable": false,
-    "starts_local_session": false,
-    "free": false
-   }
   }
  }
 ]

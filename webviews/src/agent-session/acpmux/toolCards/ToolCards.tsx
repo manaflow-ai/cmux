@@ -1,8 +1,7 @@
-import { useState } from "react";
-import { Notice, type NoticeAction } from "../../../ui/Notice";
+import React, { useState } from "react";
+import { Notice, type NoticeAction, type NoticeKind } from "../../../ui/Notice";
 import { Spinner } from "../conversation/icons";
 import type { ToolCard } from "./toolCardStore";
-import { toolCardKind } from "./toolCardsModel";
 
 /// The chat's tool cards among the chat's permission asks, above the composer: what a cmux tool asks
 /// or is doing, in the host's words, and its buttons, drawn as the shared notice (ui/Notice.tsx,
@@ -23,6 +22,11 @@ export function ToolCards({
       ))}
     </>
   );
+}
+
+/// The notice kind of a card's state: an ask asks, a stopped run is an error, the rest are status.
+export function toolCardKind(state: ToolCard["state"]): NoticeKind {
+  return state === "ask" ? "ask" : state === "failed" ? "error" : "toast";
 }
 
 /// One card. A card with a field (a secret the person types) keeps what was typed only in this
@@ -73,7 +77,6 @@ function ToolCardRow({
         kind={kind}
         message={card.text}
         leading={card.state === "working" ? <Spinner size={14} /> : undefined}
-        // retry-prompt-ok: the tool's own retry action, which runs the tool again with its side effects.
         retry={retry && { label: retry.title, hint: retry.hint, onRetry: () => send(retry.id, false) }}
         actions={actions}
         check={

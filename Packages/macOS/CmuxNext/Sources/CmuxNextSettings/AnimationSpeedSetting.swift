@@ -3,7 +3,8 @@ public import CmuxNextDesign
 /// `ui.animationSpeed` in cmux.json: "fast" (default), "normal" or "off"
 /// (plans/cmux-next/motion.md).
 public nonisolated enum AnimationSpeedSetting {
-    // The path and default are generated from schemas/settings/source/appearance.json.
+    public static let configPath = ["ui", "animationSpeed"]
+    public static let fallback: MotionSpeed = .fast
 
     /// A missing key is the default with no diagnostic; a bad value is the
     /// default plus a diagnostic.

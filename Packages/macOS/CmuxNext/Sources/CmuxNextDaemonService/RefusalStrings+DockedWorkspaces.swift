@@ -10,15 +10,14 @@ nonisolated extension RefusalStrings {
         text("handlers.refusal.workspaceNotDocked", "This workspace is not docked.")
     }
 
-    /// A window-dock action (Move Dock to Left, Show/Hide Dock, Focus Dock…) in a window with no dock.
+    /// A window-dock action (Move Dock to Left, Show or Hide Dock, Focus Dock…) in a window with no dock.
     public static var windowHasNoDock: String {
         text("handlers.refusal.windowHasNoDock", "This window has no dock. Press Cmd-I to dock the Chief, or move a pane to the dock.")
     }
 
     /// Move Pane to Dock with no pane focused or named.
     public static var noPaneForDock: String {
-        // retry-prompt-ok: refuses the person's own dock command until they pick a tab (their choice, no button)
-        text("handlers.refusal.noPaneForDock", "Click a tab first, then try again.")
+        text("handlers.refusal.noPaneForDock", "No pane is focused.")
     }
 
     /// Move Pane to Dock on a pane that is in a dock already (or holds no tab).
@@ -31,12 +30,7 @@ nonisolated extension RefusalStrings {
         text("handlers.refusal.dockWorkspaceGone", "The dock's workspace is gone.")
     }
 
-    /// Undock Chief while this window's Chief panel is not docked.
-    public static var chiefNotDocked: String {
-        text("handlers.refusal.chiefNotDocked", "The Chief is not docked.")
-    }
-
-    /// Show/Hide Chief while this window has no Home to show the Chief from (classic Home, or Home not ready).
+    /// Open Chief Dock while this window has no Home to dock (classic Home, or Home not ready).
     public static var chiefDockUnavailable: String {
         text("handlers.refusal.chiefDockUnavailable", "The Chief can't dock yet. Open Home first.")
     }

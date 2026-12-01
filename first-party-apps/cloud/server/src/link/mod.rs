@@ -49,9 +49,9 @@ pub struct Attach {
     /// The link details from the host (`cmux.host.link.get`). Until they
     /// are `Ready`, connect answers a typed error.
     pub(crate) link: config::LinkConfig,
-    /// The Mac app's carrier socket of each machine (super::dial), so a
-    /// link-details change respawns a live link without a new ask.
-    pub(crate) upstreams: BTreeMap<String, std::path::PathBuf>,
+    /// The last overlay host id of each machine, so a link-details change
+    /// respawns a live link without a new backend call.
+    pub(crate) hosts: BTreeMap<String, String>,
     /// Machines whose paused dial already got its one start (cleared when
     /// a link comes up).
     pub(crate) paused_restarts: BTreeSet<String>,
@@ -61,7 +61,8 @@ pub struct Attach {
     /// authenticated identity epoch. They avoid a Cloud read on every
     /// connect over an already-up carrier.
     pub(crate) owner_answers: BTreeMap<String, (u64, u64, bool)>,
-    /// The server's allowlisted environment.
+    /// The server's allowlisted environment; children get only
+    /// [`AppEnv::child_env`].
     pub(crate) env: AppEnv,
     pub(crate) rescue: RescueBackend,
     pub(crate) rescue_terminals: BTreeMap<String, Box<dyn ByteTerminal>>,
@@ -80,9 +81,6 @@ pub struct Attach {
     pub(crate) parked: Option<(String, u64)>,
     /// The machine a connect just parked on until it runs, for the loop.
     pub(crate) parked_machine: Option<String>,
-    /// The machine whose start (inside a connect) just failed, for the loop
-    /// to retry or answer by crate::ops::start_retry.
-    pub(crate) start_failed: Option<String>,
     /// Ops of the serve loop that wait for a link or a running machine
     /// (bounded).
     pub(crate) parked_ops: Vec<park::Parked>,
@@ -109,7 +107,7 @@ impl Attach {
         Self {
             supervisor: LinkSupervisor::new(spawner),
             link: paths.map_or(config::LinkConfig::Unrequested, config::LinkConfig::Ready),
-            upstreams: BTreeMap::new(),
+            hosts: BTreeMap::new(),
             paused_restarts: BTreeSet::new(),
             infos: info::InfoCache::default(),
             owner_answers: BTreeMap::new(),
@@ -127,7 +125,6 @@ impl Attach {
             park_link_waits: false,
             parked: None,
             parked_machine: None,
-            start_failed: None,
             parked_ops: Vec::new(),
             wait_clock: std::sync::Arc::new(crate::clock::SystemClock),
             wake: None,

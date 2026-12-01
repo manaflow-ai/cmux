@@ -13,9 +13,7 @@ import CmuxNextDesign
 /// toast names closes it. An agent or a hand edit that writes the file past
 /// `cmux settings set` no longer fails silently. The app turns it on with
 /// `SettingsController.start(announcingDiagnostics: true)`; Debug Settings
-/// `settings.diagnosticToast` shows it for 12 seconds or until closed. Off by default (Leo
-/// 2026-11-25: "make it stop showing the customization not applied/reviewd and shit popup
-/// tosts"): the refused value is shown inline at its Settings row, not popped.
+/// `settings.diagnosticToast` keeps it up until closed or turns it off.
 @MainActor
 final class SettingsDiagnosticToasts {
     static let toastID = "settings-diagnostics"
@@ -96,7 +94,7 @@ final class SettingsDiagnosticToasts {
         if more { message += " " + SettingsDiagnosticStrings.more }
         let destination = Self.destination(notice.path, file: notice.file)
         let rowPath = notice.file != nil && SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: notice.path))?.isShownOnSettingsPage != true
-            ? ThemeFileSetting.configPath.joined(separator: ".") : notice.path
+            ? ThemeFileSetting.path.joined(separator: ".") : notice.path
         let action = CmuxToast.Action(title: destination == .file ? SettingsDiagnosticStrings.openFile : SettingsDiagnosticStrings.showInSettings)
         let toast = CmuxToast(id: Self.toastID, message: message, action: action,
                               duration: style == .untilClosed ? CmuxToast.untilClosed : .seconds(12))
@@ -131,12 +129,12 @@ nonisolated enum SettingsDiagnosticToastStyle: String, Sendable, CaseIterable, T
     static let tunable = Tunable<SettingsDiagnosticToastStyle>.choice(
         "settings.diagnosticToast", SettingsPresentation.tunableSection, "Ignored cmux-next.json values",
         help: "How the app tells the person about a cmux-next.json value this build refuses.",
-        default: .off, code: "SettingsDiagnosticToastStyle.tunable")
+        default: .toast, code: "SettingsDiagnosticToastStyle.tunable")
 }
 
 enum SettingsDiagnosticStrings {
     private static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, bundle: .localizedModule)
+        String(localized: key, defaultValue: value, bundle: .module)
     }
 
     private static func format(_ key: StaticString, _ value: String.LocalizationValue, _ arguments: any CVarArg...) -> String {

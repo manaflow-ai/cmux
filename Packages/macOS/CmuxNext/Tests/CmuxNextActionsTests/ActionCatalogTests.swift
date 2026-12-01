@@ -43,7 +43,9 @@ import Testing
         "toggleBrowserDesignMode", "toggleReactGrab", "splitBrowserRight", "splitBrowserDown",
         "saveFilePreview", "toggleFileEditorWordWrap", "openDiffViewer",
         // Sidebar
-        "toggleSidebar",
+        "toggleSidebar", "toggleRightSidebar", "focusRightSidebar",
+        "switchRightSidebarToFiles", "switchRightSidebarToFind", "switchRightSidebarToSessions",
+        "switchRightSidebarToFeed", "switchRightSidebarToDock", "switchRightSidebarToMachines",
         "fileExplorerOpenSelection", "fileExplorerOpenSelectionFinderAlias",
         // Notifications
         "showNotifications", "jumpToUnread", "toggleUnread", "markOldestUnreadAndJumpNext",
@@ -155,12 +157,19 @@ import Testing
         #expect(registry.shortcutConflicts().isEmpty, "\(registry.shortcutConflicts())")
     }
 
-    @Test func browserHistoryOwnsCmdY() throws {
+    @Test func browserHistoryOwnsCmdYAndRightSidebarHasNoDigitDefaults() throws {
         let byID = Dictionary(uniqueKeysWithValues: ActionCatalog.all.map { ($0.id, $0) })
         let browserHistory = try #require(byID["browserShowHistory"])
         #expect(browserHistory.defaultShortcut == Shortcut("y", modifiers: [.command]))
         #expect(browserHistory.requires.contains(.browserFocused))
         #expect(byID["newCloudMachine"]?.defaultShortcut != Shortcut("y", modifiers: [.command]))
+
+        for id: ActionID in [
+            "switchRightSidebarToFiles", "switchRightSidebarToFind", "switchRightSidebarToSessions",
+            "switchRightSidebarToFeed", "switchRightSidebarToDock", "switchRightSidebarToMachines",
+        ] {
+            #expect(byID[id]?.defaultShortcut == nil, "\(id) must not claim a default shortcut")
+        }
     }
 
     @Test func legacyAliasesPointAtCatalogIDs() {

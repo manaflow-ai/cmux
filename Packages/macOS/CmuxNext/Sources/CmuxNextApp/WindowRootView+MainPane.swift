@@ -88,25 +88,28 @@ extension WindowRootView {
     func observeMainPane() -> Task<Void, Never> {
         Task { [weak self] in
             for await _ in ObservationStream({ () -> [CGFloat] in [Metrics.mainPaneGutter, Metrics.mainPaneCornerRadius,
-                                                Metrics.mainPaneChromeShade(isDark: false), Metrics.mainPaneChromeShade(isDark: true), Metrics.chromeShapeKey] }) {
+                                                Metrics.mainPaneChromeShade(isDark: false), Metrics.mainPaneChromeShade(isDark: true), Metrics.floatingPanes ? 1 : 0] }) {
                 self?.applyMainPane()
             }
         }
     }
 
     /// Insets the content host by the gutter on every side (beside the
-    /// sidebar, under the titlebar, from the window edges, also with the sidebar hidden or in fullscreen; 0, the
-    /// flush opt-in, meets them, but for the window's lit rim at a window edge, `Metrics.windowEdgeInset`),
+    /// sidebar, under the titlebar, from the window edges, also with the
+    /// sidebar hidden or in fullscreen; 0, the flush opt-in, meets them),
     /// rounds it, and reshades the chrome.
     // @intent familiar first (Lawrence 2026-10-14): a margin on every side of the main pane, as in
     // Helium, the sidebar's side too.
     func applyMainPane() {
-        let gutter = Metrics.mainPaneGutter, top = mainPaneTopInset, edge = Metrics.windowEdgeInset(gutter, in: window)
-        for constraints in sidePins.values {
+        let gutter = Metrics.mainPaneGutter, top = mainPaneTopInset
+        // The right sidebar sits on the edge opposite the sidebar: on the left
+        // side's pins it insets the trailing edge, on the right side's the leading one.
+        let panel = rightPanelWidth
+        for (side, constraints) in sidePins {
             for constraint in constraints where constraint.firstItem === contentHost {
                 switch constraint.firstAttribute {
-                case .leading: constraint.constant = constraint.secondItem !== self ? CornerFlush.current.sidebarGap ?? gutter : edge
-                case .trailing: constraint.constant = constraint.secondItem !== self ? -(CornerFlush.current.sidebarGap ?? gutter) : -edge
+                case .leading: constraint.constant = gutter + (side == .right && constraint.secondItem === self ? panel : 0)
+                case .trailing: constraint.constant = -gutter - (side == .left && constraint.secondItem === self ? panel : 0)
                 default: break
                 }
             }
@@ -114,7 +117,7 @@ extension WindowRootView {
         for constraint in mainPaneEdges where constraint.firstItem === contentHost {
             switch constraint.firstAttribute { // the top as `updateMainPaneTopInset` sets it, so no pass shows the bare gutter
             case .top: constraint.constant = top
-            case .bottom: constraint.constant = -edge
+            case .bottom: constraint.constant = -gutter
             default: break
             }
         }
@@ -154,7 +157,8 @@ extension WindowRootView {
         if contentHost.setCornerRadius(radius), let window {
             NotificationCenter.default.post(name: Notification.Name.browserChildWindowPagesNeedUpdate, object: window)
         }
-        cornerFlush.apply(content: contentHost, radius: radius, isDark: themeTokens.isDark, tokens: themeTokens, page: presentsPage, shade: mainPaneShade, in: self)
+        let alpha = Metrics.mainPaneChromeShade(isDark: themeTokens.isDark)
+        mainPaneShade.update(card: contentHost.frame, radius: radius, alpha: alpha)
     }
 }
 
@@ -193,7 +197,7 @@ extension WindowRootView {
 
     /// Hides the chrome around the content host, remembering the views it hid (one hidden on its own stays so).
     func hidePagePresentationChrome() {
-        // The title row (`applyTokens`) and the titlebar badge (layout) follow
+        // The title row (`applyTokens`), the right sidebar and the titlebar badge (layout) follow
         // `presentsPage` themselves; the host pressure warning stays (it shows only under pressure).
         for view in [sidebar, toolbarBand, trafficLightsGlass, titlebarRevealRegion, mainPaneShade] as [NSView] where !view.isHidden {
             pagePresentationHidden.append(view)

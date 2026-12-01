@@ -73,7 +73,8 @@ struct DropPreviewLandingParityTests {
     /// the room rule makes it something other than that split).
     static func drawnTarget(_ view: ScreenContentView, pane: PaneID, zone: PaneDropZone,
                             removing: PaneID?) -> (newPane: CGRect, companions: [CGRect])? {
-        guard let body = view.paneBody(pane) else { return nil }
+        let (headers, footers) = view.paneChromeBands()
+        guard let body = view.paneBody(pane, headers: headers, footers: footers) else { return nil }
         let point = switch zone {
         case .left: CGPoint(x: body.minX + 6, y: body.midY)
         case .right: CGPoint(x: body.maxX - 6, y: body.midY)

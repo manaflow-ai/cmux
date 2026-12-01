@@ -4,13 +4,10 @@
 // that row's drawn height, and turns shaped as a fresh look at the same rows shapes them.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { TurnView } from "../src/agent-session/acpmux/conversation/turns";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { installTranscriptScrollHeight } = await importWithDom(() => import("./support/transcriptScrollHeight"));
-const { resizeObservers } = await importWithDom(() => import("./support/resizeObservers"));
+import { gridMark, isLineRow, isStatusRow, type AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { type TurnView, turnView, turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
+import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
+import { transcriptGap } from "../src/agent-session/acpmux/transcriptGrid";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -18,9 +15,8 @@ const dom = new JSDOM("<!doctype html><div id=root></div>", {
   virtualConsole: new VirtualConsole(),
 });
 const scope = globalThis as Record<string, unknown>;
-// Each element's ResizeObserver callback, which the test fires as a redrawn row would. Each one also
-// reports its row's first size, as the browser's does (support/resizeObservers.ts).
-const { ResizeObserver, observers } = resizeObservers();
+// Each element's ResizeObserver callback, which the test fires as a redrawn row would.
+const observers = new Map<Element, (entries: { target: Element }[]) => void>();
 const replacements: Record<string, unknown> = {
   window: dom.window,
   document: dom.window.document,
@@ -35,7 +31,16 @@ const replacements: Record<string, unknown> = {
     unobserve() {}
     disconnect() {}
   },
-  ResizeObserver,
+  ResizeObserver: class {
+    constructor(private readonly callback: (entries: { target: Element }[]) => void) {}
+    observe(target: Element) {
+      observers.set(target, this.callback);
+    }
+    unobserve(target: Element) {
+      observers.delete(target);
+    }
+    disconnect() {}
+  },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
   IS_REACT_ACT_ENVIRONMENT: true,
@@ -45,14 +50,9 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { gridMark, isLineRow, isStatusRow } = await import("../src/agent-session/acpmux/model");
-const { turnView, turnViewFrom } = await import("../src/agent-session/acpmux/conversation/turns");
-const { minimapTurns } = await import("../src/agent-session/acpmux/threadMinimap/model");
-const { transcriptGap } = await import("../src/agent-session/acpmux/transcriptGrid");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => VIEWPORT });
-installTranscriptScrollHeight(dom.window);
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 const offsets = new WeakMap<object, number>();
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
@@ -76,8 +76,12 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 let at = 0;

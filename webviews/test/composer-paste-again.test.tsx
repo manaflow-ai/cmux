@@ -8,16 +8,10 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef, type RefObject } from "react";
 import type { Root } from "react-dom/client";
+import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import { promptBlocks, withoutInlineTokens, type ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { promptBlocks, withoutInlineTokens } = await importWithDom(
-  () => import("../src/agent-session/acpmux/attachments"),
-);
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -84,7 +78,11 @@ afterAll(async () => {
   // A frame the look dots asked for (StyleSwitch.tsx) can land after the last test's act: its render
   // runs in the next task, which must still have a window.
   await new Promise((resolve) => setTimeout(resolve, 0));
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 function Chips() {
@@ -163,11 +161,11 @@ async function paste(plain: string) {
   await settle();
 }
 
-/// 600 lines of a log (3,600 words, over the 3,500-word limit) with a blank line in it, which a paste keeps.
-const LOG = Array.from({ length: 600 }, (_, index) => `line ${index + 1} of the build log`)
+/// 130 lines of a log (780 words, over the 750-word limit) with a blank line in it, which a paste keeps.
+const LOG = Array.from({ length: 130 }, (_, index) => `line ${index + 1} of the build log`)
   .join("\n")
   .replace("line 13 of the build log\n", "line 13 of the build log\n\n");
-const OTHER = Array.from({ length: 600 }, (_, index) => `row ${index + 1} of the other table`).join("\n");
+const OTHER = Array.from({ length: 130 }, (_, index) => `row ${index + 1} of the other table`).join("\n");
 
 const send = (composer: RefObject<ComposerHandle | null>) =>
   act(async () => {
@@ -185,13 +183,10 @@ test("the same long block pasted again puts its chip's text in the prompt, as a 
   expect(host.querySelector(".acpmux-attachment-pasted")).toBeNull();
   // Once, exactly as pasted (its blank line too): the text a click on the chip gives, not twice.
   expect(promptText()).toBe(LOG);
-  // It was pasted, so it goes as pasted (composer/pasteMarks.ts, ask-fa4c523fa8): the same text, in
-  // one block of its own, never as the person's typed words.
   await send(composer);
   expect(sent).toHaveLength(1);
-  expect(promptBlocks(sent[0]!.text, sent[0]!.attachments)).toEqual([
-    { type: "text", text: LOG, _meta: { cmux: { pasted: true } } },
-  ]);
+  expect(sent[0]!.text).toBe(LOG);
+  expect(sent[0]!.attachments).toEqual([]);
 });
 
 // Review (Codex): the paste that opens a held chip dropped the chip before its node left the
@@ -225,7 +220,7 @@ test("the block pasted a third time, its chip already opened, is a chip again", 
   // The prompt's text, then the chip's as its own block, each as pasted.
   await send(composer);
   expect(promptBlocks(sent[0]!.text, sent[0]!.attachments)).toEqual([
-    { type: "text", text: LOG, _meta: { cmux: { pasted: true } } },
+    { type: "text", text: LOG },
     { type: "text", text: LOG, _meta: { cmux: { pasted: true } } },
   ]);
 });

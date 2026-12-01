@@ -1,7 +1,6 @@
 import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextLayout
-import CmuxNextWindowRules
 
 /// Canvas layout actions (plans/cmux-next/canvas-layout.md): a screen shown as
 /// free-placed panes on a zoomable, pannable plane. Each action resolves the
@@ -28,10 +27,11 @@ enum CanvasHandlers {
             guard let (content, pane) = canvasTarget(invocation, ctx) else { return }
             content.layoutModel.revealCanvasPane(pane)
         })
-        // The arrangement actions and what each runs are Rust's table (cmux-window-rules `chat::column_actions`).
-        let arrangements = (WindowRules().columnActions()?.canvas ?? []).compactMap { entry in
-            CanvasArrangement(rawValue: entry.arrangement).map { (ActionID(rawValue: entry.id), $0) }
-        }
+        let arrangements: [(ActionID, CanvasArrangement)] = [
+            ("canvasTidy", .tidy), ("canvasAlignLeft", .alignLeft), ("canvasAlignRight", .alignRight), ("canvasAlignTop", .alignTop),
+            ("canvasAlignBottom", .alignBottom), ("canvasEqualizeWidths", .equalizeWidths), ("canvasEqualizeHeights", .equalizeHeights),
+            ("canvasDistributeHorizontally", .distributeHorizontally), ("canvasDistributeVertically", .distributeVertically),
+        ]
         for (id, arrangement) in arrangements {
             registry.bind(id, invoke: { invocation in
                 guard let (content, pane) = canvasTarget(invocation, ctx) else { return }

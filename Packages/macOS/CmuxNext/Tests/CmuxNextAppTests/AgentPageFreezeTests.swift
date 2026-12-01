@@ -2,9 +2,7 @@
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextDaemon
-import CmuxNextHibernation
 import CmuxNextSettings
-import CmuxNextTabs
 import AppKit
 import Foundation
 import Testing
@@ -34,8 +32,6 @@ struct AgentPageFreezeTests {
     /// The hibernation rig with every page in Chromium (one freeze control per page).
     static func rig() -> AgentPageHibernationTests.Rig {
         let rig = AgentPageHibernationTests.Rig()
-        // These suites test the freeze alone: a hidden idle chat's release (60 s) would thaw it first.
-        rig.hibernation.pages.idleWait = 3600
         var pages: [ObjectIdentifier: Page] = [:]
         rig.hibernation.freezer = { view in
             if let page = pages[ObjectIdentifier(view)] { return page }
@@ -61,7 +57,7 @@ struct AgentPageFreezeTests {
         // The default: no `browser.hibernation` written, so pages are never released, but hidden ones freeze.
         rig.hibernation.update(setting: .fallback, pressure: .normal)
         let view = try rig.hiddenChat("tab_quiet", session: "s-quiet")
-        #expect(rig.hibernation.pages.hasFreezeDeadline, "the hide armed no freeze deadline")
+        #expect(rig.hibernation.hasFreezeDeadline, "the hide armed no freeze deadline")
 
         advance(rig, seconds: 20)
         #expect(page(rig, "tab_quiet")?.frozen == false, "froze before freezeHiddenTabs")
@@ -69,7 +65,7 @@ struct AgentPageFreezeTests {
         #expect(page(rig, "tab_quiet")?.frozen == true, "a chat hidden past freezeHiddenTabs kept rendering")
         #expect(rig.hibernation.frozen == ["tab_quiet"])
         #expect(rig.tabs.existingView("tab_quiet") === view, "a freeze let the page go")
-        #expect(!rig.hibernation.pages.hasFreezeDeadline)
+        #expect(!rig.hibernation.hasFreezeDeadline)
 
         // Shown again: it thaws before it draws.
         rig.window.contentView?.addSubview(view)
@@ -77,39 +73,6 @@ struct AgentPageFreezeTests {
         rig.hibernation.sync { rig.rendering.contains($0) }
         #expect(page(rig, "tab_quiet")?.frozen == false, "a shown chat stayed frozen")
         #expect(rig.hibernation.frozen.isEmpty)
-    }
-
-    /// cmux#57188: a Cloud chat started from a Mac tab shows in that tab, in place (``CloudFrontedChats``): the page is
-    /// the Cloud tab's, whose workspace is in no window, so that tab never draws. Judged by it, the page froze once it
-    /// left the screen and stayed frozen when the Mac tab showed it again: a pane that drew the chat and answered nothing,
-    /// while the chat ran on its machine. The page follows the Mac tab that draws it.
-    @Test func aCloudChatShownInPlaceThawsWhenItsMacTabShows() throws {
-        let rig = Self.rig()
-        rig.hibernation.update(setting: .fallback, pressure: .normal)
-        rig.tabs.frontedChats.front(AgentTabKey(machine: "", key: "tab_mac"), with: .init(machine: "", key: "tab_cloud", workspace: "ws-cloud"))
-        rig.records["tab_cloud"] = AgentSessionRef(host: AgentPageHibernationTests.thisMac, hostName: "Cloud", session: "s-cloud", harness: "claude")
-        let view = try #require(rig.tabs.view(for: "tab_cloud"))
-        #expect(rig.hibernation.drawnTab("tab_cloud") == "tab_mac")
-
-        // The Mac tab shows the chat, then the person looks elsewhere past freezeHiddenTabs: it freezes, as any hidden chat.
-        rig.window.contentView?.addSubview(view)
-        rig.rendering.insert("tab_mac")
-        rig.hibernation.sync(["tab_mac"]) { rig.rendering.contains($0) }
-        #expect(rig.hibernation.pageDraws("tab_cloud"), "the Mac tab draws the chat, yet its page counted as hidden")
-        rig.rendering.remove("tab_mac")
-        rig.hibernation.sync(["tab_mac"]) { rig.rendering.contains($0) }
-        view.removeFromSuperview()
-        advance(rig, seconds: 31)
-        #expect(page(rig, "tab_cloud")?.frozen == true)
-
-        // The person comes back to the Mac tab: the presentation change names that tab, and the chat's page thaws.
-        rig.window.contentView?.addSubview(view)
-        rig.rendering.insert("tab_mac")
-        rig.hibernation.sync(["tab_mac"]) { rig.rendering.contains($0) }
-        #expect(page(rig, "tab_cloud")?.frozen == false, "the Mac tab showed its Cloud chat frozen: a dead pane")
-        #expect(rig.hibernation.frozen.isEmpty)
-        advance(rig, seconds: 60)
-        #expect(page(rig, "tab_cloud")?.frozen == false, "the shown Cloud chat froze again")
     }
 
     @Test func aBusyChatStaysAwakeAndAFrozenChatThawsWhenItsTurnStarts() async throws {
@@ -160,7 +123,7 @@ struct AgentPageFreezeTests {
         advance(rig, seconds: 31)
         #expect(control.calls == [true])
         #expect(rig.hibernation.frozen.isEmpty)
-        #expect(rig.hibernation.pages.hasFreezeDeadline, "a refused freeze armed no second try")
+        #expect(rig.hibernation.hasFreezeDeadline, "a refused freeze armed no second try")
         advance(rig, seconds: 10)
         #expect(control.calls == [true], "asked again before freezeHiddenTabs passed")
         control.refuses = false
@@ -176,11 +139,11 @@ struct AgentPageFreezeTests {
         rig.hibernation.update(setting: .fallback, pressure: .normal)
         rig.hibernation.isRendering = { rig.rendering.contains($0) }
         // As the App wires the store (`AgentTabStore.onPageBuilt`).
-        rig.tabs.onPageBuilt = { rig.hibernation.pages.pageBuilt($0) }
+        rig.tabs.onPageBuilt = { rig.hibernation.pageBuilt($0) }
         rig.records["tab_bg"] = AgentSessionRef(host: AgentPageHibernationTests.thisMac, hostName: "This Mac", session: "s-bg", harness: "claude")
         _ = try #require(rig.tabs.view(for: "tab_bg"))
         // The build itself started the clock and armed the deadline: no other event comes.
-        #expect(rig.hibernation.pages.hasFreezeDeadline, "a chat built in the background armed no freeze deadline")
+        #expect(rig.hibernation.hasFreezeDeadline, "a chat built in the background armed no freeze deadline")
         advance(rig, seconds: 31)
         #expect(page(rig, "tab_bg")?.frozen == true, "a chat built in the background never froze")
     }
@@ -214,10 +177,10 @@ struct AgentPageFreezeTests {
         rig.hibernation.waitsForFreezer = { _ in !attached }
         rig.hibernation.update(setting: .fallback, pressure: .normal)
         _ = try rig.hiddenChat("tab_slow", session: "s-slow")
-        #expect(rig.hibernation.pages.hasFreezeDeadline, "a page still making its browser armed no freeze deadline")
+        #expect(rig.hibernation.hasFreezeDeadline, "a page still making its browser armed no freeze deadline")
         advance(rig, seconds: 31)
         #expect(control.calls.isEmpty)
-        #expect(rig.hibernation.pages.hasFreezeDeadline, "a due page with no browser yet was not looked at again")
+        #expect(rig.hibernation.hasFreezeDeadline, "a due page with no browser yet was not looked at again")
         attached = true
         advance(rig, seconds: 1)
         #expect(control.frozen, "the page froze neither when due nor once its browser was there")
@@ -233,12 +196,12 @@ struct AgentPageFreezeTests {
         advance(rig, seconds: 31)
         let frozen = try #require(page(rig, "tab_quit"))
         #expect(frozen.frozen)
-        rig.hibernation.pages.holdAwake(true)
+        rig.hibernation.holdAwake(true)
         #expect(!frozen.frozen, "a frozen page was asked for its relaunch state")
         #expect(rig.hibernation.keepsAwake("tab_quit") == .disabled)
         advance(rig, seconds: 60)
         #expect(!frozen.frozen, "a page froze while the quit collected its state")
-        rig.hibernation.pages.holdAwake(false)
+        rig.hibernation.holdAwake(false)
         #expect(frozen.frozen, "a page still hidden past freezeHiddenTabs stayed awake after the quit's collection")
     }
 
@@ -268,9 +231,9 @@ struct AgentPageFreezeTests {
         advance(rig, seconds: 31)
         #expect(control.frozen, "the page never froze again under its new key")
         #expect(rig.hibernation.frozen == ["tab_real"])
-        rig.hibernation.pages.holdAwake(true)
+        rig.hibernation.holdAwake(true)
         #expect(!control.frozen, "the quit's collection did not reach the rekeyed page")
-        rig.hibernation.pages.holdAwake(false)
+        rig.hibernation.holdAwake(false)
         #expect(control.frozen)
     }
 
@@ -287,7 +250,7 @@ struct AgentPageFreezeTests {
         rig.tabs.rekey("tab_provisional", to: "tab_real")
         rig.tabs.aliases["tab_provisional"] = nil
         #expect(rig.tabs.existingView("tab_real") === view)
-        #expect(rig.hibernation.pages.releaseForWorkspace("tab_real") == nil)
+        #expect(rig.hibernation.releaseForWorkspace("tab_real") == nil)
         #expect(!control.frozen, "the rekeyed page was asked for its state while frozen")
         #expect(rig.hibernation.frozen.isEmpty)
     }
@@ -305,7 +268,7 @@ struct AgentPageFreezeTests {
         #expect(control.frozen)
         rig.records["tab_real"] = rig.records["tab_provisional"]
         rig.tabs.rekey("tab_provisional", to: "tab_real")
-        #expect(rig.hibernation.pages.releaseForWorkspace("tab_real") == nil)
+        #expect(rig.hibernation.releaseForWorkspace("tab_real") == nil)
         #expect(!control.frozen)
         advance(rig, seconds: 60)
         #expect(!control.frozen, "a plan froze the page again while its release asked it for its state")
@@ -372,33 +335,5 @@ struct AgentPageFreezeTests {
         await rig.settle { rig.tabs.existingView("tab_release") == nil }
         #expect(rig.tabs.existingView("tab_release") == nil, "the hidden chat kept its page")
         #expect(control.calls == [true, false], "the page was released frozen: \(control.calls)")
-    }
-
-    /// The chat face of a session whose terminal face its pane draws (Toggle Terminal and Chat) stays awake, so the
-    /// swap back draws at once (Leo, 2026-11-12: two live views of one session, instant both ways). A chat that froze
-    /// behind another tab thaws as soon as its terminal starts drawing, before the person toggles to it.
-    @Test func theChatFaceOfAShownTerminalStaysAwakeAndThawsWhenItsTerminalShows() throws {
-        let rig = Self.rig()
-        rig.hibernation.update(setting: .fallback, pressure: .normal)
-        var paired: Set<String> = []
-        rig.hibernation.pages.pairedFace = { paired.contains($0) }
-        _ = try rig.hiddenChat("tab_face", session: "s-face")
-        paired = ["tab_face"]
-        advance(rig, seconds: 60)
-        #expect(page(rig, "tab_face")?.frozen != true, "the chat face of a shown terminal froze")
-        #expect(rig.hibernation.keepsAwake("tab_face") == .pairedFace)
-
-        // Its terminal stops drawing (a pane change): the chat freezes like any hidden chat, from then on.
-        paired = []
-        rig.hibernation.sync(["tab_terminal"]) { rig.rendering.contains($0) }
-        advance(rig, seconds: 20)
-        #expect(page(rig, "tab_face")?.frozen != true, "the chat froze as soon as its terminal stopped drawing")
-        advance(rig, seconds: 31)
-        #expect(page(rig, "tab_face")?.frozen == true, "a chat whose terminal no longer shows kept rendering")
-
-        // Its terminal draws again (a pane change of a tab that is no chat): the chat thaws at once.
-        paired = ["tab_face"]
-        rig.hibernation.sync(["tab_terminal"]) { rig.rendering.contains($0) }
-        #expect(page(rig, "tab_face")?.frozen == false, "the chat face stayed frozen when its terminal showed")
     }
 }

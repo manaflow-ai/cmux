@@ -9,22 +9,12 @@ use super::parse::{self, Offer};
 
 pub(super) fn offer(agent: Agent, output: &str) -> Option<Offer> {
     #[cfg(feature = "hot-modules")]
-    {
-        // The module's ABI knows Claude and Codex; the others read natively.
+    if let Some(slot) = acpmux_hot::daemon() {
         let hot_agent = match agent {
-            Agent::Claude => Some(acpmux_hot::Agent::Claude),
-            Agent::Codex => Some(acpmux_hot::Agent::Codex),
-            Agent::Gemini
-            | Agent::Antigravity
-            | Agent::Grok
-            | Agent::Cursor
-            | Agent::Github
-            | Agent::OpenCode => None,
+            Agent::Claude => acpmux_hot::Agent::Claude,
+            Agent::Codex => acpmux_hot::Agent::Codex,
         };
-        if let Some(hot_agent) = hot_agent
-            && let Some(slot) = acpmux_hot::daemon()
-            && let Some(answer) = slot.login_offer(hot_agent, output)
-        {
+        if let Some(answer) = slot.login_offer(hot_agent, output) {
             return answer.map(|o| Offer { url: o.url, user_code: o.user_code });
         }
     }

@@ -1,21 +1,24 @@
 // l10n-allow-file: test fixture prompts, not shipped UI.
-// A huge paste, end to end. The composer keeps a paste of more than 3,500 words as a "Pasted text"
+// A huge paste, end to end. The composer keeps a paste of more than 750 words as a "Pasted text"
 // chip and sends it as its own ACP text block after the typed one, marked `_meta.cmux.pasted`
 // (#23396). acpmux records the prompt's text blocks joined with a newline as `user_message.text`
 // and each marked block's UTF-16 range in it as `user_message.pasted` (hub/session.rs
-// `prompt_text_parts`, #23407). The transcript draws the paste as part of the message's one text
-// body under the bubble's one fold, never a card of its own (PromptText.tsx; ask-14d16a6247). This
-// test runs the real composer, the real client and the real bubble, with acpmux's side done here
-// exactly as session.rs does it, and checks that the bubble drawn at send (before acpmux answers)
-// is the one drawn from acpmux's record: the same text, in the same order, so nothing moves when
-// the echo replaces it.
+// `prompt_text_parts`, #23407). The transcript draws each range as a card of its first lines over
+// "Pasted text · N lines · NK characters" (PromptText.tsx, #23431). This test runs the real composer, the real client and the real
+// bubble, with acpmux's side done here exactly as session.rs does it, and checks that the bubble
+// drawn at send (before acpmux answers) is the one drawn from acpmux's record: the same text,
+// the same chips, in the same order, so nothing moves when the echo replaces it.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { ComposerAttachment, PromptBlock } from "../src/agent-session/acpmux/attachments";
+import {
+  inlineTokenIds,
+  withoutInlineTokens,
+  type ComposerAttachment,
+  type PromptBlock,
+} from "../src/agent-session/acpmux/attachments";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=composer></div><div id=transcript></div>", {
   url: "https://cmux.test/",
@@ -52,7 +55,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { inlineTokenIds, withoutInlineTokens } = await import("../src/agent-session/acpmux/attachments");
 // jsdom lays nothing out and its Range has no rects; ProseMirror and the bubble's measure ask one.
 const box = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) });
 Object.assign(dom.window.Range.prototype, {
@@ -65,10 +67,10 @@ const { createRoot } = await import("react-dom/client");
 const { Composer } = await import("../src/agent-session/acpmux/Composer");
 const { AcpmuxDirectClient } = await import("../src/agent-session/acpmux/direct");
 const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { resetTranscriptDisclosure } =
-  await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+const { resetTranscriptDisclosure } = await import("../src/agent-session/acpmux/conversation/transcriptDisclosure");
 const { noChat } = await import("../src/gallery/fixtures/acpmux");
 const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { pastedSize } = await import("../src/agent-session/acpmux/composer/TextAttachmentCard");
 
 const CHAT = "0190a000-0000-7000-8000-0000000000f5";
 const START = Date.UTC(2026, 9, 21, 9, 0, 0);
@@ -87,8 +89,12 @@ afterEach(() => {
   dom.window.localStorage.clear();
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 /// A few macrotasks for React, the field and the client to finish what an event started.
@@ -255,8 +261,8 @@ function fakeDaemon() {
 
 // ---- The transcript: the prompt's bubble as App.tsx draws it. ----
 
-/// What a reader sees of a bubble's text, in order: each text body, and anything drawn apart from
-/// it by its class; then the Show more toggle, if any.
+/// What a reader sees of a bubble's text, in order: each typed part, and each paste chip by its
+/// name, its line count and whether it is open; then the Show more toggle, if any.
 function drawn(row: AcpmuxRow) {
   resetTranscriptDisclosure();
   transcriptRoot ??= createRoot(transcriptHost);
@@ -274,9 +280,14 @@ function drawn(row: AcpmuxRow) {
   return {
     clamped: body.classList.contains("is-clamped"),
     parts: [...run.children].map((part): Record<string, string | null | undefined> =>
-      part.classList.contains("cv-user__typed") || part.classList.contains("cv-user__markdown")
+      part.classList.contains("cv-user__typed")
         ? { typed: part.textContent }
-        : { apart: part.className },
+        : {
+            first: part.querySelector(".cv-user__paste-text")?.textContent?.split("\n")[0],
+            name: part.querySelector(".cv-user__paste-name")?.textContent,
+            lines: part.querySelector(".cv-user__paste-lines")?.textContent,
+            open: part.querySelector(".cv-user__paste")?.getAttribute("aria-expanded"),
+          },
     ),
     more: transcriptHost.querySelector(".cv-user__more")?.textContent ?? null,
   };
@@ -314,17 +325,19 @@ async function roundTrip(composed: Sent) {
   }
 }
 
-/// 2,300 lines of a build log: far over the composer's 3,500-word chip limit.
+/// 2,300 lines of a build log: far over the composer's 750-word chip limit.
 const LOG = Array.from({ length: 2300 }, (_, index) => `error at frame ${index + 1}: cannot resolve module`).join("\n");
-/// A shorter paste, 1,200 lines (3,600 words), still a chip.
-const TRACE = Array.from({ length: 1200 }, (_, index) => `  at handler${index + 1} (server.ts:${index + 10})`).join(
+/// A shorter paste, 260 lines (780 words), still a chip.
+const TRACE = Array.from({ length: 260 }, (_, index) => `  at handler${index + 1} (server.ts:${index + 10})`).join(
   "\n",
 );
 /// Typed text with a character of two UTF-16 units before the paste, so a range counted in code
 /// points (or bytes) would land off by one.
 const TYPED = "why does the build fail? 🧪";
+const PASTED = translate("composer.pastedText");
+const sizeLabel = (text: string) => pastedSize(translate, "en-US", text);
 
-test("a 2,300-line paste comes back as part of the message's one body after the typed text, drawn the same before and after acpmux's echo", async () => {
+test("a 2,300-line paste comes back as a Pasted chip after the typed text, drawn the same before and after acpmux's echo", async () => {
   const composed = await compose(TYPED, [LOG]);
   // The paste sits in the prompt where it went, after the typed text.
   expect(withoutInlineTokens(composed.text)).toBe(TYPED);
@@ -350,17 +363,21 @@ test("a 2,300-line paste comes back as part of the message's one body after the 
   expect(echoed.text).toBe(record.text);
   expect(echoed.pasted).toEqual(record.pasted);
 
-  // What the reader sees: one body, the typed words and then the paste on the next line, folded
-  // once at the bubble's level.
-  expect(after.parts).toEqual([{ typed: `${TYPED}\n${LOG}` }]);
-  expect(after.clamped).toBe(true);
-  expect(after.more).toBe(translate("message.more"));
-  expect(transcriptHost.querySelectorAll(".cv-user__paste, .cv-user__pasted")).toHaveLength(0);
+  // What the reader sees: the typed words first, then one closed card of the paste's first lines.
+  expect(after.parts).toHaveLength(2);
+  expect(after.parts[0]!.typed?.trim()).toBe(TYPED);
+  expect(after.parts[1]).toEqual({
+    first: "error at frame 1: cannot resolve module",
+    name: PASTED,
+    lines: sizeLabel(LOG),
+    open: "false",
+  });
+  expect(transcriptHost.querySelector(".cv-user__text")!.textContent).not.toContain("error at frame 2300");
   // And nothing moves when the echo takes the pending bubble's place.
   expect(before).toEqual(after);
 });
 
-test("two pastes with nothing typed come back as one body in the order they were pasted, before and after the echo", async () => {
+test("two pastes with nothing typed come back as two chips in the order they were pasted, before and after the echo", async () => {
   const composed = await compose("", [LOG, TRACE]);
   // Nothing typed: the prompt is the two pastes, in the order they went in.
   expect(withoutInlineTokens(composed.text)).toBe("");
@@ -380,7 +397,11 @@ test("two pastes with nothing typed come back as one body in the order they were
   expect(pending.text).toBe(record.text);
   expect(pending.pasted).toEqual(record.pasted);
 
-  // One body: the two pastes as they went in, the newline that joined them between.
-  expect(after.parts).toEqual([{ typed: `${LOG}\n${TRACE}` }]);
+  // Between the two chips is the newline that joined them, which draws nothing.
+  const chips = after.parts.filter((part) => !("typed" in part) || part.typed?.trim());
+  expect(chips).toEqual([
+    { first: "error at frame 1: cannot resolve module", name: PASTED, lines: sizeLabel(LOG), open: "false" },
+    { first: "  at handler1 (server.ts:10)", name: PASTED, lines: sizeLabel(TRACE), open: "false" },
+  ]);
   expect(before).toEqual(after);
 });

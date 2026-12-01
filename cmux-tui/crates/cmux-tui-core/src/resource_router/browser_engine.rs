@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use super::{ParsedResourceRequest, content, operation_name, resource_operation_error};
 use crate::browser::BrowserStatus;
 use crate::resource::{OperationClass, ResourceError, ResourceOperation};
-use crate::server_protocol::FRONTEND_BROWSER_TABS_CAPABILITY;
+use crate::server::FRONTEND_BROWSER_TABS_CAPABILITY;
 use crate::state::frontend_browser_keys::KeyedFrontendBrowser;
 use crate::workspace_registry::FrontendBrowserRecord;
 use crate::{Mux, ResourceTarget};
@@ -47,7 +47,7 @@ pub(super) fn route_to_frontend(
     let keyed = mux.has_frontend_browser_key(&key).map_err(resource_operation_error)?;
     if !keyed
         && (mux.browser_provider_snapshot().is_some()
-            || !mux.clients.any_client_supports(FRONTEND_BROWSER_TABS_CAPABILITY)
+            || !mux.control_clients.any_client_supports(FRONTEND_BROWSER_TABS_CAPABILITY)
             || received_before(mux, request))
     {
         return Ok(());

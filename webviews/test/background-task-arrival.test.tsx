@@ -8,19 +8,18 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import { setChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
+import { setHeaderState } from "../src/agent-session/acpmux/header/headerState";
+import { useSessionInfo } from "../src/agent-session/acpmux/session-info/SessionInfo";
+import {
+  resetSessionInfoState,
+  setSessionInfoOpen,
+  setSessionInfoSection,
+} from "../src/agent-session/acpmux/session-info/sessionInfoState";
 import type { BackgroundCommand, SessionInfoProcess } from "../src/agent-session/acpmux/session-info/processes";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { setChatDisplay } = await importWithDom(() => import("../src/agent-session/acpmux/chatDisplay"));
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
-const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
-const { bindSessionInfoPane, resetSessionInfoState, setSessionInfoOpen, setSessionInfoSection } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
-);
-const { TasksSection } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/TasksSection"));
-const { SummaryTasks } = await importWithDom(() => import("../src/agent-session/acpmux/summary/SummaryTasks"));
-const { assistant, chat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+import { TasksSection } from "../src/agent-session/acpmux/session-info/TasksSection";
+import { SummaryTasks } from "../src/agent-session/acpmux/summary/SummaryTasks";
+import { assistant, chat, user } from "../src/gallery/fixtures/acpmux";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -59,7 +58,6 @@ afterEach(async () => {
   root = undefined;
   resetSessionInfoState();
   setHeaderState({ inspector: false });
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -139,8 +137,8 @@ test("an entering row inside an entering card keeps its own edge and distance", 
   expect(rule(":where([data-enter] [data-enter])")).toContain("--ui-enter-distance: 8px");
 });
 
-// Session Info stays drawn while the pane switches to a chat that left it open: the next chat's tasks
-// are the ones its list is drawn with, so none of them drops in. (A chat new to the pane starts closed.)
+// Session Info stays drawn while the pane switches chats: the next chat's tasks are the ones its
+// list is drawn with, so none of them drops in.
 test("switching chats with Session Info open replays none of the next chat's tasks", async () => {
   const container = installDom();
   setHeaderState({ inspector: true });
@@ -154,11 +152,6 @@ test("switching chats with Session Info open replays none of the next chat's tas
   });
   const first: AcpmuxSnapshot = chat([user("Build it", 4), assistant("Done.", 3)]);
   const second: AcpmuxSnapshot = { ...first, sessionId: "other-session" };
-  // The next chat was left with Session Info open in this pane.
-  bindSessionInfoPane("other-session");
-  setSessionInfoSection("tasks", true);
-  setSessionInfoOpen(true);
-  bindSessionInfoPane(undefined);
   let show: (chat: AcpmuxSnapshot, processes: SessionInfoProcess[]) => void = () => {};
   function Pane() {
     const [state, setState] = useState({

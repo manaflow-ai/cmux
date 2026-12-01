@@ -26,7 +26,7 @@ import Testing
                 return .object(["machine": Self.machine, "boot": .string("snapshot")])
             },
             confirm: { _ in true },
-            approve: { request, op, _ in calls.approved.append((request, op)); calls.pending = false; return nil },
+            approve: { request, op, _ in calls.approved.append((request, op)); calls.pending = false },
             pause: { _ in })
     }
 
@@ -44,7 +44,7 @@ import Testing
         let calls = Calls()
         calls.pending = false
         _ = try await flow(calls).create(name: "box", startedByPerson: true)
-        #expect(calls.ops.map(\.op) == ["cloud.machine.place"])
+        #expect(calls.ops.map(\.op) == ["cloud.machine.create"])
         #expect(calls.ops.first?.args["environment"] == nil)
     }
 

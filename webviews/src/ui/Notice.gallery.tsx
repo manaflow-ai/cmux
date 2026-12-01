@@ -11,32 +11,16 @@ import { Notice, type NoticeKind } from "./Notice";
 import { createNoticeQueue, NoticeStack } from "./NoticeStack";
 
 type Look = "card" | "line" | "header";
-// The toast glass's veil (Leo 2026-11-07: "these toasts are still coloured unthemed"). Chosen and
-// live: `theme`, the theme's surface at the toast's veil opacity under the neutral rim. `gray` is
-// the neutral veil it replaced; `popover` the popovers' denser theme tint. Compare them under a
-// hued theme (the gallery's theme axis).
-type Tint = "theme" | "gray" | "popover";
-// The toast's glass (glass-raycast-parity.md "Web popups"; design-system-decisions B1 `floating`; the
-// toast-glass experiment, ui/toastGlass.experiment.ts). Shipped: `page`, the page's floating material.
-// `host`, behind `experiments.toastGlass` (off by default): the App's own toast glass under the page where
-// the App draws it, the native toasts' material. A browser gallery has no App, so the two look alike
-// here: the App's capture shows them.
-type Glass = "host" | "page";
-type Props = { look: Look; only?: NoticeKind | "stack"; tint?: Tint; glass?: Glass; busy?: boolean };
+type Props = { look: Look; only?: NoticeKind | "stack" };
 
 const noop = () => undefined;
-// Transcript-like text under the stack: the glass has to keep a toast legible over busy content.
-const BUSY_TEXT =
-  "Read 14 files in webviews/src/ui. The stack draws each card through the toast.enter slot, so a theme can " +
-  "change how a toast arrives without touching the card. Ran the gallery capture for ui.notice in light and " +
-  "dark; every variant matched its last approved image except the two toasts the change is about. ".repeat(4);
 
-function Kinds({ look, only, tint = "theme" }: Props) {
+function Kinds({ look, only }: Props) {
   const [askFirst, setAskFirst] = useState(false);
   const [answer, setAnswer] = useState("");
   const show = (kind: NoticeKind) => !only || only === kind;
   return (
-    <div className="ui-notice-gallery" data-look={look} data-tint={tint}>
+    <div className="ui-notice-gallery" data-look={look}>
       {show("toast") && (
         <Notice
           kind="toast"
@@ -88,7 +72,6 @@ function Kinds({ look, only, tint = "theme" }: Props) {
           kind="error"
           title="Couldn't start the session"
           message="Lost the connection to Cloud machine dev during the start."
-          // retry-prompt-ok: starting a session again starts a machine and an agent, a cost the person chooses.
           retry={{ label: "Retry", onRetry: () => setAnswer("retry") }}
           actions={[{ id: "details", label: "Details", onSelect: noop }]}
           onDismiss={noop}
@@ -102,7 +85,7 @@ function Kinds({ look, only, tint = "theme" }: Props) {
   );
 }
 
-function Stack({ look, tint = "theme", glass = "page", busy = false }: Props) {
+function Stack({ look }: Props) {
   const queue = useMemo(() => {
     const made = createNoticeQueue();
     made.show({ id: "a", message: "Archived 3 chats.", actions: [{ id: "undo", label: "Undo", onSelect: noop }] });
@@ -111,18 +94,8 @@ function Stack({ look, tint = "theme", glass = "page", busy = false }: Props) {
     return made;
   }, []);
   return (
-    <div
-      className="ui-notice-gallery ui-notice-gallery-stage"
-      data-look={look}
-      data-tint={tint}
-      data-busy={busy || undefined}
-    >
-      {busy && (
-        <p className="ui-notice-gallery-busy" aria-hidden="true">
-          {BUSY_TEXT}
-        </p>
-      )}
-      <NoticeStack queue={queue} dismissLabel="Dismiss" hostGlass={glass === "host"} />
+    <div className="ui-notice-gallery ui-notice-gallery-stage" data-look={look}>
+      <NoticeStack queue={queue} dismissLabel="Dismiss" />
     </div>
   );
 }
@@ -155,30 +128,6 @@ export default componentEntry<Props>({
     line: { props: { look: "line" }, note: "Option: Sonner's one-row toast; buttons beside the text." },
     header: { props: { look: "header" }, note: "Option: Codex's limit card with a title strip." },
     stack: { props: { look: "card", only: "stack" }, note: "Three toasts over a pane: newest at the bottom." },
-    "tint-theme": {
-      props: { look: "card", only: "stack", tint: "theme" },
-      note: "Shipped: the theme's surface at the toast veil's opacity, the neutral rim.",
-    },
-    "tint-gray": {
-      props: { look: "card", only: "stack", tint: "gray" },
-      note: "Before: the neutral gray veil in every theme.",
-    },
-    "tint-popover": {
-      props: { look: "card", only: "stack", tint: "popover" },
-      note: "Option: the popovers' theme tint (--ds-glass-popover-tint).",
-    },
-    "glass-page": {
-      props: { look: "card", only: "stack", glass: "page" },
-      note: "Shipped (the default): the page's floating material, today's toast.",
-    },
-    "glass-host": {
-      props: { look: "card", only: "stack", glass: "host" },
-      note: "experiments.toastGlass (off by default): each toast on the App's own toast glass under the page (data-host-glass, role toast).",
-    },
-    "glass-host-busy": {
-      props: { look: "card", only: "stack", glass: "host", busy: true },
-      note: "experiments.toastGlass, over busy transcript text: the glass keeps the toast legible.",
-    },
     "ask-check": { props: { look: "card", only: "ask" }, play: checkAskFirst },
     "error-retry-first": { props: { look: "card", only: "error" }, play: retryLeads },
   },

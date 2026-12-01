@@ -3,25 +3,14 @@
 // and Codex's "Turn off queueing" (Leo, 2026-10-21), ⌘Return and Send steer too, so nothing new
 // waits; an agent that cannot steer still runs it after the turn, which is all it can do.
 //
-// A queued row's right-click menu turns it off (ComposerQueue.tsx) and back on; so does a right-click on the
-// composer's button row while it is off (composerChrome.tsx). It is the viewer's choice for every
-// chat in the app, kept in cmux-next.json as `agentPane.display.queueing` (Settings > Agent Chat >
-// Queue Prompts During a Turn), which the host sends with the chat's keys (chatDisplay.ts) and
-// writes when a menu changes it (`pane.setDisplay`). localStorage is only this launch's copy: the
-// agent pages' store is not persistent, so a choice kept only there was lost at every restart, as
-// the composer's look once was. Until the host's value comes, the launch's copy holds.
+// A queued row's ⋯ menu turns it off (ComposerQueue.tsx) and back on; so does a right-click on the
+// composer's button row while it is off (composerChrome.tsx). It is the page's own choice, kept in
+// local storage for every chat in the app, and followed by every open page. It is not a cmux.json
+// key yet: a new setting's default needs a defaults call (scripts/ci/defaults_guard.py).
 import { useSyncExternalStore } from "react";
-import {
-  changeChatDisplay,
-  notePickedElsewhere,
-  pickedDisplayValue,
-  QUEUEING_KEY,
-  subscribeChatDisplay,
-} from "./chatDisplay";
 
 const STORAGE_KEY = "cmux.acpmux.queueing";
 
-/// This launch's copy in storage.
 function stored(): boolean {
   try {
     return globalThis.localStorage?.getItem(STORAGE_KEY) !== "off";
@@ -30,19 +19,17 @@ function stored(): boolean {
   }
 }
 
-/// The page's copy, for a page whose storage is blocked.
 let on = stored();
 const listeners = new Set<() => void>();
 
-/** Whether a prompt sent mid-turn can wait in the queue: the host's value once it came, else this launch's. */
+/** Whether a prompt sent mid-turn can wait in the queue. */
 export function queueingOn(): boolean {
-  const kept = pickedDisplayValue(QUEUEING_KEY);
-  return kept === undefined ? on : kept !== false;
+  return on;
 }
 
 /** Turns queueing on or off for every chat, and keeps the choice. */
 export function setQueueing(next: boolean) {
-  if (next === queueingOn()) return;
+  if (next === on) return;
   on = next;
   try {
     if (next) globalThis.localStorage?.removeItem(STORAGE_KEY);
@@ -50,28 +37,23 @@ export function setQueueing(next: boolean) {
   } catch {
     // A blocked store keeps the choice for this page only.
   }
-  // On is the default: the file keeps only an off.
-  changeChatDisplay(QUEUEING_KEY, next ? null : false);
   for (const listener of listeners) listener();
 }
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  // Another page (another chat's tab) changed it in this launch.
+  // Another page (another chat's tab) changed it.
   const changed = (event: StorageEvent) => {
     if (event.key !== STORAGE_KEY && event.key !== null) return;
-    on = stored();
-    // Another page's pick is the newest: it stands over the host's last value until the host's push.
-    if (event.key === STORAGE_KEY) notePickedElsewhere(QUEUEING_KEY, on ? null : false);
-    listener();
+    const next = stored();
+    if (next === on) return;
+    on = next;
+    for (const each of listeners) each();
   };
   globalThis.addEventListener?.("storage", changed);
-  // The host's value came or changed.
-  const unfollow = subscribeChatDisplay(listener);
   return () => {
     listeners.delete(listener);
     globalThis.removeEventListener?.("storage", changed);
-    unfollow();
   };
 }
 

@@ -27,9 +27,6 @@ await requireBrowserLane("working-loops-compositor.test.tsx", async () => {
   ]
     .map((file) => readFileSync(path.join(src, file), "utf8"))
     .join("\n");
-  const cadence = new Bun.Transpiler({ loader: "ts" }).transformSync(
-    readFileSync(path.join(src, "agent-session/acpmux/conversation/shimmerCadence.ts"), "utf8"),
-  );
   const START = Date.UTC(2026, 9, 21, 9, 0, 0);
   const markup = renderToStaticMarkup(
     <div>
@@ -90,13 +87,6 @@ await requireBrowserLane("working-loops-compositor.test.tsx", async () => {
             `<head><style>${css}</style></head>` +
             `<body>${markup}</body></html>`,
         );
-        // Static markup does not run ShimmerText's mount effect.
-        await page.addScriptTag({
-          type: "module",
-          content: `${cadence}\nfor (const band of document.querySelectorAll('.cv-shimmer__band')) startShimmerCadence(band);`,
-        });
-        if (reducedMotion === "no-preference")
-          await page.waitForFunction(() => document.querySelector(".cv-shimmer__band.is-shimmer-active"));
         await page.evaluate(
           () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
         );
@@ -159,11 +149,7 @@ await requireBrowserLane("working-loops-compositor.test.tsx", async () => {
         }
       });
 
-      // Leo, 2026-11-25: "and the overlap when the glimmer goes to the end". The band (inset 0) took
-      // the whole row as its box, time and all, so the glimmer ran past the words onto "50s" at the
-      // end of each pass. Its box is now the words' own, at every row width and at every point of
-      // the pass.
-      test("the shimmer band stays inside the running label's box, never over its timer", async () => {
+      test("the shimmer band spans the running label and timer row", async () => {
         if (!browser) return;
         const page = await open("no-preference");
         try {
@@ -173,41 +159,52 @@ await requireBrowserLane("working-loops-compositor.test.tsx", async () => {
             const label = row.querySelector<HTMLElement>(".cv-thinking")!;
             const timer = row.querySelector<HTMLElement>(".cv-worked__time")!;
             const lit = row.querySelector<HTMLElement>(".cv-shimmer__lit")!;
+            const litLabel = row.querySelector<HTMLElement>(".cv-shimmer__lit-label")!;
+            const litTimer = row.querySelector<HTMLElement>(".cv-shimmer__lit-time")!;
             const animation = [...document.getAnimations()].find(
-              (entry) => (entry as CSSAnimation).animationName === "cmux-cadenced-shimmer-band",
+              (entry) => (entry as CSSAnimation).animationName === "cmux-shimmer-band",
             );
-            const duration = animation?.effect?.getTiming().duration;
             band.style.animation = "none";
             lit.style.animation = "none";
-            const at = (width: number) => {
+            band.style.transform = "none";
+            lit.style.transform = "none";
+            const slots = (width: number) => {
               row.style.width = `${width}px`;
               row.style.maxWidth = `${width}px`;
-              const words = label.getBoundingClientRect();
-              const time = timer.getBoundingClientRect();
-              // The pass's far end: the band at its last step (125%), clipped by nothing but its box.
-              band.style.transform = "none";
-              const box = band.getBoundingClientRect();
+              const actualLabel = label.getBoundingClientRect();
+              const actualTimer = timer.getBoundingClientRect();
+              const shimmerLabel = litLabel.getBoundingClientRect();
+              const shimmerTimer = litTimer.getBoundingClientRect();
               return {
-                boxLeft: box.left - words.left,
-                boxRight: box.right - words.right,
-                timeGap: time.left - box.right,
+                actualTimerOffset: actualTimer.left - actualLabel.right,
+                shimmerTimerOffset: shimmerTimer.left - shimmerLabel.right,
+                actualTimerRight: actualTimer.right,
+                shimmerTimerRight: shimmerTimer.right,
               };
             };
+            const wide = slots(600);
+            const narrow = slots(180);
             return {
+              row: row.getBoundingClientRect().toJSON(),
+              bandWidth: Number.parseFloat(getComputedStyle(band).width),
+              label: label.getBoundingClientRect().toJSON(),
+              timer: timer.getBoundingClientRect().toJSON(),
               text: lit.textContent,
-              litTime: row.querySelector(".cv-shimmer__lit-time") !== null,
-              slots: [at(600), at(180)],
-              duration,
+              timerText: litTimer.getAttribute("data-text"),
+              wide,
+              narrow,
+              duration: animation?.effect?.getTiming().duration,
             };
           });
           expect(measure.text).toBe("");
-          expect(measure.litTime).toBe(false);
-          for (const slot of measure.slots) {
-            expect(slot.boxLeft).toBeCloseTo(0, 1);
-            expect(slot.boxRight).toBeCloseTo(0, 1);
-            expect(slot.timeGap).toBeGreaterThanOrEqual(0);
+          expect(measure.timerText).toBe("50s");
+          expect(measure.bandWidth).toBeCloseTo(measure.row.width, 1);
+          for (const slots of [measure.wide, measure.narrow]) {
+            expect(slots.actualTimerOffset).toBeCloseTo(6, 1);
+            expect(slots.shimmerTimerOffset).toBeCloseTo(6, 1);
+            expect(slots.shimmerTimerRight).toBeCloseTo(slots.actualTimerRight, 1);
           }
-          expect(measure.duration).toBe(1_000);
+          expect(measure.duration).toBe(2_800);
         } finally {
           await page.close();
         }

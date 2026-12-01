@@ -1,6 +1,9 @@
 // l10n-allow-file: test fixture replies and model names, not shipped UI.
-// Completed and stopped turns resend through the message menu. Failed recovery keeps its inline
-// Retry/model control; prompt target selection is shared by both paths.
+// Retry, with its model switch, on the last turn's reply footer (TurnRows.tsx TurnFooter). Leo,
+// 2026-11-04: "Today Retry is on your prompt bubble, and appears on the reply only after a failure.
+// Put it, with the model switch, in the last turn's footer." The last turn's footer offers Retry
+// after Copy whether the turn failed or not; an earlier turn's footer does not, and the prompt bubble
+// draws none (test/user-message-actions.test.tsx).
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AcpmuxRow } from "../model";
@@ -43,11 +46,16 @@ const draw = (row: AcpmuxRow, value: TurnActions = actions()) =>
     </TurnActionsContext.Provider>,
   );
 
-test("a completed footer keeps Copy and omits inline Retry and its model switch", () => {
+test("the last turn's footer offers Retry and its model switch right after Copy", () => {
   const markup = draw(last);
-  expect(markup).toContain('aria-label="Copy"');
-  expect(markup).not.toContain('aria-label="Retry"');
-  expect(markup).not.toContain("cv-turn-retry");
+  const copy = markup.indexOf('aria-label="Copy"');
+  const retry = markup.indexOf('aria-label="Retry"');
+  const models = markup.indexOf("cv-turn-retry-menu");
+  expect(copy).toBeGreaterThan(-1);
+  expect(retry).toBeGreaterThan(copy);
+  expect(models).toBeGreaterThan(retry);
+  // One split control: Retry and its chevron in one group.
+  expect(markup).toMatch(/<span class="cv-turn-retry"><button[^>]*aria-label="Retry"/);
 });
 
 test("an earlier turn's footer offers no Retry", () => {
@@ -60,11 +68,8 @@ test("a chat that cannot send draws no Retry on its last footer", () => {
   expect(draw(last, {})).not.toContain('aria-label="Retry"');
 });
 
-test("failed recovery with one model draws Retry without the model switch", () => {
-  const markup = draw(
-    { ...last, status: "failed", error: "boom" },
-    { ...actions(), retryWith: { models: [{ id: "a", name: "A" }], retry: () => {} } },
-  );
+test("one model draws Retry without the model switch", () => {
+  const markup = draw(last, { ...actions(), retryWith: { models: [{ id: "a", name: "A" }], retry: () => {} } });
   expect(markup).toContain('aria-label="Retry"');
   expect(markup).not.toContain("cv-turn-retry-menu");
 });
@@ -136,7 +141,10 @@ test("a task result's turn offers no Retry; the person's last prompt keeps it", 
   expect(footers[0]!.prompt).toBe("Fix the grid");
 });
 
-// Target selection remains personal-prompt only when inline resend is absent.
+// One table over every turn shape the reviews named (cmux#34779): the transcript draws exactly one
+// Retry where base drew the prompt's, on the reply footer when that footer shows and offers it, else
+// under the person's last prompt; none for a reader who may not act or a chat that cannot send; and a
+// task result acpmux sent in is never the prompt it resends.
 const P = (id: string, at: number, text: string): AcpmuxRow => ({ id, version: 1, at, kind: "user", text });
 const A = (id: string, at: number, text: string): AcpmuxRow => ({ id, version: 1, at, kind: "assistant", text });
 const S = (id: string, at: number): AcpmuxRow => ({ id, version: 1, at, kind: "turnSummary", status: "completed" });
@@ -201,48 +209,42 @@ function retries(source: AcpmuxRow[], value: TurnActions = actions(), readOnly =
 
 const reply = [P("p1", 10, "Fix the grid"), A("a1", 20, "Fixed."), S("s1", 30)];
 test.each([
-  ["a normal reply retains its personal prompt target", reply, "p1"],
+  ["a normal reply: its footer", reply, ["footer:s1"]],
   [
-    "a tool-only last turn retains its personal prompt target",
+    "a tool-only last turn, whose footer is empty: the prompt",
     [P("p1", 10, "List it"), tool("t1", 20), S("s1", 30)],
-    "p1",
+    ["prompt:p1"],
   ],
   [
-    "a notification leaves the personal prompt target unchanged",
+    "a notification's turn after it: the person's turn's footer",
     [...reply, notice("n", 40), A("a2", 50, "Built."), S("s2", 60)],
-    "p1",
+    ["footer:s1"],
   ],
   [
-    "a self-started summary leaves the personal prompt target unchanged",
+    "a self-started summary in its tail: its own footer once",
     [...reply, A("a2", 40, "Also checked CI."), S("s2", 50)],
-    "p1",
+    ["footer:s1"],
   ],
+  ["a history turn with no summary: the prompt", [P("p1", 10, "First"), A("a1", 20, "Done.")], ["prompt:p1"]],
   [
-    "a history turn without a summary still identifies its personal prompt",
-    [P("p1", 10, "First"), A("a1", 20, "Done.")],
-    "p1",
-  ],
-  [
-    "a task result cannot replace the personal prompt target",
+    "a task result after it: the person's turn's footer, never the result",
     [...reply, received("r", 40), A("a2", 50, "Merged."), S("s2", 60)],
-    "p1",
+    ["footer:s1"],
   ],
   [
-    "another agent's message cannot replace the personal prompt target",
+    "another agent's message after it: the person's turn's footer, never the message",
     [...reply, message("m", 40), A("a2", 50, "Reviewing."), S("s2", 60)],
-    "p1",
+    ["footer:s1"],
   ],
-  ["only another agent's message: none", [message("m", 10), A("a1", 20, "Reviewing."), S("s1", 30)], undefined],
-  ["only a task result: none", [received("r", 10), A("a1", 20, "Merged."), S("s1", 30)], undefined],
+  ["only another agent's message: none", [message("m", 10), A("a1", 20, "Reviewing."), S("s1", 30)], []],
+  ["only a task result: none", [received("r", 10), A("a1", 20, "Merged."), S("s1", 30)], []],
   [
-    "a later personal prompt replaces the target",
+    "a later prompt: only the last prompt's footer",
     [...reply, P("p2", 40, "Now the header"), A("a2", 50, "Done."), S("s2", 60)],
-    "p2",
+    ["footer:s2"],
   ],
 ] as const)("%s", (_name, source, expected) => {
-  const rows = turnView([...source], new Set(), { now: 1_000 });
-  expect(retryTargetIn(rows).promptId).toBe(expected);
-  expect(retries([...source])).toEqual([]);
+  expect(retries([...source])).toEqual([...expected]);
 });
 
 test("a reader who may not act, or a chat that cannot send now, sees no Retry anywhere", () => {
@@ -253,7 +255,7 @@ test("a reader who may not act, or a chat that cannot send now, sees no Retry an
   }
 });
 
-test("a waiting steer remains the latest target without an inline Retry", () => {
+test("a waiting steer that is the latest prompt is the retry target and keeps its held Retry", () => {
   const steer: AcpmuxRow = { ...P("p2", 30, "Also the header"), steer: "waiting" };
   const rows = turnView([P("p1", 10, "Fix the grid"), A("a1", 20, "Working."), steer], new Set(), { now: 1_000 });
   const target = retryTargetIn(rows);
@@ -276,5 +278,6 @@ test("a waiting steer remains the latest target without an inline Retry", () => 
     </TurnActionsContext.Provider>,
   );
   const queue = markup.slice(markup.indexOf('class="steer-queue"'));
-  expect(queue).not.toContain('aria-label="Retry"');
+  expect(queue).toContain('aria-label="Retry"');
+  expect(queue).toMatch(/aria-label="Retry"[^>]*disabled|disabled[^>]*aria-label="Retry"/);
 });

@@ -25,15 +25,14 @@ final class PageInfoPanel: NativePopupPanel {
 /// around it (``PopupHostView``).
 final class PageInfoCardView: NSView {
     private let body: OverlayBackingView
-    /// The card's material: the menu glass every cmux menu and popover is (no rim), or opaque
-    /// under Reduce Transparency.
+    /// The card's material: glass, or opaque under Reduce Transparency.
     let glass: OverlaySurfaceView
     private var content: NSView?
 
     override init(frame: NSRect) {
         let body = OverlayBackingView()
         self.body = body
-        glass = Glass.makeMenuPanel(content: body, cornerRadius: PageInfoStyle.cornerRadius)
+        glass = Glass.makeOverlayPanel(content: body, cornerRadius: PageInfoStyle.cornerRadius)
         super.init(frame: frame)
         glass.translatesAutoresizingMaskIntoConstraints = true
         glass.autoresizingMask = [.width, .height]
@@ -69,9 +68,8 @@ final class PageInfoCardView: NSView {
         let inset = PageInfoStyle.inset
         let width = PageInfoStyle.bubbleWidth
         NSLayoutConstraint.activate([
-            // No trailing pin: the card is still zero-sized on a controller's first page, and a
-            // trailing pin plus the fixed width broke a required constraint there.
             view.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: inset / 2),
+            view.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -inset / 2),
             view.topAnchor.constraint(equalTo: body.topAnchor, constant: inset / 2),
             view.widthAnchor.constraint(equalToConstant: width - inset),
         ])

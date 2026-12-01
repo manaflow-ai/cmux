@@ -7,7 +7,7 @@
 # optimization with the debug.* control methods kept) in a worktree of this checkout, then measured
 # interleaved on this host. The step runs at a reviewed commit that has this script; the arms can be any
 # commits (a PR head and its base). Runs alone on the worker because it builds and launches apps:
-#   cmux-ci run --class exclusive --measurement --label measure \
+#   cmux-ci run --class exclusive --measurement --label measure --pool perf-lead \
 #     --script scripts/measure/devtools-calls.sh --ref <reviewed sha> \
 #     --arg=arms=base:<sha>,head:<sha> [--arg=--calls=20] [--arg=--rounds=3] [--arg=--sizes=64K,512K,2560K] \
 #     --artifact artifacts/devtools-calls.json --timeout 7200
@@ -15,8 +15,6 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 root="$PWD"
-# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
-. scripts/measure/remove-scratch.sh
 arms="" bench_args=()
 for arg in "$@"; do
   case "$arg" in
@@ -76,7 +74,7 @@ for arm in "${arm_list[@]}"; do
   if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
     depth=()
     [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
-    git fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha"
+    git fetch -q --no-tags ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha"
   fi
   git worktree add -q --detach "$tree" "$sha"
   trees+=("$tree")
@@ -115,11 +113,11 @@ for arm in "${arm_list[@]}"; do
   mv "$app" "$out/apps/$label/"
   app="$out/apps/$label/$(basename "$app")"
   rm -rf "$derived"
-  git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || { measure_remove_scratch "$tree"; git -C "$root" worktree prune; }
+  git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || rm -rf "$tree"
   echo "DEVTOOLS-CALLS-ARM $label $sha $app (free after build: $(df -g "$HOME" | awk 'NR == 2 {print $4}') GiB)"
   apps+=(--app "$label=$app")
 done
 mkdir -p artifacts
 # A fleet step has no LaunchServices session: the bench launches the app binaries directly.
-CMUX_BENCH_LAUNCH=direct python3 scripts/cmux-next/devtools-calls-bench.py ${apps[@]+"${apps[@]}"} \
+CMUX_BENCH_LAUNCH=direct python3 scripts/cmux-next/devtools-calls-bench.py "${apps[@]}" \
   --json artifacts/devtools-calls.json ${bench_args[@]+"${bench_args[@]}"}

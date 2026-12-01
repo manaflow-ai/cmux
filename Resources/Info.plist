@@ -170,9 +170,6 @@
 				<string>org.webmproject.webp</string>
 				<string>public.avif</string>
 				<string>public.svg-image</string>
-				<string>public.heic</string>
-				<string>public.tiff</string>
-				<string>public.image</string>
 			</array>
 		</dict>
 		<dict>
@@ -232,6 +229,12 @@
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>CMUX_IROH_V2_ENVIRONMENT</key>
+	<string>$(CMUX_IROH_V2_ENVIRONMENT)</string>
+	<key>CMUX_IROH_V2_BASE_URL</key>
+	<string>$(CMUX_IROH_V2_BASE_URL)</string>
+	<key>CMUX_IROH_V2_FORCE_RELAY</key>
+	<string>$(CMUX_IROH_V2_FORCE_RELAY)</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
@@ -265,8 +268,6 @@
 	<string>A program running within cmux would like to access your photo library.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>A program running within cmux would like to access your system's audio.</string>
-	<key>NSScreenCaptureUsageDescription</key>
-	<string>cmux records your screen when a web page in its browser shares your screen, such as a video call.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>A program running within cmux would like to use speech recognition.</string>
 	<key>NSMotionUsageDescription</key>
@@ -466,27 +467,6 @@
 				<string>public.plain-text</string>
 			</array>
 		</dict>
-		<dict>
-			<key>NSMenuItem</key>
-			<dict>
-				<key>default</key>
-				<string>Send to $(PRODUCT_NAME) Chat</string>
-			</dict>
-			<key>NSMessage</key>
-			<string>sendToChat</string>
-			<key>NSRequiredContext</key>
-			<dict/>
-			<key>NSSendFileTypes</key>
-			<array>
-				<string>public.image</string>
-			</array>
-			<key>NSSendTypes</key>
-			<array>
-				<string>public.png</string>
-				<string>public.tiff</string>
-				<string>public.image</string>
-			</array>
-		</dict>
 	</array>
 	<key>NSUserActivityTypes</key>
 	<array>
@@ -497,7 +477,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>SUAutomaticallyUpdate</key>
-	<true/>
+	<false/>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>

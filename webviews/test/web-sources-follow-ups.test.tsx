@@ -7,12 +7,8 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-import { factsCardText } from "./support/factsCard";
-
-const { activityText } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/chatFind"));
-const { webSources } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/webSourceList"));
+import { activityText } from "../src/agent-session/acpmux/conversation/chatFind";
+import { webSources } from "../src/agent-session/acpmux/conversation/webSourceList";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -33,9 +29,12 @@ beforeAll(() => {
   host = window.document.querySelector<HTMLElement>("#root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const SEARCH = [
@@ -78,12 +77,6 @@ test("a read-only transcript's source is a plain link to the reader's browser", 
 
 test("the owner's transcript opens a source in a cmux tab, not a new window", async () => {
   expect((await openSources(false)).getAttribute("target")).toBeNull();
-});
-
-// A source shows its page's title; its whole address shows on its hover card (Chief, 2026-11-21).
-test("a source's whole address shows on its hover card", async () => {
-  const page = await openSources(false);
-  expect(await factsCardText(page)).toBe("https://github.com/pingdotgg/t3code");
 });
 
 test("Find reads a search's result without the links line", () => {

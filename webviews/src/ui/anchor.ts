@@ -83,35 +83,6 @@ export function resolveUiSide(
       : "below";
 }
 
-/** A right-click menu keeps a corner at the pointer wherever the whole menu fits. When neither
- * side fits, the menu can cross the pointer so every row that fits in the window stays visible. */
-export function resolvePointerMenuPosition(
-  point: { x: number; y: number },
-  size: UiOverlaySize,
-  viewport: UiViewport,
-  margin = 4,
-  direction: "ltr" | "rtl" = "ltr",
-): UiOverlayPosition {
-  // Give up the edge inset before making a menu scroll.
-  const insetX = Math.min(margin, Math.max(0, (viewport.width - size.width) / 2));
-  const insetY = Math.min(margin, Math.max(0, (viewport.height - size.height) / 2));
-  const side = resolveUiSide({ top: point.y, bottom: point.y }, size.height, viewport.height, {
-    gap: 0,
-    margin: insetY,
-  });
-  const right = viewport.width - insetX - point.x;
-  const left = point.x - insetX;
-  const opensLeft = direction === "rtl" ? left >= size.width || left >= right : right < size.width && left > right;
-  const x = opensLeft ? point.x - size.width : point.x;
-  const y = side === "above" ? point.y - size.height : point.y;
-  return {
-    left: Math.max(insetX, Math.min(x, viewport.width - insetX - size.width)),
-    top: Math.max(insetY, Math.min(y, viewport.height - insetY - size.height)),
-    side,
-    maxHeight: viewport.height - 2 * insetY,
-  };
-}
-
 /**
  * Resolve an overlay in viewport coordinates. Both inputs are DOM rects, so a
  * page zoom or a device scale factor cannot introduce a second coordinate
@@ -175,11 +146,9 @@ function visibleBox(overlay: HTMLElement): UiAnchorBox {
   return box;
 }
 
-export function scaleFor(
-  container: HTMLElement | null,
-  rect = container?.getBoundingClientRect(),
-): { x: number; y: number } {
-  if (!container || !rect || container.offsetWidth === 0 || container.offsetHeight === 0) return { x: 1, y: 1 };
+function scaleFor(container: HTMLElement | null): { x: number; y: number } {
+  if (!container || container.offsetWidth === 0 || container.offsetHeight === 0) return { x: 1, y: 1 };
+  const rect = container.getBoundingClientRect();
   return {
     x: rect.width / container.offsetWidth || 1,
     y: rect.height / container.offsetHeight || 1,
@@ -224,15 +193,13 @@ export function useUiAnchor(
 ): CSSProperties {
   const { align, boundary, direction: requestedDirection, gap, margin, minHeight, side } = options;
   const [style, setStyle] = useState<CSSProperties>(HIDDEN_ANCHOR_STYLE);
-  const heightOwner = useRef<{ node: HTMLElement; caller: boolean; cssCap?: number } | null>(null);
+  const heightOwner = useRef<{ node: HTMLElement; caller: boolean } | null>(null);
   useLayoutEffect(() => {
     if (!open) {
       setStyle(HIDDEN_ANCHOR_STYLE);
       return;
     }
-    // `scrolledOnly`: a scroller moved the anchor, which changes neither the overlay's rows nor its
-    // stylesheet cap.
-    const update = (scrolledOnly = false) => {
+    const update = () => {
       const anchorNode = anchor.current;
       const overlayNode = overlay.current;
       if (!anchorNode || !overlayNode) return;
@@ -244,25 +211,11 @@ export function useUiAnchor(
       // Measuring takes the inline bound off, and an overlay that then grows past its rows clamps
       // its scroll: keep where its rows were scrolled to and put it back once it is bounded again.
       const scrolled = overlayNode.scrollTop;
-      // On a scroll, an overlay whose rows its bound does not clip already shows its natural
-      // height: measure it as it is. Taking the bound off and putting it back would lay the page out
-      // twice, synchronously, on every scroll event (web.dev, avoid layout thrashing).
-      const owner = heightOwner.current!;
-      const asIs =
-        scrolledOnly &&
-        !callerHeight &&
-        owner.cssCap !== undefined &&
-        overlayNode.style.maxHeight !== "" &&
-        overlayNode.scrollHeight <= overlayNode.clientHeight;
-      if (!callerHeight && !asIs) {
+      if (!callerHeight) {
         overlayNode.style.visibility = "hidden";
         overlayNode.style.maxHeight = "";
       }
-      const cssCap = callerHeight
-        ? Number.POSITIVE_INFINITY
-        : asIs
-          ? owner.cssCap!
-          : (owner.cssCap = cssMaxHeight(overlayNode));
+      const cssCap = callerHeight ? Number.POSITIVE_INFINITY : cssMaxHeight(overlayNode);
       const a = anchorNode.getBoundingClientRect();
       const o = overlayNode.getBoundingClientRect();
       const direction =
@@ -290,9 +243,8 @@ export function useUiAnchor(
       const maxHeight = Math.min(inBox.maxHeight / scale.y, cssCap);
       // Constraining the height can change an above-menu's top. Measure that final box before
       // revealing it, rather than asking ResizeObserver to correct the next visible frame.
-      // A bound at or above the natural height changes nothing: that box is the one already read.
       if (!callerHeight) overlayNode.style.maxHeight = `${maxHeight}px`;
-      const sized = callerHeight || o.height / scale.y <= maxHeight ? o : overlayNode.getBoundingClientRect();
+      const sized = callerHeight ? o : overlayNode.getBoundingClientRect();
       const placed = resolveUiOverlayPosition(
         { left: a.left - box.left, top: a.top - box.top, right: a.right - box.left, bottom: a.bottom - box.top },
         { width: sized.width, height: sized.height },
@@ -321,24 +273,23 @@ export function useUiAnchor(
           maxHeight: `${maxHeight}px`,
           visibility: "visible",
         });
-        if (!asIs && overlayNode.scrollTop !== scrolled) overlayNode.scrollTop = scrolled;
+        if (overlayNode.scrollTop !== scrolled) overlayNode.scrollTop = scrolled;
       }
       setStyle(nextStyle);
     };
-    const relayout = () => update();
-    relayout();
+    update();
     // A scroller around the anchor moves it; the overlay's own rows scrolling moves nothing.
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && overlay.current?.contains(event.target)) return;
-      update(true);
+      update();
     };
-    window.addEventListener("resize", relayout);
+    window.addEventListener("resize", update);
     window.addEventListener("scroll", onScroll, true);
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(relayout);
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
     observer?.observe(anchor.current!);
     observer?.observe(overlay.current!);
     return () => {
-      window.removeEventListener("resize", relayout);
+      window.removeEventListener("resize", update);
       window.removeEventListener("scroll", onScroll, true);
       observer?.disconnect();
     };

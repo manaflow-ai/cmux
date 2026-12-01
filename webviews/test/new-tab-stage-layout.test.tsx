@@ -5,10 +5,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat, session } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+import { noChat, session } from "../src/gallery/fixtures/acpmux";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -65,9 +62,12 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   for (const key of added) delete scope[key];
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const noop = () => {};
@@ -149,12 +149,18 @@ test("the Default template is Claude Code desktop's page: cards over the compose
     expect(rows.map((row) => row.textContent).join("|")).toContain("web");
     expect(env.querySelector("hr.nt-stage-divider")).toBeTruthy();
     expect(env.textContent).toContain("Choose environment");
-    // The suggestions card keeps chats needing attention; creation is found through search.
+    // The suggestions card: the chat that needs you, then the three create actions, as rows.
     const suggest = stage!.querySelector(".nt-suggest")!;
     expect([...suggest.querySelectorAll(".nt-suggest-chat")].map((row) => row.textContent)).toEqual([
       expect.stringContaining("Ship the release notes"),
     ]);
-    expect(host.querySelector(".nt-create")).toBeNull();
+    expect([...suggest.querySelectorAll(".nt-create [data-create]")].map((b) => b.textContent?.trim())).toEqual([
+      "New terminal",
+      "New browser tab",
+      "New chat",
+    ]);
+    // No ghost pills: the create actions are rows of the card.
+    expect(host.querySelector(".nt-create.ui-ghost-row")).toBeNull();
     // Default's own composer, only placed at the foot (#22285 keeps the second dot's composer): the
     // folder strip over the box, Send in it, and no Claude Code quiet row under it.
     expect(composer!.querySelector(".nt-above .nt-location")).toBeTruthy();

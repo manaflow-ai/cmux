@@ -1,6 +1,6 @@
 import { translate } from "../i18n";
 import type { AcpmuxSessionOffer } from "../model";
-import { newWorktree } from "../startFolderModel";
+import { newWorktree } from "../startFolder";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 

@@ -741,7 +741,7 @@ pub(super) fn avatar_change(
 }
 
 fn caller(mux: &Mux, client: u64, store: &ChiefStore) -> Result<Caller, ResourceError> {
-    let unix = matches!(mux.control_clients().transport_of(client), Some(ClientTransport::Unix));
+    let unix = matches!(mux.control_clients.transport_of(client), Some(ClientTransport::Unix));
     let principal = mux.conversation_principal(client);
     let forbidden = || {
         crate::request_origin::forbidden(

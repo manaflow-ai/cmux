@@ -16,18 +16,15 @@ public import AppKit
 /// for ``isZoomed``. The resize goes through the panes Motion gate: with Reduce Motion or animations
 /// off it happens at once.
 ///
-/// A window keeps one and forwards to it. It is a class: with Reduce Motion or animations off the
-/// gate runs the completion inside ``zoom(_:)``, and that completion ends the zoom on the same state
-/// (``WindowZoomFinishing``). In a struct that was a second write inside the first, which Swift's
-/// exclusivity check stops the app for.
+/// A window keeps one value and forwards to it:
 ///
 /// ```swift
-/// private let zoomState = WindowZoom()
+/// private var zoomState = WindowZoom()
 /// override func zoom(_ sender: Any?) { if !zoomState.zoom(self) { super.zoom(sender) } }
 /// override var isZoomed: Bool { zoomState.isZoomingIn ?? super.isZoomed }
 /// ```
 @MainActor
-public final class WindowZoom {
+public struct WindowZoom {
     /// The frame before the last zoom to the standard frame; nil when there is none to go back to.
     private(set) var userFrame: NSRect?
     /// The frame the running animation moves to; nil when no zoom animates.
@@ -44,23 +41,22 @@ public final class WindowZoom {
 
     /// Zooms `window` (AppKit's toggle, ``WindowZoom``) and returns true; false for a full-screen or
     /// screenless window, which the caller hands to `super.zoom(_:)`.
-    public func zoom(_ window: NSWindow) -> Bool {
+    public mutating func zoom(_ window: NSWindow) -> Bool {
         guard !window.styleMask.contains(.fullScreen), let screen = window.screen ?? NSScreen.main else { return false }
         let standard = window.delegate?.windowWillUseStandardFrame?(window, defaultFrame: screen.visibleFrame) ?? screen.visibleFrame
         guard let target = target(from: window.frame, standard: standard) else { return true }
         let generation = begin(to: target, standard: standard)
         let box = WindowZoomCompletion(window: window)
-        // Keep the content display synchronized with each animated frame. The
-        // asynchronous variant did not improve the same-harness pacing and
-        // could leave a late content update behind the window motion.
-        Motion.panes.animateTimed(.move, in: window.contentView, { window.animator().setFrame(target, display: true) },
+        // Let AppKit coalesce content display with the frame's normal update instead of requesting
+        // synchronous content display during the resize.
+        Motion.panes.animateTimed(.move, in: window.contentView, { window.animator().setFrame(target, display: false) },
                                   completion: { box.window?.windowZoomFinished(generation) })
         return true
     }
 
     /// Where a zoom moves a window now at `frame` (its running animation's target while one runs),
     /// given its standard frame; nil when it is at the standard frame with nothing to go back to.
-    func target(from frame: NSRect, standard: NSRect) -> NSRect? {
+    mutating func target(from frame: NSRect, standard: NSRect) -> NSRect? {
         let current = animatingTo ?? frame
         if Self.same(current, standard) {
             guard let back = userFrame else { return nil }
@@ -72,7 +68,7 @@ public final class WindowZoom {
     }
 
     /// Records the animation that moves the window to `target` and returns its generation.
-    func begin(to target: NSRect, standard: NSRect) -> Int {
+    mutating func begin(to target: NSRect, standard: NSRect) -> Int {
         generation &+= 1
         animatingTo = target
         animatingStandard = standard
@@ -80,7 +76,7 @@ public final class WindowZoom {
     }
 
     /// The animation of `finished` ended (a newer one may run).
-    public func end(_ finished: Int) {
+    public mutating func end(_ finished: Int) {
         guard finished == generation else { return }
         animatingTo = nil
         animatingStandard = nil

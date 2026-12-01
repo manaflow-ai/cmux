@@ -10,24 +10,10 @@ name: cmux-rd release
 # LICENSE (GPL-3.0-or-later) and THIRD_PARTY_LICENSES.md, generated from the
 # exact crate tree of the build. Cisco's OpenH264 is never bundled: the host
 # downloads it from Cisco on the machine (`cmux-rd openh264-install`).
-#
-# The release follows the crate version: a push to feat-cmux-next that changes
-# cmux-rd-host's Cargo.toml makes tag cmux-rd-v<version> on that commit when it is
-# missing, then builds and publishes it in this same run (a tag pushed with the
-# default token starts no other workflow). A version bump is just a pull request;
-# nobody pushes the tag by hand. A version that already has its tag does nothing.
 on:
   push:
     tags:
       - "cmux-rd-v*"
-    branches:
-      - feat-cmux-next
-    paths:
-      - "cmux-tui/crates/cmux-rd-host/Cargo.toml"
-      # A change to this file re-runs the tag job too, so a release whose tag
-      # step failed is made again by fixing the step (a version already tagged
-      # does nothing).
-      - ".github/workflows/cmux-rd-release.yml"
   workflow_dispatch:
     inputs:
       tag:
@@ -42,173 +28,16 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # The VM image's glibc is the floor; zig links against this version.
   GLIBC_FLOOR: "2.31"
   TARGET: x86_64-unknown-linux-gnu
   FEATURES: openh264,link
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  tag:
-    name: release tag
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # The tag step bounds its own waits by TAG_DEADLINE_MIN (below) and fails
-    # with a named error past it; this is that plus slack for the first steps.
-    # Run 46227490170 slept 2989s, then 2688s, for REST resets and was cut at
-    # 90 min with nothing said.
-    timeout-minutes: 35
-    permissions:
-      contents: write
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: github.ref_type == 'branch' && github.event_name == 'push'
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-      # github.token may not make a ref on a commit that changes a workflow file
-      # (nightly-tag-permission-probe.yml shows the denial). On this repo the REST
-      # create answers it with HTTP 502/504, not 403: v0.2.10's runs 46195973109
-      # and 46203921940 got only 5xx at the create (five, 22:55Z to 00:03Z). This App
-      # token has workflows: write, the one that probe verifies for such a tag.
-      - name: Mint the tag App token
-        id: tag-token
-        if: github.ref_type == 'branch' && github.event_name == 'push'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-          permission-workflows: write
-      - name: Tag the crate version when it has none
-        id: tag
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APP_TOKEN: ${{ steps.tag-token.outputs.token }}
-          INPUT_TAG: ${{ inputs.tag }}
-          TAG_DEADLINE_MIN: "25"
-        run: |
-          set -euo pipefail
-          # Every wait below ends before this; past it the step fails fast and names
-          # when the REST budget refills, so a re-run of the failed job after that makes it.
-          deadline=$(( $(date +%s) + TAG_DEADLINE_MIN * 60 ))
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          version="$(python3 cmux-tui/crates/cmux-rd-host/scripts/release.py version)"
-          tag="cmux-rd-v$version"
-          # Look up over git: ls-remote fails loudly, where a swallowed REST 403
-          # read as "missing". Create over REST: a git push of the tag is refused
-          # for the default token ("`workflows` scope may be required", v0.2.10's
-          # second run), and REST creates refs without that check. The shared
-          # installation REST budget runs dry on busy hours (v0.2.10's first run
-          # died on a 403 rate limit at the create, its third on four retries
-          # inside 7 minutes of one dry hour), so the create waits for the
-          # budget's reset (GET /rate_limit costs no budget) and retries. A
-          # server error (5xx) retries too: its fourth run waited out the dry
-          # hour, then got one HTTP 502 and failed. Its fifth got only 5xx
-          # (502/504) from POST git/refs over 8 minutes, so each failed REST
-          # create also tries GraphQL createRef: another endpoint with its own
-          # budget. Any other error fails the job.
-          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          found="$(git ls-remote --tags "$remote" "refs/tags/$tag")"
-          if [[ -n "$found" ]]; then
-            echo "$tag exists; nothing to release"
-            echo "tag=" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          # Waits for the core REST budget's reset when it is nearly dry and the reset
-          # comes before the deadline. A later reset is not waited for: the create
-          # loop still tries REST, then GraphQL createRef (its own budget).
-          rest_reset=0
-          wait_for_budget() {
-            local left reset now
-            left="$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null || echo 0)"
-            reset="$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)"
-            now="$(date +%s)"
-            if [[ "$left" -lt 20 && "$reset" -gt "$now" ]]; then
-              rest_reset="$reset"
-              if (( reset + 5 > deadline )); then
-                echo "REST budget at $left; its reset at $(date -u -d "@$reset" +%H:%MZ) is past this step's ${TAG_DEADLINE_MIN} min, so not waiting"
-                return 0
-              fi
-              echo "REST budget at $left; waiting $((reset - now + 5))s for its reset"
-              sleep "$((reset - now + 5))"
-            fi
-          }
-          out_of_time() {
-            local why="out of time (${TAG_DEADLINE_MIN} min) creating $tag"
-            if (( rest_reset > 0 )); then
-              why="$why; the REST budget refills at $(date -u -d "@$rest_reset" +%H:%MZ), re-run this job after that"
-            fi
-            echo "::error::$why"; exit 1
-          }
-          # github.token is refused a ref on a commit that changes a workflow file
-          # (the 5xx above); the App token (workflows: write) makes every create
-          # and budget read below. Without it, github.token tries as before.
-          if [[ -n "$APP_TOKEN" ]]; then export GH_TOKEN="$APP_TOKEN"; fi
-          wait_for_budget
-          # Creates the tag over GraphQL (createRef); prints its output.
-          create_over_graphql() {
-            local repo_id
-            repo_id="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){id}}' \
-                -f o="${GITHUB_REPOSITORY%%/*}" -f n="${GITHUB_REPOSITORY#*/}" --jq .data.repository.id 2>&1)" || { echo "$repo_id"; return 1; }
-            gh api graphql -f query='mutation($r:ID!,$n:String!,$s:GitObjectID!){createRef(input:{repositoryId:$r,name:$n,oid:$s}){ref{name}}}' \
-                -f r="$repo_id" -f n="refs/tags/$tag" -f s="$GITHUB_SHA" 2>&1
-          }
-          made=
-          for wait in 60 120 240 480 0; do
-            if out="$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
-                -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" 2>&1)"; then
-              made=1; break
-            fi
-            echo "$out"
-            if gout="$(create_over_graphql)"; then
-              echo "made over GraphQL: $gout"; made=1; break
-            fi
-            echo "GraphQL createRef: $gout"
-            if [[ -n "$(git ls-remote --tags "$remote" "refs/tags/$tag")" ]]; then
-              made=1; break
-            fi
-            if ! grep -qiE 'rate limit|HTTP 429|secondary|HTTP 5[0-9][0-9]|Server Error' <<<"$out" || [[ "$wait" == 0 ]]; then
-              break
-            fi
-            if (( $(date +%s) + wait > deadline )); then out_of_time; fi
-            echo "rate limited or server error; retrying in at least ${wait}s"
-            sleep "$wait"
-            wait_for_budget
-          done
-          if [[ -z "$made" ]]; then
-            if (( rest_reset > 0 )); then
-              echo "::error::could not create $tag; the REST budget refills at $(date -u -d "@$rest_reset" +%H:%MZ), re-run this job after that"; exit 1
-            fi
-            echo "::error::could not create $tag"; exit 1
-          fi
-          echo "made $tag at $GITHUB_SHA"
-          if [[ -n "$APP_TOKEN" ]]; then
-            # An App token's tag push starts this workflow on the tag; that run builds
-            # and publishes it, so this one does not build it a second time.
-            echo "the tag push run builds $tag"
-            echo "tag=" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
   build:
     name: build x86_64-unknown-linux-gnu
-    needs: tag
-    if: needs.tag.outputs.tag != ''
-    env:
-      RELEASE_TAG: ${{ needs.tag.outputs.tag }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).linux }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -216,7 +45,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       sha: ${{ steps.version.outputs.sha }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -252,10 +81,6 @@ jobs:
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.zig.outputs.version }}
-          # Its own cache saves a new entry per run; zig-global-cache keys it stably.
-          use-cache: false
-      - name: Restore the Zig global cache (feat-cmux-next pushes save it)
-        uses: ./.github/actions/zig-global-cache
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -264,14 +89,11 @@ jobs:
         shell: bash
         run: |
           rustup target add "$TARGET"
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install --locked cargo-zigbuild@0.20.0
 
       - name: Tests
         shell: bash
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml --no-default-features --features "$FEATURES"
+        run: cargo test --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml --no-default-features --features "$FEATURES"
 
       - name: Build
         id: build
@@ -280,7 +102,6 @@ jobs:
           CMUX_BUILD_SHA: ${{ steps.version.outputs.sha }}
         run: |
           set -euo pipefail
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo zigbuild --release --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml \
             --no-default-features --features "$FEATURES" --bin cmux-rd --target "${TARGET}.${GLIBC_FLOOR}"
           # The target directory as cargo resolves it (a runner may set CARGO_TARGET_DIR).
@@ -313,9 +134,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The crates come from release.py's own `cargo metadata` read, the list its license gate judges.
-          python3 cmux-tui/crates/cmux-rd-host/scripts/release.py notices --target "$TARGET" \
-            --out "$RUNNER_TEMP/THIRD_PARTY_LICENSES.md" --cache "$RUNNER_TEMP/notices-cache"
+          cargo tree --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml \
+            --no-default-features --features "$FEATURES" -e normal,no-proc-macro \
+            --target "$TARGET" --prefix none -f "{p}" > "$RUNNER_TEMP/cargo-tree.txt"
+          python3 cmux-tui/crates/cmux-rd-host/scripts/release.py notices \
+            --cargo-tree "$RUNNER_TEMP/cargo-tree.txt" --out "$RUNNER_TEMP/THIRD_PARTY_LICENSES.md" \
+            --cache "$RUNNER_TEMP/notices-cache"
 
       - name: Package
         shell: bash
@@ -329,32 +153,27 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cmux-rd-release-files
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
           path: dist/
           if-no-files-found: error
 
   publish:
     name: publish
-    needs: [tag, build]
-    env:
-      RELEASE_TAG: ${{ needs.tag.outputs.tag }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds signing material
-    timeout-minutes: 90
+    needs: build
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).linux }}
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
-      - name: Record the job's deadline for rate-limit waits
-        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 90 * 60 ))" >> "$GITHUB_ENV"'
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-rd-release-files
-          path: ${{ runner.temp }}/dist
+          path: dist
       - name: Attest
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
-          subject-path: ${{ runner.temp }}/dist/*.tar.gz
+          subject-path: dist/*.tar.gz
       - name: Release
         shell: bash
         env:
@@ -363,30 +182,15 @@ jobs:
           SHA: ${{ needs.build.outputs.sha }}
         run: |
           set -euo pipefail
-          (cd "$RUNNER_TEMP/dist" && sha256sum -c checksums.txt)
-          # The shared installation REST budget runs dry on busy hours (see the tag
-          # step): wait for its reset rather than fail mid-publish.
-          left="$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null || echo 0)"
-          reset="$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)"
-          now="$(date +%s)"
-          if [[ "$left" -lt 20 && "$reset" -gt "$now" ]]; then
-            # JOB_END_EPOCH: a reset the job cannot outlast fails now, naming it, not mid-sleep.
-            if [ -n "${JOB_END_EPOCH:-}" ] && [ "$((reset + 5))" -gt "$((JOB_END_EPOCH - 90))" ]; then
-              until_z="$(date -u -d "@$reset" +%H:%MZ 2>/dev/null || echo "$reset")"
-              echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting $((reset - now + 5))s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
-              exit 1
-            fi
-            echo "REST budget at $left; waiting $((reset - now + 5))s for its reset"
-            sleep "$((reset - now + 5))"
-          fi
+          (cd dist && sha256sum -c checksums.txt)
           notes="cmux-rd $VERSION for $TARGET (glibc $GLIBC_FLOOR or later), built from https://github.com/${GITHUB_REPOSITORY}/commit/${SHA} with features $FEATURES.
 
           The archive holds bin/cmux-rd, LICENSE (GPL-3.0-or-later) and THIRD_PARTY_LICENSES.md. It contains no H.264 codec: run \`cmux-rd openh264-install\` on the machine to download Cisco's OpenH264 from Cisco (pinned SHA-256)."
           # Published assets are never replaced: a re-run fails on an asset that is already there
           # (it only adds what a partial upload left out).
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "$RUNNER_TEMP"/dist/*.tar.gz "$RUNNER_TEMP"/dist/checksums.txt
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" dist/*.tar.gz dist/checksums.txt
             exit 0
           fi
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "cmux-rd $VERSION" --notes "$notes" "$RUNNER_TEMP"/dist/*.tar.gz "$RUNNER_TEMP"/dist/checksums.txt
+            --title "cmux-rd $VERSION" --notes "$notes" dist/*.tar.gz dist/checksums.txt

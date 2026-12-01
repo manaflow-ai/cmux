@@ -3,7 +3,6 @@ import CmuxHomeCore
 @testable import CmuxNextApp
 import CmuxNextDaemon
 @testable import CmuxNextHome
-@testable import CmuxNextHomeModel
 @testable import CmuxNextHomeEngine
 import CmuxNextTestSupport
 import Foundation
@@ -95,7 +94,7 @@ import Testing
 
     static func defaults() -> UserDefaults {
         let suite = "cmux.tests.homePinnedReorder.\(UUID().uuidString)"
-        let defaults = UserDefaults(testSuiteName: suite)!
+        let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         // Maya's DM is pinned on this Mac (no owner lists it, so its pin stays here).
         HomePinStore(defaults: defaults).save(HomePins(pinned: [maya]), account: HomeLaunchListTests.account)
@@ -182,5 +181,18 @@ import Testing
         #expect(pins.pinned == [CmuxHomeCore.ConversationID("conv_a"), CmuxHomeCore.ConversationID("conv_b")])
         #expect(pins.unpinned == [CmuxHomeCore.ConversationID("conv_c")])
         #expect(pins.positions.isEmpty)
+    }
+
+    @Test func withOnlyThisMacsPinsTheMainChiefLeadsUntilItIsDropped() {
+        let rows = HomeChiefRosterTests.rows
+        let roster = HomeChiefRosterTests.roster()
+        var pins = HomePins()
+        let first = HomeSidebarModel(rows: rows, pins: pins, me: HomeChiefRosterTests.me, chiefRoster: roster)
+        #expect(first.pinned.first?.id == HomeChiefRosterTests.hosted, "by default the main Chief leads")
+        let shown = first.pinned.map(\.id)
+        pins.place(HomeChiefRosterTests.hosted, at: shown.count - 1, shown: shown)
+        let dropped = HomeSidebarModel(rows: rows, pins: pins, me: HomeChiefRosterTests.me, chiefRoster: roster)
+        #expect(dropped.pinned.last?.id == HomeChiefRosterTests.hosted, "dropped last, the main Chief stays last")
+        #expect(dropped.pinned.first?.isMainChief == false)
     }
 }

@@ -22,8 +22,8 @@ pub(crate) fn encode_snapshot_for_version(
     if !(LEGACY_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&protocol_version) {
         anyhow::bail!("unsupported terminal-host snapshot protocol {protocol_version}");
     }
-    if include_terminal_metadata && protocol_version < TERMINAL_METADATA_PROTOCOL_VERSION {
-        anyhow::bail!("terminal metadata requires the snapshot protocol that carries it");
+    if include_terminal_metadata && protocol_version < PROTOCOL_VERSION {
+        anyhow::bail!("terminal metadata requires the current snapshot protocol");
     }
     if snapshot.osc_progress.chars().count() > crate::terminal_metadata::MAX_PROGRESS_CHARS
         || snapshot.osc_progress.chars().any(char::is_control)
@@ -135,8 +135,8 @@ pub(crate) fn decode_snapshot_with_program_status(
     if !(LEGACY_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&protocol_version) {
         anyhow::bail!("unsupported terminal-host snapshot protocol {protocol_version}");
     }
-    if include_terminal_metadata && protocol_version < TERMINAL_METADATA_PROTOCOL_VERSION {
-        anyhow::bail!("terminal metadata requires the snapshot protocol that carries it");
+    if include_terminal_metadata && protocol_version < PROTOCOL_VERSION {
+        anyhow::bail!("terminal metadata requires the current snapshot protocol");
     }
     let mut decoder = PayloadDecoder::new(payload);
     let (cols, rows) = normalize_terminal_geometry(decoder.u16()?, decoder.u16()?)?;

@@ -7,23 +7,7 @@
 // after its check passed.
 import { useEffect, useId, useState, type InputHTMLAttributes } from "react";
 import type { Strings } from "../shared/i18n";
-import { EndpointFields } from "../shared/EndpointFields";
-import {
-  bringEndpoint,
-  checkEndpoint,
-  declaredModelId,
-  endpointBackend,
-  endpointBusy,
-  modelList,
-  patchDraft,
-  addedTarget,
-  type AddTarget,
-  type EndpointDraft,
-  type EndpointKind,
-  type EndpointStatus,
-} from "../shared/byoEndpoint";
-import { useNextTarget, useOwnedEndpoint } from "../shared/useOwnedEndpoint";
-import type { ChiefEditorService } from "./chiefEditing";
+import { describeError, type ChiefEditorService } from "./chiefEditing";
 import { chiefEffortName, chiefModelName } from "./chiefNames";
 import {
   chiefBackend,
@@ -192,9 +176,7 @@ export function ChiefBackendPicker({
           {/* The command stays as typed in every language: the catalog holds its place, %@. */}
           {t("chief.backend.uniiNote")
             .split("%@")
-            .flatMap((part, index) =>
-              index === 0 ? [part] : [<code key={index}>cmux harness login unii</code>, part],
-            )}
+            .flatMap((part, index) => (index === 0 ? [part] : [<code key={index}>unii login</code>, part]))}
         </span>
       )}
       <CheckLine strings={strings} check={check} onRecheck={onRecheck} />
@@ -229,7 +211,6 @@ function CheckLine({ strings, check, onRecheck }: { strings: Strings; check: Bac
         {t("chief.backend.passed")}
       </output>
     );
-  // retry-prompt-ok: Check Again runs a real hello turn (a paid model request) after the person's fix.
   return <Failure strings={strings} step={check.step} onRetry={onRecheck} />;
 }
 
@@ -248,8 +229,6 @@ function Failure({
       <span>{format("chief.backend.failed", step?.name || "doctor")}</span>
       {step?.detail && <span className="ce-check-detail">{step.detail}</span>}
       {step?.fix && <span className="ce-check-fix">{format("chief.backend.fix", step.fix)}</span>}
-      {/* retry-prompt-ok: a check runs a real hello turn on the backend (a paid model request), usually
-          after the person did the step's fix */}
       {onRetry && (
         <button type="button" className="ce-button" onClick={onRetry}>
           {t("chief.backend.recheck")}
@@ -260,10 +239,13 @@ function Failure({
 }
 
 type Kind = HomeChiefByoBackend["kind"];
+type Status =
+  | { state: "editing" }
+  | { state: "adding" }
+  | { state: "checking"; harness: string; model: string }
+  | { state: "failed"; harness?: string; model?: string; step?: HomeChiefDoctor["steps"][number] };
 
-/** The inline Bring your own form: three kinds, then add (the host) and check (a hello turn). The
- * endpoint fields and the add-then-check sequence are the ones Settings > Agents > Add > Endpoint
- * uses (shared/byoEndpoint.ts). */
+/** The inline Bring your own form: three kinds, then add (the host) and check (a hello turn). */
 function BringYourOwn({
   service,
   strings,
@@ -280,73 +262,46 @@ function BringYourOwn({
   const [name, setName] = useState("");
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
-  // The key lives in the draft only while the person types it; sending the form clears it.
-  const [draft, setDraft] = useState<Omit<EndpointDraft, "kind" | "name">>({ baseUrl: "", models: "", apiKey: "" });
-  const [status, setStatus] = useState<EndpointStatus>({ state: "editing" });
-  // The model a passed check picks: the first of the endpoint's.
-  const [picked, setPicked] = useState("");
-  // The endpoint harness this form added: an Add after a failed check writes it again (`target`).
-  // Closed without a passing check, it is removed (`owned`, the Settings Endpoint form's rule); a
-  // change of kind or URL starts over.
-  const [target, setTarget] = useState<AddTarget | null>(null);
-  const owned = useOwnedEndpoint((id) => service.removeBackend?.(id));
+  const [baseUrl, setBaseUrl] = useState("");
+  const [model, setModel] = useState("");
+  // The key lives here only while the person types it; sending the form clears it.
+  const [apiKey, setApiKey] = useState("");
+  const [status, setStatus] = useState<Status>({ state: "editing" });
   const endpoint = kind !== "command";
-  // The next add's id, known before the click (no read between the click and the add); until the
-  // ids are read, an endpoint's Add waits (never a guessed id).
-  const next = useNextTarget(service, name, kind, target);
-  const startOver = () => {
-    owned.discard();
-    setTarget(null);
-    next.refresh();
-    setStatus({ state: "editing" });
-  };
-  const busy = endpointBusy(status);
+  const busy = status.state === "adding" || status.state === "checking";
   const complete =
     name.trim() !== "" &&
-    (!endpoint || next.target !== null) &&
-    (endpoint
-      ? draft.baseUrl.trim() !== "" &&
-        modelList(draft.models).length > 0 &&
-        (draft.apiKey !== "" || !!(target?.own && target.typedKey))
-      : command.trim() !== "");
-  const recheck = async (harness: string) => {
-    setStatus({ state: "checking", harness });
-    const checked = await checkEndpoint(service, harness);
-    if (checked.state === "passed") {
-      owned.keep();
-      return onPassed(harness, picked);
+    (endpoint ? baseUrl.trim() !== "" && model.trim() !== "" && apiKey !== "" : command.trim() !== "");
+  const check = async (harness: string, picked: string) => {
+    setStatus({ state: "checking", harness, model: picked });
+    try {
+      const result = await service.checkBackend(harness);
+      if (result.ok) return onPassed(harness, picked);
+      setStatus({ state: "failed", harness, model: picked, step: result.steps.find((step) => !step.ok) });
+    } catch (failure) {
+      setStatus({
+        state: "failed",
+        harness,
+        model: picked,
+        step: { name: "doctor", ok: false, detail: describeError(failure) },
+      });
     }
-    setStatus(checked);
   };
   const submit = async () => {
     if (!complete || busy) return;
-    // The id the harness declares (`byo/<model>` for an OpenAI-compatible endpoint), not the typed one.
-    const model = endpoint ? declaredModelId(kind as EndpointKind, modelList(draft.models)[0] ?? "") : "";
-    const full = { ...draft, kind: kind as EndpointKind, name };
-    const at = endpoint ? (next.target ?? undefined) : undefined;
-    if (endpoint && !at) return;
     const backend: HomeChiefByoBackend = endpoint
-      ? endpointBackend(full, at)
+      ? { kind, name: name.trim(), baseUrl: baseUrl.trim(), model: model.trim(), apiKey }
       : { kind: "command", name: name.trim(), command: command.trim(), args: words(args) };
-    // The form owns an add once it answers, never one that failed (it may have hit an id it never got;
-    // the ids are read again after a failure, so a timed-out add that wrote is never taken over).
-    const added =
-      at && backend.kind !== "command"
-        ? (harness: string) => {
-            owned.claim(harness);
-            setTarget(addedTarget({ ...at, id: harness }, backend));
-          }
-        : undefined;
     // The key leaves the page's state now: only the host's add call carries it.
-    setDraft((before) => ({ ...before, apiKey: "" }));
-    setPicked(model);
-    const done = await bringEndpoint(service, backend, setStatus, added);
-    // A refused add (another harness took the id meanwhile): the next one reads the ids again.
-    if (done.state === "failed" && endpoint) next.refresh();
-    if (done.state === "passed" && !owned.closed) {
-      owned.keep();
-      onPassed(done.harness, model);
+    setApiKey("");
+    setStatus({ state: "adding" });
+    let harness: string;
+    try {
+      harness = await service.addBackend(backend);
+    } catch (failure) {
+      return setStatus({ state: "failed", step: { name: "add", ok: false, detail: describeError(failure) } });
     }
+    await check(harness, endpoint ? model.trim() : "");
   };
   const kinds: [Kind, string][] = [
     ["command", t("chief.byo.kind.command")],
@@ -390,14 +345,7 @@ function BringYourOwn({
               aria-label={label}
               checked={kind === value}
               disabled={busy}
-              onChange={() => {
-                if (value !== kind) {
-                  startOver();
-                  // A key typed for one protocol never goes to another.
-                  setDraft((before) => ({ ...before, apiKey: "" }));
-                }
-                setKind(value);
-              }}
+              onChange={() => setKind(value)}
             />
             <span>{label}</span>
           </label>
@@ -406,19 +354,17 @@ function BringYourOwn({
       {text(t("chief.byo.name"), name, setName, { placeholder: t("chief.byo.namePlaceholder"), maxLength: 64 })}
       {endpoint ? (
         <>
-          <EndpointFields
-            draft={{ ...draft, kind: kind as EndpointKind, name }}
-            change={(patch) => {
-              if (patch.baseUrl !== undefined && patch.baseUrl !== draft.baseUrl) startOver();
-              // Another URL also drops the typed key (`patchDraft`).
-              setDraft((before) => patchDraft(before, patch));
-            }}
-            labels={{ baseUrl: t("chief.byo.baseUrl"), models: t("chief.byo.model"), apiKey: t("chief.byo.apiKey") }}
-            placeholders={{
-              baseUrl: kind === "anthropic-endpoint" ? "https://api.anthropic.com" : "https://api.openai.com/v1",
-            }}
-            field={(spec) => text(spec.label, spec.value, spec.set, spec.attrs)}
-          />
+          {text(t("chief.byo.baseUrl"), baseUrl, setBaseUrl, {
+            type: "url",
+            placeholder: kind === "anthropic-endpoint" ? "https://api.anthropic.com" : "https://api.openai.com/v1",
+            spellCheck: false,
+          })}
+          {text(t("chief.byo.model"), model, setModel, { spellCheck: false, maxLength: 128 })}
+          {text(t("chief.byo.apiKey"), apiKey, setApiKey, {
+            type: "password",
+            autoComplete: "off",
+            spellCheck: false,
+          })}
           <span className="ce-note">{t("chief.byo.keyNote")}</span>
         </>
       ) : (
@@ -437,14 +383,8 @@ function BringYourOwn({
         <Failure
           strings={strings}
           step={status.step}
-          // retry-prompt-ok: Check Again runs a real hello turn (a paid model request).
-          onRetry={status.harness ? () => void recheck(status.harness!) : undefined}
+          onRetry={status.harness ? () => void check(status.harness!, status.model ?? "") : undefined}
         />
-      )}
-      {endpoint && next.failed && (
-        <output className="ce-check failed" role="alert" data-chief-byo-ids-failed="">
-          {next.failed}
-        </output>
       )}
       <span className="ce-row ce-byo-actions">
         <button type="button" className="ce-button" disabled={busy} onClick={onCancel}>

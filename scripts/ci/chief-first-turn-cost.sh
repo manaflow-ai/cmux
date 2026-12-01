@@ -4,28 +4,25 @@
 # optchat-chief host, the brain's own acpmux with Claude Code) on a scratch
 # brain against a local Messages API stand-in that answers with one canned
 # reply, records the first turn's requests, counts their input tokens through
-# the team account gateway (count_tokens) and fails when one is over the limit.
+# the team subrouter (count_tokens) and fails when one is over the limit.
 #   cmux-ci run --class isolated --script scripts/ci/chief-first-turn-cost.sh --ref SHA \
-#     --arg=count_url=http://HOST:PORT [--arg=scenario=smoke|coordinator|mcp] [--arg=limit=50000] [--arg=claude=X.Y.Z] \
+#     --arg=count_url=http://HOST:PORT [--arg=scenario=smoke|coordinator] [--arg=limit=50000] [--arg=claude=X.Y.Z] \
 #     [--arg=force_full_tools=1] [--arg=turns=N] [--arg=real=1 --arg=min_hit=PCT] --timeout 6000
 # count_url= is a Claude route that needs no credential (a router that signs
 # requests itself); only count_tokens goes there, never a turn (except real=1).
-# Use SR2, http://100.120.48.119:4016 (by IP: fleet workers do not resolve
-# sr2-gateway); the old account gateway on :31415 answers 502 to every Claude request.
-# real=1 sends one tiny request first and stops (exit 3) when it gets a 5xx.
 # force_full_tools=1 proves the guard red: Claude Code gets a --settings file
 # with ENABLE_TOOL_SEARCH=false (it wins over the turn's project
 # settings), which is the behavior before session_dir::TURN_SETTINGS_ENV: every
 # cmux MCP tool loads with the turn.
 # turns=N (1-6) sends the smoke scenario's first N turns (s01..sNN) to one brain.
 # real=1 (cx-d7a4d) runs those turns on the real model through count_url (the team
-# account gateway; it signs requests itself) instead of the stand-in, then prints one
+# subrouter; it signs requests itself) instead of the stand-in, then prints one
 # CHIEF-TURN-CACHE line per turn with its usage and cache hit (cache_read /
 # (input + cache_read + cache_write), spec 5a.5) and fails when a warm turn (2..N)
 # is under min_hit percent (min_hit=0: measure only). No count_tokens step then.
 # real=1 reports each reply's correctness but does not check it, and a route that
 # fails mid-run exits 1 (a failed turn), not 3.
-# A failed count_tokens (the team account gateway answers 502 on purpose) falls back
+# A failed count_tokens (the team subrouter answers 502 on purpose) falls back
 # to a byte estimate with a WARNING line; the limit still applies. With real=1
 # the first turn's provider usage (input + cache read + cache write) must stay
 # under the limit too.
@@ -55,9 +52,9 @@ for arg in "$@"; do
   esac
 done
 [[ "$count_url" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "chief-first-turn-cost.sh: count_url=http://HOST[:PORT] is required" >&2; exit 2; }
-[[ "$scenario" =~ ^(smoke|coordinator|mcp)$ ]] || { echo "chief-first-turn-cost.sh: scenario=smoke|coordinator|mcp" >&2; exit 2; }
-if [[ "$scenario" =~ ^(coordinator|mcp)$ && "$real" != 1 ]]; then
-  echo "chief-first-turn-cost.sh: scenario=$scenario requires real=1" >&2
+[[ "$scenario" =~ ^(smoke|coordinator)$ ]] || { echo "chief-first-turn-cost.sh: scenario=smoke|coordinator" >&2; exit 2; }
+if [[ "$scenario" == coordinator && "$real" != 1 ]]; then
+  echo "chief-first-turn-cost.sh: scenario=coordinator requires real=1" >&2
   exit 2
 fi
 [[ "$limit" =~ ^[1-9][0-9]{2,6}$ ]] || { echo "chief-first-turn-cost.sh: limit is a token count" >&2; exit 2; }
@@ -77,11 +74,6 @@ if [[ "$real" == 1 ]]; then
   # The turns run on this route: it must be up.
   if [[ "$ready" == 503 ]]; then echo "FIRST-TURN-COST the route $count_url answered 503. Stop: the route is down." >&2; exit 3; fi
   [[ "$ready" == 200 ]] || { echo "FIRST-TURN-COST the route $count_url is not reachable from this worker ($ready)" >&2; exit 1; }
-  # Ready says nothing about Claude: the old account gateway answered 200 here while every
-  # request got 502 (2026-11-09), and each turn then waited out its timeout.
-  probe_status=0
-  python3 -I Native/OptChat/optchat-chief/measure/first_turn_cost.py probe --url "$count_url" || probe_status=$?
-  [[ "$probe_status" == 0 ]] || exit "$probe_status"
 elif [[ "$ready" != 200 ]]; then
   # The stand-in runs the turn; count_tokens falls back to the byte estimate.
   echo "FIRST-TURN-COST WARNING the route $count_url answered $ready to ready; count_tokens may fall back to the byte estimate" >&2
@@ -158,7 +150,7 @@ trap 'exit 130' INT
 trap 'exit 129' HUP
 only="$(seq -f 's%02g' 1 "$turns" | paste -sd, -)"
 if [[ "$real" == 1 ]]; then
-  # The real model through the account gateway (it signs; the key is a placeholder).
+  # The real model through the subrouter (it signs; the key is a placeholder).
   base_url="$count_url"
   api_key="sk-ant-placeholder-the-router-signs"
 else
@@ -205,12 +197,6 @@ if [[ "$status" != 0 ]]; then echo "FIRST-TURN-COST the driver failed ($status)"
 if ! grep -q "acpmux cleanup: .*no process holds its locks" "$work/driver.log"; then
   echo "FIRST-TURN-COST acpmux cleanup not confirmed: $(grep "acpmux cleanup" "$work/driver.log" || echo 'no cleanup line')" >&2
   status=1
-fi
-# mcp (docs/chief-mcp-hub.md): chat sentences add MCP servers, run a task, get an event.
-if [[ "$scenario" == mcp ]]; then
-  grep -E '^\[chief .*\] MCP' "$work/driver.log" || true
-  if grep -q 'MCP-PROOF .*=FAIL' "$work/driver.log" || ! grep -q 'MCP-PROOF' "$work/driver.log"; then status=1; fi
-  exit "$status"
 fi
 if [[ "$scenario" == coordinator ]]; then
   grep '^\[chief .*\] COORDINATOR ' "$work/driver.log" || true

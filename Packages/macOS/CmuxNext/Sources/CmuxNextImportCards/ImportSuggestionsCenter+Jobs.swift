@@ -50,7 +50,7 @@ extension ImportSuggestionsCenter {
 
     func runSteps(_ id: String, browser: ImportBrowser, host: ImportCardsHost) async {
         let access = BrowserFolderAccess()
-        // The per-browser folder grant: asked for once.
+        // The per-browser folder grant (Debug Settings `browserImport.folderGrant`): asked for once.
         if await access.awaiting().contains(browser), !(await access.request(browser)) {
             return fail(id, .declined)
         }
@@ -110,13 +110,6 @@ extension ImportSuggestionsCenter {
         runWorkspaces(id, through: host.importConductor)
     }
 
-    /// Runs Move this Mac to AutoCloud as card `id`'s job, as ``runClassic(_:)`` runs Classic's:
-    /// it ends done with how many projects moved.
-    func runMoveToAutoCloud(_ id: String) {
-        guard let host else { return }
-        runWorkspaces(id, through: host.autoCloud?.move ?? { _ in nil })
-    }
-
     private func runWorkspaces(_ id: String, through run: @escaping (@escaping @MainActor (Double) -> Void) async throws -> Int?) {
         guard running[id] == nil else { return }
         running[id] = Task { [weak self] in
@@ -133,6 +126,7 @@ extension ImportSuggestionsCenter {
             switch outcome {
             case .success(let opened?):
                 ledger.update(id) { $0.importedClassic(opened, now: now()) }
+                if ledger.job(id)?.kind == .conductor { conductorImportFinished() }
             case .success(nil): ledger.remove(id)
             case .failure(is CancellationError): ledger.update(id) { $0.paused(.interrupted, now: now()) }
             case .failure: ledger.update(id) { $0.failed(.importFailed, now: now()) }

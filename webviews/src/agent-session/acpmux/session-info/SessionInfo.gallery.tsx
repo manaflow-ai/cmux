@@ -13,7 +13,7 @@
 // worktree of its own, its environment, tokens, background test run and diffs its own, under three
 // ways to say whose panel it is (the head's title, the one drawn; a path; a card); one sharing the
 // chat's checkout; and the chat's panel beside them, its Subagents listing it.
-import { useState, type ComponentProps } from "react";
+import { useState, type ComponentProps, type CSSProperties } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play, PlayContext } from "../../../gallery/play";
 import { WAVE_CLASS } from "../../../ui/wave";
@@ -22,17 +22,14 @@ import type { StartedSession } from "../started/startedSessions";
 import type { Subagent } from "../subagents/subagentFold";
 import { createWorkflowAdapter } from "../summary/foldWorkflows";
 import { sessionSummary, type SummarySource, type SummaryWakeup } from "../summary/sessionSummary";
-import { parallelWorkflowProcesses, workflowFixture, type WorkflowFixtureStage } from "../summary/workflowFixture";
-import { SessionInfo, SessionInfoPanel } from "./SessionInfo";
-import type { SessionInfoPlacement } from "./sessionInfoModel";
-import { SubagentBanner, SubagentTitle } from "./SubagentScopeHeader";
-import type { SubagentHeaderVariant } from "./subagentScopeHeaderModel";
+import { workflowFixture, type WorkflowFixtureStage } from "../summary/workflowFixture";
+import { SessionInfo, SessionInfoPanel, type SessionInfoPlacement } from "./SessionInfo";
+import { SubagentBanner, SubagentTitle, type SubagentHeaderVariant } from "./SubagentScopeHeader";
 import { subagentSummary, type SubagentScope } from "./subagentScope";
-import { outputArtifacts } from "./outputsSectionModel";
+import { outputArtifacts } from "./OutputsSection";
 import { DEFAULT_SECTIONS } from "./sessionInfoState";
 import { sessionEntry, type AcpmuxSessionEntry } from "../sessionList";
 import type { SessionUsageStats } from "../usageStats";
-import { MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 
 type Props = ComponentProps<typeof SessionInfo> & {
   placement?: SessionInfoPlacement;
@@ -44,44 +41,17 @@ type Props = ComponentProps<typeof SessionInfo> & {
   /// A subagent's panel: whose it is, said the `header` way.
   scope?: Pick<SubagentScope, "agent" | "parent" | "onBack">;
   header?: SubagentHeaderVariant;
+  /// A gallery-only palette for the Context breakdown's categories (ContextSection.css tones).
+  tones?: CSSProperties;
   /// Gallery-only: a different height ceiling, for comparison with the shipped full-room one.
   ceiling?: string;
   /// Gallery-only: a different edge look, for comparison with the shipped hairline (sessionInfo.css).
   edge?: string;
-  /// Gallery-only: a compared section grip (GRIP_LOOKS), for comparison with the shipped left-gutter one.
-  grip?: keyof typeof GRIP_LOOKS;
   /// Gallery-only: panel width used by narrow workflow layout states.
   panelWidth?: number;
   /// Gallery-only: the old always-drawn thin thumb, for comparison with the shipped no-scrollbar body.
   scroller?: "thumb";
-  /// Gallery-only: a compared head or fold look (FOLD_LOOKS), for comparison with the shipped one.
-  look?: keyof typeof FOLD_LOOKS;
 };
-
-/// Compared section heads and fold curves (sessionInfo.css), as style overrides on the shipped ones.
-const FOLD_LOOKS = {
-  /// The head lights a faint fill under the pointer (not at rest), as every row does.
-  "head-hover-fill":
-    ".acpmux-session-info-section .ui-disclosure-trigger:hover{background:var(--acpmux-session-info-row-hover)}",
-  /// The folds on the flat ease-out of the motion scale (--cmux-ease-out over its standard step).
-  "flat-ease":
-    ".acpmux-session-info{--cmux-ease-settle:var(--cmux-ease-out);--cmux-motion-settle:var(--cmux-motion-standard)}",
-} as const;
-
-/// Compared section grips (sessionInfo.css `__handle`), as style overrides on the shipped one.
-const GRIP_LOOKS = {
-  /// Faint at rest, as the reference panel draws it, and full on the grip.
-  rest: ".acpmux-session-info-section__handle{opacity:0.45}",
-  /// At the head's right end in the count's place, its dots on the rows' right text edge (shipped from
-  /// #37162 until 2026-11-15).
-  right:
-    ".acpmux-session-info-section__handle{left:auto;width:var(--grid-icon-box);" +
-    "right:calc(var(--grid-gap) - (var(--grid-icon-box) - var(--acpmux-session-info-grip-dots)) / 2)}" +
-    ".acpmux-session-info-section:has(> .acpmux-session-info-section__disclosure > .ui-disclosure-trigger:hover)" +
-    " .acpmux-session-info-section__meta{opacity:0}",
-  /// No grip until the head is hovered, and the whole head takes the grab cursor.
-  head: ".acpmux-session-info-section:has(> .acpmux-session-info-section__handle) > .acpmux-session-info-section__disclosure > .ui-disclosure-trigger{cursor:grab}",
-} as const;
 
 const edit = (path: string, oldText: string | undefined, newText: string) =>
   tool(`Edit ${path}`, "edit", "completed", { diffs: [{ path: `${CWD}/${path}`, oldText, newText }] });
@@ -134,24 +104,21 @@ function GallerySessionInfo({
   chrome = "close",
   scope,
   header = "title",
+  tones,
   ceiling,
   edge,
-  grip,
   panelWidth = 320,
   scroller,
-  look,
   more: moreAtFirst,
   ...props
 }: Props) {
   // The panel's Show more, held here so a variant starts where it says and a play can open it.
   const [more, setMore] = useState(moreAtFirst);
   return (
-    <div className="acpmux-shell" style={{ display: "flex", justifyContent: "flex-end", height: "100%" }}>
+    <div className="acpmux-shell" style={{ display: "flex", justifyContent: "flex-end", height: "100%", ...tones }}>
       {ceiling ? <style>{`.acpmux-session-info[data-placement]{max-height:${ceiling}}`}</style> : null}
       {edge ? <style>{`.acpmux-session-info[data-placement]{${edge}}`}</style> : null}
-      {grip ? <style>{GRIP_LOOKS[grip]}</style> : null}
       {scroller === "thumb" ? <style>{".acpmux-session-info__body{scrollbar-width:thin}"}</style> : null}
-      {look ? <style>{FOLD_LOOKS[look]}</style> : null}
       {transcript ? <Transcript /> : null}
       <SessionInfoPanel
         width={panelWidth}
@@ -415,9 +382,9 @@ const chevronOnHoverAfterTitle: Play = async (ctx) => {
 };
 
 /// As native #32674: the six-dot grip draws nothing at rest, nor for a pointer over a section's other
-/// rows; it shows, faint, while its section's head is hovered, in the gutter left of its title (Lawrence,
-/// 2026-11-15: "move the grabber dots to left, we have space on the left of the text"), at the reference's
-/// size, and neither the title nor the count moves or fades when it shows.
+/// rows; it shows while its section's head is hovered, left of the title (Leo, 2026-11-03: "why dont
+/// we have the drag grabber to the left of the title"), overlapping neither the title nor the head's
+/// icon, and the title does not move when it shows.
 const gripOnHeadHoverOnly: Play = async (ctx) => {
   const handles = () => [...ctx.document.querySelectorAll(".acpmux-session-info-section__handle")];
   await ctx.waitFor(() => handles().length > 0);
@@ -434,37 +401,24 @@ const gripOnHeadHoverOnly: Play = async (ctx) => {
     if (style(ctx, handle).opacity !== "0") throw new Error("A body row's hover showed its section's grip");
   }
   const title = head.querySelector(".acpmux-session-info-section__title")!;
-  const meta = head.querySelector(".acpmux-session-info-section__meta");
   const before = title.getBoundingClientRect();
-  const metaBefore = meta?.getBoundingClientRect();
   await ctx.hover({
     selector: `[data-section="${section.dataset.section}"] > .acpmux-session-info-section__disclosure > .ui-disclosure-trigger`,
   });
-  // The grip fades in over the quick step: read it once it has.
-  await ctx.waitFor(() => Number.parseFloat(style(ctx, handle).opacity) >= 0.7);
-  const opacity = Number.parseFloat(style(ctx, handle).opacity);
-  if (!(opacity < 1)) throw new Error(`The grip shows at ${opacity}, not faint`);
+  await ctx.waitFor(() => style(ctx, handle).opacity === "1");
   const after = title.getBoundingClientRect();
   if (after.left !== before.left || after.width !== before.width)
     throw new Error("The title moved when the grip showed");
-  const metaAfter = meta?.getBoundingClientRect();
-  if (metaBefore && metaAfter && metaAfter.right !== metaBefore.right)
-    throw new Error("The count moved when the grip showed");
-  // Two dots across and three down, about 6x10, in the gutter left of the title, on its middle line: its
-  // dots end one grid gap (the head's leading padding) before the title, and the count stays.
+  // Lucas, 2026-11-05, Session Info lab: the grip inside the pill "looks strange and poorly positioned".
+  // Two dots across and three down, in the panel's left gutter beside the head, outside its pill, on the
+  // head's middle line.
   const dots = handle.querySelector("svg")!.getBoundingClientRect();
   const pill = head.getBoundingClientRect();
+  if (dots.right > after.left + 0.5) throw new Error("The grip is not left of the title");
   if (!(dots.height > dots.width)) throw new Error(`The grip is ${dots.width}x${dots.height}, not taller than wide`);
-  if (dots.width > 6 || dots.height > 10)
-    throw new Error(`The grip is ${dots.width}x${dots.height}, past the reference's size`);
-  const gap = Number.parseFloat(style(ctx, head).paddingLeft);
-  if (Math.abs(dots.right - (after.left - gap)) > 1)
-    throw new Error("The grip does not end one grid gap before the title");
-  if (meta && style(ctx, meta).opacity !== "1") throw new Error("The count fades when the grip shows");
+  if (dots.right > pill.left + 0.5) throw new Error("The grip is not in the gutter left of its head's pill");
   if (Math.abs(dots.top + dots.height / 2 - (pill.top + pill.height / 2)) > 0.5)
     throw new Error("The grip is not on its head's middle line");
-  // The head under the pointer draws no fill: only the grip, a control of its own, lights.
-  if (style(ctx, head).backgroundColor !== "rgba(0, 0, 0, 0)") throw new Error("The hovered head draws a fill");
 };
 
 /// Shows a compared grip placement: the pointer rests on the first foldable section head.
@@ -473,21 +427,31 @@ const hoverFirstHead: Play = async (ctx) => {
   await ctx.hover({ selector: FOLDABLE_HEAD });
 };
 
-/// Lawrence, 2026-11-15: "move the grabber dots to left, we have space on the left of the text". Every
-/// section's grip, icon heads (Context, Usage, Connectors) included, ends on its section's left edge, one
-/// grid gap before the head's first mark, inside the panel.
-const gripLeftOfEveryHead: Play = async (ctx) => {
+/// Leo, 2026-11-03: "why dont we have the drag grabber to the left of the title". Every section's grip,
+/// icon heads (Context, Usage, Connectors) and the bare Environment rows included, ends at or before its
+/// head's first glyph (its icon, else its title) and sits far from the panel's right edge, where the
+/// scrollbar's thumb runs.
+const gripLeftOfEveryTitle: Play = async (ctx) => {
   const sections = () => [...ctx.document.querySelectorAll<HTMLElement>(".acpmux-session-info-section")];
   await ctx.waitFor(() => sections().some((s) => s.querySelector(":scope > .acpmux-session-info-section__handle")));
   const body = ctx.find({ selector: ".acpmux-session-info__body" }).getBoundingClientRect();
   for (const section of sections()) {
     const handle = section.querySelector(":scope > .acpmux-session-info-section__handle");
     if (!handle || handle.getClientRects().length === 0) continue;
+    // The dots: the handle's hit box reaches over the icon box's empty margin.
     const grip = handle.querySelector("svg")!.getBoundingClientRect();
-    const edge = section.getBoundingClientRect().left;
-    if (Math.abs(grip.right - edge) > 1)
-      throw new Error(`${section.dataset.section}'s grip does not end on its section's left edge`);
-    if (grip.left < body.left + 0.5) throw new Error(`${section.dataset.section}'s grip spills out of the panel`);
+    const first = section.querySelector(
+      ":scope > .acpmux-session-info-section__disclosure > .ui-disclosure-trigger, :scope > .acpmux-session-info-section__head",
+    );
+    // A bare section (the Environment rows) has no head: its first row's leading icon stands in.
+    const glyph = first
+      ? first.querySelector(":scope > .acpmux-session-info-section__icon, :scope > .acpmux-session-info-section__title")
+      : section.querySelector(":scope > :not(.acpmux-session-info-section__handle) svg");
+    if (glyph && grip.right > glyph.getBoundingClientRect().left + 0.5)
+      throw new Error(`${section.dataset.section}'s grip is not left of its title`);
+    if (grip.left < body.left - 0.5) throw new Error(`${section.dataset.section}'s grip spills out of the panel`);
+    if (grip.right > body.left + body.width / 2)
+      throw new Error(`${section.dataset.section}'s grip is on the right, by the scrollbar's thumb`);
   }
 };
 
@@ -524,9 +488,8 @@ const scrollsWithNoScrollbar: Play = async (ctx) => {
   await ctx.waitFor(() => body.scrollTop > 0);
 };
 
-// The panel's edge: a hairline (at most 1px) at 22% of the pane's text all round (never the App's 7-9% border
-// tokens), on its rounded corners, and no fill of its own where nothing runs under it (Leo, 2026-11-03:
-// "having a border for it might be better"; 2026-11-07: "but the border on session info is way too faint").
+// The panel's edge: a hairline (at most 1px) in the pane's border color all round, on its rounded corners,
+// and no fill of its own where nothing runs under it (Leo, 2026-11-03: "having a border for it might be better").
 const hairlineEdge: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-session-info"));
   const panel = ctx.find({ selector: ".acpmux-session-info" });
@@ -538,47 +501,14 @@ const hairlineEdge: Play = async (ctx) => {
       throw new Error(`The panel's ${side} edge does not draw`);
   }
   const probe = ctx.document.createElement("div");
-  probe.style.color = "color-mix(in srgb, var(--agent-text) 22%, transparent)";
+  probe.style.color = "var(--agent-border)";
   panel.parentElement!.append(probe);
   const border = style(ctx, probe).color;
   probe.remove();
   if (look.borderTopColor !== border)
-    throw new Error(`The edge is ${look.borderTopColor}, not 22% of the pane's text (${border})`);
+    throw new Error(`The edge is ${look.borderTopColor}, not the pane's border ${border}`);
   if (Number.parseFloat(look.borderTopLeftRadius) <= 0) throw new Error("The edge has square corners");
   if (!panel.hasAttribute("data-over-chat")) await noCardBehind(ctx);
-};
-
-// A faint hairline between each two sections, in the gap's middle, in the theme's separator color
-// (sessionInfo.css --acpmux-session-info-divider): none beside the Show more line, none doubled.
-const sectionDividers: Play = async (ctx) => {
-  await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-session-info-slot").length > 2);
-  const slots = [
-    ...ctx.document.querySelectorAll<HTMLElement>(".acpmux-session-info-sections > .acpmux-session-info-slot"),
-  ];
-  const probe = ctx.document.createElement("div");
-  probe.style.color = "var(--acpmux-session-info-divider, var(--agent-border))"; // the line's own fallback
-  slots[0]!.append(probe);
-  const color = style(ctx, probe).color;
-  probe.remove();
-  let drawn = 0;
-  slots.forEach((slot, at) => {
-    const line = ctx.document.defaultView!.getComputedStyle(slot, "::before");
-    const between =
-      at > 0 &&
-      slot.dataset.slot !== "more" &&
-      slots[at - 1]!.dataset.slot !== "more" &&
-      slots[at - 1]!.childElementCount > 0;
-    const draws = line.content !== "none" && Number.parseFloat(line.borderTopWidth) > 0;
-    if (between && slot.childElementCount > 0 && !draws) throw new Error(`No divider above ${slot.dataset.slot}`);
-    if (!between && draws) throw new Error(`A divider above ${slot.dataset.slot ?? "the first section"}`);
-    if (draws) {
-      drawn += 1;
-      if (line.borderTopColor !== color) throw new Error(`${slot.dataset.slot}'s divider is ${line.borderTopColor}`);
-      if (Number.parseFloat(line.borderTopWidth) > 1)
-        throw new Error(`${slot.dataset.slot}'s divider is not a hairline`);
-    }
-  });
-  if (drawn === 0) throw new Error("No divider between the sections");
 };
 
 // Every section title sits on the Environment rows' icon column: heads have no icon of their own
@@ -601,8 +531,10 @@ const checkTopBlockAlignment: Play = async (ctx) => {
 const DEFAULT_SECTION_ORDER = [
   "environment",
   "context",
+  "progress",
   "subagents",
   "tasks",
+  "alsoHere",
   "sources",
   "outputs",
   "more",
@@ -630,8 +562,9 @@ const drawnSlots = (ctx: PlayContext) =>
 /// The sections above the Show more line in the full chat, and the ones under it.
 const LEO_FOUR = ["environment", "context", "subagents", "tasks", "sources", "outputs"];
 const LESS_USED = ["changes", "usage", "connectors"];
-/// What the full chat draws in the default order.
-const FULL_ORDER = DEFAULT_SECTION_ORDER;
+/// What the full chat draws in the default order: no plan (Progress) and no other chat here (Also
+/// working here).
+const FULL_ORDER = DEFAULT_SECTION_ORDER.filter((id) => id !== "progress" && id !== "alsoHere");
 /// The same without the Show more line: the looks that have none (all, capped).
 const ORDER_WITHOUT_LINE = FULL_ORDER.filter((id) => id !== "more");
 const expectDrawn = (ctx: PlayContext, expected: readonly string[]) => {
@@ -715,79 +648,6 @@ const unpricedFleet: AcpmuxSessionEntry[] = [
     usageStats: spent({ launcher: "codex-acp", autocompact: "unknown", contextTokens: 41_000, tokens24h: 52_000_000 }),
   }),
 ];
-
-/// Every Web Animation and transition in the page has ended: the fold is at its final layout.
-const settled = (ctx: PlayContext) => ctx.document.getAnimations().length === 0;
-
-/// The Changes head, as one of the heads with a count.
-const CHANGES_HEAD = '[data-section="changes"] > .acpmux-session-info-section__disclosure > .ui-disclosure-trigger';
-
-/// Leo, 2026-11-07: "simply don't highlight and have a thing you can click". A head with a count: its count
-/// ends on the rows' right text edge, at rest and under the pointer; under the pointer it draws no fill, and
-/// the grip shows left of the title, one grid gap before it; the title is on the rows' icon column.
-const plainHead: Play = async (ctx) => {
-  await ctx.waitFor(() => ctx.document.querySelector(CHANGES_HEAD));
-  const head = ctx.find({ selector: CHANGES_HEAD });
-  const section = head.closest<HTMLElement>(".acpmux-session-info-section")!;
-  const handle = section.querySelector(":scope > .acpmux-session-info-section__handle")!;
-  const gap = Number.parseFloat(style(ctx, head).paddingLeft);
-  const edge = section.getBoundingClientRect().right - gap;
-  const meta = head.querySelector(".acpmux-session-info-section__meta")!;
-  if (Math.abs(meta.getBoundingClientRect().right - edge) > 1)
-    throw new Error("The head's count does not end on the rows' right text edge");
-  // A click on the count lands on the head, so it folds the section (and a second opens it again).
-  const box = meta.getBoundingClientRect();
-  const hit = ctx.document.elementFromPoint(box.right - 2, box.top + box.height / 2);
-  if (!hit || !head.contains(hit)) throw new Error(`A click on the count lands on ${hit?.className ?? "nothing"}`);
-  (hit as HTMLElement).click();
-  await ctx.waitFor(() => head.getAttribute("aria-expanded") === "false" && settled(ctx), { capMs: 3000 });
-  (hit as HTMLElement).click();
-  await ctx.waitFor(() => head.getAttribute("aria-expanded") === "true" && settled(ctx), { capMs: 3000 });
-  await ctx.hover({ selector: CHANGES_HEAD });
-  await ctx.waitFor(() => Number.parseFloat(style(ctx, handle).opacity) >= 0.7);
-  if (style(ctx, head).backgroundColor !== "rgba(0, 0, 0, 0)") throw new Error("The hovered head draws a fill");
-  if (style(ctx, meta).opacity !== "1") throw new Error("The count fades when the grip shows");
-  if (Math.abs(meta.getBoundingClientRect().right - edge) > 1) throw new Error("The count moved when the grip showed");
-  const dots = handle.querySelector("svg")!.getBoundingClientRect();
-  const title = head.querySelector(".acpmux-session-info-section__title")!.getBoundingClientRect();
-  if (Math.abs(dots.right - (title.left - gap)) > 1)
-    throw new Error("The grip does not end one grid gap before the title");
-  if (Math.abs(title.left - (head.getBoundingClientRect().left + gap)) > 0.5)
-    throw new Error("The title is off the rows' icon column");
-};
-
-/// Leo, 2026-11-07: "we also need more animations for the session info collapsing/expanding". Changes
-/// folds into its head, and the sections under it and the panel's edge rise with it; then it opens again.
-/// Each ends exactly on its final layout, with nothing left running.
-const foldAndOpen: Play = async (ctx) => {
-  const panel = () => ctx.document.querySelector('[data-section="changes"] .ui-disclosure-panel');
-  await ctx.waitFor(() => panel());
-  await ctx.click({ selector: CHANGES_HEAD });
-  await ctx.waitFor(() => !panel() && settled(ctx), { capMs: 3000 });
-  await ctx.click({ selector: CHANGES_HEAD });
-  await ctx.waitFor(() => panel() && settled(ctx), { capMs: 3000 });
-  if (style(ctx, panel()!).height === "0px") throw new Error("The opened section ends folded");
-};
-
-/// Changes' own Show more grows its list in place and Show less closes it over the rows that go.
-const showMoreAndLess: Play = async (ctx) => {
-  const fold = () => ctx.document.querySelector("button.acpmux-session-info-pr-fold");
-  await ctx.waitFor(() => /already on base/.test(text(ctx)) && fold());
-  await ctx.click({ selector: "button.acpmux-session-info-pr-fold" });
-  await ctx.waitFor(() => fold()?.getAttribute("aria-expanded") === "true" && settled(ctx), { capMs: 3000 });
-  await ctx.click({ selector: "button.acpmux-session-info-pr-fold" });
-  await ctx.waitFor(() => fold()?.getAttribute("aria-expanded") === "false" && settled(ctx), { capMs: 3000 });
-  if (ctx.document.querySelector("[data-folding]")) throw new Error("A Show less left its box clipped");
-};
-
-/// The panel's Show more line opens the sections under it, and Show less folds them away again.
-const panelMoreAndLess: Play = async (ctx) => {
-  await ctx.waitFor(() => ctx.document.querySelector("button.acpmux-session-info-more"));
-  await ctx.click({ selector: "button.acpmux-session-info-more" });
-  await ctx.waitFor(() => ctx.document.querySelector('[data-slot="changes"]') && settled(ctx), { capMs: 3000 });
-  await ctx.click({ selector: "button.acpmux-session-info-more" });
-  await ctx.waitFor(() => !ctx.document.querySelector('[data-slot="changes"]') && settled(ctx), { capMs: 3000 });
-};
 
 const full: Props = {
   summary,
@@ -951,9 +811,7 @@ const workflowProps = (
       ? {
           ...workflow,
           agents: workflow.agents.map((agent) =>
-            // A finished agent: listed under "N finished" without a click, so the check measures the
-            // row as it first renders.
-            agent.index === 1 ? { ...agent, model: modelOverride } : agent,
+            agent.index === 4 ? { ...agent, model: modelOverride, startedAt: Date.now() - 204_000 } : agent,
           ),
         }
       : workflow,
@@ -996,38 +854,25 @@ const workflowFailureProps = (): Props => {
   return { ...workflowProps("finished", "detail", 260), workflows: createWorkflowAdapter()(nodes, "gallery-chat") };
 };
 
-/// At 260px the row's name keeps its width and its model, state and elapsed time keep their columns.
-/// Measured on the row that names a model (an agent whose model differs from the workflow's), when
-/// `withModel`; otherwise on the first agent row.
-const narrowWorkflowLayout =
-  (withModel: boolean): Play =>
-  async (ctx) => {
-    const rowSelector = withModel
-      ? ".acpmux-workflow-agent:has(.acpmux-workflow-agent__model)"
-      : ".acpmux-workflow-agent";
-    await ctx.waitFor(() => ctx.document.querySelector(`${rowSelector} .acpmux-workflow-agent__button`) !== null);
-    const panel = ctx.find({ selector: ".acpmux-session-info" }).getBoundingClientRect();
-    if (Math.abs(panel.width - 260) > 1) throw new Error(`expected a 260px panel, got ${panel.width}px`);
-    const row = ctx.find({ selector: rowSelector });
-    const box = (selector: string) => {
-      const element = row.querySelector(selector);
-      if (!element) throw new Error(`no element for ${selector}`);
-      return element.getBoundingClientRect();
-    };
-    const name = box(".acpmux-workflow-agent__name");
-    const state = box(".acpmux-workflow-agent__state");
-    const time = box(".acpmux-session-info-task__time");
-    if (name.width < 24) throw new Error(`workflow agent name collapsed at ${name.width}px`);
-    if (withModel && box(".acpmux-workflow-agent__model").right > state.left + 0.5)
-      throw new Error("workflow model overlaps the state column");
-    if (state.right > time.left + 0.5) throw new Error("workflow state overlaps the elapsed-time column");
-  };
-/// A finished workflow's agents: every one under its open "N finished", its phases one row each.
-const finishedAgents: Play = async (ctx) => {
-  await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-workflow-finished__agents > li").length >= 7);
-  if (ctx.document.querySelector(".acpmux-workflow-phase__head:not(:disabled)"))
-    throw new Error("a finished workflow's phase opens though no agent of it is left running");
+const assertNarrowWorkflowLayout: Play = async (ctx) => {
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-workflow-agent__button") !== null);
+  const panel = ctx.find({ selector: ".acpmux-session-info" }).getBoundingClientRect();
+  if (Math.abs(panel.width - 260) > 1) throw new Error(`expected a 260px panel, got ${panel.width}px`);
+  const name = ctx.find({ selector: ".acpmux-workflow-agent__name" }).getBoundingClientRect();
+  const model = ctx.find({ selector: ".acpmux-workflow-agent__model" }).getBoundingClientRect();
+  const state = ctx.find({ selector: ".acpmux-workflow-agent__state" }).getBoundingClientRect();
+  const time = ctx.find({ selector: ".acpmux-workflow-agent .acpmux-session-info-task__time" }).getBoundingClientRect();
+  if (name.width < 24) throw new Error(`workflow agent name collapsed at ${name.width}px`);
+  if (model.right > state.left + 0.5) throw new Error("workflow model overlaps the state column");
+  if (state.right > time.left + 0.5) throw new Error("workflow state overlaps the elapsed-time column");
 };
+/// Opens the workflow's `n`th phase (from 1).
+const openPhase =
+  (n: number): Play =>
+  async (ctx) => {
+    await ctx.click({ selector: `.acpmux-workflow-phase:nth-child(${n}) .acpmux-workflow-phase__head` });
+    await ctx.waitFor(() => ctx.document.querySelector(".acpmux-workflow-phase__agents") !== null);
+  };
 
 /// A chat in a lane checkout of cmux that worked across several folders: Environment lists only its
 /// project (chatFolders.ts).
@@ -1162,6 +1007,9 @@ const breakdownProps: Props = {
   },
   sections: { ...DEFAULT_SECTIONS, environment: false, context: true, changes: false, subagents: false, tasks: false },
 };
+/// A gallery-only palette for the breakdown's used categories, largest first.
+const palette = (colors: string[]) =>
+  Object.fromEntries(colors.map((color, index) => [`--acpmux-context-tone-${index}`, color])) as CSSProperties;
 const openMcpTools: Play = async (ctx) => {
   await ctx.click({ selector: '[data-list="mcpTools"] button' });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-context-breakdown__items") !== null);
@@ -1265,52 +1113,22 @@ export default componentEntry<Props>({
         await ctx.waitFor(() => ctx.document.querySelector(".acpmux-workflow-task") !== null);
       },
     },
-    "workflow-parallel": {
-      note: "Two phases run at once, 25 minutes in (Leo's 2026-11-05 screenshot): each phase is one row with its count and dots, closed until opened, except Latency, open on its own while the shell tasks its agents started run; Latency plan and Swarm synthesis, which no agent reached, are plain pending rows with no label; the workflow names its model once; the two agents that ended are under 2 finished, out of the running lists, the latest first.",
-      props: { ...workflowProps("parallel"), processes: parallelWorkflowProcesses() },
-      play: async (ctx) => {
-        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-workflow-task") !== null);
-      },
-    },
-    "workflow-parallel-open": {
-      note: "The same run with Swarm research opened too: each running agent says in words what it does (never its last shell command), swarm:ours names Sonnet 5.5 since it differs from the workflow's model, the shell tasks its agents started sit under them, and both finished agents are opened to their output at the row's size, cut to three lines with Show more, rendered from their JSON results (swarm:history's cut short at Claude's 240-character preview).",
-      props: { ...workflowProps("parallel"), processes: parallelWorkflowProcesses() },
-      play: async (ctx) => {
-        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-workflow-task") !== null);
-        // The rows sit below a short frame: each target is brought into view before its trusted click.
-        const open = async (selector: string, opened: string, count: number) => {
-          await ctx.waitFor(() => ctx.document.querySelector(selector));
-          ctx.document.querySelector(selector)?.scrollIntoView({ block: "center" });
-          await ctx.click({ selector });
-          await ctx.waitFor(() => ctx.document.querySelectorAll(opened).length >= count);
-        };
-        const finished = ".acpmux-workflow-finished li";
-        await open(
-          ".acpmux-workflow-phase:nth-child(3) .acpmux-workflow-phase__head",
-          ".acpmux-workflow-phase__agents",
-          2,
-        );
-        await open(`${finished}:nth-child(1) .acpmux-workflow-agent__disclosure`, ".acpmux-workflow-agent__output", 1);
-        await open(`${finished}:nth-child(2) .acpmux-workflow-agent__disclosure`, ".acpmux-workflow-agent__output", 2);
-        ctx.document.querySelector(".acpmux-workflow-task")?.scrollIntoView({ block: "start" });
-      },
-    },
     "workflow-finished": {
-      note: "Labs: the same workflow finished. 1 finished; Finished · 7 agents · 432k tokens; each phase one row, N/N with its dots, nothing to open, no Stop; its seven agents under 7 finished, the latest first, each with a check and how long it took.",
+      note: "Labs: the same workflow finished. 1 finished; Finished · 7 agents · 432k tokens; each phase N/N with its dots, no Stop. Critique opened: its agents with a check and how long each took.",
       props: workflowProps("finished"),
-      play: finishedAgents,
+      play: openPhase(2),
     },
     "workflow-agent-failed": {
       note: "A failed workflow agent shows the provider's failure reason in the existing message line instead of stale progress. At 260px the reason truncates and its full text remains in the tooltip and accessible name.",
       props: workflowFailureProps(),
       play: async (ctx) => {
-        await finishedAgents(ctx);
+        await openPhase(2)(ctx);
         const message = ctx.find({
           selector: '.acpmux-workflow-agent[data-state="failed"] .acpmux-workflow-agent__doing',
         });
         if (message.textContent !== "503: No provider capacity available")
           throw new Error("missing workflow failure reason");
-        await narrowWorkflowLayout(false)(ctx);
+        await assertNarrowWorkflowLayout(ctx);
       },
     },
     "workflow-agent-row-compact": {
@@ -1335,9 +1153,9 @@ export default componentEntry<Props>({
       },
     },
     "workflow-agent-row-narrow": {
-      note: "Narrow-width check: at 260px the longest supported model label (a finished agent's, which differs from the workflow's) truncates while the agent name stays visible and state plus elapsed time keep separate columns.",
+      note: "Narrow-width check: at 260px the longest supported model label truncates while the running agent name stays visible and state plus elapsed time keep separate columns.",
       props: workflowProps("running", "detail", 260, "anthropic/claude-sonnet-5-5"),
-      play: narrowWorkflowLayout(true),
+      play: assertNarrowWorkflowLayout,
     },
     usage: {
       note: "Chosen: Usage's own metric rows reserve the shared leading slot, so their labels start on the same text column as Context and peer-session rows without repeating a generic icon. The section keeps this chat's last 24 hours (cost, tokens, the context each call carries with Compact beside it, its autocompact cap, compactions, subagents with Show, the launcher), then every session acpmux lists on this Mac and its peers, highest 24h cost first; five show, then View all. Folded, it is one row after Context: this chat's 24h cost.",
@@ -1652,23 +1470,6 @@ export default componentEntry<Props>({
         repository: undefined,
       },
     },
-    "connectors-loaded": {
-      note: 'Connector inventory variant: two MCP servers loaded by the attached harness read as "2 loaded". This deliberately does not claim provider authentication or resource authorization.',
-      props: {
-        ...full,
-        summary: {
-          ...summary,
-          mcpServers: [
-            { name: "github", status: "connected" as const },
-            { name: "linear", status: "connected" as const },
-          ],
-        },
-      },
-    },
-    "connectors-connecting": {
-      note: 'Connector inventory variant: one MCP server is still loading, so the head says "1 connecting" rather than a green connected count.',
-      props: { ...full, summary: { ...summary, mcpServers: [{ name: "github", status: "pending" as const }] } },
-    },
     "context-connectors-open": {
       note: "Context and Connectors open: the percent used with the tokens, the bar, used and free space with their shares; each MCP server with its status.",
       props: { ...full, sections: { ...DEFAULT_SECTIONS, context: true, connectors: true } },
@@ -1678,7 +1479,7 @@ export default componentEntry<Props>({
       props: { ...full, sections: { ...DEFAULT_SECTIONS, context: true } },
     },
     "context-breakdown": {
-      note: "Shipped (Lucas, 2026-11-23: \"make it more identical to claude\"): a Claude Code chat's /context in Context, open, colored as Claude Code desktop's card: a 4px bar split by category (Messages blue, MCP tools orange, System prompt green, Skills yellow, the rest one grey; the autocompact buffer a darker grey; free space the track), a row per category with its tokens and share in one ink, the buffer and free space a row's height below, the deferred ones after with no share, then the MCP tools, Memory files and Skills folds with the chevron of every other Session Info fold, MCP tools open with its tools on the label column.",
+      note: "Shipped: a Claude Code chat's /context in Context, open: 43% used with 171.4k / 400k, the bar split by category in steps of the theme accent (largest first; the autocompact buffer grey; free space the track), a row per category with its tokens and share, the deferred ones dimmed with no share, then the MCP tools, Memory files and Skills folds, MCP tools open.",
       props: breakdownProps,
       play: openMcpTools,
     },
@@ -1697,6 +1498,24 @@ export default componentEntry<Props>({
         await ctx.waitFor(() => /171\.4K\s*\/\s*400K/.test(text(ctx)));
         if (/\/\s*1M/.test(text(ctx))) throw new Error("Context still reads the model's 1M window");
       },
+    },
+    "context-breakdown-hues": {
+      note: "Alternative (not shipped): each category a different hue turned from the theme accent, as Claude Code desktop colors them. Reads faster, but brings colors the theme does not have.",
+      props: {
+        ...breakdownProps,
+        tones: palette(
+          [0, 60, 150, 210, 280, 320].map((turn) => `oklch(from var(--agent-accent) l c calc(h + ${turn}))`),
+        ),
+      },
+      play: openMcpTools,
+    },
+    "context-breakdown-mono": {
+      note: "Alternative (not shipped): every used category in the full accent, told apart only by the bar's gaps and the row order. Quietest, but the bar no longer says which part is which.",
+      props: {
+        ...breakdownProps,
+        tones: palette(Array.from({ length: 6 }, () => "var(--agent-accent)")),
+      },
+      play: openMcpTools,
     },
     "changes-breakdown": {
       note: "Changes: hovering a pull request's line counts splits them into Code, Tests, Generated and Docs; its 3 failing checks dim the 2 already on base.",
@@ -1819,7 +1638,7 @@ export default componentEntry<Props>({
       },
     },
     "subagents-idle": {
-      note: 'Subagents that stopped and wait on background work of their own read Idle, not Running for two hours, and the head counts them as idle (the subagents’ mark and 3, no word for what runs (Leo, 2026-11-23: “running” doesn’t need text), then "2 idle · 1 done"). Every line is named by its task, never its id. With no started chat running or waiting, no limit line shows.',
+      note: 'Subagents that stopped and wait on background work of their own read Idle, not Running for two hours, and the head counts them as idle ("3 running · 2 idle · 1 done"). Every line is named by its task, never its id. With no started chat running or waiting, no limit line shows.',
       props: {
         ...full,
         agents: idleAgents,
@@ -1833,9 +1652,6 @@ export default componentEntry<Props>({
       play: async (ctx) => {
         await ctx.waitFor(() => /2 idle/.test(text(ctx)));
         if (/Started chats:/.test(text(ctx))) throw new Error("A limit line shows with no started chat running");
-        const head = ctx.document.querySelector(".acpmux-session-info-section__value .acpmux-live-count");
-        if (!head || head.textContent !== "3") throw new Error(`the head's live count reads ${head?.textContent}`);
-        if (/\brunning\b/.test(head.parentElement?.textContent ?? "")) throw new Error("the head still says running");
       },
     },
     "subagents-wave": {
@@ -1935,66 +1751,32 @@ export default componentEntry<Props>({
       play: chevronOnHoverAfterTitle,
     },
     "header-grip-hover": {
-      note: "Chosen. A section head under the pointer: a small, faint six-dot grip (two across and three down, 1.5px dots 4px apart, the reference's size) shows in the gutter left of the title, its dots one grid gap before it, on its middle line (Lawrence, 2026-11-15: \"move the grabber dots to left, we have space on the left of the text\"). Nothing in the head moves, and the count stays. At rest no grip draws, and a pointer over the section's other rows shows none.",
+      note: "A section head under the pointer: the six-dot grip, two across and three down, shows in the panel's left gutter beside the head's pill, on its middle line (Lucas, 2026-11-05, Session Info lab: inside the pill it \"looks strange and poorly positioned\"). The title does not move. At rest no grip draws, and a pointer over the section's other rows shows none.",
       props: { ...full, placement: "push" },
       play: gripOnHeadHoverOnly,
     },
-    "header-grip-rest": {
-      note: 'Compared, not chosen: the grip faint at rest as the reference panel draws it, left of the title. Six faint dots on every section head at rest read as clutter in a panel with eight heads (Leo, 2026-11-02, on an always-on grip: "THESE ARE JUST SO INSANELY STUPID LOOKING").',
-      props: { ...full, placement: "push", grip: "rest" },
-    },
-    "header-grip-right-count": {
-      note: "Before, for comparison: the grip on head hover at the head's right end in the count's place, its dots on the rows' right text edge, the count fading out under it (shipped from #37162 until Lawrence, 2026-11-15: \"move the grabber dots to left, we have space on the left of the text\").",
-      props: { ...full, placement: "push", grip: "right" },
+    "header-grip-edge": {
+      note: 'Before, for comparison: the grip centred on the head\'s left edge, half on and half off its pill, as cmux#34269 drew it (Leo, 2026-11-04: "this is off").',
+      props: { ...full, placement: "push", edge: "--acpmux-session-info-grip-center:0px" },
       play: hoverFirstHead,
     },
-    "header-grip-whole-head": {
-      note: "Compared, not chosen: no grip at rest, the whole head takes the grab cursor, and the grip shows on hover. A press on a head already folds the section, so a whole-head drag would need a move threshold before every fold click; the grip alone keeps the fold click instant.",
-      props: { ...full, placement: "push", grip: "head" },
+    "header-grip-gutter": {
+      note: "Compared, not chosen: the wide grip wholly in the gutter left of the pill. It reads as detached from its row and runs into the panel's resize edge.",
+      props: { ...full, placement: "push", edge: "--acpmux-session-info-grip-center:calc(-1 * var(--grid-base))" },
+      play: hoverFirstHead,
+    },
+    "header-grip-tall": {
+      note: "Before, for comparison: the grip turned upright (two across, three down), as cmux#32930 drew it.",
+      props: { ...full, placement: "push", edge: "--acpmux-session-info-grip-turn:rotate(90deg)" },
       play: hoverFirstHead,
     },
     "header-grip-left": {
-      note: "Every section's grip, icon heads included, ends on its section's left edge, one grid gap before the head's first mark, inside the panel.",
+      note: "Every section's grip, icon heads and the bare Environment rows included, sits left of its head's icon or title, away from the scrollbar's thumb on the right.",
       props: { ...full, placement: "push" },
-      play: gripLeftOfEveryHead,
-    },
-    "heads-plain": {
-      note: "Chosen. A section head under the pointer, Changes with its count: no fill and no pill, the chevron and count lit in the text's color, and the grip a small control of its own left of the title, one grid gap before it, and the count on the rows' right text edge; the title on the rows' icon column (Leo, 2026-11-07: \"simply don't highlight and have a thing you can click\").",
-      props: { ...full, placement: "push" },
-      play: plainHead,
-    },
-    "heads-hover-fill": {
-      note: "Compared, not chosen: the same head with a faint fill under the pointer, as a row's. It reads as one more row to press, and its pill was what kept the grip and the title off the rows' edges.",
-      props: { ...full, placement: "push", look: "head-hover-fill" },
-      play: hoverFirstHead,
-    },
-    "fold-settle": {
-      note: `Chosen. Changes folds into its head and opens again: its rows, the sections under it and the panel's edge move together on the settle (--cmux-ease-settle, ${MOTION_SETTLE} over ${MOTION_SETTLE_MS} ms), fast at first and decelerating into the end, never past it, and the chevron turns with it (Leo, 2026-11-07: "they dont overshoot but they decelerate at the end. i think that might be the key").`,
-      props: { ...full, placement: "push" },
-      play: foldAndOpen,
-    },
-    "fold-flat-ease": {
-      note: `Compared, not chosen: the same fold on the flat ease-out (--cmux-ease-out over ${MOTION_SETTLE_MS} ms). It starts slowly and stops with no tail, where the reference's starts at full speed and settles.`,
-      props: { ...full, placement: "push", look: "flat-ease" },
-      play: foldAndOpen,
-    },
-    "show-more-settle": {
-      note: "Chosen. Changes' Show more grows its list in place and Show less closes it over the rows that go, on the settle; the sections under it and the panel's edge move with it, and nothing pops in or out at the end.",
-      props: { ...full, placement: "push" },
-      play: showMoreAndLess,
-    },
-    "show-more-flat-ease": {
-      note: "Compared, not chosen: the same Show more and Show less on the flat ease-out.",
-      props: { ...full, placement: "push", look: "flat-ease" },
-      play: showMoreAndLess,
-    },
-    "panel-more-settle": {
-      note: "Chosen. The panel's Show more line opens the sections under it in place and Show less folds them away, the panel's edge moving with them on the settle.",
-      props: { ...full, placement: "push", more: false },
-      play: panelMoreAndLess,
+      play: gripLeftOfEveryTitle,
     },
     "edge-hairline": {
-      note: 'Chosen. The panel in the gutter with no fill of its own and a hairline edge at 22% of the pane\'s text (0.5px; the App\'s border tokens are 7-9% of it) on its rounded corners (Leo, 2026-11-03: "maybe it\'s ok...? to HAVE NO BACKGROUND FOR THE SESSION INFO / but i think having a border for it might be better"; 2026-11-07: "but the border on session info is way too faint").',
+      note: "Chosen. The panel in the gutter with no fill of its own and a hairline edge in the pane's border color (--agent-border, 0.5px) on its rounded corners (Leo, 2026-11-03: \"maybe it's ok...? to HAVE NO BACKGROUND FOR THE SESSION INFO / but i think having a border for it might be better\").",
       props: { ...full },
       play: hairlineEdge,
     },
@@ -2003,26 +1785,12 @@ export default componentEntry<Props>({
       props: { ...full, transcript: true },
       play: hairlineEdge,
     },
-    "section-dividers": {
-      note: "Chosen. A faint hairline between sections in the theme's separator color, as the reference app's session info draws them (Leo, 2026-11-19: \"there should be a faint divider between the sections there on session info idk why it doesnt show up there\").",
-      props: { ...full },
-      play: sectionDividers,
-    },
-    "section-dividers-edge": {
-      note: "Alternative: the dividers at the panel edge's 22% of the pane's text, which reads as a ruled list rather than a faint pause.",
-      props: { ...full, edge: "--acpmux-session-info-divider:color-mix(in srgb, var(--agent-text) 22%, transparent)" },
-      play: sectionDividers,
-    },
-    "section-dividers-none": {
-      note: "Before, for comparison: the sections one gap apart with no divider (the glance layout's rule matched no element).",
-      props: { ...full, edge: "--acpmux-session-info-divider:transparent" },
-    },
     "edge-none": {
       note: "Before, for comparison: no fill and no edge, so the panel's sections float on the pane with nothing marking where it ends.",
       props: { ...full, edge: "border-color:transparent" },
     },
-    "edge-faint": {
-      note: 'Before, for comparison: the pane\'s border tokens as the App sends them (--agent-border-strong is the pane border, 7% of the text dark and 9% light; --agent-border the separator, 8% and 7%; AgentPaneTheme.swift), which read as no edge at all (Leo, 2026-11-07: "but the border on session info is way too faint").',
+    "edge-strong": {
+      note: "Alternative: a stronger edge (--agent-border-strong). It reads as a box drawn around the panel.",
       props: { ...full, edge: "border-color:var(--agent-border-strong)" },
     },
     "over-chat-blur-only": {

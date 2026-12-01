@@ -10,7 +10,7 @@ import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { activity, tool } from "../../../gallery/fixtures/acpmux";
 import { useEffect } from "react";
 import { ToolRows } from "./TurnRows";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { resetTranscriptDisclosure } from "./transcriptDisclosure";
 
 type Look = "before" | "inline" | "trailing" | "added-only";
 type Props = { look: Look; mode: "light" | "dark" };

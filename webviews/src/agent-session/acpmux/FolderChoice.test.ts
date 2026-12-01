@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { showsFolderChoice } from "./folderChoiceModel";
+import { showsFolderChoice } from "./FolderChoice";
 
 const offered = {
   offered: true,

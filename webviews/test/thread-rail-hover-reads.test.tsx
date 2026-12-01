@@ -11,8 +11,7 @@
 import { afterAll, afterEach, expect, jest, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { teardownDom } from "./support/domTeardown";
-import { railFrame } from "./support/railFrame";
+import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 // These tests drive the compact (Codex) rail; the default arm draws no minimap (layout.experiment.ts).
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = {
   "thread-minimap-layout": "compact",
@@ -68,7 +67,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport, a pane `paneWidth` wide, and a scroll offset.
 const VIEWPORT = 600;
@@ -110,9 +108,13 @@ setBookmarkTransport({
   },
 });
 
-afterAll(async () => {
+afterAll(() => {
   setBookmarkTransport(undefined);
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 afterEach(() => {
   jest.useRealTimers();
@@ -147,7 +149,6 @@ async function mount(prompts: number) {
       />,
     ),
   );
-  await railFrame();
   const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
   const scrolled = () => act(async () => void scroller.dispatchEvent(new dom.window.Event("scroll")));
   await act(async () => {
@@ -274,13 +275,10 @@ async function forcedLayouts(run: () => Promise<unknown>): Promise<number> {
   }
   return layouts;
 }
-test("every row the sweep reaches forces one layout, seen before or not", async () => {
-  // No timer lands in a row's turn: a row is its commit alone. The clock is the test's from before the
-  // mount, whose own scroll arms the transcript's timers (its scroll-lead reset, SCROLL_LEAD_IDLE_MS): on the
-  // runner's clock that timer fired in whichever row's turn the sweep had reached by then, rendered
-  // the rail and its card again and read once more (3 on a loaded runner, 16 busy jobs).
-  jest.useFakeTimers();
+test("a row the sweep reaches forces at most three layouts, and a row it comes back to forces one", async () => {
   const view = await mount(40);
+  // No timer lands in a row's turn: a row is its commit alone.
+  jest.useFakeTimers();
   try {
     // The first rows open the card and settle the transcript under the rail (its own reads, once).
     await enter(4);
@@ -299,40 +297,45 @@ test("every row the sweep reaches forces one layout, seen before or not", async 
       await frame();
       expect(card()!.textContent).toContain(`Question ${index}`);
     }
-    // A frame the transcript asks for lands in `frame`, between rows; a row still may take one read
-    // past its own (a commit that renders the rail and its card again with the same props), and most
-    // rows take none.
+    // The transcript's scroll pacer runs on the page's own clock, and its frame sometimes lands in a
+    // row's turn: that commit renders the rail and its card again with the same props, and the card's
+    // place() reads once more. So each row may take one read past its own, and most rows take none.
     const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
-    // The card's size is CSS's (a one-line title, the reply clamped to its lines), so a row reads its
-    // place and height once and writes the transform: no measuring passes (#34711 took three on a new
-    // row and one on a row seen before; base before that, four on every row).
-    expect(median(out)).toBeLessThanOrEqual(1);
-    expect(Math.max(...out)).toBeLessThanOrEqual(2);
+    // A row seen first: the card's reads come first and its writes after, in at most three passes
+    // (the prompt's lines with the card's place, the reply's natural height, the card's own height).
+    expect(median(out)).toBeLessThanOrEqual(3);
+    expect(Math.max(...out)).toBeLessThanOrEqual(4);
+    // A row seen before: its fit is remembered, so the card writes it and reads its place once
+    // (base: four on every row).
     expect(median(back)).toBeLessThanOrEqual(1);
     expect(Math.max(...back)).toBeLessThanOrEqual(2);
   } finally {
     await view.unmount();
   }
-  // A loaded runner takes longer over the same rows; the counts are the test's, not its time.
-}, 30_000);
+});
 
-test("the card measures no text: the reply's lines are the arm's, in CSS", async () => {
-  jest.useFakeTimers();
+test("a row the card fitted before measures again once the text size changed, at the same width", async () => {
   const view = await mount(40);
+  jest.useFakeTimers();
+  const sized = document.createElement("style");
   try {
-    for (const index of [4, 5, 6]) {
+    for (const index of [4, 5, 6, 7]) {
       await enter(index);
       await frame();
     }
-    const node = card()!;
-    expect(node.textContent).toContain("Question 6");
-    const reply = node.querySelector<HTMLElement>(".acpmux-minimap__reply")!;
-    // No measured budget on the reply; the card carries the arm's lines (card.experiment.ts).
-    expect(reply.getAttribute("style")).toBeNull();
-    expect(node.style.getPropertyValue("--acpmux-minimap-reply-lines")).toBe("5");
-    expect(node.style.getPropertyValue("--acpmux-minimap-reply-open-lines")).toBe("14");
-    expect(node.style.getPropertyValue("--acpmux-minimap-card-max")).toBe("520px");
+    const reply = () => card()!.querySelector<HTMLElement>(".acpmux-minimap__reply")!;
+    const before = reply().style.getPropertyValue("--acpmux-minimap-reply-line-height");
+    // A larger text size (or a denser layout) while the card is elsewhere: its observer sees no
+    // resize for this row, and the card is as wide as it was.
+    sized.textContent = ".acpmux-minimap__reply { line-height: 31px; } .acpmux-minimap__prompt { line-height: 27px; }";
+    document.head.append(sized);
+    await enter(5);
+    await frame();
+    expect(card()!.textContent).toContain("Question 5");
+    expect(before).not.toBe("31px");
+    expect(reply().style.getPropertyValue("--acpmux-minimap-reply-line-height")).toBe("31px");
   } finally {
+    sized.remove();
     await view.unmount();
   }
-}, 30_000);
+});

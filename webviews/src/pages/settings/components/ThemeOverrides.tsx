@@ -7,15 +7,13 @@ import { useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useSettingsState, useStore } from "../context";
 import { Icon } from "../icons";
-import { SETTINGS_SENTENCES, type ThemeOverride } from "../ops";
-import { userMessage } from "../../shared/userMessage";
+import type { ThemeOverride } from "../ops";
 import { locale, t } from "../strings";
-import { intl } from "../../../ui/intl";
 
 /** "background and foreground" in the page's language. */
 function keyList(overrides: ThemeOverride[]): string {
   const keys = [...new Set(overrides.map((override) => override.key))];
-  return intl.ListFormat(locale(), { type: "conjunction" }).format(keys);
+  return new Intl.ListFormat(locale(), { type: "conjunction" }).format(keys);
 }
 
 /** One "~/.config/ghostty/config, lines 2, 3" per file, in load order. */
@@ -43,7 +41,7 @@ export function ThemeOverrides({ disabled }: { disabled: boolean }) {
     setBusy(true);
     try {
       const reply = await store.releaseThemeOverrides();
-      setError(reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES));
+      setError(reply.ok ? null : reply.error.message);
     } finally {
       setBusy(false);
     }

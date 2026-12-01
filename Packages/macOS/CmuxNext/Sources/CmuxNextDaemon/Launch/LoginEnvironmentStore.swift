@@ -12,9 +12,15 @@ import Foundation
 /// `LOGNAME`, `LANG`, `TMPDIR` and `SHELL`, so every build and tag of the
 /// app captures the same environment, and a new dogfood tag starts with it
 /// on its first launch.
-///
-/// The file's format and its filter are Rust's (cmux-daemon-launch-core src/login_env.rs).
 struct LoginEnvironmentStore: Sendable {
+    /// The file's JSON.
+    struct Record: Codable {
+        var version: Int
+        var environment: [String: String]
+    }
+
+    static let version = 1
+
     private let read: @Sendable () -> Data?
     private let write: @Sendable (Data) -> Void
 
@@ -34,25 +40,27 @@ struct LoginEnvironmentStore: Sendable {
         })
     }
 
-    /// `~/Library/Application Support/cmux-next/login-environment.json`
-    /// (``DaemonLauncher/nextSupport(_:)``); regenerated, so the file older
-    /// builds kept in classic's `cmux` is not moved.
+    /// `~/Library/Application Support/cmux/login-environment.json`.
     static func standard() -> LoginEnvironmentStore {
-        file(DaemonLauncher.nextSupport().appendingPathComponent("login-environment.json"))
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return file(support.appendingPathComponent("cmux/login-environment.json"))
     }
 
     /// The remembered environment, or nil when there is none, it cannot be
-    /// read, or it has no `PATH` (`login_store_decode`).
+    /// read, or it has no `PATH`.
     func load() -> [String: String]? {
-        guard let data = read(), let text = String(data: data, encoding: .utf8) else { return nil }
-        return DaemonLaunchRules.call("login_store_decode", ["text": text]) as? [String: String]
+        guard let data = read(),
+              let record = try? JSONDecoder().decode(Record.self, from: data),
+              record.version == Self.version else { return nil }
+        let environment = TerminalEnvironment.instance.filter(record.environment)
+        return environment["PATH"] == nil ? nil : environment
     }
 
-    /// Remembers the allowlisted part of `environment` (`login_store_encode`), when it has a `PATH`.
+    /// Remembers the allowlisted part of `environment`.
     func save(_ environment: [String: String]) {
-        guard let text = DaemonLaunchRules.call("login_store_encode", ["environment": environment]) as? String else {
-            return
-        }
-        write(Data(text.utf8))
+        let record = Record(version: Self.version, environment: TerminalEnvironment.instance.filter(environment))
+        guard record.environment["PATH"] != nil, let data = try? JSONEncoder().encode(record) else { return }
+        write(data)
     }
 }

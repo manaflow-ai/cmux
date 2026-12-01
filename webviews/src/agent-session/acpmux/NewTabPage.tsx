@@ -1,67 +1,314 @@
-import { KeyHint } from "../../ui/KeyHint";
 import { useWebSwapHold } from "../../pages/shared/useWebSwapHold";
-import { runResumed } from "./composer/resumedSend";
 import { WEB_SWAP_KEPT_TEXT } from "../../pages/shared/webSwap";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useEscapingList } from "../../ui/popupHost";
 import { useScrollEdges } from "../../ui/scrollEdges";
-import type { ListCommand } from "../../ui/keyStyle";
-import { useKeyStyleSettings, useListKeys } from "../../ui/useListKeys";
-// AgentMark and KindIcon live in tabMarks.tsx: chat lists draw them, and importing them from here
-// would pull this New Tab screen into the chat page's first script.
-import { KindIcon, StrokeIcon as Icon, AgentMark } from "./tabMarks";
+import { AgentMark as BrandMark } from "../shared/AgentMark";
 import { agentDisplayName } from "./agents";
-import { useLastPick } from "./lastPick";
+import { seedLastPicks, useLastPick } from "./lastPick";
 import { ArrowUpIcon } from "./ComposerPickers";
+import { useComposerLook } from "./composerLook";
 import { ComposerFoot } from "./ComposerFoot";
 import { useRowFit } from "./composerRowFit";
 import { MarkdownField, type MarkdownFieldHandle } from "./MarkdownField";
 import { useComposerSettings } from "./composerSettings";
 import type { AcpmuxSnapshot } from "./model";
 import { ProjectChooser, type Project } from "./ProjectChooser";
-import { BROWSE_BUSY, type BrowseRequest, type BrowseResult } from "./browseProject";
-import { BrowseFailure } from "./BrowseFailure";
-import { ErrorDetails } from "./conversation/ErrorDetails";
-import { browseFailureMessage } from "./browseFailureModel";
-import { defaultRow, stepSelection, EMPTY_OMNIBAR, omnibarRows, type OmnibarContext, type OmnibarRow } from "./omnibar";
-import { firstProject, FolderRecency, homePath, projectLabel, isTemporaryFolder } from "./sessionList";
-import { useT } from "./i18n";
-import { ShortcutKeycaps } from "./ButtonKeycaps";
-import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import { isStartableProject, rememberStartedProject, startedProjectChoices } from "./newtab/startedProject";
-import { callNative } from "./callNative";
+import { BROWSE_BUSY, type BrowseRequest, type BrowseResult } from "./AddProjectPanel";
+import { BrowseFailure, browseFailureMessage } from "./BrowseFailure";
+import {
+  defaultRow,
+  stepSelection,
+  EMPTY_OMNIBAR,
+  MAX_NEW_TAB_ENTRIES,
+  omnibarContext,
+  omnibarRows,
+  type OmnibarContext,
+  type OmnibarRow,
+} from "./omnibar";
+import {
+  activityTime,
+  firstProject,
+  folded,
+  homePath,
+  listed,
+  mostRecentProject,
+  normalizedSessionEntry,
+  projectLabel,
+  sessionMark,
+  type AcpmuxSessionEntry,
+} from "./sessionList";
+import { type StringKey, type Translate, translate, useT } from "./i18n";
+import { parsePageWidgets, type PageWidget } from "./newtab/pageWidgets";
+import { parseWeather, type NewTabWeather } from "./newtab/ambient";
+import { parseNewTabTemplate, type NewTabTemplate } from "./newtab/templates";
+import { suggestionOrder, type SuggestionOrder } from "./newtab/suggestionOrder";
+import { isStartableProject, rememberedStartedProject } from "./newtab/startedProject";
+import { seedWarmNewTab } from "./newtab/warmSnapshot";
 import { useNoEntryMotion } from "./newtab/noEntryMotion";
 import { usePasteAnywhere } from "./composer/pasteAnywhere";
-import { newTabStart, useNewTabChipPick } from "./newtab/chipDefaults";
+import { newTabStart, useNewTabChipModel } from "./newtab/chipDefaults";
 import type { ComposerAttachment } from "./attachments";
-import { AttachmentStrip } from "./composer/attachmentIntake";
-import { useAttachmentIntake, useSendWhenAttached } from "./composer/attachmentIntakeModel";
+import {
+  AttachmentStrip,
+  backspacedAttachment,
+  useAttachmentIntake,
+  useSendWhenAttached,
+} from "./composer/attachmentIntake";
 import { reordered } from "./composer/stripReorder";
 import { DropOverlay } from "./composer/DropOverlay";
 import { useHarnessesListed } from "./catalog";
-import { customizeMessage } from "./customizeCommand";
+import { ageWithDate } from "./timeLabels";
 import { useNewTabCommand, type NewTabCommandActions } from "./newtab/useNewTabCommand";
-import { reportInputReadyWhenFocused } from "./newtab/inputReady";
-import {
-  TAB_KINDS,
-  type TabKind,
-  type NewTabChat,
-  FOCUS_LOCATION_EVENT,
-  NEW_TAB_LABELS,
-  prefixedEdit,
-  cycleKind,
-  RecentChats,
-} from "./newTabModel";
-import { focusRoute } from "../../ui/focusRoute";
 
+/// The three things a new tab can become (#16620). Order is the switch's order and Tab's cycle.
+export const TAB_KINDS = ["terminal", "browser", "agent"] as const;
+export type TabKind = (typeof TAB_KINDS)[number];
+/// The chat an Agent submit starts: the harness and model the page's chips show.
+export type NewTabChat = { harness: string; model?: string };
+
+/// The event the host dispatches on `window` for Focus Location Bar (Cmd-L).
+export const FOCUS_LOCATION_EVENT = "acpmux-focus-location";
+
+/// New tab page copy: keys of the pane's string table.
+export const NEW_TAB_LABELS = {
+  kinds: {
+    terminal: "newTabPage.kind.terminal",
+    browser: "newTabPage.kind.browser",
+    agent: "newTabPage.kind.agent",
+  } satisfies Record<TabKind, StringKey>,
+  placeholder: {
+    terminal: (t: Translate, folder: string) =>
+      folder ? t("newTabPage.placeholder.terminalIn", { folder }) : t("newTabPage.placeholder.terminal"),
+    browser: (t: Translate) => t("newTabPage.placeholder.browser"),
+    agent: (t: Translate, agent: string) => t("newTabPage.placeholder.agent", { agent }),
+  } satisfies Record<TabKind, (t: Translate, name: string) => string>,
+  switchLabel: "newTabPage.switchLabel",
+  /// `{kind}` is a tab kind's name, `{keys}` its shortcut.
+  editShortcut: "newTabPage.editShortcut",
+  open: "newTabPage.open",
+  openFailed: "newTabPage.openFailed",
+  suggestions: "newTabPage.suggestions",
+  rows: {
+    tab: "newTabPage.row.tab",
+    workspace: "newTabPage.row.workspace",
+    session: "newTabPage.row.session",
+    folder: "newTabPage.row.folder",
+    command: "newTabPage.row.command",
+    history: "newTabPage.row.history",
+    run: "newTabPage.row.run",
+    open: "newTabPage.row.open",
+  } satisfies Record<Exclude<OmnibarRow["type"], "ask">, StringKey>,
+  ask: "newTabPage.ask",
+  allSessions: "newTabPage.allSessions",
+  thisMac: "newTabPage.thisMac",
+} as const;
+
+/// What the host's handshake says about a tab opened as a new tab page.
+export type NewTabHost = {
+  inputToken?: string;
+  hotkeys: Partial<Record<TabKind, string>>;
+  initialKind: TabKind;
+  cwd?: string;
+  host?: string;
+  location?: string;
+  /// What a new chat of this window left when its tab opened another chat (cmux#32276): the
+  /// field's draft, taken once; nothing sends it.
+  draft?: string;
+  /// Project folders found by the host scan, before session-derived folders.
+  projects?: string[];
+  omnibar?: OmnibarContext;
+  /// The workspace's tabs a split's page offers to move into its pane (cx-jfo7).
+  openTabs?: OmnibarContext["tabs"];
+  /// Which design (Debug Settings `newTab.layout`): "b" the one-input screen (default),
+  /// "a" this Terminal | Browser | Agent page, kept until B passes dogfood (decision Q6).
+  layout: "a" | "b";
+  /// The saved template (`tabs.newTabTemplate`); unset follows `layout` (newtab/templates.ts).
+  template?: NewTabTemplate;
+  /// The agent last picked (decision Q3).
+  lastAgent?: string;
+  /// The project of the chat the person last picked and started (newtab/startedProject.ts).
+  startedProject?: string;
+  /// The home folder, so `~/path` reads as a folder.
+  home?: string;
+  /// false: leave the field unfocused (Cmd-L opened the page for the omnibar, cx-e2aa).
+  focusesField?: boolean;
+  /// The page is agent history (the sidebar's History dot, cx-zlnl), not the New Tab page.
+  history?: boolean;
+  /// The widget view under the composer (Debug Settings `newTab.widgets`, newtab/WidgetCards.tsx).
+  widgets?: boolean;
+  /// The Minimal layout's widgets the user turned on (`tabs.newTabWidgets.*`, newtab/pageWidgets.ts);
+  /// unset is Settings' defaults (none: the composer alone).
+  pageWidgets?: PageWidget[];
+  /// The weather widget's last reading (`tabs.newTabWidgets.weather`, newtab/ambient.ts).
+  weather?: NewTabWeather;
+  /// `tabs.newTabWidgets.greeting` is set to false in cmux.json, not left to the default: Minimal
+  /// keeps no room for the headline over the composer, which stays where it sat with the greeting
+  /// off (newtab/screen.css .nt-headline-slot).
+  headlineOff?: true;
+  /// The page lists only its own connection's chats, not the store every page shares (Debug
+  /// Settings `newTab.privateChatLists`, newtab/chatStore.ts).
+  privateChatLists?: boolean;
+  /// false: Show All Chats on New Tab is off (`sidebar.showChats`): the page lists the recent chats
+  /// only, never All chats. Unset lists All chats where the template does.
+  allChats?: false;
+  /// How the rows under the field rank (newtab/screenModel.ts SuggestionOrder); unset is the default.
+  suggestionOrder?: SuggestionOrder;
+  /// Where the page's new chat starts as the app already knows it (AgentPaneNewTabStart): drawn on
+  /// the first frame; the handshake's answer from the store replaces it only when it differs.
+  start?: NewTabStart;
+};
+
+/// A new chat's start before the store's answer: its folder, or none with Choose Folder… offered.
+export type NewTabStart = { cwd?: string; chooseFolder: boolean };
+
+function readNewTabStart(value: unknown): NewTabStart | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { cwd, chooseFolder } = value as { cwd?: unknown; chooseFolder?: unknown };
+  return {
+    ...(typeof cwd === "string" && cwd.startsWith("/") ? { cwd } : {}),
+    chooseFolder: chooseFolder === true,
+  };
+}
+
+/// Reads `newTab` from the handshake: `true`, or `{hotkeys, kind, cwd, host}`. Nil for a plain chat.
+export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewTabHost | undefined {
+  const value = handshake.newTab;
+  if (value !== true && (typeof value !== "object" || value === null)) return undefined;
+  const object = (typeof value === "object" ? value : {}) as Record<string, unknown>;
+  // The app's copy of the last picks: this page's own storage did not outlive the launch.
+  seedLastPicks(object.lastPicks);
+  // The chats a page of this Mac listed last: the Chats list's first frame (newtab/warmSnapshot.ts).
+  seedWarmNewTab(object.warm);
+  const keys = (typeof object.hotkeys === "object" && object.hotkeys !== null ? object.hotkeys : {}) as Record<
+    string,
+    unknown
+  >;
+  const hotkeys: Partial<Record<TabKind, string>> = {};
+  for (const kind of TAB_KINDS) if (typeof keys[kind] === "string" && keys[kind]) hotkeys[kind] = keys[kind] as string;
+  const initialKind = TAB_KINDS.includes(object.kind as TabKind) ? (object.kind as TabKind) : "agent";
+  const cwd =
+    typeof object.cwd === "string" ? object.cwd : typeof handshake.cwd === "string" ? handshake.cwd : undefined;
+  const omnibar = omnibarContext(object.omnibar);
+  const openTabs = Array.isArray(object.openTabs) ? omnibarContext({ tabs: object.openTabs })?.tabs : undefined;
+  const template = parseNewTabTemplate(object.template);
+  const pageWidgets = parsePageWidgets(object.pageWidgets);
+  const weather = parseWeather(object.weather);
+  const order = suggestionOrder(object.suggestionOrder);
+  const start = readNewTabStart(object.start);
+  return {
+    hotkeys,
+    initialKind,
+    ...(cwd ? { cwd } : {}),
+    ...(typeof object.host === "string" ? { host: object.host } : {}),
+    ...(typeof object.location === "string" && object.location ? { location: object.location } : {}),
+    ...(typeof object.draft === "string" && object.draft.trim() ? { draft: object.draft } : {}),
+    ...(omnibar ? { omnibar } : {}),
+    ...(openTabs?.length ? { openTabs } : {}),
+    ...(Array.isArray(object.projects)
+      ? {
+          projects: object.projects
+            .filter((path): path is string => typeof path === "string" && path.length > 0)
+            .slice(0, MAX_NEW_TAB_ENTRIES),
+        }
+      : {}),
+    layout: object.layout === "a" ? "a" : "b",
+    ...(template ? { template } : {}),
+    ...(typeof object.lastAgent === "string" && object.lastAgent ? { lastAgent: object.lastAgent } : {}),
+    ...(isStartableProject(typeof object.startedProject === "string" ? object.startedProject : undefined)
+      ? { startedProject: object.startedProject as string }
+      : {}),
+    ...(typeof object.home === "string" && object.home.startsWith("/") ? { home: object.home } : {}),
+    ...(typeof object.inputToken === "string" && object.inputToken ? { inputToken: object.inputToken } : {}),
+    ...(object.focusesField === false ? { focusesField: false } : {}),
+    ...(object.history === true ? { history: true } : {}),
+    ...(object.widgets === true ? { widgets: true } : {}),
+    ...(pageWidgets ? { pageWidgets } : {}),
+    ...(weather ? { weather } : {}),
+    ...(object.headlineOff === true ? { headlineOff: true as const } : {}),
+    ...(object.privateChatLists === true ? { privateChatLists: true } : {}),
+    ...(object.allChats === false ? { allChats: false as const } : {}),
+    ...(order ? { suggestionOrder: order } : {}),
+    ...(start ? { start } : {}),
+  };
+}
+
+/// How many recent sessions the page shows (two rows of three).
+export const RECENT_COUNT = 6;
+
+/// A leading character that switches the field to a kind as it is typed, as `!` does in
+/// Claude Code: `!` runs a command in a terminal, `?` asks the agent. `@` is left to the
+/// agent composer, which uses it for file mentions.
+export const KIND_PREFIXES: Readonly<Record<string, TabKind>> = { "!": "terminal", "?": "agent" };
+
+/// The kind a field edit switches to and the text it keeps: typing a prefix into an
+/// empty field switches and consumes it; anything else stays as typed.
+export function prefixedEdit(previous: string, next: string): { kind: TabKind; text: string } | undefined {
+  if (previous !== "" || next.length === 0) return undefined;
+  const kind = KIND_PREFIXES[next[0]!];
+  return kind ? { kind, text: next.slice(1) } : undefined;
+}
+
+/// `value` as literal text in the field's Markdown: every ASCII punctuation mark escaped, line
+/// breaks kept (the New Tab screen's location escaping).
 function escapedLiteral(value: string): string {
   return value.replace(/[!-/:-@[-`{-~]/g, "\\$&").replace(/\r\n?|\n/g, "\\\n");
 }
 
 /// The next kind for Tab (or Shift+Tab with `step` -1), wrapping.
+export function cycleKind(kind: TabKind, step = 1): TabKind {
+  const index = TAB_KINDS.indexOf(kind);
+  return TAB_KINDS[(index + step + TAB_KINDS.length) % TAB_KINDS.length]!;
+}
+
 type KindSwitchDirection = "next" | "previous";
 
 /// The newest sessions first, the ones waiting on the user ahead of them.
+export function recentSessions(
+  sessions: AcpmuxSnapshot["sessions"],
+  count = RECENT_COUNT,
+  fold = true,
+): AcpmuxSessionEntry[] {
+  // Snapshots already carry normalized entries from the direct client. Keep their identity so a
+  // New Tab render does not allocate and normalize every recent chat again. Gallery and older
+  // callers may still provide raw summaries, so retain the normalization fallback for those.
+  const all = sessions
+    .map((session) => normalizedSessionEntry(session as AcpmuxSessionEntry & Record<string, unknown>))
+    // A chat nothing was sent in yet (a New Tab's chip pick starts one) is no recent chat.
+    .filter((entry) => listed(entry) && !entry.unsent);
+  const urgency = (entry: AcpmuxSessionEntry) => (sessionMark(entry, false) === "input" ? 0 : 1);
+  // Chats reported in the same millisecond tie on their durable ids, so a snapshot's arrival order
+  // cannot make the rows trade places.
+  const ordered = all.sort(
+    (a, b) =>
+      urgency(a) - urgency(b) ||
+      (activityTime(b) ?? 0) - (activityTime(a) ?? 0) ||
+      a.sessionId.localeCompare(b.sessionId),
+  );
+  if (!fold) return ordered.slice(0, count);
+  // A child folds only under a parent this list shows; under one past the cut it lists on its own.
+  const shown = ordered.filter((entry) => !entry.spawnedBy).slice(0, count);
+  const parents = new Set(shown.map((entry) => entry.sessionId));
+  return ordered.filter((entry) => !folded(entry, parents)).slice(0, count);
+}
+
+/// "now", "5m", "3h", "2d": the card's age, as compact as the sidebar's.
+export function ageLabel(updatedAt: number | undefined, now = Date.now(), t: Translate = translate): string {
+  return ageWithDate(
+    updatedAt,
+    now,
+    (_, translate, elapsedMs) => {
+      // Rounded, as this card's age always was; the date switch is ageWithDate's.
+      const minutes = Math.round(elapsedMs / 60_000);
+      if (minutes < 1) return translate("age.now");
+      if (minutes < 60) return translate("age.minutes", { n: minutes });
+      const hours = Math.round(minutes / 60);
+      return hours < 24 ? translate("age.hours", { n: hours }) : translate("age.days", { n: Math.round(hours / 24) });
+    },
+    t,
+  );
+}
+
 type Props = NewTabCommandActions & {
   snapshot: AcpmuxSnapshot;
   /// Each kind's shortcut as the host shows it ("⌃⇧⌘T"); a kind without one shows none.
@@ -104,10 +351,6 @@ type Props = NewTabCommandActions & {
     attachments?: ComposerAttachment[],
     chat?: NewTabChat,
   ): void | Promise<unknown>;
-  /// True: an agent prompt may not go now (`@computer-use` while Computer Use is not ready, CMUX-682);
-  /// the pane opened setup or said why. Asked on Return's own key press, before a wait for files.
-  /// `late`: the submit resumed after its files were read: hold and say why only, never open setup.
-  holdsSend?(text: string, late?: boolean): boolean;
   /// Go to an open tab or workspace instead of opening a duplicate.
   onJump?(target: "tab" | "workspace", id: string): void;
   onOpenSession(sessionId: string): void;
@@ -121,15 +364,8 @@ type Props = NewTabCommandActions & {
   /// The chat view's composer stood in for this page while the host failed before its handshake:
   /// what was typed there, taken once as the page's own draft when the page comes back.
   takeDraft?(): { text: string; attachments: ComposerAttachment[] } | undefined;
-  /// A chat this page started failed after the page had gone (App.tsx `startLeftNewTab`): the page
-  /// came back and says it on its failure line, with Retry, never the chat view's empty-chat hero.
-  startFailure?: { error: string };
   /// The field's text as typed, after each edit (for a draft it was handed: what a pick leaves again).
   onFieldEdit?(text: string): void;
-  /// What draws over the field: the clock (`tabs.newTabClock.*`) and an extension's slot
-  /// (`tabs.newTabApp`), in the same room the other New Tab looks give them (newtab/appSlot.css
-  /// `.nt-above-room`), never in the field's place.
-  above?: React.ReactNode;
   now?: number;
 };
 
@@ -151,7 +387,6 @@ export function NewTabPage({
   location,
   projects = [],
   onSubmit,
-  holdsSend,
   onCmuxCommand,
   onImportFile,
   importError,
@@ -165,12 +400,9 @@ export function NewTabPage({
   onInputReady,
   onLeaveDraft,
   takeDraft,
-  startFailure,
   onFieldEdit,
-  above,
 }: Props) {
   const t = useT();
-  const allChatsKey = useShortcut(SHORTCUT_ACTIONS.searchChats);
   const { plainFooter, spellChecking } = useComposerSettings();
   // The classic template is a New Tab page too: what it opens (the project chooser, its menus)
   // appears at once; exits keep their fades (newtab/noEntryMotion.ts).
@@ -201,12 +433,6 @@ export function NewTabPage({
     setBrowseError(undefined);
     setProjectCwd(path);
   };
-  // A folder of this Mac the person picked is the next New Tab's default (newtab/startedProject.ts); another
-  // machine's row (`peer`) or a page on another machine (no `home`) never is.
-  const pickByPerson = (path: string, peer?: string) => {
-    pickProject(path);
-    if (home && !peer) rememberStartedProject(path, callNative);
-  };
   const browseProject = async (request?: BrowseRequest): Promise<BrowseResult> => {
     if (browsePending.current) return BROWSE_BUSY;
     browsePending.current = true;
@@ -217,10 +443,7 @@ export function NewTabPage({
       setBrowseError(undefined);
       try {
         const path = await onBrowseProject?.(request);
-        if (browseRequest.current === id && typeof path === "string" && path.length > 0) {
-          setProjectCwd(path);
-          if (home) rememberStartedProject(path, callNative);
-        }
+        if (browseRequest.current === id && typeof path === "string" && path.length > 0) setProjectCwd(path);
         return path;
       } catch (error) {
         if (browseRequest.current === id) setBrowseError(browseFailureMessage(error));
@@ -230,38 +453,23 @@ export function NewTabPage({
       browsePending.current = false;
     }
   };
-  // The chats' folders newest first (sessionList.ts `FolderRecency`) and the recent rows
-  // (newTabModel.ts `RecentChats`), each kept at the cost of the chats that changed: a key typed, or a
-  // chat working elsewhere, costs this page no pass over every listed chat
-  // (test/new-tab-no-whole-list-passes.test.tsx).
-  const [lists] = useState(() => ({ folders: new FolderRecency(), recent: new RecentChats() }));
-  const localFolders = lists.folders.of(snapshot.sessions);
-  const newestProject = useMemo(
-    () => (home ? firstProject(localFolders, home, knownProjects) : undefined),
-    [localFolders, home, knownProjects],
-  );
-  const [started] = useState(() => (home ? startedProjectChoices(startedProject) : []));
+  const [started] = useState(() => (home ? (rememberedStartedProject() ?? startedProject) : undefined));
   const projectCwd =
     picked ??
-    ((isStartableProject(cwd) && !isTemporaryFolder(cwd)) || !home
+    (isStartableProject(cwd) || !home
       ? cwd
-      : (firstProject(started, home, knownProjects) ?? newestProject ?? cwd));
-  // Where the chips' picks start the chat: the project, never the tab's inherited `~` or agent-home
-  // folder by itself (cmux#40938: a Codex pick then started in the home folder, which the pane
-  // refuses). None: the host starts the chat in its own start folder. A terminal still opens in
-  // the tab's folder (`projectCwd`).
-  const chatCwd = projectCwd === cwd && !isStartableProject(cwd) ? undefined : projectCwd;
+      : (firstProject(started ? [started.replace(/(.)\/+$/, "$1")] : [], home, knownProjects) ??
+        mostRecentProject(snapshot.sessions, home, knownProjects) ??
+        cwd));
   // Agent's harness and model before a pick, as the New Tab screen reads them (newTabStart): the
   // chips pick on this snapshot, and Return starts the chat on the same harness and model.
   const remembered = useLastPick(projectCwd);
   const harnessesListed = useHarnessesListed();
-  const { snapshot: chipSnapshot } = useMemo(
+  const { harness, snapshot: chipSnapshot } = useMemo(
     () => newTabStart(snapshot, snapshot.catalog, lastAgent, projectCwd, remembered, harnessesListed),
     [snapshot, lastAgent, projectCwd, remembered, harnessesListed],
   );
-  const chipPick = useNewTabChipPick(chipSnapshot);
-  const harness = chipPick.harness;
-  const chipModel = chipPick.model;
+  const chipModel = useNewTabChipModel(chipSnapshot);
   // The field is the chat composer's prompt editor (MarkdownField), as on the New Tab screen
   // (newtab/NewTabScreen.tsx): one composer everywhere (leo-workspace design/new-tab.md). Its value is
   // Markdown; a host-provided location is literal text (paths and URLs can hold `_`, `*` or `[`), so
@@ -278,33 +486,19 @@ export function NewTabPage({
       fieldReady ? (field.current?.agentText(text) ?? text) : text === untouchedText.current ? (location ?? "") : text,
     [text, fieldReady, location],
   );
-  /// The last open was refused (the host made no tab): a note under the field until the next edit,
-  /// saying which kind did not open, with Retry (the same open again) and the host's words under Details.
-  // Retry on a failure the page came back with asks again with the field as it is then.
-  const retryStart = useRef<() => void>(() => undefined);
-  const [openFailed, setOpenFailed] = useState<{ kind: TabKind; detail: string; retry: () => void } | undefined>(() =>
-    startFailure ? { kind: "agent", detail: startFailure.error.trim(), retry: () => retryStart.current() } : undefined,
-  );
-  // A start that failed in the same turn it left keeps this page mounted: the failure arrives as a prop.
-  useLayoutEffect(() => {
-    if (startFailure)
-      setOpenFailed({ kind: "agent", detail: startFailure.error.trim(), retry: () => retryStart.current() });
-  }, [startFailure]);
+  /// The last open was refused (the host made no tab): a note under the field until the next edit.
+  const [openFailed, setOpenFailed] = useState(false);
   const attachmentRef = useRef<ComposerAttachment[]>([]);
   const make = (next: TabKind, value: string, folder?: string) => {
-    setOpenFailed(undefined);
+    setOpenFailed(false);
     const attachments = next === "agent" ? attachmentRef.current : [];
     const chat = next === "agent" && harness ? { harness, ...(chipModel ? { model: chipModel } : {}) } : undefined;
     if (next === "agent" && command.intercept(value, harness, attachments.length)) return;
-    // `/customize …` goes as the ask it stands for (customizeCommand.ts). Here, the one place every
-    // way of starting a chat passes: Enter on the field, Enter on the Ask row, a click on that row.
-    const sent = next === "agent" ? (customizeMessage(value.trim()) ?? value) : value;
-    const result = onSubmit(next, sent, folder, attachments.length ? attachments : undefined, chat);
+    const result = onSubmit(next, value, folder, attachments.length ? attachments : undefined, chat);
     // The suggestions float over the note: they close until the next edit, so it shows.
     if (result)
-      void result.catch((error: unknown) => {
-        const detail = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-        setOpenFailed({ kind: next, detail: detail.trim(), retry: () => make(next, value, folder) });
+      void result.catch(() => {
+        setOpenFailed(true);
         setDismissed(queryRef.current);
       });
   };
@@ -323,19 +517,29 @@ export function NewTabPage({
   const attachList = useCallback(
     (node: HTMLDivElement | null) => {
       list.current = node;
+      listEdges(node);
       escape?.(node);
     },
-    [escape],
+    [escape, listEdges],
   );
   // The kind a prefix switched from, so Backspace in the empty field switches back.
   const [beforePrefix, setBeforePrefix] = useState<TabKind>();
-  const { attachments, setAttachments, pending, originalFailures, unsettled, cancel, attachError, drop, dropLanded } =
-    useAttachmentIntake({
-      allowImages: snapshot.summary?.promptCapabilities?.image !== false,
-      pasteTarget: (target) => (kind === "agent" && fieldElement()?.contains(target) ? { uploads: false } : undefined),
-      dropZone: () => fieldElement()?.closest(".acpmux-newtab") ?? null,
-      dropTarget: () => fieldElement()?.closest(".acpmux-newtab-box") ?? null,
-    });
+  const {
+    attachments,
+    setAttachments,
+    pending,
+    originalFailures,
+    unsettled,
+    cancel,
+    retry,
+    attachError,
+    drop,
+    dropLanded,
+  } = useAttachmentIntake({
+    allowImages: snapshot.summary?.promptCapabilities?.image !== false,
+    pasteTarget: (target) => (kind === "agent" && fieldElement()?.contains(target) ? { uploads: false } : undefined),
+    dropZone: () => fieldElement()?.closest(".acpmux-newtab") ?? null,
+  });
   const holdForAttachments = useSendWhenAttached(unsettled);
   const command = useNewTabCommand(
     text,
@@ -396,33 +600,27 @@ export function NewTabPage({
     return true;
   });
   const composing = useRef(false);
+  const recent = useMemo(() => recentSessions(snapshot.sessions), [snapshot.sessions]);
   // The suggestions float over the page under the field (cx-6k6cg), so they show only while the
   // field has the keyboard and something is typed: at rest nothing covers the page below.
   const [focused, setFocused] = useState(false);
   const queryRef = useRef(query);
   queryRef.current = query;
-  retryStart.current = () => make("agent", queryRef.current);
-  // The failure line sits where the rows float: they wait for the next edit, which clears the line.
-  const open = focused && query.trim() !== "" && query !== dismissed && !openFailed;
-  // The recent chats are sorted only while the rows show: a page at rest never sorts every chat.
-  const recentChats = lists.recent;
-  const recent = useMemo(() => (open ? recentChats.of(snapshot.sessions) : []), [open, recentChats, snapshot.sessions]);
-  const rows = useMemo(
+  const open = focused && query.trim() !== "" && query !== dismissed;
+  const suggestions = useMemo(
     () =>
-      open
-        ? omnibarRows(query, kind, {
-            ...omnibar,
-            sessions: recent.map((session) => ({
-              sessionId: session.sessionId,
-              title: session.displayTitle ?? session.sessionId,
-              ...(session.harness ? { harness: session.harness } : {}),
-              ...(session.icon ? { icon: session.icon } : {}),
-              detail: projectLabel(session.cwd),
-            })),
-          })
-        : [],
-    [open, query, kind, omnibar, recent],
+      omnibarRows(query, kind, {
+        ...omnibar,
+        sessions: recent.map((session) => ({
+          sessionId: session.sessionId,
+          title: session.displayTitle ?? session.sessionId,
+          ...(session.harness ? { harness: session.harness } : {}),
+          detail: projectLabel(session.cwd),
+        })),
+      }),
+    [query, kind, omnibar, recent],
   );
+  const rows = useMemo(() => (open ? suggestions : []), [open, suggestions]);
   useEffect(() => setSelected(defaultRow(rows, kind, query)), [rows, kind, query]);
   useEffect(() => {
     // Rows past the window's edge draw in the host; the invisible list never scrolls the page.
@@ -478,23 +676,14 @@ export function NewTabPage({
       // A page shown in a window that is not key yet gets no focus event until it is.
       setFocused(input.focused());
     };
-    // Not again while the field has the keyboard: a token change after the readiness selected the keys typed so far
-    // (the screen's show-focus has the same rule).
-    if (!field.current?.focused()) focus();
-    const host = fieldElement()?.ownerDocument.defaultView;
-    // The app replays the keys typed after Cmd-T at this readiness: it waits for the page's focus.
-    let cancelReady = () => {};
+    focus();
     if (inputToken && inputReadyReported.current !== inputToken) {
-      cancelReady = reportInputReadyWhenFocused(host, () => {
-        inputReadyReported.current = inputToken;
-        inputReady.current?.(inputToken);
-      });
+      inputReadyReported.current = inputToken;
+      inputReady.current?.(inputToken);
     }
+    const host = fieldElement()?.ownerDocument.defaultView;
     host?.addEventListener(FOCUS_LOCATION_EVENT, focus);
-    return () => {
-      cancelReady();
-      host?.removeEventListener(FOCUS_LOCATION_EVENT, focus);
-    };
+    return () => host?.removeEventListener(FOCUS_LOCATION_EVENT, focus);
   }, [inputToken, fieldReady]);
   const choose = (next: TabKind) => {
     changeKind(next);
@@ -519,11 +708,6 @@ export function NewTabPage({
       case "open":
         return make("browser", row.text);
       case "ask":
-        // cmux's own commands first (`/import @computer-use` opens its picker), as Return does in `submit`.
-        if (command.intercept(row.text.trim(), harness, attachments.length, true)) return;
-        // An Ask row's press is its own gesture: held for Computer Use here, as Return is in `submit`;
-        // a submit resumed after its files only holds and says why (`sendResuming`).
-        if (holdsSend?.(row.text.trim(), sendResuming.current)) return;
         return make("agent", row.text, projectCwd);
     }
   };
@@ -539,16 +723,10 @@ export function NewTabPage({
     field.current?.focus();
   };
   const submitNow = useRef<() => void>(() => {});
-  /// A submit that resumes after its files were read (`runResumed`): its Computer Use hold only says why.
-  const sendResuming = useRef(false);
   const submit = (event?: React.FormEvent) => {
     event?.preventDefault();
     if (kind === "agent" && command.intercept(query.trim(), harness, attachments.length, true)) return;
-    // Held for Computer Use on this key press, before a screenshot still being read can outlast it:
-    // only a chat prompt (no row picked, or an Ask row), never a workspace, tab or folder Return opens.
-    const picked = rows[selected];
-    if (kind === "agent" && query.trim() && (!picked || picked.type === "ask") && holdsSend?.(query.trim())) return;
-    if (holdForAttachments(() => runResumed(sendResuming, () => submitNow.current()))) return;
+    if (holdForAttachments(() => submitNow.current())) return;
     submitNow.current();
   };
   submitNow.current = () => {
@@ -558,47 +736,18 @@ export function NewTabPage({
     if (kind === "browser" && !query.trim()) return;
     make(kind, query.trim(), kind === "browser" ? undefined : projectCwd);
   };
-  // `app.keyStyle`. The prompt keeps its typing: Emacs' Ctrl-N/P step the rows as the arrows do,
-  // and Vim's Esc (Emacs' Ctrl-G) gives the keyboard to the rows, where j/k, gg/G and l or Return
-  // pick as the arrows and Return do and / goes back to the prompt. Their Esc is the page's.
-  const listTakesKeys = useKeyStyleSettings().keyStyle !== "standard";
-  const runListCommand = (command: ListCommand, inField: boolean): boolean | void => {
-    if (!rows.length) return false;
-    if (command === "list.next" || command === "list.previous") {
-      setSelected((current) => stepSelection(current, command === "list.next" ? 1 : -1, rows.length));
-      return;
-    }
-    if (inField) {
-      if (command !== "list.leave" || !list.current) return false;
-      focusRoute(list.current, "person", "key style list key", { preventScroll: true });
-      return;
-    }
-    if (command === "list.first" || command === "list.last")
-      setSelected(command === "list.first" ? 0 : rows.length - 1);
-    else if (command === "list.open") {
-      const row = rows[selected];
-      if (row) activate(row);
-    } else if (command === "list.search") focusRoute(field.current, "person", "key style list key");
-    else return false;
-  };
-  const fieldKeys = useListKeys({ onCommand: (command) => runListCommand(command, true) });
-  const rowKeys = useListKeys({ onCommand: (command) => runListCommand(command, false) });
   const keyDown = (event: KeyboardEvent) => {
     if (composing.current || event.isComposing || event.keyCode === 229) return;
-    fieldKeys(event);
-    if (event.defaultPrevented) return;
     const input = field.current?.text() ?? { value: typed, selectionStart: typed.length, selectionEnd: typed.length };
     replacing.current = input.value !== "" && input.selectionStart === 0 && input.selectionEnd === input.value.length;
-    // A prompt of several lines, wrapped ones too, keeps ↑ and ↓ for its caret while there is a line
-    // to move to (the New Tab screen's rule, newtab/NewTabScreen.tsx `movesCaretInPrompt`); past it
-    // they step the rows.
+    // A prompt of several lines keeps ↑ and ↓ for its caret while there is a line to move to (the
+    // New Tab screen's rule, newtab/NewTabScreen.tsx `movesCaretInPrompt`); past it they step the rows.
     const plainArrow = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-    const onEdge = (direction: "up" | "down") => field.current?.caretOnEdgeLine(direction) ?? true;
     const movesCaret =
       plainArrow &&
       (event.key === "ArrowUp"
-        ? input.value.slice(0, input.selectionStart).includes("\n") || !onEdge("up")
-        : event.key === "ArrowDown" && (input.value.slice(input.selectionEnd).includes("\n") || !onEdge("down")));
+        ? input.value.slice(0, input.selectionStart).includes("\n")
+        : event.key === "ArrowDown" && input.value.slice(input.selectionEnd).includes("\n"));
     if ((event.key === "ArrowDown" || event.key === "ArrowUp") && rows.length && !movesCaret) {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
@@ -615,8 +764,13 @@ export function NewTabPage({
       event.preventDefault();
       changeKind(beforePrefix);
       setBeforePrefix(undefined);
+    } else {
+      // Backspace at the field's start takes back the last chip (backspacedAttachment).
+      const backspaced = backspacedAttachment(event, field.current?.atStart() ?? false, attachments);
+      if (!backspaced) return;
+      event.preventDefault();
+      setAttachments((current) => current.filter((item) => item.id !== backspaced.id));
     }
-    // Backspace takes no image: this page's attachments are a strip, and go only by their ×.
   };
   const prefixReset = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -634,7 +788,7 @@ export function NewTabPage({
       return;
     }
     setTouched(true);
-    setOpenFailed(undefined);
+    setOpenFailed(false);
     const plain = field.current?.agentText(next) ?? next;
     onFieldEdit?.(plain);
     const prefixed = composing.current ? undefined : prefixedEdit(replacing.current ? "" : typed, plain);
@@ -650,21 +804,17 @@ export function NewTabPage({
     }
     setText(next);
   };
+  // The composer's look (composerLook.ts; the page's first two dots, newtab/PageDots.tsx): both lay
+  // the row under the field out the same; Codex's names Full access in the accent (composerLook.css).
+  const look = useComposerLook();
   const foot = useRef<HTMLDivElement>(null);
-  useRowFit(foot, `${kind}:${plainFooter}`);
+  useRowFit(foot, `${kind}:${plainFooter}:${look}`);
 
   return (
-    <div className="acpmux-newtab" data-kind={kind}>
-      {above !== undefined && <div className="nt-above-room">{above}</div>}
+    <div className="acpmux-newtab" data-kind={kind} data-composer-look={look === "codex" ? "codex" : undefined}>
       {/* The suggestions float under the field (cx-6k6cg): opening them moves nothing below. */}
       <div className="acpmux-newtab-anchor">
-        <form
-          className="ui-glass ui-glass-floats acpmux-newtab-box"
-          // The composer family's one material: the App's popover glass, as the suggestions under it. In
-          // the page's flow, so no cover: nothing scrolls under it.
-          data-host-glass="popover"
-          onSubmit={submit}
-        >
+        <form className="acpmux-newtab-box" onSubmit={submit}>
           <div
             className="acpmux-newtab-row"
             data-kind-switch={kindSwitch}
@@ -676,9 +826,7 @@ export function NewTabPage({
             onBlur={(event) => {
               if (
                 fieldElement()?.contains(event.target) &&
-                !fieldElement()?.contains(event.relatedTarget as Node | null) &&
-                // A key style's leave hands the keyboard to the rows: they stay up.
-                !list.current?.contains(event.relatedTarget as Node | null)
+                !fieldElement()?.contains(event.relatedTarget as Node | null)
               )
                 setFocused(false);
             }}
@@ -739,15 +887,12 @@ export function NewTabPage({
                 >
                   <KindIcon kind={option} />
                   <span>{t(NEW_TAB_LABELS.kinds[option])}</span>
-                  {hotkeys[option] && <KeyHint keys={hotkeys[option]!} />}
+                  {hotkeys[option] && <kbd>{hotkeys[option]}</kbd>}
                 </button>
               ))}
             </fieldset>
           </div>
           {command.input}
-          {/* Attachments sit inside the top of the card (Leo 2026-11-23, ask-525a5e502a: within the top
-              part of the composer, no shift); the prompt gives up their band (composerAttachments.css),
-              so a capped card keeps its height when they land. */}
           <AttachmentStrip
             attachments={attachments}
             pending={pending}
@@ -761,6 +906,7 @@ export function NewTabPage({
               cancel(id);
               field.current?.focus();
             }}
+            onRetry={retry}
             originalFailures={originalFailures}
             onReorder={(id, index) => setAttachments((current) => reordered(current, id, index))}
           />
@@ -775,7 +921,7 @@ export function NewTabPage({
                   current={projectCwd}
                   currentLabel={selectedProject}
                   icon={<FolderIcon />}
-                  onPick={pickByPerson}
+                  onPick={pickProject}
                   onBrowse={onBrowseProject && browseProject}
                 />
               )}
@@ -796,7 +942,7 @@ export function NewTabPage({
               type="submit"
               className={`acpmux-send${query.trim() || kind !== "browser" ? " acpmux-send-ready" : ""}`}
               aria-label={t(NEW_TAB_LABELS.open)}
-              title={`${t(NEW_TAB_LABELS.open)} ↩`}
+              title={`${t(NEW_TAB_LABELS.open)} ↵`}
             >
               <ArrowUpIcon />
             </button>
@@ -805,68 +951,50 @@ export function NewTabPage({
         {kind === "agent" && Chips && (
           <div className="acpmux-newtab-foot">
             <ComposerFoot ref={foot} plain={plainFooter}>
-              <Chips snapshot={chipSnapshot} {...(chatCwd ? { cwd: chatCwd } : {})} />
+              <Chips snapshot={chipSnapshot} cwd={projectCwd} />
             </ComposerFoot>
           </div>
         )}
         {rows.length > 0 && (
           <div
             ref={attachList}
-            className="acpmux-omni ui-popup ui-glass ui-popup-scroll-shell"
-            // The App's popover glass, as every Popover: the list floats over the page, which blurs in place under it.
-            data-host-glass="popover"
-            data-host-glass-cover=""
-            // The omnibar's rows are the live answer to the field above (ui/popupSettle.ts).
-            data-popup-settle="results"
+            className="acpmux-omni ui-popup ui-glass ui-scroll-edge-fade"
             id="acpmux-omni"
             // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
             role="listbox"
             aria-label={t(NEW_TAB_LABELS.suggestions)}
-            tabIndex={listTakesKeys ? -1 : undefined}
-            onKeyDown={(event) => {
-              rowKeys(event);
-              if (event.defaultPrevented || event.key !== "Enter" || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              runListCommand("list.open", false);
-            }}
-            onBlur={(event) => {
-              const next = event.relatedTarget as Node | null;
-              if (!list.current?.contains(next) && !fieldElement()?.contains(next)) setFocused(false);
-            }}
           >
-            <div ref={listEdges} className="ui-popup-scroll ui-scroll-edge-fade">
-              {/* Virtual focus, as the composer's slash menu: the field keeps focus and names the row. */}
-              {rows.map((row, index) => (
-                <div
-                  key={rowKey(row)}
-                  id={`acpmux-omni-${index}`}
-                  // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
-                  role="option"
-                  tabIndex={-1}
-                  aria-selected={index === selected}
-                  className={index === selected ? "acpmux-omni-row is-selected" : "acpmux-omni-row"}
-                  // Hover only lights the row (styles.css); Return stays the keyboard's row, as on
-                  // the New Tab screen (newtab/NewTabScreen.tsx). A press still runs the row.
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    activate(row);
-                  }}
-                >
-                  <RowIcon row={row} agent={snapshot.summary?.harness ?? snapshot.catalog[0]?.id} />
-                  <span className="acpmux-omni-text">
-                    <span className="acpmux-omni-title">
-                      {row.type === "ask" && <b>{t(NEW_TAB_LABELS.ask, { agent })}: </b>}
-                      {rowTitle(row)}
-                    </span>{" "}
-                    {rowDetail(row) && <span className="acpmux-omni-detail">{rowDetail(row)}</span>}
-                  </span>
-                  <span className="acpmux-omni-action" data-popup-skip>
-                    {row.type === "ask" ? t(NEW_TAB_LABELS.ask, { agent }) : t(NEW_TAB_LABELS.rows[row.type])}
-                    {index === selected && <KeyHint keys="↩" />}
-                  </span>
-                </div>
-              ))}
-            </div>
+            {/* Virtual focus, as the composer's slash menu: the field keeps focus and names the row. */}
+            {rows.map((row, index) => (
+              <div
+                key={rowKey(row)}
+                id={`acpmux-omni-${index}`}
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+                role="option"
+                tabIndex={-1}
+                aria-selected={index === selected}
+                className={index === selected ? "acpmux-omni-row is-selected" : "acpmux-omni-row"}
+                // Hover only lights the row (styles.css); Return stays the keyboard's row, as on
+                // the New Tab screen (newtab/NewTabScreen.tsx). A press still runs the row.
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  activate(row);
+                }}
+              >
+                <RowIcon row={row} agent={snapshot.summary?.harness ?? snapshot.catalog[0]?.id} />
+                <span className="acpmux-omni-text">
+                  <span className="acpmux-omni-title">
+                    {row.type === "ask" && <b>{t(NEW_TAB_LABELS.ask, { agent })}: </b>}
+                    {rowTitle(row)}
+                  </span>{" "}
+                  {rowDetail(row) && <span className="acpmux-omni-detail">{rowDetail(row)}</span>}
+                </span>
+                <span className="acpmux-omni-action" data-popup-skip>
+                  {row.type === "ask" ? t(NEW_TAB_LABELS.ask, { agent }) : t(NEW_TAB_LABELS.rows[row.type])}
+                  {index === selected && <kbd>↵</kbd>}
+                </span>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -878,19 +1006,13 @@ export function NewTabPage({
         />
       )}
       {openFailed && (
-        <div className="acpmux-newtab-failed" role="alert">
-          <p className="acpmux-newtab-failed-message">{t(NEW_TAB_LABELS.openFailedKind[openFailed.kind])}</p>
-          <button type="button" className="acpmux-newtab-failed-retry ui-ghost" onClick={openFailed.retry}>
-            {/* retry-prompt-ok: opens the tab again: a chat sends its prompt (a paid model request), a terminal runs its command. */}
-            {t(NEW_TAB_LABELS.openRetry)}
-          </button>
-          {openFailed.detail && <ErrorDetails text={openFailed.detail} className="acpmux-newtab-failed-details" />}
-        </div>
+        <p className="acpmux-newtab-failed" role="alert">
+          {t(NEW_TAB_LABELS.openFailed)}
+        </p>
       )}
       <div className="acpmux-newtab-actions ui-ghost-row">
         <button type="button" className="acpmux-newtab-all ui-ghost" onClick={onShowAll}>
           <span>{t(NEW_TAB_LABELS.allSessions)}</span>
-          <ShortcutKeycaps shortcut={allChatsKey} />
           <span className="ui-ghost-icon" aria-hidden="true">
             <ChevronRight />
           </span>
@@ -962,7 +1084,7 @@ function RowIcon({ row, agent }: { row: OmnibarRow; agent?: string }) {
     case "workspace":
       return <WorkspaceIcon />;
     case "session":
-      return <AgentMark harness={row.harness} icon={row.sessionIcon} />;
+      return <AgentMark harness={row.harness} />;
     case "folder":
       return <FolderIcon />;
     case "command":
@@ -980,6 +1102,59 @@ function RowIcon({ row, agent }: { row: OmnibarRow; agent?: string }) {
 /// A page's favicon (cx-d0d.8), drawn as is at the row icons' size.
 function Favicon({ src }: { src: string }) {
   return <img className="acpmux-icon acpmux-favicon" src={src} alt="" width={16} height={16} draggable={false} />;
+}
+
+/// The agent's brand mark (design/agent-icons) or its harness's own icon, so a session's row says
+/// which agent it is at a glance; an agent without either draws the generic agent glyph.
+export function AgentMark({ harness }: { harness?: string }) {
+  return <BrandMark agent={harness} size={16} fallback={<KindIcon kind="agent" />} />;
+}
+
+// 16px stroke icons in currentColor, matching ComposerPickers.
+function Icon({ children }: { children: React.ReactNode }) {
+  return (
+    <svg
+      className="acpmux-icon"
+      width={16}
+      height={16}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.25}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
+
+export function KindIcon({ kind }: { kind: TabKind }) {
+  switch (kind) {
+    case "terminal":
+      return (
+        <Icon>
+          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+          <path d="m4.6 6.2 2 1.8-2 1.8M8.4 10h3" />
+        </Icon>
+      );
+    case "browser":
+      return (
+        <Icon>
+          <circle cx="8" cy="8" r="6.1" />
+          <path d="M1.9 8h12.2M8 1.9c1.7 1.7 2.5 3.7 2.5 6.1S9.7 12.4 8 14.1C6.3 12.4 5.5 10.4 5.5 8S6.3 3.6 8 1.9Z" />
+        </Icon>
+      );
+    case "agent":
+      return (
+        <Icon>
+          <path d="M8 1.9c.4 2.9 1.6 4.1 4.6 4.6-3 .5-4.2 1.7-4.6 4.6-.4-2.9-1.6-4.1-4.6-4.6 3-.5 4.2-1.7 4.6-4.6Z" />
+          <path d="M12.4 10.4c.15 1.1.6 1.55 1.7 1.7-1.1.15-1.55.6-1.7 1.7-.15-1.1-.6-1.55-1.7-1.7 1.1-.15 1.55-.6 1.7-1.7Z" />
+        </Icon>
+      );
+  }
 }
 
 /// A folder glyph (the project picker on both New Tab designs).
@@ -1011,5 +1186,3 @@ const ChevronRight = () => (
     <path d="m6.3 4.6 3.3 3.4-3.3 3.4" />
   </Icon>
 );
-
-export { AgentMark, KindIcon } from "./tabMarks";

@@ -157,15 +157,6 @@ class GitHub:
         self._request(f"/repos/{self.repository}/actions/runs/{run_id}/cancel", "POST")
 
 
-def _refused(error: BaseException) -> str:
-    """ERROR with GitHub's reason when it is an HTTP refusal (scripts/ci/github_refusal.py)."""
-    try:
-        from github_refusal import describe  # noqa: PLC0415 - a log line only; a checkout without it says less
-    except ImportError:
-        return str(error)
-    return describe(error)
-
-
 def main(env: Mapping[str, str] | None = None, *, check_only: bool = False) -> int:
     env = os.environ if env is None else env
     expected_path = env.get("SOURCE_WORKFLOW_PATHS", ".github/workflows/ci.yml")
@@ -210,7 +201,7 @@ def main(env: Mapping[str, str] | None = None, *, check_only: bool = False) -> i
                 return 1
             api.cancel(run_id)
     except Exception as error:  # noqa: BLE001 - fail open keeps CI available
-        print(f"::warning title=manual dispatch guard::{_refused(error)}", file=sys.stderr)
+        print(f"::warning title=manual dispatch guard::{error}", file=sys.stderr)
     return 0
 
 

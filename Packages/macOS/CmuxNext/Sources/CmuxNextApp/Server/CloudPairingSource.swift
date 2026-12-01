@@ -28,9 +28,9 @@ final class CloudPairingSource: ServerSource {
     /// as the signed-in user. Phase 1 pairs into the Worker's team for the
     /// session (the personal team, server.md 6.2 step 4), read from the
     /// Worker: the app's Stack team id is not a Worker team id.
-    static func app(feed: FeedService, auth: CloudAuth, cli: BundledExecutable, inner: (any ServerSource)? = nil, chiefPlaced: @escaping @MainActor () -> Void = {}) -> CloudPairingSource {
+    static func app(feed: FeedService, auth: CloudAuth, cli: BundledExecutable, chiefPlaced: @escaping @MainActor () -> Void = {}) -> CloudPairingSource {
         CloudPairingSource(
-            inner: inner ?? LocalServerSource.app(cli: cli),
+            inner: LocalServerSource.app(cli: cli),
             call: { [weak feed] path, body in
                 guard let feed else { throw FeedServiceError.signedOut }
                 return try await feed.call(path, body)
@@ -89,21 +89,21 @@ final class CloudPairingSource: ServerSource {
 
     private func lookup(_ code: String, key: String) async {
         guard let account = account() else {
-            return emit(.candidate(nil), .settled(key: key, reject: Self.signedOut))
+            return settle(key, candidate: nil, reject: Self.signedOut)
         }
         do {
             let team = try await workerTeam(account: account)
             let reply = try await call("v1/read", ["op": "server.pair.preview", "params": ["code": code]])
             guard let candidate = PairingCandidate(preview: try Self.okValue(reply), team: team) else {
-                return emit(.candidate(nil), .settled(key: key, reject: Self.text("refusal.server.pairKeyUnchecked", "The server's key could not be checked. Ask the server for a new code.")))
+                return settle(key, candidate: nil, reject: Self.text("refusal.server.pairKeyUnchecked", "The server's key could not be checked. Ask the server for a new code."))
             }
-            emit(.candidate(candidate), .settled(key: key, reject: nil))
+            settle(key, candidate: candidate, reject: nil)
         } catch let FeedServiceError.owner(code: errorCode, message: message) where errorCode != "selector.not_found" {
-            emit(.candidate(nil), .settled(key: key, reject: Self.format("refusal.server.pairFailed", "Could not add the server: %@", message)))
+            settle(key, candidate: nil, reject: Self.format("refusal.server.pairFailed", "Could not add the server: %@", message))
         } catch FeedServiceError.owner {
-            emit(.candidate(nil), .settled(key: key, reject: Self.text("refusal.server.pairNotFound", "No server is waiting with that code.")))
+            settle(key, candidate: nil, reject: Self.text("refusal.server.pairNotFound", "No server is waiting with that code."))
         } catch {
-            emit(.candidate(nil), .settled(key: key, reject: Self.reject(for: error)))
+            settle(key, candidate: nil, reject: Self.reject(for: error))
         }
     }
 
@@ -142,7 +142,7 @@ final class CloudPairingSource: ServerSource {
     }
 
     private func approve(code: String, team: String, name: String, placeChief: Bool, key: String) async {
-        guard account() != nil else { return emit(.settled(key: key, reject: Self.signedOut)) }
+        guard account() != nil else { return sink?(.settled(key: key, reject: Self.signedOut)) ?? () }
         let body: [String: Any] = [
             "op": "server.pair.approve",
             "params": ["code": code, "team": team, "name": name],
@@ -158,14 +158,14 @@ final class CloudPairingSource: ServerSource {
             if placeChief {
                 // The server is added either way; a Chief that could not move says so.
                 if let reject = await self.placeChief(host: host, install: value?["install"] as? String, key: key) {
-                    return emit(.settled(key: key, reject: reject))
+                    return sink?(.settled(key: key, reject: reject)) ?? ()
                 }
             }
-            emit(.settled(key: key, reject: nil))
+            sink?(.settled(key: key, reject: nil))
         } catch let FeedServiceError.owner(_, message) {
-            emit(.settled(key: key, reject: Self.format("refusal.server.pairFailed", "Could not add the server: %@", message)))
+            sink?(.settled(key: key, reject: Self.format("refusal.server.pairFailed", "Could not add the server: %@", message)))
         } catch {
-            emit(.settled(key: key, reject: Self.reject(for: error)))
+            sink?(.settled(key: key, reject: Self.reject(for: error)))
         }
     }
 
@@ -174,11 +174,11 @@ final class CloudPairingSource: ServerSource {
         let body: [String: Any] = ["op": "server.revoke", "params": ["host": host], "idempotency_key": key, "origin": "user"]
         do {
             _ = try Self.okValue(try await call("v1/ops", body))
-            emit(.settled(key: key, reject: nil))
+            sink?(.settled(key: key, reject: nil))
         } catch let FeedServiceError.owner(_, message) {
-            emit(.settled(key: key, reject: Self.format("refusal.server.revokeFailed", "Could not revoke access: %@", message)))
+            sink?(.settled(key: key, reject: Self.format("refusal.server.revokeFailed", "Could not revoke access: %@", message)))
         } catch {
-            emit(.settled(key: key, reject: Self.reject(for: error)))
+            sink?(.settled(key: key, reject: Self.reject(for: error)))
         }
     }
 
@@ -204,7 +204,8 @@ final class CloudPairingSource: ServerSource {
         run("chief-status") { [weak self] in
             guard let self else { return }
             let status = try? await CloudChiefStatus.read(call: call)
-            emit(.chief(status ?? nil))
+            guard !Task.isCancelled else { return }
+            sink?(.chief(status ?? nil))
         }
     }
 
@@ -229,10 +230,9 @@ final class CloudPairingSource: ServerSource {
         return text("refusal.server.pairUnreachable", "Could not reach cmux. Check the connection and try again.")
     }
 
-    /// A request stop() cancelled is the stopped session's: it never reaches a later start()'s sink.
-    private func emit(_ events: ServerSourceEvent...) {
-        guard !Task.isCancelled else { return }
-        for event in events { sink?(event) }
+    private func settle(_ key: String, candidate: PairingCandidate?, reject: String?) {
+        sink?(.candidate(candidate))
+        sink?(.settled(key: key, reject: reject))
     }
 
     private static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {

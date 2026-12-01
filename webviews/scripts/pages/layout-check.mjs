@@ -47,13 +47,6 @@ const VIEWS = [
     chips: ".history-chips",
   },
   {
-    name: "stash",
-    path: "/stash/?mock",
-    ready: ".stash-row",
-    fit: ".stash-header *, .stash-row, .stash-row *",
-    title: ".stash-title",
-  },
-  {
     name: "apps-grid",
     path: "/apps/?mock",
     ready: ".apps-card",
@@ -70,13 +63,13 @@ const VIEWS = [
   {
     name: "apps-split",
     path: "/apps/?mock#/discover?layout=split&app=cmux.github-prs",
-    ready: ".apps-listing-name",
+    ready: ".apps-detail-name",
     fit: ".apps-split *",
   },
   {
     name: "apps-detail",
     path: "/apps/?mock#/discover?app=acme.caffeinate",
-    ready: ".apps-listing-name",
+    ready: ".apps-detail-name",
     fit: ".apps-detail-body *",
   },
   {

@@ -4,18 +4,14 @@
 // with appearance.borders none. The composer's
 // fill, the New Tab box's and the chat composer's alike, is no longer a gray slab darker than the
 // page ("same bg kinda weird"; Leo 10-14): in a light theme it is the page lifted toward white,
-// lighter than the page; in a dark theme a small step lighter than the page. Both are solid. The New
-// Tab box's drop shadow is the popups' --elevation-2, as the chat composer's material depth is (one
-// material family, Leo 2026-11-21; before, --elevation-1 in a light theme and none in a dark one,
-// cg-design-judge 10-14). The chat composer is the shared glass material (glass.css, "GLASS
-// MATERIAL"; Leo 2026-11-05 on the Dock: "the glass is a pretty big deal"), whose depth shows over a
-// wallpaper in a dark theme too.
+// lighter than the page; in a dark theme a small step lighter than the page. Both are solid. Their
+// drop shadow is the shared --elevation-1 in a light theme and none in a dark one, where it shows
+// nothing (cg-design-judge, 10-14).
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { focusByKey } from "./support/focusByKey";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -66,14 +62,10 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
         root.colorScheme = theme;
         document.documentElement.dataset.theme = theme;
         root.setProperty("--cmux-surface-solid", `rgb(${page.join(", ")})`);
-        root.setProperty("--agent-text", theme === "dark" ? "rgb(236, 236, 236)" : "rgb(20, 20, 20)");
-        root.setProperty("--agent-page-bg", "transparent");
-        root.setProperty("--agent-accent", "rgb(0, 122, 255)");
-        // The card's ring eases on box-shadow (composerStates.css, HOVER GLASS RING): these reads
-        // judge the looks a state comes to rest in, so the eases run in no time, as the host's
-        // zero motion tokens run them.
-        root.setProperty("--agent-motion-in", "0ms");
-        root.setProperty("--agent-motion-out", "0ms");
+        const shell = (document.querySelector(".acpmux-shell") as HTMLElement).style;
+        shell.setProperty("--agent-text", theme === "dark" ? "rgb(236, 236, 236)" : "rgb(20, 20, 20)");
+        shell.setProperty("--agent-page-bg", "transparent");
+        shell.setProperty("--agent-accent", "rgb(0, 122, 255)");
       },
       { page: pages[theme], theme },
     );
@@ -101,26 +93,21 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
         }
       }
       entries.push(shadow.slice(start));
-      return (
-        entries
-          .filter((entry) => /\binset\b/.test(entry))
-          .map((entry) => {
-            const lengths = [...entry.replace(/\([^)]*\)/g, "").matchAll(/(-?[\d.]+)px/g)].map((match) =>
-              Number(match[1]),
-            );
-            const color = entry.match(/(?:rgba?|color)\([^)]*\)/)?.[0] ?? "transparent";
-            const numbers = [...color.matchAll(/-?[\d.]+(?:e-?\d+)?/g)].map((match) => Number(match[0]));
-            let rgba: [number, number, number, number] = [0, 0, 0, 0];
-            if (color.startsWith("color(")) rgba = [numbers[0], numbers[1], numbers[2], numbers[3] ?? 1];
-            else if (color.startsWith("rgb"))
-              rgba = [numbers[0] / 255, numbers[1] / 255, numbers[2] / 255, numbers[3] ?? 1];
-            return { spread: lengths[3] ?? 0, blur: lengths[2] ?? 0, rgba };
-          })
-          // A rim is a crisp ring; the glass material's blurred highlights (glass.css, "GLASS MATERIAL")
-          // are soft light with a spread, not a rim.
-          .filter(({ spread, blur }) => spread !== 0 && blur === 0)
-          .map(({ spread, rgba }) => ({ spread, rgba }))
-      );
+      return entries
+        .filter((entry) => /\binset\b/.test(entry))
+        .map((entry) => {
+          const lengths = [...entry.replace(/\([^)]*\)/g, "").matchAll(/(-?[\d.]+)px/g)].map((match) =>
+            Number(match[1]),
+          );
+          const color = entry.match(/(?:rgba?|color)\([^)]*\)/)?.[0] ?? "transparent";
+          const numbers = [...color.matchAll(/-?[\d.]+(?:e-?\d+)?/g)].map((match) => Number(match[0]));
+          let rgba: [number, number, number, number] = [0, 0, 0, 0];
+          if (color.startsWith("color(")) rgba = [numbers[0], numbers[1], numbers[2], numbers[3] ?? 1];
+          else if (color.startsWith("rgb"))
+            rgba = [numbers[0] / 255, numbers[1] / 255, numbers[2] / 255, numbers[3] ?? 1];
+          return { spread: lengths[3] ?? 0, rgba };
+        })
+        .filter(({ spread }) => spread !== 0);
     }, id);
   }
 
@@ -160,7 +147,7 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
           expect(rest.length, "the box draws a rim").toBe(1);
           expect(rest[0].spread * scale, "rest rim in device px").toBe(1);
           expect(rest[0].rgba[3], "the rim's color parsed and shows").toBeGreaterThan(0);
-          await focusByKey(page, `#${field}`);
+          await page.focus(`#${field}`);
           const focused = await rims(page, box);
           // No focus ring: the same one rim at the same width, its tone a step brighter.
           expect(focused.length, "focus draws one rim").toBe(1);
@@ -176,7 +163,7 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
     test(`${box}: focused, the rim still clears with appearance.borders none`, async () => {
       const page = await open(2);
       await page.evaluate(() => document.documentElement.setAttribute("data-borders", "none"));
-      await focusByKey(page, `#${field}`);
+      await page.focus(`#${field}`);
       for (const { rgba } of await rims(page, box))
         expect(rgba[3], `${box} focused rim alpha with borders none`).toBe(0);
       await page.close();
@@ -187,7 +174,7 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
       const page = await open(2);
       await page.emulateMedia({ contrast: "more" });
       const rest = await rims(page, box);
-      await focusByKey(page, `#${field}`);
+      await page.focus(`#${field}`);
       const focused = await rims(page, box);
       const width = await page.evaluate(() =>
         parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--cmux-focus-ring-width")),
@@ -214,7 +201,7 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
           stripRim: getComputedStyle(document.getElementById("strip")!).boxShadow,
         }));
       const rest = await edge();
-      await focusByKey(page, "#strip-composer-field");
+      await page.focus("#strip-composer-field");
       const focused = await edge();
       expect(focused.layer, "no rim layer round the strip").toBe("none");
       expect(focused.stripRim, "the strip draws no rim").toBe("none");
@@ -233,7 +220,7 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
           card: getComputedStyle(document.getElementById("queue-composer")!, "::before").boxShadow,
         }));
       const rest = await edges();
-      await focusByKey(page, "#queue-composer-field");
+      await page.focus("#queue-composer-field");
       const focused = await edges();
       expect(tone(focused.queue), "the queue's edge takes the focused tone").not.toBe(tone(rest.queue));
       expect(tone(focused.queue), "the queue and the card draw one tone").toBe(tone(focused.card));
@@ -299,87 +286,20 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
     await page.close();
   });
 
-  for (const theme of ["dark", "light"] as const)
-    test(`${theme}: suggestions resolve the composer's surface in every background mode`, async () => {
-      const page = await open(2, theme);
-      try {
-        // The page's tree: New Tab's composer sits in `.nt-screen`, whose rule gives the box and the
-        // suggestions one rim hairline (`--cmux-hairline` over the composer zoom, newtab/screen.css;
-        // CMUX-652). The harness draws the composer bare, so it moves under a screen as the page has it.
-        await page.evaluate(() => {
-          const composer = document.getElementById("newtab")!.closest(".nt-composer")!;
-          const screen = document.createElement("div");
-          screen.className = "nt-screen";
-          composer.replaceWith(screen);
-          screen.append(composer);
-        });
-        for (const seeThrough of [false, true])
-          for (const [glass, lens] of [
-            ["plain", false],
-            ["lens", false],
-            ["lens", true],
-            ["spectrum", true],
-          ] as const)
-            for (const reduced of [false, true])
-              for (const borders of ["all", "none"]) {
-                await page.evaluate(
-                  ({ seeThrough, glass, lens, reduced, borders }) => {
-                    const root = document.documentElement;
-                    root.toggleAttribute("data-cmux-see-through", seeThrough);
-                    root.toggleAttribute("data-reduce-transparency", reduced);
-                    root.toggleAttribute("data-glass-lens", lens);
-                    root.dataset.glass = glass;
-                    root.dataset.borders = borders;
-                  },
-                  { seeThrough, glass, lens, reduced, borders },
-                );
-                for (const focused of [false, true]) {
-                  if (focused) await page.focus("#newtab-field");
-                  else await page.locator("#newtab-field").evaluate((field) => (field as HTMLElement).blur());
-                  const surfaces = await page.evaluate(() => {
-                    const properties = [
-                      "--acpmux-composer-solid",
-                      "--acpmux-composer-shadow",
-                      "--acpmux-card-ring",
-                      "--glass-tint",
-                      "--glass-backdrop",
-                      "--glass-opaque",
-                      "--glass-edge",
-                      "--glass-elevation",
-                      "background-color",
-                      "background-image",
-                      "backdrop-filter",
-                      "border-color",
-                      "border-width",
-                      "box-shadow",
-                      "opacity",
-                    ];
-                    return ["newtab", "popover"].map((id) => {
-                      const element = document.getElementById(id)!;
-                      const style = getComputedStyle(element);
-                      const found = Object.fromEntries(
-                        properties.map((property) => [property, style.getPropertyValue(property).trim()]),
-                      );
-                      // The ring as drawn: its raw text differs where the suggestions keep one device pixel
-                      // through the composer's zoom (screen.css: calc(var(--nt-device-hairline) / zoom)).
-                      const probe = document.createElement("div");
-                      probe.style.boxShadow = "var(--acpmux-card-ring)";
-                      element.append(probe);
-                      found["--acpmux-card-ring"] = getComputedStyle(probe).boxShadow;
-                      probe.remove();
-                      return found;
-                    });
-                  });
-                  const where = JSON.stringify({ theme, seeThrough, glass, lens, reduced, borders, focused });
-                  expect(surfaces[0]?.["--glass-tint"], where).toBeTruthy();
-                  expect(surfaces[0]?.["--glass-opaque"], where).toBeTruthy();
-                  expect(surfaces[1], where).toEqual(surfaces[0]);
-                }
-              }
-      } finally {
-        await page.close();
-      }
-    });
+  // Every pane popup is liquid glass (ui/popupSurface.css): frosted glass under the lens and under
+  // plain glass alike (Leo: glass, never opaque); only Reduce Transparency makes it solid.
+  test("the New Tab suggestions popover is glass, as every pane popup", async () => {
+    const page = await open(2, "light");
+    await page.evaluate(() => document.documentElement.style.setProperty("--cmux-popup-surface", "rgb(201, 202, 203)"));
+    const glass = await fill(page, "popover");
+    expect(glass.image, "no composer tint over it").toBe("none");
+    expect(glass.rgba?.[3], "the lens's popup is glass, never opaque").toBeLessThan(1);
+    await page.evaluate(() => document.documentElement.setAttribute("data-glass", "plain"));
+    const { rgba, image } = await fill(page, "popover");
+    expect(image, "no composer tint over it").toBe("none");
+    expect(rgba?.[3], "plain glass is glass too, never opaque").toBeLessThan(1);
+    await page.close();
+  });
 
   for (const theme of ["dark", "light"] as const) {
     // Both are the composer's glass on every window (the chat card since #23477, 2026-10-21; the New
@@ -415,14 +335,10 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
     });
   }
   for (const theme of ["dark", "light"] as const) {
-    // One material family (Leo 2026-11-21: "our shitty multi layer glass + web view"): New Tab's box and the
-    // chat composer cast the popups' one drop, --elevation-2, in both themes. Before: New Tab --elevation-1
-    // in light and none in dark, the chat composer a two-step depth of its own.
-    test(`${theme}: New Tab and the chat composer cast the popups' --elevation-2`, async () => {
+    test(`${theme}: the composers cast ${theme === "light" ? "--elevation-1" : "no shadow"}`, async () => {
       const page = await open(2, theme);
       const result = await page.evaluate(() => {
-        // The drop layers of a computed box-shadow (inset rims and the hover band's transparent rings
-        // at rest left out), and --elevation-1's own.
+        // The drop layers of a computed box-shadow (inset rims left out), and --elevation-1's own.
         const drops = (shadow: string) => {
           const entries: string[] = [];
           let depth = 0;
@@ -437,25 +353,23 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
             }
           }
           entries.push(shadow.slice(start).trim());
-          return entries.filter(
-            (entry) =>
-              entry !== "none" && !/\binset\b/.test(entry) && !/^rgba\(0, 0, 0, 0\) 0px 0px 0px [\d.]+px$/.test(entry),
-          );
+          return entries.filter((entry) => entry !== "none" && !/\binset\b/.test(entry));
         };
         const probe = document.createElement("div");
-        probe.style.boxShadow = "var(--elevation-2)";
+        probe.style.boxShadow = "var(--elevation-1)";
         document.body.append(probe);
         const elevation = drops(getComputedStyle(probe).boxShadow);
-        probe.style.boxShadow = "var(--glass-material-depth-composer)";
-        const depth = drops(getComputedStyle(probe).boxShadow);
         probe.remove();
         const of = (id: string) => drops(getComputedStyle(document.getElementById(id)!).boxShadow);
-        return { elevation, depth, newtab: of("newtab"), composer: of("composer") };
+        return { elevation, newtab: of("newtab"), composer: of("composer") };
       });
-      expect(result.elevation.length, "--elevation-2 resolves").toBe(1);
-      expect(result.newtab, "newtab casts --elevation-2").toEqual(result.elevation);
-      expect(result.depth, "the composer's depth is --elevation-2").toEqual(result.elevation);
-      expect(result.composer, "the chat composer casts --elevation-2").toEqual(result.elevation);
+      expect(result.elevation.length, "--elevation-1 resolves").toBe(1);
+      for (const id of ["newtab", "composer"] as const) {
+        if (theme === "light") expect(result[id], `${id} casts --elevation-1`).toEqual(result.elevation);
+        else
+          for (const layer of result[id])
+            expect(layer, `${id} casts no visible shadow`).toMatch(/^(?:rgba\(0, 0, 0, 0\)|transparent)|0px 0px 0px/);
+      }
       await page.close();
     });
   }

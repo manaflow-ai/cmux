@@ -3,7 +3,6 @@ import CmuxNextActions
 import CmuxNextPalette
 import CmuxNextCompat
 import CmuxNextFilesUI
-import CmuxNextWindowRules
 
 /// The matches of one Find in Directory search as a palette page: one row
 /// per matching line, filtered by the palette's matcher on the line, the
@@ -21,7 +20,7 @@ enum FindInDirectoryPage {
         }
         return PalettePageSpec(id: "findInDirectory.results", title: query,
                                placeholder: (root as NSString).abbreviatingWithTildeInPath,
-                               symbol: "doc.text.magnifyingglass", providers: [provider])
+                               symbol: "folder.badge.magnifyingglass", providers: [provider])
     }
 
     static func items(for outcome: RipgrepSearch.Outcome, effects: any FileExplorerEffects,
@@ -53,7 +52,7 @@ enum FindInDirectoryPage {
             PaletteCommand(id: "copyRelativePath", title: FindInDirectoryStrings.copyRelativePath, symbol: "doc.on.doc",
                            effect: .perform { copy(match.relativePath) }),
             PaletteCommand(id: "insertPath", title: FindInDirectoryStrings.insertPath, symbol: "text.insert",
-                           effect: .perform { if let quoted = WindowRules().shellQuoted(match.path) { insert(quoted) } }),
+                           effect: .perform { insert(TerminalHandlers.shellQuoted(match.path)) }),
         ]
         return PaletteItem(
             id: "\(match.path):\(match.line):\(match.column)", title: match.preview, subtitle: location,
@@ -71,7 +70,7 @@ enum FindInDirectoryPage {
 
 enum FindInDirectoryStrings {
     private static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "FindInDirectory", bundle: .module.inAppLanguage)
+        String(localized: key, defaultValue: value, table: "FindInDirectory", bundle: .module)
     }
 
     static var open: String { text("findInDirectory.open", "Open in Default Editor") }

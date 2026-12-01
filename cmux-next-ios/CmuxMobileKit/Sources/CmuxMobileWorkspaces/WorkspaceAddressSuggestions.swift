@@ -1,6 +1,5 @@
 #if os(iOS)
 import CmuxMobileDesign
-import CmuxSpinner
 import CmuxTabsKit
 import SwiftUI
 
@@ -52,20 +51,20 @@ public struct WorkspaceAddressSuggestions: View {
                             .frame(width: 24, height: 24)
                             .foregroundStyle(theme.colors.secondaryLabel)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(hit.title).font(.body.weight(.semibold)).lineLimit(1)
+                            Text(hit.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
                                 .foregroundStyle(theme.colors.label)
                             if let subtitle = hit.subtitle, !subtitle.isEmpty {
-                                Text(subtitle).font(.footnote).lineLimit(1)
+                                Text(subtitle).font(.system(size: 13)).lineLimit(1)
                                     .foregroundStyle(theme.colors.secondaryLabel)
                             }
                         }
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 16)
-                    .frame(minHeight: 57)
+                    .frame(height: 57)
                     .contentShape(.rect)
                 }
-                .buttonStyle(.cmuxPressFill)
+                .buttonStyle(.plain)
                 .padding(.horizontal, 16)
                 .accessibilityIdentifier("address.otherWorkspace.\(hit.id)")
             }
@@ -74,10 +73,10 @@ public struct WorkspaceAddressSuggestions: View {
 
     private func header(_ title: String) -> some View {
         Text(title)
-            .font(.subheadline.weight(.semibold))
+            .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(theme.colors.secondaryLabel)
             .padding(.horizontal, 32)
-            .frame(minHeight: 40, alignment: .bottomLeading)
+            .frame(height: 40, alignment: .bottomLeading)
             .padding(.bottom, 4)
             .accessibilityAddTraits(.isHeader)
     }
@@ -86,10 +85,10 @@ public struct WorkspaceAddressSuggestions: View {
         let text = editing.query.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 0) {
             Text("New Tab")
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(theme.colors.secondaryLabel)
                 .padding(.horizontal, 32)
-                .frame(minHeight: 40, alignment: .bottomLeading)
+                .frame(height: 40, alignment: .bottomLeading)
                 .padding(.bottom, 4)
                 .accessibilityAddTraits(.isHeader)
             Button {
@@ -102,18 +101,18 @@ public struct WorkspaceAddressSuggestions: View {
                         .foregroundStyle(theme.colors.secondaryLabel)
                         .frame(width: 30)
                         .padding(.leading, 3)
-                    Text(text).font(.body).lineLimit(1)
+                    Text(text).font(.system(size: 17)).lineLimit(1)
                         .foregroundStyle(theme.colors.label)
                         .padding(.leading, 15)
                     Spacer(minLength: 0)
                     if source.pendingTabTitle == WorkspaceTabsSource.openAddressTitle {
-                        CmuxSpinner().padding(.trailing, 4)
+                        ProgressView().padding(.trailing, 4)
                     }
                 }
-                .frame(minHeight: 52)
+                .frame(height: 52)
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.plain)
             .padding(.horizontal, 16)
             .disabled(source.pendingTabTitle != nil)
             .accessibilityLabel(Text("\(WorkspaceTabsSource.openAddressTitle): \(text)"))

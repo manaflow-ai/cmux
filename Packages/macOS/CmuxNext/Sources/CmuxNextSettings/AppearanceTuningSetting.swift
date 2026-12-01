@@ -6,11 +6,15 @@ public import CmuxNextDesign
 /// (`appearance.experimentalControls`): the gate decides whether the app
 /// applies them to the window tint, while these keys hold the values.
 public struct AppearanceTuningSetting: Sendable {
-    // Each axis's path, range and default are generated from schemas/settings/source/appearance.json.
+    public static let glassTransparencyPath = ["appearance", "glassTransparency"]
+    public static let huePath = ["appearance", "hue"]
+    public static let saturationPath = ["appearance", "saturation"]
 
-    /// The values when no axis is set.
-    public static let fallback = AppearanceTuning(glassTransparency: glassTransparencyDefault, hue: hueDefault,
-                                                  saturation: saturationDefault)
+    public static let glassTransparencyRange: ClosedRange<Double> = 0...1
+    public static let hueRange: ClosedRange<Double> = 0...1
+    public static let saturationRange: ClosedRange<Double> = 0...2
+
+    public static let fallback = AppearanceTuning.identity
 
     public init() {}
 

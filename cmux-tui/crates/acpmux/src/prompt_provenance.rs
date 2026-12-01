@@ -11,19 +11,7 @@
 //! checked and signed by `_acpmux/app_reply` (`server/app_reply.rs`) and sent by the app as the
 //! replying chat's cmux agent message, which the daemon's pump delivers here.
 //! A queued prompt keeps it, across a restart too (`queue.rs`); an edit of a waiting prompt
-//! (`_acpmux/queue_edit`) keeps it and names its editor (`editedBy`).
-//!
-//! Who sent a prompt is kept apart from what it claims (Leo, 2026-11-05: "why is it sending it as
-//! if it were me?"): `verified` says whether the daemon bound the sender (a caller-proven session,
-//! the hub's own prompt) or the sender only named itself; `transport` is how it came (`unix`,
-//! `app`, `web`, `peer`, `trigger`); `claimed` holds labels it gave that prove nothing (`cliHost`,
-//! `fromHarness`). No label or environment variable makes a prompt the person's: a connection
-//! that proved the person (`hub/person.rs`), an authenticated paired client, a peer attesting its
-//! own proven connection, or the owner's own terminal send (a plain unix connection with no caller
-//! token that claims no sender, harness or relay, `server/requests.rs` `owner_terminal`). Any
-//! other prompt naming no sender is `unverified` ([`unverified`]), and the person's own record
-//! says `_meta.origin` ([`ORIGIN`]).
-//! What a prompt may do (permissions, approvals) is decided elsewhere and never from these.
+//! (`_acpmux/queue_edit`) drops it: the person rewrote the prompt.
 //!
 //! The hub sets two more kinds itself, never taken from a client: `{kind: "offer_result",
 //! offerId, childSessionId, title}` on the prompt that brings a suggested task's first reply
@@ -220,48 +208,7 @@ pub fn offer_result(offer_id: &str, child_session_id: &str, title: &str) -> Valu
 /// (`hub/person.rs` (a), `server/requests.rs`). Never for the person, nor a prompt to the sender
 /// itself. `from` is the sender's session id, so the receiver's transcript opens its chat.
 pub fn session_message(from: &str, from_name: &str, to: &str) -> Value {
-    json!({"kind": "session_message", "from": from, "fromName": from_name, "to": to, VERIFIED: true})
-}
-
-/// On a [`session_message`]: the Claude Code subagent in the sending session that sent it,
-/// `{id, type}` (`cli/sender.rs` `SUBAGENT_ENV`, marked by acpmux's Bash hook). The session is
-/// still the one its caller token proves (`from`, `verified`); this says only which of its
-/// agents, so the receiver knows its reply reaches that subagent through the send it answers,
-/// and a later `acpmux send` to the session reaches the lead.
-pub const FROM_SUBAGENT: &str = "fromSubagent";
-
-/// `provenance` (a [`session_message`] the daemon bound to the caller's proven session) with the
-/// subagent the send named (`_meta.acpmux.callerSubagent`), when well formed; else unchanged.
-pub fn with_subagent(mut provenance: Value, params: &Value) -> Value {
-    if provenance.get("kind").and_then(Value::as_str) != Some("session_message") {
-        return provenance;
-    }
-    let Some(sub) = subagent_of(params) else { return provenance };
-    provenance.set(FROM_SUBAGENT, sub);
-    provenance
-}
-
-/// Set beside [`FROM_SUBAGENT`] when the subagent's message starts a turn of a lane of its own
-/// lead: that turn's answer reaches the subagent (`hub/lane_report_subagents.rs`).
-pub const SUBAGENT_GETS_REPLY: &str = "subagentGetsReply";
-
-/// `provenance` marked [`SUBAGENT_GETS_REPLY`] when it names a subagent ([`FROM_SUBAGENT`]).
-pub fn subagent_gets_reply(mut provenance: Value) -> Value {
-    if provenance.get(FROM_SUBAGENT).is_some() {
-        provenance.set(SUBAGENT_GETS_REPLY, json!(true));
-    }
-    provenance
-}
-
-/// The subagent a send names (`_meta.acpmux.callerSubagent`), `{id, type}`, when both are plain
-/// words (`cli::sender::subagent_word`).
-pub fn subagent_of(params: &Value) -> Option<Value> {
-    let sub = params.pointer("/_meta/acpmux/callerSubagent")?;
-    let word = |key: &str| {
-        sub.get(key).and_then(Value::as_str).filter(|w| crate::cli::sender::subagent_word(w))
-    };
-    let (id, kind) = (word("id")?, word("type")?);
-    Some(json!({"id": id, "type": kind}))
+    json!({"kind": "session_message", "from": from, "fromName": from_name, "to": to})
 }
 
 /// On a session a Chief host made for one of its turns (optchat-chief `acpmux::turn_tags`): the
@@ -317,7 +264,8 @@ pub fn task_result(from: &str, from_name: &str, to: &str, task_id: &str, state: 
     json!({"kind": "task_result", "from": from, "fromName": from_name, "to": to, "taskId": task_id, "state": state})
 }
 
-pub use crate::provenance_keys::{NAMED_SENDER, NOTICE_KIND, VERIFIED};
+/// What `from` says in [`named_sender`]: the sender named itself and is no address here.
+pub const NAMED_SENDER: &str = "fromAgent";
 
 /// The provenance of a prompt whose sender named itself (`_meta.acpmux.fromAgent`) with no
 /// provenance and no caller proof here: `acpmux send --from NAME`, `ACPMUX_FROM`, a peer daemon
@@ -325,116 +273,11 @@ pub use crate::provenance_keys::{NAMED_SENDER, NOTICE_KIND, VERIFIED};
 /// agent's message, never the person's own: the transcript draws its sender's
 /// chip, found by name (`from` opens no chat, as a person at a shell's `cli` does not).
 pub fn named_sender(name: &str, to: &str) -> Value {
-    json!({"kind": "agent_message", "from": NAMED_SENDER, "fromName": name, "to": to, VERIFIED: false})
+    json!({"kind": "agent_message", "from": NAMED_SENDER, "fromName": name, "to": to})
 }
 
-/// How the prompt reached this daemon, as the daemon saw it: `unix` (the socket, any local
-/// process of the user), `app` (the app's own connection), `web`, `peer`, `carrier`, `trigger`.
-pub const TRANSPORT: &str = "transport";
-/// Labels a sender gave about itself that prove nothing (`cliHost`, `fromHarness`): kept apart
-/// from who the daemon knows sent it.
-pub const CLAIMED: &str = "claimed";
-
-/// The provenance kind of a prompt no proof attributes: not the proven person's (the app's own
-/// connection, a paired device, the owner's own terminal send), and naming no sender. A local
-/// process that claims a harness or relay, or holds a caller token it could not prove, may send
-/// it, so it is shown as an unknown sender, never as the person (Leo, 2026-11-05: "why is it
-/// sending it as if it were me?").
-pub const UNVERIFIED_KIND: &str = "unverified";
-
-/// Who started a handoff whose start is not the proven person's (`hub/handoff/ops.rs`): its
-/// first prompt is [`unverified`], over `transport`.
-#[derive(Clone, Copy, Debug)]
-pub struct HandoffSender {
-    pub transport: &'static str,
-}
-
-/// The provenance of a prompt no proof attributes ([`UNVERIFIED_KIND`]), with the transport it
-/// came over and the labels it claimed.
-pub fn unverified(to: &str, transport: &str, claimed: Map<String, Value>) -> Value {
-    let mut out = json!({"kind": UNVERIFIED_KIND, "to": to, TRANSPORT: transport, VERIFIED: false});
-    if !claimed.is_empty() {
-        out.set(CLAIMED, Value::Object(claimed));
-    }
-    out
-}
-
-/// `provenance` with labels its sender claimed ([`CLAIMED`]), beside any it had.
-pub fn with_claimed<'a>(
-    mut provenance: Value,
-    labels: impl IntoIterator<Item = (&'a str, String)>,
-) -> Value {
-    if let Some(fields) = provenance.as_object_mut() {
-        let claimed = fields.entry(CLAIMED).or_insert_with(|| json!({}));
-        if let Some(claimed) = claimed.as_object_mut() {
-            for (key, value) in labels {
-                claimed.insert(key.to_owned(), json!(value));
-            }
-        }
-    }
-    provenance
-}
-
-/// `provenance` with `verified` false unless the daemon set it, and the transport it came over.
-pub fn observed(mut provenance: Value, transport: &str) -> Value {
-    if let Some(fields) = provenance.as_object_mut() {
-        fields.entry(VERIFIED).or_insert(json!(false));
-        fields.entry(TRANSPORT).or_insert(json!(transport));
-    }
-    provenance
-}
-
-/// Who edited a waiting prompt (`hub/queue_edit.rs`): `{actor: "owner"}`, or `{actor: "person",
-/// id}` for another person (`author.rs`). The prompt keeps its sender's provenance; this says
-/// only who changed the words, and authorizes nothing.
-pub const EDITED_BY: &str = "editedBy";
-
-/// `provenance` with its editor ([`EDITED_BY`]) for `editor` (`author::Editor`).
-pub fn edited_by(mut provenance: Value, editor: crate::author::Editor<'_>) -> Value {
-    let by = match editor {
-        Some(Some(id)) => json!({"actor": "person", "id": id}),
-        Some(None) => json!({"actor": "owner"}),
-        None => return provenance,
-    };
-    if let Some(fields) = provenance.as_object_mut() {
-        fields.insert(EDITED_BY.to_owned(), by);
-    }
-    provenance
-}
-
-/// Whether `provenance` is [`UNVERIFIED_KIND`]: no one's for sure. It is never the person's (no
-/// protected hold goes on for it, `hub/turns.rs`, and the apps draw no person's bubble), and it names
-/// no other sender either, so what acpmux does for an unnamed prompt's activity (the person's
-/// presence, the CLI host on its record, a withdraw's refusal) stays as it was.
-pub fn is_unverified(provenance: Option<&Value>) -> bool {
-    provenance.and_then(|p| p.get("kind")).and_then(Value::as_str) == Some(UNVERIFIED_KIND)
-}
-
-/// Who passed the prompt on to this daemon when its sender is elsewhere: `{actor: "peer"}` and the
-/// peer's `via` (`server/remote_guard.rs` `mark_forwarded`) for a prompt a peer daemon forwarded.
-/// Kept beside the original sender, never in its place, and it authorizes nothing.
-pub const FORWARDED_BY: &str = "forwardedBy";
-
-/// `provenance` with the peer that forwarded it ([`FORWARDED_BY`]); `via` is the peer's word for
-/// where it came from there (`web`, `app`, `device`), kept as a claim.
-pub fn forwarded_by_peer(mut provenance: Value, via: Option<&str>) -> Value {
-    let mut by = json!({"actor": "peer"});
-    if let Some(via) = via.filter(|v| !v.is_empty() && v.len() <= MAX_FIELD_BYTES) {
-        by.set("via", json!(via));
-    }
-    if let Some(fields) = provenance.as_object_mut() {
-        fields.insert(FORWARDED_BY.to_owned(), by);
-    }
-    provenance
-}
-
-/// On a `user_message` or `queued` record with no provenance: the daemon admitted the prompt as
-/// the proven person's (`_meta.origin`). A record with neither predates it and is shown as
-/// unverified, never as the person.
-pub const ORIGIN: &str = "origin";
-
-/// A peer-carried proof that the originating connection was a verified person.
-pub const PERSON_VERIFIED: &str = "personVerified";
+/// The provenance kind of a tool's notice ([`notice`]).
+pub const NOTICE_KIND: &str = "notice";
 /// Longest notice title, in characters.
 pub const MAX_NOTICE_TITLE_CHARS: usize = 200;
 /// Most links one notice carries.
@@ -650,19 +493,6 @@ pub fn cli_host(params: &Value) -> Option<&str> {
     fits.then_some(host)
 }
 
-/// Whether a `user_message` record is a prompt the person typed. [`marked`] gives every prompt the
-/// daemon cannot attribute to the proven person a `_meta.provenance` (another agent's message, a
-/// notice, a task's result, a trigger, `unverified`), so one with a provenance is someone else's;
-/// so is a line Claude Code queued by itself (`adopt_replay.rs` `harness_queued`) that an adopted
-/// chat recorded without one.
-pub fn persons_prompt_record(msg: &Value) -> bool {
-    if msg.pointer("/_meta/provenance").is_some_and(|p| !p.is_null()) {
-        return false;
-    }
-    let text = msg.get("text").and_then(Value::as_str).unwrap_or_default();
-    !crate::adopt_replay::harness_queued(text)
-}
-
 /// The durable copy of a session-to-session message a prompt's in-memory provenance carries
 /// (`hub/message_events.rs`). A record keeps it as `_meta._acpmuxMessage`, beside
 /// `_meta.provenance` and never inside it, so the provenance a client reads stays the sender's.
@@ -671,23 +501,15 @@ pub const MESSAGE_META: &str = "_acpmuxMessage";
 /// `record` with `_meta.provenance` when the prompt has one (a `user_message` or `queued`). Its
 /// message copies (its own, and each joined message's in a digest) go to `_meta._acpmuxMessage`.
 pub fn marked(mut record: Value, provenance: Option<&Value>) -> Value {
-    let Some(fields) = record.as_object_mut() else { return record };
-    let Some(p) = provenance else {
-        // Every prompt the daemon cannot attribute to the proven person carries a provenance
-        // (`unverified` at the least), so one without is the person's: say so positively.
-        let meta = fields.entry("_meta").or_insert_with(|| json!({}));
-        if let Some(meta) = meta.as_object_mut() {
-            meta.insert(ORIGIN.to_owned(), json!({"actor": "person", VERIFIED: true}));
+    if let (Some(p), Some(fields)) = (provenance, record.as_object_mut()) {
+        let mut p = p.clone();
+        let messages = take_message_meta(&mut p);
+        let mut meta = json!({"provenance": p});
+        if let Some(messages) = messages {
+            meta.set(MESSAGE_META, messages);
         }
-        return record;
-    };
-    let mut p = p.clone();
-    let messages = take_message_meta(&mut p);
-    let mut meta = json!({"provenance": p});
-    if let Some(messages) = messages {
-        meta.set(MESSAGE_META, messages);
+        fields.insert("_meta".to_owned(), meta);
     }
-    fields.insert("_meta".to_owned(), meta);
     record
 }
 
@@ -747,7 +569,7 @@ fn put_message_meta(provenance: &mut Value, taken: &Value) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod message_meta_tests {
     use super::{MESSAGE_META, marked, recorded};
     use serde_json::json;
@@ -795,166 +617,12 @@ mod message_meta_tests {
 pub const FROM_SESSION_ID: &str = "fromSessionId";
 /// See [`FROM_SESSION_ID`].
 pub const FROM_HARNESS: &str = "fromHarness";
-/// `_meta.acpmux.fromDisplayName`: the name people call the sending session, its given handle
-/// (`acpmux rename @ Mango --handle`, `SessionSummary.displayName`), bound and carried like
-/// [`FROM_SESSION_ID`]. Every line that names the sender of a message (the header the receiving
-/// agent reads, inbox rows, notices, the chat's sender card) shows it first, with the session's
-/// `HOST/NAME` beside it ([`display_label`]). Leo, 2026-11-23: "the send/recieve messages are
-/// still only the older names". Absent from a session with no given handle and from an older peer.
-pub const FROM_DISPLAY_NAME: &str = "fromDisplayName";
-
-/// `_meta.acpmux.fromRelay`: `{"by", "machine", "session"}`, a relay's word on where a message it
-/// carries came from: the lane-gh broker relays a lane VM's `lane-gh send` and knows the calling
-/// machine by its own link to it (the session is that machine's word, as a peer's `fromSessionId`
-/// is the peer's). Display only, as [`FROM_SESSION_ID`] is.
-///
-/// Taken from a relay only on this machine's unix socket, from a connection that proved no
-/// session (`relay_sender`): the broker runs `acpmux send` there outside any session. An agent's
-/// send always proves its session (its caller token), so a `fromRelay` it writes is dropped, as a
-/// Web, app or guest client's is; over a peer link it is that daemon's word, as `fromSessionId` is.
-/// A process of this machine's user that drops its caller token can write one too: the trust is
-/// the machine's user, as the unix socket's is.
-pub const FROM_RELAY: &str = "fromRelay";
-
-/// Where a relayed message came from ([`FROM_RELAY`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RelaySender {
-    /// The relay, as it names itself (`lane-gh`).
-    pub by: String,
-    /// The machine the relay took the message from.
-    pub machine: String,
-    /// The session on that machine that sent it, in that machine's word.
-    pub session: Option<String>,
-}
-
-impl RelaySender {
-    /// The relay record in `value`, each field one name of at most [`MAX_NAME_CHARS`] (a
-    /// session at most [`MAX_FIELD_BYTES`]); anything else is no relay record.
-    pub(crate) fn of(value: &Value) -> Option<Self> {
-        let field = |k: &str| value.get(k).and_then(Value::as_str);
-        let by = field("by").filter(|b| harness_fits(b))?;
-        let machine = field("machine").filter(|m| harness_fits(m))?;
-        let session = match value.get("session") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(s)) if fits(s, MAX_FIELD_BYTES) => Some(s.clone()),
-            Some(_) => return None,
-        };
-        Some(Self { by: by.to_owned(), machine: machine.to_owned(), session })
-    }
-
-    /// The record with no `session` key when it names none: the hub's `MeshSenderRelay.session` is
-    /// an optional string, and `session: null` was a 400 for every send from a program outside any
-    /// session (2026-11-24 04:58Z, after #52662; the hub takes null since cmux-platform's fix).
-    pub(crate) fn to_value(&self) -> Value {
-        let mut record = serde_json::Map::new();
-        record.insert("by".into(), json!(self.by));
-        record.insert("machine".into(), json!(self.machine));
-        if let Some(session) = &self.session {
-            record.insert("session".into(), json!(session));
-        }
-        Value::Object(record)
-    }
-
-    /// How the sender reads as its label (`fromAgent`): `MACHINE/SESSION`, or the machine alone,
-    /// cut to [`relayed_label`]'s length. The record keeps the whole name.
-    pub fn name(&self) -> String {
-        match &self.session {
-            Some(session) => relayed_label(&format!("{}/{session}", self.machine)),
-            None => self.machine.clone(),
-        }
-    }
-}
-
-/// A relayed `MACHINE/SESSION` as a sender label: one line within `fromAgent`'s length
-/// (`hub::declared_sender`), so a long session name never refuses the send. Who sent it is the
-/// relay record's ([`FROM_RELAY`]), whole; the label only names it.
-pub fn relayed_label(name: &str) -> String {
-    let name: String =
-        name.chars().filter(|c| !unshown(*c)).take(crate::hub::MAX_FROM_AGENT_CHARS).collect();
-    name.trim().to_owned()
-}
-
-/// The relay record a prompt's provenance carries ([`FROM_RELAY`]).
-pub fn relay_of(provenance: Option<&Value>) -> Option<RelaySender> {
-    RelaySender::of(provenance?.get(FROM_RELAY)?)
-}
-
-/// The `--relay` name an outbox's ssh carry (`server/ssh_carry.rs`) gives the far daemon. A
-/// carry goes only to a peer whose link was down on an earlier attempt, so its message waited.
-pub const SSH_CARRY_RELAY: &str = "acpmux-ssh";
-
-/// On a prompt's provenance: `true` when the message waited for its receiver's machine (a peer
-/// daemon's outbox sent it again, `_meta.acpmux.resend`, after an attempt that did not take it).
-pub const WAITED: &str = "waited";
-
-/// `provenance` marked [`WAITED`].
-pub fn mark_waited(mut provenance: Value) -> Value {
-    if let Some(fields) = provenance.as_object_mut() {
-        fields.insert(WAITED.to_owned(), Value::Bool(true));
-    }
-    provenance
-}
-
-/// On a relayed prompt's `_meta.acpmux`: how many times the mesh hub leased the message
-/// (`mesh::InMessage::attempt`, 1 for the first). The mesh relay marks every delivery `resend`
-/// so a lease that comes back answers with its first run (`server/mesh_relay.rs`); only a lease
-/// after the first is a message that waited.
-pub const LEASE_ATTEMPT: &str = "leaseAttempt";
-
-/// Whether a peer's prompt whose `_meta.acpmux` is `mux` waited for this machine ([`WAITED`]):
-/// its outbox sent it again (`resend`), and, when the mesh hub relayed it, the hub leased it more
-/// than once. A first lease is marked `resend` for its prompt id alone: taken for waited, every
-/// relayed message woke its idle receiver whatever its class, FYIs that should wait for the next
-/// notice too (1,088 of 1,328 FYIs in one host's inboxes over 3 days, 2026-11-26).
-pub fn resend_waited(mux: Option<&Value>) -> bool {
-    let Some(mux) = mux else { return false };
-    if mux.get("resend") != Some(&Value::Bool(true)) {
-        return false;
-    }
-    mux.get(LEASE_ATTEMPT).and_then(Value::as_u64).is_none_or(|attempt| attempt > 1)
-}
-
-/// Whether a message waited for its receiver's machine to come back: a peer's outbox sent it
-/// again ([`WAITED`]), or that outbox's ssh carry brought it while the link was down
-/// ([`SSH_CARRY_RELAY`]). A wait that long is the sender's to know about: the receiver's inbox
-/// wakes the chat for it rather than holding it to a flush that a parked machine never reaches
-/// (cmuxterm-hq#17784).
-pub fn waited(provenance: Option<&Value>) -> bool {
-    provenance.and_then(|p| p.get(WAITED)) == Some(&Value::Bool(true))
-        || relay_of(provenance).is_some_and(|r| r.by == SSH_CARRY_RELAY)
-}
-
-/// On a prompt's provenance: the sender's own delivery deadline in ms (`acpmux send --within`,
-/// `_meta.acpmux.within`), which tightens its class's (`prompt_class::due_at`). Kept on the
-/// inbox record, so a restart keeps the deadline.
-pub const WITHIN: &str = "within";
-
-/// `provenance` with the sender's `within`, when it gave one.
-pub fn mark_within(mut provenance: Value, within: Option<u64>) -> Value {
-    if let (Some(fields), Some(ms)) = (provenance.as_object_mut(), within) {
-        fields.insert(WITHIN.to_owned(), Value::from(ms));
-    }
-    provenance
-}
-
-/// The sender's `within` on `provenance`, in ms.
-pub fn within(provenance: Option<&Value>) -> Option<u64> {
-    provenance.and_then(|p| p.get(WITHIN)).and_then(Value::as_u64)
-}
-
-/// A caller-supplied sender label kept beside authenticated provenance.  It is deliberately
-/// separate from `fromName`: the latter is the daemon's name for a proven session.
-pub const DECLARED_LABEL: &str = "declared";
 
 /// The sending session's id and harness family, as far as the daemon bound them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoundSender {
     pub session_id: Option<String>,
     pub harness: Option<String>,
-    /// A relay's word on the machine and session it took the message from ([`FROM_RELAY`]).
-    pub relay: Option<RelaySender>,
-    /// The sending session's given handle ([`FROM_DISPLAY_NAME`]).
-    pub display_name: Option<String>,
 }
 
 impl BoundSender {
@@ -963,13 +631,11 @@ impl BoundSender {
         Self {
             session_id: fits(id, MAX_FIELD_BYTES).then(|| id.to_owned()),
             harness: Some(crate::web_modes::family_of(meta)).filter(|h| harness_fits(h)),
-            relay: None,
-            display_name: meta.handle.clone().filter(|h| crate::session_handle::valid(h)),
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.session_id.is_none() && self.harness.is_none() && self.relay.is_none()
+        self.session_id.is_none() && self.harness.is_none()
     }
 
     /// The `_meta.acpmux` fields that carry it to a peer.
@@ -980,12 +646,6 @@ impl BoundSender {
         }
         if let Some(harness) = &self.harness {
             out.insert(FROM_HARNESS.to_owned(), json!(harness));
-        }
-        if let Some(relay) = &self.relay {
-            out.insert(FROM_RELAY.to_owned(), relay.to_value());
-        }
-        if let Some(name) = &self.display_name {
-            out.insert(FROM_DISPLAY_NAME.to_owned(), json!(name));
         }
         Value::Object(out)
     }
@@ -1014,56 +674,17 @@ pub fn peer_sender(params: &Value) -> Option<BoundSender> {
             .filter(|id| fits(id, MAX_FIELD_BYTES))
             .map(str::to_owned),
         harness: field(FROM_HARNESS).filter(|h| harness_fits(h)).map(str::to_owned),
-        relay: mux.get(FROM_RELAY).and_then(RelaySender::of),
-        // Only beside the session it names: a handle alone identifies no sender.
-        display_name: field(FROM_DISPLAY_NAME)
-            .filter(|n| crate::session_handle::valid(n))
-            .filter(|_| field(FROM_SESSION_ID).is_some())
-            .map(str::to_owned),
     };
     (!sender.is_empty()).then_some(sender)
 }
 
-/// The sender a relay on this machine named for a prompt ([`FROM_RELAY`]): its relay record and
-/// the harness it named with it, never a session id of this daemon's (a relay proves none).
-/// `None` without a well-formed relay record. Only for a unix-socket connection that proved no
-/// session (`server/requests.rs` `stamp_bound_sender`, `server/peer_forward.rs`).
-pub fn relay_sender(params: &Value) -> Option<BoundSender> {
-    let mux = params.pointer("/_meta/acpmux")?;
-    let relay = RelaySender::of(mux.get(FROM_RELAY)?)?;
-    let harness = mux.get(FROM_HARNESS).and_then(Value::as_str).filter(|h| harness_fits(h));
-    Some(BoundSender {
-        session_id: None,
-        harness: harness.map(str::to_owned),
-        relay: Some(relay),
-        display_name: None,
-    })
-}
-
-/// Takes `fromSessionId`, `fromHarness` and `fromRelay` out of a prompt's `_meta.acpmux`: what a
-/// client wrote never goes on to a peer as this daemon's word.
+/// Takes `fromSessionId` and `fromHarness` out of a prompt's `_meta.acpmux`: what a client wrote
+/// never goes on to a peer as this daemon's word.
 pub fn drop_sender_fields(params: &mut Value) {
     if let Some(mux) = params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
         mux.remove(FROM_SESSION_ID);
         mux.remove(FROM_HARNESS);
-        mux.remove(FROM_RELAY);
-        mux.remove(FROM_DISPLAY_NAME);
     }
-}
-
-/// The harness a local named sender declared for itself (`_meta.acpmux.fromHarness`, an agent
-/// harness's own shell, `cli/sender.rs`): only a label the card draws, never a proof of anything,
-/// and only beside a sender name (`fromAgent`). `None` when absent or not a harness family name.
-pub fn declared_harness(params: &Value) -> Option<BoundSender> {
-    let mux = params.pointer("/_meta/acpmux")?;
-    mux.get("fromAgent").and_then(Value::as_str)?;
-    let harness = mux.get(FROM_HARNESS)?.as_str().filter(|h| harness_fits(h))?;
-    Some(BoundSender {
-        session_id: None,
-        harness: Some(harness.to_owned()),
-        relay: None,
-        display_name: None,
-    })
 }
 
 /// `provenance` with the bound sender's fields set (replacing any it had).
@@ -1075,41 +696,8 @@ pub fn stamp_sender(mut provenance: Value, sender: Option<&BoundSender>) -> Valu
                 fields.insert(key.to_owned(), json!(value));
             }
         }
-        if let Some(relay) = &sender.relay {
-            fields.insert(FROM_RELAY.to_owned(), relay.to_value());
-        }
-        if let Some(name) = &sender.display_name {
-            fields.insert(FROM_DISPLAY_NAME.to_owned(), json!(name));
-        }
     }
     provenance
-}
-
-/// The sender's given handle a prompt's provenance carries ([`FROM_DISPLAY_NAME`]).
-pub fn display_name_of(provenance: Option<&Value>) -> Option<&str> {
-    provenance?.get(FROM_DISPLAY_NAME)?.as_str().filter(|n| crate::session_handle::valid(n))
-}
-
-/// How a line names a sender or recipient: its given handle first, then the `HOST/NAME` (or
-/// name) it was known by, `Mango · studio-mac/claude-sr2-coord-old`, the same `HANDLE · NAME`
-/// form `acpmux ls` prints and every resolver takes (#49803). `name` alone when no handle was
-/// given, or when `name` already is the handle.
-pub fn display_label(display_name: Option<&str>, name: &str) -> String {
-    let name = name.trim();
-    match display_name.map(str::trim).filter(|d| !d.is_empty()) {
-        Some(given)
-            if !name.eq_ignore_ascii_case(given)
-                && !name.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(given))
-                && !name.starts_with(&format!("{given} ·")) =>
-        {
-            if name.is_empty() {
-                given.to_owned()
-            } else {
-                format!("{given} · {name}")
-            }
-        }
-        _ => name.to_owned(),
-    }
 }
 
 /// The `fromSessionId` and `fromHarness` a prompt's provenance carries (`stamp_sender`).
@@ -1118,160 +706,258 @@ pub fn sender_of(provenance: Option<&Value>) -> (Option<String>, Option<String>)
     (field(FROM_SESSION_ID), field(FROM_HARNESS))
 }
 
-/// The label a caller declared with `--from`/`ACPMUX_FROM`, when it survived alongside a
-/// caller-token or peer-stamped provenance.  Older named-sender records use `fromName`.
-pub fn declared_label(provenance: Option<&Value>) -> Option<String> {
-    let provenance = provenance?;
-    provenance
-        .get(DECLARED_LABEL)
-        .or_else(|| {
-            (provenance.get("from").and_then(Value::as_str) == Some(NAMED_SENDER))
-                .then(|| provenance.get("fromName"))
-                .flatten()
-        })
-        .and_then(Value::as_str)
-        .filter(|label| !label.trim().is_empty())
-        .map(str::to_owned)
-}
+#[cfg(test)]
+mod sender_tests {
+    use super::*;
 
-/// Keep a caller's self-declared label when the daemon also has authenticated provenance.
-pub fn stamp_declared(mut provenance: Value, label: Option<&str>) -> Value {
-    if let Some(label) = label.filter(|label| !label.trim().is_empty()) {
-        provenance.set(DECLARED_LABEL, json!(label));
+    #[test]
+    fn a_peer_link_names_a_sender_only_for_its_own_prompt_and_only_well_formed() {
+        let sent = |mux: Value| json!({"_meta": {"acpmux": mux}});
+        let both = sent(json!({"fromSessionId": "s-1", "fromHarness": "claude"}));
+        let bound = BoundSender { session_id: Some("s-1".into()), harness: Some("claude".into()) };
+        assert_eq!(peer_sender(&both), Some(bound.clone()));
+        assert_eq!(sent(bound.mux_fields())["_meta"]["acpmux"], both["_meta"]["acpmux"]);
+        // Forwarded for the peer's own Web, app or device client: no sender.
+        let via = sent(json!({"fromSessionId": "s-1", "fromHarness": "claude", "via": "web"}));
+        assert_eq!(peer_sender(&via), None);
+        // Malformed fields are dropped one by one, never refused.
+        let odd = sent(json!({"fromSessionId": "s-1\nx", "fromHarness": "co dex"}));
+        assert_eq!(peer_sender(&odd), None);
+        let half = sent(json!({"fromSessionId": "s-2", "fromHarness": 7}));
+        assert_eq!(peer_sender(&half).and_then(|s| s.session_id).as_deref(), Some("s-2"));
+        assert_eq!(peer_sender(&json!({})), None);
     }
-    provenance
-}
 
-/// The additive sender projection carried by an inbox message.  `legacy_session` is the old
-/// `from`/`fromSession` value and is retained for historical records, but it never upgrades a
-/// record to authenticated.  Only `fromSessionId` (stamped by this daemon or an authenticated
-/// peer) does that.
-pub fn sender_record(
-    provenance: Option<&Value>,
-    legacy_session: Option<&str>,
-    meta: Option<&crate::store::SessionMeta>,
-) -> Value {
-    sender_record_with_auth(provenance, legacy_session, meta, false)
-}
-
-/// Sender projection with the connection proof for a human author. Agent provenance remains
-/// authenticated only through the daemon-stamped session fields; a `kind` label alone is not
-/// proof of a person.
-pub fn sender_record_with_auth(
-    provenance: Option<&Value>,
-    legacy_session: Option<&str>,
-    meta: Option<&crate::store::SessionMeta>,
-    human_authenticated: bool,
-) -> Value {
-    let empty = Value::Null;
-    let provenance = provenance.unwrap_or(&empty);
-    let (stamped_session, harness) = sender_of(Some(provenance));
-    let relay = relay_of(Some(provenance));
-    let authenticated = stamped_session.is_some() || relay.is_some() || human_authenticated;
-    let session = stamped_session.clone().or_else(|| legacy_session.map(str::to_owned));
-    let label = declared_label(Some(provenance));
-    // A named sender this host's sender token proved (`sender_token.rs`): its name is verified,
-    // though no session is (`authenticated` stays the session's or relay's proof).
-    let token = crate::sender_token::verified_by_token(provenance);
-    let verification = if authenticated || token {
-        "verified"
-    } else if label.is_some() {
-        "declared"
-    } else {
-        "legacy"
-    };
-    let family = harness.clone().or_else(|| meta.map(crate::web_modes::family_of));
-    let has_parent = meta.is_some_and(|m| m.lineage.is_some() || m.subsession.is_some());
-    let actor_kind = if human_authenticated {
-        "authenticated_human"
-    } else if authenticated && meta.is_some() && !has_parent {
-        "root_assistant"
-    } else if authenticated && family.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("codex")) {
-        "codex_worker"
-    } else {
-        "other_agent"
-    };
-    let actor_id = stamped_session
-        .as_ref()
-        .map(|id| {
-            provenance
-                .get("peer")
-                .or_else(|| provenance.get("fromPeer"))
-                .and_then(Value::as_str)
-                .map_or_else(|| id.clone(), |peer| format!("{peer}:{id}"))
-        })
-        .or_else(|| {
-            human_authenticated
-                .then(|| provenance.get("from").and_then(Value::as_str).map(str::to_owned))
-                .flatten()
-        });
-    let parent = meta
-        .and_then(|m| m.lineage.as_ref().map(|lineage| lineage.parent.clone()))
-        .or_else(|| provenance.get("parent").and_then(Value::as_str).map(str::to_owned));
-    let delegator = meta
-        .and_then(|m| m.delegator.clone())
-        .or_else(|| provenance.get("delegator").and_then(Value::as_str).map(str::to_owned));
-
-    // A message copy records the original sender beside the authenticated forwarder.  This is
-    // additive and intentionally accepts only daemon-carried objects, never a --from string.
-    let author = provenance
-        .get("author")
-        .or_else(|| provenance.get("originalAuthor"))
-        .or_else(|| provenance.pointer("/_acpmuxMessage/sender"))
-        .cloned();
-    let forwarded_by = provenance
-        .get("forwardedBy")
-        .or_else(|| provenance.get("forwarder"))
-        .or_else(|| provenance.pointer("/_acpmuxMessage/forwardedBy"))
-        .cloned()
-        .or_else(|| {
-            author.as_ref().and_then(|author| {
-                let author_session = author
-                    .get("sessionId")
-                    .or_else(|| author.get("session"))
-                    .and_then(Value::as_str)
-                    .or_else(|| author.as_str());
-                (authenticated
-                    && author_session.is_some_and(|id| Some(id) != stamped_session.as_deref()))
-                .then(|| json!({"session": stamped_session}))
-            })
-        });
-
-    let mut record = json!({
-        "session": session,
-        "authenticated": authenticated,
-        "harness": harness,
-        "relay": relay.as_ref().map(RelaySender::to_value),
-        "displayName": display_name_of(Some(provenance)),
-        "label": label,
-        "labelDeclared": label.is_some(),
-        "author": author,
-        "forwardedBy": forwarded_by,
-        "actorKind": actor_kind,
-        "actorId": actor_id,
-        "parent": parent,
-        "delegator": delegator,
-        "verification": verification,
-    });
-    // The sending subagent ([`FROM_SUBAGENT`]) only where there is one: other records stay as
-    // they were.
-    if let Some(sub) = provenance.get(FROM_SUBAGENT).filter(|s| s.is_object()) {
-        record.set("subagent", sub.clone());
+    #[test]
+    fn a_chief_turn_session_signs_with_the_chief_name_and_id() {
+        let tag = |v: &str| crate::store::Tag { value: v.into(), expires_at: None };
+        let mut meta: crate::store::SessionMeta = serde_json::from_value(json!({
+            "schema": "acpmux.session.v1", "id": "s-1", "name": "optchat-b902d10e-2991",
+            "harness": "claude", "family": "claude", "cwd": "/tmp", "status": "idle",
+            "createdAt": 1, "updatedAt": 2,
+        }))
+        .unwrap();
+        let found = |meta: &crate::store::SessionMeta| {
+            let meta = meta.clone();
+            move |id: &str| (id == "s-1").then(|| meta.clone())
+        };
+        let pumped = json!({"kind": "agent_message", "from": "acp:s-1", "to": "acp:s-2", "msgId": "m", "threadId": "t"});
+        let sent = session_message("s-1", "optchat-b902d10e-2991", "s-2");
+        // A session no Chief made: as it was.
+        meta.tags.insert(LABEL_TAG.into(), tag("lane"));
+        assert_eq!(stamp_chief(sent.clone(), found(&meta)), sent);
+        assert_eq!(stamp_chief(pumped.clone(), found(&meta)), pumped);
+        // A Chief's turn: the Chief's name and participant id, on both kinds.
+        meta.tags.insert(LABEL_TAG.into(), tag("Ops Chief"));
+        meta.tags.insert(CHIEF_PARTICIPANT_TAG.into(), tag("agent_ops"));
+        for given in [sent, pumped] {
+            let stamped = stamp_chief(given.clone(), found(&meta));
+            assert_eq!(stamped["fromName"], "Ops Chief");
+            assert_eq!(stamped[FROM_CHIEF], "agent_ops");
+            assert_eq!(stamped["from"], given["from"]);
+        }
+        // Another sender, a person's prompt, or a sender this daemon does not have: untouched.
+        let other = json!({"kind": "agent_message", "from": "acp:s-9", "to": "acp:s-2", "msgId": "m", "threadId": "t"});
+        assert_eq!(stamp_chief(other.clone(), found(&meta)), other);
+        let person = json!({"kind": "person_message", "from": "s-1", "fromName": "Ana"});
+        assert_eq!(stamp_chief(person.clone(), found(&meta)), person);
     }
-    if token {
-        record.set(crate::sender_token::VERIFIED_BY_KEY, json!(crate::sender_token::VERIFIED_BY));
+
+    #[test]
+    fn a_stamp_replaces_what_the_provenance_had_and_reads_back() {
+        let given = json!({"kind": "agent_message", "from": "fromAgent", "fromHarness": "fake"});
+        let bound = BoundSender { session_id: Some("s-1".into()), harness: Some("codex".into()) };
+        let stamped = stamp_sender(given.clone(), Some(&bound));
+        assert_eq!(sender_of(Some(&stamped)), (Some("s-1".into()), Some("codex".into())));
+        assert_eq!(stamp_sender(given.clone(), None), given);
+        assert_eq!(sender_of(None), (None, None));
+        let mut params = json!({"_meta": {"acpmux": {"fromSessionId": "x", "fromHarness": "y", "promptId": "p"}}});
+        drop_sender_fields(&mut params);
+        assert_eq!(params, json!({"_meta": {"acpmux": {"promptId": "p"}}}));
     }
-    record
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "prompt_provenance_sender_tests.rs"]
-mod sender_tests;
+#[cfg(test)]
+mod trigger_tests {
+    use super::*;
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "prompt_provenance_trigger_tests.rs"]
-mod trigger_tests;
+    fn params(provenance: Value) -> Value {
+        json!({"_meta": {"acpmux": {"provenance": provenance}}})
+    }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "prompt_provenance_notice_tests.rs"]
-mod notice_tests;
+    #[test]
+    fn trigger_provenance_is_bounded_and_is_not_a_person_message() {
+        let value = params(json!({
+            "kind": "trigger",
+            "triggerId": "tr_1",
+            "deliveryId": "gh-123",
+            "owner": "user_1",
+            "team": "team_1",
+            "machine": "machine_1",
+            "workspace": "workspace_1",
+            "session": "session_1"
+        }));
+        assert!(of(&value, Sender::Local).is_err());
+        let parsed = of(&value, Sender::Trigger).unwrap().unwrap();
+        assert_eq!(parsed["kind"], "trigger");
+        assert!(is_trigger(Some(&parsed)));
+        assert!(crate::author::of_provenance(Some(&parsed)).is_none());
+    }
+
+    #[test]
+    fn trigger_provenance_cannot_arrive_from_a_remote_or_carry_newlines() {
+        let remote = params(
+            json!({"kind": "trigger", "triggerId": "tr", "deliveryId": "d", "owner": "o", "team": "t", "machine": "m"}),
+        );
+        assert!(of(&remote, Sender::Other).is_err());
+        let malformed = params(
+            json!({"kind": "trigger", "triggerId": "tr\n", "deliveryId": "d", "owner": "o", "team": "t", "machine": "m"}),
+        );
+        assert!(of(&malformed, Sender::Local).is_err());
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    fn params(notice: Value) -> Value {
+        json!({"_meta": {"acpmux": {"notice": notice}}})
+    }
+
+    fn fire() -> Value {
+        json!({"sender": "base-red-watch", "host": "ci-mini-3", "severity": "fire",
+               "title": "cmux-next fast tier failed on 3 PRs",
+               "links": [{"url": "https://github.com/manaflow-ai/cmux/pull/32827", "label": "#32827"}]})
+    }
+
+    fn field_of(e: &RpcError) -> (&Value, &Value) {
+        let data = e.data.as_ref().expect("refusal data");
+        (&data["reason"], &data["field"])
+    }
+
+    #[test]
+    fn a_notice_is_checked_and_keeps_only_its_known_fields() {
+        let mut sent = fire();
+        sent["extra"] = json!("dropped");
+        sent["links"][0]["extra"] = json!(1);
+        let checked = notice_of(&params(sent)).unwrap().unwrap();
+        assert_eq!(checked, fire());
+        // Only the required fields.
+        let bare = json!({"sender": "next-autoland", "severity": "info", "title": "LANDED #1"});
+        assert_eq!(notice_of(&params(bare.clone())).unwrap(), Some(bare));
+        assert_eq!(notice_of(&json!({})).unwrap(), None);
+        assert_eq!(notice_of(&params(Value::Null)).unwrap(), None);
+    }
+
+    #[test]
+    fn a_bad_notice_field_refuses_the_prompt_naming_the_field() {
+        let with = |key: &str, value: Value| {
+            let mut n = fire();
+            n[key] = value;
+            n
+        };
+        let without = |key: &str| {
+            let mut n = fire();
+            n.as_object_mut().unwrap().remove(key);
+            n
+        };
+        let link = |l: Value| with("links", json!([l]));
+        let cases = [
+            (json!("text"), "notice"),
+            (without("sender"), "sender"),
+            (with("sender", json!("a\nb")), "sender"),
+            (with("sender", json!("s".repeat(65))), "sender"),
+            (with("sender", json!("x\u{202E}y")), "sender"),
+            (with("host", json!("cosmic gray")), "host"),
+            (with("host", json!("h".repeat(65))), "host"),
+            (without("severity"), "severity"),
+            (with("severity", json!("critical")), "severity"),
+            (without("title"), "title"),
+            (with("title", json!("   ")), "title"),
+            (with("title", json!("t".repeat(201))), "title"),
+            (with("title", json!("one\ntwo")), "title"),
+            (with("links", json!("https://x")), "links"),
+            (with("links", json!(vec![json!({"url": "https://x.dev"}); 17])), "links"),
+            (link(json!({"url": "http://x.dev"})), "links.url"),
+            (link(json!({"url": "javascript:alert(1)"})), "links.url"),
+            (link(json!({"url": "https://"})), "links.url"),
+            (link(json!({"url": "https://x.dev/a b"})), "links.url"),
+            (link(json!({"label": "#1"})), "links.url"),
+            (link(json!({"url": "https://x.dev", "label": "l".repeat(65)})), "links.label"),
+            (link(json!({"url": "https://x.dev", "label": 7})), "links.label"),
+        ];
+        for (notice, field) in cases {
+            let e = notice_of(&params(notice.clone())).unwrap_err();
+            assert_eq!(field_of(&e), (&json!("notice.value_refused"), &json!(field)), "{notice}");
+        }
+        // At the bounds: accepted.
+        let longest = with("title", json!("t".repeat(200)));
+        assert!(notice_of(&params(longest)).is_ok());
+        let sixteen = with("links", json!(vec![json!({"url": "https://x.dev"}); 16]));
+        assert!(notice_of(&params(sixteen)).is_ok());
+    }
+
+    #[test]
+    fn a_notice_is_stamped_as_a_named_senders_message_that_carries_it() {
+        let checked = notice_of(&params(fire())).unwrap().unwrap();
+        let stamped = notice(&checked, "s-1");
+        assert_eq!(
+            stamped,
+            json!({"kind": "notice", "from": "fromAgent", "fromName": "base-red-watch", "to": "s-1",
+                   "notice": fire()})
+        );
+        assert!(is_notice(Some(&stamped)));
+        assert!(!is_notice(Some(&named_sender("x", "s-1"))));
+        // It survives a record: marked and read back whole.
+        let record = marked(json!({"promptId": "p"}), Some(&stamped));
+        assert_eq!(recorded(&record), Some(stamped));
+    }
+
+    #[test]
+    fn a_notice_renders_its_text_for_the_model_and_old_pages() {
+        let checked = notice_of(&params(fire())).unwrap().unwrap();
+        assert_eq!(
+            notice_text(&checked, "fast tier red on #32827, #32830, #32831\n"),
+            "[notice from base-red-watch on ci-mini-3 · FIRE] cmux-next fast tier failed on 3 PRs\n\
+             fast tier red on #32827, #32830, #32831\n\
+             Links: https://github.com/manaflow-ai/cmux/pull/32827 (#32827)"
+        );
+        let warn = json!({"sender": "s", "severity": "warn", "title": "T",
+                          "links": [{"url": "https://a.dev"}, {"url": "https://b.dev", "label": "b"}]});
+        assert_eq!(
+            notice_text(&warn, ""),
+            "[notice from s · WARN] T\nLinks: https://a.dev, https://b.dev (b)"
+        );
+        let info = json!({"sender": "s", "severity": "info", "title": "T"});
+        assert_eq!(notice_text(&info, "body"), "[notice from s] T\nbody");
+    }
+
+    #[test]
+    fn a_link_argument_splits_its_label_off_and_keeps_a_querys_equals() {
+        let pr = "https://github.com/manaflow-ai/cmux/pull/32827";
+        assert_eq!(notice_link(pr), json!({"url": pr}));
+        assert_eq!(notice_link(&format!("{pr}=#32827")), json!({"url": pr, "label": "#32827"}));
+        assert_eq!(notice_link(&format!("{pr}=")), json!({"url": pr}));
+        let run = "https://x.dev/run?id=5&attempt=2";
+        assert_eq!(notice_link(run), json!({"url": run}));
+        assert_eq!(notice_link(&format!("{run}=run 5")), json!({"url": run, "label": "run 5"}));
+    }
+
+    #[test]
+    fn a_notice_beside_a_callers_provenance_is_refused() {
+        let mut both = params(fire());
+        both["_meta"]["acpmux"]["provenance"] = json!({"kind": "agent_message"});
+        let e = notice_checked(&both).unwrap_err();
+        assert_eq!(field_of(&e), (&json!("notice.value_refused"), &json!("provenance")));
+        assert!(notice_checked(&params(fire())).unwrap().is_some());
+    }
+
+    #[test]
+    fn only_the_unix_socket_or_a_peer_may_send_a_notice() {
+        let e = notice_origin_refused();
+        assert_eq!(e.data.as_ref().unwrap()["reason"], "notice.origin_refused");
+        assert!(notice_present(&params(fire())));
+        assert!(!notice_present(&params(Value::Null)));
+    }
+}

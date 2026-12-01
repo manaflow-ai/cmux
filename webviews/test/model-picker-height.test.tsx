@@ -2,7 +2,6 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -75,11 +74,14 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
   const window = scope.window as Window & typeof globalThis;
   if (window?.HTMLElement) window.HTMLElement.prototype.getBoundingClientRect = originalRect;
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 // The open picker's height is bounded, never pinned (d9ce210e, Lawrence 2026-10-13): at most the
@@ -168,25 +170,4 @@ test("picker grows to the measured room and shrinks to a short viewport", async 
   const { pickerHeightBounds } = await import("../src/agent-session/acpmux/modelPickerLayout");
   expect(pickerHeightBounds(900, 300)).toEqual({ maxHeight: 900, minHeight: 300 });
   expect(pickerHeightBounds(150, 300)).toEqual({ maxHeight: 150, minHeight: 150 });
-});
-
-test("the Cloud picker opens at least as tall as the local picker last opened", async () => {
-  const { cloudPickerFloor, pickerHeightBounds, rememberLocalPickerHeight } =
-    await import("../src/agent-session/acpmux/modelPickerLayout");
-  const hadStorage = "localStorage" in scope;
-  const savedStorage = scope.localStorage;
-  const storage = (scope.window as Window).localStorage;
-  scope.localStorage = storage;
-  storage.removeItem("cmux.acpmux.localPickerHeight");
-  expect(cloudPickerFloor()).toBe(480);
-  rememberLocalPickerHeight(412);
-  expect(cloudPickerFloor()).toBe(412);
-  rememberLocalPickerHeight(40);
-  expect(cloudPickerFloor()).toBe(412);
-  // A Connect-only family measures short; the floor keeps the local height, inside the room.
-  expect(pickerHeightBounds(900, 230, cloudPickerFloor())).toEqual({ maxHeight: 900, minHeight: 412 });
-  expect(pickerHeightBounds(300, 230, cloudPickerFloor())).toEqual({ maxHeight: 300, minHeight: 300 });
-  storage.removeItem("cmux.acpmux.localPickerHeight");
-  if (hadStorage) scope.localStorage = savedStorage;
-  else delete scope.localStorage;
 });

@@ -2,10 +2,8 @@
 // The composer floats over the transcript (Leo 2026-10-19, as the Claude and Codex apps lay theirs):
 // a long chat opened at its latest message, its scrollbar's track running the pane's height to the
 // bottom corner, the composer lying over the transcript's foot and the last answer whole above it.
-// The play checks that geometry and then grows the composer by a few lines: at the latest message the
-// rows rise with the card in the same frame, so the last row stays above it (the overlay dock reflows
-// nothing; composer/dockMotion.experiment.ts). Scrolled up, the card grows over still rows
-// (test/agent-pane-composer-dock-motion.test.ts).
+// The play checks that geometry and then grows the composer by a few lines: the last row stays above
+// the card.
 import { agentPaneEntry } from "../../gallery/format";
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
 import type { Play, PlayContext } from "../../gallery/play";
@@ -22,22 +20,18 @@ const rows = Array.from({ length: 14 }, (_, index) => {
   ];
 }).flat();
 
-/// The scroller reaches the pane's bottom; returns the newest drawn row.
-function trackToBottom(ctx: PlayContext): HTMLElement {
+/// The scroller reaches the pane's bottom, and the last row ends above the composer's card.
+function underComposer(ctx: PlayContext) {
   const main = ctx.find({ selector: ".acpmux-main" }).getBoundingClientRect();
   const scroller = ctx.find({ selector: ".acpmux-scroll" }) as HTMLElement;
+  const card = ctx.find({ selector: ".acpmux-composer-box" }).getBoundingClientRect();
   const track = main.bottom - scroller.getBoundingClientRect().bottom;
   if (Math.abs(track) > 2) throw new Error(`The transcript ends ${track.toFixed(1)}px above the pane's bottom`);
   const drawn = [...scroller.querySelectorAll<HTMLElement>(".acpmux-row")];
-  return drawn.reduce((a, b) =>
+  const last = drawn.reduce((a, b) =>
     Number(b.getAttribute("aria-posinset")) > Number(a.getAttribute("aria-posinset")) ? b : a,
   );
-}
-
-/// The scroller reaches the pane's bottom, and the last row ends above the composer's card.
-function underComposer(ctx: PlayContext) {
-  const card = ctx.find({ selector: ".acpmux-composer-box" }).getBoundingClientRect();
-  const under = trackToBottom(ctx).getBoundingClientRect().bottom - card.top;
+  const under = last.getBoundingClientRect().bottom - card.top;
   if (under > 1) throw new Error(`The last row is ${under.toFixed(1)}px under the composer`);
 }
 
@@ -48,7 +42,6 @@ const scrolledToEnd: Play = async (ctx) => {
 
 const composerGrows: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-md"));
-  underComposer(ctx);
   await ctx.type("Then document the cap", { selector: ".acpmux-md" });
   for (let line = 0; line < 3; line++) {
     await ctx.press("Shift+Enter");
@@ -71,13 +64,14 @@ export default agentPaneEntry({
       play: scrolledToEnd,
     },
     "composer-grown": {
-      note: "The same chat with a four-line prompt typed: the rows rose with the card, the last answer still whole above it.",
+      note: "The same chat with a four-line prompt typed: the card grew and the last answer still sits above it.",
       snapshot: chat(rows),
       play: composerGrows,
       checks: {
         layoutShiftMax: {
           value: 0.005,
-          reason: "The composer grows a line upward at each Shift-Enter over the transcript, the state under test.",
+          reason:
+            "The composer grows a line upward at each Shift-Enter (0.0013-0.0016 per line), the state under test.",
         },
       },
     },

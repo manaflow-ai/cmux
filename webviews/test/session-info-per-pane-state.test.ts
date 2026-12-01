@@ -6,12 +6,9 @@
 // pane after a relaunch is a fresh copy over the same storage.
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { fileURLToPath } from "node:url";
-import { settleReact } from "./support/domTeardown";
 
 type Module = typeof import("../src/agent-session/acpmux/session-info/sessionInfoState");
-// A file path, not the URL's: a checkout under a folder with a space reads "%20" in `pathname`.
-const MODULE = fileURLToPath(new URL("../src/agent-session/acpmux/session-info/sessionInfoState.ts", import.meta.url));
+const MODULE = new URL("../src/agent-session/acpmux/session-info/sessionInfoState.ts", import.meta.url).pathname;
 let loads = 0;
 /// A chat pane's page showing chat `sessionId`: its own copy of the module.
 async function page(sessionId: string): Promise<Module> {
@@ -36,9 +33,8 @@ beforeEach(() => {
   for (const key of Object.keys(replacements)) saved.set(key, scope[key]);
   Object.assign(scope, replacements);
 });
-afterEach(async () => {
+afterEach(() => {
   setSystemTime();
-  await settleReact();
   for (const [key, value] of saved) {
     if (value === undefined) delete scope[key];
     else scope[key] = value;
@@ -53,16 +49,16 @@ const storageEvent = (key: string) => dom.window.dispatchEvent(new dom.window.St
 test("a toggle, a drag or a fold in one pane leaves the other pane as it was", async () => {
   const left = await page("chat-left");
   const right = await page("chat-right");
-  expect(left.sessionInfoState().open).toBe(false);
-  expect(right.sessionInfoState().open).toBe(false);
+  expect(left.sessionInfoState().open).toBe(true);
+  expect(right.sessionInfoState().open).toBe(true);
 
-  left.setSessionInfoOpen(true);
+  left.setSessionInfoOpen(false);
   left.setSessionInfoWidth(480);
   left.setSessionInfoSection("context", true);
   for (const key of Object.keys(localStorage)) storageEvent(key);
 
-  expect(left.sessionInfoState()).toMatchObject({ open: true, width: 480, sections: { context: true } });
-  expect(right.sessionInfoState()).toMatchObject({ open: false, width: 320, sections: { context: false } });
+  expect(left.sessionInfoState()).toMatchObject({ open: false, width: 480, sections: { context: true } });
+  expect(right.sessionInfoState()).toMatchObject({ open: true, width: 320, sections: { context: false } });
 });
 
 test("after a relaunch each pane shows its own state again", async () => {
@@ -99,25 +95,25 @@ test("Sources View all persists with the pane's chat", async () => {
   expect(other.sessionInfoState().sourcesAll).toBe(false);
 });
 
-test("a new chat starts with Session Info closed whatever another chat chose; the old shared width migrates", async () => {
-  // Leo, 2026-11-07: "don't have it constantly opened by default". The old shared open key opens no
-  // new chat; the shared width still applies.
-  localStorage.setItem("cmux.agentPane.inspector.open", "1");
+test("a new chat opens Session Info whatever another chat chose; the old shared width migrates", async () => {
+  // Lucas, 2026-11-06: "If you close it: that choice is remembered per chat. New chats still default
+  // to open." The old shared open key no longer closes a new chat; the shared width still applies.
+  localStorage.setItem("cmux.agentPane.inspector.open", "0");
   localStorage.setItem("cmux.agentPane.inspector.width", "420");
-  expect((await page("chat-old")).sessionInfoState()).toMatchObject({ open: false, width: 420 });
+  expect((await page("chat-old")).sessionInfoState()).toMatchObject({ open: true, width: 420 });
 
-  const opened = await page("chat-a");
-  opened.setSessionInfoOpen(true);
-  expect((await page("chat-new")).sessionInfoState().open).toBe(false);
-  expect((await page("chat-a")).sessionInfoState().open).toBe(true);
+  const closed = await page("chat-a");
+  closed.setSessionInfoOpen(false);
+  expect((await page("chat-new")).sessionInfoState().open).toBe(true);
+  expect((await page("chat-a")).sessionInfoState().open).toBe(false);
 });
 
 test("the same chat in two panes: a toggle in one does not move the other", async () => {
   const one = await page("chat-same");
   const two = await page("chat-same");
-  one.setSessionInfoOpen(true);
+  one.setSessionInfoOpen(false);
   for (const key of Object.keys(localStorage)) storageEvent(key);
-  expect(two.sessionInfoState().open).toBe(false);
+  expect(two.sessionInfoState().open).toBe(true);
 });
 
 /// Storage as a page that read it now sees it: its reads are that moment's,
@@ -170,21 +166,17 @@ test("with no session the pane saves nothing until one comes, then saves under i
   const { createSessionInfoStore } = await page("unbound");
   const store = createSessionInfoStore(() => localStorage);
   store.bind("chat-a");
-  store.setOpen(true);
-  // A new chat with no session yet: the last chat is no longer the pane's, and its open stays its own.
+  // A harness switch shows a new chat with no session yet: the last chat is no longer the pane's.
   store.bind(undefined);
-  expect(store.current().open).toBe(false);
-  // Opened before the new chat's first prompt: that is the new chat's choice.
-  store.setOpen(true);
+  store.setOpen(false);
   const relaunched = createSessionInfoStore(() => localStorage);
   relaunched.bind("chat-a");
   expect(relaunched.current().open).toBe(true);
   // The new chat's session arrives: what the pane shows is saved as that chat's.
   store.bind("chat-new");
-  expect(store.current().open).toBe(true);
   const again = createSessionInfoStore(() => localStorage);
   again.bind("chat-new");
-  expect(again.current().open).toBe(true);
+  expect(again.current().open).toBe(false);
 });
 
 test("storage keeps the newest chats of the last 30 days, and always the pane's own", async () => {
@@ -310,22 +302,6 @@ for (const [name, savedByB] of [
     // X is listed again, so a later save still prunes it in turn.
     expect(localStorage.getItem(SESSION_INFO_INDEX_KEY)).toContain('"chat-x"');
   });
-
-test("a chat saved with Also working here's fold (removed 2026-11-25) keeps its other folds", async () => {
-  localStorage.setItem(
-    `${PREFIX}chat-also`,
-    JSON.stringify({
-      open: true,
-      width: 340,
-      sections: { tasks: false, outputs: false, alsoHere: false, v: 5 },
-      at: Date.now(),
-    }),
-  );
-  const state = (await page("chat-also")).sessionInfoState();
-  expect(state.width).toBe(340);
-  expect(state.sections).toMatchObject({ tasks: false, outputs: false });
-  expect("alsoHere" in state.sections).toBe(false);
-});
 
 test("Context starts folded to its line, even in a chat saved open before that, and an unfold made since stays", async () => {
   // Lucas, 2026-11-06: Context is one line, its meter and tokens; a click unfolds the breakdown. Every

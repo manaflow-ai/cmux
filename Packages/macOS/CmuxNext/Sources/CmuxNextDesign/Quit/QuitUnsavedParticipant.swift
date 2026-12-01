@@ -1,5 +1,4 @@
 import Foundation
-import CmuxNextDesignTokens
 
 /// A surface with unsaved state that the quit must save or discard (R96
 /// quit hook). One participant per document: two tabs on one file share
@@ -25,14 +24,10 @@ public protocol QuitUnsavedParticipant: AnyObject {
 }
 
 public extension QuitUnsavedParticipant {
-    /// cmux-design-core `overlay.quitParticipantDeadline` (3 s).
-    var quitFlushDeadline: Duration {
-        .seconds(DesignCore.value("overlay.quitParticipantDeadline", as: Double.self, else: 3))
-    }
+    var quitFlushDeadline: Duration { .seconds(3) }
 }
 
-/// Why a save failed, shown in the quit dialog. The words stay in Swift: they are localized
-/// (`QuitFlushStrings`), and `overlay.quitFlushErrorReason` answers the English defaults only.
+/// Why a save failed, shown in the quit dialog.
 public nonisolated enum QuitFlushError: Error, Equatable, Sendable {
     /// The file changed on disk; the String names it.
     case conflict(String)

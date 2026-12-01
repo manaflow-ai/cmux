@@ -31,7 +31,6 @@ fn serve(home: &Path, seen: Arc<Mutex<Vec<ControlRequest>>>) -> PathBuf {
             turn: None,
             peers: None,
             fork: None,
-            mcp: None,
         },
     )
     .unwrap();

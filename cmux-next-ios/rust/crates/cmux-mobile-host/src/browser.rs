@@ -628,7 +628,7 @@ pub async fn serve(
         .filter(|video| !video.is_closed());
     // The phone's tag for this tab's lane frames (cmux_mobile_link::media::tag).
     let video_tag = args.get("video_tag").and_then(Value::as_u64).and_then(|tag| u32::try_from(tag).ok());
-    let track = track.map(|video| (video, video_tag, crate::traffic::Kind::BrowserVideo));
+    let track = track.map(|video| (video, video_tag));
     let result = splice(claim, Some(guard), filter_frame, first, peer, sender, receiver, track).await;
     config.release(tab, viewer).await;
     result
@@ -646,21 +646,11 @@ pub(crate) async fn splice(
     peer: &Peer,
     sender: &ChannelSender,
     mut receiver: ChannelReceiver,
-    track: Option<(&cmux_mobile_link::media::VideoOut, Option<u32>, crate::traffic::Kind)>,
+    track: Option<(&cmux_mobile_link::media::VideoOut, Option<u32>)>,
 ) -> Result<(), Refusal> {
     let Claim { addr, secret, stopped: mut cancelled, visible, .. } = claim_of_host;
     let secret = secret.as_str();
-    let video_tag = track.and_then(|(_, tag, _)| tag);
-    // Lane frames count where the lane hands them to a route (traffic.rs;
-    // `VideoClaim::count_into`), so a frame the lane drops counts nothing.
-    let video_meter = track.map(|(_, _, kind)| crate::traffic::TRAFFIC.meter(kind));
-    let claim_lane = |video: &cmux_mobile_link::media::VideoOut| {
-        let mut claim = video.claim();
-        if let Some(meter) = &video_meter {
-            claim.count_into(Arc::clone(meter));
-        }
-        claim
-    };
+    let video_tag = track.and_then(|(_, tag)| tag);
     // A tagged phone keeps only its own tab's lane frames (the lane changes
     // tabs without telling it when); an older phone sent no tag.
     let lane_frame = |frame: cmux_rd_core::reassembly::CompleteFrame| {
@@ -695,7 +685,7 @@ pub(crate) async fn splice(
     // the page's frames ride the media lane. A newer browser channel on the
     // same link takes the lane over; this one then carries its video on
     // the channel again (the host deframer stays, so frames stay whole).
-    let mut claim = track.map(|(video, _, _)| claim_lane(video));
+    let mut claim = track.map(|(video, _)| video.claim());
     // Every host frame is read whole: the guard reads the host's `rb.page`,
     // and track mode takes the video datagrams out.
     let mut host_deframer = StreamDeframer::default();
@@ -822,11 +812,11 @@ pub(crate) async fn splice(
                                         // from a hidden tab that opened later.
                                         if shown
                                             && claim.as_ref().is_none_or(|c| !c.owns())
-                                            && let Some((video, _, _)) = track
+                                            && let Some((video, _)) = track
                                             && !video.is_closed()
                                         {
                                             tracing::info!("browser: the shown tab takes the media lane back");
-                                            claim = Some(claim_lane(video));
+                                            claim = Some(video.claim());
                                             // A fresh viewer of the main stream,
                                             // starting at a keyframe.
                                             bridge = crate::browser_track::TrackBridge::new();
@@ -1089,29 +1079,21 @@ async fn launch_process(
     let cache = cache_root.join(&request.tab);
     std::fs::create_dir_all(&cache).map_err(|e| format!("cache {}: {e}", cache.display()))?;
     let log = std::fs::File::create(cache.join("host.log")).map_err(|e| format!("host log: {e}"))?;
-    // `--use-mock-keychain` reaches Chromium through the host's argv: a host binary
-    // built without the switch in rb_shim.mm (the pin e9bed2bc) otherwise waits for
-    // the login Keychain's "Chromium Safe Storage" key it can never read, and every
-    // http(s) load hangs on about:blank (PR #22555 smoke).
-    let args =
-        ["--serve", "--listen", "127.0.0.1:0", "--lifeline", "--use-mock-keychain", "--url", &request.url];
-    launch_lifeline(exe, &args, &[("CMUX_RB_CACHE_DIR", cache.as_os_str())], log, "the browser host").await
-}
-
-/// Starts `exe ARGS` with the lifeline launch contract (`cmux-remote-browser-host` launch.rs):
-/// the new per-launch secret is its first stdin line, stdin stays open while the host may run,
-/// and it prints `{"listening":"ADDR"}` (loopback) on stdout once it takes connections. `what`
-/// names the host in errors.
-pub(crate) async fn launch_lifeline(
-    exe: &std::path::Path,
-    args: &[&str],
-    envs: &[(&str, &std::ffi::OsStr)],
-    log: std::fs::File,
-    what: &str,
-) -> Result<RunningHost, String> {
     let mut child = tokio::process::Command::new(exe)
-        .args(args)
-        .envs(envs.iter().copied())
+        // `--use-mock-keychain` reaches Chromium through the host's argv: a host binary
+        // built without the switch in rb_shim.mm (the pin e9bed2bc) otherwise waits for
+        // the login Keychain's "Chromium Safe Storage" key it can never read, and every
+        // http(s) load hangs on about:blank (PR #22555 smoke).
+        .args([
+            "--serve",
+            "--listen",
+            "127.0.0.1:0",
+            "--lifeline",
+            "--use-mock-keychain",
+            "--url",
+            &request.url,
+        ])
+        .env("CMUX_RB_CACHE_DIR", &cache)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(log))
@@ -1125,9 +1107,9 @@ pub(crate) async fn launch_lifeline(
     let mut line = String::new();
     let read = tokio::time::timeout(LAUNCH_TIMEOUT, stdout.read_line(&mut line))
         .await
-        .map_err(|_| format!("{what} did not start in time"))?;
+        .map_err(|_| "the browser host did not start in time".to_owned())?;
     if !matches!(read, Ok(n) if n > 0) {
-        return Err(format!("{what} exited before listening"));
+        return Err("the browser host exited before listening".into());
     }
     let addr = serde_json::from_str::<Value>(line.trim())
         .ok()
@@ -1489,15 +1471,7 @@ mod tests {
     fn hello_carries_the_secret_and_the_rb_service() {
         let frame = hello_frame(
             "ab".repeat(32).as_str(),
-            &Peer {
-                device_id: "phone".into(),
-                session_id: "s".into(),
-                video: None,
-                session_exposure: None,
-                route: None,
-                path: None,
-                viewport: None,
-            },
+            &Peer { device_id: "phone".into(), session_id: "s".into(), video: None, session_exposure: None },
         );
         let mut deframer = StreamDeframer::default();
         deframer.extend(&frame);

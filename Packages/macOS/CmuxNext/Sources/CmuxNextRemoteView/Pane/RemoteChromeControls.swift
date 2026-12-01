@@ -78,7 +78,7 @@ final class RemoteChromeButton: NSButton {
         font = .systemFont(ofSize: 12, weight: .medium)
         focusRingType = .none
         wantsLayer = true
-        layer?.cornerRadius = Metrics.buttonCornerRadius(fitting: CGSize(width: height, height: height))
+        layer?.cornerRadius = height / 2
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: height).isActive = true
         target = self

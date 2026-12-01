@@ -72,7 +72,7 @@ async fn ended_and_carried(c: &mut TestClient, turn: i64, prompt_ids: Value) -> 
         .map(str::to_owned)
         .collect();
     assert!(reads.len() <= 1, "one input, not one per message: {reads:#?}");
-    let read = match reads.into_iter().next() {
+    match reads.into_iter().next() {
         Some(read) => read,
         None => {
             let is_read = |p: &Value| {
@@ -81,33 +81,8 @@ async fn ended_and_carried(c: &mut TestClient, turn: i64, prompt_ids: Value) -> 
             let p = c.wait_for(method::SESSION_UPDATE, is_read).await;
             p["update"]["content"]["text"].as_str().unwrap().to_owned()
         }
-    };
-    // An agent's send-now steer that stopped the step ends with acpmux's note that no one stopped
-    // it (#63480), so the model reads the interrupt as a delivery, not a person's "STOP and wait for
-    // the user". The reading is what comes before it; the person's own Send now carries no note
-    // (`persons_sent_now_read`).
-    match read.split_once(STEP_STOPPED_NOTE_START) {
-        Some((read, note)) => {
-            assert!(note.contains("not anyone stopping you"), "{note}");
-            format!("{read}{STEP_STOPPED_NOTE_START}")
-        }
-        None => read,
     }
 }
-
-/// The reading the person's own Send now gave: their words alone. The step-stopped note (#63480)
-/// says no one asked the agent to stop, which is untrue when the person did; it goes only on an
-/// agent's or acpmux's send-now (`claude_stdio::PERSON_STEER_NOW`). Panics when the note is there.
-fn persons_sent_now_read(read: String) -> String {
-    assert!(
-        !read.ends_with(STEP_STOPPED_NOTE_START),
-        "the person's Send now carries the step-stopped note: {read}"
-    );
-    read
-}
-
-/// The start of the note a steer that stopped the step ends with (`claude_stdio::steer_batch::STEP_STOPPED_NOTE`).
-const STEP_STOPPED_NOTE_START: &str = "[acpmux] The interruption just before this message";
 
 /// Starts the long step from the session's own connection; returns the turn prompt's request id.
 async fn long_step(c: &mut TestClient, id: &str) -> i64 {
@@ -142,42 +117,6 @@ async fn send_now_for_a_waiting_steer_ends_the_turn_and_the_steer_runs_next() {
     assert_eq!(read, "read: PINEAPPLE");
 }
 
-/// The agent read the steer: the log says so with its promptId (`steer_read`), so a chat drops
-/// the X on its row at once. Without it, a chat learned of the read only from the agent's next
-/// words, and an X clicked meanwhile was refused with nothing to say why (Leo, 2026-11-06: "I
-/// can't ... cancel and edit these messages. Why?").
-#[tokio::test]
-async fn a_steer_the_agent_read_is_logged_read_and_cannot_be_taken_back() {
-    let (hub, mut c, id) = claude_hub().await;
-    let turn = long_step(&mut c, &id).await;
-    let mut a = connect(&hub).await;
-    a.send(method::SESSION_PROMPT, prompt(&id, "p-steer", "PINEAPPLE", true)).await;
-    a.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "p-steer").await;
-    send_now(&hub, &id, "p-steer").await;
-    assert_eq!(ended_and_carried(&mut c, turn, json!(["p-steer"])).await, "read: PINEAPPLE");
-
-    let mut logged = false;
-    for _ in 0..100 {
-        let page = c
-            .request(method::MUX_EVENTS, json!({"sessionId": id, "afterSeq": 0, "limit": 5000}))
-            .await
-            .unwrap();
-        logged = page["events"].as_array().unwrap().iter().any(|r| {
-            r["kind"] == "steer_read"
-                && r["msg"]["promptId"] == "p-steer"
-                && r["msg"]["turnId"].is_string()
-        });
-        if logged {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert!(logged, "no steer_read record for the steer the agent read");
-    let mut e = connect(&hub).await;
-    let edit = json!({"sessionId": id, "promptId": "p-steer", "op": "withdraw"});
-    assert_eq!(e.request("_acpmux/queue_edit", edit).await.unwrap()["ok"], false);
-}
-
 #[tokio::test]
 async fn send_now_for_a_queued_prompt_steers_it_in_at_once() {
     let (hub, mut c, id) = claude_hub().await;
@@ -189,7 +128,7 @@ async fn send_now_for_a_queued_prompt_steers_it_in_at_once() {
 
     let sent = send_now(&hub, &id, "p-queued").await;
     assert_eq!(sent["sent"], "steer", "{sent}");
-    let read = persons_sent_now_read(ended_and_carried(&mut c, turn, json!(["p-queued"])).await);
+    let read = ended_and_carried(&mut c, turn, json!(["p-queued"])).await;
     assert_eq!(read, "read: MANGO");
 }
 
@@ -364,7 +303,7 @@ async fn a_steer_sent_with_steer_now_stops_the_step_at_once() {
     let carried = ended_and_carried(&mut c, turn, json!(["p-now"]));
     let ended = tokio::time::timeout(std::time::Duration::from_secs(20), carried).await;
     let read = ended.expect("steerNow did not stop the step: the turn still runs");
-    assert_eq!(persons_sent_now_read(read), "read: PINEAPPLE");
+    assert_eq!(read, "read: PINEAPPLE");
 }
 
 /// Ten other sessions' messages sent while the step runs go in as one (Leo, 2026-10-27: "i also

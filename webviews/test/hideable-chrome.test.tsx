@@ -8,10 +8,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import React, { act, useRef } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+import { noChat } from "../src/gallery/fixtures/acpmux";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -67,7 +64,10 @@ afterAll(async () => {
   // The settings store outlives this file under `bun test`: leave every control shown.
   const settings = await import("../src/agent-session/acpmux/composerSettings");
   settings.setComposerSettings({ showDictation: true, showContextUsage: true });
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const noop = () => {};

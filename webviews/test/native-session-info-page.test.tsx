@@ -3,24 +3,23 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { NativeSessionInfoProps } from "../src/agent-session/acpmux/session-info/native/NativeSessionInfo";
+import { setNativeHost } from "../src/agent-session/acpmux/native";
+import {
+  nativeSessionInfoDrawn,
+  runNativeSessionInfoAction,
+  setNativeSessionInfoHost,
+} from "../src/agent-session/acpmux/session-info/native/host";
+import {
+  NativeSessionInfo,
+  type NativeSessionInfoProps,
+} from "../src/agent-session/acpmux/session-info/native/NativeSessionInfo";
 import type { NativeSessionInfo as Model } from "../src/agent-session/acpmux/session-info/native/model";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
-const { nativeSessionInfoDrawn, runNativeSessionInfoAction, setNativeSessionInfoHost } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/native/host"),
-);
-const { NativeSessionInfo } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/native/NativeSessionInfo"),
-);
-const { resetSessionInfoState, sessionInfoState, SESSION_INFO_WIDTH } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
-);
-const { resetSectionOrderForTests } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sectionOrder"),
-);
+import {
+  resetSessionInfoState,
+  sessionInfoState,
+  SESSION_INFO_WIDTH,
+} from "../src/agent-session/acpmux/session-info/sessionInfoState";
+import { resetSectionOrderForTests } from "../src/agent-session/acpmux/session-info/sectionOrder";
 
 const global = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
@@ -62,7 +61,6 @@ afterEach(async () => {
   resetSessionInfoState();
   resetSectionOrderForTests();
   frames.clear();
-  await settleReact();
   dom.window.close();
   for (const [key, value] of saved) {
     if (value === undefined) delete global[key];
@@ -291,46 +289,24 @@ test("an older failed post cannot withdraw a newer native model", async () => {
   expect(nativeSessionInfoDrawn()).toBe(false);
 });
 
-// A wakeup in a chat on this Mac with no background command (Leo, 2026-11-06: the "fallback heartbeat
-// ... doesn't get highlighted in the same way that the other ones do"): the panel reads the loaded
-// calls for it all the same, so its row takes an action (the App lights it) that shows the call.
-test("a local chat's lone wakeup takes the action that shows its call", async () => {
-  const shown: string[] = [];
-  const input: NativeSessionInfoProps = {
-    ...props(),
-    rows: [
-      {
-        id: "tools-1",
-        version: 1,
-        at: 1,
-        kind: "activity",
-        items: [
-          {
-            kind: "tool",
-            text: "ScheduleWakeup",
-            tool: { id: "toolu_heartbeat", title: "ScheduleWakeup", kind: "other", status: "completed" },
-          },
-        ],
-      },
-    ],
-    made: {
-      outputs: [],
-      pullRequests: [],
-      scheduled: [{ id: "toolu_heartbeat", kind: "wakeup", text: "Fallback heartbeat", startedAt: 1 }],
-    },
-    onShowCall: (id) => {
-      shown.push(id);
-      return true;
-    },
-  };
-  await render(input);
+test("native Progress marks each step's state and meters the plan", async () => {
+  const entries = [
+    { content: "Write", status: "completed" as const },
+    { content: "Test", status: "in_progress" as const },
+    { content: "Ship", status: "pending" as const },
+  ];
+  await render({ ...props(), plan: { entries, ended: false } });
   await flushFrame();
-  const row = model()!
-    .sections.find((section) => section.id === "tasks")!
-    .rows.find((entry) => entry.id === "scheduled:toolu_heartbeat")!;
-  expect(row.action).toBeDefined();
-  await act(async () => {
-    runNativeSessionInfoAction(row.action!);
-  });
-  expect(shown).toEqual(["toolu_heartbeat"]);
+  const live = model()!.sections.find((section) => section.id === "progress")!;
+  expect(live.meter).toBeCloseTo(1 / 3);
+  expect(live.rows.map((row) => [row.symbol, row.tone, Boolean(row.working)])).toEqual([
+    ["checkmark.circle.fill", "muted", false],
+    [undefined, "running", true],
+    ["circle.dashed", "waiting", false],
+  ]);
+  // A step left in progress when the turn ended gets a plain ring, never a frozen spinner.
+  await render({ ...props(), plan: { entries, ended: true } });
+  await flushFrame();
+  const ended = model()!.sections.find((section) => section.id === "progress")!;
+  expect(ended.rows[1]).toMatchObject({ symbol: "circle", tone: "waiting", working: false });
 });

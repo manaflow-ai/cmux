@@ -5,9 +5,7 @@ impl Hub {
     /// A daemon default change applies only to chats inheriting that policy.
     pub(crate) async fn approve_pending_default_tools(&self) {
         for session in self.sessions() {
-            if session.read_meta(|m| m.permission_policy.clone()).is_none()
-                && session.moving().is_none()
-            {
+            if session.meta().permission_policy.is_none() && session.moving().is_none() {
                 self.approve_pending_tools(&session).await;
             }
         }
@@ -80,13 +78,6 @@ impl Hub {
                     record.set("fullAccess", json!(mode));
                 }
                 self.append(session, "mux", "permission_auto", record);
-                // Allowed by the switch, not by a person (`audit_entries.rs`).
-                let via = if mode.is_some() { "mode" } else { "policy" };
-                self.review_index.mark_settled(
-                    &session.id,
-                    &id,
-                    super::super::review_queue::Settled::Auto(via),
-                );
                 replies.push((pending.reply, outcome));
             }
             replies

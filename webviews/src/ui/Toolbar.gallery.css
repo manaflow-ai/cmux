@@ -10,7 +10,7 @@
 
 .toolbar-gallery-copy {
   display: grid;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   color: var(--cmux-text-secondary, color-mix(in srgb, CanvasText 68%, transparent));
   font-size: var(--text-body);
   letter-spacing: var(--text-body--letter-spacing);
@@ -25,17 +25,17 @@
 .toolbar-gallery {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   width: fit-content;
   max-width: 100%;
-  padding: var(--ds-space-fixed-1);
+  padding: 4px;
   border: 1px solid var(--cmux-separator, color-mix(in srgb, CanvasText 14%, transparent));
   border-radius: 8px;
   background: var(--cmux-elevated-background, Canvas);
 }
 
 .toolbar-gallery .ui-toolbar-group {
-  gap: var(--grid-half-step);
+  gap: 2px;
 }
 
 .toolbar-gallery .ui-toolbar-button {
@@ -57,8 +57,8 @@
 }
 
 .toolbar-gallery .ui-toggle-group {
-  gap: var(--grid-half-step);
-  padding: var(--grid-half-step);
+  gap: 2px;
+  padding: 2px;
   border-radius: 6px;
   background: color-mix(in srgb, CanvasText 5%, transparent);
 }

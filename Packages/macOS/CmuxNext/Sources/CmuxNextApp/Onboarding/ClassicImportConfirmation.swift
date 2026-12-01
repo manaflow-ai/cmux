@@ -1,28 +1,33 @@
 import AppKit
-import CmuxNextDaemon
 import CmuxNextDesign
-import CmuxNextImportCards
 import CmuxNextOnboarding
 
-/// The preview and mandatory answer before a classic snapshot is restored (``ClassicImportPreview/dialogSpec(atLaunch:)``).
+/// The preview and mandatory answer before a classic snapshot is restored.
 @MainActor
 struct ClassicImportConfirmation {
-    static let importButton = ClassicImportPreview.importButton
-    static let identifier = ClassicImportPreview.dialogIdentifier
+    static let importButton = "import"
+    static let identifier = "cmux.dialog.classicImport"
 
-    let preview: ClassicImportPreview
+    let plan: ClassicImportPlan
     let services: AppServices
-    /// The launch asks: the prompt says where the import waits and its Cancel reads Not Now.
-    var atLaunch = false
 
-    func ask() async -> ClassicImportAnswer {
+    func ask() async -> Bool {
         let window = services.windows.active?.window ?? NSApp.keyWindow ?? NSApp.mainWindow
             ?? NSApp.windows.first(where: \.isVisible)
-        // No window yet (the launch's is still coming up): the dialog shows on its own rather than not at all.
-        let answer = await CmuxDialogCenter.shared.present(spec(), in: window.map(CmuxDialogScope.window) ?? .app)
-        if answer.button == Self.importButton { return .accepted }
-        return answer.isDismissal ? .unanswered : .declined
+        guard let window else { return false }
+        let answer = await CmuxDialogCenter.shared.present(spec(), in: .window(window))
+        return answer.button == Self.importButton
     }
 
-    func spec() -> CmuxDialogSpec { preview.dialogSpec(atLaunch: atLaunch) }
+    func spec() -> CmuxDialogSpec {
+        return CmuxDialogSpec(
+            title: ClassicImportStrings.previewTitle,
+            lines: ClassicImportStrings.previewLines(plan),
+            buttons: [
+                .cancel(ConfirmationStrings.cancel),
+                CmuxDialogButton(id: Self.importButton, title: ClassicImportStrings.previewButton, role: .default),
+            ],
+            identifier: Self.identifier
+        )
+    }
 }

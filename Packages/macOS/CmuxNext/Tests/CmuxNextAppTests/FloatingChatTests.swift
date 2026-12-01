@@ -1,7 +1,5 @@
 import AppKit
 import CmuxNextAgentPane
-import CmuxNextDesign
-import CmuxNextTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextApp
@@ -70,7 +68,7 @@ struct FloatingChatTests {
         init(suite: String, ownsSuite: Bool) {
             self.suite = suite
             self.ownsSuite = ownsSuite
-            defaults = UserDefaults(testSuiteName: suite) ?? .standard
+            defaults = UserDefaults(suiteName: suite) ?? .standard
         }
 
         deinit {
@@ -194,7 +192,7 @@ struct FloatingChatTests {
 
     @Test func theFloatingChatComesBackWhereItWasLeftOnEachScreen() throws {
         let suite = "floating-chat-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(testSuiteName: suite))
+        let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let laptop = CGRect(x: 0, y: 0, width: 1512, height: 944)
         let composer = CGRect(x: 416, y: 488, width: 680, height: 220)

@@ -66,19 +66,6 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-
-.cv-send-batch__pages {
-  display: flex;
-  align-items: center;
-  gap: var(--grid-gap);
-  height: var(--cv-tool-row-height);
-  color: var(--cv-text-muted);
-  font-size: var(--text-detail);
-}
-.cv-send-batch__pages .cv-subsession__toggle:disabled {
-  opacity: 0.5;
-  pointer-events: none;
-}
 /* A sent message's line takes the message rows' grammar from AgentMessageRow.css: its recipient
    is the chip (`.cv-agentmsg__name`), its first line `.cv-agentmsg__preview`. */
 
@@ -103,6 +90,6 @@
 }
 .cv-subsession__actions > .cv-sent-actions {
   height: auto;
-  margin-inline-start: calc(-1 * (var(--cv-footer-control-slot, 24px) - var(--ds-space-fixed-4)) / 2);
+  margin-inline-start: calc(-1 * (var(--cv-footer-control-slot, 24px) - 16px) / 2);
   opacity: 1;
 }

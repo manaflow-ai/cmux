@@ -18,7 +18,7 @@ extension TabDragSession {
         let emptied = emptiedSourceWorkspace(drag)
         // The tabs leave their workspace for another one: the emptied
         // workspace closes once they landed, and is never repaired meanwhile.
-        emptied.map { WorkspaceMerge.claimClosing($0, services: services) }
+        emptied.map { claimClosing($0) }
         // A landed move settles once the store holds its result (its echo),
         // so ending the presentation shows the daemon's placement, never a
         // stale one.
@@ -47,7 +47,7 @@ extension TabDragSession {
                 }
             }
             if ok, let daemon { daemon.whenApplied(transaction, end) } else { end() }
-            if let emptied, let self { WorkspaceMerge.finishClosing(emptied, moved: ok, services: self.services) }
+            if let emptied { self?.finishClosing(emptied, moved: ok) }
         }
         switch drag.source.item {
         case .tab(let id):
@@ -182,7 +182,7 @@ extension TabDragSession {
     func openTornOff(workspace key: WorkspaceKey, frame: CGRect, drag: Drag) -> WindowController? {
         let incognito = drag.source.window.map { services.windows.isIncognito(window: $0.state.id) } ?? false
         // Option files it away: the new window opens behind, never key.
-        return services.windows.openWindow(workspaces: [key.rawValue], frame: frame, incognito: incognito, behind: drag.filesAway).map { WindowOwnSpace.give($0.state.id, in: services.windows); return $0 }
+        return services.windows.openWindow(workspaces: [key.rawValue], frame: frame, incognito: incognito, behind: drag.filesAway)
     }
 
     // MARK: Lookup
@@ -220,8 +220,8 @@ extension TabDragSession {
         // client's layout: no view change (product decision 2026-10-01).
         if let landed = drag.landedWorkspaceID, let source = drag.source.pane,
            services.machines.daemon(forWorkspace: landed) !== services.machines.daemon(forPane: source.pane) { return }
-        // The window of the drop when it lists the workspace (its own or a guest: two windows on one space), else the owner.
-        let landing = drag.landedWorkspaceID.flatMap { services.landingWindow(tabWorkspace: nil, workspaceID: $0, preferring: dropWindow) } ?? dropWindow
+        let landing = drag.landedWorkspaceID.flatMap { services.windows.registry.value.owner(of: $0) }
+            .flatMap(services.windows.controller(for:)) ?? dropWindow
         let facts = DropRevealPolicy.Facts(outcome: outcome, landed: true, userInitiated: true, filesAway: drag.filesAway,
                                            crossesWindows: landing !== drag.source.window, appActive: NSApp.isActive,
                                            noActivate: WindowPlacement.noActivate,

@@ -5,12 +5,7 @@
 // mention read the id and an insert wrote into the token.
 import { expect, test } from "bun:test";
 import { inlineToken } from "./attachments";
-import { markdownOffset, mentionQuery } from "./mentionMenuModel";
-
-test("a caret beyond plain markdown maps directly to the end", () => {
-  const markdown = "append me";
-  expect(markdownOffset(markdown, markdown.length + 4)).toBe(markdown.length);
-});
+import { markdownOffset, mentionQuery } from "./MentionMenu";
 
 test("an attachment before the caret counts as one shown place", () => {
   const token = inlineToken("6f1d2c3a-1b2c-4d5e-8f90-123456789abc");

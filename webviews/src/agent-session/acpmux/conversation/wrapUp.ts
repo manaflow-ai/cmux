@@ -7,7 +7,6 @@
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { isCmuxExec, readAnswer } from "./cmuxExec";
 import { mcpCall } from "./mcpCalls";
-import { readRun } from "./customizeRun";
 import type { NextStepAsk, NextStepOption } from "./nextStepAsk";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -71,75 +70,26 @@ export function wrapUpAsk(tool: Tool): NextStepAsk | undefined {
   return args ? askOf(args) : undefined;
 }
 
-// A bracket word at the very start of the question, as the rulebook tags an ask ("[trust] Trust
-// ~/fun/cmux for the new sub-session?"): any word, not only the hat's known tags; not a
-// reference such as "[#43627]" or "[PR 12]".
-const LEADING_TAG = /^\[([a-z][a-z -]{0,22})\]:?\s*/i;
-
-/// The question without its leading bracket word, and that word lowercased. Leo, 2026-11-19, on a
-/// pinned ask that read "[trust] Trust ~/fun/cmux ...": "odd looking". A tag with nothing after it
-/// stays the question.
-export function splitLeadingTag(question: string): { question: string; label?: string } {
-  const match = LEADING_TAG.exec(question);
-  const label = match?.[1]!.trim().toLowerCase();
-  const rest = match ? question.slice(match[0].length).trim() : "";
-  if (!match || !label || !rest) return { question };
-  return { question: rest.charAt(0).toUpperCase() + rest.slice(1), label };
-}
-
-/// The question as the card draws it: without the leading bracket word its label chips.
-export function shownQuestion(ask: NextStepAsk): string {
-  return ask.label ? splitLeadingTag(ask.question).question : ask.question;
-}
-
-/// The other names the tool takes for each field (`ALIASES` in acpmux_mcp_wrap_up.rs): a call
-/// that sent `summary` for `recap` is accepted, so its card draws it too (cmuxterm-hq#18786).
-const ALIASES: Record<string, readonly string[]> = {
-  recap: ["summary", "message", "text", "result"],
-  ask: ["question"],
-  actions: ["options", "buttons", "answers"],
-};
-const field = (args: Record<string, unknown>, name: string): unknown =>
-  [name, ...(ALIASES[name] ?? [])].map((key) => args[key]).find((value) => value != null);
-
 function askOf(args: Record<string, unknown>): NextStepAsk | undefined {
-  const recap = words(field(args, "recap"));
-  // The question stays as asked: an answer quotes it (`answerPrompt`), and `answerOf` and `askKey`
-  // match it whole. The card draws it without its tag (`shownQuestion`).
-  const question = words(field(args, "ask"));
-  const label = question ? splitLeadingTag(question).label : undefined;
+  const recap = words(args.recap);
+  const question = words(args.ask);
   if (!recap && !question) return undefined;
   let options: NextStepOption[] = [];
-  const actions = field(args, "actions");
   if (question) {
-    // An action is its label, or `{label, run}` (customizeRun.ts): a typed action keeps its run.
-    // A `run` the daemon would refuse is dropped, and the button stays an ordinary answer; a typed
-    // action with no label is named for its verb.
-    const VERB = { try: "Try it on", keep: "Keep", revert: "Revert" } as const; // l10n-allow: a prompt to the agent
-    const picked: NextStepOption[] = [];
-    for (const action of Array.isArray(actions) ? actions : []) {
-      const object = record(action);
-      const run = object ? readRun(object.run) : undefined;
-      const label = words(typeof action === "string" ? action : object?.label) ?? (run && VERB[run.customize]);
-      if (label === undefined || label.length > MAX_LABEL || picked.some((option) => option.label === label)) continue;
-      picked.push(run ? { label, run } : { label });
-    }
-    const unique = picked.slice(0, MAX_ACTIONS);
+    const labels = Array.isArray(args.actions)
+      ? args.actions
+          .map((action) => words(typeof action === "string" ? action : record(action)?.label))
+          .filter((label): label is string => label !== undefined && label.length <= MAX_LABEL)
+      : [];
+    const unique = [...new Set(labels)].slice(0, MAX_ACTIONS);
     options = unique.length
-      ? unique
+      ? unique.map((label) => ({ label }))
       : [
           { label: "Yes", key: "recap.yes" }, // l10n-allow: a prompt to the agent, not UI
           { label: "Not now", key: "recap.notNow" }, // l10n-allow: a prompt to the agent, not UI
         ];
   }
-  return {
-    tag: WRAP_UP,
-    ...(label && { label }),
-    question: question ?? "",
-    options,
-    rest: "",
-    ...(recap && { recap }),
-  };
+  return { tag: WRAP_UP, question: question ?? "", options, rest: "", ...(recap && { recap }) };
 }
 
 /// The last wrap-up call among a turn's rows, read as its card.

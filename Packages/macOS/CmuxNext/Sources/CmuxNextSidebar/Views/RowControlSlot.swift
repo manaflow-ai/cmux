@@ -35,13 +35,13 @@ final class RowControlSlot<Host: NSView, Control: NSView> {
 }
 
 extension WorkspaceRowView {
-    /// `setHoverPainted` for a control that exists only once it has shown: showing makes it, clearing one never made
-    /// does nothing. A made control stays in the tree; a hover changes its opacity only (HOVER COMMIT).
+    /// `setHoverShown` for a control that exists only once it has shown: showing makes it, hiding one never made does
+    /// nothing.
     func setHoverShown<Control: NSView>(_ slot: RowControlSlot<WorkspaceRowView, Control>, _ shown: Bool, fades: Bool) {
         if shown {
-            setHoverPainted(slot.control(in: self), true, fades: fades)
+            setHoverShown(slot.control(in: self), true, fades: fades)
         } else if let made = slot.made {
-            setHoverPainted(made, false, fades: fades)
+            setHoverShown(made, false, fades: fades)
         }
     }
 }

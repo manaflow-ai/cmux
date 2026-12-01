@@ -21,14 +21,6 @@ struct AgentSessionShareRequestTests {
         ]))
     }
 
-    /// `cmux share chat --view-only`: a link where nobody sends goes to the daemon as both roles.
-    @Test func createCarriesTheLinkRoleAndTheSignedInRole() throws {
-        #expect(try fields(AgentSessionShareCreateRequest(surface: 3, role: "view", signedInRole: "view")) == .object([
-            "id": .number(1), "cmd": .string("agent-session-share-create"), "surface": .number(3),
-            "role": .string("view"), "signed_in_role": .string("view"),
-        ]))
-    }
-
     @Test func listRevokeAndKickNameWhatTheyAct() throws {
         #expect(try fields(AgentSessionShareListRequest()) == .object(["id": .number(1), "cmd": .string("agent-session-share-list")]))
         #expect(try fields(AgentSessionShareRevokeRequest(shareId: "s1")) == .object([
@@ -60,39 +52,6 @@ struct AgentSessionShareRequestTests {
         ]))
         #expect(try fields(AgentSessionShareUninviteRequest(shareId: "s1", account: "@theo")) == .object([
             "id": .number(1), "cmd": .string("agent-session-share-uninvite"), "share_id": .string("s1"), "account": .string("@theo"),
-        ]))
-    }
-
-    /// Access requests (cmux-tui-core agent_session_shares.rs `Approve`, `Uninvite`): approve takes
-    /// the role only when given; list's pending requests decode with their snake_case fields.
-    @Test func approveAndDeclineNameTheShareAndTheAccount() throws {
-        #expect(try fields(AgentSessionShareRequestApproveRequest(shareId: "s1", account: "@theo", role: "talk")) == .object([
-            "id": .number(1), "cmd": .string("agent-session-share-request-approve"), "share_id": .string("s1"),
-            "account": .string("@theo"), "role": .string("talk"),
-        ]))
-        #expect(try fields(AgentSessionShareRequestApproveRequest(shareId: "s1", account: "@theo")) == .object([
-            "id": .number(1), "cmd": .string("agent-session-share-request-approve"), "share_id": .string("s1"), "account": .string("@theo"),
-        ]))
-        #expect(try fields(AgentSessionShareRequestDeclineRequest(shareId: "s1", account: "@theo")) == .object([
-            "id": .number(1), "cmd": .string("agent-session-share-request-decline"), "share_id": .string("s1"), "account": .string("@theo"),
-        ]))
-        let listed = #"{"ok":true,"data":{"shares":[{"share_id":"s1","session":"acp-1","surface":3,"created_at":1,"expires_at":2,"expires_in_secs":1,"uses_left":0,"state":"active","guests":[],"requests":[{"account":"mei@x.co","name":"Mei","avatar_url":"https://a/m.png","requested_at":7,"state":"pending"}]}]}}"#
-        let list = try WireCoding.decodeResponse(AgentSessionShareList.self, from: Data(listed.utf8))
-        #expect(list.shares.first?.requests == [AgentSessionShareAccessRequest(account: "mei@x.co", name: "Mei", avatarUrl: "https://a/m.png", requestedAt: 7)])
-    }
-
-    /// `agent-session-share-invite-chat` names the chat (its surface and the session the caller saw) and
-    /// the account; the share's terms and the owner token go only when given.
-    @Test func inviteChatNamesTheChatAndTheAccount() throws {
-        let full = AgentSessionShareInviteChatRequest(surface: 3, session: "acp-1", account: "leo@cmux.com", role: "view",
-                                                      ttlSecs: 3600, createId: "req-1", ownerToken: "jwt")
-        #expect(try fields(full) == .object([
-            "id": .number(1), "cmd": .string("agent-session-share-invite-chat"), "surface": .number(3),
-            "session": .string("acp-1"), "account": .string("leo@cmux.com"), "role": .string("view"),
-            "ttl_secs": .number(3600), "create_id": .string("req-1"), "owner_token": .string("jwt"),
-        ]))
-        #expect(try fields(AgentSessionShareInviteChatRequest(surface: 3, account: "@theo")) == .object([
-            "id": .number(1), "cmd": .string("agent-session-share-invite-chat"), "surface": .number(3), "account": .string("@theo"),
         ]))
     }
 

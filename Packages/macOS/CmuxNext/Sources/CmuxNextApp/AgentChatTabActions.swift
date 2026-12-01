@@ -8,9 +8,8 @@ import CmuxNextAgentPane
 /// at its type budget.
 @MainActor
 struct AgentChatTabActions {
-    /// The chat's tab now (a provisional id becomes the store's), and the machine whose tree lists it: a tab id two machines share names two chats.
+    /// The chat's tab now (a provisional id becomes the store's).
     let tab: @MainActor () -> String
-    var machine: String?
     let registry: @MainActor () -> ActionRegistry?
     /// Opens the Files tree of a folder beside the chat (AgentTabStore.openFiles), on tab `target` or in a new column.
     var files: @MainActor (_ folder: String, _ target: String?) -> Void = { _, _ in }
@@ -22,9 +21,6 @@ struct AgentChatTabActions {
     var local: @MainActor () -> Bool = { true }
     /// Opens the header's Terminal or Browser on the chat's right (AgentTabStore.openTool); false when the chat is not shown.
     var openTool: @MainActor (_ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool = { _, _ in false }
-    /// Split Down's terminal on a Cloud chat's machine when a Mac tab shows the chat in place (AgentTabStore.openCloudTerminalScoped,
-    /// cmux#55413): a split of that Mac tab would run on this Mac. False for any other chat, whose own split runs where it runs.
-    var cloudTerminal: @MainActor (_ cwd: String?) -> Bool = { _ in false }
 
     /// A header action, with the folder it names when it names one, on the chat's tab or on tab
     /// `target`; the header's Terminal and Browser on the chat's tab go through ``openTool`` first.
@@ -39,9 +35,8 @@ struct AgentChatTabActions {
         // pane that holds that kind, a split below for the other kind, never a third column (Leo, 2026-10-31).
         if target == nil, let kind = ["splitRight": RightColumnPlacement.Kind.terminal, "splitBrowserRight": .browser][id],
            openTool(kind, cwd) { return }
-        if target == nil, id == "splitDown", cloudTerminal(cwd) { return }
         let arguments: [String: ActionValue] = cwd.map { ["cwd": .string($0)] } ?? [:]
-        var invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: target ?? tab()), arguments: arguments, origin: .user).onMachine(machine)
+        var invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: target ?? tab()), arguments: arguments, origin: .user)
         // The header's Terminal and Split Down open a terminal, not the New Tab page a person's split from a chat opens.
         invocation.opensTerminal = terminal
         _ = registry()?.perform(ActionID(rawValue: id), invocation: invocation)
@@ -51,7 +46,7 @@ struct AgentChatTabActions {
     /// its tab: in tab `target`'s column, or with no target in a new column right of the chat. A
     /// person clicked it, so the tab takes the focus (``ActionInvocation/besideTakesFocus``).
     func runBeside(_ id: String, arguments: [String: ActionValue], on target: String?) {
-        var invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: target ?? tab()), arguments: arguments, origin: .user).onMachine(machine)
+        var invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: target ?? tab()), arguments: arguments, origin: .user)
         invocation.besideCaller = true
         invocation.newColumnBeside = target == nil
         invocation.besideTakesFocus = true
@@ -65,7 +60,7 @@ struct AgentChatTabActions {
 
     /// Closes tab `id` (a quick action's split, AgentChatSplitToggles) as its own Close Tab does.
     func close(tab id: String) {
-        _ = registry()?.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user).onMachine(machine))
+        _ = registry()?.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user))
     }
 
     /// The "..." menu's Move to Floating Chat: once `float` put session `id` in Start Agent's
@@ -79,7 +74,7 @@ struct AgentChatTabActions {
     /// Search the Web on selected chat text: a browser tab beside the chat, with the omnibar's
     /// search engine.
     func searchWeb(_ text: String) {
-        let invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab()), arguments: ["text": .string(text)], origin: .user).onMachine(machine)
+        let invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab()), arguments: ["text": .string(text)], origin: .user)
         _ = registry()?.perform("browser.selection.search", invocation: invocation)
     }
 
@@ -87,7 +82,7 @@ struct AgentChatTabActions {
     func menuItems() -> [NSMenuItem] {
         guard let registry = registry() else { return [] }
         return registry.contextMenuItems(for: .agentChat, target: ActionTargetRef(kind: .tab, id: tab()),
-                                         entries: registry.contextMenuEntries(for: .agentChat, removing: hidden()), machineID: machine)
+                                         entries: registry.contextMenuEntries(for: .agentChat, removing: hidden()))
     }
     /// A named chat's sidebar row rows (``ActionRegistry/priorityRowItems(chat:)``).
     func sessionMenuItems(_ session: String) -> [NSMenuItem] { registry()?.priorityRowItems(chat: session) ?? [] }

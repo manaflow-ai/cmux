@@ -8,16 +8,15 @@ import { useContext, useId, useMemo, useState } from "react";
 import { usePageNow } from "../../../ui/pageClock";
 import { useT, type Translate } from "../i18n";
 import type { AcpmuxActivity } from "../model";
-import { AgentIdentity } from "../subagents/AgentIdentity";
-import { SUBAGENT_FALLBACK } from "../subagents/agentIdentityModel";
+import { AgentIdentity, SUBAGENT_FALLBACK } from "../subagents/AgentIdentity";
 import { agentTone } from "../subagents/agentTones";
 import { DisclosureRow } from "../subagents/DisclosureRow";
-import { SubagentHarnessContext } from "../subagents/subagentGroupModel";
+import { SubagentHarnessContext } from "../subagents/SubagentGroup";
 import { SUBSESSION_STATE_LABEL } from "../subagents/subsessions";
 import type { AgentCall } from "./agentCalls";
 import { CardCopy } from "./CardCopy";
 import { useFindReveal } from "./chatFind";
-import { compactTokens } from "./compactionNoteModel";
+import { compactTokens } from "./CompactionNote";
 import { Spinner } from "./icons";
 import { Markdown } from "./Markdown";
 import { Cut } from "./SubsessionCallCard";
@@ -39,14 +38,9 @@ export function AgentCallCard({ call, tool, look = "report" }: { call: AgentCall
   const findItems = useMemo((): AcpmuxActivity[] => [{ kind: "tool", text: tool.title, tool }], [tool]);
   const state = call.running ? "working" : call.failed ? "failed" : "done";
   const status = (
-    <span className="cv-agentcall__status" data-state={state} title={t(SUBSESSION_STATE_LABEL[state])}>
+    <span className="cv-agentcall__status" data-state={state}>
       {call.running && <Spinner size={12} loading />}
-      {/* Working is the spinner, no word (Leo, 2026-11-23: "\"running\" doesn't need text"). */}
-      <span className="cv-agentcall__status-text">
-        {[call.running ? "" : t(SUBSESSION_STATE_LABEL[state]), ...statusParts(t, call, tool, now)]
-          .filter(Boolean)
-          .join(" · ")}
-      </span>
+      {[t(SUBSESSION_STATE_LABEL[state]), ...statusParts(t, call, tool, now)].join(" · ")}
     </span>
   );
   const label = (

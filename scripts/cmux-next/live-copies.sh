@@ -30,8 +30,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-# shellcheck source=scripts/cmux-next/lib/origin-net.sh
-source "$ROOT/scripts/cmux-next/lib/origin-net.sh"
 PROJECTION="$ROOT/scripts/cmux-next/projection.sh"
 REPO_SLUG="${CMUX_LIVE_COPIES_REPO:-manaflow-ai/cmux}"
 BASE_BRANCH="${CMUX_LIVE_COPIES_BASE:-feat-cmux-next}"
@@ -60,11 +58,8 @@ set_dir() {
 
 # Whether origin's branch has the copy's HEAD: its tip is HEAD or comes after it.
 pushed() {
-  local tree="$1" branch="$2" lines remote
-  # Origin not answering is "not known to be pushed", said as the network (remote_refs), not a
-  # branch origin lacks.
-  lines="$(remote_refs "$tree" origin "refs/heads/$branch")" || return 1
-  remote="${lines%%[[:space:]]*}"
+  local tree="$1" branch="$2" remote
+  remote="$(git -C "$tree" ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1)"
   [[ -n "$remote" ]] || return 1
   [[ "$remote" == "$(git -C "$tree" rev-parse HEAD)" ]] || git -C "$tree" merge-base --is-ancestor HEAD "$remote" 2>/dev/null
 }
@@ -103,13 +98,13 @@ add_copy() {
   branch="live-copy/$set_name/$k"
   if [[ -n "$pr" ]]; then
     # Its own branch at the PR's head: keeping it never pushes onto the PR, whoever owns that.
-    git -C "$ROOT" fetch --no-recurse-submodules -q origin "pull/$pr/head" || die "could not fetch PR #$pr"
+    git -C "$ROOT" fetch -q origin "pull/$pr/head" || die "could not fetch PR #$pr"
     ref="$(git -C "$ROOT" rev-parse FETCH_HEAD)"
     echo "https://github.com/$REPO_SLUG/pull/$pr" >"$copy/pr"
   else
     # A ref this clone has (a sha, HEAD, a tag, a local or origin/ branch), else origin's branch of that name.
     if git -C "$ROOT" rev-parse -q --verify "$source^{commit}" >/dev/null 2>&1; then ref="$source"
-    elif git -C "$ROOT" fetch --no-recurse-submodules -q origin "refs/heads/$source:refs/remotes/origin/$source" 2>/dev/null; then ref="origin/$source"
+    elif git -C "$ROOT" fetch -q origin "refs/heads/$source:refs/remotes/origin/$source" 2>/dev/null; then ref="origin/$source"
     else die "no such PR, branch or ref: $source"; fi
   fi
   git -C "$ROOT" worktree add -q -b "$branch" "$tree" "$ref"
@@ -249,7 +244,7 @@ case "$cmd" in
     done
     [[ "$page" == /* ]] || page="/$page"
     if [[ ${#sources[@]} -eq 0 ]]; then
-      git -C "$ROOT" fetch --no-recurse-submodules -q origin "refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" || true
+      git -C "$ROOT" fetch -q origin "refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" || true
       sources=("origin/$BASE_BRANCH")
     fi
     if [[ -n "$count" && ${#sources[@]} -eq 1 ]]; then

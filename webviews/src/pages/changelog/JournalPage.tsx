@@ -8,27 +8,16 @@
 //  - Then one section per release day ("Today", "Yesterday", "Oct 6"), its builds merged; the
 //    build numbers are small and selectable, never a headline.
 //  - A run of builds with no human change says "Maintenance and fixes", never a blank row.
-// J and K move between sections. Notes load as a day nears the viewport (the span at once). A long
-// index draws only the days on screen and a few either side (useDayWindow), each day redrawn only
-// when its own notes or builds change (sameDay).
+// J and K move between sections. Notes load as a day nears the viewport (the span at once).
 // The Ledger (u5099, the default) is this page laid out as conductor.build/changelog: each day's
 // newest version as a small tag and its date sit sticky in the left margin, the changes beside them.
-import { memo, useMemo, useRef, Fragment } from "react";
+import type { KeyboardEvent } from "react";
 import { KeyboardScope } from "../../ui/KeyboardScope";
 import type { Strings } from "../shared/i18n";
 import { dayLabel, groupByDay, mergedView, releaseTitle } from "./model";
 import { cardVersion } from "./UpdateSurfaces";
-import {
-  BuildNumbers,
-  ChangesFold,
-  Groups,
-  Hero,
-  Maintenance,
-  NotesUnavailable,
-  type PartsContext,
-} from "./ReleaseParts";
+import { BuildNumbers, ChangesFold, Groups, Hero, Maintenance, type PartsContext } from "./ReleaseParts";
 import { SpanNews } from "./SpanNews";
-import { dayKey, dayRef, journalKeys, loadNear, sameDay, useDayWindow } from "./journalDays";
 import type { ChangelogSnapshot, ChangelogStore } from "./store";
 import type { IndexEntry, NewsLayout, ReleaseNotes } from "./types";
 
@@ -45,58 +34,35 @@ export function JournalPage({
   ledger?: boolean;
   news?: NewsLayout;
 }) {
-  const ctx = useMemo<PartsContext>(
-    () => ({ strings, onTry: (id) => void store.tryIt(id), rowMedia: ledger, news }),
-    [strings, store, ledger, news],
-  );
-  const { fresh, earlier } = useMemo(() => {
-    const span = new Set(s.inSpan);
-    return {
-      fresh: s.builds.filter((b) => span.has(b.build)),
-      earlier: s.span ? s.builds.filter((b) => !span.has(b.build)) : s.builds,
-    };
-  }, [s.builds, s.inSpan, s.span]);
-  const days = useMemo(() => groupByDay(earlier), [earlier]);
-  const list = useRef<HTMLDivElement>(null);
-  const shown = useDayWindow(list, days, DAY_HEIGHT);
+  const ctx: PartsContext = { strings, onTry: (id) => void store.tryIt(id), rowMedia: ledger, news };
+  const span = new Set(s.inSpan);
+  const fresh = s.builds.filter((b) => span.has(b.build));
+  const earlier = s.span ? s.builds.filter((b) => !span.has(b.build)) : s.builds;
   return (
     <KeyboardScope className="clw" handleKeyDown={journalKeys}>
       <main aria-label={strings.t("changelog.page.title")}>
-        {s.span && <SpanSection s={s} fresh={fresh} ctx={ctx} failed={s.failed} store={store} />}
+        {s.span && <SpanSection s={s} fresh={fresh} ctx={ctx} failed={s.failed} />}
         <div className={ledger ? "clj cll" : "clj"}>
           {!s.span && s.failed && <p className="cl-error">{s.failed}</p>}
           {!s.span && <h1 className="clj-title">{strings.t("changelog.page.title")}</h1>}
           {!s.span && s.builds.length === 0 && <p className="cl-muted">{strings.t("changelog.page.noHistory")}</p>}
           {s.span && earlier.length > 0 && <div className="clj-marker">{strings.t("changelog.page.earlier")}</div>}
-          <div className="clj-days" ref={list} onFocus={shown.onFocus}>
-            {shown.days.map(({ index, gap }) => {
-              const day = days[index]!;
-              return (
-                <Fragment key={dayKey(day)}>
-                  {dayGap(gap)}
-                  <DaySection
-                    index={index}
-                    measure={shown.measure}
-                    day={day.day}
-                    builds={day.builds}
-                    s={s}
-                    store={store}
-                    ctx={ctx}
-                    ledger={ledger}
-                  />
-                </Fragment>
-              );
-            })}
-            {shown.after > 0 && <div aria-hidden="true" style={{ height: shown.after }} />}
-          </div>
+          {groupByDay(earlier).map((day) => (
+            <DaySection
+              key={day.day + day.builds[0]!.build}
+              day={day.day}
+              builds={day.builds}
+              s={s}
+              store={store}
+              ctx={ctx}
+              ledger={ledger}
+            />
+          ))}
         </div>
       </main>
     </KeyboardScope>
   );
 }
-
-/** About how tall a journal day is before it is drawn: its placeholder, date and build numbers. */
-const DAY_HEIGHT = 220;
 
 /** The update's own section: what changed from the version before it to this one. It spans the
     tab's width up to a cap (Leo 2026-10-21: "how are you still going this narrow"), above the
@@ -106,13 +72,11 @@ function SpanSection({
   fresh,
   ctx,
   failed,
-  store,
 }: {
   s: ChangelogSnapshot;
   fresh: IndexEntry[];
   ctx: PartsContext;
   failed?: string;
-  store: ChangelogStore;
 }) {
   const loaded = fresh.map((b) => s.loaded[b.build]).filter((n): n is ReleaseNotes => !!n);
   const pending = fresh.some((b) => !s.loaded[b.build] && !s.unavailable[b.build]);
@@ -135,21 +99,12 @@ function SpanSection({
           {span.to}
         </span>
       </div>
-      <SectionBody
-        view={view}
-        pending={pending}
-        ctx={ctx}
-        // The span's builds are not in the list yet: Try again reads the list again (store.ts `retry`).
-        onRetryUnpublished={fresh.length === 0 ? () => void store.retry() : undefined}
-        news
-      />
+      <SectionBody view={view} pending={pending} ctx={ctx} unpublished={fresh.length === 0} news />
     </section>
   );
 }
 
-const DaySection = memo(function DaySection({
-  index,
-  measure,
+function DaySection({
   day,
   builds,
   s,
@@ -157,9 +112,6 @@ const DaySection = memo(function DaySection({
   ctx,
   ledger = false,
 }: {
-  /** Its place in the day list, which useDayWindow's `measure` reads. */
-  index: number;
-  measure: (el: Element | null) => void;
   day: string;
   builds: IndexEntry[];
   s: ChangelogSnapshot;
@@ -169,7 +121,7 @@ const DaySection = memo(function DaySection({
 }) {
   const loaded = builds.map((b) => s.loaded[b.build]).filter((n): n is ReleaseNotes => !!n);
   const pending = builds.some((b) => !s.loaded[b.build] && !s.unavailable[b.build]);
-  const near = dayRef(measure, loadNear(builds, store, pending));
+  const near = loadNear(builds, store, pending);
   const view = mergedView(loaded, ctx.strings.language);
   const installed = builds.some((b) => b.build === s.current);
   const title = ledger ? releaseTitle(loaded, ctx.strings.language) : undefined;
@@ -177,12 +129,7 @@ const DaySection = memo(function DaySection({
   const heroTitled = !title || !view.hero || !title.startsWith(view.hero.title);
   if (ledger)
     return (
-      <section
-        className="clj-section cll-release"
-        ref={near}
-        data-index={index}
-        aria-label={dayLabel(day, ctx.strings.language)}
-      >
+      <section className="clj-section cll-release" ref={near} aria-label={dayLabel(day, ctx.strings.language)}>
         <div className="cll-gutter">
           <div className="cll-gutter-in">
             <span className="cll-version">{cardVersion(builds[0]!.shortVersion)}</span>
@@ -198,7 +145,7 @@ const DaySection = memo(function DaySection({
       </section>
     );
   return (
-    <section className="clj-section" ref={near} data-index={index} aria-label={dayLabel(day, ctx.strings.language)}>
+    <section className="clj-section" ref={near} aria-label={dayLabel(day, ctx.strings.language)}>
       <div className="clj-day-row">
         <h2 className="clj-day">
           <time dateTime={day}>{dayLabel(day, ctx.strings.language)}</time>
@@ -209,33 +156,53 @@ const DaySection = memo(function DaySection({
       <SectionBody view={view} pending={pending} ctx={ctx} />
     </section>
   );
-}, sameDay);
+}
 
-/** The room the days above a drawn day that are not drawn would take, before it. A plain element in
-    the list's own render, not a component around the day: a wrapper would run for every drawn day
-    each time the list renders (a note loads, a scroll step), though the day itself is memo. */
-export function dayGap(gap: number) {
-  return gap > 0 && <div aria-hidden="true" style={{ height: gap }} />;
+/** A day section's ref: it loads the notes of `builds` once the section nears the viewport (at once
+    when it already is: the first frame waits for it, paintGate.ts). Nothing while none is pending. */
+export function loadNear(builds: IndexEntry[], store: ChangelogStore, pending: boolean) {
+  return (el: HTMLElement | null) => {
+    if (!el || !pending) return;
+    const load = () => builds.forEach((b) => void store.ensure(b.build));
+    if (typeof IntersectionObserver === "undefined" || nearViewport(el)) return load();
+    const observer = new IntersectionObserver(
+      (records) => {
+        if (!records.some((r) => r.isIntersecting)) return;
+        observer.disconnect();
+        load();
+      },
+      { rootMargin: `${NEAR_MARGIN}px 0px` },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  };
+}
+
+/** How far outside the viewport a day starts loading its notes. */
+const NEAR_MARGIN = 800;
+
+function nearViewport(el: HTMLElement): boolean {
+  const height = el.ownerDocument.defaultView?.innerHeight ?? 0;
+  const rect = el.getBoundingClientRect();
+  return rect.top < height + NEAR_MARGIN && rect.bottom > -NEAR_MARGIN;
 }
 
 function SectionBody({
   view,
   pending,
   ctx,
-  onRetryUnpublished,
+  unpublished = false,
   heroTitled = true,
   news = false,
 }: {
   view: ReturnType<typeof mergedView>;
   pending: boolean;
   ctx: PartsContext;
-  /** Set when the section's builds are not published in the list yet: its line and Try again. */
-  onRetryUnpublished?: () => void;
+  unpublished?: boolean;
   heroTitled?: boolean;
   /** The update's own section reads as happy news (SpanNews.tsx); a day keeps its hero and lists. */
   news?: boolean;
 }) {
-  const unpublished = onRetryUnpublished !== undefined;
   // The update waits for every build of its span (they load at once): drawn early, its fold would
   // open on the first build's bare changes and close again when a later build's notes arrive.
   if (pending && (news || (view.count === 0 && view.changes.length === 0)))
@@ -244,7 +211,7 @@ function SectionBody({
     <>
       {!news && view.hero && <Hero item={view.hero} ctx={ctx} titled={heroTitled} />}
       {view.count === 0 && view.changes.length === 0 && !unpublished && <Maintenance strings={ctx.strings} />}
-      {onRetryUnpublished && <NotesUnavailable strings={ctx.strings} onRetry={onRetryUnpublished} />}
+      {unpublished && <p className="cl-muted">{ctx.strings.t("changelog.page.unavailable")}</p>}
       {news ? <SpanNews view={view} ctx={ctx} /> : <Groups view={view} ctx={ctx} />}
       {/* With no curated notes the changes are the news, so the update opens them. */}
       <ChangesFold
@@ -255,4 +222,23 @@ function SectionBody({
       />
     </>
   );
+}
+
+/** J and K (from any focused control in the page) jump to the next or previous section. The
+    document scrolls, so Space, Page Down and the arrows work with nothing focused. */
+export function journalKeys(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+  const key = event.key.toLowerCase();
+  if (key !== "j" && key !== "k") return;
+  const doc = event.currentTarget.ownerDocument;
+  const sections = [...event.currentTarget.querySelectorAll<HTMLElement>(".clj-section")];
+  // A section scrolled into view rests at the scroll padding, not at 0.
+  const padding = Number.parseFloat(doc.defaultView?.getComputedStyle(doc.documentElement).scrollPaddingTop ?? "") || 0;
+  const top = (r: HTMLElement) => r.getBoundingClientRect().top - padding;
+  const target = key === "j" ? sections.find((r) => top(r) > 8) : [...sections].reverse().find((r) => top(r) < -8);
+  if (!target) return;
+  event.preventDefault();
+  const reduce = doc.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+  target.querySelector<HTMLElement>("button, a[href], summary")?.focus({ preventScroll: true });
 }

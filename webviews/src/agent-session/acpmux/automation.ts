@@ -19,7 +19,7 @@ export type AutomationHost = {
   ready?(method: string): Promise<void>;
   /// The sidebar row's selection path.
   selectSession(sessionId: string): void;
-  /// The changes pane path: the edited-files card's Open in Changes (in its opened diff).
+  /// The edited-files card's "View changes" path.
   openDiff(rowId: string): void;
   /// The location row's folder pick (startFolder.tsx: the host takes it or asks first).
   pickFolder?(cwd: string): void;
@@ -37,11 +37,6 @@ export type AutomationCompose = {
   setRunMode(mode: RunMode): boolean;
   /// The Cloud start this page sent (cloudStartProgress.ts), or null.
   cloudStart(): unknown;
-  /// Why Send is held now, or undefined: the sign-in notice's words, else `folder_question`,
-  /// `cloud_start_out` or `sandbox_holds_chat`.
-  blocked?(): string | undefined;
-  /// What decides whether the run row is offered now (sandboxOfferable), for the debug `chat_state` verb.
-  runPlace?(): Record<string, unknown>;
 };
 
 /// How long an automation verb waits for the chat's own action (pageAction).
@@ -85,9 +80,6 @@ export function automationState(host: AutomationHost) {
     harness: snapshot.summary?.harness ?? null,
     isWorking: snapshot.isWorking,
     rows: snapshot.rows.length,
-    /// Whether the chat's first frame drew from a kept tail (tailCache.ts, a fork's forkTail.ts):
-    /// on the frame it opened, with no cold fade (scripts/cmux-next/fork-open-bench.py).
-    drewKeptTail: snapshot.drewKeptTail === true,
     /// Whether older history remains to page in, and the oldest event seq the pane holds.
     canLoadOlder: snapshot.canLoadOlder,
     historyFrom: snapshot.historyFrom ?? null,
@@ -208,22 +200,14 @@ export async function newChat(
 }
 
 /// Sends `text` through the composer's own send, as typing it and pressing Return does (sendPrompt
-/// goes to `chat.send` and so never takes a Cloud start). A Cloud start takes the prompt as a local
-/// send does (`{sent: true}`) and runs until its chat opens on the machine (read `cloudStart`);
-/// `{sent: false, blocked}`: the composer kept the prompt (refused, or a start already out); `blocked`
-/// names what holds Send, when something does.
+/// goes to `chat.send` and so never takes a Cloud start). `{sent: false}`: the composer kept the
+/// prompt, which a Cloud start does until its chat opens on the machine (read `cloudStart`).
 export async function composeSend(host: AutomationHost, text: string) {
   if (!text.trim()) return { error: "empty prompt" };
   if (!host.compose) return { error: "the page has no composer" };
   const sent = await host.compose.send(text);
   if (sent === undefined) return { error: "no composer shows (the New Tab page?)" };
-  return {
-    sent,
-    runMode: host.compose.runMode() ?? null,
-    cloudStart: host.compose.cloudStart() ?? null,
-    // A kept prompt says why, so a harness reads the cause instead of guessing it from the page.
-    ...(sent ? {} : { blocked: host.compose.blocked?.() ?? null }),
-  };
+  return { sent, runMode: host.compose.runMode() ?? null, cloudStart: host.compose.cloudStart() ?? null };
 }
 
 const RUN_MODES: readonly RunMode[] = ["persistent", "sandboxed", "cloud"];
@@ -316,7 +300,7 @@ export function models(host: AutomationHost) {
   };
 }
 
-/// Opens the changes view of the latest turn that edited files, as its card's Open in Changes does.
+/// Opens the changes view of the latest turn that edited files, as its "View changes" does.
 export function openChanges(host: AutomationHost) {
   const rows = host.snapshot().rows;
   const edited = [...rows]

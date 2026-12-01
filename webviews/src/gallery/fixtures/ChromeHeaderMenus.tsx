@@ -2,7 +2,6 @@
 // l10n-allow-file: design-review fixture labels, not shipped UI.
 import { useState, type CSSProperties, type ReactNode } from "react";
 import "./ChromeHeaderMenus.css";
-import { KeyHint } from "../../ui/KeyHint";
 
 export type ChromeMenuId = "title" | "pane" | "developer" | null;
 export type ChromePaneKind = "agent" | "browser" | "terminal";
@@ -80,9 +79,8 @@ export const chromeDeveloperMenu: readonly ChromeMenuRow[] = [
   row("inspector", "ACP inspector", "developer"),
   row("revokeAccess", "Revoke Granted Access", "developer", { children: [row("grant", "Project folder", "folder")] }),
   row("instructions", "Edit AGENTS.md", "text"),
-  row("setAvatar", "Set Chat Avatar…", "agent", { separatorBefore: true }),
-  row("removeAvatar", "Remove Chat Avatar", "agent"),
-  row("showInMini", "Show in Mini", "agent"),
+  row("setAvatar", "Set Avatar…", "agent", { separatorBefore: true }),
+  row("removeAvatar", "Remove Avatar", "agent"),
 ];
 
 // Every action in the old top-level menu remains reachable, including state-dependent actions.
@@ -382,7 +380,7 @@ export function ChromeHeaderMenus({
             >
               <GlyphIcon glyph={item.glyph} />
               <span>{item.label}</span>
-              {item.shortcut && <KeyHint keys={item.shortcut} />}
+              {item.shortcut && <kbd>{item.shortcut}</kbd>}
               {item.children && (
                 <span className="chrome-header-menu-arrow" aria-hidden>
                   ›
@@ -487,3 +485,15 @@ export function ChromeHeaderMenus({
     </div>
   );
 }
+
+// Owner registers these alongside A-D, in both density/theme modes and beside the browser pane.
+export const chromeHeaderMenuScenes = [
+  { id: "one-zen", props: { tabs: 1, visibility: "zen" } },
+  { id: "one-zen-hover", props: { tabs: 1, visibility: "zen", revealed: true } },
+  { id: "one-visible", props: { tabs: 1, visibility: "always" } },
+  { id: "three-zen", props: { tabs: 3, visibility: "zen" } },
+  { id: "one-always-strip", props: { tabs: 1, visibility: "zen", tabMode: "always" } },
+  { id: "one-title-menu", props: { tabs: 1, visibility: "zen", openMenu: "title" } },
+  { id: "three-pane-menu", props: { tabs: 3, visibility: "zen", openMenu: "pane" } },
+  { id: "three-developer-menu", props: { tabs: 3, visibility: "zen", openMenu: "developer" } },
+] as const;

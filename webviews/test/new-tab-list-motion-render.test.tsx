@@ -4,10 +4,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createElement, useRef } from "react";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { useListMotion } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/listMotion"));
+import { useListMotion } from "../src/agent-session/acpmux/newtab/listMotion";
 
 const scope = globalThis as Record<string, unknown>;
 const globalKeys = [
@@ -97,10 +94,14 @@ afterEach(() => {
   resizeCallbacks = [];
 });
 
-afterAll(async () => {
+afterAll(() => {
   dom.window.HTMLElement.prototype.getBoundingClientRect = originalRect;
   dom.window.HTMLElement.prototype.animate = originalAnimate;
-  await teardownDom(savedGlobals, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of savedGlobals) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 test("stable New Tab keys do not remeasure on unrelated renders", async () => {

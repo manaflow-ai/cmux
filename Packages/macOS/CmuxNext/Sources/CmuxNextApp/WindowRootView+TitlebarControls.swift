@@ -19,23 +19,17 @@ extension WindowRootView {
 
     /// The badge's frame in window coordinates while it shows.
     var titlebarBadgeFrame: CGRect? {
-        titlebarBadge.flatMap { $0.isHidden ? nil : $0.convert($0.bounds, to: nil) }
+        guard let badge = titlebarBadge, !badge.isHidden else { return nil }
+        return badge.convert(badge.bounds, to: nil)
     }
 
     /// What strips under the top row keep clear (window coordinates): the
-    /// toolbar band and, while they show, the badge, the host pressure
-    /// indicator and the live mode badge (while the sidebar is hidden) after it.
+    /// toolbar band and, while they show, the badge and the host pressure
+    /// indicator after it.
     var titlebarAccessoryFrame: CGRect {
         let band = toolbarBand.convert(toolbarBand.bounds, to: nil)
-        let shown = [titlebarBadgeFrame] + [hostPressureIndicator, extensionStatusStrip, liveModeBadge].map { $0.flatMap { $0.isHidden ? nil : $0.convert($0.bounds, to: nil) } }
+        let shown = [titlebarBadgeFrame, hostPressureIndicator.flatMap { $0.isHidden ? nil : $0.convert($0.bounds, to: nil) }]
         return shown.compactMap(\.self).reduce(band) { $0.union($1) }
-    }
-
-    /// As ``titlebarAccessoryFrame`` with the band at its fully open width (its hover reveal never
-    /// moves what keeps clear of this).
-    var titlebarAccessoryReserve: CGRect {
-        let frame = titlebarAccessoryFrame
-        return toolbarBandReserve.map { frame.union($0) } ?? frame
     }
 
     /// After the band, the badge while `showsTitlebarBadge`, then the host
@@ -45,7 +39,6 @@ extension WindowRootView {
         WindowTitlebar.layoutAccessories(after: toolbarBand.frame, badge: showsTitlebarBadge ? titlebarBadge : nil,
                                         indicator: hostPressureIndicator,
                                         indicatorWidth: (hostPressureIndicator as? HostPressureIndicatorView)?.width ?? TitlebarBandButton.side,
-                                        centeredOn: midY, scale: window?.backingScaleFactor ?? 1, extensionStatus: extensionStatusStrip,
-                                        extensionStatusWidth: extensionStatusStrip?.width ?? 0, trailing: liveModeBadge, showsTrailing: sidebarHidden)
+                                        centeredOn: midY, scale: window?.backingScaleFactor ?? 1)
     }
 }

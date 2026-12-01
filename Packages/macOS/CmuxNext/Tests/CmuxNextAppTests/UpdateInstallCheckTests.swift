@@ -1,4 +1,3 @@
-import CmuxNextTestSupport
 import Foundation
 @testable import CmuxNextUpdater
 import Testing
@@ -11,7 +10,7 @@ import Testing
     private static let start = Date(timeIntervalSince1970: 1_800_000_000)
 
     private static func defaults() -> UserDefaults {
-        UserDefaults(testSuiteName: "UpdateInstallCheckTests.\(UUID().uuidString)")!
+        UserDefaults(suiteName: "UpdateInstallCheckTests.\(UUID().uuidString)")!
     }
 
     private static func updater(defaults: UserDefaults, build: String = "100", at time: Date = start) -> UpdaterService {
@@ -56,7 +55,7 @@ import Testing
         before.installingBuild = "200"
         before.updaterWillRelaunchApplication()
         let record = try #require(defaults.data(forKey: UpdateInstallCheck.key).flatMap { try? JSONDecoder().decode(UpdateInstallCheck.self, from: $0) })
-        #expect(record == UpdateInstallCheck(fromBuild: "100", targetBuild: "200", recordedAt: Self.start, clicks: 0))
+        #expect(record == UpdateInstallCheck(fromBuild: "100", targetBuild: "200", recordedAt: Self.start))
 
         // Sparkle put the old build back: the relaunch is still 100.
         let after = Self.updater(defaults: defaults, at: Self.start.addingTimeInterval(20))

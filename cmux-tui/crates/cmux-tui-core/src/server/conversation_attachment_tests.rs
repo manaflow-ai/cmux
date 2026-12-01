@@ -38,7 +38,7 @@ fn unb64(value: &Value) -> Vec<u8> {
 /// The local user, the Chief (bound with its token) and a conversation of both.
 fn setup() -> (Arc<Mux>, u64, u64, String) {
     let mux = Mux::new_for_test("attachments", crate::SurfaceOptions::default());
-    let user = mux.control_clients().register(ClientTransport::Unix, writer());
+    let user = mux.control_clients.register(ClientTransport::Unix, writer());
     let created = run(
         &mux,
         user,
@@ -52,7 +52,7 @@ fn setup() -> (Arc<Mux>, u64, u64, String) {
     let minted =
         run(&mux, user, json!({"cmd":"conversation-agent-token","participant":"agent_mux"}))
             .unwrap();
-    let chief = mux.control_clients().register(ClientTransport::Unix, writer());
+    let chief = mux.control_clients.register(ClientTransport::Unix, writer());
     run(
         &mux,
         chief,
@@ -356,7 +356,7 @@ fn a_non_participant_cannot_upload_or_read() {
     let minted =
         run(&mux, user, json!({"cmd":"conversation-agent-token","participant":"agent_other"}))
             .unwrap();
-    let other = mux.control_clients().register(ClientTransport::Unix, writer());
+    let other = mux.control_clients.register(ClientTransport::Unix, writer());
     run(
         &mux,
         other,

@@ -10,8 +10,7 @@ import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { HARNESS_FIXTURE_CWD, harnessItems, type FixtureHarness } from "../toolNamesFixture";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { ToolRow } from "./ToolRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { TranscriptDisclosureProvider, resetTranscriptDisclosure } from "./transcriptDisclosure";
 
 const HARNESSES: Record<FixtureHarness, string> = {
   claude: "Claude Code",

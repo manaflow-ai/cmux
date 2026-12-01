@@ -1,6 +1,6 @@
 import AppKit
 @testable import CmuxNextDaemon
-import CmuxNextHomeModel
+import CmuxNextHome
 @testable import CmuxNextHomeEngine
 import Testing
 

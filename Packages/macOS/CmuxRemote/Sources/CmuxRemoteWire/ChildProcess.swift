@@ -5,8 +5,6 @@ import os
 
 /// A started child: its pid and the parent's ends of its stdin and stdout.
 public struct ChildProcess: Sendable {
-    /// One spawn generation, independent of operating-system PID reuse after waitpid.
-    public let lifetimeID = UUID()
     public let pid: pid_t
     /// Write end of the child's stdin; closing it is the child's stop signal.
     public let stdin: Int32
@@ -44,17 +42,7 @@ public struct ChildProcess: Sendable {
             posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
         }
         for (source, target) in inherit { posix_spawn_file_actions_adddup2(&actions, source, target) }
-        // A child inherits the spawning thread's signal mask, and some callers' threads block
-        // SIGTERM: start every child unblocked, with SIGTERM's default action, so the host's
-        // stop signal reaches it.
-        var unblocked = sigset_t()
-        sigemptyset(&unblocked)
-        var terminate = sigset_t()
-        sigemptyset(&terminate)
-        sigaddset(&terminate, SIGTERM)
-        posix_spawnattr_setsigmask(&attributes, &unblocked)
-        posix_spawnattr_setsigdefault(&attributes, &terminate)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
         let argv: [UnsafeMutablePointer<CChar>?] = ([executable] + arguments).map { strdup($0) } + [nil]
         let envp: [UnsafeMutablePointer<CChar>?] = environment.sorted { $0.key < $1.key }.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer {
@@ -74,9 +62,8 @@ public struct ChildProcess: Sendable {
     public static func watch(_ pid: pid_t, name: String, onExit: @escaping @Sendable (Int32) -> Void) {
         let thread = Thread {
             var status: Int32 = 0
-            var result = waitpid(pid, &status, 0)
-            while result < 0, errno == EINTR { result = waitpid(pid, &status, 0) }
-            onExit(result == pid ? status : -1)
+            while waitpid(pid, &status, 0) < 0, errno == EINTR {}
+            onExit(status)
         }
         thread.name = name
         thread.start()

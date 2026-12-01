@@ -1,5 +1,5 @@
 import type { ContextMenuItem } from "../../../ui/ContextMenu";
-import type { ChatMenuItem } from "./chatHeaderToolsModel";
+import type { ChatMenuItem } from "./ChatHeaderTools";
 import { boundedNativeText, type NativeRowMenuItem } from "./nativeRowTools";
 
 export interface NativeMenuBinding {
@@ -30,7 +30,6 @@ export function nativeChatMenu(rows: readonly ChatMenuItem[]): NativeMenuBinding
       id,
       label: nativeMenuText(row.label),
       enabled: row.disabled !== true,
-      ...(row.destructive ? { role: "destructive" } : {}),
       ...(separatorBefore ? { separatorBefore: true } : {}),
     };
     separatorBefore = false;
@@ -40,14 +39,7 @@ export function nativeChatMenu(rows: readonly ChatMenuItem[]): NativeMenuBinding
       item.children = row.children.map((child) => {
         const childId = `${id}/${child.key}`;
         if (!row.disabled && child.disabled !== true) callbacks.set(childId, child.onSelect);
-        return {
-          id: childId,
-          label: nativeMenuText(child.label),
-          enabled: !row.disabled && child.disabled !== true,
-          // A row that is on or off on its own (Auto, Wrap lines) draws its check natively too.
-          ...(child.on !== undefined ? { checked: child.on } : {}),
-          ...(child.separatorBefore ? { separatorBefore: true } : {}),
-        };
+        return { id: childId, label: nativeMenuText(child.label), enabled: !row.disabled && child.disabled !== true };
       });
     } else if (!row.disabled && row.onSelect) {
       callbacks.set(id, () => row.onSelect?.());

@@ -1,17 +1,7 @@
 // The Files page's state owner: the root folder, each listed folder's children, which folders are
 // expanded and which row is selected. Folders list on first expand and again on refresh. React reads
 // it through `useSyncExternalStore`.
-import type { PageClient } from "../shared/pageClient";
-import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
-
-/** The file tree's owner words these refusals for the person (FileTreeStrings), and the host
- *  words a clipboard write it refuses (RefusalStrings). */
-const SENTENCES = {
-  "cmux.files.no_folder": OWNER_SENTENCE,
-  "cmux.files.open_failed": OWNER_SENTENCE,
-  "cmux.files.unavailable": OWNER_SENTENCE,
-  "cmux.app.user_only": OWNER_SENTENCE,
-} as const;
+import { isPageError, type PageClient } from "../shared/pageClient";
 import { CLIPBOARD_WRITE, FilesOps, type FileEntry, type Listing, type RootInfo } from "./types";
 
 export interface FolderState {
@@ -44,9 +34,6 @@ export interface FilesSnapshot {
   expanded: ReadonlySet<string>;
   selected?: string;
 }
-
-const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
-  a.size === b.size && [...a].every((value) => b.has(value));
 
 export const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 export const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -92,7 +79,7 @@ export class FilesStore {
     try {
       this.root = await this.client.call<RootInfo>(FilesOps.root, {});
     } catch (error) {
-      return this.fail(userMessage(error, SENTENCES));
+      return this.fail(isPageError(error) ? error.message : String(error));
     }
     this.emit();
     await this.list("");
@@ -140,7 +127,7 @@ export class FilesStore {
       await this.client?.call(FilesOps.open, { path });
     } catch (error) {
       if (this.selectionEpoch !== epoch || this.openAttempt !== attempt) return;
-      this.notice = userMessage(error, SENTENCES);
+      this.notice = isPageError(error) ? error.message : String(error);
       this.emit();
     }
   }
@@ -160,7 +147,7 @@ export class FilesStore {
       } catch (error) {
         // A newer copy, another selection or an open began meanwhile: this failure is stale.
         if (attempt !== this.copyAttempt || epoch !== this.selectionEpoch || opened !== this.openAttempt) return;
-        this.notice = userMessage(error, SENTENCES);
+        this.notice = isPageError(error) ? error.message : String(error);
         this.emit();
       }
     }
@@ -183,7 +170,7 @@ export class FilesStore {
       this.setFolder(path, { entries: listing.entries, truncated: listing.truncated, loading: false });
     } catch (error) {
       if (this.requests.get(path) !== request) return;
-      const failed = userMessage(error, SENTENCES);
+      const failed = isPageError(error) ? error.message : String(error);
       this.setFolder(path, { loading: false, failed });
     }
   }
@@ -245,18 +232,14 @@ export class FilesStore {
   }
 
   private emit(): void {
-    // A selection or a notice keeps the rows and the open folders as they were: only a listing or an
-    // expansion walks every row again, so a key press costs the same at any folder size.
-    const previous = this.snapshot;
-    const same = previous.folders === this.folders && sameSet(previous.expanded, this.expanded);
     this.snapshot = {
       root: this.root,
       failed: this.failed,
       unavailable: this.unavailable,
       notice: this.notice,
-      rows: same ? previous.rows : this.rows(),
+      rows: this.rows(),
       folders: this.folders,
-      expanded: same ? previous.expanded : new Set(this.expanded),
+      expanded: new Set(this.expanded),
       selected: this.selected,
     };
     for (const listener of this.listeners) listener();

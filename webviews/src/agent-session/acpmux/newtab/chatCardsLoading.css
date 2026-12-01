@@ -3,7 +3,7 @@
 }
 
 .nt-card-placeholder {
-  background: var(--ds-surface-inset);
+  background: color-mix(in srgb, var(--agent-text) 9%, transparent);
   border-radius: var(--ds-radius-control);
 }
 

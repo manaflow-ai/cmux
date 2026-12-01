@@ -11,13 +11,11 @@ import { JSDOM } from "jsdom";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { McpCallDetails } from "./McpCallRows";
 import { paintFindHighlights } from "./chatFind";
-import { splitToolLabel } from "./toolVerbModel";
+import { splitToolLabel } from "./ToolVerb";
 import { ToolRows } from "./TurnRows";
 import { ToolRow } from "./ToolRow";
 import { ToolVerbColumn } from "./ToolVerb";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { visibleLabelText } from "../../../../test/support/factsCard";
-import { settleReact } from "../../../../test/support/domTeardown";
+import { resetTranscriptDisclosure } from "./transcriptDisclosure";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -40,7 +38,6 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   resetTranscriptDisclosure();
   root = undefined;
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -52,7 +49,7 @@ afterEach(async () => {
 
 async function render(node: ReactNode): Promise<HTMLElement> {
   dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
-  for (const key of GLOBALS) if (!saved.has(key)) saved.set(key, scope[key]);
+  for (const key of GLOBALS) saved.set(key, scope[key]);
   Object.assign(scope, {
     window: dom.window,
     document: dom.window.document,
@@ -92,10 +89,6 @@ function ColumnRows({ row }: { row: AcpmuxRow }) {
 /// One turn's tool rows, each call on its own line (a thought between calls keeps them apart).
 const turn = (items: AcpmuxActivity[]): AcpmuxRow => ({ id: "row1", version: 1, at: 0, kind: "activity", items });
 
-function rowWords(row: Element): string {
-  return visibleLabelText(row.querySelector(".cv-tool__text, .cv-command__text")!);
-}
-
 test("a turn's tool rows put their verbs in one column as wide as the widest", async () => {
   const container = await render(
     <ColumnRows
@@ -109,15 +102,16 @@ test("a turn's tool rows put their verbs in one column as wide as the widest", a
     />,
   );
   const verbs = [...container.querySelectorAll(".cv-tool__verb")].map((verb) => verb.textContent);
-  // A known command reads as what it did (commandActions.ts): its verb joins the column too.
-  expect(verbs).toEqual(["Checked", "Read", "Searched"]);
+  expect(verbs).toEqual(["Ran", "Read", "Searched"]);
   // Each subject follows its verb on the row: the words read as they did.
-  const rows = [...container.querySelectorAll(".cv-tool, .cv-command")].map(rowWords);
-  expect(rows).toEqual(["Checked git status", "Read App.tsx", "Searched for cv-tool"]);
+  const rows = [...container.querySelectorAll(".cv-tool, .cv-command")].map((row) =>
+    row.querySelector(".cv-tool__text, .cv-command__text")!.textContent!.trim(),
+  );
+  expect(rows).toEqual(["Ran git status", "Read App.tsx", "Searched for cv-tool"]);
   // The turn's element carries every verb, so each verb's box is as wide as the widest.
   const column = container.querySelector<HTMLElement>(".cv-tools")!;
   expect(column.getAttribute("data-tool-verbs")).toBe("3");
-  expect(column.style.getPropertyValue("--cv-tool-verbs")).toBe('"Checked\\A Read\\A Searched"');
+  expect(column.style.getPropertyValue("--cv-tool-verbs")).toBe('"Ran\\A Read\\A Searched"');
 });
 
 test("the transcript's tool rows have no verb column: each subject follows its verb after one space", async () => {
@@ -132,8 +126,10 @@ test("the transcript's tool rows have no verb column: each subject follows its v
   );
   expect(container.querySelector(".cv-tool__verb")).toBeNull();
   expect(container.querySelector("[data-tool-verbs]")).toBeNull();
-  const rows = [...container.querySelectorAll(".cv-tool, .cv-command")].map(rowWords);
-  expect(rows).toEqual(["Checked git status", "Read App.tsx"]);
+  const rows = [...container.querySelectorAll(".cv-tool, .cv-command")].map((row) =>
+    row.querySelector(".cv-tool__text, .cv-command__text")!.textContent!.trim(),
+  );
+  expect(rows).toEqual(["Ran git status", "Read App.tsx"]);
 });
 
 test("a row that leaves takes its verb out of the column", async () => {
@@ -157,31 +153,15 @@ test("Find skips a command row's verb and the space after it, and counts the com
   const container = await render(
     <ColumnRows
       row={turn([
-        call("task-fixture lint", "execute", { command: "task-fixture lint" }),
-        call("task-fixture test", "execute", { command: "task-fixture test" }),
+        call("git status", "execute", { command: "git status" }),
+        call("git diff", "execute", { command: "git diff" }),
       ])}
     />,
   );
   const lines = [...container.querySelectorAll(".cv-command__text")];
-  expect(lines.map((line) => line.textContent)).toEqual(["Ran task-fixture lint", "Ran task-fixture test"]);
-  expect(lines.map(findText)).toEqual(["task-fixture lint", "task-fixture test"]);
+  expect(lines.map((line) => line.textContent)).toEqual(["Ran git status", "Ran git diff"]);
+  expect(lines.map(findText)).toEqual(["git status", "git diff"]);
   expect(container.querySelectorAll(".cv-command .cv-tool__verb")).toHaveLength(2);
-});
-
-// A lone call draws as a ToolRow. A named action is no command line, even one whose words hold the
-// command ("Checked git status"): Find skips it as it does on a command row, and counts the line a
-// command the table does not know draws.
-test("Find skips a lone command's named action, whatever its words hold, and counts an unnamed line", async () => {
-  const named = await render(<ColumnRows row={turn([call("git status", "execute", { command: "git status" })])} />);
-  const label = named.querySelector(".cv-tool__text")!;
-  expect(label.textContent).toBe("Checked git status");
-  expect(findText(label)).toBe("");
-  await act(async () => root!.unmount());
-  root = undefined;
-  const line = await render(
-    <ColumnRows row={turn([call("task-fixture lint", "execute", { command: "task-fixture lint" })])} />,
-  );
-  expect(findText(line.querySelector(".cv-tool__text")!)).toContain("task-fixture lint");
 });
 
 test("a group's line reads as words: its count is never pushed out to the verb column", async () => {
@@ -221,7 +201,7 @@ test("an MCP call's verb joins the column, on a group's line and on a lone row a
   expect(lone.querySelector(".cv-tool__verb")?.textContent).toBe("Used");
 });
 
-test("a recognized test command changes its column verb from Running to Ran on completion", async () => {
+test("a call that finishes moves its row from Running to Ran in the column", async () => {
   const running = call("bun test", "execute", { command: "bun test", status: "in_progress" });
   const container = await render(<ColumnRows row={turn([running])} />);
   const column = () => container.querySelector<HTMLElement>(".cv-tools")!.style.getPropertyValue("--cv-tool-verbs");

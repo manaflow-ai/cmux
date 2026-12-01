@@ -8,12 +8,12 @@ import { setPaneLanguage, translate } from "../src/agent-session/acpmux/i18n";
 import { awaitsOwnWork, SUBAGENTS, type Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
 import { finishedTrayItems, trayItems, withSubagentLines } from "../src/agent-session/acpmux/subagents/runningTray";
 import { lastSaidLine, latestLine } from "../src/agent-session/acpmux/subagents/trayDetail";
-import { elapsed, groupElapsed, ticking } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
-import { subagentStatus, subagentStateText } from "../src/agent-session/acpmux/summary/subagentStatusListModel";
+import { elapsed, groupElapsed, ticking } from "../src/agent-session/acpmux/subagents/SubagentGroup";
+import { subagentStatus, subagentStateText } from "../src/agent-session/acpmux/summary/SubagentStatusList";
 import { SUBAGENT_DONE } from "../src/agent-session/acpmux/subagents/subagentRows";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { attentionFirst, type TrayCard } from "../src/agent-session/acpmux/subagents/trayAttention";
-import { pullTabCounts } from "../src/agent-session/acpmux/subagents/trayPullTabModel";
+import { pullTabCounts } from "../src/agent-session/acpmux/subagents/TrayPullTab";
 
 setPaneLanguage("en");
 const t = (key: Parameters<typeof translate>[0], values?: Parameters<typeof translate>[1]) =>
@@ -36,7 +36,7 @@ test("an interim end leaves the agent waiting on its own work, until a final rep
   expect(awaitsOwnWork({ ...waiting, reaction: { turn: "bg-2", weight: "result" } })).toBe(false);
   expect(awaitsOwnWork({ ...waiting, state: "failed" })).toBe(false);
   expect(subagentStatus(waiting, new Set())).toBe("idle");
-  expect(subagentStateText(t, waiting, new Set(), () => true)).toBe("Waiting on its background work");
+  expect(subagentStateText(t, waiting, new Set())).toBe("Waiting on its background work");
   // Its clock keeps going.
   expect(elapsed(waiting, 65_000)).toBe(64_000);
   expect(elapsed({ ...waiting, reaction: undefined }, 65_000)).toBe(4_000);
@@ -68,9 +68,10 @@ test("a line's latest words: its step while it runs, its last words while it wai
   expect(lastSaidLine("   \n---\n")).toBeUndefined();
   const running = agent("r", { action: "Read warm-sources.json", lastMessage: "Earlier words" });
   expect(latestLine(t, running, false)).toBe("Read warm-sources.json");
-  // A shell step reads as its command, with no "Running" before it (Leo, 2026-11-23: ""running" doesn't need text").
+  // A shell step reads in words ("Running git …"), never the raw command line.
   const shell = latestLine(t, { ...running, action: "git log --oneline", actionShell: true }, false);
-  expect(shell).toBe("git log --oneline");
+  expect(shell).not.toBe("git log --oneline");
+  expect(shell).toContain("git");
   expect(latestLine(t, agent("q", { lastMessage: "Started the run." }), false)).toBe("Started the run.");
   expect(latestLine(t, { ...running, lastMessage: "Started the notarization run." }, true)).toBe(
     "Started the notarization run.",

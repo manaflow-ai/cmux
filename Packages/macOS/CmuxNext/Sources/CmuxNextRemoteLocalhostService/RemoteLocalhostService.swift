@@ -20,6 +20,9 @@ public final class RemoteLocalhostService {
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-localhost")
     /// cmux.json `browser.remoteLocalhost*`, live.
     public var setting: RemoteLocalhostSetting = .fallback
+    /// The app's WireGuard tunnel (`CloudTunnelHub.endpoint()`): Open Desktop's route to a Cloud
+    /// machine, as cmux Classic reaches a machine's desktop. Nil until the app sets it.
+    public var cloudTunnelSocket: HubLoopbackOpener.Hub?
     @ObservationIgnored private var observation: Task<Void, Never>?
 
     /// DEBUG builds: `CMUX_NEXT_REMOTE_LOCALHOST_DEBUG_SOCKET` names a second
@@ -38,9 +41,8 @@ public final class RemoteLocalhostService {
         debugSocket = nil
         #endif
         for entry in defaults.stringArray(forKey: Self.boundDefaultsKey) ?? [] {
-            let parts = entry.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-            guard parts.count >= 2, boundTabs[parts[0]] == nil else { continue }
-            boundTabs[parts[0]] = SignInBinding(machine: parts[1].isEmpty ? nil : parts[1], callback: parts.count == 3 ? .restored : nil)
+            let parts = entry.split(separator: "\t", maxSplits: 1).map(String.init)
+            guard parts.count == 2, boundTabs.updateValue(parts[1], forKey: parts[0]) == nil else { continue }
             boundOrder.append(parts[0])
         }
     }
@@ -61,15 +63,13 @@ public final class RemoteLocalhostService {
     /// The route of `tab` for `engine`. A page cannot influence it: it
     /// depends only on which daemon holds the tab, the settings and the
     /// daemon's capabilities.
-    /// An old Open Desktop page (`url` names its Cloud machine, ``desktopMachine(url:)``) in a
+    /// An Open Desktop page (`url` names its Cloud machine, ``cloudDesktopURL(machine:)``) in a
     /// tab of this Mac's daemon routes to that machine, never to this Mac. In a remote tree's tab
     /// the same address is that machine's own loopback: a remote tree never reaches another
     /// machine through this Mac's tunnel.
     public func route(for tab: TabModel, engine: BrowserEngineKind, url: URL? = nil,
                       known: (daemon: DaemonService, workspace: String?)? = nil) -> RemoteLocalhostRoute {
-        if let binding = boundTabs[tab.id] {
-            return binding.machine.map { boundRoute($0, engine: engine) } ?? .thisMac
-        }
+        if let machine = boundTabs[tab.id] { return boundRoute(machine, engine: engine) }
         let daemon = known?.daemon ?? machines.daemon(forTab: tab)
         if let machine = Self.desktopMachine(url: url, tabIsLocal: daemon.isLocal) {
             let name = machines.cloudMachineBadge(machine: machine) ?? machine
@@ -131,21 +131,26 @@ public final class RemoteLocalhostService {
         guard case .machine(let name) = route else { return configuration }
         // A tab bound to a chat's machine (``expectPage(_:machine:)``) reaches that machine, whichever holds it.
         let daemon: DaemonService
-        if let bound = boundTabs[tab.id]?.machine {
+        if let bound = boundTabs[tab.id] {
             guard let found = machines.daemon(machine: bound) else { return nil }
             daemon = found
         } else {
             daemon = machines.daemon(forTab: tab)
         }
-        // An Open Desktop page has no route into its Cloud machine here: a blank page, never this Mac.
-        guard Self.desktopMachine(url: url, tabIsLocal: daemon.isLocal) == nil else { return nil }
-        return await derivedConfiguration(configuration, daemon: daemon, name: name)
-    }
-
-    private func derivedConfiguration(_ base: BrowserTabConfiguration, daemon: DaemonService, name: String) async -> BrowserTabConfiguration? {
-        guard let registryID = daemon.isLocal ? debugSocket : daemon.store.registryID else { return nil }
-        let key = Self.machineKey(registryID: registryID)
-        let opener = DaemonLoopbackOpener(client: daemon.isLocal ? debugClient(registryID) : client(for: daemon))
+        let key: String, opener: any LoopbackTunnelOpening
+        if let machine = Self.desktopMachine(url: url, tabIsLocal: daemon.isLocal) {
+            // Open Desktop: over the app's WireGuard tunnel, in its own store, to that machine's
+            // desktop host and noVNC port only. No tunnel (signed out, the machine gone or without
+            // an address) is nil: a blank page, never this Mac.
+            guard let socket = cloudTunnelSocket, let address = machines.cloudTunnelAddress(machine: machine),
+                  let hub = HubLoopbackOpener(hub: socket, address: address) else { return nil }
+            key = Self.machineKey(registryID: "cloud-tunnel:" + machine)
+            opener = CloudDesktopOpener(base: hub, machine: machine)
+        } else {
+            guard let registryID = daemon.isLocal ? debugSocket : daemon.store.registryID else { return nil }
+            key = Self.machineKey(registryID: registryID)
+            opener = DaemonLoopbackOpener(client: daemon.isLocal ? debugClient(registryID) : client(for: daemon))
+        }
         let port: UInt16
         do {
             port = try await proxy.listen(for: key, route: .init(machineName: name, opener: opener))
@@ -153,7 +158,6 @@ public final class RemoteLocalhostService {
             logger.error("remote-localhost proxy for \(name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             return nil
         }
-        var configuration = base
         configuration.machineStore = BrowserMachineStore(machineKey: key, machineName: name, proxyPort: port)
         configuration.navigationGuard = .loopbackOnly
         return configuration
@@ -165,45 +169,16 @@ public final class RemoteLocalhostService {
     /// and any other page may not navigate to loopback.
     public func storePlan(for tab: TabModel, url: URL?) -> RemoteLocalhostStorePlan {
         let route = route(for: tab, engine: .cef, url: url)
-        if let binding = boundTabs[tab.id] {
-            if let url, LoopbackHost(url: url)?.isLoopback == true, let callback = binding.callback, !callback.allows(url) {
-                return .blank
-            }
-            if binding.machine == nil, url.flatMap(LoopbackHost.init(url:))?.isLoopback != true {
-                return .profile(.noLoopback)
-            }
-            if case .thisMacInstead = route {
-                return url.flatMap(LoopbackHost.init(url:))?.isLoopback == true ? .blank : .profile(.noLoopback)
-            }
+        if boundTabs[tab.id] != nil, case .thisMacInstead = route {
+            return url.flatMap(LoopbackHost.init(url:))?.isLoopback == true ? .blank : .profile(.noLoopback)
         }
         return RemoteLocalhostStorePlan.plan(route: route, url: url)
     }
 
     // MARK: Chat machine tabs
 
-    private struct SignInBinding {
-        enum Callback {
-            case active(port: UInt16, owner: String?, current: @MainActor () -> Bool)
-            case restored
-
-            func allows(_ url: URL) -> Bool {
-                guard case .active(let port, _, let current) = self else { return false }
-                return url.scheme == "http" && url.host == "localhost" && url.port == Int(port)
-                    && url.path == "/callback" && url.user == nil && url.password == nil && current()
-            }
-        }
-
-        let machine: String?
-        let callback: Callback?
-
-        init(machine: String?, callback: Callback? = nil) {
-            self.machine = machine
-            self.callback = callback
-        }
-    }
-
     /// Pages made for a chat's machine (``expectPage(_:machine:)``) that no tab holds yet.
-    private var expectedPages: [ObjectIdentifier: (binding: SignInBinding, until: ContinuousClock.Instant, close: (@MainActor () -> Void)?)] = [:]
+    private var expectedPages: [ObjectIdentifier: (machine: String, until: ContinuousClock.Instant)] = [:]
     /// Tabs whose localhost is a chat's machine, by tab id, whatever machine's tree holds them:
     /// a Cloud chat's sign-in page (Claude's automatic page, AgentPaneSignInPage.swift), whose
     /// approve redirects to `http://localhost:<port>/callback` on the chat's machine. Kept in
@@ -211,7 +186,7 @@ public final class RemoteLocalhostService {
     /// bound after a relaunch: with its machine gone or remote localhost off, its loopback page
     /// stays blank, never this Mac's localhost. A live tab is never unbound: past
     /// ``boundLimit`` only the bindings of closed tabs are dropped.
-    private var boundTabs: [String: SignInBinding] = [:]
+    private var boundTabs: [String: String] = [:]
     private var boundOrder: [String] = []
     private let defaults: UserDefaults
     public static let boundDefaultsKey = "cmux.next.browser.chatMachineTabs"
@@ -222,46 +197,9 @@ public final class RemoteLocalhostService {
     /// (``adoptPage(_:key:)``) routes its loopback pages there, through that machine's
     /// `loopback-forward-v1`, so the person's own store keeps every other page.
     public func expectPage(_ page: AnyObject, machine: String) {
-        expectPage(page, binding: SignInBinding(machine: machine))
-    }
-
-    /// An approval can reach only its active machine's callback.
-    package func expectCallbackPage(_ page: AnyObject, machine: String?, port: UInt16, owner: String? = nil,
-                                    current: @escaping @MainActor () -> Bool, closePending: (@MainActor () -> Void)? = nil) {
-        expectPage(page, binding: SignInBinding(machine: machine, callback: .active(port: port, owner: owner, current: current)),
-                   close: closePending)
-    }
-
-    package func isSignInApprovalTab(_ key: String) -> Bool { boundTabs[key]?.callback != nil }
-
-    package func allowsSignInCallback(_ url: URL, in key: String) -> Bool {
-        boundTabs[key]?.callback?.allows(url) == true
-    }
-
-    /// Invalidate the callback before closing its live tab, including one still being adopted.
-    package func endSignInApproval(owner: String, machine: String? = nil) -> [String] {
-        let matches = { (binding: SignInBinding) in
-            (machine == nil || machine == binding.machine) && Self.isApproval(binding, ownedBy: owner)
-        }
-        let pending = expectedPages.filter { matches($0.value.binding) }
-        for key in pending.keys { expectedPages[key] = nil }
-        for page in pending.values { page.close?() }
-        let keys = boundTabs.compactMap { matches($0.value) ? $0.key : nil }
-        for key in keys {
-            if let binding = boundTabs[key] { boundTabs[key] = SignInBinding(machine: binding.machine, callback: .restored) }
-        }
-        return keys
-    }
-
-    private static func isApproval(_ binding: SignInBinding, ownedBy owner: String) -> Bool {
-        if case .active(_, let boundOwner, _) = binding.callback { return boundOwner == owner }
-        return false
-    }
-
-    private func expectPage(_ page: AnyObject, binding: SignInBinding, close: (@MainActor () -> Void)? = nil) {
         let now = ContinuousClock.now
         expectedPages = expectedPages.filter { $0.value.until > now }
-        expectedPages[ObjectIdentifier(page)] = (binding, now + .seconds(60), close)
+        expectedPages[ObjectIdentifier(page)] = (machine, now + .seconds(60))
     }
 
     /// A page installed for tab `key`: the tab takes the machine a page made for it was expected
@@ -269,25 +207,22 @@ public final class RemoteLocalhostService {
     public func adoptPage(_ page: AnyObject, key: String) {
         guard !expectedPages.isEmpty, let expected = expectedPages.removeValue(forKey: ObjectIdentifier(page)),
               expected.until > .now else { return }
-        bind(key, binding: expected.binding)
+        bind(key, machine: expected.machine)
     }
 
     /// The machine tab `id` is bound to (``adoptPage(_:key:)``), if any.
-    public func boundMachine(ofTab id: String) -> String? { boundTabs[id]?.machine }
+    public func boundMachine(ofTab id: String) -> String? { boundTabs[id] }
 
     /// Tab `key` takes daemon `machine`'s localhost, kept across relaunches.
-    private func bind(_ key: String, binding: SignInBinding) {
-        if boundTabs.updateValue(binding, forKey: key) == nil { boundOrder.append(key) }
+    func bind(_ key: String, machine: String) {
+        if boundTabs.updateValue(machine, forKey: key) == nil { boundOrder.append(key) }
         if boundOrder.count > Self.boundLimit {
             // Only closed tabs' bindings go (a tab not on any machine now); a live tab keeps its own.
             let gone = Set(boundOrder.filter { tab(id: $0) == nil }.prefix(boundOrder.count - Self.boundLimit))
             boundOrder.removeAll { gone.contains($0) }
             for id in gone { boundTabs.removeValue(forKey: id) }
         }
-        // Restored Settings approval tabs stay bound but their live callback expires with the app.
-        defaults.set(boundOrder.compactMap { id in
-            boundTabs[id].map { id + "\t" + ($0.machine ?? "") + ($0.callback == nil ? "" : "\tcallback") }
-        }, forKey: Self.boundDefaultsKey)
+        defaults.set(boundOrder.compactMap { id in boundTabs[id].map { id + "\t" + $0 } }, forKey: Self.boundDefaultsKey)
     }
 
     /// The route of a tab bound to daemon `machine`: that machine's, as for a tab of its own tree
@@ -303,6 +238,15 @@ public final class RemoteLocalhostService {
     /// under `.localhost` (loopback by the remote-localhost rule) that carries its machine, so the
     /// route follows the page's own URL through relaunches, moves and hibernation.
     static let desktopHostSuffix = BrowserNavigationGuard.cloudDesktopHostSuffix
+
+    /// Cloud machine `machine`'s desktop: its noVNC (6901 on the machine's loopback) at a host
+    /// that names the machine; it connects at once, scales to the tab and reconnects by itself.
+    /// Nil for an id that is not one DNS label.
+    public static func cloudDesktopURL(machine: String) -> URL? {
+        let label = machine.lowercased()
+        guard isLabel(label) else { return nil }
+        return URL(string: "http://\(label)\(desktopHostSuffix):6901/vnc.html?autoconnect=1&resize=scale&reconnect=1")
+    }
 
     /// The Cloud machine an Open Desktop page of a tab names: only for a tab of this Mac's daemon.
     static func desktopMachine(url: URL?, tabIsLocal: Bool) -> String? {
@@ -449,30 +393,17 @@ public final class RemoteLocalhostService {
             "accepted": stats.accepted, "unauthorized": stats.unauthorized, "tunnels": stats.tunnels,
             "direct": stats.direct, "refused_local": stats.refusedLocal, "failures": stats.failures, "open": stats.open,
         ]
-        let ports: [String: JSONValue] = proxy.machinePorts.mapValues { .number(Double($0)) }
-        let proxyCounters: [String: JSONValue] = counters.mapValues { .number(Double($0)) }
-        let debugSocketValue: JSONValue = debugSocket.map(JSONValue.string) ?? .null
-        // Tabs bound to a chat's machine (a Cloud chat's sign-in page): tab id to that machine's name.
-        var bound: [String: JSONValue] = [:]
-        for (tab, binding) in boundTabs {
-            guard let machine = binding.machine else {
-                bound[tab] = .null
-                continue
-            }
-            let name: String = machines.daemon(machine: machine).map(machineName(of:)) ?? machine
-            bound[tab] = .string(name)
-        }
-        let fields: [String: JSONValue] = [
-            "ports": .object(ports),
+        return .object([
+            "ports": .object(proxy.machinePorts.mapValues { .number(Double($0)) }),
             "enabled": .bool(setting.enabled),
             "machines": .number(Double(clients.count + debugClients.count)),
-            "debug_socket": debugSocketValue,
-            "proxy": .object(proxyCounters),
+            "debug_socket": debugSocket.map(JSONValue.string) ?? .null,
+            "proxy": .object(counters.mapValues { .number(Double($0)) }),
             "recent": .array(proxy.recentEvents.map(JSONValue.string)),
             "plans": .object(plans.mapValues(JSONValue.string)),
-            "bound": .object(bound),
-        ]
-        return .object(fields)
+            // Tabs bound to a chat's machine (a Cloud chat's sign-in page): tab id to that machine's name.
+            "bound": .object(boundTabs.mapValues { id in .string(machines.daemon(machine: id).map(machineName(of:)) ?? id) }),
+        ])
     }
 
     /// Closes the forwarding connection of a machine that left the registry:
@@ -489,5 +420,26 @@ public final class RemoteLocalhostService {
         for client in debugClients.values { await client.close() }
         clients.removeAll()
         debugClients.removeAll()
+    }
+}
+
+/// Open Desktop's way into a Cloud machine: only that machine's desktop host
+/// (`<machine>.cloud-desktop.localhost`) and its noVNC port. A page in the desktop store that
+/// asks for another port (any other service on the machine's private address) or another
+/// machine's desktop host (which would show this machine under that one's badge) is refused.
+nonisolated struct CloudDesktopOpener: LoopbackTunnelOpening {
+    static let port: UInt16 = 6901
+    let base: any LoopbackTunnelOpening
+    let host: String
+
+    init(base: any LoopbackTunnelOpening, machine: String) {
+        self.base = base
+        host = machine.lowercased() + BrowserNavigationGuard.cloudDesktopHostSuffix
+    }
+
+    func openTunnel(host: String, port: UInt16) async throws(LoopbackTunnelFailure) -> any LoopbackTunnel {
+        guard port == Self.port else { throw .portNotAllowed }
+        guard host.lowercased() == self.host else { throw .other("Only this machine's desktop goes through the Cloud tunnel") }
+        return try await base.openTunnel(host: host, port: port)
     }
 }

@@ -39,26 +39,16 @@ impl Hub {
         let (_, harness_env) = self.harness_env(&meta).await;
         // Read before the kill purges the fork's meta from the store.
         let store_env = self.btw_store_env(&meta, &harness_env).await;
-        self.kill_held(
-            fork,
-            true,
-            using.downgrade(),
-            crate::close_why::CloseWhy::by("app", "fork cancelled before use"),
-        )
-        .await?;
-        // Release the parent input if the fork never started.
-        fork.release_agent_fork_hold();
+        self.kill_held(fork, true, using.downgrade()).await?;
         // Its agent may have reported its own session id while it started (Claude's
         // `--fork-session`): read after the kill, which ended that start.
-        let Some(copy) = fork.read_meta(|m| m.agent_session_id.clone()) else { return Ok(()) };
-        let shared =
-            parent.as_ref().is_some_and(|p| {
-                p.agent_session_id.as_deref() == Some(copy.as_str())
-                    || p.previous_agent_session_ids.contains(&copy)
-            }) || self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().any(|s| {
-                s.id != fork.id
-                    && s.read_meta(|m| m.agent_session_id.clone()).as_deref() == Some(copy.as_str())
-            });
+        let Some(copy) = fork.meta().agent_session_id else { return Ok(()) };
+        let shared = parent.as_ref().is_some_and(|p| {
+            p.agent_session_id.as_deref() == Some(copy.as_str())
+                || p.previous_agent_session_ids.contains(&copy)
+        }) || self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().any(
+            |s| s.id != fork.id && s.meta().agent_session_id.as_deref() == Some(copy.as_str()),
+        );
         if !shared {
             let family = meta.family.clone().unwrap_or_else(|| meta.harness.clone());
             super::btw::remove_transcript(&family, &store_env, &copy);
@@ -186,9 +176,8 @@ impl Hub {
     }
 
     /// Cancel for the fork `token` names: stops it while it is made, or takes it back once made.
-    /// False for a token no fork has (any more); the refusal of a made fork that was used since
-    /// (review of #36979: it answered true and the fork stayed).
-    pub(crate) async fn cancel_pending_fork(&self, token: &str) -> Result<bool, RpcError> {
+    /// False for a token no fork has (any more).
+    pub(crate) async fn cancel_pending_fork(&self, token: &str) -> bool {
         let pending =
             self.pending_forks.0.lock().unwrap_or_else(|e| e.into_inner()).get(token).cloned();
         let Some(pending) = pending else {
@@ -197,22 +186,18 @@ impl Hub {
             early.cancelled.store(true, Ordering::SeqCst);
             let mut forks = self.pending_forks.0.lock().unwrap_or_else(|e| e.into_inner());
             if token.is_empty() || token.len() > MAX_TOKEN_BYTES || forks.contains_key(token) {
-                return Ok(false);
+                return false;
             }
             forks.insert(token.to_owned(), early.clone());
             drop(forks);
             self.pending_forks.forget_later(token, &early);
-            return Ok(true);
+            return true;
         };
         pending.cancelled.store(true, Ordering::SeqCst);
         let made = pending.made.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(fork) = made.and_then(|id| self.resolve(&id).ok()) {
-            self.cancel_fork(&fork).await?;
+            let _ = self.cancel_fork(&fork).await;
         }
-        Ok(true)
+        true
     }
 }
-
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "fork_hammer_tests.rs"]
-mod fork_hammer_tests;

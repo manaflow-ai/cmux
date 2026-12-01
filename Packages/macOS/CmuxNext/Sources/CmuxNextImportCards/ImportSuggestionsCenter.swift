@@ -40,8 +40,6 @@ public final class ImportSuggestionsCenter {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored let ledgerURL: URL
     @ObservationIgnored private var lastScan: Date?
-    /// `cloud.autoCloud` when the last scan started: the Move to AutoCloud card follows a change at once.
-    @ObservationIgnored private var scannedOffer: Bool?
     /// The scan in flight, cancelled when `browser.import.enabled` turns off.
     @ObservationIgnored private var scanning: Task<Void, Never>?
     /// Bumped when a scan in flight is dropped, so its late answer changes nothing.
@@ -52,6 +50,11 @@ public final class ImportSuggestionsCenter {
     /// A page's start is waiting on the person's answer (one question at a time).
     @ObservationIgnored private var asking = false
     @ObservationIgnored let now: () -> Date
+    /// Set once Conductor Cloud's shutdown passes while cmux runs (``scheduleConductorDeadline()``),
+    /// so a note on screen then is read again and goes, with no other change to wake it.
+    var conductorDeadlinePassed = false
+    /// The one wake at that deadline.
+    @ObservationIgnored let conductorDeadline = DemandTimer(owner: "importSuggestions.conductorDeadline")
 
     init(defaults: UserDefaults = .standard, ledgerURL: URL = ImportSuggestionsCenter.defaultLedgerURL, now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
@@ -62,7 +65,7 @@ public final class ImportSuggestionsCenter {
 
     /// `Application Support/cmux-next/<bundle id>/import-jobs.json`.
     public nonisolated static var defaultLedgerURL: URL {
-        NextSupport.applicationSupportDirectory()
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "cmux-next", directoryHint: .isDirectory)
             .appending(path: Bundle.main.bundleIdentifier ?? "com.cmuxterm.app.next", directoryHint: .isDirectory)
             .appending(path: "import-jobs.json")
@@ -84,8 +87,8 @@ public final class ImportSuggestionsCenter {
         }
     }
 
-    /// `browser.import.enabled` (on by default).
-    public var isEnabled: Bool { importEnabled }
+    /// `browser.import.enabled` and Debug Settings `browserImport.suggestionCards` (both on by default).
+    public var isEnabled: Bool { importEnabled && BrowserImportTunables.suggestionCards.value }
 
     /// Starts the cards once: the jobs a quit cut off, the first scan and the rescans.
     public func start(host: ImportCardsHost, registry: ActionRegistry) {
@@ -95,12 +98,10 @@ public final class ImportSuggestionsCenter {
         started = true
         restoreJobs()
         state.expire(now: now())
+        scheduleConductorDeadline()
         activation = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                             queue: .main) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                if !self.refreshIfOfferChanged() { self.rescanIfStale() }
-            }
+            Task { @MainActor in self?.rescanIfStale() }
         }
         scan { [weak self] in self?.resumeInterrupted() }
     }
@@ -116,6 +117,8 @@ public final class ImportSuggestionsCenter {
     /// The jobs saved before this launch: one a quit cut off is paused for Resume.
     func restoreJobs() {
         var loaded = ImportJobLedger.load(from: ledgerURL)
+        // A Conductor import that finished before the state kept it, read before the prune drops it.
+        if loaded.jobs.contains(where: { $0.kind == .conductor && $0.phase == .done }) { conductorImportFinished() }
         loaded.relaunched(now: now())
         ledger = loaded
         saveLedger()
@@ -128,22 +131,11 @@ public final class ImportSuggestionsCenter {
         if now().timeIntervalSince(lastScan) >= Self.rescanInterval { scan() }
     }
 
-    /// Rescans when `cloud.autoCloud` changed since the last scan, so the Move to AutoCloud card shows
-    /// or goes when the setting does (#59280 F1), not at the next ten-minute rescan. True when it rescans.
-    @discardableResult
-    func refreshIfOfferChanged() -> Bool {
-        guard let scannedOffer, !isScanning, let host else { return false }
-        guard (host.autoCloud?.offered() ?? false) != scannedOffer else { return false }
-        scan()
-        return true
-    }
-
     /// Scans this Mac off the main thread; `then` runs on the main actor after the findings land.
     public func scan(then: (@MainActor () -> Void)? = nil) {
         guard isEnabled, !isScanning, let host else { then?(); return }
         isScanning = true
         lastScan = now()
-        scannedOffer = host.autoCloud?.offered() ?? false
         let scan = scanThisMac
         let generation = scanGeneration
         // task-owner: ImportSuggestionsCenter.scanning (cancelled when browser import turns off)
@@ -168,9 +160,8 @@ public final class ImportSuggestionsCenter {
         let environment = ImportEnvironment.live { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
         let variables = ProcessInfo.processInfo.environment
         let imported = await host.importedProfiles()
-        // The daemon checks for Classic files without opening them.
-        let classic = await host.classicAvailability()
-        let offersAutoCloud = host.autoCloud?.offered() ?? false
+        // Classic's session file is up to 32 MB of JSON: read and planned off the main actor.
+        let classic = await Task.detached(priority: .utility) { await ClassicWorkspaceCount().count() }.value
         // Browser import turned off meanwhile: no other browser's data is read. The scan itself
         // runs detached, so the cancel reaches it through `stop`, checked before each source.
         guard !Task.isCancelled else { return [] }
@@ -178,8 +169,7 @@ public final class ImportSuggestionsCenter {
         return await withTaskCancellationHandler {
             await Task.detached(priority: .utility) {
                 ImportScanner(home: environment.homeDirectory, environment: environment, variables: variables,
-                              importedProfiles: imported, classicAvailability: classic, shouldStop: { stop.isSet },
-                              offersAutoCloud: offersAutoCloud).scan()
+                              importedProfiles: imported, classicWorkspaces: { classic }, shouldStop: { stop.isSet }).scan()
             }.value
         } onCancel: {
             stop.set()
@@ -211,11 +201,6 @@ public final class ImportSuggestionsCenter {
     /// Settings › Import's list for the page's host lists (`import_suggestions`), with its empty text; null while the cards are off.
     public var settingsJSON: JSONValue {
         guard isEnabled else { return .null }
-        // Read here, so the page's observation rebuilds this section when `cloud.autoCloud` changes;
-        // the rescan runs after the read, never inside it.
-        if let scannedOffer, (host?.autoCloud?.offered() ?? false) != scannedOffer {
-            MainDelivery().later { [weak self] in self?.refreshIfOfferChanged() }
-        }
         var value = ImportCardJSON.value(list(), icons: icons, keepEmpty: true)
         if case .object(var members) = value {
             members["empty"] = .string(ImportSuggestionStrings.settingsEmpty)
@@ -255,10 +240,6 @@ public final class ImportSuggestionsCenter {
             case .conductor:
                 put(job)
                 runConductor(id)
-            case .autoCloud:
-                // A fresh plan: `cmux migrate`'s ledger skips projects already moved.
-                put(job)
-                runMoveToAutoCloud(id)
             case .claudeCode, .codex, .ghostty: finish(job)
             }
         case .dismiss:
@@ -312,7 +293,7 @@ public final class ImportSuggestionsCenter {
         }
         guard let card = deck.cards().first(where: { $0.id == id }), card.kind.startReadsAnotherApp else { return nil }
         let confirm = CmuxDialogButton(id: "confirm", title: ImportSuggestionStrings.confirmButton(action), role: .default)
-        return CmuxDialogSpec(usesTransientMaterial: true, title: ImportSuggestionStrings.confirmTitle(card.title), lines: [card.facts, card.benefit].filter { !$0.isEmpty },
+        return CmuxDialogSpec(title: ImportSuggestionStrings.confirmTitle(card.title), lines: [card.facts, card.benefit].filter { !$0.isEmpty },
                               buttons: [.cancel(), confirm], identifier: "cmux.dialog.importCard")
     }
 
@@ -390,10 +371,6 @@ public final class ImportSuggestionsCenter {
         case .conductor:
             put(ImportJob(finding: finding, now: now()))
             runConductor(id)
-        case .autoCloud:
-            // Its own preview asks before anything moves.
-            put(ImportJob(finding: finding, now: now()))
-            runMoveToAutoCloud(id)
         case .iterm2:
             run(id, writingTheme: ImportJob(finding: finding, now: now()))
         case .ghostty:
@@ -412,12 +389,38 @@ public final class ImportSuggestionsCenter {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
                 NSWorkspace.shared.openInBackground(url)
             }
-        case .cmuxClassic, .conductor, .autoCloud, nil: break
+        case .cmuxClassic, .conductor, nil: break
         }
     }
 
     /// Settings › Import.
     public func openSettings() { host?.openSettings("#/settings/import") }
+
+    /// Closes the sidebar's Import from Conductor note for good (``conductorNote``).
+    func closeConductorNote() {
+        state.conductorNoteClosed = true
+        state.save(to: defaults)
+    }
+
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// DEBUG and bench builds: adds a stand-in Conductor finding to the scan's and reopens the note's x, so a
+    /// capture on a Mac with no Conductor shows the sidebar note and its Settings › Import card
+    /// (`debug.import_note`). Nothing is saved; the next scan drops the stand-in.
+    public func showConductorNoteFixture(workspaces: Int = 3) {
+        if !findings.contains(where: { $0.kind == .conductor }) {
+            findings.append(ImportFinding(id: "agents.conductor", kind: .conductor, name: "Conductor", count: workspaces))
+        }
+        state.conductorNoteClosed = nil
+        state.conductorImportRan = nil
+    }
+    #endif
+
+    /// Import from Conductor finished: the note stays gone after its job is pruned.
+    func conductorImportFinished() {
+        guard state.conductorImportRan != true else { return }
+        state.conductorImportRan = true
+        state.save(to: defaults)
+    }
 }
 
 /// A refused card button, for `import.card` and the pages.

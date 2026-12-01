@@ -14,7 +14,6 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("composer-line-breaks.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -59,7 +58,7 @@ await requireBrowserLane("composer-line-breaks.test.ts", async () => {
     await vite?.close();
   });
 
-  const FIELD = COMPOSER_EDITOR;
+  const FIELD = ".acpmux-composer-prompt [contenteditable='true']";
 
   async function newChat(engine: string): Promise<Page> {
     const page = await browsers.get(engine)!.newPage({ viewport: { width: 900, height: 700 } });

@@ -37,7 +37,7 @@ import Testing
     nonisolated static let pairs: [(Double, Double)] = [(16, 3), (6, 1), (12, 4)]
 
     /// One radius rounds every top-level surface: floating glass panels, popovers, the neutral glass
-    /// roles (cards, toasts, dialogs), a card and a terminal banner.
+    /// roles (cards, toasts, dialogs), the toast view, a card and a terminal banner.
     @Test(arguments: pairs)
     func everyTopLevelSurfaceIsTheOuterRadius(radius: Double, padding: Double) {
         defer { reset() }
@@ -50,6 +50,7 @@ import Testing
             ("FloatingGlassStyle.toast", FloatingGlassStyle.toast.cornerRadius),
             ("FloatingGlassStyle.dialog", FloatingGlassStyle.dialog.cornerRadius),
             ("FloatingGlassStyle.card", FloatingGlassStyle.card.cornerRadius),
+            ("CmuxToastView", CmuxToastView.cornerRadius),
             ("Glass.makeSurface(.toast)", Glass.makeSurface(.toast).cornerRadius),
             ("CardSurfaceView", CardSurfaceView().cornerRadius),
             ("TerminalStatusBanner", TerminalStatusBanner().layer?.cornerRadius ?? -1),
@@ -75,6 +76,7 @@ import Testing
             ("PopupStyle.rowCornerRadius", popup.rowCornerRadius, max(0, popup.cornerRadius - popup.padding)),
             ("ServerMetrics.cardRadius", ServerMetrics.cardRadius, corners.inner),
             ("Metrics.itemCornerRadius", Metrics.itemCornerRadius, corners.radius(depth: 2)),
+            ("TooltipPanel.radius", TooltipPanel.radius, corners.radius(depth: 2)),
             ("ServerMetrics.fieldRadius", ServerMetrics.fieldRadius, corners.radius(depth: 2)),
         ]
         for (name, value, expected) in nested {
@@ -82,12 +84,13 @@ import Testing
         }
     }
 
-    /// Compact scales Default's corners and spacing by 0.9, on the half-point grid.
+    /// Unset, the corners start from the omnibar's 8 pt (Lawrence 2026-11-05): 8 pt panels and
+    /// cards, 4 pt items, and a popover row 4 pt inside its card.
     @Test func theDefaultsKeepTheCompactScale() {
         reset()
-        #expect(Metrics.panelCornerRadius == 7)
-        #expect(Metrics.itemCornerRadius == 2)
-        #expect(FloatingGlassStyle.card.cornerRadius == 7)
+        #expect(Metrics.panelCornerRadius == 8)
+        #expect(Metrics.itemCornerRadius == 4)
+        #expect(FloatingGlassStyle.card.cornerRadius == 8)
         #expect(PopupStyle.standard.rowCornerRadius == PopupStyle.standard.cornerRadius - PopupStyle.standard.padding)
     }
 }

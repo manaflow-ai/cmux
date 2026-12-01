@@ -192,21 +192,6 @@ async fn queue_ops_send_now_puts_next_and_never_stops_a_turn_its_agent_cannot_st
     assert_eq!(echoes_until(&mut c, "echo: a").await, ["echo: b", "echo: a"]);
 }
 
-/// The person's Steer on a queue row (`steer`) reaches the model now: to an agent that cannot
-/// steer, the turn stops and the prompt runs next. As `send_now` it only went next and ran once
-/// the turn ended (Antigravity, Lucas 2026-11-28).
-#[tokio::test]
-async fn queue_ops_steer_stops_a_turn_its_agent_cannot_steer() {
-    let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
-    let id = busy_with_queue(&mut c, &[("p-a", "a"), ("p-b", "b")]).await;
-    let sent = c
-        .request("_acpmux/queue_edit", json!({"sessionId": id, "promptId": "p-b", "op": "steer"}))
-        .await
-        .unwrap();
-    assert_eq!(sent["sent"], "interrupt", "{sent}");
-    assert_eq!(echoes_until(&mut c, "echo: a").await, ["echo: b", "echo: a"]);
-}
-
 #[tokio::test]
 async fn queue_ops_steer_with_interrupt_stops_a_turn_its_agent_cannot_steer() {
     let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
@@ -257,9 +242,11 @@ async fn queue_ops_send_now_steers_into_a_turn_its_agent_can_steer() {
         c.request(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})).await.unwrap();
     assert_eq!(attached["session"]["steering"], true, "{attached}");
 
-    // `steer` stops only a turn its agent cannot steer: this one takes the steer.
     let sent = c
-        .request("_acpmux/queue_edit", json!({"sessionId": id, "promptId": "p-a", "op": "steer"}))
+        .request(
+            "_acpmux/queue_edit",
+            json!({"sessionId": id, "promptId": "p-a", "op": "send_now"}),
+        )
         .await
         .unwrap();
     assert_eq!(sent["sent"], "steer", "{sent}");
@@ -296,15 +283,11 @@ async fn queue_ops_interrupt_stops_a_turn_its_agent_can_steer() {
     assert_eq!(echoes_until(&mut c, "echo: a").await, ["echo: b", "echo: a"]);
 }
 
-/// A turn that fails holds its queue: the prompts behind it were written for a turn that went
-/// well. They wait, in order, for the retry wait (they then go in by themselves, `queue.rs`
-/// `waits_for_resume`, so the queue reads not paused) or until a client resumes them; prompts
-/// sent meanwhile run first.
+/// A turn that fails stops its queue: the prompts behind it were written for a turn that went
+/// well. They wait, in order, until a client resumes the queue; prompts sent meanwhile run first.
 #[tokio::test]
-async fn queue_ops_a_failed_turn_holds_the_queue_until_its_retry_or_resume() {
-    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
-    // Their retry must not come first on a loaded machine: the Resume below lets them go.
-    hub.config.write().await.auto_resume_delays_ms = Some(vec![120_000]);
+async fn queue_ops_a_failed_turn_pauses_the_queue_until_resumed() {
+    let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
     let id = busy_with_queue(&mut c, &[("p-f", "fail-streamed: boom"), ("p-a", "a"), ("p-b", "b")])
         .await;
     // A stopped turn is no failure: the queue goes on to "boom".
@@ -324,8 +307,7 @@ async fn queue_ops_a_failed_turn_holds_the_queue_until_its_retry_or_resume() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let attached =
         c.request(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})).await.unwrap();
-    assert_eq!(attached["session"]["queuePaused"], false, "{attached}");
-    assert_eq!(attached["session"]["queue"][0]["held"], true, "{attached}");
+    assert_eq!(attached["session"]["queuePaused"], true, "{attached}");
     assert_eq!(queue_order(&mut c, &id).await, ["p-a", "p-b"]);
 
     // Sent after the failure: each runs, the second behind the first, ahead of the held ones.

@@ -24,27 +24,23 @@ public extension AgentLaneStore {
     /// Whether a workspace still has a live local acpmux session. A purged
     /// session can leave its conversation tab in the daemon tree for a short
     /// time; it must not keep a sidebar row alive. While the watch is down,
-    /// the sessions it listed last (`beforeGap`) count as live until the next
-    /// complete page, so a transport gap never hides live work and never shows
-    /// a gone session's workspace again (ask-71821f1cda). Before the first
-    /// page every row stays.
+    /// keep rows until the next complete page so a transport gap never hides
+    /// live work.
     func keepsWorkspace(_ workspace: WorkspaceModel, turns: AgentTurnStateStore) -> Bool {
-        let gap = live ? nil : beforeGap
-        guard live || gap != nil, let host = turns.localHost else { return true }
-        // One walk, no flattened copies. A workspace can mix a stale local agent tab with a live terminal or a
-        // remote agent tab: only purge a row when every tab is a local agent ref; otherwise there is still content
-        // this row must represent. No tabs: nothing to judge, it stays.
-        var localSessions: [String] = []
-        for screen in workspace.screens {
-            for pane in screen.panes {
-                for tab in pane.tabs {
-                    guard let ref = tab.agentSession, ref.host == host, let session = ref.session else { return true }
-                    localSessions.append(session)
-                }
-            }
+        guard live, let host = turns.localHost else { return true }
+        let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
+        let localSessions = tabs.compactMap { tab -> String? in
+            guard let ref = tab.agentSession, ref.host == host else { return nil }
+            return ref.session
         }
         guard !localSessions.isEmpty else { return true }
-        if let gap { return localSessions.contains { gap.contains($0) } }
+        // A workspace can mix a stale local agent tab with a live terminal or a
+        // remote agent tab. Only purge a row when every tab is a local agent ref;
+        // otherwise there is still content this row must represent.
+        if tabs.contains(where: { tab in
+            guard let ref = tab.agentSession, ref.host == host, ref.session != nil else { return true }
+            return false
+        }) { return true }
         return localSessions.contains { sessionIsLive($0) }
     }
 }

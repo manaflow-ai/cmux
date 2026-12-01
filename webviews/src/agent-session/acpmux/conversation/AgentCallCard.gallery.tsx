@@ -12,8 +12,7 @@ import { tool } from "../../../gallery/fixtures/acpmux";
 import { AgentCallCard, type AgentCallLook } from "./AgentCallCard";
 import { agentCall } from "./agentCalls";
 import { ToolRow } from "./ToolRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { resetTranscriptDisclosure, TranscriptDisclosureProvider } from "./transcriptDisclosure";
 
 type Props = { look: AgentCallLook | "before"; state: "done" | "running" | "failed" };
 

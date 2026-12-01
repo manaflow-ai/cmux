@@ -219,21 +219,6 @@ impl RemoteSession {
         })
     }
 
-    /// When the earliest overflow retry falls due (the app loop's idle wait
-    /// ends there), or `None` when none is scheduled.
-    pub fn next_surface_overflow_retry(&self) -> Option<Instant> {
-        if self.surface_overflow_reconnect_required.load(Ordering::Acquire) {
-            return None;
-        }
-        self.surface_overflow_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .values()
-            .filter(|recovery| !recovery.stopped)
-            .filter_map(|recovery| recovery.retry_after)
-            .min()
-    }
-
     pub fn surface_overflow_retry_due(&self) -> bool {
         if self.surface_overflow_reconnect_required.load(Ordering::Acquire) {
             return false;
@@ -347,7 +332,7 @@ impl RemoteSession {
                     // The server registers the stream before it queues the attach
                     // response. Closing the connection is the only protocol-level
                     // cancellation that guarantees a timed-out stream is released.
-                    self.fail_transport("a terminal attach got no answer in time");
+                    self.disconnect_transport();
                 }
                 return Err(error);
             }
@@ -356,7 +341,7 @@ impl RemoteSession {
             let Some(lease) = response.get("lease").and_then(Value::as_str) else {
                 let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
                 self.surfaces.lock().unwrap().remove(&id);
-                self.fail_transport("a terminal attach returned no view lease");
+                self.disconnect_transport();
                 anyhow::bail!(
                     "server advertised {VIEW_ATTACHMENT_LEASE_CAPABILITY} but attach returned no lease"
                 );
@@ -415,14 +400,14 @@ impl RemoteSession {
                     // If the targeted release cannot be confirmed, closing the
                     // transport is the remaining cleanup fence for every
                     // server-side attachment owned by this connection.
-                    self.fail_transport("a superseded view attachment could not be released");
+                    self.disconnect_transport();
                     return Err(anyhow::anyhow!(
                         "could not release superseded view attachment {id}: {error:#}"
                     ));
                 }
             } else {
                 // Older peers have no lease-addressed detach operation.
-                self.fail_transport("the daemon cannot release a superseded view attachment");
+                self.disconnect_transport();
             }
             return Ok(outcome);
         }

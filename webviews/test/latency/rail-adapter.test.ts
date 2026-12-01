@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { measureRailDrag, railDragTargetPainted } from "../../bench/thread-rail-drag.adapter";
-import { settleReact } from "../support/domTeardown";
-import { importWithDom } from "../support/importWithDom";
-
-const { RAIL_DRAG_PAGE } = await importWithDom(() => import("./actions"));
-const { aggregateAdapterAction } = await importWithDom(() => import("./adapter-measure"));
+import { RAIL_DRAG_PAGE } from "./actions";
+import { aggregateAdapterAction } from "./adapter-measure";
 type Page = Parameters<typeof railDragTargetPainted>[0];
 
 const dom = new JSDOM(
@@ -30,8 +27,7 @@ beforeAll(() => {
   transcript.getBoundingClientRect = () => rect(100, 50, 700, 500);
   bubble.getBoundingClientRect = () => bubbleBox;
 });
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   for (const [key, existed] of [
     ["window", saved.hadWindow],
     ["document", saved.hadDocument],

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Live proof that short warm Chief turns read >= --min-hit percent of their first request from the
-prompt cache in the real tagged app (cx-4a5w2; cmux-lawrence-2 only, real model through the account gateway).
+prompt cache in the real tagged app (cx-4a5w2; cmux-lawrence-2 only, real model through the subrouter).
 
 The fleet guard (scripts/ci/chief-first-turn-cost.sh real=1) runs the brain with only acpmux and
 cmux in its bin folder. The app's bundle also has cmux-cua, so its Chief turns got the computer
@@ -17,11 +17,9 @@ MCP tool servers of the turns' Claude Code transcripts, for a failed run. Ends w
 acpmux shutdown and the tag's daemon stop.
 
 Usage: chief-cache-live.py --tag <tag> --app PATH [--turns 5] [--min-hit 87] [--out DIR]
-Submit the nx-remote job with --allow-agents, under `zsh -lic` (the account gateway route).
+Submit the nx-remote job with --allow-agents, under `zsh -lic` (the subrouter route).
 """
 import argparse, glob, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -125,7 +123,7 @@ def end_run(app):
     try:
         app.wait(timeout=60)
     except subprocess.TimeoutExpired:
-        safe_print(f"app {app.pid} did not quit; SIGKILL", flush=True)
+        print(f"app {app.pid} did not quit; SIGKILL", flush=True)
         os.kill(app.pid, signal.SIGKILL)
         app.wait(timeout=10)
     env = {**os.environ, "ACPMUX_HOME": ACPMUX_HOME, "ACPMUX_SOCKET": os.path.join(ACPMUX_HOME, "acpmux.sock")}
@@ -167,7 +165,7 @@ def main():
            "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": config,
            "CMUX_NEXT_GHOSTTY_CONFIG": os.path.join(SCRATCH, "ghostty"),
            "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,900",
-           # Model traffic only through the team account gateway (claude-sr).
+           # Model traffic only through the team subrouter (claude-sr).
            "MUX_HARNESS": os.environ.get("MUX_HARNESS", "claude-sr")}
     for name in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "SUBROUTER_URL"):
         if os.environ.get(name):

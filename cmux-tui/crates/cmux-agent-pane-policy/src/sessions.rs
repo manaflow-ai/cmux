@@ -11,15 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 /// The requests whose reply names a session the pane started (`/btw`'s side
-/// session and a side chat its machine opened, `_acpmux/side_chat`, included).
-pub const STARTING: [&str; 6] = [
-    "session/new",
-    "chat.fix_from_link",
-    "acp.session.fork",
-    "_acpmux/handoff_start",
-    "_acpmux/btw",
-    "_acpmux/side_chat",
-];
+/// session included).
+pub const STARTING: [&str; 4] =
+    ["session/new", "acp.session.fork", "_acpmux/handoff_start", "_acpmux/btw"];
 /// The requests whose reply is a handoff record (`handoffId`, `source.sessionId`).
 pub const HANDOFF_RECORDS: [&str; 4] = [
     "_acpmux/handoff_prepare",
@@ -28,7 +22,7 @@ pub const HANDOFF_RECORDS: [&str; 4] = [
     "_acpmux/handoff_start",
 ];
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct State {
     sessions: BTreeSet<String>,
     /// Raw ids of the starting requests waiting for their reply.
@@ -51,12 +45,6 @@ pub struct PaneSessions {
 impl PaneSessions {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// An independent view of the scope at one point in time. Replies and
-    /// sends after this call update only the source, never this snapshot.
-    pub fn snapshot(&self) -> Self {
-        Self { state: Mutex::new(self.lock().clone()) }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {

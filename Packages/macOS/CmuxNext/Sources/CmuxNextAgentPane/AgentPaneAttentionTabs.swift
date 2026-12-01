@@ -16,8 +16,7 @@ public final class AgentPaneAttentionTabs {
     public var items: [Item] = [] {
         didSet {
             guard items != oldValue else { return }
-            // Held per pane to one per turn, and while nobody sees it (``AgentPaneShownPushes``).
-            for view in views.allObjects { view.shownPushes.push("attentionTabs", to: view) { [weak self] in self?.send(to: $0) } }
+            for view in views.allObjects { send(to: view) }
             onChange?()
         }
     }
@@ -25,9 +24,6 @@ public final class AgentPaneAttentionTabs {
     public var onOpen: ((String) -> Bool)?
     /// Hears each change of ``items`` (the App reloads an open Go to What Needs Me page).
     public var onChange: (() -> Void)?
-    /// The places a pasted cmux link names (``AgentPaneLinkPlaces``), app-wide like the marks and
-    /// pushed to the same pages.
-    public let places = AgentPaneLinkPlaces()
     /// The pages pushed so far, held weakly, for the pushes on a change.
     private let views = NSHashTable<AgentPaneView>.weakObjects()
 

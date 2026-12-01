@@ -5,10 +5,6 @@ import { act, startTransition, useCallback, useLayoutEffect, useRef, useState } 
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { LayeredMap } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/layeredMap"));
 
 // Exercise the production callback with React's real priority queues, without mounting the
 // whole agent pane. In particular, an updater is not interchangeable with its eager result.
@@ -16,31 +12,18 @@ const source = readFileSync(
   process.env.CMUX_TEST_DRAWN_SOURCE ?? new URL("../src/agent-session/acpmux/VirtualTranscript.tsx", import.meta.url),
   "utf8",
 );
-// sameDrawn and changesDrawn, up to the end of changesDrawn's body.
-const comparisonStart = source.indexOf("function sameDrawn(");
-const comparisonEnd = source.indexOf("\n}\n", source.indexOf("function changesDrawn(")) + 3;
-const comparison = source.slice(comparisonStart, comparisonEnd);
-// A production callback alone, up to the end of its own dependency list (`}, [...]);`): other
-// callbacks (reportRow, placeRowNow) sit between flushDrawn and the observer and need the pane's
-// other refs.
-function productionCallbackOf(name: string): string {
-  const start = source.indexOf(`  const ${name} = useCallback(`);
-  if (start < 0) throw new Error(`VirtualTranscript.tsx has no ${name} callback`);
-  const end = /\n  \}, \[[^\]]*\]\);\n/g;
-  end.lastIndex = start;
-  const match = end.exec(source);
-  if (!match) throw new Error(`${name} has no end`);
-  return source.slice(start, match.index + match[0].length);
-}
-// flushDrawn asks its update through askDrawn, which notes it in drawnAsk (`setDrawn` here).
-const askCallback = productionCallbackOf("askDrawn");
-const productionCallback = productionCallbackOf("flushDrawn");
+const comparison = source.slice(source.indexOf("function sameDrawn("), source.indexOf("/// RowFrame redraws"));
+// flushDrawn alone, up to its own `}, []);`: other callbacks (reportRow, placeRowNow) sit between it and
+// the observer and need the pane's other refs.
+const flushStart = source.indexOf("  const flushDrawn = useCallback(");
+const flushEnd = "\n  }, []);\n";
+const productionCallback = source.slice(flushStart, source.indexOf(flushEnd, flushStart) + flushEnd.length);
 // The mutation run must fail the priority regression: rendered state alone misses queued work.
 const callback =
   process.env.CMUX_TEST_NAIVE_DRAWN_GUARD === "1"
     ? productionCallback.replace(
-        "    askDrawn((current) => {",
-        "    if (!changesDrawn(drawnRef.current, updates)) return;\n    askDrawn((current) => {",
+        "    setDrawn((current) => {",
+        "    if (!changesDrawn(drawnRef.current, updates)) return;\n    setDrawn((current) => {",
       )
     : productionCallback;
 type Height = {
@@ -52,26 +35,22 @@ type Height = {
   status?: string;
 };
 type Heights = Map<string, Height>;
-/// The drawn heights as the transcript keeps them (conversation/layeredMap.ts).
-type Drawn = import("../src/agent-session/acpmux/conversation/layeredMap").LayeredMap<Height>;
 type Ref<T> = { current: T };
 type Inputs = {
-  drawnRef: Ref<Drawn>;
+  drawnRef: Ref<Heights>;
   pendingDrawn: Ref<Heights>;
-  changedDrawn: Ref<Map<string, Height | undefined>>;
-  setDrawn: (update: (current: Drawn) => Drawn) => void;
+  changedDrawn: Ref<Set<string>>;
+  setDrawn: (update: (current: Heights) => Heights) => void;
 };
 const useFlush = compileFunction(
   new Bun.Transpiler({ loader: "ts" }).transformSync(`
 ${comparison}
 function useFlush({ drawnRef, pendingDrawn, changedDrawn, setDrawn }) {
-const drawnAsk = useRef({ ran: false });
-${askCallback}
 ${callback}
 return flushDrawn;
 }`) + "\nreturn useFlush;",
-  ["useCallback", "useRef"],
-)(useCallback, useRef) as (inputs: Inputs) => () => void;
+  ["useCallback"],
+)(useCallback) as (inputs: Inputs) => () => void;
 
 let root: Root | undefined;
 let dom: JSDOM | undefined;
@@ -80,7 +59,6 @@ const saved = new Map<string, unknown>();
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -90,18 +68,7 @@ afterEach(async () => {
   saved.clear();
 });
 
-const consumeStart = source.indexOf("    if (drawnCommitted)\n");
-const consumeEnd = source.indexOf("\n  }, [measured]);", consumeStart);
-if (consumeStart < 0 || consumeEnd < 0) throw new Error("missing committed placement dirty-entry cleanup");
-const consumeCommitted = compileFunction(
-  new Bun.Transpiler({ loader: "ts" }).transformSync(`${comparison}
-const drawnCommitted = true;
-const measured = { placement: { drawn, sessionId: "chat" } };
-${source.slice(consumeStart, consumeEnd)}`),
-  ["drawn", "changedDrawn"],
-) as (drawn: Drawn, changedDrawn: Ref<Map<string, Height | undefined>>) => void;
-
-async function setup(consume = false) {
+async function setup() {
   dom = new JSDOM("<!doctype html><div id='root'></div>");
   for (const [key, value] of Object.entries({
     window: dom.window,
@@ -118,19 +85,18 @@ async function setup(consume = false) {
     calls: 0,
     renders: 0,
     painted: [] as number[],
-    dirty: new Map<string, Height | undefined>(),
+    dirty: new Set<string>(),
     report: (_entries: Heights) => {},
     tick: () => {},
   };
   function Probe() {
     control.renders += 1;
-    const [drawn, setDrawn] = useState<Drawn>(() =>
-      LayeredMap.empty<Height>().with(
+    const [drawn, setDrawn] = useState<Heights>(
+      () =>
         new Map([
           ["row", h1],
           ["unchanged", h1],
         ]),
-      ),
     );
     const [, setTick] = useState(0);
     const drawnRef = useRef(drawn);
@@ -153,7 +119,6 @@ async function setup(consume = false) {
     control.tick = () => setTick((value) => value + 1);
     useLayoutEffect(() => {
       control.painted.push(drawn.get("row")!.height);
-      if (consume) consumeCommitted(drawn, changedDrawn);
     });
     return <div data-height={drawn.get("row")!.height} />;
   }
@@ -176,27 +141,6 @@ test("an equal correction supersedes a queued lower-priority height", async () =
   expect(control.painted).not.toContain(200);
 });
 
-test("committing another row's height preserves a pending correction's dirty entry", async () => {
-  const { control, h1 } = await setup(true);
-  await act(async () => {
-    startTransition(() => control.report(new Map([["row", { ...h1, height: 200 }]])));
-    flushSync(() => control.report(new Map([["unchanged", { ...h1, height: 150 }]])));
-    expect(dom!.window.document.querySelector("[data-height]")!.getAttribute("data-height")).toBe("100");
-    expect(control.dirty.get("row")?.height).toBe(200);
-    expect(control.dirty.has("unchanged")).toBe(false);
-  });
-  expect(dom!.window.document.querySelector("[data-height]")!.getAttribute("data-height")).toBe("200");
-  expect(control.dirty.size).toBe(0);
-});
-
-test("a committed session change drops abandoned corrections from the previous chat", () => {
-  const dirty = new Map<string, Height | undefined>([
-    ["old-row", { sessionId: "previous-chat", version: 1, width: 600, height: 200 }],
-  ]);
-  consumeCommitted(LayeredMap.empty<Height>(), { current: dirty });
-  expect(dirty.size).toBe(0);
-});
-
 test("idle equal-height confirmations leave no dirty placement IDs", async () => {
   const { control, h1 } = await setup();
   const before = control.renders;
@@ -209,13 +153,11 @@ test("idle equal-height confirmations leave no dirty placement IDs", async () =>
   console.log(
     `drawn-height idle confirmations: ${JSON.stringify({ ticks: 120, setDrawn: control.calls, renders: control.renders - before, dirtyIds })}`,
   );
-  // The first equal report still asks: nothing has run yet, and an equal entry may supersede an
-  // update queued at another priority (the test above). Once that ask ran and gave what is drawn,
-  // with nothing asked still waiting, an equal report asks nothing (VirtualTranscript.tsx `drawnAsk`).
-  expect(control.calls).toBe(1);
+  // Keep the updater: an equal entry may supersede an update queued at another priority.
+  expect(control.calls).toBe(120);
   expect(dirtyIds).toBe(0);
   expect(control.renders).toBe(before);
-  expect([...control.dirty.keys()]).toEqual([]);
+  expect([...control.dirty]).toEqual([]);
 });
 
 test("a mixed batch dirties only changed rows and applies fractional corrections", async () => {
@@ -231,5 +173,5 @@ test("a mixed batch dirties only changed rows and applies fractional corrections
     );
     expect(dom!.window.document.querySelector("[data-height]")!.getAttribute("data-height")).toBe("100.25");
   });
-  expect([...control.dirty.keys()]).toEqual(["row"]);
+  expect([...control.dirty]).toEqual(["row"]);
 });

@@ -34,7 +34,7 @@
   display: flex;
   gap: 0;
   padding: var(--grid-half-step);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--page-hover);
 }
 
@@ -44,7 +44,7 @@
   inline-size: var(--ds-control-row);
   block-size: var(--ds-control-compact);
   border: 0;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: transparent;
   color: var(--page-text-3);
 }
@@ -256,19 +256,12 @@
   min-height: 0;
 }
 
-/* The side's track is the placement's default until its edge is dragged (SplitEdge sets
-   --chief-views-side-width here, saved per placement); it reads invalid while that is unset, and the
-   pane keeps 320px. */
-.cv-layout {
-  --cv-side-track: clamp(200px, var(--chief-views-side-width), 100% - 320px);
-}
-
 .cv-layout[data-side="split"] {
-  grid-template-columns: minmax(0, 1fr) var(--cv-side-track, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
 .cv-layout[data-side="sidebar"] {
-  grid-template-columns: minmax(0, 1fr) var(--cv-side-track, minmax(240px, 300px));
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
 }
 
 @container (max-width: 720px) {
@@ -289,7 +282,6 @@
 }
 
 .cv-side {
-  position: relative;
   padding-inline-start: var(--ds-space-4);
   border-inline-start: 0.5px solid var(--page-separator);
 }
@@ -300,17 +292,6 @@
     padding-block-start: var(--ds-space-3);
     border-inline-start: 0;
     border-block-start: 0.5px solid var(--page-separator);
-  }
-
-  /* Stacked under the pane: nothing to drag. */
-  .cv-side > .ui-split-edge {
-    display: none;
-  }
-}
-
-@container (max-width: 720px) {
-  .cv-side > .ui-split-edge {
-    display: none;
   }
 }
 
@@ -360,7 +341,7 @@
   gap: var(--ds-space-1);
   height: var(--ds-control-icon);
   padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--cv-card);
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);
@@ -408,7 +389,7 @@
 
 .cv-machine-attention {
   padding: 0 var(--ds-space-1);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--cv-warning) 18%, transparent);
   color: var(--cv-warning);
   font-variant-numeric: tabular-nums;
@@ -428,7 +409,7 @@
   inline-size: 100%;
   padding: var(--ds-space-1) var(--ds-space-2);
   border: 0;
-  border-radius: var(--ds-radius-control);
+  border-radius: var(--ds-radius-md);
   background: transparent;
   color: inherit;
   text-align: start;
@@ -798,7 +779,7 @@
   inline-size: 100%;
   padding: var(--ds-space-1) var(--ds-space-2);
   border: 0;
-  border-radius: var(--ds-radius-control);
+  border-radius: var(--ds-radius-md);
   background: transparent;
   color: inherit;
   text-align: start;

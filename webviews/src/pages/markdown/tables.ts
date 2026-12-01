@@ -28,15 +28,7 @@ import {
 } from "@milkdown/kit/prose/tables";
 import type { EditorView, ViewMutationRecord } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
-import {
-  followShownScrollerFade,
-  markSidewaysEdges,
-  SIDEWAYS_ATTRIBUTE,
-  SIDEWAYS_INK,
-  SIDEWAYS_SCROLLER_ATTRIBUTE,
-  RESIZE_HANDLE_ATTRIBUTE,
-} from "../../scrollers";
-import { watchPress } from "../../ui/pressRelease";
+import { SIDEWAYS_SCROLLER_ATTRIBUTE } from "../../scrollers";
 
 /**
  * Column widths, in CSS pixels, for each table of the open file. A table is known by its index in
@@ -230,39 +222,6 @@ export function tableViewAt(target: Element | null): ResizableTableView | null {
   return wrapper ? (viewsByWrapper.get(wrapper) ?? null) : null;
 }
 
-/**
- * Each document's table positions, in order (`ResizableTableView.index`), from each top-level
- * block's (offsets in it). Every table view asks, at its mount and on each edit in it: a walk of the
- * document each time made a file of many tables quadratic to open and a keystroke in a cell walk
- * every node. ProseMirror keeps the blocks an edit did not touch, so only the new ones are walked.
- */
-const tablesByDoc = new WeakMap<ProseNode, readonly number[]>();
-const tablesByBlock = new WeakMap<ProseNode, readonly number[]>();
-
-function tableStarts(doc: ProseNode): readonly number[] {
-  const cached = tablesByDoc.get(doc);
-  if (cached) return cached;
-  const starts: number[] = [];
-  doc.forEach((block, offset) => {
-    let inBlock = tablesByBlock.get(block);
-    if (!inBlock) {
-      const found: number[] = [];
-      if (block.type.name === "table") found.push(0);
-      // A paragraph or heading holds no table: its text is not walked.
-      else if (!block.isTextblock)
-        block.descendants((node, at) => {
-          if (node.type.name !== "table") return !node.isTextblock;
-          found.push(at + 1);
-          return false;
-        });
-      tablesByBlock.set(block, (inBlock = found));
-    }
-    for (const at of inBlock) starts.push(offset + at);
-  });
-  tablesByDoc.set(doc, starts);
-  return starts;
-}
-
 /** The narrowest a column can be dragged to, in CSS pixels. */
 export const MIN_COLUMN_WIDTH = 40;
 
@@ -283,8 +242,6 @@ export class ResizableTableView extends TableView {
   private readonly handle: HTMLElement;
   private column = -1;
   private dragging = false;
-  // A column drag's watch (pressRelease.ts): a table gone mid-drag leaves no listener behind.
-  private stopDrag: (() => void) | undefined;
 
   constructor(
     node: ProseNode,
@@ -295,13 +252,11 @@ export class ResizableTableView extends TableView {
   ) {
     super(node, cellMinWidth);
     // A wide table shows that it scrolls by the thin sideways scrollbar, drawn at rest too
-    // (scrollers.ts), and by a short fade on each edge with more table past it (styles.css,
-    // user 2026-11-07: "markdown missing fade now"). Set before the box is in the page: WebKit
-    // picks a scroller's kind when it makes it.
+    // (scrollers.ts), never by fading its edge (user 2026-10-31: "why blur?"). Set before the box
+    // is in the page: WebKit picks a scroller's kind when it makes it.
     this.dom.setAttribute(SIDEWAYS_SCROLLER_ATTRIBUTE, "");
     this.handle = document.createElement("div");
     this.handle.className = "md-col-resize";
-    this.handle.setAttribute(RESIZE_HANDLE_ATTRIBUTE, "");
     this.handle.contentEditable = "false";
     this.handle.hidden = true;
     this.handle.setAttribute("aria-hidden", "true");
@@ -317,14 +272,11 @@ export class ResizableTableView extends TableView {
     this.resize.observe(this.dom);
     this.resize.observe(this.table);
     this.unsubscribe = widths?.subscribe(() => this.applySaved()) ?? (() => {});
-    // Its thin thumb fades in and out under the scrollbar fade (scrollers.ts SIDEWAYS_INK).
-    this.unfade = followShownScrollerFade(this.dom, SIDEWAYS_INK);
     viewsByWrapper.set(this.dom, this);
     this.applySaved();
   }
 
   private readonly unsubscribe: () => void;
-  private readonly unfade: () => void;
 
   private readonly resize: ResizeObserver;
   /** Where the pointer last was over the table's box (client coordinates); null once it left. */
@@ -335,10 +287,6 @@ export class ResizableTableView extends TableView {
    * pointer (shown only if it is on a boundary now), never stays where the pointer no longer is.
    */
   private readonly layoutChanged = (): void => {
-    markSidewaysEdges(this.dom);
-    const box = this.dom;
-    const sideways = box.clientWidth < box.scrollWidth - 0.5;
-    if (box.hasAttribute(SIDEWAYS_ATTRIBUTE) !== sideways) box.toggleAttribute(SIDEWAYS_ATTRIBUTE, sideways);
     if (!this.dragging) this.refresh();
   };
 
@@ -399,14 +347,12 @@ export class ResizableTableView extends TableView {
   private index(): number {
     const pos = this.getPos();
     if (pos === undefined) return -1;
-    // The tables that start before it (a binary search: each of a file's tables asks).
-    const starts = tableStarts(this.view.state.doc);
     let index = 0;
-    for (let end = starts.length; index < end;) {
-      const middle = (index + end) >> 1;
-      if (starts[middle]! < pos) index = middle + 1;
-      else end = middle;
-    }
+    this.view.state.doc.descendants((node, at) => {
+      if (at >= pos) return false;
+      if (node.type.name === "table") index++;
+      return node.type.name !== "table";
+    });
     return index;
   }
 
@@ -529,20 +475,17 @@ export class ResizableTableView extends TableView {
       this.layout(widths);
       this.show(column);
     };
-    // The mouseup, or a move with the button up or the window's blur when the release happened
-    // where the page never heard it (watchPress): the column keeps the width it was dragged to.
-    const up = (next: MouseEvent | undefined) => {
-      if (next) {
-        move(next);
-        this.pointer = { x: next.clientX, y: next.clientY };
-      }
-      this.stopDrag = undefined;
+    const up = (next: MouseEvent) => {
+      move(next);
       this.dragging = false;
+      this.pointer = { x: next.clientX, y: next.clientY };
       this.dom.classList.remove("md-col-resizing");
+      removeEventListener("mousemove", move, true);
+      removeEventListener("mouseup", up, true);
       this.save(widths);
     };
-    this.stopDrag?.();
-    this.stopDrag = watchPress(this.dom.ownerDocument, { events: "mouse", move, end: (_how, next) => up(next) });
+    addEventListener("mousemove", move, true);
+    addEventListener("mouseup", up, true);
   };
 
   /** Double-click: the column fits its content (the other columns keep their widths). */
@@ -576,9 +519,6 @@ export class ResizableTableView extends TableView {
   }
 
   destroy(): void {
-    this.stopDrag?.();
-    this.stopDrag = undefined;
-    this.unfade();
     this.dom.removeEventListener("mousemove", this.hover);
     this.dom.removeEventListener("mouseleave", this.leave);
     this.dom.removeEventListener("scroll", this.layoutChanged);
@@ -795,8 +735,10 @@ export const tableDragOutPlugin = $prose(
             if (!press || !table) return false;
             const anchor = press.pos;
             const tablePos = table.pos;
+            const window = view.dom.ownerDocument.defaultView;
+            if (!window) return false;
             const move = (moved: MouseEvent) => {
-              if (view.isDestroyed) return stop();
+              if (moved.buttons === 0 || view.isDestroyed) return stop();
               const hit = view.posAtCoords({ left: moved.clientX, top: moved.clientY });
               if (!hit) return;
               const { doc } = view.state;
@@ -805,9 +747,12 @@ export const tableDragOutPlugin = $prose(
               const selection = TextSelection.between(doc.resolve(Math.min(anchor, doc.content.size)), $head);
               if (!selection.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(selection));
             };
-            // Ends on the mouseup, a move with the button up, or the window's blur (watchPress): a
-            // release the page never heard leaves no move extending the selection.
-            const stop = watchPress(view.dom.ownerDocument, { events: "mouse", move, end: () => {} });
+            const stop = () => {
+              window.removeEventListener("mousemove", move);
+              window.removeEventListener("mouseup", stop);
+            };
+            window.addEventListener("mousemove", move);
+            window.addEventListener("mouseup", stop);
             return false;
           },
         },

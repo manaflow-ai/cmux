@@ -14,7 +14,9 @@ import UniformTypeIdentifiers
 @Suite(.serialized) @MainActor struct HomePictureViewerTests {
     init() {
         HomeMarkdownPolicy.install()
-        HomeTableRowProvider.reinstall()
+        CustomRows.unregister(HomeTableRowProvider.kind)
+        CustomRows.unregister(HomePlanRowProvider.kind)
+        HomeTableRowProvider.install()
     }
 
     static func folder() -> URL {
@@ -121,7 +123,7 @@ import UniformTypeIdentifiers
         let part = try Self.card(text, media: { pictures.asset($0) })
         let table = try #require(HomeTableRowProvider.payload(part)).table
         let grid = HomeTableGrid(table, available: 700)
-        let rects = grid.pictureRects(at: grid.cardOrigin(.zero))
+        let rects = grid.pictureRects(at: .zero)
         #expect(rects.count == 4)
         let darkAfter = try #require(rects.first { $0.source.hasSuffix("ad.png") })
         let hit = HomeTableRowProvider.picture(part, at: CGPoint(x: darkAfter.rect.midX, y: darkAfter.rect.midY), width: 700)
@@ -139,8 +141,8 @@ import UniformTypeIdentifiers
         #expect(gallery.moved(by: -1).index == 2)
     }
 
-    /// The viewer: the arrow keys step through the table's pictures, C shows Before and After side by side;
-    /// one Esc closes the viewer, also from the comparison (the user, 2026-11-07: "i have to press esc twice").
+    /// The viewer: the arrow keys step through the table's pictures, C shows Before and After side by side,
+    /// Esc leaves the comparison first and then closes the viewer.
     @Test func theViewerStepsComparesAndClosesFromTheKeyboard() async throws {
         let items = ["Light · Before", "Light · After", "Dark · Before", "Dark · After"].enumerated().map { i, title in
             HomePictureGallery.Item(source: "s\(i)", url: URL(fileURLWithPath: "/tmp/s\(i).png"), title: title, row: i / 2, column: i % 2)
@@ -157,7 +159,9 @@ import UniformTypeIdentifiers
         #expect(viewer.gallery.index == 0)
         #expect(viewer.handle(.compare))
         #expect(viewer.isComparing)
-        // One Esc closes, also from the comparison (the user, 2026-11-07: "i have to press esc twice").
+        #expect(viewer.handle(.escape))
+        #expect(!viewer.isComparing)
+        #expect(closed == 0)
         #expect(viewer.handle(.escape))
         #expect(closed == 1)
         await viewer.loaded()

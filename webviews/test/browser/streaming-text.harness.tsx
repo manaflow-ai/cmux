@@ -20,12 +20,11 @@ import { spans, untimedFrame } from "./streaming-text.clock";
 import { useState } from "react";
 import { FileRenderer, File as PierreFile } from "@pierre/diffs";
 import { createRoot } from "react-dom/client";
-import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
-import { saveSnapshot } from "../../src/agent-session/acpmux/snapshotCache";
-import { loadHighlightedCode } from "../../src/agent-session/acpmux/conversation/codeBlockModel";
+import { saveSnapshot, VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { loadHighlightedCode } from "../../src/agent-session/acpmux/conversation/CodeBlock";
 import { nextFrame } from "../../src/agent-session/acpmux/direct";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
-import { acpmuxPerf, percentile, round2 } from "../../src/agent-session/acpmux/perf";
+import { percentile, round2 } from "../../src/agent-session/acpmux/perf";
 import { StreamReveal } from "../../src/agent-session/acpmux/streamReveal";
 import { turnView } from "../../src/agent-session/acpmux/conversation/turns";
 import {
@@ -56,6 +55,7 @@ import "../../src/agent-session/acpmux/bottomStack.css";
 import "../../src/agent-session/acpmux/composerAttachments.css";
 import "../../src/agent-session/acpmux/markdownField.css";
 import "../../src/agent-session/acpmux/modelPicker.css";
+import "../../src/agent-session/acpmux/keys.css";
 import "../../src/agent-session/acpmux/newtab/screen.css";
 import "../../src/agent-session/acpmux/newtab/history.css";
 import "../../src/agent-session/acpmux/threadMinimap/threadMinimap.css";
@@ -70,9 +70,14 @@ const stats = (values: number[]): Stats => {
   };
 };
 
-/// How much of the streaming reply's source has arrived, and how much of it shows: the reply draws all of
-/// it in the snapshot commit that brings it (revealedMarkdownModel.ts), so both are set there.
+/// The last reveal of the streaming reply: how much of its source the reveal let through.
 const reveal = { received: 0, shown: 0 };
+const advance = StreamReveal.prototype.advance;
+StreamReveal.prototype.advance = function (this: StreamReveal, text: string, now: number, done: boolean) {
+  const shown = advance.call(this, text, now, done);
+  if (text.startsWith(REPLY.slice(0, 40))) Object.assign(reveal, { received: text.length, shown });
+  return shown;
+};
 
 /// Pierre's highlighting ([start, end]): the dev server serves no highlight worker, so Pierre
 /// highlights on the main thread, which the app's page never does (highlightPool.ts). `highlighting`
@@ -88,8 +93,6 @@ function timedHighlight<A extends unknown[], R>(body: (...args: A) => R, self: u
   if (highlightDepth > 0) return body.apply(self, args);
   highlightDepth = 1;
   const start = performance.now();
-  acpmuxPerf.enabled = true;
-  acpmuxPerf.resetRenders();
   try {
     return body.apply(self, args);
   } finally {
@@ -110,8 +113,6 @@ renderer.renderFileWithHighlighter = function (this: FileRenderer, ...args: unkn
 const initialize = FileRenderer.prototype.initializeHighlighter;
 FileRenderer.prototype.initializeHighlighter = function (this: FileRenderer) {
   const start = performance.now();
-  acpmuxPerf.enabled = true;
-  acpmuxPerf.resetRenders();
   return initialize.call(this).finally(() => loading.push([start, performance.now()]));
 };
 /// Time inside [from, to] that `windows` cover.
@@ -156,8 +157,8 @@ const PROMPT_ID = "live-user";
 const ANSWER_ID = "live-answer";
 const expanded = new Set<string>();
 let show: (rows: AcpmuxRow[], working: boolean) => void = () => {};
-/// Draw the running turn's live line under the reply, as the app does, so the end of the turn swaps
-/// that line for the turn's footer. Off, the harness leaves the line out to measure the reply alone.
+/// Draw the running turn's live line under the reply (Debug `agentPane.debug.liveLineBelow`, on in
+/// the app), so the end of the turn swaps that line for the turn's footer as the app does.
 let lineBelow = false;
 /// Turn off the followed view's eased steps (followGlide.ts) to measure the view that steps at once.
 let glide = true;
@@ -172,7 +173,7 @@ function Pane() {
         <div className="acpmux-stage">
           <header className="acpmux-header" />
           <VirtualTranscript
-            rows={turnView(state.rows, expanded, { working: state.working }).filter((row) => lineBelow || !row.below)}
+            rows={turnView(state.rows, expanded, { working: state.working, lineBelow, liveRuns: lineBelow })}
             sessionId="streaming-text"
             working={state.working}
             jumpButton
@@ -300,9 +301,7 @@ function sampleFrame(t: number, live: boolean): Frame {
 
 export type Shift = { t: number; index: number; tag: string; text: string; top: number; height: number };
 export type Flip = { t: number; index: number; from: string; to: string; fromText: string; text: string };
-/// Committed renders of the reply's closed Markdown blocks while it streamed (Markdown.tsx BlockView):
-/// `closed` all of them, `rerenders` those after a block's first, which a closed block never needs.
-export type StreamReport = ReturnType<typeof analyze> & { markdown: { closed: number; rerenders: number } };
+export type StreamReport = ReturnType<typeof analyze>;
 
 /// A frame's last block, the one being written: where an event happened.
 const tailOf = (frame: Frame) => {
@@ -494,9 +493,6 @@ function analyze(
     work: {
       frames: work.length,
       scriptMs: stats(working.map((frame) => frame.scriptMs)),
-      /// All the script the stream cost, and the frames that ran any (over half a millisecond).
-      scriptTotalMs: round2(working.reduce((sum, frame) => sum + frame.scriptMs, 0)),
-      busyFrames: working.filter((frame) => frame.scriptMs > 0.5).length,
       layoutMs: stats(working.map((frame) => frame.layoutMs)),
       totalMs: stats(work),
       heaviest: heaviest && {
@@ -600,7 +596,7 @@ async function run({
   /// Ease the followed view's steps (followGlide.ts), as the app does.
   eased?: boolean;
   /// While the reply streams, a call runs under it that another call replaces every this many ms,
-  /// so the live line's words change as they stream (ui/motion/TextRoll.tsx). Needs `liveLine`.
+  /// so the live line's words change as they stream (ui/motion/useTextSwap.ts). Needs `liveLine`.
   callEveryMs?: number;
 }): Promise<StreamReport> {
   lineBelow = liveLine;
@@ -661,7 +657,6 @@ async function run({
       const snapshot = rows(ended);
       saveSnapshot({ type: "snapshot", rows: snapshot } as unknown as AcpmuxSnapshot);
       show(snapshot, !ended);
-      reveal.received = reveal.shown = text.length;
     });
   };
 
@@ -687,8 +682,6 @@ async function run({
   await frameTime();
 
   const start = performance.now();
-  acpmuxPerf.enabled = true;
-  acpmuxPerf.resetRenders();
   const calls =
     callEveryMs === undefined
       ? undefined
@@ -731,11 +724,7 @@ async function run({
   sampling = false;
   observer?.disconnect();
   const dock = document.querySelector<HTMLElement>(".acpmux-dock")?.getBoundingClientRect().height ?? 0;
-  const markdown = {
-    closed: acpmuxPerf.renders.get("markdown.closed") ?? 0,
-    rerenders: acpmuxPerf.renders.get("markdown.closed.rerender") ?? 0,
-  };
-  return { ...analyze(cadence, deltas, frames, start, longTasks, dock, sampleEnd), markdown };
+  return analyze(cadence, deltas, frames, start, longTasks, dock, sampleEnd);
 }
 
 (window as unknown as { __streamingText: { run: typeof run } }).__streamingText = { run };

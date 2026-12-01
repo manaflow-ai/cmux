@@ -1,6 +1,5 @@
 import CmuxNextActions
 @testable import CmuxNextApp
-import CmuxNextTestSupport
 @testable import CmuxNextUpdater
 import Foundation
 import Testing
@@ -29,7 +28,7 @@ import Testing
         let identity = UpdateBuildIdentity(bundleIdentifier: "com.cmuxterm.app.debug.update-action-result", shortVersion: "1.0.0",
                                            build: "100", minimumSystemVersion: nil,
                                            infoFeedURL: "https://files-next.cmux.com/nightly-next/appcast-arm64.xml", hasPublicKey: false)
-        let defaults = UserDefaults(testSuiteName: "UpdateActionResultTests.\(UUID().uuidString)")!
+        let defaults = UserDefaults(suiteName: "UpdateActionResultTests.\(UUID().uuidString)")!
         let updater = UpdaterService(identity: identity, policy: ManagedUpdatePolicy { false },
                                      prober: UpdateProber(fetcher: Feed(xml: xml), architecture: .arm64),
                                      defaults: defaults, enableSparkle: false, recordsUpdates: false)
@@ -175,7 +174,7 @@ import Testing
         let identity = UpdateBuildIdentity(bundleIdentifier: "com.cmuxterm.app.nightly.update-action-result", shortVersion: "1.0.0",
                                            build: "100", minimumSystemVersion: nil,
                                            infoFeedURL: "https://files-next.cmux.com/nightly-next/appcast-arm64.xml", hasPublicKey: true)
-        let defaults = try #require(UserDefaults(testSuiteName: "UpdateActionResultTests.\(UUID().uuidString)"))
+        let defaults = try #require(UserDefaults(suiteName: "UpdateActionResultTests.\(UUID().uuidString)"))
         let updater = UpdaterService(identity: identity, policy: ManagedUpdatePolicy { true },
                                      prober: UpdateProber(fetcher: Feed(xml: Self.newer), architecture: .arm64),
                                      defaults: defaults, enableSparkle: false, recordsUpdates: false)
@@ -190,24 +189,6 @@ import Testing
         }
         #expect(failure.refusal == .unavailable)
         #expect(updater.lastProbe == nil, "the check read the feed")
-    }
-
-    /// An install that a command asks for (CLI, MCP, a script, another client) never starts a download whose
-    /// install needs an administrator's password. Sparkle asks for the password on the main thread, and on a Mac
-    /// nobody is at the app then answers nothing, a logout's quit included (cmux25, 2026-11-28: loginwindow
-    /// stopped the logout with "Unresponsive Application"). The command answers why; a person's click installs it.
-    @Test func aCommandsInstallThatNeedsAPasswordIsRefused() throws {
-        let updater = Self.updater(Self.newer)
-        updater.installNeedsPassword = { true }
-        #expect(throws: UpdaterUnavailable(text: UpdaterStrings.installNeedsPasswordForCommand)) {
-            try updater.installAvailableUpdate(byPerson: false)
-        }
-        // A person's click goes on (this DEV build then answers that it installs nothing), and so does a command
-        // when no password is needed.
-        let devBuild = UpdaterUnavailable(reason: updater.disabledReason)
-        #expect(throws: devBuild) { try updater.installAvailableUpdate(byPerson: true) }
-        updater.installNeedsPassword = { false }
-        #expect(throws: devBuild) { try updater.installAvailableUpdate(byPerson: false) }
     }
 
     @Test func aDownloadingStateCarriesItsProgress() {

@@ -11,35 +11,27 @@ import { IncomingMessageLine, IncomingNotice } from "../conversation/IncomingMes
 import { TurnActionsContext } from "../conversation/turnActions";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { UserBubble } from "../conversation/UserBubble";
-import { TranscriptDisclosureProvider } from "../conversation/transcriptDisclosure";
 import { ChiefPromptBubble } from "../conversation/ChiefPromptBubble";
 import { ChevronRight } from "../conversation/icons";
 import { CopyButton } from "../conversation/CopyButton";
-import { Slot } from "../../../slots/Slot";
-import { receiveTransitionSlot } from "../../../slots/receiveTransition";
+import { AssistantPresentation } from "../conversation/PresentationContext";
 import { InboxNoticeCard } from "../conversation/InboxNoticeCard";
 import { type InboxMessage } from "../conversation/inboxNotice";
 import { PendingSteer } from "../conversation/PendingSteer";
 import { DeliveryFailure } from "../conversation/PromptDelivery";
-import { resendsItself } from "../conversation/promptDeliveryModel";
-import { SentFromLine } from "../conversation/SentFromLine";
 import { ReceivedResult } from "../offer/SuggestedTasks";
 import { callNative } from "../callNative";
 import { type RowProps } from "./rowProps";
 import { editQueued, openOfferChat, openSenderChat, replyToMessage, sendSteerNow } from "./rowActions";
 
 /// Changes a waiting prompt (`_acpmux/queue_edit`); false when it already started.
-/// Keeps one footer mounted through waiting, accepted delivery and the authoritative read event. A
-/// prompt on its way or going again by itself takes the same row (PendingSteer.tsx): one pending look.
+/// Keeps one footer mounted through waiting, accepted delivery and the authoritative read event.
 const steerControls = (row: AcpmuxRow) =>
-  row.steer === "waiting" ||
-  (row.steer === "landed" && Boolean(row.text?.trim())) ||
-  row.delivery?.state === "sending" ||
-  resendsItself(row.delivery);
+  row.steer === "waiting" || (row.steer === "landed" && Boolean(row.text?.trim()));
 
 /// A prompt draws as the user typed it, in a bubble at the right; a reply as Markdown.
 export const MessageRow = memo(
-  function MessageRow({ row, replyActions, githubRepository, sessionId }: RowProps) {
+  function MessageRow({ row, replyActions, githubRepository }: RowProps) {
     const t = useT();
     const readOnly = useTranscriptReadOnly();
     if (isVisiblyEmptyMessage(row)) return null;
@@ -64,15 +56,10 @@ export const MessageRow = memo(
                   from: [row.inboxThread.sender],
                   count: row.inboxThread.count,
                   preview: row.inboxThread.preview,
-                  ...(row.inboxThread.newest !== undefined ? { newest: row.inboxThread.newest } : {}),
                   blocker: false,
                   promptIds: [...row.inboxThread.promptIds],
                   ...(row.inboxThread.fromSession ? { fromSession: row.inboxThread.fromSession } : {}),
                   ...(row.inboxThread.fromHarness ? { fromHarness: row.inboxThread.fromHarness } : {}),
-                  ...(row.inboxThread.unverified ? { unverified: row.inboxThread.unverified } : {}),
-                  // acpmux's record of who sent it: the chip asks for that chat by it (a label-only
-                  // sender by its whole label), never by the bare name the line shows.
-                  ...(row.inboxThread.senderRecord ? { sender: row.inboxThread.senderRecord } : {}),
                 },
               ],
             }}
@@ -119,9 +106,6 @@ export const MessageRow = memo(
               )
             }
             githubRepository={githubRepository}
-            // Where it was sent from opens with the message, so the shut line stays one row
-            // (rowMetric.ts; Leo, 2026-11-17: "these are too big").
-            provenance={row.sentFrom && <SentFromLine from={row.sentFrom} />}
           />
         </div>
       );
@@ -177,38 +161,23 @@ export const MessageRow = memo(
             // An unread steer shows only queue controls; accepted or read prompts show normal hover actions.
             <>
               {row.author && <AuthorChip author={row.author} />}
-              {/* Its folds (PromptText.tsx `prompt:`) are this chat's, as model.ts estimates them: row
-                  ids repeat across chats. */}
-              <TranscriptDisclosureProvider sessionId={sessionId}>
-                <UserBubble
-                  row={row}
-                  text={row.text ?? ""}
-                  pending={
-                    !readOnly && steerControls(row)
-                      ? (actions, queued) => (
-                          <PendingSteer row={row} send={editQueued} queued={queued}>
-                            {actions}
-                          </PendingSteer>
-                        )
-                      : undefined
-                  }
-                />
-              </TranscriptDisclosureProvider>
+              <UserBubble
+                row={row}
+                text={row.text ?? ""}
+                pending={
+                  !readOnly && steerControls(row)
+                    ? (actions, queued) => (
+                        <PendingSteer row={row} send={editQueued} queued={queued}>
+                          {actions}
+                        </PendingSteer>
+                      )
+                    : undefined
+                }
+              />
             </>
           )}
           <DeliveryFailure row={row} />
-          {row.sentFrom ? (
-            <SentFromLine from={row.sentFrom} host={row.viaCli} />
-          ) : (
-            row.viaCli && <div className="cv-user__status">{t("transcript.viaCli", { host: row.viaCli })}</div>
-          )}
-          {row.agentText && (
-            <div className="cv-user__status">
-              {row.agentText.from
-                ? t("transcript.agentTextNote", { name: row.agentText.from })
-                : t("transcript.agentTextNoteUnknown")}
-            </div>
-          )}
+          {row.viaCli && <div className="cv-user__status">{t("transcript.viaCli", { host: row.viaCli })}</div>}
           {row.status && (
             <div className="cv-user__status">
               <span>{row.status}</span>
@@ -225,30 +194,20 @@ export const MessageRow = memo(
         messageAt={row.at}
         artifactIdentity={row.id}
         artifactRevision={row.version}
-        // The reply's prose face, a font pack's when it sets one (chatDisplay.ts PROSE_FAMILY_KEY).
-        className="cv-reply"
-        // No claim marks (#39244's green or red underline on "tests pass"): Codex draws a reply as
-        // written (Lucas, 2026-11-11: "we want to remove this red line thing").
       />
     );
     // A finished reply its turn's footer does not serve keeps its own action row, whatever follows
     // it (model.ts hasReplyActions).
-    // The reply's box is the theme slot `chat.receiveTransition` (slots/receiveTransition): its default
-    // is the AssistantPresentation this row drew before.
-    const arrived = (
-      <Slot slot={receiveTransitionSlot} props={{ children: reply, streaming: row.streaming === true }} />
-    );
-    if (!replyActions) return arrived;
+    if (!replyActions) return <AssistantPresentation>{reply}</AssistantPresentation>;
     return (
       <>
-        {arrived}
+        <AssistantPresentation>{reply}</AssistantPresentation>
         <ReplyActions row={row} />
       </>
     );
   },
   (previous, next) =>
     previous.row.id === next.row.id &&
-    previous.row.at === next.row.at &&
     previous.row.version === next.row.version &&
     previous.replyActions === next.replyActions &&
     previous.githubRepository === next.githubRepository,

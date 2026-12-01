@@ -54,7 +54,6 @@ fn seed_live_terminal(
                         zoomed_pane: None,
                         auto_layout: None,
                         viewport: RegistryViewport::default(),
-                        floating: Vec::new(),
                     }),
                     ResourceChange::UpsertPane(RegistryPane {
                         public_id: pane.clone(),
@@ -324,10 +323,8 @@ fn malformed_notification_outcome_fails_closed() {
     assert!(error.contains("invalid committed notification result"), "{error}");
 }
 
-/// `spec/resource-api-v2.md`, "Agent": the registry stores one current projection row per live
-/// terminal, and tombstoning a terminal deletes its projection in the same transaction.
 #[test]
-fn terminal_tombstones_end_agent_records() {
+fn agent_projections_survive_terminal_tombstones() {
     let mut registry = WorkspaceRegistry::in_memory("terminal-relationships").unwrap();
     let session = registry.session_id().clone();
     let (terminal, pane, tab) = seed_live_terminal(&mut registry);
@@ -389,7 +386,7 @@ fn terminal_tombstones_end_agent_records() {
                     }),
                     ResourceChange::TombstoneTab { tab_id: tab, close_content: true },
                     ResourceChange::TombstoneTerminal {
-                        public_id: terminal,
+                        public_id: terminal.clone(),
                         expected_incarnation: None,
                     },
                     ResourceChange::SetTabOrder { pane_id: pane, tab_ids: Vec::new() },
@@ -401,8 +398,9 @@ fn terminal_tombstones_end_agent_records() {
         .unwrap();
 
     let tombstoned = registry.public_projections().unwrap();
-    assert_eq!(registry.resource_agent_projection_count_for_test().unwrap(), 0);
-    assert!(tombstoned.agents.is_empty(), "{:?}", tombstoned.agents);
+    assert_eq!(registry.resource_agent_projection_count_for_test().unwrap(), 1);
+    assert_eq!(tombstoned.agents.len(), 1);
+    assert_eq!(tombstoned.agents[0].terminal_id, terminal);
     assert_eq!(tombstoned.notifications.len(), 1);
     assert_eq!(tombstoned.notifications[0].terminal_id, None);
 }

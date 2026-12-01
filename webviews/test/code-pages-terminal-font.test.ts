@@ -4,12 +4,8 @@
 // pages' own `appearance.fontFamily`, so code drew in Menlo whatever the terminal used.
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { importWithDom } from "./support/importWithDom";
-
-const { applyDiffViewerAppearance, followHostTerminalTheme, resolveDiffViewerAppearance } = await importWithDom(
-  () => import("../src/appearance"),
-);
-const { EDITOR_DEFAULTS, monacoOptions } = await importWithDom(() => import("../src/pages/editor/settings"));
+import { applyDiffViewerAppearance, followHostTerminalTheme, resolveDiffViewerAppearance } from "../src/appearance";
+import { EDITOR_DEFAULTS, monacoOptions } from "../src/pages/editor/settings";
 
 type ThemeWindow = Window & { cmuxTheme?: { current?: unknown } };
 
@@ -24,14 +20,7 @@ afterEach(() => {
 });
 
 function hostSends(fontFamily: string | null) {
-  const terminal = {
-    type: "dark",
-    background: "#101018",
-    foreground: "#e8e8f0",
-    palette: {},
-    fontFamily,
-    fallbackFamilies: ["Custom Symbols"],
-  };
+  const terminal = { type: "dark", background: "#101018", foreground: "#e8e8f0", palette: {}, fontFamily };
   const payload = { variables: {}, colorScheme: "dark", scrollers: "overlay", terminal };
   (window as ThemeWindow).cmuxTheme = { current: payload };
   window.dispatchEvent(new window.CustomEvent("cmux-theme", { detail: payload }));
@@ -46,9 +35,6 @@ describe("code pages follow the terminal font", () => {
     hostSends("Fira Code");
     const stop = followHostTerminalTheme(() => applyDiffViewerAppearance(resolveDiffViewerAppearance(undefined)));
     expect(codeFamily().startsWith('"Fira Code",')).toBe(true);
-    expect(codeFamily()).toContain('"Symbols Nerd Font Mono"');
-    expect(codeFamily()).toContain('"Noto Sans Mono CJK JP"');
-    expect(codeFamily()).toContain('"Custom Symbols"');
     hostSends("JetBrains Mono");
     expect(codeFamily().startsWith('"JetBrains Mono",')).toBe(true);
     stop();
@@ -57,17 +43,13 @@ describe("code pages follow the terminal font", () => {
   test("the code editor's font is the terminal's", () => {
     hostSends("Fira Code");
     expect(editorFamily().startsWith('"Fira Code",')).toBe(true);
-    expect(editorFamily()).toContain('"Symbols Nerd Font Mono"');
-    expect(editorFamily()).toContain('"Noto Sans Mono CJK JP"');
-    expect(editorFamily()).toContain('"Custom Symbols"');
   });
 
   test("without a named terminal face the pages keep their own defaults", () => {
     hostSends(null);
     applyDiffViewerAppearance(resolveDiffViewerAppearance(undefined));
     expect(codeFamily().startsWith('"Menlo",')).toBe(true);
-    expect(editorFamily().startsWith('"Menlo",')).toBe(true);
-    expect(editorFamily()).toContain('"Symbols Nerd Font Mono"');
+    expect(editorFamily().startsWith("ui-monospace")).toBe(true);
   });
 
   test("a page's own appearance still wins over the terminal's", () => {

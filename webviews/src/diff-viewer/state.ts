@@ -55,11 +55,6 @@ export type AppState = {
    * swapped in one commit (`replace-items`), so the reader is never sent back to the top.
    */
   reconciling: boolean;
-  /**
-   * The render generation whose reconcile failed: the precomputed diff is still on screen, so the
-   * freshness check compares against its fingerprint again (and shows the notice), not the tree's.
-   */
-  reconcileFailedGeneration: number | null;
   /** Bumped by each `replace-items`; the viewer puts the reader's place back after it. */
   replaceCount: number;
   status: DiffViewerStatus;
@@ -97,10 +92,9 @@ export type AppAction =
   | { type: "refresh"; status: DiffViewerStatus }
   | { type: "reconcile" }
   | { type: "end-reconcile" }
-  | { type: "replace-items"; items: DiffItem[]; renames?: readonly { oldId: string; newId: string }[] }
+  | { type: "replace-items"; items: DiffItem[] }
   | { type: "reset-diff"; status: DiffViewerStatus }
   | { type: "remove-comment"; id: string }
-  | { type: "remove-comments"; ids: readonly string[] }
   | { type: "rename-item"; oldId: string; newId: string }
   | { type: "set-active-item"; itemId: string; treePath?: string }
   | { type: "replace-comments"; comments: DiffCommentRecord[] }
@@ -162,7 +156,6 @@ export function initialAppState(config: DiffViewerConfig, initialStatus: DiffVie
     optionsOpen: false,
     renderGeneration: 0,
     reconciling: false,
-    reconcileFailedGeneration: null,
     replaceCount: 0,
     status: initialStatus,
     streamComplete: false,
@@ -177,7 +170,7 @@ export function initialAppState(config: DiffViewerConfig, initialStatus: DiffVie
 
 /**
  * The display options before any stored pref. In cmux NEXT (the page host; its config's transport
- * is `page`) they are the defaults of the `diff.*` settings (schemas/settings/source/diff-viewer.json), and
+ * is `page`) they are the defaults of the `diff.*` settings (DiffViewerSettingsSchema.swift), and
  * diff-option-defaults.test.ts holds every key here to the exported schema. Word changes are on
  * there (Leo, 2026-10-20). The classic viewer and the dev server embed their config and keep word
  * changes off.
@@ -232,23 +225,9 @@ export function itemCollapsedFileKey(item: DiffItem, scopeKey: string): string {
   return collapsedFileKey(viewedScopeKeyRepoRoot(scopeKey), fileName(item.fileDiff ?? {}, ""));
 }
 
-// `collapsedFiles` stays an array (it is what viewer prefs persist); a lookup goes through a Set built
-// once per array, so building the items is O(items), not O(items x collapsed) (RFD 0199 section 11).
-const collapsedFileSets = new WeakMap<readonly string[], ReadonlySet<string>>();
-
-export function collapsedFileSet(collapsedFiles: readonly string[]): ReadonlySet<string> {
-  let set = collapsedFileSets.get(collapsedFiles);
-  if (set == null) {
-    set = new Set(collapsedFiles);
-    collapsedFileSets.set(collapsedFiles, set);
-  }
-  return set;
-}
-
 function isUserCollapsed(item: DiffItem, state: Pick<AppState, "collapsedFiles" | "viewedScopeKey">): boolean {
   return (
-    state.collapsedFiles.length > 0 &&
-    collapsedFileSet(state.collapsedFiles).has(itemCollapsedFileKey(item, state.viewedScopeKey))
+    state.collapsedFiles.length > 0 && state.collapsedFiles.includes(itemCollapsedFileKey(item, state.viewedScopeKey))
   );
 }
 
@@ -381,29 +360,15 @@ export function reducer(state: AppState, action: AppAction): AppState {
     case "reconcile":
       return { ...state, reconciling: true, renderGeneration: state.renderGeneration + 1 };
     case "end-reconcile":
-      return state.reconciling
-        ? { ...state, reconciling: false, reconcileFailedGeneration: state.renderGeneration }
-        : state;
+      return state.reconciling ? { ...state, reconciling: false } : state;
     case "replace-items": {
       // The new diff's files in one commit, prepared as appended ones; the reader's file stays active
       // when it is still in the diff (ids come from paths, so an unchanged file keeps its id).
-      // The inner append starts with no active file, so a reader's file that left the diff yields to the first.
-      // A path's second entry renames its first (`a.ts` to `a.ts?deleted`): the reader and the draft follow,
-      // as they do while a diff streams in place (`rename-item`).
-      let activeItemId = state.activeItemId;
-      let draft = state.draft;
-      for (const { oldId, newId } of action.renames ?? []) {
-        if (activeItemId === oldId) activeItemId = newId;
-        if (draft?.itemId === oldId) draft = { ...draft, itemId: newId };
-      }
-      const next = reducer(
-        { ...state, activeItemId: "", draft, items: [], languages: ["text"] },
-        { type: "append-items", items: action.items },
-      );
-      const kept = next.items.some((item) => item.id === activeItemId);
+      const next = reducer({ ...state, items: [], languages: ["text"] }, { type: "append-items", items: action.items });
+      const kept = next.items.some((item) => item.id === state.activeItemId);
       return {
         ...next,
-        activeItemId: kept ? activeItemId : next.activeItemId,
+        activeItemId: kept ? state.activeItemId : next.activeItemId,
         activeTreePath: kept ? state.activeTreePath : "",
         reconciling: false,
         replaceCount: state.replaceCount + 1,
@@ -445,22 +410,9 @@ export function reducer(state: AppState, action: AppAction): AppState {
         streamComplete: false,
         treeSource: null,
         whitespaceHidden: null,
-        // Another source: a reconcile of the old one is over, and its failure says nothing about this one.
-        reconciling: false,
-        reconcileFailedGeneration: null,
       };
     case "remove-comment": {
       const comments = state.comments.filter((comment) => comment.id !== action.id);
-      return {
-        ...state,
-        comments,
-        items: applyCommentAnnotations(state.items, comments, state.draft),
-      };
-    }
-    case "remove-comments": {
-      // Sent comments leave the page together, in one frame; a draft being written stays.
-      const sent = new Set(action.ids);
-      const comments = state.comments.filter((comment) => !sent.has(comment.id));
       return {
         ...state,
         comments,

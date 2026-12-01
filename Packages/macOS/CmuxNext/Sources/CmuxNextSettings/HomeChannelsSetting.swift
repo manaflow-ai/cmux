@@ -1,6 +1,3 @@
-// The path and default are generated from schemas/settings/source/home.json
-// (Schema/SettingsSchema+Home.generated.swift).
-
 public import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDesign
@@ -11,6 +8,7 @@ import CmuxNextDesign
 /// (`home.enableChannels`, `home.disableChannels`). Disabling it while Channels shows selects Home.
 public nonisolated struct HomeChannelsSetting {
     public nonisolated init() {}
+    public static let configPath = ["home", "channelsEnabled"]
 }
 
 extension HomeChannelsSetting {
@@ -48,15 +46,18 @@ extension HomeChannelsSetting {
 }
 
 extension CmuxConfigSnapshot {
-    /// The `home.*` rows: attachment location, the Channels entry, the Chief pet, the messages server, the + menu's
-    /// clipboard history and the Chief's engine (read from `root` as it applies, ``homeChiefEngine``; here only its
-    /// diagnostic); its toggles are read with the other plain keys (``takePlainKeys(_:)``).
+    /// The `home.*` rows: attachment location, the Channels entry, the Chief pet, the messages server and the
+    /// Chief's engine (read from `root` as it applies, ``homeChiefEngine``; here only its diagnostic); each toggle
+    /// absent is off, and a value that is not a bool is off plus a diagnostic.
     mutating func takeHome(_ root: JSONValue) {
         if let diagnostic = HomeChiefEngineSetting.parse(root).1 { diagnostics.append(diagnostic) }
         take(HomeKeepLocationSetting.parse(root), \.homeKeepLocation)
+        take(Self.parseLabsToggle(root, path: HomeChannelsSetting.configPath, fallback: false), \.homeChannelsEnabled)
+        take(Self.parseLabsToggle(root, path: HomeFeedRowsSetting.configPath, fallback: true), \.homeFeedInChief)
+        take(Self.parseLabsToggle(root, path: HomeChiefPetSetting.configPath, fallback: false), \.homeChiefPetEnabled)
         take(HomeChiefPetSetting.parseMascot(root), \.homeChiefPetMascot)
         take(ChiefDockSetting.parseEdge(root), \.chiefDockEdge)
-        take(ChiefDockSetting.parseStyle(root), \.chiefPanelStyle)
+        take(Self.parseLabsToggle(root, path: ChiefDockSetting.openBesidePath, fallback: ChiefDockSetting.defaultOpenBeside), \.chiefDockOpenBeside)
         take(HomeServerSetting.parse(root), \.homeServer)
         take(ChiefReactionSettings.parse(root), \.chiefReactions)
         take(HomeBubbleColorsSetting.parse(root), \.homeBubbleColors)

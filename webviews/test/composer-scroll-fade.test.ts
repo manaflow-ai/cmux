@@ -15,9 +15,8 @@
 // CMUX_BROWSER_TESTS=1 bun test test/composer-scroll-fade.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
-import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
+import { requireBrowserLane } from "./support/requireBrowserLane";
 import { papercutPane } from "./support/papercutChat";
-import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("composer-scroll-fade.test.ts", async () => {
   setDefaultTimeout(300_000);
@@ -26,9 +25,12 @@ await requireBrowserLane("composer-scroll-fade.test.ts", async () => {
     ["chromium", chromium],
     ["webkit", webkit],
   ] as [string, BrowserType][]) {
-    // Fails where the lane is required, skips the engine where it cannot launch (probeEngineOrSkip).
-    if (await probeEngineOrSkip(`composer-scroll-fade.test.ts (${engine[0]})`, engine[0], engine[1]))
+    try {
+      await (await engine[1].launch({ headless: true })).close();
       engines.push(engine);
+    } catch {
+      throw new Error(`composer-scroll-fade: cannot launch ${engine[0]}`);
+    }
   }
   const browsers = new Map<string, Browser>();
   let current: Browser | undefined;
@@ -46,7 +48,7 @@ await requireBrowserLane("composer-scroll-fade.test.ts", async () => {
   });
 
   const FIELD = ".acpmux-composer-prompt";
-  const EDITABLE = COMPOSER_EDITOR;
+  const EDITABLE = ".acpmux-composer-prompt [contenteditable='true']";
 
   /// Three painted frames: a paste's own scroll to its end runs a frame after it, and the edge marks
   /// follow that scroll's event.
@@ -84,7 +86,7 @@ await requireBrowserLane("composer-scroll-fade.test.ts", async () => {
         const field = document.querySelector<HTMLElement>(selector)!;
         const data = new DataTransfer();
         // Long lines: the draft overflows the field's eight lines however the pasted lines wrap or join.
-        // At most 20 of them, under 3,500 words: a larger paste is a chip (pastedText.ts).
+        // At most 20 of them, under 750 words: a larger paste is a chip (pastedText.ts).
         const lines = Array.from(
           { length: count },
           (_, i) =>
@@ -99,12 +101,6 @@ await requireBrowserLane("composer-scroll-fade.test.ts", async () => {
       selector: EDITABLE,
       last: `draft line ${lines}:`,
     });
-    // The field grows to the paste's height on a motion (composer/fieldGrowth.ts): the edges are
-    // read with the field at rest.
-    await page.waitForFunction(
-      (selector) => document.querySelector(selector)?.getAnimations({ subtree: true }).length === 0,
-      FIELD,
-    );
     await settle(page);
     // The paste overflows the field's cap, so it scrolls inside.
     expect((await edges(page)).end).toBeGreaterThan(100);
@@ -141,8 +137,8 @@ await requireBrowserLane("composer-scroll-fade.test.ts", async () => {
   const ROW = ".acpmux-composer .acpmux-attachments";
   const CHIP = ".acpmux-composer .acpmux-attachment-pasted";
 
-  /// Pastes `count` texts of 520 lines each (3,640 words), every one a Pasted text chip (over
-  /// pastedText.ts's 3,500 words), so the attachment row holds `count` more chips.
+  /// Pastes `count` texts of 110 lines each (770 words), every one a Pasted text chip (over
+  /// pastedText.ts's 750 words), so the attachment row holds `count` more chips.
   /// The row is Settings' attachment strip (the default inline view puts chips in the text), so the
   /// strip is turned on first.
   async function pasteChips(page: Page, count: number) {
@@ -153,7 +149,7 @@ await requireBrowserLane("composer-scroll-fade.test.ts", async () => {
       await page.evaluate(
         ({ selector, chip }) => {
           const data = new DataTransfer();
-          const lines = Array.from({ length: 520 }, (_, i) => `pasted ${chip} line ${i + 1}: the retry rules.`);
+          const lines = Array.from({ length: 110 }, (_, i) => `pasted ${chip} line ${i + 1}: the retry rules.`);
           data.setData("text/plain", lines.join("\n"));
           document
             .querySelector(selector)!

@@ -8,7 +8,6 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { ChatCard } from "../src/agent-session/acpmux/newtab/screenModel";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -80,8 +79,11 @@ afterEach(async () => {
   animated.length = 0;
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { scope });
+afterAll(() => {
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const card = (sessionId: string, title: string): ChatCard => ({

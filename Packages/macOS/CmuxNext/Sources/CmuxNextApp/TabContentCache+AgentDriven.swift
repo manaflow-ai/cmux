@@ -1,7 +1,6 @@
 import CmuxNextAppCore
 import CmuxNextBrowser
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import Foundation
 
 /// Saved passwords are not filled into a page an agent drives
@@ -10,10 +9,10 @@ import Foundation
 /// the filled value. The mark belongs to the tab, so the page that replaces
 /// a hibernated or deferred one keeps it (`install`).
 extension TabContentCache {
-    /// Called by every agent entry point (for agent `session`, ``TabAgentMarks/sessions``) before it acts on (or, `reading`, reads) tab `key`'s page. Never cleared.
-    func markAgentDriven(_ key: String, reading: Bool = false, session: String? = nil) {
-        agentMarks.mark(tab: key, session: session)
-        browsers[key]?.tab.markAgent(reading: reading, session: session)
+    /// Called by every agent entry point before it acts on tab `key`'s page. Never cleared while the tab lives.
+    func markAgentDriven(_ key: String) {
+        agentDrivenTabs.insert(key)
+        browsers[key]?.tab.markAgentDriven()
     }
 
     /// Replaces `key`'s live page with a new Chromium page for the same URL,
@@ -38,14 +37,26 @@ extension TabContentCache {
     /// script) is marked before its page exists, so its first page load
     /// never fills a saved password. When the page already exists by the time
     /// the tab arrives, the agent's first operation rebuilds it instead.
-    func markAgentDriven(surface: SurfaceID, session: String? = nil) { agentMarks.mark(surface: surface, session: session) }
+    func markAgentDriven(surface: SurfaceID) { agentDrivenSurfaces.insert(surface) }
 
-    /// A browser split an agent asked for, by its new pane (``TabAgentMarks/mark(pane:machine:)``).
-    func markAgentDriven(pane: String, machine: String) { agentMarks.mark(pane: pane, machine: machine) }
-    func settleAgentDriven(pane: String, machine: String, surface: SurfaceID?) { agentMarks.settle(pane: pane, machine: machine, surface: surface) }
+    func claimAgentDriven(surface: SurfaceID, key: String) {
+        guard agentDrivenSurfaces.remove(surface) != nil, browsers[key] == nil else { return }
+        agentDrivenTabs.insert(key)
+    }
+}
 
-    func claimAgentDriven(surface: SurfaceID, key: String, pane: String? = nil, machine: String = "") {
-        agentMarks.claim(surface: surface, key: key, pane: pane, machine: machine, hasPage: browsers[key] != nil)
+/// Per-tab agent state the cache owns: tabs an agent drove, surfaces an
+/// agent opened (claimed when their tab arrives), and tabs where the person
+/// allowed agents despite extension access (plans/cmux-next/passwords.md,
+/// section 3.4). Everything for a tab ends when the tab closes.
+struct TabAgentMarks {
+    var tabs: Set<String> = []
+    var surfaces: Set<SurfaceID> = []
+    var extensionOverrides: Set<String> = []
+
+    mutating func forget(_ key: String) {
+        tabs.remove(key)
+        extensionOverrides.remove(key)
     }
 }
 

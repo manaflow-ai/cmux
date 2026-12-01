@@ -39,14 +39,16 @@ extension AppActionContext {
     /// group of the targeted or shown workspace. Workspace groups are
     /// personal (the home session's); without personal state there are none.
     func group(_ invocation: ActionInvocation) throws -> WorkspaceGroupModel {
-        guard usesPersonalGroups else { throw ActionFailure(message: services.machines.local.personalStateUnavailableReason) }
+        guard usesPersonalGroups else {
+            throw ActionFailure(message: services.machines.local.personalStateUnavailableReason)
+        }
         return try personalGroup(invocation)
     }
 
     /// The window named by the target or `window` argument (`WindowState.id`),
     /// else the active window.
     func window(_ invocation: ActionInvocation) throws -> WindowController {
-        let ref = Self.explicitTarget([invocation.target, invocation["window"]?.targetValue], kinds: [.window])
+        let ref = [invocation.target, invocation["window"]?.targetValue].compactMap { $0 }.first { $0.kind == .window }
         guard let ref else {
             guard let active = activeWindow else { throw ActionFailure.invalidTarget(RefusalStrings.noWindowOpen) }
             return active
@@ -64,7 +66,10 @@ extension AppActionContext {
         return sidebar
     }
 
-    func copy(_ text: String) { registry.copyText(text) }
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
 
     /// Refuses at once when no app opens `url` (a LaunchServices database lookup); the open itself
     /// runs off the main thread (cx-050n).

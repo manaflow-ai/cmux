@@ -10,24 +10,19 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import { setChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
+import { setHeaderState } from "../src/agent-session/acpmux/header/headerState";
+import { useSessionInfo } from "../src/agent-session/acpmux/session-info/SessionInfo";
+import {
+  resetSessionInfoState,
+  setSessionInfoMore,
+  setSessionInfoOpen,
+  setSessionInfoSection,
+} from "../src/agent-session/acpmux/session-info/sessionInfoState";
+import * as outputsSection from "../src/agent-session/acpmux/session-info/OutputsSection";
+import * as environmentSection from "../src/agent-session/acpmux/session-info/EnvironmentSection";
 import type { SessionInfoProcess } from "../src/agent-session/acpmux/session-info/processes";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { setChatDisplay } = await importWithDom(() => import("../src/agent-session/acpmux/chatDisplay"));
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
-const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
-const { resetSessionInfoState, setSessionInfoMore, setSessionInfoOpen, setSessionInfoSection } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
-);
-const outputsSection = await importWithDom(() => import("../src/agent-session/acpmux/session-info/OutputsSection"));
-const environmentSection = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/EnvironmentSection"),
-);
-const { activity, assistant, chat, tool, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { SESSION_INFO } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoSelectors"),
-);
+import { activity, assistant, chat, tool, user } from "../src/gallery/fixtures/acpmux";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -76,7 +71,6 @@ afterEach(async () => {
   root = undefined;
   resetSessionInfoState();
   setHeaderState({ inspector: false });
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -87,9 +81,7 @@ afterEach(async () => {
 });
 
 const CWD = "/Users/you/src/atlas-web";
-// Session Info lies over the chat here (a push would narrow Chat Text Width's 800px column), as it did
-// at 1200px beside the old 720px column.
-const PANE_WIDTH = 1100;
+const PANE_WIDTH = 1200;
 const UPDATES = 50;
 
 const edited = (path: string, newText: string) =>
@@ -175,7 +167,7 @@ test(`${UPDATES} streamed tokens, tool calls and usage ticks paint nothing in Se
   await act(async () => push(streamed(first, 0)));
   // fixed-wait: timers and frames the updates scheduled run inside the observed window.
   await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-  const panel = container.querySelector<HTMLElement>(SESSION_INFO);
+  const panel = container.querySelector<HTMLElement>("aside.acpmux-session-info");
   expect(panel).not.toBeNull();
   expect(panel!.querySelector('[data-section="outputs"]')).not.toBeNull();
   // The spies count the sections' renders: they drew at the mount.
@@ -210,7 +202,7 @@ test(`${UPDATES} streamed tokens, tool calls and usage ticks paint nothing in Se
   record(observer.takeRecords());
   observer.disconnect();
 
-  expect(container.querySelector(SESSION_INFO)).toBe(panel);
+  expect(container.querySelector("aside.acpmux-session-info")).toBe(panel);
   // The same section elements, none mounted again.
   expect(sections().every((element, index) => element === drawn[index])).toBe(true);
   expect(sections()).toHaveLength(drawn.length);

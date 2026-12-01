@@ -12,18 +12,34 @@ struct CloudStartCoreTests {
         #expect(object["text"] == account + "/team")
     }
 
-    /// The app's hybrid begin matches `cmux chat --on cloud --attach`: an attached send's first turn runs here whole.
-    @Test func anAttachedHybridSendBeginsWithTurnEnd() throws {
-        let send: [String: Any] = ["account": ["plan": "next_pro", "signedIn": true], "folder": true, "attachments": true, "attachOn": true,
-                                   "catalog": ["defaultHarness": "claude", "harnesses": ["claude": [:] as [String: Any]]]]
-        let reply = try #require(CloudStartCore().callData("cloud_hybrid_gui_start", JSONSerialization.data(withJSONObject: send)))
-        let answer = try #require(JSONSerialization.jsonObject(with: reply) as? [String: Any])
-        #expect(answer["here"] as? Bool == true)
-        #expect(answer["turnEnd"] as? Bool == true)
-        #expect(answer["beginFlags"] as? [String] == ["--turn-end"])
-    }
-
     @Test func unknownOperationsFailSoft() {
         #expect(CloudStartCore().callData("unknown_operation", Data("{}".utf8)) == nil)
+    }
+
+    /// A start that is not an agent chat's starts as the person's (no create card) when the person
+    /// asked for it or lets agents start without asking; otherwise it asks (moved from the App, #35191).
+    @Test func aStartIsThePersonsWhenTheyAskedOrLetAgentsStartWithoutAsking() {
+        #expect(CloudStartCore().startsAsPerson(byPerson: true, delegated: false))
+        #expect(CloudStartCore().startsAsPerson(byPerson: true, delegated: true))
+        #expect(CloudStartCore().startsAsPerson(byPerson: false, delegated: true))
+        #expect(!CloudStartCore().startsAsPerson(byPerson: false, delegated: false))
+    }
+
+    /// Only a personal send on a non-production sign-in copies through the content-addressed store (moved from the App, #34604).
+    @Test func onlyAPersonalSendOnANonProductionSignInCopiesThroughTheStore() {
+        #expect(CloudStartCore().copiesThroughStore(account: [], productionAuth: false))
+        #expect(CloudStartCore().copiesThroughStore(account: ["user", nil], productionAuth: false))
+        #expect(!CloudStartCore().copiesThroughStore(account: ["user", nil], productionAuth: true))
+        #expect(!CloudStartCore().copiesThroughStore(account: ["user", "team"], productionAuth: false))
+        #expect(!CloudStartCore().copiesThroughStore(account: ["user", "team"], productionAuth: true))
+    }
+
+    /// A plain name stays one bare shell word; anything else is single-quoted, its quotes escaped.
+    @Test func aStartCommandWordIsOneShellWord() {
+        #expect(CloudStartCore.shellQuoted("dev-1") == "dev-1")
+        #expect(CloudStartCore.shellQuoted("") == "''")
+        #expect(CloudStartCore.shellQuoted("my dev") == "'my dev'")
+        #expect(CloudStartCore.shellQuoted("it's") == "'it'\\''s'")
+        #expect(CloudStartCore.shellQuoted("a;rm -rf ~") == "'a;rm -rf ~'")
     }
 }

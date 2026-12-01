@@ -36,20 +36,6 @@ struct PageEnginePolicyTests {
         #expect(policy.decide(for: Self.plain, options: PageEngineOptions(requiresWebKit: .nativeHooks)) == .webKit(.nativeHooks))
     }
 
-    /// A host that asks for the first click in a window that is not key gets WebKit: Chromium's page
-    /// window refuses click-through, so onboarding's Continue only made its window key while Return
-    /// moved on (the onboarding-new-person probe, 2026-11-29).
-    @Test func aHostThatNeedsTheFirstClickGetsWebKit() {
-        let policy = PageEnginePolicy(preference: .chromium, chromiumAvailable: true)
-        #expect(policy.decide(for: Self.plain, options: PageEngineOptions(acceptsFirstMouse: true)) == .webKit(.firstClick))
-        #expect(PageDescriptor.onboarding.acceptsFirstMouse)
-        // A page's own reason still names why first, and the person's choice before that.
-        #expect(policy.decide(for: Self.plain, options: PageEngineOptions(requiresWebKit: .transparentOverlay, acceptsFirstMouse: true))
-            == .webKit(.transparentOverlay))
-        #expect(PageEnginePolicy(preference: .webkit, chromiumAvailable: true)
-            .decide(for: Self.plain, options: PageEngineOptions(acceptsFirstMouse: true)) == .webKit(.personChoseWebKit))
-    }
-
     @Test func theAgentChatSpikeLiftsOnlyTheAgentChatHold() {
         let policy = PageEnginePolicy(preference: .chromium, chromiumAvailable: true)
         let spike = PageEngineOptions(chromiumAgentChat: true)

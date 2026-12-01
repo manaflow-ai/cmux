@@ -8,7 +8,8 @@
 # event-tracking-mode run loop NSMenu.popUp runs, without drawing.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-out="$(mktemp -d "${TMPDIR:-/tmp}/menu-tracking-main-queue.XXXXXX")"
+out="${TMPDIR:-/tmp}/menu-tracking-main-queue.$$"
+mkdir -p "$out"
 trap 'rm -rf "$out"' EXIT
 xcrun swiftc -O -o "$out/bench" "$here/menu-tracking-main-queue.swift"
 "$out/bench"

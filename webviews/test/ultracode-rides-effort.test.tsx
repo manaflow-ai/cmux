@@ -7,7 +7,6 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -54,9 +53,13 @@ beforeAll(() => {
   host = dom.window.document.getElementById("root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 function press(element: Element) {
@@ -146,7 +149,7 @@ test("Ultracode on and off ride the free effort option, never acpmux's ultracode
           onEffort={(configId, value) => sent.push(`${configId}=${value}`)}
           onHarness={() => undefined}
           // A chat that can fork keeps the harness rail, so the menu is the columns menu.
-          fork
+          fork={{ to: () => undefined, ready: true }}
           showPlan={false}
         />
       </QueryClientProvider>,

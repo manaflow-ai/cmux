@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextHome
 import CmuxNextHomeEngine
 
-nonisolated extension InternalPageID {
+extension InternalPageID {
     /// The native Home as a pane tab (`home.tab`). Its own id: the Home top
     /// page is a `TopPageRoute`, never a page tab.
     static let homeTab = InternalPageID(rawValue: "home-tab")
@@ -49,6 +49,16 @@ final class HomePageTab: InternalPageProvider {
     /// Open Home tabs by provider key, in the order they opened.
     var tabs: [(key: String, view: TopHomePageView)] {
         order.compactMap { key in views[key].map { (key, $0) } }
+    }
+
+    /// The transcript a Home tab shows (its conversation's native view).
+    static func transcript(in view: NSView) -> HomeNativeTranscriptView? {
+        var stack = [view]
+        while let next = stack.popLast() {
+            if let home = next as? HomeNativeTranscriptView { return home }
+            stack.append(contentsOf: next.subviews)
+        }
+        return nil
     }
 
     /// `home.tab`: one more Home tab in the active window, after the focused

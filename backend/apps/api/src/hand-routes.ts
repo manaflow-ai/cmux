@@ -116,7 +116,7 @@ export const handleHands = async (request: Request, env: Env, path: string): Pro
   if (path === "/v1/hands/sandboxes") {
     if (request.method !== "POST") return fail(405, "method_not_allowed", "POST")
     const b = (await body(request)) ?? {}
-    return reply(await createSandbox(env, caller, typeof b.name === "string" ? b.name : "", typeof b.provider === "string" ? b.provider : undefined, principal.team))
+    return reply(await createSandbox(env, caller, typeof b.name === "string" ? b.name : "", typeof b.provider === "string" ? b.provider : undefined))
   }
   if (path === "/v1/hands") return request.method === "GET" ? reply(await listHands(env, caller)) : fail(405, "method_not_allowed", "GET")
   // The presence key (Touch ID / Face ID) of one of the owner's app installs, signed by its install key (hand-levels.ts).

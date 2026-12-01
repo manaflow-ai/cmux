@@ -7,18 +7,6 @@ use std::cell::Cell;
 
 thread_local! {
     static RECORD_BYTES_ALLOCS: Cell<Option<usize>> = const { Cell::new(None) };
-    /// While [`thread_peak_bytes`] runs on this thread: the bytes it holds now and at most.
-    static PEAK_BYTES: Cell<Option<(isize, isize)>> = const { Cell::new(None) };
-}
-
-/// Counts `delta` bytes against this thread's peak, when one is measured.
-fn note_bytes(delta: isize) {
-    let _ = PEAK_BYTES.try_with(|peak| {
-        if let Some((live, most)) = peak.get() {
-            let live = live + delta;
-            peak.set(Some((live, most.max(live))));
-        }
-    });
 }
 
 struct AllocationCounter;
@@ -32,7 +20,6 @@ unsafe impl GlobalAlloc for AllocationCounter {
                 count.set(Some(value.saturating_add(1)));
             }
         });
-        note_bytes(layout.size() as isize);
         unsafe { System.alloc(layout) }
     }
 
@@ -42,12 +29,10 @@ unsafe impl GlobalAlloc for AllocationCounter {
                 count.set(Some(value.saturating_add(1)));
             }
         });
-        note_bytes(layout.size() as isize);
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        note_bytes(-(layout.size() as isize));
         unsafe { System.dealloc(ptr, layout) }
     }
 
@@ -57,7 +42,6 @@ unsafe impl GlobalAlloc for AllocationCounter {
                 count.set(Some(value.saturating_add(1)));
             }
         });
-        note_bytes(size as isize - layout.size() as isize);
         unsafe { System.realloc(ptr, layout, size) }
     }
 }
@@ -74,35 +58,6 @@ pub(crate) fn thread_allocations<T>(run: impl FnOnce() -> T) -> (T, usize) {
     (value, made)
 }
 
-/// `run`'s result and the most bytes it held at once on this thread above what it started with
-/// (Linux benches only).
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn thread_peak_bytes<T>(run: impl FnOnce() -> T) -> (T, usize) {
-    let outer = PEAK_BYTES.with(|peak| peak.replace(Some((0, 0))));
-    let value = run();
-    let most = PEAK_BYTES.with(|peak| peak.replace(outer)).map_or(0, |(_, most)| most);
-    (value, most.max(0) as usize)
-}
-
-/// Starts counting this thread's bytes from zero, unless they are counted already; whether it
-/// started. For a measure that spans calls (a source on an actor's thread), where
-/// [`thread_peak_bytes`]'s closure cannot.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn thread_peak_start() -> bool {
-    PEAK_BYTES.with(|peak| peak.get().is_none() && peak.replace(Some((0, 0))).is_none())
-}
-
-/// The most bytes this thread held at once, over where [`thread_peak_start`] began, since the
-/// last call; the next call counts from the bytes held now. `None` when not counting.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn thread_peak_take() -> Option<usize> {
-    PEAK_BYTES.with(|peak| {
-        let (live, most) = peak.get()?;
-        peak.set(Some((live, live)));
-        Some(most.max(0) as usize)
-    })
-}
-
 fn key(mux: &str) -> Key {
     ("huge-blue".to_owned(), mux.to_owned())
 }
@@ -116,7 +71,6 @@ fn head(mux: &str) -> Head {
     }
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn record_size_includes_its_line_terminator_without_building_a_vec() {
     let value = json!({"sessionId": "m1", "seq": 1, "msg": "🙂"});
@@ -127,7 +81,6 @@ fn record_size_includes_its_line_terminator_without_building_a_vec() {
     assert_eq!(allocations, 0, "record_bytes allocated {allocations} times");
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn names_are_lowercase_hex_so_ids_that_differ_in_case_never_share_a_file() {
     let root = Path::new("/r");
@@ -144,7 +97,6 @@ fn names_are_lowercase_hex_so_ids_that_differ_in_case_never_share_a_file() {
     assert!(path(root, &key("")).is_none());
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_copy_reads_back_whole_or_not_at_all() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");
@@ -176,7 +128,6 @@ fn a_copy_reads_back_whole_or_not_at_all() {
 
 // Symlinks are made with the Unix call; the scan's code is the same on Windows.
 #[cfg(unix)]
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_scan_finds_copies_and_reports_everything_else_as_stray() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");
@@ -207,7 +158,6 @@ fn a_scan_finds_copies_and_reports_everything_else_as_stray() {
     assert!(scan(&dir.path().join("missing")).unwrap().copies.is_empty());
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_file_or_head_past_its_bound_is_not_written_scanned_or_read() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");
@@ -238,7 +188,6 @@ fn a_file_or_head_past_its_bound_is_not_written_scanned_or_read() {
     assert_eq!(seq_of(&json!({"seq": (1u64 << 53) - 1})), Some((1 << 53) - 1));
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_head_reads_only_within_the_bound_the_writer_holds_it_to() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");

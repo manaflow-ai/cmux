@@ -29,7 +29,6 @@ pub fn step(name: &str, key: &str) -> Option<Step> {
             .as_bytes()
             .get(..key.len())
             .is_some_and(|head| head.eq_ignore_ascii_case(key.as_bytes()))
-        && !splits_a_number(name, key)
     {
         Some(Step::Prefix)
     } else if folded(key).next().is_some() && folded(name).eq(folded(key)) {
@@ -37,24 +36,6 @@ pub fn step(name: &str, key: &str) -> Option<Step> {
     } else {
         None
     }
-}
-
-/// Whether `key` stops inside a number of `name`: `lane-1` is not the start of `lane-10`, nor
-/// `lanevm-1` of the machine `lanevm-12`, so a numbered lane or machine is never
-/// reached by its smaller sibling's name.
-fn splits_a_number(name: &str, key: &str) -> bool {
-    key.as_bytes().last().is_some_and(u8::is_ascii_digit)
-        && name.as_bytes().get(key.len()).is_some_and(u8::is_ascii_digit)
-}
-
-/// The step at which `key` names a sub-session `name` (`PARENT/SHORT`) by its last segments:
-/// `td2-a` and `td2_a` name `coord/td2-A`. Never by a prefix of them (a short key would reach
-/// any child), and never a name with no more segments than `key`.
-pub fn short_step(name: &str, key: &str) -> Option<Step> {
-    let segments = key.split('/').count();
-    let cut =
-        name.char_indices().filter(|(_, c)| *c == '/').map(|(i, _)| i).rev().nth(segments - 1)?;
-    step(name.get(cut + 1..)?, key).filter(|at| *at != Step::Prefix)
 }
 
 /// `text` in lowercase without `-`, `_` or spaces: `td2-A`, `td2_a` and `TD2 a` all read `td2a`.
@@ -86,6 +67,43 @@ pub fn pick<T>(
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "name_match_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names<'a>(key: &str, all: &[&'a str]) -> Result<Option<&'a str>, Vec<&'a str>> {
+        pick(all.iter().copied(), key, |n| n)
+    }
+
+    #[test]
+    fn a_key_in_another_case_names_the_one_session_with_that_name() {
+        assert_eq!(names("td2-a", &["td2-A", "td2-B"]), Ok(Some("td2-A")));
+    }
+
+    #[test]
+    fn a_prefix_several_names_share_is_refused_with_every_one() {
+        let all = ["td2-A", "td2-B", "td2-C", "td2-D", "other"];
+        assert_eq!(names("td2", &all), Err(vec!["td2-A", "td2-B", "td2-C", "td2-D"]));
+        assert_eq!(names("TD2-c", &all), Ok(Some("td2-C")));
+        assert_eq!(names("oth", &all), Ok(Some("other")));
+    }
+
+    #[test]
+    fn an_exact_name_wins_over_one_in_another_case() {
+        assert_eq!(names("td2-a", &["td2-A", "td2-a"]), Ok(Some("td2-a")));
+        // Two that differ only in case tie for a third spelling.
+        assert_eq!(names("TD2-a", &["td2-A", "td2-a"]), Err(vec!["td2-A", "td2-a"]));
+        // A whole name in another case wins over a longer name it starts.
+        assert_eq!(names("review", &["Review", "review-2"]), Ok(Some("Review")));
+    }
+
+    #[test]
+    fn separators_and_case_are_ignored_last() {
+        assert_eq!(names("td2_a", &["td2-A", "td2-B"]), Ok(Some("td2-A")));
+        assert_eq!(names("td2 a", &["td2-A"]), Ok(Some("td2-A")));
+        assert_eq!(names("td2a", &["td2-A"]), Ok(Some("td2-A")));
+        assert_eq!(names("ab", &["a-b", "a_b"]), Err(vec!["a-b", "a_b"]));
+        assert_eq!(names("-", &["a-b"]), Ok(None));
+        assert_eq!(names("", &["a"]), Ok(None));
+    }
+}

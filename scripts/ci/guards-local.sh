@@ -7,9 +7,6 @@
 #   scripts/ci/guards-local.sh --group X     only group X (no stamp)
 #   scripts/ci/guards-local.sh --list        show the plan
 #
-# --results is written incrementally by run_ci_guards.py; a caller that is cut short can still compare the steps that
-# finished, while the missing steps are marked unknown for the merge gate.
-#
 # The "CI fast guards" check runs this same script. A clean full pass writes
 # ${XDG_CACHE_HOME:-~/.cache}/cmux-guards/pass/<HEAD sha>, which the agent
 # merge guard accepts for `gh pr merge --admin` on that head.
@@ -27,7 +24,8 @@ fi
 venv="${CMUX_GUARDS_VENV:-$cache/venv-$(printf '%s ' "${packages[@]}" | shasum | cut -c1-12)}"
 
 if [[ ! -x "$venv/bin/python3" ]]; then
-  bash "$root/scripts/ci/venv-with-packages.sh" "$venv" "${packages[@]}"
+  python3 -m venv "$venv"
+  "$venv/bin/python3" -m pip install --quiet --disable-pip-version-check --no-input "${packages[@]}"
 fi
 
 export PATH="$venv/bin:$PATH"

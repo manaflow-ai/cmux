@@ -23,8 +23,8 @@ enum QuitFailureContent {
 
 /// "Some sessions did not end" after Quit's end choice, as a cmux dialog
 /// (R96): Retry (default, Return) runs the end again, Quit Anyway (Escape)
-/// quits with what did not end still running. It blocks the active window,
-/// else shows app-wide; a closed window or SIGTERM answers
+/// quits with what did not end still running. It blocks the window like
+/// `QuitAlert`, else shows app-wide; a closed window or SIGTERM answers
 /// Quit Anyway.
 @MainActor
 final class QuitFailureAlert {
@@ -44,13 +44,13 @@ final class QuitFailureAlert {
         self.center = center
         body = QuitFailureContent.lines(failures)
         lines = [QuitStrings.failedTitle] + body
-        buttons = [(Self.quitAnywayID, QuitStrings.quitAnyway), (Self.retryID, QuitStrings.retry)]  // retry-prompt-ok: quitting: Retry runs the quit work again, Quit Anyway drops what did not finish; the person picks
+        buttons = [(Self.quitAnywayID, QuitStrings.quitAnyway), (Self.retryID, QuitStrings.retry)]
     }
 
     var spec: CmuxDialogSpec {
-        CmuxDialogSpec(usesTransientMaterial: true, title: QuitStrings.failedTitle, lines: body,
+        CmuxDialogSpec(title: QuitStrings.failedTitle, lines: body,
                        buttons: [CmuxDialogButton(id: Self.quitAnywayID, title: QuitStrings.quitAnyway, role: .cancel),
-                                 CmuxDialogButton(id: Self.retryID, title: QuitStrings.retry, role: .default)],  // retry-prompt-ok: quitting: Retry runs the quit work again, Quit Anyway drops what did not finish; the person picks
+                                 CmuxDialogButton(id: Self.retryID, title: QuitStrings.retry, role: .default)],
                        identifier: "cmux.dialog.quitFailure")
     }
 

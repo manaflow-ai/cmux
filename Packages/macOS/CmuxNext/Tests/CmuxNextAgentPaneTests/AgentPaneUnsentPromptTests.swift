@@ -138,80 +138,6 @@ struct AgentPaneUnsentPromptTests {
         #expect(Self.prompts(daemon, peer: 2).isEmpty, "a prompt acpmux answered went again at the next launch")
     }
 
-    /// A Send needs no key press or click (Leo, 2026-11-17, on "Not sent: it needs your own key
-    /// press or click": "go remove this"), but a prompt sent with no gesture and no ticket is still
-    /// the person's: it goes on disk first and goes again after a relaunch, as one with a gesture does.
-    @Test func aPromptSentWithNoGestureIsJournaledAndGoesAgainAfterARelaunch() async throws {
-        let url = Self.journalURL()
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-
-        let first = AcpmuxStandInServer()
-        try await first.start()
-        defer { first.stop() }
-        first.hold("session/prompt")
-        let run1 = try await Self.pane(first, journal: AgentPanePromptJournal(url: url))
-        #expect(await run1.transport.send(connection: run1.id, frames: [Self.prompt(id: 1, promptId: "p-1")]) == nil)
-        #expect(await first.wait { _ in Self.prompts(first, peer: 0).count == 1 })
-
-        let daemon = AcpmuxStandInServer()
-        try await daemon.start()
-        defer { daemon.stop() }
-        let run2 = try await Self.pane(daemon, journal: AgentPanePromptJournal(url: url))
-        await Self.barrier(run2, id: 2)
-        let resent = Self.prompts(daemon, peer: 0)
-        #expect(resent.count == 1, "a prompt sent with no gesture was not journaled")
-        #expect(resent.first.flatMap(Self.mux)?["resend"] as? Bool == true)
-    }
-
-    /// A Send needs no gesture but still spends the person's: the Enter that sent "hi" never
-    /// pays for the agent's next gated frame (a mode change) as its turn starts.
-    @Test func aSendSpendsThePersonsGestureThoughItNeedsNone() async throws {
-        let url = Self.journalURL()
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let daemon = AcpmuxStandInServer()
-        try await daemon.start()
-        defer { daemon.stop() }
-        let run = try await Self.pane(daemon, journal: AgentPanePromptJournal(url: url))
-        let mode = { (id: Int) in
-            #"{"jsonrpc":"2.0","id":\#(id),"method":"session/set_mode","params":{"sessionId":"s-1","modeId":"default"}}"#
-        }
-        run.transport.gestures.record()
-        #expect(await run.transport.send(connection: run.id, frames: [mode(3)]) == nil, "a fresh gesture pays for a mode")
-        run.transport.gestures.record()
-        #expect(await run.transport.send(connection: run.id, frames: [Self.prompt(id: 4, promptId: "p-4")]) == nil)
-        #expect(await run.transport.send(connection: run.id, frames: [mode(5)]) == .gestureRequired,
-                "the Send's gesture paid for a mode")
-    }
-
-    /// A prompt the CLI, MCP or a script seeded (no seed ticket) still waits in the composer for
-    /// the person's own Send, though a typed Send needs no gesture: without a ticket, with a ticket
-    /// that does not redeem, or with one the page asks for, it is refused until the person sends it.
-    @Test func anAutomationSeededPromptWaitsForThePersonsSend() async throws {
-        let url = Self.journalURL()
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let daemon = AcpmuxStandInServer()
-        try await daemon.start()
-        defer { daemon.stop() }
-        let run = try await Self.pane(daemon, journal: AgentPanePromptJournal(url: url))
-        run.transport.gestures.holdAutomationSeed()
-        #expect(await run.transport.send(connection: run.id, frames: [Self.prompt(id: 3, promptId: "seed")]) == .gestureRequired,
-                "an automation seed went out by itself")
-        let forged = #"{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"s-1","prompt":[{"type":"text","text":"x"}],"_meta":{"cmuxGesture":"forged","acpmux":{"promptId":"seed"}}}}"#
-        #expect(await run.transport.send(connection: run.id, frames: [forged]) == .gestureRequired,
-                "a ticket that did not redeem sent an automation seed")
-        let intent = try #require(AgentPaneGestureIntent(gestureParams: [
-            "intent": ["method": "session/prompt", "params": ["promptId": "seed"]],
-        ]))
-        #expect(run.transport.reserveGesture(intent) == nil, "an automation seed got a ticket with no gesture")
-        #expect(Self.prompts(daemon, peer: 0).isEmpty)
-
-        run.transport.gestures.record()
-        #expect(await run.transport.send(connection: run.id, frames: [Self.prompt(id: 5, promptId: "seed")]) == nil,
-                "the person's own Send did not send it")
-        #expect(await run.transport.send(connection: run.id, frames: [Self.prompt(id: 6, promptId: "next")]) == nil,
-                "the hold outlived the person's Send")
-    }
-
     /// An app relaunch while the daemon is still holding a compose keeps the prompt in the host
     /// journal. The replacement pane receives it once, without making the person retype it.
     @Test func anAppRelaunchMidComposeKeepsThePromptAndRecovers() async throws {
@@ -453,6 +379,32 @@ struct AgentPaneUnsentPromptTests {
         #expect(journal.recordPendingTrust(daemon: Self.daemon, folder: "/tmp/cmux-unsent-prompt-test/next-write"))
         #expect(AgentPanePromptJournal(url: url).entries().map(\.promptId) == ["p-a"],
                 "the acknowledgement never reached the disk: its prompt would be sent again after a relaunch")
+    }
+
+    /// A change whose write fails, then an older change's queued write: the older snapshot does not
+    /// go over the file as it is; the journal goes as it is now, the failed change in it.
+    @Test func anOlderWriteAfterAFailedNewerOneWritesTheJournalAsItIsNow() throws {
+        let url = Self.journalURL()
+        let folder = url.deletingLastPathComponent()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let journal = AgentPanePromptJournal(url: url)
+        let entry = { (id: String) in
+            AgentPanePromptJournal.Entry(daemon: Self.daemon, sessionId: "s-1", promptId: id, params: "{}", at: journal.now())
+        }
+        let owner = UUID()
+        #expect(try journal.record(entry("p-a"), owner: owner))
+        #expect(try journal.record(entry("p-b"), owner: owner))
+        let older = journal.entries()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        journal.forget(daemon: Self.daemon, promptId: "p-b")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        // An older change's snapshot, queued before the forget, writes now.
+        #expect(journal.write(older, pendingTrust: [], generation: 1))
+        let kept = AgentPanePromptJournal(url: url).entries().map(\.promptId)
+        #expect(kept == ["p-a"], "an older snapshot went over the failed forget: \(kept)")
     }
 
     /// A record over an unreadable journal that cannot be set aside yet (#28204) is refused like any

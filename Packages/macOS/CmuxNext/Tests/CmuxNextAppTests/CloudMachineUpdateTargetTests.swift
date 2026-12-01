@@ -1,7 +1,5 @@
 import CmuxNextCloud
-import CmuxNextCloudUI
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextDesign
 import Foundation
 import Observation
@@ -35,6 +33,7 @@ struct CloudMachineUpdateTargetTests {
         #expect(fixture.states == [.updating, .updated(build: Self.bundled)])
         #expect(machine.reconnects == 1, "the connection is pointed at the new daemon")
         #expect(fixture.ledger.targets == [CloudMachineUpdateTarget.id("vm-1"): "updated"])
+        #expect(fixture.notices.isEmpty)
     }
 
     /// The CLI cannot update now (another update of the machine runs): busy, asked again after
@@ -208,48 +207,6 @@ struct CloudMachineUpdateTargetTests {
         #expect((tries, relinks) == (2, 1))
     }
 
-    /// Cloud chat proof run 46167191461: a start failed "ccp-46167191461 refused to start the agent chat
-    /// (agent_session.refused: daemon.restarting)": the machine's acpmux stopped under it. That refusal is a dropped link,
-    /// tried once more; a refusal with another reason, or none, is the answer.
-    @Test func aStartRefusedAsTheMachinesAcpmuxRestartsIsTriedAgain() async throws {
-        let restarting = AgentRemoteStartRefusal(code: "agent_session.refused", machine: "ccp", reason: "daemon.restarting")
-        #expect(CloudWait.linkDropped(restarting))
-        #expect(!CloudWait.linkStale(restarting))
-        #expect(!CloudWait.linkDropped(AgentRemoteStartRefusal(code: "agent_session.refused", machine: "ccp", reason: "permission.denied")))
-        #expect(!CloudWait.linkDropped(AgentRemoteStartRefusal(code: "agent_session.refused", machine: "ccp")))
-
-        var tries = 0
-        let started = try await CloudWait.retriedOnce({
-            tries += 1
-            if tries == 1 { throw restarting }
-            return "session"
-        }, closed: CloudWait.linkDropped, relink: { true })
-        #expect(started == "session")
-        #expect(tries == 2)
-    }
-
-    /// cosmic-gray 2026-11-27: 2 AutoCloud starts failed "started but its agent didn't (timed out: identify (no progress
-    /// for 10.0 s))": the retry's relink took the stale link the app still held. A first-request timeout is a stale link,
-    /// and the relink sees that failure so it can make a new link; a closed or missing link is dropped, not stale.
-    @Test func aFirstRequestTimeoutIsAStaleLinkTheRelinkSees() async throws {
-        let identify = DaemonError.timedOut("identify (no progress for 10.0 s)")
-        #expect(CloudWait.linkStale(identify))
-        #expect(CloudWait.linkStale(DaemonError.timedOut("set-client-info (no progress for 10.0 s)")))
-        #expect(CloudWait.linkDropped(identify))
-        #expect(!CloudWait.linkStale(DaemonError.timedOut("agent-session-start (no progress for 10.0 s)")))
-        #expect(!CloudWait.linkStale(DaemonError.connectionClosed(reason: "EOF")))
-        #expect(!CloudWait.linkStale(DaemonError.connectFailed(path: "/tmp/x.sock", errno: ENOENT)))
-
-        var tries = 0, staleRelinks = 0
-        let started = try await CloudWait.retriedOnce({
-            tries += 1
-            if tries == 1 { throw identify }
-            return "session"
-        }, closed: CloudWait.linkDropped, relinkAfter: { if CloudWait.linkStale($0) { staleRelinks += 1 }; return true })
-        #expect(started == "session")
-        #expect((tries, staleRelinks) == (2, 1), "the relink never heard the link was stale")
-    }
-
     /// The same run's root: a start an older daemon refused updates the machine and starts again, and the update
     /// restarts the daemon. The second start waits for the new handshake first; with no update turn it waits for nothing.
     @Test func aRefusedStartsUpdateWaitsForTheNewLinkBeforeStartingAgain() async {
@@ -282,6 +239,28 @@ struct CloudMachineUpdateTargetTests {
         #expect(clock.now - began < .seconds(5))
     }
 
+    /// The start's wait on a just-resumed machine (prod 19:10Z, 2026-11-05: "no handshake within 5 s", then "no route
+    /// to this host", and the start failed at 59 s): a link that does not hold after the wait is dialed and waited on
+    /// once more when its last end is redialable; otherwise, and after the second wait, the answer stands.
+    @Test func aStartsLinkThatDoesNotHoldIsDialedAndWaitedOnOnceMore() async {
+        var waits = 0, agains = 0, holds = false
+        #expect(await CloudWait.linkedAgain({ waits += 1; return true }, held: { holds }, redialable: { true },
+                                            again: { agains += 1; holds = true }))
+        #expect((waits, agains) == (2, 1))
+
+        waits = 0; agains = 0; holds = false
+        #expect(!(await CloudWait.linkedAgain({ waits += 1; return true }, held: { holds }, redialable: { true }, again: { agains += 1 })))
+        #expect((waits, agains) == (2, 1), "a second wait that does not hold is the answer")
+
+        waits = 0; agains = 0
+        #expect(!(await CloudWait.linkedAgain({ waits += 1; return false }, held: { true }, redialable: { false }, again: { agains += 1 })))
+        #expect((waits, agains) == (1, 0), "an end no dial can help is not dialed again")
+
+        waits = 0; agains = 0
+        #expect(await CloudWait.linkedAgain({ waits += 1; return true }, held: { true }, redialable: { true }, again: { agains += 1 }))
+        #expect((waits, agains) == (1, 0), "a link that holds is not dialed again")
+    }
+
     @Test func theStartGateCountsEachStartOfAMachine() {
         let gate = CloudStartGate()
         gate.enter("vm-1")
@@ -291,60 +270,6 @@ struct CloudMachineUpdateTargetTests {
         #expect(!gate.contains("vm-2"))
         gate.leave("vm-1")
         #expect(!gate.contains("vm-1"))
-    }
-
-    /// A start whose agent runs holds the machine through its first turn, so the update turned away during the
-    /// start does not restart the daemon under the first reply (prod probe 2026-11-23T19:54Z: 146.8 s after the start).
-    @Test func theStartGateHoldsTheMachineThroughTheFirstTurn() {
-        var clock = ContinuousClock.now
-        let gate = CloudStartGate(now: { clock })
-        gate.enter("vm-1")
-        gate.started("vm-1")
-        gate.leave("vm-1")
-        #expect(gate.contains("vm-1"), "the first turn runs")
-        clock += .seconds(120)
-        #expect(gate.contains("vm-1"), "the update's first busy retry still finds it held")
-        clock += .seconds(61)
-        #expect(!gate.contains("vm-1"), "after the hold the update runs")
-        gate.enter("vm-2")
-        gate.leave("vm-2")
-        #expect(!gate.contains("vm-2"), "a start that failed holds nothing")
-    }
-
-    /// The composer's start (`cloud start-chat`) runs inside the gate and holds the machine after it only when it succeeded.
-    @Test func theComposersStartIsHeldAndHoldsOnlyWhenItSucceeded() async {
-        var clock = ContinuousClock.now
-        let gate = CloudStartGate(now: { clock })
-        let inside = try? await gate.holding("vm-1") { gate.contains("vm-1") }
-        #expect(inside == true, "held while the start runs")
-        #expect(gate.contains("vm-1"), "and through the first turn")
-        clock += CloudStartGate.firstTurnHold
-        #expect(!gate.contains("vm-1"))
-        struct Refused: Error {}
-        _ = try? await gate.holding("vm-2") { throw Refused() }
-        #expect(!gate.contains("vm-2"), "a failed start holds nothing")
-    }
-
-    /// cmux#55519: the composer's start holds its machine from before the link connects, through the hand-over to the start's
-    /// steps, so the automatic update its handshake offers answers busy. RED before: the gate was entered only after the
-    /// connect and the route check, and the update restarted the daemon under the start (a warm spare, about 21 s).
-    @Test func theComposersStartHoldsItsMachineFromBeforeTheConnectWithNoGap() async throws {
-        var clock = ContinuousClock.now
-        let gate = CloudStartGate(now: { clock }) // the update's `starting` is `gate.contains` (CloudMachineUpdates.target)
-        let heldDuringConnect = try await gate.entering("vm-1") { gate.contains("vm-1") } // the handshake's offer, mid-connect
-        #expect(heldDuringConnect, "no restart while the link comes up")
-        #expect(gate.contains("vm-1"), "still held between the connect and the start's steps")
-        let inside = try await gate.holding("vm-1", entered: true) { gate.contains("vm-1") }
-        #expect(inside, "the steps take the same hold over")
-        #expect(gate.contains("vm-1"), "and through the first turn")
-        clock += CloudStartGate.firstTurnHold
-        #expect(!gate.contains("vm-1"), "one hold, not two: it ends after the first turn")
-        struct Refused: Error {}
-        _ = try? await gate.entering("vm-2") { throw Refused() }
-        #expect(!gate.contains("vm-2"), "a connect that failed holds nothing")
-        gate.enter("vm-3")
-        _ = try? await gate.holding("vm-3", entered: true) { throw Refused() }
-        #expect(!gate.contains("vm-3"), "a start that failed after its connect lets go of the hold it took over")
     }
 
     /// A refused daemon can't connect, so nothing on it is in use through the app: it goes first,
@@ -364,46 +289,6 @@ struct CloudMachineUpdateTargetTests {
         #expect(machine.reconnects == 1, "the waiting connect is woken")
     }
 
-    /// A daemon the app reads as refused that names the app's own build (a Cloud capture, 2026-11-07: a link
-    /// whose identify left out capabilities the app requires) is left alone: an update cannot change what it
-    /// runs, and each one dropped the link under a chat start ("started but its agent didn't (cmux-tui
-    /// connection closed: EOF)") on every reconnect.
-    @Test func anIncompatibleMachineOnTheAppsBuildIsLeftAlone() async throws {
-        let machine = FakeCloudMachine(build: Self.bundled + "0123456789abcdef0123456789ab", level: .incompatible,
-                                       answers: [CloudMoveCLI.Answer(ok: true, updated: true, build: Self.bundled)])
-        let fixture = try CloudUpdateFixture()
-        defer { fixture.remove() }
-        await fixture.run(machine)
-
-        #expect(machine.updates == 0)
-        #expect(fixture.states.isEmpty)
-    }
-
-    /// A machine whose transport dropped and whose reconnect failed (review of #38130): the app still holds its
-    /// last connection and the identity of its last handshake, which names the app's build, but no handshake is
-    /// live. That old reading is not the machine's build now, so a daemon the app reads as refused still updates
-    /// at once instead of being left alone as "on the app's build".
-    @Test func aDroppedMachineReportsNoBuildFromItsLastIdentity() async throws {
-        let held = DaemonIdentity(buildCommit: Self.bundled + "0123456789abcdef0123456789ab",
-                                  generation: DaemonGeneration(rawValue: "dropped"))
-        for state in [DaemonConnectionState.disconnected("link down"), .connecting, .failed("no route to this host")] {
-            #expect(DaemonService.liveIdentity(held, connected: true, state: state) == nil, "\(state)")
-        }
-        #expect(DaemonService.liveIdentity(held, connected: true, state: .connected(held)) == held, "a live handshake")
-        #expect(DaemonService.liveIdentity(held, connected: false, state: .connected(held)) == nil, "no connection")
-
-        let reading = DaemonService.liveIdentity(held, connected: true, state: .disconnected("link down"))
-        let machine = FakeCloudMachine(build: reading?.buildCommit, level: .incompatible,
-                                       answers: [CloudMoveCLI.Answer(ok: true, updated: true, build: Self.bundled)])
-        let fixture = try CloudUpdateFixture()
-        defer { fixture.remove() }
-        #expect(await fixture.target(machine).currentBuild() == nil)
-        await fixture.run(machine)
-
-        #expect(machine.updates == 1)
-        #expect(fixture.states == [.updating, .updated(build: Self.bundled)])
-    }
-
     /// A machine with no daemon answer yet (neither connected nor refused) is left alone.
     @Test func aMachineThatHasNotAnsweredIsLeftAlone() async throws {
         let machine = FakeCloudMachine(build: nil, level: .limited)
@@ -415,25 +300,26 @@ struct CloudMachineUpdateTargetTests {
         #expect(fixture.states.isEmpty)
     }
 
-    /// A rollback is tried twice more in the background, then its state stays on the machine's row
-    /// with no toast; the next connect's pass (the same build) does not run it again. A new app build does.
-    @Test func aFailureIsRetriedQuietlyAndNotInALoop() async throws {
+    /// A rollback shows its state and one notice; the next connect's pass (the same build) does
+    /// not run it again. A new app build does.
+    @Test func aFailureShowsOnceAndIsNotRetriedInALoop() async throws {
         let rolledBack = CloudMoveCLI.Answer(ok: false, errorCode: "machine_update_rolled_back",
                                              error: "the new daemon did not serve, so the machine runs its old build again")
-        let machine = FakeCloudMachine(build: Self.older, level: .limited, answers: Array(repeating: rolledBack, count: 6))
+        let machine = FakeCloudMachine(build: Self.older, level: .limited, answers: [rolledBack])
         let fixture = try CloudUpdateFixture()
         defer { fixture.remove() }
         await fixture.run(machine)
         await fixture.run(machine)
         await fixture.run(machine)
 
-        #expect(machine.updates == 3)
+        #expect(machine.updates == 1)
         #expect(fixture.board.targets[CloudMachineUpdateTarget.id("vm-1")]?.state == .failed(reason: rolledBack.error ?? "", rolledBack: true))
-        #expect(fixture.board.otherMachines?.lines.first?.contains("Leo VM") == true)
+        #expect(fixture.notices.count == 1)
+        #expect(fixture.notices.first?.contains("Leo VM") == true)
         #expect(fixture.ledger.targets == [CloudMachineUpdateTarget.id("vm-1"): "rolledBack"])
 
         await fixture.run(machine, bundled: "fedcba987654")
-        #expect(machine.updates == 6, "the app's next build tries again")
+        #expect(machine.updates == 2, "the app's next build tries once more")
     }
 
     /// Leo's screen: "lofty-lemon-stoat runs a cmux too old to update in place. Use a new Cloud
@@ -451,6 +337,7 @@ struct CloudMachineUpdateTargetTests {
         await fixture.run(machine, bundled: "fedcba987654")
 
         #expect(machine.updates == 1, "asked again on a later build")
+        #expect(fixture.notices.isEmpty, "a toast for a machine too old to update in place")
         #expect(fixture.board.targets[id]?.state == .cannotUpdate(reason: CloudMachineUpdateStrings.unsupported("Leo VM")))
         #expect(fixture.board.otherMachines?.lines == [CloudMachineUpdateStrings.unsupported("Leo VM")])
 
@@ -519,11 +406,6 @@ struct CloudMachineUpdateTargetTests {
         #expect(outcome("machine_update_foreign_daemon") == .held(reason: "why"))
         #expect(DaemonUpdatePolicy.recorded(outcome("machine_update_foreign_daemon")) == nil)
         #expect(!CloudMachineUpdateTarget.mayHaveRestarted(CloudMoveCLI.Answer(ok: false, errorCode: "machine_update_foreign_daemon", error: "why")))
-        // A start's own run cut at its bound (a machine whose updater never takes an older build kept the CLI waiting
-        // 25 minutes): held, so the queue moves on and no later start or update waits behind it; a start reads no change.
-        #expect(outcome(CloudMoveCLI.machineUpdateAbandoned) == .held(reason: "why"))
-        #expect(!outcome(CloudMoveCLI.machineUpdateAbandoned).mayHaveChangedTarget)
-        #expect(DaemonUpdatePolicy.recorded(outcome(CloudMoveCLI.machineUpdateAbandoned)) == nil)
         #expect(outcome(CloudMoveCLI.badAnswer, error: nil) == .failed(reason: CloudMoveCLI.badAnswer))
         // Not final: nothing recorded, so a later connect or launch asks again.
         #expect(DaemonUpdatePolicy.recorded(outcome("machine_update_unavailable")) == nil)
@@ -556,6 +438,7 @@ struct CloudMachineUpdateTargetTests {
         #expect(machine.reconnectRestarts == [false], "the connection is left as it is")
         #expect(fixture.states == [.updating, .cleared])
         #expect(fixture.ledger.targets.isEmpty)
+        #expect(fixture.notices.isEmpty)
     }
 
     /// A toggle turned off after the policy read the machine: the CLI does not run.
@@ -580,6 +463,7 @@ struct CloudMachineUpdateTargetTests {
         defer { fixture.remove() }
         await fixture.run(machine)
         #expect(machine.updates == 2)
+        #expect(fixture.notices.isEmpty)
         #expect(fixture.ledger.targets == [CloudMachineUpdateTarget.id("vm-1"): "updated"])
     }
 
@@ -590,7 +474,26 @@ struct CloudMachineUpdateTargetTests {
         let fixture = try CloudUpdateFixture()
         defer { fixture.remove() }
         await fixture.run(machine)
+        #expect(fixture.notices.count == 1)
         #expect(fixture.ledger.targets == [CloudMachineUpdateTarget.id("vm-1"): "failed"])
+    }
+
+    /// A `link machine update` success line must carry its outcome and exit 0; `{"ok":true}` alone,
+    /// or a success with a failing exit, is no answer, never "the machine needed nothing".
+    @Test func aSuccessLineWithoutItsOutcomeIsNoAnswer() {
+        func answer(_ object: [String: Any], status: Int32 = 0) -> CloudMoveCLI.Answer {
+            let ok = object["ok"] as? Bool ?? false
+            let parsed = CloudMoveCLI.Answer(ok: ok, errorCode: object["error_code"] as? String, updated: object["updated"] as? Bool ?? false,
+                                             build: object["build"] as? String)
+            return CloudMoveCLI.machineUpdateAnswer(parsed, object: object, status: status)
+        }
+        #expect(answer(["ok": true]).errorCode == CloudMoveCLI.badAnswer)
+        #expect(answer(["ok": true, "updated": "yes"]).errorCode == CloudMoveCLI.badAnswer)
+        #expect(answer(["ok": true, "updated": true]).errorCode == CloudMoveCLI.badAnswer, "updated with no build")
+        #expect(answer(["ok": true, "updated": true, "build": Self.bundled], status: 1).errorCode == CloudMoveCLI.badAnswer)
+        #expect(answer(["ok": true, "updated": true, "build": Self.bundled]) == CloudMoveCLI.Answer(ok: true, updated: true, build: Self.bundled))
+        #expect(answer(["ok": true, "updated": false, "build": Self.older]).ok)
+        #expect(answer(["ok": false, "error_code": "machine_update_busy"], status: 1).errorCode == "machine_update_busy")
     }
 
     /// The CLI did not run to its answer (a kill, a crash): a failure, recorded once.
@@ -599,7 +502,8 @@ struct CloudMachineUpdateTargetTests {
         let fixture = try CloudUpdateFixture()
         defer { fixture.remove() }
         await fixture.run(machine)
-        #expect(machine.updates == 3, "tried twice more in the background")
+        #expect(machine.updates == 1)
+        #expect(fixture.notices.count == 1)
         #expect(fixture.ledger.targets == [CloudMachineUpdateTarget.id("vm-1"): "failed"])
     }
 
@@ -727,10 +631,12 @@ final class CloudUpdateFixture {
     let clock = CloudUpdateTestClock()
     let board = DaemonUpdateBoard()
     private(set) var events: [DaemonUpdateEvent] = []
+    private(set) var notices: [String] = []
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-update-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        board.showNotice = { [weak self] in self?.notices.append($0.toast.message); return nil }
     }
 
     var directory: URL { root }

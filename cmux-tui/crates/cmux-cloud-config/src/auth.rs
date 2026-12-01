@@ -20,15 +20,6 @@ pub const LAUNCH_KEY_NAMES: [&str; 8] = [
     "CMUX_UITEST_STACK_PASSWORD",
 ];
 
-/// cmux NEXT's folder under `~/.config` (`cmux_config::location::NEXT_DIR`): `cmux-next` on macOS,
-/// where `cmux` is cmux Classic's, `cmux` elsewhere.
-const NEXT_DIR: &str = if cfg!(target_os = "macos") { "cmux-next" } else { "cmux" };
-
-/// The machine owner's declared dev account, one email: `<home>/.config/<NEXT_DIR>/dev-account`.
-pub fn dev_account_path(home: &str) -> String {
-    format!("{home}/.config/{NEXT_DIR}/dev-account")
-}
-
 /// The auth launch keys of `environment`.
 pub fn launch_keys(environment: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     environment
@@ -70,7 +61,7 @@ pub struct Credentials {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Refusal {
-    /// No [`dev_account_path`] file and no `CMUX_DEV_AUTH_ACCOUNT`.
+    /// No `~/.config/cmux/dev-account` and no `CMUX_DEV_AUTH_ACCOUNT`.
     NoDeclaredAccount,
     /// The account found is not the machine owner's declared one.
     AccountMismatch { found: String, declared: String },
@@ -91,7 +82,7 @@ pub fn credential_paths(environment: &BTreeMap<String, String>, home: &str) -> V
     match environment.get("CMUX_AUTH_CREDENTIALS_FILE").filter(|path| !path.is_empty()) {
         Some(explicit) => vec![explicit.clone()],
         None => vec![
-            dev_account_path(home),
+            format!("{home}/.config/cmux/dev-account"),
             format!("{home}/.secrets/cmuxterm-dev.env"),
             format!("{home}/.secrets/cmux.env"),
         ],
@@ -117,7 +108,7 @@ pub struct Reads {
 /// (`CMUX_AUTH_CREDENTIALS_FILE`) is taken as given, unless `CMUX_DEV_AUTH_ACCOUNT` names another
 /// account. The ambient files (`~/.secrets/cmuxterm-dev.env`, `~/.secrets/cmux.env`) and exports
 /// sign in only the machine's declared owner account (`CMUX_DEV_AUTH_ACCOUNT`, else
-/// [`dev_account_path`]): a machine's secrets file can name another person.
+/// `~/.config/cmux/dev-account`): a machine's secrets file can name another person.
 /// `CMUX_DEV_AUTH_PROFILE` picks `personal` (dogfood keys) or `agent` (uitest keys).
 pub fn decide(reads: &Reads) -> Decision {
     let environment = &reads.environment;
@@ -150,7 +141,7 @@ pub fn decide(reads: &Reads) -> Decision {
     let declared = expected.cloned().or_else(|| {
         reads
             .files
-            .get(&dev_account_path(home))
+            .get(&format!("{home}/.config/cmux/dev-account"))
             .map(|text| text.trim().to_owned())
             .filter(|email| !email.is_empty())
     });
@@ -258,333 +249,6 @@ pub fn allowed_team_id(
     match managed {
         None => resolved.map(str::to_owned),
         Some(managed) => available.iter().any(|id| id == managed).then(|| managed.to_owned()),
-    }
-}
-
-/// The name cmux's backend gives a person's own Cloud team (`team-vm-api-personal-stack.ts`
-/// creates it as "Personal"). The sign-in service lists it beside shared teams with no other mark a
-/// signed-in client can read (its provenance is server-only metadata), so this name is what tells
-/// the person's own team apart on screen. It only labels a row; nothing is allowed or refused by it.
-pub const PERSONAL_TEAM_NAME: &str = "Personal";
-
-/// What the app read about one of the account's teams.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TeamFacts {
-    pub id: String,
-    pub name: String,
-    /// The team's plan id (`client_read_only_metadata.cmuxPlan`, web billing's mirror), when set.
-    #[serde(default)]
-    pub plan: Option<String>,
-}
-
-/// Whose a team is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TeamKind {
-    /// The person's own team.
-    Personal,
-    /// A team shared with other people.
-    Team,
-}
-
-/// One team as every team list shows it (the account menu, Switch Active Team, the menu bar).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TeamRow {
-    pub id: String,
-    /// The team's name; its id when the name is blank.
-    pub title: String,
-    pub kind: TeamKind,
-    /// The team cmux works in now: the one row a list checks.
-    pub active: bool,
-    /// The plan id, lowercased, when the team has one; the app names it.
-    pub plan: Option<String>,
-}
-
-/// Whether `name` is the default team the sign-in service made for the signed-in account by
-/// itself: "<own email>'s Team", its sign-up naming. The client can read no creator or default
-/// flag for a team (its provenance is server-only metadata), so only the account's own email
-/// counts: a team someone named after any other email keeps its name (Leo 2026-11-10: "apparently
-/// sometimes stakcauth just adds a team of jsut u when it's ur personal account?").
-fn is_own_default_team(name: &str, own_email: Option<&str>) -> bool {
-    let Some(email) = own_email.map(str::trim).filter(|email| email.contains('@')) else {
-        return false;
-    };
-    let lower = name.to_lowercase();
-    let email = email.to_lowercase();
-    ["'s team", "\u{2019}s team"]
-        .iter()
-        .any(|suffix| lower.strip_suffix(suffix) == Some(email.as_str()))
-}
-
-/// The account's teams as rows, in the order given, with `active` checked: at most one row is,
-/// and none when `active` names no listed team. The sign-in service's default team for this
-/// account (`own_email`'s) shows as Personal, unless the account already has a team named
-/// Personal: then each keeps its name.
-pub fn team_rows(
-    teams: &[TeamFacts],
-    active: Option<&str>,
-    own_email: Option<&str>,
-) -> Vec<TeamRow> {
-    let has_personal = teams.iter().any(|team| team.name.trim() == PERSONAL_TEAM_NAME);
-    teams
-        .iter()
-        .map(|team| {
-            let name = team.name.trim();
-            let name = if !has_personal && is_own_default_team(name, own_email) {
-                PERSONAL_TEAM_NAME
-            } else {
-                name
-            };
-            let plan = team
-                .plan
-                .as_deref()
-                .map(|plan| plan.trim().to_lowercase())
-                .filter(|plan| !plan.is_empty() && plan.len() <= 64);
-            TeamRow {
-                id: team.id.clone(),
-                title: if name.is_empty() { team.id.clone() } else { name.to_owned() },
-                kind: if name == PERSONAL_TEAM_NAME { TeamKind::Personal } else { TeamKind::Team },
-                active: active == Some(team.id.as_str()),
-                plan,
-            }
-        })
-        .collect()
-}
-
-/// The build facts [`launch_sign_in`] reads.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Build {
-    pub bundle_id: Option<String>,
-    pub is_debug_build: bool,
-    pub is_production_auth: bool,
-}
-
-/// How a launch signs in from the credentials it was given.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LaunchSignIn {
-    /// The debug sign-in surface: the ambient dogfood files and the `42` shortcut.
-    pub dev_auth: bool,
-    /// Whether the launch resolves credentials and signs in from them.
-    pub auto_login: bool,
-    /// Whether resolved credentials replace a session already stored.
-    pub replaces_session: bool,
-    /// Whether the session lives in memory only: never read from or written to the Keychain, the
-    /// credentials file or the defaults, so it ends with the process.
-    pub memory_only: bool,
-}
-
-/// How a launch of `build` with `environment` signs in. The signed NEXT DEV build (a Release
-/// compile) signs in only from an explicit `CMUX_AUTH_CREDENTIALS_FILE` (the proof passes it),
-/// never the ambient files, keeps a session already signed in unless told to replace it, and gets
-/// no debug sign-in surface. Signed cmux NIGHTLY signs in from an explicit file the same way, for
-/// end-to-end checks on a CI Mac, with that launch's session in memory only: it never reads, writes
-/// or replaces the session in its Keychain. Every other Release build never signs in from the
-/// launch. A debug build signs in from its dogfood credentials against the development project;
-/// pointed at production, only from an explicit file.
-pub fn launch_sign_in(build: &Build, environment: &BTreeMap<String, String>) -> LaunchSignIn {
-    let explicit = environment.get("CMUX_AUTH_CREDENTIALS_FILE").is_some_and(|v| !v.is_empty());
-    let bundle_id = build.bundle_id.as_deref();
-    if !build.is_debug_build
-        && bundle_id == Some(crate::config::NIGHTLY_BUNDLE_ID)
-        && build.is_production_auth
-        && explicit
-    {
-        return LaunchSignIn { auto_login: true, memory_only: true, ..LaunchSignIn::default() };
-    }
-    let replace_asked = environment.get("CMUX_DEV_AUTH_REPLACE_SESSION").is_some_and(|v| v == "1");
-    if !build.is_debug_build && bundle_id == Some(crate::config::NEXT_DEV_BUNDLE_ID) && explicit {
-        return LaunchSignIn {
-            auto_login: true,
-            replaces_session: replace_asked,
-            ..LaunchSignIn::default()
-        };
-    }
-    let dev_auth = build.is_debug_build && (!build.is_production_auth || explicit);
-    let replaces = replace_asked
-        || environment.contains_key("CMUX_DEV_AUTH_PROFILE")
-        || environment.contains_key("CMUX_AUTH_CREDENTIALS_FILE");
-    LaunchSignIn {
-        dev_auth,
-        auto_login: dev_auth,
-        replaces_session: dev_auth && replaces,
-        memory_only: false,
-    }
-}
-
-/// What the launch's sign-in does with the account [`decide`] picked.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LaunchLogin {
-    /// The account to sign in, handed to the coordinator's auto-login as the
-    /// `CMUX_UITEST_STACK_*` launch keys.
-    pub credentials: Option<Credentials>,
-    pub replace_session: bool,
-    /// Whether the coordinator may sign in from the launch's keys at all: the debug surface, or
-    /// the explicit file's resolved account (never raw launch keys on a signed build).
-    pub allows_environment_auto_login: bool,
-    /// Why the build starts signed out, masked for the log; never the secret.
-    pub refusal_log: Option<String>,
-}
-
-/// The launch's sign-in: `sign_in` from [`launch_sign_in`], `decision` from [`decide`] (absent
-/// when the launch does not sign in from credentials).
-pub fn launch_login(sign_in: &LaunchSignIn, decision: Option<&Decision>) -> LaunchLogin {
-    let credentials = decision.and_then(|d| d.credentials.clone());
-    let refusal_log = decision.and_then(|d| d.refusal.as_ref()).map(|refusal| match refusal {
-        Refusal::NoDeclaredAccount => format!(
-            "dev auto sign-in off: no declared account (~/.config/{NEXT_DIR}/dev-account or CMUX_DEV_AUTH_ACCOUNT)"
-        ),
-        Refusal::AccountMismatch { found, declared } => {
-            format!("dev auto sign-in off: {} is not the declared {}", mask(found), mask(declared))
-        }
-    });
-    LaunchLogin {
-        replace_session: credentials.is_some() && sign_in.replaces_session,
-        allows_environment_auto_login: sign_in.dev_auth
-            || (sign_in.auto_login && credentials.is_some()),
-        credentials,
-        refusal_log,
-    }
-}
-
-/// Where the hosted cmux sign-in opens (Debug Settings `auth.signInWindow`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SignInWindow {
-    /// cmux's own in-app browser tab when the app can open one (Leo, 2026-11-25: sign-in done in
-    /// our in-app browser sheet, on by default); else the popup with Safari, else the default browser.
-    Automatic,
-    /// Always cmux's in-app browser tab (the popup rule when the app cannot open one).
-    InApp,
-    /// Always the popup (a browser that ends it at once still falls back).
-    Popup,
-    /// Always the default browser.
-    DefaultBrowser,
-}
-
-/// Bundle identifiers of browsers that host the sign-in popup (`ASWebAuthenticationSession`).
-/// macOS hands the popup to the default browser, and one that does not host those sessions ends
-/// it as cancelled (Helium; Edge, 2026-10-19: four Sign In clicks, four cancels).
-pub const POPUP_BROWSERS: [&str; 2] = ["com.apple.Safari", "com.apple.SafariTechnologyPreview"];
-
-/// Whether a sign-in skips the popup and opens in the default browser (`default_browser`: its
-/// bundle identifier, absent when unknown).
-pub fn opens_default_browser(window: SignInWindow, default_browser: Option<&str>) -> bool {
-    match window {
-        SignInWindow::Popup => false,
-        SignInWindow::DefaultBrowser => true,
-        SignInWindow::Automatic | SignInWindow::InApp => {
-            default_browser.is_some_and(|b| !POPUP_BROWSERS.contains(&b))
-        }
-    }
-}
-
-/// Where one sign-in opens, decided by [`sign_in_place`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SignInPlace {
-    /// A cmux browser tab: the hosted page's passkey button and emailed code work there, and its
-    /// `<scheme>://auth-callback` comes back in-process (the attempt's state nonce still checked).
-    InApp,
-    /// The `ASWebAuthenticationSession` popup.
-    Popup,
-    /// The person's default browser.
-    DefaultBrowser,
-}
-
-/// Where a sign-in opens. `in_app`: the app can open the page in its own browser now (an opener
-/// is installed and a window can take the tab); without it, `Automatic` and `InApp` keep the
-/// popup-or-default-browser rule of [`opens_default_browser`].
-pub fn sign_in_place(
-    window: SignInWindow,
-    default_browser: Option<&str>,
-    in_app: bool,
-) -> SignInPlace {
-    match window {
-        SignInWindow::Automatic | SignInWindow::InApp if in_app => SignInPlace::InApp,
-        _ if opens_default_browser(window, default_browser) => SignInPlace::DefaultBrowser,
-        _ => SignInPlace::Popup,
-    }
-}
-
-/// Whether a person's creation waiting on a hosted sign-in survives an account scope change
-/// (`[user, team]`, before and after). Hosted auth publishes its user before loading the initial
-/// active team: that nil-to-team hydration belongs to the sign-in being awaited. A later user
-/// replacement, sign-out, or populated-team change does not.
-pub fn creation_survives_scope_change(
-    previous: &[Option<String>],
-    current: &[Option<String>],
-) -> bool {
-    let at = |scope: &[Option<String>], i: usize| scope.get(i).cloned().flatten();
-    let (was_user, was_team) = (at(previous, 0), at(previous, 1));
-    let (user, team) = (at(current, 0), at(current, 1));
-    (previous.len() == 2 && was_user.is_none() && was_team.is_none() && user.is_some())
-        || (was_user.is_some() && was_user == user && was_team.is_none() && team.is_some())
-}
-
-/// The team detail facts the Invite to Team dialog's cost line reads.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SeatInputs {
-    pub invite_members: bool,
-    pub role: Option<String>,
-    pub plan_id: Option<String>,
-    pub has_active_subscription: Option<bool>,
-    pub member_count: Option<u64>,
-    pub member_limit: Option<u64>,
-    /// The detail's member rows.
-    pub members: u64,
-}
-
-/// What a team's plan says about one more member.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SeatFacts {
-    pub can_invite: bool,
-    pub plan_id: Option<String>,
-    pub has_subscription: bool,
-    pub member_count: u64,
-    pub member_limit: Option<u64>,
-}
-
-/// A team's seat facts: an admin may always invite; the billed member count, else the rows.
-pub fn seat_facts(inputs: &SeatInputs) -> SeatFacts {
-    SeatFacts {
-        can_invite: inputs.invite_members || inputs.role.as_deref() == Some("admin"),
-        plan_id: inputs.plan_id.clone(),
-        has_subscription: inputs.has_active_subscription.unwrap_or(false),
-        member_count: inputs.member_count.unwrap_or(inputs.members),
-        member_limit: inputs.member_limit,
-    }
-}
-
-/// How one team invite went.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum InviteAnswer {
-    Sent,
-    AlreadyMember,
-    SendFailed,
-    NotAllowed,
-    Unreachable,
-}
-
-/// One invite's answer: `error` is the team error the call threw (`forbidden`, ...), else
-/// `first_failure_already_member` says whether the address was refused, and why.
-pub fn invite_answer(
-    error: Option<&str>,
-    first_failure_already_member: Option<bool>,
-) -> InviteAnswer {
-    match (error, first_failure_already_member) {
-        (Some("forbidden"), _) => InviteAnswer::NotAllowed,
-        (Some(_), _) => InviteAnswer::Unreachable,
-        (None, None) => InviteAnswer::Sent,
-        (None, Some(true)) => InviteAnswer::AlreadyMember,
-        (None, Some(false)) => InviteAnswer::SendFailed,
     }
 }
 

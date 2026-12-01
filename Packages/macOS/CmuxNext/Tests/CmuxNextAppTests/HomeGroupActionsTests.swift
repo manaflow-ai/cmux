@@ -1,5 +1,5 @@
 import CmuxHomeCore
-import CmuxNextHomeModel
+import CmuxNextHome
 import CmuxNextHomeEngine
 import Foundation
 import Testing

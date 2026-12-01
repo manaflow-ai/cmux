@@ -58,12 +58,6 @@ struct WebDevOverrideTests {
         #expect(remote.gallery == nil)
     }
 
-    @Test func theTriggerMarksABackgroundChangeAndMissingMeansAsked() {
-        #expect(WebDevOverride.parse(Data(#"{"overlay": "~/web-overlay", "trigger": "background"}"#.utf8), home: home).background)
-        #expect(!WebDevOverride.parse(Data(#"{"overlay": "~/web-overlay", "trigger": "asked"}"#.utf8), home: home).background)
-        #expect(!WebDevOverride.parse(Data(#"{"overlay": "~/web-overlay"}"#.utf8), home: home).background)
-    }
-
     @Test func disabledOrInvalidFileIsEmpty() {
         let off = WebDevOverride.parse(Data(#"{"enabled": false, "server": "http://127.0.0.1:4181/"}"#.utf8), home: home)
         #expect(off == WebDevOverride())
@@ -82,74 +76,6 @@ struct WebDevOverrideTests {
         let value = WebDevOverride.read(file: file, home: home)
         #expect(value.stamp == Data(#"{"stamp":"1"}"#.utf8))
         #expect(WebDevOverride.read(file: dir.appending(path: "missing.json"), home: home) == WebDevOverride())
-    }
-
-    /// An overlay built for another page bridge than the app's is refused, as a web update is, and
-    /// stays watched so an install that fits is served (docs/cmux-next/hot-reload.md, "No bridge skew").
-    @Test func anOverlayForAnotherWebABIIsRefused() throws {
-        let dir = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let overlay = dir.appending(path: "overlay", directoryHint: .isDirectory)
-        let pane = overlay.appending(path: "agent-pane", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: pane, withIntermediateDirectories: true)
-        try Data("<html></html>".utf8).write(to: pane.appending(path: "index.html"))
-        let file = dir.appending(path: WebDevOverride.fileName)
-        try Data(#"{"overlay": "\#(overlay.path)"}"#.utf8).write(to: file)
-        let manifest = overlay.appending(path: WebDevOverride.manifestName)
-
-        try Data(#"{"stamp":"1","commit":"abc","abi":4}"#.utf8).write(to: manifest)
-        let newer = WebDevOverride.read(file: file, home: home, appABI: 3)
-        #expect(newer.refusal == "the overlay (abc) needs web ABI 4; this app has 3")
-        #expect(newer.overlay != nil)
-        #expect(newer.overlayRoot("agent-pane") == nil)
-
-        try Data(#"{"stamp":"2","commit":"abc","abi":3}"#.utf8).write(to: manifest)
-        let fits = WebDevOverride.read(file: file, home: home, appABI: 3)
-        #expect(fits.refusal == nil)
-        #expect(fits.overlayRoot("agent-pane") != nil)
-
-        // An install from before manifests named an abi, and an app with no web-abi.json, check nothing.
-        try Data(#"{"stamp":"3"}"#.utf8).write(to: manifest)
-        #expect(WebDevOverride.read(file: file, home: home, appABI: 3).refusal == nil)
-        try Data(#"{"stamp":"4","abi":4}"#.utf8).write(to: manifest)
-        #expect(WebDevOverride.read(file: file, home: home, appABI: nil).refusal == nil)
-    }
-
-    /// Only a change of where pages load from reloads them (cosmic-gray, 2026-11-22 06:41:33Z: each
-    /// `web-dev.json` write reloaded every chat, and the log named only the unchanged overlay's refusal).
-    @Test func onlyAChangeOfWherePagesLoadFromReloadsThem() {
-        // Built at run time: a 40-character literal reads as a key to the secret scan.
-        let token = String(String(repeating: "0123456789abcdef", count: 3).prefix(40))
-        let root = URL(string: "http://127.0.0.1:4217/")!
-        let overlay = URL(fileURLWithPath: "/Users/someone/web-overlay", isDirectory: true)
-        let refused = WebDevOverride(overlay: overlay, stamp: Data("1".utf8), refusal: "the overlay (0119) needs web ABI 4; this app has 7")
-        var served = refused
-        served.server = PageDevServer(root: root, token: token)
-
-        // The dev server turned on next to a refused overlay: pages move, and the line says so.
-        #expect(refused.source != served.source)
-        #expect(WebDevOverride.describeChange(from: refused, to: served) == "server off -> http://127.0.0.1:4217/")
-        #expect(!WebDevOverride.overlayChanged(from: refused, to: served))
-
-        // A new token for the same server, the gallery, or a refused overlay's new install: nothing moves.
-        var newToken = served
-        newToken.server = PageDevServer(root: root, token: String(token.reversed()))
-        #expect(served.source == newToken.source)
-        #expect(WebDevOverride.describeChange(from: served, to: newToken) == "server http://127.0.0.1:4217/ new token")
-        var gallery = served
-        gallery.gallery = URL(string: "http://127.0.0.1:4178/")
-        #expect(served.source == gallery.source)
-        var reinstalled = refused
-        reinstalled.stamp = Data("2".utf8)
-        #expect(refused.source == reinstalled.source)
-        #expect(WebDevOverride.overlayChanged(from: refused, to: reinstalled))
-
-        // The overlay served once its install fits: pages move.
-        var fits = reinstalled
-        fits.refusal = nil
-        #expect(reinstalled.source != fits.source)
-        #expect(WebDevOverride.describeChange(from: fits, to: fits) == "nothing")
-        #expect(WebDevOverride().source == WebDevOverride(gallery: URL(string: "http://127.0.0.1:4178/")).source)
     }
 
     @Test func overlayRootNeedsTheEntryAndStaysInside() throws {
@@ -234,32 +160,6 @@ struct WebDevOverrideTests {
         #expect(answer.csp?.contains("ws://127.0.0.1:4181") == true)
     }
 
-    /// A proven server's document that is not HTML (a missing type, a text answer) is never drawn:
-    /// the page falls back to its bundled one, which showed the page's source as text before. HTML
-    /// with a charset is HTML, and a non-document file keeps whatever type it has.
-    @Test func aDocumentThatIsNotHTMLFallsBackToTheBundledPage() async throws {
-        let bundled = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: bundled) }
-        try write("bundled", to: bundled.appending(path: PageDescriptor.markdown.entry))
-        let root = try #require(URL(string: "http://127.0.0.1:4181/"))
-        // Built at run time: a 40-character literal reads as a key to the secret scan.
-        let token = String(String(repeating: "0123456789abcdef", count: 3).prefix(40))
-        let handler = PageSchemeHandler(page: .markdown, root: bundled, devServer: nil)
-        handler.liveOverride = { WebDevOverride(server: PageDevServer(root: root, token: token)) }
-
-        for type in [nil, "text/plain", "text/plain; charset=utf-8", "application/octet-stream", "text/htmlx"] {
-            handler.fetchDevServer = { request in Self.proven(request, token: token, body: "<!doctype html>", contentType: type) }
-            #expect(try await body(handler) == "bundled", "\(type ?? "no type")")
-        }
-        handler.fetchDevServer = { request in Self.proven(request, token: token, body: "served", contentType: "Text/HTML; charset=utf-8") }
-        #expect(try await body(handler) == "served")
-
-        let script = try #require(URL(string: PageDescriptor.markdown.origin + "/src/main.tsx"))
-        handler.fetchDevServer = { request in Self.proven(request, token: token, body: "export {}", contentType: "text/javascript") }
-        let reply = try #require(await handler.reply(to: script))
-        #expect(String(decoding: reply.body, as: UTF8.self) == "export {}")
-    }
-
     /// The agent chat's page host loads from the server's agent pane entry, and its policy drops
     /// `'none'` (which may not share a source list) for the server's socket.
     @Test func theAgentPageLoadsFromTheServersAgentPane() throws {
@@ -275,13 +175,11 @@ struct WebDevOverrideTests {
 
     /// The real server's answer to `request`: the proof of `token` for the request's nonce, which
     /// the request carries while the token itself does not.
-    private nonisolated static func proven(_ request: URLRequest, token: String, body: String, status: Int = 200,
-                                           contentType: String? = "text/html") -> (Data, HTTPURLResponse)? {
+    private nonisolated static func proven(_ request: URLRequest, token: String, body: String, status: Int = 200) -> (Data, HTTPURLResponse)? {
         guard let url = request.url, let nonce = request.value(forHTTPHeaderField: PageDevServer.nonceHeader),
               nonce.count == 64, !(request.allHTTPHeaderFields ?? [:]).values.contains(token) else { return nil }
-        var headers = [PageDevServer.proofHeader: PageDevServer.proof(token: token, nonce: nonce)]
-        headers["Content-Type"] = contentType
-        return HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)
+        return HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                               headerFields: ["Content-Type": "text/html", PageDevServer.proofHeader: PageDevServer.proof(token: token, nonce: nonce)])
             .map { (Data(body.utf8), $0) }
     }
 
