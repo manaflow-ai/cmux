@@ -80,7 +80,7 @@ struct AgentPageFlickerLogTests {
         #expect(AgentPageFlickerLog.minimumCoverage >= 3 * 60 * 60)
     }
 
-    /// Every kind the page records (webviews `acpmux/flickerLog.ts`) is one the app writes: the page's
+    /// Every kind the page records (webviews `chat/transcript/flickerLog.ts`) is one the app writes: the page's
     /// `reply-unpainted`, `transcript-replace` and `remount` were dropped here, so the detector made
     /// for a reply the chat holds but does not show never reached the file (Leo, 2026-11-15: "i
     /// cliked a thing and now there's just no response from you?").
@@ -88,7 +88,7 @@ struct AgentPageFlickerLogTests {
         let source = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appending(path: "webviews/src/agent-session/acpmux/flickerLog.ts")
+            .appending(path: "webviews/src/chat/transcript/flickerLog.ts")
         let text = try String(contentsOf: source, encoding: .utf8)
         let kinds = Set(text.matches(of: #/record\("([a-z-]+)"/#).map { String($0.output.1) })
         #expect(kinds.count >= 8, "read \(kinds.sorted()) from \(source.path)")

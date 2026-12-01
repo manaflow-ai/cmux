@@ -11,7 +11,7 @@ import Testing
     private static var webTile: URL {
         // Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/<this file>: six levels up is the repository root.
         (0..<6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-            .appending(path: "webviews/src/agent-session/acpmux/icons/computerUseTile.png")
+            .appending(path: "webviews/src/chat/transcript/icons/computerUseTile.png")
     }
 
     /// `image` drawn into `side` x `side` RGBA pixels, `inset` (a fraction of the side) clear on every edge.
