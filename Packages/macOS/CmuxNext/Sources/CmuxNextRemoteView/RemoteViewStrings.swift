@@ -16,6 +16,9 @@ nonisolated enum RemoteViewStrings {
     static var displayPlaceholder: String { t("rd.toolbar.displayPlaceholder", "Other displays appear here when the host has them") }
     static var quality: String { t("rd.toolbar.quality", "Quality") }
     static var stop: String { t("rd.toolbar.stop", "Stop") }
+    static var showToolbar: String { t("rd.toolbar.showToolbar", "Show Toolbar") }
+    static var more: String { t("rd.toolbar.more", "More Controls") }
+    static var keepToolbarShown: String { t("rd.toolbar.keepShown", "Keep Toolbar Shown") }
 
     static func quality(_ preset: RemoteQualityPreset) -> String {
         switch preset {
@@ -73,6 +76,7 @@ nonisolated enum RemoteViewStrings {
     }
 
     static var controlAnyway: String { t("rd.action.controlAnyway", "Control Anyway") }
+    // retry-prompt-ok: shown only after a deliberate end (the host stopped or disconnected the session, the viewer pressed Stop, consent denied, a host-side failure); a lost connection reconnects by itself
     static var reconnect: String { t("rd.action.reconnect", "Reconnect") }
     static var signIn: String { t("rd.action.signIn", "Sign In…") }
     static func signInTitle(_ host: String) -> String { String(format: t("rd.state.signIn.title", "Sign in to %@"), host) }
