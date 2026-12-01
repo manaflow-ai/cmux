@@ -61,7 +61,7 @@ import Testing
 
     /// A working chat's spinner sits beside its title, so its line drops "Working".
     @Test func agentRowsShowModelAndTimeAndLeaveWorkingToTheSpinner() {
-        var chat = SidebarTab(id: TabID("chat"), title: "claude-sr2-coord", kind: .agentChat, brand: "claude", folder: "~/src/cmux",
+        var chat = SidebarTab(id: TabID("chat"), title: "claude-pool-coord", kind: .agentChat, brand: "claude", folder: "~/src/cmux",
                               state: .working, lastActivity: now.addingTimeInterval(-180))
         chat.model = "claude-opus-5-5"
         #expect(line(chat, machine: local) == "~/src/cmux · claude-opus-5-5 · 3m")

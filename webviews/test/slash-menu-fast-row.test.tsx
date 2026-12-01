@@ -1,4 +1,4 @@
-// The `/` menu's Fast row reads like ChatGPT's (Leo 2026-10-22, relayed by claude-sr2: "Match
+// The `/` menu's Fast row reads like ChatGPT's (Leo 2026-10-22, relayed by claude-pool: "Match
 // theirs: icon, plain name, a sentence saying what selecting it does in the current state."): the
 // bolt, the plain name "Fast" rather than "/fast", and what picking it does now, from the chat's
 // fast mode option, in place of Claude Code's own "Toggle fast mode (Opus 5.5)". Typing `/fast`

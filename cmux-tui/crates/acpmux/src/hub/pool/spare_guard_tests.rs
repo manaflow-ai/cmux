@@ -58,7 +58,7 @@ fn presence_pass(
 #[test]
 fn spares_over_the_rss_cap_settle_instead_of_restarting_on_every_request() {
     let harnesses =
-        ["opencode", "claude-sr", "chief", "claude-sr2", "antigravity", "codex", "claude"];
+        ["opencode", "claude-sr", "chief", "claude-pool", "antigravity", "codex", "claude"];
     let mut pool = Pool::new(Duration::from_secs(3600));
     pool.set_spare_idle(Duration::from_secs(3600));
     let mut guard = SpareGuard::default();

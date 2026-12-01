@@ -1556,7 +1556,7 @@ can take a message. NAME is a lowercase letter, then up to 31 lowercase
 letters, digits, `-` or `_`; it may not be a command word, `current`,
 `caller`, `focused`, `start`, `resume` or id-shaped, and no running tab may
 have it (`agent.name_taken`). The launcher is a shell command line: `--cmd`,
-else the `CMUX_AGENT_COMMAND` environment variable, else `claude` (`sr2
+else the `CMUX_AGENT_COMMAND` environment variable, else `claude` (`pool
 claude`, `codex --model o3`). The tab runs `$SHELL -lc 'LAUNCHER "$@"'
 cmux-agent ARGS...` (`/bin/sh` when `$SHELL` is not a POSIX shell), so each
 extra argument stays one argv word, with `pane run --on-exit keep`: the exited

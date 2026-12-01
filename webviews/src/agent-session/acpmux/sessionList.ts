@@ -303,7 +303,7 @@ export function formerNamesOf(value: unknown): string[] | undefined {
   return names.length > 0 ? names : undefined;
 }
 
-/** Newest former name ("fka claude-sr2-coord-old"), unless it is the current name. */
+/** Newest former name ("fka claude-pool-coord-old"), unless it is the current name. */
 export function formerName(entry: { formerNames?: string[]; displayTitle?: string }): string | undefined {
   const last = entry.formerNames?.at(-1);
   return last && last !== entry.displayTitle ? last : undefined;

@@ -10,11 +10,11 @@ import Testing
         let harnesses: [String: JSONValue] = [
             "chief": ["family": "chief"],
             "claude": ["family": "claude", "kind": "claude-stdio"],
-            "claude-sr2": ["family": "claude-sr2", "kind": "claude-stdio"],
+            "claude-pool": ["family": "claude-pool", "kind": "claude-stdio"],
             "codex": ["family": "codex"],
             "shell": ["family": "shell", "kind": "terminal"],
             "opencode": ["family": "opencode"],
         ]
-        #expect(AgentHarnessCenter.chiefEngines(in: harnesses) == ["claude", "claude-sr2", "codex", "opencode"])
+        #expect(AgentHarnessCenter.chiefEngines(in: harnesses) == ["claude", "claude-pool", "codex", "opencode"])
     }
 }

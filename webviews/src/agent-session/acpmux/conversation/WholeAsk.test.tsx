@@ -141,7 +141,7 @@ const DEPLOY: HatQuestion = {
   id: "acpmux:perm-deploy",
   source: "child",
   sessionId: "coord",
-  who: "From claude-sr2-coord: coord-deputy needs a decision before the nightly promote window closes",
+  who: "From claude-pool-coord: coord-deputy needs a decision before the nightly promote window closes",
   about: "Production deploy",
   prompt: "[irreversible] Promote tonight's nightly now?",
   detail: "The canary group ran it for six hours with no crash reports.",

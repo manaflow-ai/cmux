@@ -414,7 +414,7 @@ extension SidebarListViewComponents {
     /// Whether `frame` (a row's) sits under one of `cards`. The card draws no material of its own in a
     /// translucent window (`DragLiftView`), so a row fading out under it reads through it: Leo 2026-11-05,
     /// "it, like, briefly flickers", the emptied Coordinators header fading under the dropped
-    /// claude-sr2-coord. A row that leaves from under a card goes at once; rows elsewhere still fade.
+    /// claude-pool-coord. A row that leaves from under a card goes at once; rows elsewhere still fade.
     func isUnderCard(_ frame: NSRect, _ cards: [NSRect]) -> Bool {
         cards.contains { frame.intersection($0).height > 2 }
     }

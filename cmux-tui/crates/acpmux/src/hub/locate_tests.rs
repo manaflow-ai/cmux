@@ -137,8 +137,8 @@ fn a_bead_id_finds_the_sessions_that_carry_it() {
 #[test]
 fn a_sub_session_is_found_by_its_short_name() {
     let mut rows = rows();
-    rows.push(json!({"sessionId": "m5", "name": "claude-sr2/mac-ci-3", "harness": "claude"}));
-    rows.push(json!({"sessionId": "m6", "name": "hb/claude-sr2/mac-ci-4", "peer": "hb",
+    rows.push(json!({"sessionId": "m5", "name": "claude-pool/mac-ci-3", "harness": "claude"}));
+    rows.push(json!({"sessionId": "m6", "name": "hb/claude-pool/mac-ci-4", "peer": "hb",
                      "harness": "claude"}));
     assert_eq!(ids(&by_key(&rows, "mac-ci-3", "mac-a")), ["m5"]);
     assert_eq!(ids(&by_key(&rows, "mac-ci-4", "mac-a")), ["m6"]);

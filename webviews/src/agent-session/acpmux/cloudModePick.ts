@@ -73,6 +73,6 @@ export function cloudSendAgent(
   const pick = { ...cloudStartModePick(harness), ...(cloudOnly ? { cloudOnly: true as const } : {}) };
   const agent = cloudStartAgent(family, harness);
   if (!agent.named) return pick;
-  // The agent the machine runs: a Mac-only profile (claude-sr2) starts its base agent there, with its model.
+  // The agent the machine runs: a Mac-only profile (claude-pool) starts its base agent there, with its model.
   return { harness: agent.harness ?? harness, ...(model ? { model } : {}), ...pick };
 }

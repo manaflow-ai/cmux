@@ -8,7 +8,7 @@
 //! that send as the agent's (Leo, 2026-11-05: "why is it sending it as if it were me?"). A send
 //! that names no one and claims no harness is the owner's own terminal send, recorded as the
 //! person's prompt (`server/requests.rs` `owner_terminal`). `ACPMUX_FROM` names an agent: `reach` sets it from the
-//! caller's session name, the one identity that survives an ssh hop (claude-sr2, 2026-10-24).
+//! caller's session name, the one identity that survives an ssh hop (claude-pool, 2026-10-24).
 //!
 //! With neither, an agent harness's own shell names its harness ([`harness_name`]): Claude Code
 //! (desktop, VS Code or terminal, by `CLAUDE_CODE_ENTRYPOINT`), Codex (`CODEX_THREAD_ID`), or any

@@ -13,8 +13,8 @@ Code process per turn (`claude -p`, stream-json), the Chief's preset system
 prompt, the turn isolation args (host.rs turn_isolation_args), Claude Code's own
 cache marks off (DISABLE_PROMPT_CACHING=1) and ours on the input blocks: the
 frozen view's end, the previous request's end, this request's end
-(prompt.rs input_layout). With --sticky it also sends X-Subrouter-Session, as
-acpmux now does for a Chief turn (subrouter_session.rs).
+(prompt.rs input_layout). With --sticky it also sends X-Cmux-Pool-Session, as
+acpmux now does for a Chief turn (pool_session.rs).
 
 Both get the same synthetic view (VIEW_KB of `id+n|text` lines) and the same
 turns; each turn appends the previous reply and a new user message. Numbers:
@@ -26,7 +26,7 @@ usage:
   unii_bench.py --harness chief --chief-system FILE [--model M] [--turns N] [--sticky KEY]
   unii_bench.py --harness chief-keep --chief-system FILE ...   (one kept Claude Code session)
 Route: ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_CUSTOM_HEADERS from
-the environment (the team sr2 gateway signs requests itself). Prints one JSON
+the environment (the team pool gateway signs requests itself). Prints one JSON
 line per turn ("UNII-BENCH {...}") and a summary line. Cheap, network-bound: a
 build host or a Mac with the route; it never builds anything.
 """
@@ -99,7 +99,7 @@ def headers(sticky):
             k, v = line.split(":", 1)
             h[k.strip()] = v.strip()
     if sticky:
-        h["X-Subrouter-Session"] = sticky
+        h["X-Cmux-Pool-Session"] = sticky
     return h
 
 
@@ -210,9 +210,9 @@ def chief_turn(args, system_file, view, delta, prev_end, msg, cwd):
                 "DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"})
     env.pop("CLAUDECODE", None)
     hdr = [l for l in (env.get("ANTHROPIC_CUSTOM_HEADERS") or "").splitlines()
-           if l.strip() and not l.lower().startswith("x-subrouter-session")]
+           if l.strip() and not l.lower().startswith("x-cmux-pool-session")]
     if args.sticky:
-        hdr.append("X-Subrouter-Session: " + args.sticky)
+        hdr.append("X-Cmux-Pool-Session: " + args.sticky)
     env["ANTHROPIC_CUSTOM_HEADERS"] = "\n".join(hdr)
     argv = [args.claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--include-partial-messages", "--model", args.model, "--effort", args.effort,
@@ -263,9 +263,9 @@ class KeptChief:
         env.pop("CLAUDECODE", None)
         env.pop("DISABLE_PROMPT_CACHING", None)
         hdr = [l for l in (env.get("ANTHROPIC_CUSTOM_HEADERS") or "").splitlines()
-               if l.strip() and not l.lower().startswith("x-subrouter-session")]
+               if l.strip() and not l.lower().startswith("x-cmux-pool-session")]
         if args.sticky:
-            hdr.append("X-Subrouter-Session: " + args.sticky)
+            hdr.append("X-Cmux-Pool-Session: " + args.sticky)
         env["ANTHROPIC_CUSTOM_HEADERS"] = "\n".join(hdr)
         argv = [args.claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                 "--verbose", "--include-partial-messages", "--model", args.model, "--effort", args.effort,

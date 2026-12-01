@@ -87,7 +87,7 @@ impl Hub {
     fn own_class(&self, session: &Session) -> Option<Class> {
         let meta = session.meta();
         // fleet-only-ok: the existing priority module's own value; it is sent only through a gateway (`via_gateway`), so a person's own login sends nothing
-        Class::parse(self.subrouter_priority(session, &meta, self.for_a_person(session)))
+        Class::parse(self.pool_priority(session, &meta, self.for_a_person(session)))
     }
 
     /// `own`, the priority `session` would carry by itself, raised to its waiters' class

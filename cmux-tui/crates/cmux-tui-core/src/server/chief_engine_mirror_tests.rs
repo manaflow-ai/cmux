@@ -34,8 +34,8 @@ fn the_record_engine_replaces_the_three_fields_and_keeps_the_rest() {
     existing.insert("model".into(), "gpt-5".into());
     existing.insert("compactor_harness".into(), "claude".into());
     existing.insert("speed".into(), "fast".into());
-    let file = merged(Some(existing), &engine(Some("claude-sr2"), None, Some("high")));
-    assert_eq!(file.get("harness"), Some(&Value::from("claude-sr2")));
+    let file = merged(Some(existing), &engine(Some("claude-pool"), None, Some("high")));
+    assert_eq!(file.get("harness"), Some(&Value::from("claude-pool")));
     assert_eq!(file.get("model"), None, "an unset field is the brain default");
     assert_eq!(file.get("effort"), Some(&Value::from("high")));
     assert_eq!(file.get("compactor_harness"), Some(&Value::from("claude")));

@@ -212,12 +212,12 @@ const familyRecommendationsCodex: ModelPickerProps = {
 
 /// A machine with many agents installed (Lawrence 2026-10-13: the picker grew to the window's
 /// height): each is its own harness profile, several of one brand (Claude Code, Claude Agent,
-/// the subrouter and CodeRouter Claude routes).
+/// the model pool and CodeRouter Claude routes).
 const manyHarnesses: ModelPickerProps["catalog"] = [
   ...catalog.filter((entry) => entry.pickable !== false),
   ...[
     ["claude-acp", "Claude Agent"],
-    ["claude-sr", "Claude (subrouter)"],
+    ["claude-sr", "Claude (model pool)"],
     ["claude-cr", "Claude (CodeRouter)"],
     ["cmux-codex", "cmux Codex"],
     ["gemini", "Gemini CLI"],
@@ -313,7 +313,7 @@ const accounts: ChatAccounts = {
     accounts: [
       { id: "max", name: "Claude Max", kind: "direct-subscription" },
       { id: "api", name: "Anthropic API key", kind: "direct-api-key" },
-      { id: "subrouter", name: "subrouter", kind: "subrouter" },
+      { id: "pool", name: "pool", kind: "pool" },
     ],
     active: "max",
     scope: "chat",
@@ -465,7 +465,7 @@ const openAccountCard =
   };
 
 /// A chat with no account route here, whose agent reports its own sign-in (cmux#63167): the card
-/// names it, in the flow over the lists, the checked model shown. A launcher's (SR2) is not named:
+/// names it, in the flow over the lists, the checked model shown. A launcher's (pool) is not named:
 /// the harness is its account (cmux#66547).
 const reportedSignIn: ModelPickerProps = {
   ...quick,

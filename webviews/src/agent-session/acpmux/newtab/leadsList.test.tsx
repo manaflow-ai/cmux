@@ -56,7 +56,7 @@ afterEach(async () => {
 
 const leads: ActiveChat[] = [
   { id: "owner", title: "acpmux-owner", harness: "claude", state: "running", label: "13 reporting" },
-  { id: "coord", title: "claude-sr2-coord", harness: "claude", state: "idle", label: "4 reporting" },
+  { id: "coord", title: "claude-pool-coord", harness: "claude", state: "idle", label: "4 reporting" },
 ];
 
 test("New Tab lists every leader once under Leads, and a press opens that chat", async () => {
@@ -76,7 +76,7 @@ test("New Tab lists every leader once under Leads, and a press opens that chat",
   expect(list?.getAttribute("aria-label")).toBe("Leads");
   expect(list?.querySelector(".nt-all-leads-head")?.textContent).toBe("Leads2");
   const rows = [...(list?.querySelectorAll(".nt-all-row") ?? [])];
-  expect(rows.map((r) => r.querySelector(".nt-all-title")?.textContent)).toEqual(["acpmux-owner", "claude-sr2-coord"]);
+  expect(rows.map((r) => r.querySelector(".nt-all-title")?.textContent)).toEqual(["acpmux-owner", "claude-pool-coord"]);
   expect(rows.map((r) => r.querySelector(".nt-all-state")?.textContent)).toEqual(["13 reporting", "4 reporting"]);
   const press = new dom!.window.MouseEvent("mousedown", { bubbles: true, button: 0 });
   await act(async () => void rows[1]!.dispatchEvent(press));

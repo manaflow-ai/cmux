@@ -123,9 +123,9 @@ async fn forwards_a_call_to_the_proxy_and_streams_its_answer_as_frames() {
 }
 
 /// Claude Code's own session header reaches the proxy, as Codex's `session_id` does: the proxy keeps one chat
-/// on one account with it, so its prompt cache keeps hitting. Without it sr2 keyed every call of the Freestyle
+/// on one account with it, so its prompt cache keeps hitting. Without it pool keyed every call of the Freestyle
 /// machines behind one team gateway on a hash of the conversation's opening (`fallback:`), which a compaction
-/// changes (sr2 audit, 2026-11-22: 430 of 528 calls from gcp-agent-lane-13 in 90 minutes).
+/// changes (pool audit, 2026-11-22: 430 of 528 calls from gcp-agent-lane-13 in 90 minutes).
 #[tokio::test]
 async fn claude_codes_session_header_reaches_the_proxy() {
     let (base, upstream) =
@@ -362,10 +362,10 @@ fn plain_http_stays_on_this_computer_or_a_private_network() {
     };
     assert!(parse_up("http://127.0.0.1:8317", true).is_ok());
     assert!(parse_up("http://localhost:8317/v1", true).is_ok());
-    assert!(parse_up("http://100.89.225.106:31415/v1", false).is_ok());
+    assert!(parse_up("http://100.64.0.10:31415/v1", false).is_ok());
     assert!(parse_up("http://192.168.1.4:8317", false).is_ok());
     assert!(parse_up("http://sr.tail1234.ts.net:31415", false).is_ok());
-    assert!(parse_up("http://100.89.225.106:31415/v1", true).is_err());
+    assert!(parse_up("http://100.64.0.10:31415/v1", true).is_err());
     assert!(parse_up("http://proxy.example.com", false).is_err());
     assert!(parse_up("http://8.8.8.8", false).is_err());
     assert!(parse_up("https://proxy.example.com/v1", true).is_ok());
@@ -793,10 +793,10 @@ async fn a_warm_up_that_fails_changes_nothing() {
 #[test]
 fn warms_every_origin_its_calls_go_to() {
     let proxy = Provider::new(
-        Upstream::Proxy { base: "http://sr2:4016".into(), key_file: None },
+        Upstream::Proxy { base: "http://pool:4016".into(), key_file: None },
         test_client(),
     );
-    assert_eq!(proxy.warm_urls(), vec!["http://sr2:4016".to_owned()]);
+    assert_eq!(proxy.warm_urls(), vec!["http://pool:4016".to_owned()]);
     let codex = Provider::new(Upstream::Codex { auth: "/x/auth.json".into() }, test_client());
     assert_eq!(codex.warm_urls(), vec![CODEX_BACKEND.to_owned()]);
 }

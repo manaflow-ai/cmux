@@ -558,7 +558,7 @@ fn chief_pipe_waits_past_a_turn_that_answers_other_messages() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "for mine\n");
 }
 
-/// claude-sr2-coord, 2026-11-03: an agent's `cmux chief -p` to a Chief in a
+/// claude-pool-coord, 2026-11-03: an agent's `cmux chief -p` to a Chief in a
 /// long turn sat at "is its brain running?" for 30+ minutes. With
 /// `--no-wait` it returns once the message is in the conversation, like
 /// `acpmux send --no-wait`; the busy Chief reads it at its next turn.

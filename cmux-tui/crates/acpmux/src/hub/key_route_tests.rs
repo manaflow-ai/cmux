@@ -172,7 +172,7 @@ async fn a_harness_name_is_refused_with_the_sessions_it_might_mean() {
     };
     hub.remote_sessions
         .write()
-        .insert("lane12/0199aaaa-1111".into(), row("0199aaaa-1111", "claude-sr2", "claude"));
+        .insert("lane12/0199aaaa-1111".into(), row("0199aaaa-1111", "claude-pool", "claude"));
     hub.remote_sessions
         .write()
         .insert("lane12/0199bbbb-2222".into(), row("0199bbbb-2222", "builder", "codex"));
@@ -180,7 +180,7 @@ async fn a_harness_name_is_refused_with_the_sessions_it_might_mean() {
     let data = e.data.clone().unwrap();
     assert_eq!(data["reason"], AMBIGUOUS, "{e:?}");
     assert_eq!(data["choices"][0]["route"], "lane12/0199aaaa-1111", "{e:?}");
-    assert!(e.message.contains("lane12/claude-sr2 (lane12/0199aaaa-1111)"), "{}", e.message);
+    assert!(e.message.contains("lane12/claude-pool (lane12/0199aaaa-1111)"), "{}", e.message);
     assert!(e.message.contains("pass a session name or id"), "{}", e.message);
     // Bare, the same.
     assert_eq!(hub.key_route("claude").unwrap_err().data.unwrap()["reason"], AMBIGUOUS);
@@ -195,7 +195,7 @@ async fn a_harness_name_is_refused_with_the_sessions_it_might_mean() {
     let exact = named(&hub, "fake").await;
     assert_eq!(hub.key_route("fake").unwrap().as_deref(), Some(exact.id.as_str()));
     assert_eq!(
-        hub.key_route("lane12/claude-sr2").unwrap().as_deref(),
+        hub.key_route("lane12/claude-pool").unwrap().as_deref(),
         Some("lane12/0199aaaa-1111")
     );
     assert_eq!(hub.key_route("0199aaaa").unwrap().as_deref(), Some("lane12/0199aaaa-1111"));

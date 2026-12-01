@@ -5,7 +5,7 @@ import Testing
 
 /// The nightly-next feed lists a build's full DMG first and its Sparkle deltas minutes later. A
 /// scheduled check in between offers the update at once, full archive and all: no check holds a
-/// build back for its deltas (sr2, 2026-10-26: "The pending-delta skip must never hold back a build
+/// build back for its deltas (pool, 2026-10-26: "The pending-delta skip must never hold back a build
 /// when a newer one exists: offer the full update and let the deltas follow.").
 @MainActor
 @Suite struct ScheduledCheckOffersAtOnceTests {

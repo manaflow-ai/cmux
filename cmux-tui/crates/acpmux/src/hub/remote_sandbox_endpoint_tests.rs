@@ -93,7 +93,7 @@ fn each_refusal_says_whether_the_start_or_the_machine_refused() {
     let env = claude_args(None, &profile(&["claude"], &[(REFUSED_ENV[0], "x")]), vec![]);
     start(env.unwrap_err());
     let sr = profile(&["sr", "claude", "proxy", "--extra"], &[]);
-    start(Refused::Start(subrouter_plan(&sr, vec![], None, None).unwrap_err()));
+    start(Refused::Start(pool_proxy_plan(&sr, vec![], None, None).unwrap_err()));
     start(Refused::Start("a remote chain needs a session id".into()));
     let host = Refused::Host("bwrap unavailable: bwrap not installed".into()).error();
     assert_eq!(host.message, "remote chain refused: bwrap unavailable: bwrap not installed");
@@ -354,7 +354,7 @@ fn bound(endpoint: Option<Endpoint>) -> Bound {
 #[test]
 fn the_endpoint_is_the_one_claude_uses() {
     let relay = "http://127.0.0.1:41234";
-    let sub = "http://100.89.225.106:31415";
+    let sub = "http://192.0.2.10:31415";
     assert_eq!(
         endpoint(Some(relay), Some(sub), Some("http://x:1")),
         Some(Endpoint { url: relay.into(), own: true })
@@ -412,7 +412,7 @@ fn a_profiles_loopback_route_opens_only_its_port_and_wins_over_user_settings() {
 /// user settings stay (they hold its credential).
 #[test]
 fn the_users_own_route_keeps_the_user_settings() {
-    let b = bound(Some(Endpoint { url: "http://100.89.225.106:31415".into(), own: false }));
+    let b = bound(Some(Endpoint { url: "http://192.0.2.10:31415".into(), own: false }));
     let sb = &b.sandbox_args()[1];
     assert!(sb.contains("(allow network-outbound (remote ip \"*:31415\"))"), "{sb}");
     let p = profile(&["/bin/claude"], &[]);
@@ -421,7 +421,7 @@ fn the_users_own_route_keeps_the_user_settings() {
     assert!(!out.iter().any(|a| a == "--setting-sources"), "{out:?}");
     let at = out.iter().position(|a| a == "--settings").unwrap();
     let settings: Value = serde_json::from_str(&out[at + 1]).unwrap();
-    assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], "http://100.89.225.106:31415");
+    assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], "http://192.0.2.10:31415");
     // No route at all: no env pin, no port.
     let none = bound(None);
     assert!(!none.sandbox_args()[1].contains("Claude Code's own API route"));
@@ -451,27 +451,30 @@ fn claude_codes_temporary_folder_is_the_spawns_own() {
 }
 
 /// `sr claude proxy` cannot start its proxy in the sandbox: Claude Code
-/// runs straight to the subrouter server instead, or the chain is refused.
+/// runs straight to the model pool server instead, or the chain is refused.
 #[test]
-fn sr_claude_proxy_runs_claude_on_the_subrouter_server() {
+fn sr_claude_proxy_runs_claude_on_the_pool_server() {
     let sr = profile(&["/u/.local/bin/sr", "claude", "proxy"], &[]);
     let args = vec!["claude".into(), "proxy".into(), "-p".into(), "--verbose".into()];
-    let (program, out, routed) = subrouter_plan(
+    let (program, out, routed) = pool_proxy_plan(
         &sr,
         args.clone(),
         Some("/u/.local/bin/claude".into()),
-        Some("http://100.89.225.106:31415".into()),
+        Some("http://192.0.2.10:31415".into()),
     )
     .unwrap();
     assert_eq!(program, "/u/.local/bin/claude");
     assert_eq!(out, vec!["-p".to_string(), "--verbose".into()]);
     assert_eq!(routed.argv, vec!["/u/.local/bin/claude".to_string()]);
-    assert_eq!(routed.env["ANTHROPIC_BASE_URL"], "http://100.89.225.106:31415");
-    assert_eq!(routed.env["ANTHROPIC_AUTH_TOKEN"], "subrouter");
-    assert!(subrouter_plan(&sr, args.clone(), Some("c".into()), None).is_err());
-    assert!(subrouter_plan(&sr, args.clone(), None, Some("http://r:1".into())).is_err());
+    assert_eq!(routed.env["ANTHROPIC_BASE_URL"], "http://192.0.2.10:31415");
+    assert_eq!(
+        routed.env["ANTHROPIC_AUTH_TOKEN"],
+        cmux_upstream_error::pool_wire::PROXY_AUTH_TOKEN
+    );
+    assert!(pool_proxy_plan(&sr, args.clone(), Some("c".into()), None).is_err());
+    assert!(pool_proxy_plan(&sr, args.clone(), None, Some("http://r:1".into())).is_err());
     let extra = profile(&["/u/sr", "claude", "proxy", "--account"], &[]);
-    assert!(subrouter_plan(&extra, args, Some("c".into()), Some("http://r:1".into())).is_err());
+    assert!(pool_proxy_plan(&extra, args, Some("c".into()), Some("http://r:1".into())).is_err());
 }
 
 #[cfg(target_os = "linux")]
@@ -488,7 +491,7 @@ fn linux_wrap_uses_keeper_and_fixed_proxy_shape() {
 }
 
 /// A cloud VM's Claude reaches its router on another tailnet host and a
-/// port other than 80/443 (sr2 :4016). macOS opens that port in Seatbelt;
+/// port other than 80/443 (pool :4016). macOS opens that port in Seatbelt;
 /// the Linux keeper must open it too, or every request 403s inside the
 /// sandbox ("destination denied by network policy").
 #[cfg(target_os = "linux")]

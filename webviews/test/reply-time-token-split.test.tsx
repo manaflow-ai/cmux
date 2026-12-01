@@ -119,7 +119,7 @@ test("an older acpmux's Codex turn counts its cached input once: 314.9K uncached
 test("an older acpmux's Claude turn keeps its input, which was always the fresh part alone", () => {
   const { inputExcludesCache: _mark, ...older } = CLAUDE_58;
   // By the chat's harness, by a Claude leaf family, and with no chat named, by the record's model.
-  for (const chat of [CLAUDE_CHAT, { harness: "sr2", family: "claude-sr2" }, { harness: "claude-acp" }])
+  for (const chat of [CLAUDE_CHAT, { harness: "pool", family: "claude-pool" }, { harness: "claude-acp" }])
     expect(uncachedTokens(resultTokenSplit(older, chat)!)).toBe(124_728);
   expect(uncachedTokens(resultTokenSplit({ ...older, model: "claude-opus-4-5" })!)).toBe(124_728);
   // A Codex chat's unmarked record had the cache in its input: that one has it taken out.

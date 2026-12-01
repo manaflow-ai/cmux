@@ -1,4 +1,4 @@
-//! `session move --as HARNESS`: a chat on a harness name the target lacks (`claude-sr2`, Claude
+//! `session move --as HARNESS`: a chat on a harness name the target lacks (`claude-pool`, Claude
 //! Code through a router profile) lands on the target's own harness for the same agent.
 use super::session_move::prompt;
 use super::*;

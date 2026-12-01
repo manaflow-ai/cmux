@@ -42,7 +42,7 @@ export const STAGE_QUESTIONS: readonly HatQuestion[] = [
     id: "acpmux:perm-child",
     source: "child",
     sessionId: "child",
-    who: "From claude-sr2-coord: coord-deputy left real product asks open",
+    who: "From claude-pool-coord: coord-deputy left real product asks open",
     prompt:
       "[irreversible] The build Mac's uplink is still saturated (round trips about 5 s, down from 11.5 s), which keeps GitHub calls from that Mac slow. Move its builds?",
     answers: [],
@@ -73,7 +73,7 @@ export const LONG_ASK: HatQuestion = {
   id: "acpmux:perm-deploy",
   source: "child",
   sessionId: "coord",
-  who: "From claude-sr2-coord: coord-deputy needs a decision before the nightly promote window closes",
+  who: "From claude-pool-coord: coord-deputy needs a decision before the nightly promote window closes",
   about: "Production deploy",
   prompt:
     "[irreversible] Promote tonight's nightly to everyone now? It carries the session store migration, which rewrites every saved chat on first launch and cannot be rolled back once a machine has run it.",

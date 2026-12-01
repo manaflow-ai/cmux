@@ -29,7 +29,7 @@ pub struct IndexedChat {
     #[serde(flatten)]
     pub entry: ChatEntry,
     /// Account labels of single-account roots that hold the chat. A root
-    /// shared by many accounts (subrouter symlinks) gives no label.
+    /// shared by many accounts (model pool symlinks) gives no label.
     pub accounts: Vec<String>,
     /// Ids of the roots that hold the chat.
     pub roots: Vec<String>,

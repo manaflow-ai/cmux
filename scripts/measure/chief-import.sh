@@ -38,7 +38,7 @@ work="$root/.build/chief-import"
 rm -rf "$work"
 mkdir -p "$work/bin" "$work/home/.local/bin"
 echo "CHIEF-IMPORT-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) cpu=\"$(sysctl -n machdep.cpu.brand_string)\" cores=$(sysctl -n hw.ncpu) ram_gb=$(( $(sysctl -n hw.memsize) / 1073741824 )) macos=$(sw_vers -productVersion) rev=$(git rev-parse HEAD)"
-curl -fsS -m 10 -o /dev/null "$base_url/_subrouter/ready" || { echo "CHIEF-IMPORT the route $base_url is not reachable from this worker" >&2; exit 1; }
+curl -fsS -m 10 -o /dev/null "$base_url/_pool/ready" || { echo "CHIEF-IMPORT the route $base_url is not reachable from this worker" >&2; exit 1; }
 
 # The build scripts run Cargo only on a build host; this step is one. The
 # step's checkout has empty submodules; cmux-tui crates build libghostty-vt

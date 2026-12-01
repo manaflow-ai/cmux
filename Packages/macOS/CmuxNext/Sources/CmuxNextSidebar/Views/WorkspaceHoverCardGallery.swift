@@ -196,7 +196,7 @@ public struct WorkspaceHoverCardGallery {
     /// metadata, nothing"), on this Mac and on another machine; the shipped one says so in its name. On another
     /// machine the card's header names it, so its rows name none (Leo 2026-11-02: "the repeated cloud cloud cloud").
     @MainActor static func tabRowCards(now: Date) -> [(name: String, view: NSView)] {
-        var chat = SidebarTab(id: TabID("coord"), title: "claude-sr2-coord", kind: .agentChat, brand: "claude", folder: "~/Projects",
+        var chat = SidebarTab(id: TabID("coord"), title: "claude-pool-coord", kind: .agentChat, brand: "claude", folder: "~/Projects",
                               state: .working, lastActivity: now.addingTimeInterval(-60))
         chat.model = "claude-opus-5-5"
         chat.subagentsRunning = 2
@@ -222,7 +222,7 @@ public struct WorkspaceHoverCardGallery {
             ("Tab rows · machine in the trailing column", trailing),
             ("Tab rows · before (place · state · time)", before),
         ]
-        let content = WorkspaceHoverCardContent(title: "claude-sr2-coord", icon: .agentChat, facts: [])
+        let content = WorkspaceHoverCardContent(title: "claude-pool-coord", icon: .agentChat, facts: [])
         return variants.flatMap { name, style in
             [(local, "this Mac"), (remote, "another machine")].map { machine, place in
                 let card = WorkspaceHoverCardView(style: style)

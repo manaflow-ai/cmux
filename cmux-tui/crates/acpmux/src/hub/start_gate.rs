@@ -332,7 +332,7 @@ impl Hub {
         start: &StartMode,
     ) -> Result<StartGrant, RpcError> {
         // The family whose modes the configured harness offers (`Hub::trusted_mode_family`): a
-        // launcher profile of Claude Code (`claude-sr2`) asks in Claude's `default` and `plan`
+        // launcher profile of Claude Code (`claude-pool`) asks in Claude's `default` and `plan`
         // too; an agent that only names itself Claude Code does not.
         let modes_of = match target {
             LevelTarget::Request { agent, profile, folder } => {

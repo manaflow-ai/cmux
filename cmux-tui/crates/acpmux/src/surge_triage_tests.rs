@@ -331,7 +331,7 @@ fn a_programs_notice_is_fyi_by_rule_whatever_the_model_or_its_class_says() {
     assert_eq!(actionable_topics(&lines_of(&b, &d)), 2, "the FIRE and the agent's ask");
 }
 
-/// claude-sr2-coord, 2026-11-23 07:45Z: glaeda-land sent ten `[blocker]` "forward_no_outcome"
+/// claude-pool-coord, 2026-11-23 07:45Z: glaeda-land sent ten `[blocker]` "forward_no_outcome"
 /// notices, one per PR, for lands handed off days before (two already merged); none needed a
 /// person. A program's block is fyi by rule too, one per PR or ten.
 #[test]

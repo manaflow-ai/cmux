@@ -14,7 +14,7 @@ are slow and large", 2026-11-23): `turn.start` (sources, `layout.delta.rendered`
 2. Downloads Claude Code at a pinned version, checked against the release manifest, into a fresh HOME.
 3. For each round, runs `chief_driver.py --scenario latency` on a new scratch Chief at `before`, then at `after`
    (the order alternates by round). The driver and this analysis come from the harness checkout, so both sides are
-   measured the same way; only the binaries differ. The model is real: Claude through SR2, which signs requests
+   measured the same way; only the binaries differ. The model is real: Claude through pool, which signs requests
    itself, so no credential reaches the worker.
 4. `chief_latency.py summary` pools each side's rounds, and `chief_latency.py compare` prints the table.
 

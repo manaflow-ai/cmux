@@ -145,7 +145,7 @@ export PATH="$(dirname "$NODE"):$PATH"
 ln -s "$BUN" "$home/.local/bin/bun"
 ln -s "$NODE" "$home/.local/bin/node"
 echo "TEAM-EVAL-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) cores=$(sysctl -n hw.ncpu) rev=$(git rev-parse HEAD) task=$task arm=$arm model=$model effort=$effort"
-curl -fsS -m 10 -o /dev/null "$base_url/_subrouter/ready" || { echo "TEAM-EVAL the route $base_url is not reachable from this worker" >&2; exit 1; }
+curl -fsS -m 10 -o /dev/null "$base_url/_pool/ready" || { echo "TEAM-EVAL the route $base_url is not reachable from this worker" >&2; exit 1; }
 # The task's base and reference must be in this checkout. --depth only in an
 # already-shallow checkout; it would make a full clone shallow.
 depth=()

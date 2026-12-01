@@ -3,7 +3,7 @@
 Names (Chief default, 2026-10-20; the user may change them):
 
 - **Unii baseline**: UniiChat (github.com/VictorTaelin/UniiChat, read at 0500bf6), as it calls a model.
-- **The Chief harness**: our default Chief turn path. optchat-chief builds the input; acpmux runs a fresh Claude Code (`claude-stdio`) session for each turn; the route is `claude` or `claude-sr2`.
+- **The Chief harness**: our default Chief turn path. optchat-chief builds the input; acpmux runs a fresh Claude Code (`claude-stdio`) session for each turn; the route is `claude` or `claude-pool`.
 
 The bench is [BENCH-unii.md](BENCH-unii.md). The script is `Native/OptChat/optchat-chief/measure/unii_bench.py`.
 
@@ -34,7 +34,7 @@ The bench is [BENCH-unii.md](BENCH-unii.md). The script is `Native/OptChat/optch
 
 | # | Topic | Unii baseline | Chief harness before | Now |
 |---|---|---|---|---|
-| 1 | Same upstream cache across turns | One process: same key, same account (direct API) | A new Claude session per turn. sr2 picks an account per session, so 52% of claude-sr2 turns (23% on claude) wrote 38k-83k tokens again | **Fixed.** acpmux sends `X-Subrouter-Session` for turn and compactor presets (`subrouter_session.rs`). In the bench, warm hit went from 39.4% to 98.5% |
+| 1 | Same upstream cache across turns | One process: same key, same account (direct API) | A new Claude session per turn. pool picks an account per session, so 52% of claude-pool turns (23% on claude) wrote 38k-83k tokens again | **Fixed.** acpmux sends `pool_wire::SESSION_HEADER` for turn and compactor presets (`pool_session.rs`). In the bench, warm hit went from 39.4% to 98.5% |
 | 2 | Per-turn process start | 0 (a server that is already running) | Claude Code process plus session per turn. Measured `start_ms` p50 1.15 s, p90 3.1 s (Oct 18-19) | **Fixed.** A kept turn session (`Settings::keep_turn_session`, default on): the next turn prompts the same Claude Code process |
 | 3 | Fixed prompt overhead | 4.4 KB system prompt and 9 tools: about 39.6k tokens for a 100 KB view | Claude Code system prompt plus tools plus our 11.6 KB system prompt: about 45.0k for the same view (+14%) | Open. About 4.1k tokens are the Chief's own instructions and 1.4k are tools; warm turns read them at 0.1x. Kept on purpose |
 | 4 | Uncached tail per turn | 4 tokens | 462 tokens after our last mark (Claude Code puts its own text after the user content) | **Fixed.** The kept session uses Claude Code's own marks: 4 tokens |
@@ -66,7 +66,7 @@ Each metric is taken per turn, on the same model, route, view (100 KB synthetic)
 
 ## Next steps (not landed here)
 
-1. Run the Chief on `engine=native` by default (the direct Messages API loop, `chief/native`). This removes rows 2, 3, 4 and 7. It needs a credential route through sr2 that does not depend on a Claude Code login.
+1. Run the Chief on `engine=native` by default (the direct Messages API loop, `chief/native`). This removes rows 2, 3, 4 and 7. It needs a credential route through pool that does not depend on a Claude Code login.
 2. Done (phase 2): one Claude Code session per Chief, reused while the frozen view holds. Our marks are off in a kept session: they pile up in its history, and turn 4 failed with "A maximum of 4 blocks with cache_control may be provided. Found 5".
 3. Done (phase 2): single flight for compactor nodes that share a prefix.
 

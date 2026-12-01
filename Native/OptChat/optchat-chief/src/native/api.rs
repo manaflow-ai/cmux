@@ -1,5 +1,5 @@
 //! The native engine's model: one streamed Messages API call per step,
-//! through the team subrouter by default (`OPTCHAT_ANTHROPIC_BASE_URL`).
+//! through the team model pool by default (`OPTCHAT_ANTHROPIC_BASE_URL`).
 //! Rust has no official Anthropic SDK, so this is raw HTTP, like the
 //! compactor's client in optchat-host.
 

@@ -590,7 +590,7 @@ last hour. A number acpmux could not read is null, never zero, and an unknown ca
 chat it adopted or revived without seeing its launch) or count never raises a warning. A peer's
 row names the peer's session (`<peer>/<name>`) in its commands. Each warning names the step that answers it (`actions`: `[{label, command, pending}]`, the one
 to try first first; nothing is done automatically): no cap, rotate onto a capped profile
-(`sessions rotate NAME --harness claude-sr2`, a dry run until `--yes`, which rotates); a large context, compact it (`cmux agent send NAME
+(`sessions rotate NAME --harness claude-pool`, a dry run until `--yes`, which rotates); a large context, compact it (`cmux agent send NAME
 /compact`) or rotate to a fresh session (`sessions rotate NAME`); many subagents, open
 the session and, to stop it, `cmux agent session cancel NAME`. `cmux agent ls` marks such a row `warn`
 in a WARN column, shown only while some row has one; `cmux agent ls --wide` names each rule with its
@@ -878,7 +878,7 @@ acpmux run -m claude/opus "…"                     # that harness, that model
 acpmux run -m codex/gpt-5.5 "…"
 acpmux run -m opencode/zai/glm-5.1 "…"            # provider/model ids keep their slashes
 acpmux run -m opencode/big-pickle "…"             # OpenCode lists it as opencode/big-pickle: the full id is used
-acpmux run -m pi/subrouter/gpt-5.6-sol "…"
+acpmux run -m pi/model pool/gpt-5.6-sol "…"
 acpmux run -m omp "…"; acpmux run -m prime "…"    # forks are their own families
 acpmux run -m gpt-5.5 "…"                         # error: "gpt-5.5" is a model id: write codex/gpt-5.5
 acpmux run "…"                                    # no flag: the default harness and its defaults
@@ -908,7 +908,7 @@ build that includes this command; installing a newer binary does not restart the
 
 **A family resolves to exactly one profile, or fails.** Its `prefer` list, else its only
 profile, else the profile named like it. Two profiles and no preference is an error naming
-both, never a guess. `-m claude` is the user's own Claude login. The subrouter pool (`claude-sr`) is never preferred automatically;
+both, never a guess. `-m claude` is the user's own Claude login. The model pool pool (`claude-sr`) is never preferred automatically;
 choose it with `acpmux defaults claude prefer=claude-sr,claude` or `-m claude-sr`.
 
 **Defaults** fill in what the flag leaves out, per family or profile: model, effort, policy,
@@ -961,7 +961,7 @@ session when its name is of the same family, a `NAME-N` name (the newest other `
 `NAME-K`), or an `area=A` tag (the newest other session of that area, live or changed in the
 last week). When the new session's profile, launcher, model, effort or autocompact cap differs
 from P's, it prints one warning line naming both. A start with no `-m` or `-p` that would land
-on the default harness where P ran a named profile (`claude-sr2`, not what `claude` resolves to)
+on the default harness where P ran a named profile (`claude-pool`, not what `claude` resolves to)
 is refused, except when only the area matches (a coordinator's helpers share an area; the same
 `role=` tag too refuses). `--harness-from P` starts on exactly P's profile, preset, model and effort; `-m`
 starts on another harness on purpose.
@@ -1416,7 +1416,7 @@ in says what the agent had, how the terminal signs in (the Claude home, keys, se
 keychain) and the fix, ending with Claude's own words. A
 discovered `claude-cr` or `claude-sr` launcher is checked at daemon start (`--version`) and
 dropped, with a log line, when the installed CLI cannot run it; `claude` then has no
-fallback instead of failing over into a launcher that dies at once. When a subrouter server is
+fallback instead of failing over into a launcher that dies at once. When a model pool server is
 known, the launcher instead becomes a copy of `claude` routed through that server, but only when
 `claude` is acpmux's own adapter: `claude-sr` never becomes an ACP adapter, and the pool never
 falls back onto one.
@@ -1665,9 +1665,9 @@ Stopping a session kills the agent's whole process group, so background shells t
 started stop with it. Resume afterwards is exact, but the agent no longer remembers those
 processes.
 
-## Subrouter: Claude across many accounts (explicit choice only)
+## Model pool: Claude across many accounts (explicit choice only)
 
-[Subrouter](https://github.com/manaflow-ai/subrouter) is a local proxy that spreads Claude and
+[Model pool](the pool service) is a local proxy that spreads Claude and
 Codex traffic across subscription accounts and fails over when one hits its limit. When `sr`
 is installed, acpmux discovers a `claude-sr` profile that launches Claude through the pool
 (`sr claude proxy`, which accepts acpmux's stream-json flags, `--session-id` and `--resume`).

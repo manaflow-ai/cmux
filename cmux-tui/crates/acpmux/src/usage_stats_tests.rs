@@ -600,7 +600,10 @@ fn days_and_token_counts_read_as_the_harnesses_write_them() {
     assert_eq!(tokens("200k"), Some(200_000));
     assert_eq!(tokens("1_000_000"), Some(1_000_000));
     assert_eq!(tokens("auto"), None);
-    assert_eq!(launcher(&["/home/u/.local/bin/claude-sr2".into()]).as_deref(), Some("claude-sr2"));
+    assert_eq!(
+        launcher(&["/home/u/.local/bin/claude-pool".into()]).as_deref(),
+        Some("claude-pool")
+    );
     // An argv this daemon never ran: no launcher.
     let source = Source { family: "claude".into(), ..Source::default() };
     assert_eq!(Tracker::default().stats(&source, 0, None).launcher, None);

@@ -45,7 +45,7 @@ and the end of the turn.
 
 | Engine | How a turn runs | Tools reach the kernel by | Steering | State |
 | --- | --- | --- | --- | --- |
-| Claude Code | acpmux harness `claude` / `claude-sr2` | MCP (`optchat` server) | at tool boundaries | exists, default |
+| Claude Code | acpmux harness `claude` / `claude-pool` | MCP (`optchat` server) | at tool boundaries | exists, default |
 | Codex | acpmux harness `codex` | `chief` CLI shims (AGENTS.md) | at turn end | exists (Codex Chief) |
 | Muse / Unii | acpmux harness `muse`, `unii` | `chief` CLI | at turn end | exists (Muse Chief, Unii) |
 | OpenCode, Gemini | acpmux harnesses | `chief` CLI | varies | harness exists |
@@ -140,7 +140,7 @@ Oct 28, defaults picked):
 4. two turns, the second asking what is in flight;
 5. a status check that comes back empty must not spawn duplicates.
 
-Real brain (Opus 5.5, medium effort, sr2 gateway): 3 of 3 runs passed for each of the first 4 after
+Real brain (Opus 5.5, medium effort, pool gateway): 3 of 3 runs passed for each of the first 4 after
 two of my checks were fixed, and 8 of 8 for the fifth.
 
 Findings:

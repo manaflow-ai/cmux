@@ -57,7 +57,7 @@ const fn acp(id: &'static str, program: &'static str, args: &'static [&'static s
 }
 
 /// Every harness PATH discovery adds by its program name (`config/discover.rs`). Not here:
-/// `claude-sr` (the subrouter pool's `sr`, the same Claude Code adapter as `claude`) and `muse`
+/// `claude-sr` (the model pool pool's `sr`, the same Claude Code adapter as `claude`) and `muse`
 /// (an ACP harness only beside the separate `muse-acp` adapter).
 const ROWS: &[Row] = &[
     Row {

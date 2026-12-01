@@ -469,8 +469,8 @@ const waitingSteers = () =>
   );
 
 // One steer Claude has not read yet, in a Claude Code chat under its own family name (Leo's
-// claude-sr2): it steers, so Send now and the X lead the steer's action row.
-const waitingSteerSr2 = () => {
+// claude-pool): it steers, so Send now and the X lead the steer's action row.
+const waitingSteerPool = () => {
   const running = chat(
     [
       user("Add retries", 6),
@@ -483,8 +483,8 @@ const waitingSteerSr2 = () => {
     ...running,
     summary: {
       ...running.summary!,
-      harness: "claude-sr2",
-      family: "claude-sr2",
+      harness: "claude-pool",
+      family: "claude-pool",
       steering: true,
       backgroundsWork: true,
     },
@@ -523,8 +523,8 @@ const steerThenQueued = (sentNow: boolean) => {
     sessionId: "steer-send-now-queued",
     summary: {
       ...running.summary!,
-      harness: "claude-sr2",
-      family: "claude-sr2",
+      harness: "claude-pool",
+      family: "claude-pool",
       steering: true,
       backgroundsWork: true,
     },
@@ -689,16 +689,16 @@ function footerChat(mode: "default" | "full-access") {
   };
 }
 
-// A chat on a Claude profile acpmux lists under its own id (claude-sr2), its models by id only.
+// A chat on a Claude profile acpmux lists under its own id (claude-pool), its models by id only.
 function profileIdsChat() {
-  const base = chat(finished, { harness: "claude-sr2" });
+  const base = chat(finished, { harness: "claude-pool" });
   return {
     ...base,
     catalog: [
       ...CATALOG,
       {
-        id: "claude-sr2",
-        name: "Claude Code (sr2)",
+        id: "claude-pool",
+        name: "Claude Code (pool)",
         models: ["claude-opus-5-5", "claude-sonnet-5-5"].map((id) => ({ id, name: id })),
       },
     ],
@@ -1069,7 +1069,7 @@ export default agentPaneEntry({
         summary: { sessionId: "", cwd: CWD, harness: "claude", model: "claude-opus-5-5", effort: "high" },
       }),
     },
-    // Leo's nightly (2026-10-20): a Claude chat on a second Claude profile (claude-sr2) whose
+    // Leo's nightly (2026-10-20): a Claude chat on a second Claude profile (claude-pool) whose
     // acpmux list names its models by id, on Claude Code's own level, with fast mode offered. The
     // button names Opus 5.5 and Medium, not "claude-opus-5-5" and "Reasoning".
     "footer-profile-ids": {
@@ -2447,8 +2447,8 @@ export default agentPaneEntry({
     // Leo, 2026-10-24: "where's the, like, X button? All I see is the send now. There's no, like,
     // you know, sort of retract and send now."
     "steer-waiting-x": {
-      note: "Play: hover a steer Claude has not read, in a Claude Code chat under its own family name (claude-sr2): Send now and the X (take it back to edit) are its complete action row.",
-      snapshot: waitingSteerSr2(),
+      note: "Play: hover a steer Claude has not read, in a Claude Code chat under its own family name (claude-pool): Send now and the X (take it back to edit) are its complete action row.",
+      snapshot: waitingSteerPool(),
       play: async (ctx) => {
         await ctx.hover({ text: "Also keep the old flag working" });
         const pending = ctx.document.querySelector(".cv-user__pending");
@@ -2460,7 +2460,7 @@ export default agentPaneEntry({
     // the animation as well".
     "steer-send-now-leaves": {
       note: "Play: Send now on a steer Claude has not read: acpmux accepts delivery, and Send now and the X are replaced by normal hover actions while the steer still waits for Claude to read it. The action row keeps its line: the bubble, the row and the transcript do not move.",
-      snapshot: waitingSteerSr2(),
+      snapshot: waitingSteerPool(),
       native: { "chat.queue.edit": { ok: true } },
       play: async (ctx) => {
         await ctx.hover({ text: "Also keep the old flag working" });
@@ -2938,7 +2938,7 @@ export default agentPaneEntry({
         await ctx.waitFor(() => ctx.document.querySelector("[role='listbox'], [role='menu']"));
       },
     },
-    // Leo 2026-10-22 (relayed by claude-sr2): "Match theirs: icon, plain name, a sentence saying what
+    // Leo 2026-10-22 (relayed by claude-pool): "Match theirs: icon, plain name, a sentence saying what
     // selecting it does in the current state." Claude Code's `/fast` row as ChatGPT's Fast row.
     "slash-menu-fast-on": {
       note: "Play: type /fast in a Claude chat with Fast on; the row is the bolt, Fast, and what picking it does now: turn Fast off.",

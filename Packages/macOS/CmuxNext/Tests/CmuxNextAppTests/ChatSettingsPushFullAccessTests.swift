@@ -3,7 +3,7 @@ import Testing
 
 /// acpmux reads only the settings file, so a `sessions.allowFullAccess` that MDM or the team policy
 /// forces reaches it only through the app's settings push (`_acpmux/chat_settings` `allowFullAccess`,
-/// `allowFullAccessManaged`). claude-sr2, 2026-10-25: "an MDM-managed value is an upper bound the user
+/// `allowFullAccessManaged`). claude-pool, 2026-10-25: "an MDM-managed value is an upper bound the user
 /// can't override ... If MDM is unset, nothing changes."
 struct ChatSettingsPushFullAccessTests {
     private func push(file: JSONValue, managed: ManagedPreferences = ManagedPreferences(),

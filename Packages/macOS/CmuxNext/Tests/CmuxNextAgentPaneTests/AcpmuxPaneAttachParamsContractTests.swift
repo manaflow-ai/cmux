@@ -7,7 +7,7 @@ import Testing
 /// through the relay's params rule. A chat drawn from the row store attaches with `hold: true`
 /// (rows/holdKinds.ts); the rule did not know `hold`, so the host refused that attach as
 /// `transport.intent_invalid`, the open failed and a chat typed on the New Tab page never started
-/// ("Couldn't start Claude Code (sr2 internal): Something went wrong, so that didn't go through.",
+/// ("Couldn't start Claude Code (pool internal): Something went wrong, so that didn't go through.",
 /// cmux#42460). `settled` broke the same way before (cmux#42185).
 @Suite
 struct AcpmuxPaneAttachParamsContractTests {

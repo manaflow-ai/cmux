@@ -397,7 +397,7 @@ async fn starts_of_a_chat(hub: &Arc<Hub>, d: &Path, recorded: &Path) -> Vec<Valu
 }
 
 /// A GUI chat's Codex starts with the model codex's config.toml names on its command line
-/// (cmux#48354), as `codex` in a terminal does: a launcher that routes by `-m` (a subrouter
+/// (cmux#48354), as `codex` in a terminal does: a launcher that routes by `-m` (a model pool
 /// wrapper installed as `codex`) otherwise sent the model, which the chat only names later over
 /// the protocol, to the plain provider, and the turn failed with 400 `model_not_found`. The active
 /// codex profile's model wins over the top-level one; a model the profile's command line names
@@ -593,7 +593,7 @@ async fn codex_on_path_is_the_bridge_and_the_adapter_becomes_codex_acp() {
 
 /// Without a codex-acp on PATH, the pinned npx adapter is not offered beside
 /// the bridge: it reads the account through codex's `account/read`, which a
-/// ChatGPT login behind a routing proxy (subrouter) fails, so its chats never
+/// ChatGPT login behind a routing proxy (model pool) fails, so its chats never
 /// started ("Authentication required"). `codex-acp`, the name earlier chats
 /// and model picks recorded, runs the bridge instead.
 #[tokio::test]

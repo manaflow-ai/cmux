@@ -133,7 +133,7 @@ test("a child turn end refreshes its model and effort", () => {
 test("a child of the chat's own family, or one no call of the chat started, is not a run", () => {
   const { fold, send } = folder();
   expect(send(call("c1", PARENT_RUN))).toBe(false);
-  expect(child(fold, 2, { event: "started", shortName: "fix", harness: "claude-sr2" })).toBeUndefined();
+  expect(child(fold, 2, { event: "started", shortName: "fix", harness: "claude-pool" })).toBeUndefined();
   expect(send({ sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" })).toBe(false);
   // The start_session tool's child has its own card.
   expect(child(fold, 3, { event: "started", harness: "codex", state: "running" })).toBeUndefined();

@@ -1,9 +1,9 @@
 //! A Chief turn survives a lost acpmux connection and a harness that does
 //! not start on the first try (user 2026-10-19: "(turn failed on
-//! claude-sr2: the acpmux connection was lost during the turn) this error
+//! claude-pool: the acpmux connection was lost during the turn) this error
 //! happens very very often"). Every cmux NIGHTLY update relaunch hands the
-//! acpmux daemon off (5 times on 2026-10-19), and the `sr2 claude` harness
-//! exits while the sr2 gateway answers 502 or refuses. Neither may post a
+//! acpmux daemon off (5 times on 2026-10-19), and the `the pool launcher` harness
+//! exits while the pool gateway answers 502 or refuses. Neither may post a
 //! failure or drop the user's message: the cut turn runs again on the
 //! resume note once acpmux is back, and a failed `session/new` is tried
 //! again with a backoff.

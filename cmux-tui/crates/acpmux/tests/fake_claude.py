@@ -87,7 +87,7 @@ Claude Code's answer that arrives after the failover. FAKE_CLAUDE_MCP_DOWN=<name
 server, and every other reconnect succeeds. "env: NAME"
 replies with that environment variable. Any plain prompt
 replies with the process's argv (spawn flags such as `--disallowedTools`).
-"agent-503" starts a background agent (agent id A503) whose task fails on SR2's 503 after the
+"agent-503" starts a background agent (agent id A503) whose task fails on pool's 503 after the
 turn; Claude Code then runs a turn of its own for the notification ("agent-503-held: PATH"
 holds that turn until PATH exists; "agent-503-late: PATH" fails only once PATH exists, with no
 turn of its own, as a failure that lands while a person's turn runs; "agent-400" fails on a bad

@@ -2967,14 +2967,14 @@
     ],
     "new-tab.quick-model-menu#roomy-more-models": [],
     "new-tab.quick-model-menu#routes-account": [
-      "menu-fit:\"Claude Codeclaude-sr2Claude Code (work)C\"",
-      "menu-row:\"Claude Codeclaude-sr2Claude Code (work)C\" \"API key\"",
-      "menu-row:\"Claude Codeclaude-sr2Claude Code (work)C\" \"CLI login\"",
-      "menu-row:\"Claude Codeclaude-sr2Claude Code (work)C\" \"Claude Code (work)\"",
-      "menu-row:\"Claude Codeclaude-sr2Claude Code (work)C\" \"Claude Code\"",
-      "menu-row:\"Claude Codeclaude-sr2Claude Code (work)C\" \"Claude subscription\"",
-      "menu-row:\"Claude Codeclaude-sr2Claude Code (work)C\" \"Cmux\"",
-      "menu-row:\"Claude Codeclaude-sr2Claude Code (work)C\" \"claude-sr2\""
+      "menu-fit:\"Claude Codeclaude-poolClaude Code (work)C\"",
+      "menu-row:\"Claude Codeclaude-poolClaude Code (work)C\" \"API key\"",
+      "menu-row:\"Claude Codeclaude-poolClaude Code (work)C\" \"CLI login\"",
+      "menu-row:\"Claude Codeclaude-poolClaude Code (work)C\" \"Claude Code (work)\"",
+      "menu-row:\"Claude Codeclaude-poolClaude Code (work)C\" \"Claude Code\"",
+      "menu-row:\"Claude Codeclaude-poolClaude Code (work)C\" \"Claude subscription\"",
+      "menu-row:\"Claude Codeclaude-poolClaude Code (work)C\" \"Cmux\"",
+      "menu-row:\"Claude Codeclaude-poolClaude Code (work)C\" \"claude-pool\""
     ],
     "new-tab.quick-model-menu#routes-one-tab": [],
     "new-tab.quick-model-menu#short-more-models": [],

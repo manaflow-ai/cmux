@@ -90,10 +90,10 @@ pub struct Request {
     /// to first token.
     pub ttft_ms: Option<u64>,
     /// Claude Code's session id (`session_id` of its stream-json line):
-    /// the key the subrouter pins an account to (it reads Claude Code's
-    /// `X-Claude-Code-Session-Id`). The subrouter answers no account in its
+    /// the key the model pool pins an account to (it reads Claude Code's
+    /// `X-Claude-Code-Session-Id`). The model pool answers no account in its
     /// responses, so this id (with `id`, the upstream message id) is what
-    /// joins a request to the subrouter's session assignment and proxy log.
+    /// joins a request to the model pool's session assignment and proxy log.
     pub session: Option<String>,
 }
 

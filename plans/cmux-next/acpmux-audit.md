@@ -368,7 +368,7 @@ From tui-parity bench round 4, friction 6-10 (owner W5-S). CLI only; no daemon c
   field the record lacks is null, not dropped. `startedBy` is not added: the creator is
   `createdBy`, and `subsession.startedBy` is a sub-session's parent (flagged to the lead).
 - Guide: a complete private-daemon recipe (unset every `ACPMUX_*` and `CLAUDE_CODE_MESSAGING_*`,
-  an absolute acpmux path, `defaults claude prefer=claude-sr2,claude` for a new home).
+  an absolute acpmux path, `defaults claude prefer=claude-pool,claude` for a new home).
 
 ## Notice to PL-acpmux: the Chief reads an agent's ACPMUX_BIN wrapper (2026-11-09)
 

@@ -313,7 +313,7 @@ for (const [state, harness, word] of [
 
 for (const [title, harness, family] of [
   ["the catalog's Claude Code", "claude", "claude"],
-  ["a Claude profile the catalog does not map", "claude-sr2", "claude-sr2"],
+  ["a Claude profile the catalog does not map", "claude-pool", "claude-pool"],
 ] as const)
   describe(`Leo's started chat on ${title}`, () => {
     // A started chat's menu is the shared columns menu, rail and all (cmux#55750); the running
@@ -427,7 +427,7 @@ test("the Fast mode switch shows whether it is on", async () => {
 // on claude-opus-5-5, the same model, with an Effort row offering every level the session lists, so
 // a pick sent a level the profile said the model does not take.
 test("a model its profile declares with no effort levels shows no levels, though the session lists levels", async () => {
-  const { sent } = await mount({ harness: "claude-sr2", family: "claude-sr2", declared: { opus: { efforts: [] } } });
+  const { sent } = await mount({ harness: "claude-pool", family: "claude-pool", declared: { opus: { efforts: [] } } });
   await open();
   expect(levels().map(colName), "no level to pick").toEqual([]);
   expect(colChecked().map(colName), "the running model is still the checked row").toEqual(["Opus 5.5"]);
@@ -438,8 +438,8 @@ test("a model its profile declares with no effort levels shows no levels, though
 // The no-effort declaration must be scoped to the running model, not disable the whole profile.
 test("a sibling no-effort model does not hide Effort for the running model", async () => {
   await mount({
-    harness: "claude-sr2",
-    family: "claude-sr2",
+    harness: "claude-pool",
+    family: "claude-pool",
     model: "claude-fable-5-1",
     effort: "high",
     declared: { opus: { efforts: [] } },

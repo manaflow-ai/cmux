@@ -127,6 +127,6 @@ type TeamDetail = { team: { id: string; displayName: string;
 - `GET /api/billing/portal?scope=team&teamId=` and
   `POST /api/billing/subscription` with `teamId`: explicit, admin only.
 - `GET /api/billing/plan?teamId=` returns that team's status.
-- `GET /api/subrouter/teams` adds per team `planId`, `seats`, `role`,
+- `GET /api/model pool/teams` adds per team `planId`, `seats`, `role`,
   `canManageBilling`.
 - `/dashboard/billing` shows the dashboard-selected team.

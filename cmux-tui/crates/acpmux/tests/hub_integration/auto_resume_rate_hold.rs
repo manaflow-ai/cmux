@@ -1,6 +1,6 @@
 //! The account's rate limit holds the chat until its reset (`hub/rate_hold.rs`). Leo,
 //! 2026-11-17: "the old coord keeps running into these rate limit spirals" / "oh i mean not gh".
-//! claude-sr2-coord-old failed 207 of 400 turns on one 429: every message from another agent
+//! claude-pool-coord-old failed 207 of 400 turns on one 429: every message from another agent
 //! started a turn of its own, each resending a 323K context into the same limit.
 use super::*;
 
@@ -265,7 +265,7 @@ async fn a_retry_and_a_notice_start_no_turn_while_the_rate_limit_holds() {
     assert_eq!(row["queue"][0]["promptId"], "n-bg", "the notice waits in the queue: {row}");
 }
 
-/// Leo, 2026-11-18: "claude-sr2-coord fell into a weird "rate limited" loop again 429 and
+/// Leo, 2026-11-18: "claude-pool-coord fell into a weird "rate limited" loop again 429 and
 /// whatever". Six turns in a row that fail on the limit park the chat: its continuation waits,
 /// a message from another agent starts nothing, and the row says so. Leo, 2026-11-24: "didn't we
 /// build auto retries for this? why do they fail instead of waiting it out?": the park lifts
@@ -506,7 +506,7 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("acpmux-rate-hold-{name}-{}", uuid::Uuid::now_v7()))
 }
 
-/// Leo's Mac, 2026-11-18 06:50-07:00Z: claude-sr2-coord was held for a 429 when a NIGHTLY
+/// Leo's Mac, 2026-11-18 06:50-07:00Z: claude-pool-coord was held for a 429 when a NIGHTLY
 /// update restarted the daemon. The new daemon knew of no hold, and the chat failed 5 more
 /// turns on 429. The hold is in the chat's log: the next daemon holds it to the same deadline,
 /// the message that waited for the reset still waits, and the strikes carry over.
@@ -596,7 +596,7 @@ async fn agent_in(hub: &Arc<Hub>, sid: &str) -> TestClient {
     c
 }
 
-/// Leo, 2026-11-18: "claude-sr2-coord fell into a weird "rate limited" loop again 429 and
+/// Leo, 2026-11-18: "claude-pool-coord fell into a weird "rate limited" loop again 429 and
 /// whatever". A turn Claude Code starts itself (here for a background shell's notice) that fails
 /// on the limit is a strike and holds the chat, as a prompted turn's 429 does. Before, only a
 /// turn acpmux prompted counted: the chat stayed unheld and the queue's next turn went at once.

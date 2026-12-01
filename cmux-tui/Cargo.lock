@@ -1768,6 +1768,7 @@ name = "cmux-chief"
 version = "0.1.0"
 dependencies = [
  "cmux-conversation",
+ "cmux-upstream-error",
  "serde",
  "serde_json",
 ]
@@ -1905,6 +1906,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-cloud-disk",
  "cmux-lifeline",
+ "cmux-upstream-error",
  "serde",
  "serde_json",
  "unicode-segmentation",

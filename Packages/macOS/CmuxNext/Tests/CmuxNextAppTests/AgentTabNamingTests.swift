@@ -60,7 +60,7 @@ struct AgentTabNamingTests {
         for name in ["cloud-item-14", "dispatch-019a3f2e", "peer/review-42"] {
             #expect(AgentTurnStates.isOpaqueName(name), "\(name)")
         }
-        for name in ["drain-cx-b-cloud-ios", "fix-27310-crash", "tests", "claude-sr2", "facade-cleanup"] {
+        for name in ["drain-cx-b-cloud-ios", "fix-27310-crash", "tests", "claude-pool", "facade-cleanup"] {
             #expect(!AgentTurnStates.isOpaqueName(name), "\(name)")
         }
     }

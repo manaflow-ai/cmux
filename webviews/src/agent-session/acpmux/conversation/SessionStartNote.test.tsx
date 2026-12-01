@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture versions, models and paths, not shipped UI.
 // A Claude Code chat's session start note says what the chat runs on in one short line ("Claude
-// Code · Opus 5.5 · sr2", the whole of it on hover and a click), and nothing else: no line under it
+// Code · Opus 5.5 · pool", the whole of it on hover and a click), and nothing else: no line under it
 // explaining how the chat compacts (Leo 2026-10-21: the transcript holds events, not explainers;
 // each compaction shows as its own note when it happens).
 import { afterEach, expect, test } from "bun:test";
@@ -10,7 +10,7 @@ import { JSDOM } from "jsdom";
 import { translate } from "../i18n";
 import type { AcpmuxSessionStart } from "../model";
 import { SessionStartNote } from "./SessionStartNote";
-import { routeOf } from "./sessionStart";
+import { POOL_HARNESS, routeOf } from "./sessionStart";
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
@@ -76,8 +76,8 @@ const start = (harness: string): AcpmuxSessionStart => ({
 });
 
 test("the route follows the chat's harness", () => {
-  expect([routeOf("claude-sr2"), routeOf("claude-cr"), routeOf("claude"), routeOf(undefined)]).toEqual([
-    "sr2",
+  expect([routeOf(POOL_HARNESS), routeOf("claude-cr"), routeOf("claude"), routeOf(undefined)]).toEqual([
+    "pool",
     "own",
     "own",
     "own",
@@ -86,17 +86,17 @@ test("the route follows the chat's harness", () => {
 
 const facts = (container: HTMLElement) => container.querySelector(".cv-session-start .cv-tool__text")!.textContent;
 
-test("an sr2 chat says what it runs on in one short line, the whole of it on hover and on a click", async () => {
+test("an pool chat says what it runs on in one short line, the whole of it on hover and on a click", async () => {
   const container = installDom();
   resetTranscriptDisclosure();
-  await render(container, start("claude-sr2"));
+  await render(container, start(POOL_HARNESS));
   expect(facts(container)).toBe(
-    [translate("sessionStart.agent"), "Opus 5.5", translate("sessionStart.routeShort.sr2")].join(" · "),
+    [translate("sessionStart.agent"), "Opus 5.5", translate("sessionStart.routeShort.pool")].join(" · "),
   );
   const whole = [
     translate("sessionStart.claudeCode", { version: "2.1.303" }),
     "claude-opus-5-5",
-    translate("sessionStart.route.sr2"),
+    translate("sessionStart.route.pool"),
     "~/fun/cmux",
   ].join(" · ");
   const line = container.querySelector<HTMLButtonElement>(".cv-session-start")!;
@@ -110,10 +110,10 @@ test("an sr2 chat says what it runs on in one short line, the whole of it on hov
   expect(container.querySelector(".cv-session-start__detail")!.textContent).toBe(whole);
 });
 
-test("an sr2 chat's start is the one facts line: no compaction explainer, no Learn more, no dismiss", async () => {
+test("an pool chat's start is the one facts line: no compaction explainer, no Learn more, no dismiss", async () => {
   const container = installDom();
   resetTranscriptDisclosure();
-  await render(container, start("claude-sr2"));
+  await render(container, start(POOL_HARNESS));
   const wrapper = container.firstElementChild!;
   expect(wrapper.children).toHaveLength(1);
   expect(wrapper.firstElementChild!.classList.contains("cv-session-start")).toBe(true);

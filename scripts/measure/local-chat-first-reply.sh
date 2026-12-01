@@ -7,7 +7,7 @@
 #     --script scripts/measure/local-chat-first-reply.sh --ref <feat-cmux-next sha> \
 #     --arg=base_url=http://100.120.48.119:4016 [--arg=build=SHA] [--arg=rounds=5] [--arg=model=claude-haiku-5-5] \
 #     [--arg=claude=2.1.325] --artifact artifacts/local-chat-first-reply.json --timeout 5400
-# base_url= is a Claude route that needs no credential (a router that signs requests itself, SR2): Claude Code gets
+# base_url= is a Claude route that needs no credential (a router that signs requests itself, pool): Claude Code gets
 # only that base URL and a placeholder key, so no credential reaches the worker (as chief-latency.sh).
 # build=SHA builds the app at SHA (a pull request's head) with that commit's own reload.sh (app-at-commit.sh); without
 # it, this checkout's. The bench configuration: Release optimization with the debug.* control methods kept.
@@ -38,7 +38,7 @@ trap 'measure_remove_scratch "$out"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 echo "LOCAL-CHAT-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) cores=$(sysctl -n hw.ncpu) macos=$(sw_vers -productVersion) harness_rev=$(git rev-parse HEAD) build=${build:-harness} model=$model rounds=$rounds"
-curl -fsS -m 10 -o /dev/null "$base_url/_subrouter/ready" || { echo "local-chat-first-reply: the route $base_url is not reachable from this worker" >&2; exit 1; }
+curl -fsS -m 10 -o /dev/null "$base_url/_pool/ready" || { echo "local-chat-first-reply: the route $base_url is not reachable from this worker" >&2; exit 1; }
 # Ready says nothing about Claude: one tiny real request, else stop before the build.
 python3 -I Native/OptChat/optchat-chief/measure/first_turn_cost.py probe --url "$base_url" \
   || { echo "local-chat-first-reply: the route $base_url does not answer Claude requests" >&2; exit 1; }

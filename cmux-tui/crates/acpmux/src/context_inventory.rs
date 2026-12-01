@@ -625,7 +625,7 @@ pub fn guidance_part_on(text: String, channel: &str) -> ContextPart {
 }
 
 /// The family whose own instruction files a profile reads: a Claude Code
-/// profile under its own family name (`claude-sr2`) still reads `CLAUDE.md`.
+/// profile under its own family name (`claude-pool`) still reads `CLAUDE.md`.
 pub fn family_for_folder(cfg: &Config, harness: &str) -> String {
     cfg.harnesses
         .get(harness)

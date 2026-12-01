@@ -52,7 +52,7 @@ def main():
         out({"value": {}})
     if a[:2] == ["workspace", "create"]:
         argv = a[a.index("--") + 1:] if "--" in a else []
-        prompt = argv[-1] if len(argv) > 2 else ""  # "sr2 claude PROMPT"
+        prompt = argv[-1] if len(argv) > 2 else ""  # "the pool launcher PROMPT"
         term = "term_" + uuid.uuid4().hex[:12]
         fifo = os.path.join(DIR, term + ".in")
         os.mkfifo(fifo)

@@ -2,19 +2,25 @@ use super::explains_exit;
 
 #[test]
 fn a_wrapper_exit_line_does_not_hide_the_real_error() {
-    let tail = ["No conversation found with session ID: e140627e", "subrouter: exit status 1"];
+    let tail = ["No conversation found with session ID: e140627e", "model pool: exit status 1"];
     let last = tail.iter().rev().map(|l| l.trim()).find(|l| explains_exit(l));
     assert_eq!(last, Some("No conversation found with session ID: e140627e"));
 }
 
-/// acp-chief-issues.md #3: sr2 prints its route banner at every start; a
+/// acp-chief-issues.md #3: pool prints its route banner at every start; a
 /// start that died after it must quote the real error, never the banner.
 #[test]
-fn the_sr2_route_banner_does_not_explain_the_exit() {
+fn the_pool_route_banner_does_not_explain_the_exit() {
     let tail = [
         "claude2: read rotation: context deadline exceeded",
-        "sr2 route: profile settings name http://127.0.0.1:1; managed settings override it with the sr2 gateway",
-        "sr2 route: gateway http://sr2-gateway.tail137216.ts.net:4016",
+        concat!(
+            cmux_upstream_error::pool_launcher!(),
+            " route: profile settings name http://127.0.0.1:1; managed settings override it with the pool gateway"
+        ),
+        concat!(
+            cmux_upstream_error::pool_launcher!(),
+            " route: gateway http://pool-gateway.example:4016"
+        ),
     ];
     let last = tail.iter().rev().map(|l| l.trim()).find(|l| explains_exit(l));
     assert_eq!(last, Some("claude2: read rotation: context deadline exceeded"));
@@ -35,7 +41,7 @@ fn an_exit_after_a_429_is_classed_rate_limit_with_its_line() {
     use super::{ExitLine, exit_cause, exited_data};
     let tail = [
         "API Error: Request rejected (429) · This request would exceed your account's rate limit",
-        "subrouter: exit status 1",
+        "model pool: exit status 1",
     ];
     let mut heard = ExitLine::default();
     tail.iter().for_each(|l| heard.heard(l));
@@ -61,7 +67,7 @@ fn an_earlier_turns_429_does_not_class_a_clean_idle_exit_rate_limit() {
         "API Error: Request rejected (429) · This request would exceed your account's rate limit";
     let mut last = ExitLine::default();
     last.heard(line);
-    last.heard("subrouter: exit status 1");
+    last.heard("model pool: exit status 1");
     last.turn_ended_well();
     let data = exited_data(Some(0), last.take().as_deref());
     assert_eq!(data, serde_json::json!({"code": 0, "reason": "agent_exited"}));

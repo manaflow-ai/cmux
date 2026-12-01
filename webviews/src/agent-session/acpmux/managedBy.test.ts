@@ -30,8 +30,8 @@ test("a bare optchat-chief parent counts; another app's mux.parent does not", ()
 });
 
 test("a sub-session is managed by the chat that started it, by that chat's title", () => {
-  const sessions = [entry("coord", { title: "claude-sr2-coord" }), entry("lane", { startedBy: "coord" })];
-  expect(managedBy("lane", sessions)).toMatchObject({ kind: "agent", name: "claude-sr2-coord", sessionId: "coord" });
+  const sessions = [entry("coord", { title: "claude-pool-coord" }), entry("lane", { startedBy: "coord" })];
+  expect(managedBy("lane", sessions)).toMatchObject({ kind: "agent", name: "claude-pool-coord", sessionId: "coord" });
 });
 
 test("a chat another agent made is managed by that agent's chat", () => {
@@ -71,10 +71,10 @@ test("a corrupt store reads as nothing taken over", () => {
 // there too often"): its newest prompt is the manager's follow-up from the last ten minutes.
 const now = Date.UTC(2026, 10, 3, 0, 5);
 const ago = (minutes: number) => now - minutes * 60_000;
-const coord = { kind: "agent", name: "claude-sr2-coord", sessionId: "coord", signs: ["claude-sr2-coord"] } as const;
+const coord = { kind: "agent", name: "claude-pool-coord", sessionId: "coord", signs: ["claude-pool-coord"] } as const;
 const fromCoord = {
   kind: "message",
-  message: { name: "claude-sr2-coord", sessionId: "coord", text: "go", raw: "go" },
+  message: { name: "claude-pool-coord", sessionId: "coord", text: "go", raw: "go" },
 } as const;
 const person = (at: number): PromptRow => ({ kind: "user", at });
 const coordSays = (at: number): PromptRow => ({ kind: "user", at, incoming: fromCoord });
@@ -142,7 +142,7 @@ test("a sender named only by its chat's name still counts as the manager", () =>
   const named: PromptRow = {
     kind: "user",
     at: ago(1),
-    incoming: { kind: "message", message: { name: "claude-sr2-coord", text: "", raw: "" } },
+    incoming: { kind: "message", message: { name: "claude-pool-coord", text: "", raw: "" } },
   };
   expect(shown(coord, [coordSays(ago(30)), named])).toBe(true);
 });

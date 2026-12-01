@@ -20,7 +20,7 @@ import Testing
         let model = SidebarModel(sections: [
             SidebarUniformRowSpacingTests.pinnedBlock(),
             CmuxNextSidebar.SidebarSection(kind: .machine(machine), nodes: [
-                .workspace(SidebarWorkspace(id: busy, title: "subrouter 2", activity: .success)),
+                .workspace(SidebarWorkspace(id: busy, title: "pool 2", activity: .success)),
             ]),
         ], activeWorkspaceID: nil)
         model.layout = SidebarLayoutDocument(sections: [

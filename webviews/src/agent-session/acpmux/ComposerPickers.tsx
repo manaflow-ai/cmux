@@ -302,7 +302,7 @@ export function ComposerPickers({
   const cloudSwitch = onCloud && locked && !forks;
   // On Cloud, never this Mac's list: no listed machine agents leaves the picker empty.
   const legacyCloud = onCloud && !cloudServed;
-  // A Cloud picker lists only the Cloud machine's agents; this Mac's launch profiles (claude-sr2) stay out, served or not (cmux#66503).
+  // A Cloud picker lists only the Cloud machine's agents; this Mac's launch profiles (claude-pool) stay out, served or not (cmux#66503).
   const pickerEntries = legacyCloud
     ? cloudPickerEntries(allEntries)
     : onCloud && cloudServed
@@ -383,7 +383,7 @@ export function ComposerPickers({
   );
   const catalogModel = ownRow ?? kinRows().find((row) => row !== undefined);
   // Levels and the agent's "default" come from this chat's own model row, else its release's row (Leo 2026-10-22: "this should just show the effort
-  // too right? and then the effort tells you what you're already currrently on?"). A profile's probed row (a claude-sr2 chat's Opus 5.5) names the model but no level; the release's row does.
+  // too right? and then the effort tells you what you're already currrently on?"). A profile's probed row (a claude-pool chat's Opus 5.5) names the model but no level; the release's row does.
   // An alias ("opus") is not a release: it depends on the installed harness, so another profile's row never lends levels. Its release is what its own row names, else acpmux's row, else what the session's model option reports (Claude Code's `opus` running claude-opus-5-5), once no switch or pick is in flight. A release is an id the catalog lists as a model; unknown, the button names no level.
   const { catalog: modelCatalog } = useModelCatalogState();
   const isRelease = (id: string | undefined): id is string => {

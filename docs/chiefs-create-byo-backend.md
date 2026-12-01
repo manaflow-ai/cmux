@@ -58,7 +58,7 @@ compactor and speed fields stay), which the brain reads at each turn start, so
 for the default Chief, `<home>/c/<last 8 of id>` for the others.
 
 A harness is any acpmux harness id: the built-ins (`claude` = the person's
-own Claude CLI, `codex`, `claude-sr2`, `opencode`, `unii`, ...) and the
+own Claude CLI, `codex`, `claude-pool`, `opencode`, `unii`, ...) and the
 person's own (`cmux harness add`). Bring your own:
 
 - an ACP agent command: `_acpmux/harness/add {id, displayName, command, args,

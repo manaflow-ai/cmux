@@ -129,21 +129,21 @@ fn w5s_only_a_mode_that_runs_everything_unasked_drops_the_asking_note() {
         assert!(note.contains("does not hold here"), "{harness} {mode}: {note}");
     }
     // A launcher profile of its own family that runs Claude Code has Claude Code's modes.
-    let sr2 = json!({"harness": "claude-sr2", "family": "claude-sr2", "policy": null,
+    let pool = json!({"harness": "claude-pool", "family": "claude-pool", "policy": null,
                      "agentInfo": {"name": crate::claude_stdio::AGENT_NAME},
                      "enforcement": {"policy": "ask"},
                      "modes": {"currentModeId": "bypassPermissions", "availableModes": []}});
-    let note = app_allow_note(&sr2, "alpha").expect("a note");
+    let note = app_allow_note(&pool, "alpha").expect("a note");
     assert!(note.contains("does not hold here"), "{note}");
 }
 
-/// Review 3 of #39057: a Codex launcher with a family of its own (`codex-sr2`, whose agent is
+/// Review 3 of #39057: a Codex launcher with a family of its own (`codex-pool`, whose agent is
 /// codex-acp) in `agent-full-access` runs everything as Codex does, so the note says the
 /// default does not hold; its `agent` still asks.
 #[test]
 fn w5s_a_codex_launcher_in_full_access_gets_the_bypass_note() {
     let info = |mode: &str| {
-        json!({"harness": "codex-sr2", "family": "codex-sr2", "policy": null,
+        json!({"harness": "codex-pool", "family": "codex-pool", "policy": null,
                "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex"},
                "enforcement": {"policy": "ask"},
                "modes": {"currentModeId": mode, "availableModes": []}})

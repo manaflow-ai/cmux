@@ -422,7 +422,7 @@ impl Drop for ReaperClaim<'_> {
     }
 }
 
-/// The spawn env a pool key hashes: all of it but the sr2 person mark (`sr2_priority::mark`),
+/// The spawn env a pool key hashes: all of it but the pool person mark (`pool_person::mark`),
 /// which says who made the chat, not what the agent runs. Every entry starts as the person's
 /// (`pool_spec_in`), and only the person's chats take a pooled Claude Code, the one harness the
 /// mark changes (`lifecycle.rs` `shaped`). Hashed whole, a chat whose creator was not drafted
@@ -432,7 +432,7 @@ pub(super) fn key_env(
     env: &std::collections::BTreeMap<String, String>,
 ) -> std::collections::BTreeMap<&str, &str> {
     env.iter()
-        .filter(|(k, _)| k.as_str() != crate::sr2_priority::PERSON_ENV)
+        .filter(|(k, _)| k.as_str() != crate::pool_person::PERSON_ENV)
         // The session manifest's markers are the session's, not its launch's (`session_manifest.rs`).
         .filter(|(k, _)| {
             k.as_str() != crate::session_manifest::RECORDED_ENV
@@ -668,7 +668,7 @@ impl Hub {
         draft.session_env = shape.claude_auth.clone();
         // The pool is the person's (an agent's create warms nothing, `lifecycle.rs`; a pooled
         // Claude Code starts for the person, `start.rs`): an entry starts as a person's chat
-        // would, so its agent asks sr2 for the person's reserve (`sr2_priority::mark`) like the
+        // would, so its agent asks pool for the person's reserve (`pool_person::mark`) like the
         // chat that takes it. Drafted with no creator, it ran without, and its key (which hashed
         // the mark, `key_env`) never matched a person's chat.
         draft.created_by = Some(crate::store::CreatedBy {

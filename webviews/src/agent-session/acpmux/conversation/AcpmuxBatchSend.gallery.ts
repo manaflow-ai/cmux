@@ -125,7 +125,7 @@ const ALL = [FUNCTION_BATCH, LOOP_BATCH, CHAIN, MCP_BATCH];
 /// line, "Sent 8 messages · and 1 more command", not 8 rows each saying "and 1 more command".
 const EIGHT = ["ux-a", "ux-b", "ci-c", "ci-d", "cloud-e", "cloud-f", "perf-g", "perf-h"];
 const LOOP_EIGHT = bash(
-  `for s in ${EIGHT.join(" ")}; do acpmux send --no-wait "$s" "From claude-sr2-coord: the broker merges directly now; land your reviewed heads."; done; agent-memory remember "broker merges directly"`,
+  `for s in ${EIGHT.join(" ")}; do acpmux send --no-wait "$s" "From claude-pool-coord: the broker merges directly now; land your reviewed heads."; done; agent-memory remember "broker merges directly"`,
   "Tell the eight lanes the broker merges directly",
   "completed",
   Array(8).fill("queued").join("\n"),

@@ -61,7 +61,7 @@
 //!    load 217 on 15 cores) that read failed (`native_root_error_count=1`), the connect failed
 //!    `invalid peer certificate: UnknownIssuer` and a turn waited on its startup prewarm for
 //!    minutes: first token 167 s at background class, 3.4 s at normal, same `codex app-server`,
-//!    same minutes. An in-app Codex chat read as ready and never answered. `sr2 claude` relays
+//!    same minutes. An in-app Codex chat read as ready and never answered. `the pool launcher` relays
 //!    Claude Code's stdin and stdout, so at background class on a busy Mac (2026-11-08, load 450 on 15 cores)
 //!    what Claude Code wrote reached acpmux 6.5 s late at the median and 54 s at p90, against
 //!    0.1 s at p90 for the relays moved back to normal class in the same minutes. A tool call
@@ -71,10 +71,10 @@
 //! 4. A start that misses its deadline says what its harness was doing ([`HarnessSeen`]): alive or
 //!    not, its class and priority, how long it ran, its CPU time and its threads on a CPU.
 //! 5. What a harness did is read over its whole process tree, never its first process alone: a
-//!    launcher (`sr2 claude`) does nothing itself while the agent it started does the work. And a
+//!    launcher (`the pool launcher`) does nothing itself while the agent it started does the work. And a
 //!    page-in is work: on 2026-11-04 (swap 26.8 of 27.6 GB full, about 60 `git fetch` processes
 //!    of 0.5 to 1.5 GB each) every Chief start failed at 90 s with "0.1 s of CPU, 0 of 12 threads
-//!    running", read off the `sr2` launcher, while its `claude` was in uninterruptible page-in
+//!    running", read off the `pool` launcher, while its `claude` was in uninterruptible page-in
 //!    waits (ps state `U`, 24 MB resident after 14 minutes). Such a harness is slow, not hung.
 //!    The cost: any process of the tree that works (an MCP server's timer) keeps a hung harness
 //!    counted as working, so that case falls to its caller's longer bound (Chief's start ceiling,
@@ -333,12 +333,12 @@ pub struct HarnessState {
     /// Pages it read in from disk or swap: the work a harness does while memory is short and
     /// every thread waits on a page.
     pub pageins: u64,
-    /// Its own program name (`sr2`, `claude`), so an error says which process it read.
+    /// Its own program name (`pool`, `claude`), so an error says which process it read.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// The earliest-started process it still has, if any: for a launcher (`sr2 claude`) usually
+    /// The earliest-started process it still has, if any: for a launcher (`the pool launcher`) usually
     /// its agent. An error names it, so a start that stalled before the launcher started its agent
-    /// reads apart from one whose agent is slow (#36028: the stall was in `claude`, after `sr2`
+    /// reads apart from one whose agent is slow (#36028: the stall was in `claude`, after `pool`
     /// started it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_child: Option<ChildSeen>,
@@ -355,7 +355,7 @@ pub struct ChildSeen {
 }
 
 /// The CPU time a harness must use in a [`WORK_WINDOW`] to count as working: an idle launcher's
-/// runtime spends some on its own. An `sr2` waiting on a stopped `claude` used 0.6 ms per 10 s
+/// runtime spends some on its own. An `pool` waiting on a stopped `claude` used 0.6 ms per 10 s
 /// (2026-11-05, #36028), so "any change" kept a harness that did nothing counted as working and its
 /// start never ended. A harness short of memory still reads pages in, and one short of CPU has a
 /// thread ready, so neither needs this budget to count as working.

@@ -2,21 +2,21 @@ use super::*;
 
 #[test]
 fn a_key_names_a_sub_session_by_its_last_segments_only() {
-    assert!(ends_with_segments("claude-sr2/mac-ci-3", "mac-ci-3"));
-    assert!(ends_with_segments("a/claude-sr2/mac-ci-3", "claude-sr2/mac-ci-3"));
-    assert!(!ends_with_segments("claude-sr2/mac-ci-3", "ci-3"), "not a segment boundary");
+    assert!(ends_with_segments("claude-pool/mac-ci-3", "mac-ci-3"));
+    assert!(ends_with_segments("a/claude-pool/mac-ci-3", "claude-pool/mac-ci-3"));
+    assert!(!ends_with_segments("claude-pool/mac-ci-3", "ci-3"), "not a segment boundary");
     assert!(!ends_with_segments("mac-ci-3", "mac-ci-3"), "the whole name is the exact match");
-    assert!(!ends_with_segments("claude-sr2/mac-ci-3", ""));
-    assert!(!ends_with_segments("claude-sr2/mac-ci-3", "/mac-ci-3"));
+    assert!(!ends_with_segments("claude-pool/mac-ci-3", ""));
+    assert!(!ends_with_segments("claude-pool/mac-ci-3", "/mac-ci-3"));
 }
 
 #[test]
 fn candidates_put_segment_matches_first_and_list_each_once() {
     let names =
-        ["mac-ci-30", "x/mac-ci-3-old", "claude-sr2/mac-ci-3", "other", "claude-sr2/mac-ci-3"];
+        ["mac-ci-30", "x/mac-ci-3-old", "claude-pool/mac-ci-3", "other", "claude-pool/mac-ci-3"];
     assert_eq!(
         candidates(names, "MAC-CI-3"),
-        ["claude-sr2/mac-ci-3", "mac-ci-30", "x/mac-ci-3-old"],
+        ["claude-pool/mac-ci-3", "mac-ci-30", "x/mac-ci-3-old"],
     );
     assert!(candidates(names, "").is_empty());
 }

@@ -64,7 +64,7 @@ pub struct ProfileSources {
     pub user_dir: Option<PathBuf>,
     /// The person's folder (`~/.config/cmux/harnesses`, `cmux-next` on macOS) when a DEV build keeps
     /// `user_dir` in its own acpmux home: read below `user_dir`, never written,
-    /// so a DEV build offers the person's own harnesses (`claude-sr2`) without
+    /// so a DEV build offers the person's own harnesses (`claude-pool`) without
     /// putting its test profiles in front of shipped builds.
     pub person_dir: Option<PathBuf>,
     /// cmux-next.json (its `agents.harnesses` object).
@@ -136,7 +136,7 @@ impl ProfileSources {
 /// every shipped build's model picker (hq#2569 item 11: a fake agent "P"
 /// with models m1 and m2 in cmux NEXT). A DEV build never writes it; it still
 /// reads it below its own folder ([`ProfileSources::person_dir`]), or the
-/// person's harnesses (issue 46025: "Claude Code (sr2 internal)") vanish from
+/// person's harnesses (issue 46025: "Claude Code (pool internal)") vanish from
 /// every DEV build's picker.
 pub fn build_harness_dir(home: &Path, root: &Path) -> Option<PathBuf> {
     use cmux_agent_pane_policy::build_identity::{BuildIdentity, BuildKind};

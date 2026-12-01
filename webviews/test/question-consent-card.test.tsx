@@ -56,7 +56,7 @@ const folderTrust: AgentQuestion = {
     {
       id: "q0",
       header: "Folder trust",
-      prompt: "update-toggle wants to work in /private/tmp/claude-sr2/lanes. Do you trust this folder?",
+      prompt: "update-toggle wants to work in /private/tmp/claude-pool/lanes. Do you trust this folder?",
       options: [
         { id: "trust", label: "Trust folder", detail: "cmux stops asking about this folder." },
         { id: "not_now", label: "Not now", detail: "The sub-session does not start." },

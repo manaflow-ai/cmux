@@ -8,18 +8,18 @@ fn run(pairs: &[(&str, &str)]) -> Option<String> {
 }
 
 #[test]
-fn sr2_route_gets_labels_and_keeps_other_lines() {
+fn pool_route_gets_labels_and_keeps_other_lines() {
     let got = run(&[
-        ("ANTHROPIC_BASE_URL", "http://sr2-gateway.tail137216.ts.net:4016"),
+        ("ANTHROPIC_BASE_URL", "http://pool-gateway.example:4016"),
         ("ACPMUX_SESSION_NAME", "optchat-sub-2e448bc2-a444"),
         ("ACPMUX_SESSION_ID", "01a161cb-7203-77c0-87b4-ee37fce53896"),
         ("CMUX_WORKSPACE_ID", "F524F024-9AF5-4DD6-BE7E-1DF1DA620B87"),
-        (HEADERS_ENV, "X-Subrouter-Session: optchat-a-turn\nx-cmux-agent-id: old"),
+        (HEADERS_ENV, "X-Cmux-Pool-Session: optchat-a-turn\nx-cmux-agent-id: old"),
     ]);
     assert_eq!(
         got.as_deref(),
         Some(
-            "X-Subrouter-Session: optchat-a-turn\nX-Cmux-Agent-Id: optchat-sub-2e448bc2-a444\nX-Cmux-Workspace-Id: F524F024-9AF5-4DD6-BE7E-1DF1DA620B87\nX-Cmux-Session: 01a161cb-7203-77c0-87b4-ee37fce53896"
+            "X-Cmux-Pool-Session: optchat-a-turn\nX-Cmux-Agent-Id: optchat-sub-2e448bc2-a444\nX-Cmux-Workspace-Id: F524F024-9AF5-4DD6-BE7E-1DF1DA620B87\nX-Cmux-Session: 01a161cb-7203-77c0-87b4-ee37fce53896"
         )
     );
 }
@@ -40,7 +40,7 @@ fn other_routes_and_off_switch_get_nothing() {
 #[test]
 fn a_value_never_adds_a_header_line() {
     let got = run(&[
-        ("ANTHROPIC_BASE_URL", "http://sr2-gateway:4016/"),
+        ("ANTHROPIC_BASE_URL", "http://pool-gateway:4016/"),
         ("ACPMUX_SESSION_NAME", "a b\nX-Evil: 1"),
     ])
     .unwrap();
@@ -49,15 +49,15 @@ fn a_value_never_adds_a_header_line() {
 
 #[test]
 fn gateway_detection() {
-    assert!(is_sr2_gateway("http://sr2-gateway.tail137216.ts.net:4016"));
-    assert!(is_sr2_gateway("http://100.89.1.2:4016/v1"));
-    assert!(!is_sr2_gateway("https://api.anthropic.com"));
-    assert!(!is_sr2_gateway("http://127.0.0.1:1"));
-    assert!(!is_sr2_gateway("http://cmux-lawrences-mac-mini:31415"));
+    assert!(is_pool_gateway("http://pool-gateway.example:4016"));
+    assert!(is_pool_gateway("http://100.89.1.2:4016/v1"));
+    assert!(!is_pool_gateway("https://api.anthropic.com"));
+    assert!(!is_pool_gateway("http://127.0.0.1:1"));
+    assert!(!is_pool_gateway("http://cmux-lawrences-mac-mini:31415"));
     // The lane VM's model front relays only to the gateway.
-    assert!(is_sr2_gateway("http://127.0.0.1:4026"));
-    assert!(is_sr2_gateway("http://localhost:4026/"));
-    assert!(!is_sr2_gateway("http://10.0.0.5:4026"));
+    assert!(is_pool_gateway("http://127.0.0.1:4026"));
+    assert!(is_pool_gateway("http://localhost:4026/"));
+    assert!(!is_pool_gateway("http://10.0.0.5:4026"));
 }
 
 #[test]
@@ -66,12 +66,12 @@ fn a_lane_behind_the_model_front_gets_labels() {
         ("ANTHROPIC_BASE_URL", "http://127.0.0.1:4026"),
         ("ACPMUX_SESSION_NAME", "ci-v2-borg-lead"),
         ("ACPMUX_SESSION_ID", "01a1fdec-5746-73df-9422-d0f5528288d5"),
-        (HEADERS_ENV, "X-Subrouter-Priority: background"),
+        (HEADERS_ENV, "X-Cmux-Pool-Priority: background"),
     ]);
     assert_eq!(
         got.as_deref(),
         Some(
-            "X-Subrouter-Priority: background\nX-Cmux-Agent-Id: ci-v2-borg-lead\nX-Cmux-Session: 01a1fdec-5746-73df-9422-d0f5528288d5"
+            "X-Cmux-Pool-Priority: background\nX-Cmux-Agent-Id: ci-v2-borg-lead\nX-Cmux-Session: 01a1fdec-5746-73df-9422-d0f5528288d5"
         )
     );
 }

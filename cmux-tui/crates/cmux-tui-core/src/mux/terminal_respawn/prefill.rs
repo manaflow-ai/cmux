@@ -7,7 +7,7 @@
 //! - else an agent session whose harness is known resumes, started as it was
 //!   (its launcher, flags and account directory, `relaunch_store::agent_launch`):
 //!   `CLAUDE_CONFIG_DIR=<dir> claude --resume <id> <flags>`,
-//!   `sr2 claude --resume <id> <flags>` for one a launcher started,
+//!   `the pool launcher --resume <id> <flags>` for one a launcher started,
 //!   `CODEX_HOME=<dir> codex resume <id> <flags>` or
 //!   `muse resume <id> <flags>`. It runs (Return after it), with the flags
 //!   the person started it with, approvals included: a restored agent
@@ -257,7 +257,7 @@ fn agent_resume(record: &StoredRelaunch) -> Option<String> {
 
 /// The resume command of a known harness, with how its CLI was started
 /// (`launch`): the account directory as a variable before it, its launcher
-/// words (`sr2`) before the harness's name, the flags around the resume
+/// words (`pool`) before the harness's name, the flags around the resume
 /// words as each CLI takes them.
 pub(in crate::mux) fn resume_command(
     harness: &str,
@@ -268,7 +268,7 @@ pub(in crate::mux) fn resume_command(
         return None;
     }
     let flags = launch.map(|launch| launch.args.clone()).unwrap_or_default();
-    // A launcher that started the CLI by name (`sr2 claude`) starts it again.
+    // A launcher that started the CLI by name (`the pool launcher`) starts it again.
     let mut argv = launch.map(|launch| launch.wrapper.clone()).unwrap_or_default();
     argv.push(harness.to_string());
     match harness {

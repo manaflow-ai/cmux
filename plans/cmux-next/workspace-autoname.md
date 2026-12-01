@@ -28,7 +28,7 @@ Incognito pages are never included. The prompt is capped at about 1 KB.
 ## Model call (app)
 
 `POST http://127.0.0.1:31415/v1/messages` (the local account gateway `sr` pool) with
-`x-subrouter-agent: claude` and a Haiku-class model, `max_tokens` 16, 20 s timeout.
+`pool_wire::AGENT_HEADER: claude` and a Haiku-class model, `max_tokens` 16, 20 s timeout.
 If `sr` is not listening, fall back to `claude -p --model haiku` (the classic
 cmux path) as a one-shot process. With neither available, nothing runs. Event
 driven only; no polling. The same namer titles untitled acpmux Claude chats

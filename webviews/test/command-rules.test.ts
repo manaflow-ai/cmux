@@ -227,7 +227,7 @@ describe("the cmux-fleet preset", () => {
         "cmux-ci",
       ],
       [
-        "cmux-ci run --key sr2c-ctx-34769-$(date +%s) --class light --script x.sh --ref abc",
+        "cmux-ci run --key poolc-ctx-34769-$(date +%s) --class light --script x.sh --ref abc",
         "Fleet run for #34769",
         "cmux-ci",
       ],

@@ -633,10 +633,10 @@ async function main() {
   const firedFmt = await post(`/admin/scheduled/fire?conversation=group&id=${fmtSched.id}`);
   const firedMsg = (await sc.call("history", { beforeSeq: null, limit: 20 })).messages.find((m: any) => m.id === firedFmt.messageId);
   check(firedMsg?.mentions?.[0]?.participantId === "leo" && firedMsg?.textRuns?.[0]?.styles?.[0] === "bold" && firedMsg?.effect === "gentle", "a fired scheduled message carries them");
-  const sr2 = (await sc.call("scheduleSend", { clientMessageId: `r-${crypto.randomUUID()}`, text: "x", scheduledAt: Date.now() + 3600_000 })).scheduled;
+  const pool = (await sc.call("scheduleSend", { clientMessageId: `r-${crypto.randomUUID()}`, text: "x", scheduledAt: Date.now() + 3600_000 })).scheduled;
   const state = await fetch(base + "/admin/state").then((x) => x.json());
   check(state.conversations.group.scheduled >= 1, "/admin/state counts scheduled messages");
-  await sc.call("cancelScheduled", { id: sr2.id });
+  await sc.call("cancelScheduled", { id: pool.id });
   sc.close();
   await post("/admin/knobs", { failRate: savedKnobs.failRate, scheduledFailRate: savedKnobs.scheduledFailRate });
   console.log("new message: contacts, lookup, create");

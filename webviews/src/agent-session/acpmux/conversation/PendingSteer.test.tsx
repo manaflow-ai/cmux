@@ -255,13 +255,13 @@ test("a steer read before it was drawn has no Send now or X", async () => {
 });
 
 // Leo, 2026-10-24: "where's the, like, X button? All I see is the send now". His Claude chats run
-// a Claude Code profile under its own family name (claude-sr2). Only acpmux's Claude Code adapter
+// a Claude Code profile under its own family name (claude-pool). Only acpmux's Claude Code adapter
 // takes a steer back, and `backgroundsWork` marks a chat that runs it; other agents steer too.
 test("the X is offered in every Claude Code chat, whatever its family is named, and nowhere else", () => {
-  const sr2 = { harness: "claude-sr2", family: "claude-sr2", steering: true, backgroundsWork: true };
+  const pool = { harness: "claude-pool", family: "claude-pool", steering: true, backgroundsWork: true };
   const claude = { harness: "claude", family: "claude", steering: true, backgroundsWork: true };
   const codex = { harness: "codex", family: "codex", steering: true, backgroundsWork: false };
-  expect(takesSteersBack(sr2, true)).toBe(true);
+  expect(takesSteersBack(pool, true)).toBe(true);
   expect(takesSteersBack(claude, true)).toBe(true);
   expect(takesSteersBack(codex, true)).toBe(false);
   expect(takesSteersBack(claude, false)).toBe(false);

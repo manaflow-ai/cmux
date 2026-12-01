@@ -5,7 +5,7 @@ use optchat_chief::gateway::{GatewayEvent, GatewayFallback, GatewayHealth, Gatew
 #[test]
 fn refusals_share_threshold_backoff_and_one_notice() {
     let health = GatewayHealth::new(
-        "sr2-gateway.tail137216.ts.net:4016",
+        "pool-gateway.example:4016",
         3,
         GatewayFallback::Harness("codex".into()),
     );
@@ -42,7 +42,7 @@ fn refusals_share_threshold_backoff_and_one_notice() {
 
 #[test]
 fn a_healthy_probe_switches_new_work_back_to_the_gateway() {
-    let health = GatewayHealth::new("sr2:4016", 2, GatewayFallback::DirectAnthropic);
+    let health = GatewayHealth::new("pool:4016", 2, GatewayFallback::DirectAnthropic);
     health.record_refusal("a1", "connection refused");
     health.record_refusal("a2", "connection refused");
     assert_eq!(health.route(), GatewayRoute::DirectAnthropic);
@@ -54,7 +54,7 @@ fn a_healthy_probe_switches_new_work_back_to_the_gateway() {
 
 #[test]
 fn one_session_retry_does_not_count_as_a_gateway_wide_outage() {
-    let health = GatewayHealth::new("sr2:4016", 3, GatewayFallback::Harness("codex".into()));
+    let health = GatewayHealth::new("pool:4016", 3, GatewayFallback::Harness("codex".into()));
 
     for _ in 0..3 {
         health.record_refusal("same-session", "connection refused");

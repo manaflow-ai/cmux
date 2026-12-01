@@ -9,17 +9,17 @@ const sha = (v: string) => createHash("sha256").update(v).digest("hex");
 // Leo, 2026-11-30: "id rather we just remove all the true calls to models cuz we've basically got a handle on what
 // kinds of tools and folders they expect at this point".
 describe("cloud-claude-matrix: no row calls a real model", () => {
-  test("every row's journey runs the model stub; sr2 passes no login", () => {
+  test("every row's journey runs the model stub; pool passes no login", () => {
     for (const auth of AUTHS) {
       const args = rowJourneyArgs(auth, "sonnet", "prod", ["--chat-timeout", "300"]);
       expect(args.slice(args.indexOf("--model"), args.indexOf("--model") + 2)).toEqual(["--model", "stub"]);
       expect(args).toContain("claude/claude-sonnet-5-5");
-      expect(args.includes("--stub-login")).toBe(auth === "sr2");
+      expect(args.includes("--stub-login")).toBe(auth === "pool");
     }
   });
 
-  test("sr2 and subscription run without any secret; api-key and team-key skip on a missing leg, not a missing key", () => {
-    expect(authBlocker("sr2")).toBeNull();
+  test("pool and subscription run without any secret; api-key and team-key skip on a missing leg, not a missing key", () => {
+    expect(authBlocker("pool")).toBeNull();
     expect(authBlocker("subscription")).toBeNull();
     expect(authBlocker("api-key")).toMatch(/no API-key leg/);
     expect(authBlocker("team-key")).toMatch(/no team-key leg/);

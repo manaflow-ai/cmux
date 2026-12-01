@@ -45,7 +45,7 @@ test("start_session names the sub-session it started, from its text or its struc
     name: "tests",
     prompt: "Run the tests",
   });
-  const structured = { sessionId: "0199b-child", name: "claude-sr2/lint", shortName: "lint", depth: 1 };
+  const structured = { sessionId: "0199b-child", name: "claude-pool/lint", shortName: "lint", depth: 1 };
   expect(subsessionCall(codex("start_session", { prompt: "Lint" }, structured, said))).toEqual({
     tool: "start",
     running: false,
@@ -77,7 +77,7 @@ test("the cmux server's subsessions_* tools read as the server's own", () => {
     depth: 1,
     harness: "claude",
     mode: "bypassPermissions",
-    name: "claude-sr2/update-toggle",
+    name: "claude-pool/update-toggle",
     session: { children: 0, depth: 1, doing: "Working on: You are update-toggle…", harness: "claude", state: "idle" },
     sessionId: "01a16f99-6033",
     shortName: "update-toggle",
@@ -166,7 +166,7 @@ test("wait_for_sessions lists each sub-session's state and reply, and what one w
       { sessionId: "child-2", shortName: "lint", state: "working", doing: "Run oxlint" },
       {
         sessionId: "child-3",
-        name: "claude-sr2/docs",
+        name: "claude-pool/docs",
         state: "input",
         waitingOn: "question",
         doing: "Waiting for the user to answer, in the app: Which branch?",
@@ -184,7 +184,7 @@ test("wait_for_sessions lists each sub-session's state and reply, and what one w
       { sessionId: "child-2", name: "lint", state: "working" },
       {
         sessionId: "child-3",
-        name: "claude-sr2/docs",
+        name: "claude-pool/docs",
         state: "input",
         waiting: { on: "question", prompt: "Which branch?" },
       },

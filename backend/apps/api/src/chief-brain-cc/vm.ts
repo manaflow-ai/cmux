@@ -12,7 +12,7 @@ const cloudEnvTag = (environment: string | undefined): string | null =>
  * Chief turn, made from the chief-cc snapshot (CHIEF_CC_SNAPSHOT: Claude Code, tailscale, the turn runner
  * and the model forward), joined to the tailnet with a one-use, pre-authorized, ephemeral key tagged
  * CHIEF_CC_TS_TAG (default tag:agent-cloud; minted per VM with the Tailscale OAuth client CHIEF_CC_TS_OAUTH,
- * scope auth_keys, that tag only), so its model calls reach the sr2 gateway, which admits it by its tailnet identity. Deleted by
+ * scope auth_keys, that tag only), so its model calls reach the pool gateway, which admits it by its tailnet identity. Deleted by
  * exact id after the turn; Freestyle's own timers (run cap RUN_MS + 5 min, ttl 10 min after that; idle pause 300 s only with CLOUD_IDLE_PAUSE on) are the
  * backstop for a turn whose object never came back. Keys, tokens and the VM's output are never logged:
  * errors carry only the step and the HTTP status.

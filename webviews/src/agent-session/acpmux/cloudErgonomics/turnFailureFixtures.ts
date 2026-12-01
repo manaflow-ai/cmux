@@ -53,7 +53,7 @@ export const TURN_FAILURES: readonly TurnFailureFixture[] = [
   {
     id: "gateway-stalled",
     kind: "gateway-stalled",
-    error: "API Error: 503 subrouter gateway had no response within 1m0s (before the upstream call); retry",
+    error: "API Error: 503 model pool gateway had no response within 1m0s (before the upstream call); retry",
   },
   { id: "usage-limit", kind: "usage-limit", error: "You've hit your weekly limit · resets Nov 27, 7am (UTC)" },
   { id: "account-disabled", kind: "account-disabled", error: "API Error: 400 This organization has been disabled." },

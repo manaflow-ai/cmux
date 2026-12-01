@@ -132,15 +132,15 @@ test("the minimap reads the same current-session relationship as the transcript"
 test("a received line names its sender by the given name, listed or carried by the message", () => {
   const listed = sessionEntry({
     sessionId: "coord-old",
-    name: "studio-mac/claude-sr2-coord-old",
+    name: "studio-mac/claude-pool-coord-old",
     peer: "studio-mac",
     displayName: "Mango",
   });
-  const identity = resolveSenderIdentity({ name: "studio-mac/claude-sr2-coord-old", sessionId: "coord-old" }, listed);
+  const identity = resolveSenderIdentity({ name: "studio-mac/claude-pool-coord-old", sessionId: "coord-old" }, listed);
   expect(identity.name).toBe("Mango");
   expect(identity.host).toBe("studio-mac");
   // Not listed here (an older peer's row): the name its message carried.
-  expect(resolveSenderIdentity({ name: "claude-sr2-coord-old", displayName: "Mango" }).name).toBe("Mango");
+  expect(resolveSenderIdentity({ name: "claude-pool-coord-old", displayName: "Mango" }).name).toBe("Mango");
   // No given name: the session's name, as before.
   expect(resolveSenderIdentity({ name: "lane-a" }).name).toBe("lane-a");
 
@@ -150,38 +150,38 @@ test("a received line names its sender by the given name, listed or carried by t
       provenance: {
         kind: "agent_message",
         from: "fromAgent",
-        fromName: "studio-mac/claude-sr2-coord-old",
+        fromName: "studio-mac/claude-pool-coord-old",
         fromDisplayName: "Mango",
       },
     },
   });
   expect(message?.kind === "message" && message.message.displayName).toBe("Mango");
-  expect(message?.kind === "message" && message.message.name).toBe("studio-mac/claude-sr2-coord-old");
+  expect(message?.kind === "message" && message.message.name).toBe("studio-mac/claude-pool-coord-old");
 });
 
 // Leo, 2026-11-22: "BUT WHO IS MANGO? ... RENAMES NEED TO BE PROPAGATED TO THE VISIBLE AREAS".
 test("a given name (acpmux displayName) is the title and the sender's name everywhere", () => {
   const entry = sessionEntry({
     sessionId: "mango",
-    name: "claude-sr2-coord",
+    name: "claude-pool-coord",
     title: "Coordinate the fleet",
     harness: "claude",
     displayName: "Mango",
-    formerNames: ["claude-sr2-7", "claude-sr2-coord-old"],
+    formerNames: ["claude-pool-7", "claude-pool-coord-old"],
     icon: { kind: "emoji", text: "🥭", source: "session" },
   });
   expect(entry.displayTitle).toBe("Mango");
   expect(entry.displayName).toBe("Mango");
-  expect(entry.formerNames).toEqual(["claude-sr2-7", "claude-sr2-coord-old"]);
+  expect(entry.formerNames).toEqual(["claude-pool-7", "claude-pool-coord-old"]);
   expect(entry.icon).toEqual({ kind: "emoji", text: "🥭", source: "session" });
   expect(sessionTitle({ sessionId: "x", name: "lane-name", displayName: "  Mango " })).toBe("Mango");
   const identity = resolveSenderIdentity(
-    { name: "claude-sr2-coord", sessionId: "mango" },
+    { name: "claude-pool-coord", sessionId: "mango" },
     { ...entry, shortName: "coord" },
   );
   expect(identity.name).toBe("Mango");
   expect(identity.icon?.kind).toBe("emoji");
-  expect(identity.formerNames).toEqual(["claude-sr2-7", "claude-sr2-coord-old"]);
+  expect(identity.formerNames).toEqual(["claude-pool-7", "claude-pool-coord-old"]);
 });
 
 test("no given name reads as before; a blank one and malformed fields are ignored", () => {
@@ -200,7 +200,7 @@ test("no given name reads as before; a blank one and malformed fields are ignore
 });
 
 test("fka is the newest former name that is not the name shown", () => {
-  expect(newestFormerName("Mango", ["claude-sr2-7", "claude-sr2-coord-old"])).toBe("claude-sr2-coord-old");
+  expect(newestFormerName("Mango", ["claude-pool-7", "claude-pool-coord-old"])).toBe("claude-pool-coord-old");
   expect(newestFormerName("Mango", ["old", "Mango"])).toBe("old");
   expect(newestFormerName("Mango", ["Mango"])).toBeUndefined();
   expect(newestFormerName("Mango", undefined)).toBeUndefined();
@@ -212,7 +212,7 @@ test("a sender signed with its given name or a former name finds its chat; a cur
   store.set([
     sessionEntry({
       sessionId: "mango",
-      name: "claude-sr2-coord",
+      name: "claude-pool-coord",
       displayName: "Mango",
       formerNames: ["coord-old", "taken"],
     }),

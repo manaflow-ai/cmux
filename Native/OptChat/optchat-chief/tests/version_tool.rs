@@ -33,7 +33,7 @@ fn engine_home() -> tempfile::TempDir {
     save_resolved(
         home.path(),
         &ResolvedEngine {
-            turn: Some(harness("claude-sr2", "2.1.303 (Claude Code)")),
+            turn: Some(harness("claude-pool", "2.1.303 (Claude Code)")),
             compactor: None,
             subagent: Some(harness("claude", "2.1.300 (Claude Code)")),
         },
@@ -69,7 +69,7 @@ fn the_report_joins_cmux_with_the_chief_and_its_engine() {
         value["chief"]["engine"]["turn"]["version"],
         "2.1.303 (Claude Code)"
     );
-    assert_eq!(value["chief"]["engine"]["turn"]["harness"], "claude-sr2");
+    assert_eq!(value["chief"]["engine"]["turn"]["harness"], "claude-pool");
     assert_eq!(
         value["chief"]["engine"]["subagent"]["argv0"],
         "/opt/bin/claude"

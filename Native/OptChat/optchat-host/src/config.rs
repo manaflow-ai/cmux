@@ -18,7 +18,7 @@ pub const BASE_URL_ENV: &str = "OPTCHAT_ANTHROPIC_BASE_URL";
 pub const API_KEY_ENV: &str = "OPTCHAT_ANTHROPIC_API_KEY";
 /// What a base URL gets when no key may go to it: a keyless gateway ignores it, and a real key
 /// must not travel to a host the person did not name for it.
-pub const SUBROUTER_KEY: &str = "subrouter";
+pub const POOL_PROXY_KEY: &str = cmux_upstream_error::pool_wire::PROXY_AUTH_TOKEN;
 /// The compactor model: Claude Haiku 5.5 (the reference client's), at
 /// `DEFAULT_EFFORT` (section 4.2 uses Sonnet at medium). About half the time
 /// per node and a fraction of the cost; it writes over-long lines more
@@ -48,7 +48,7 @@ pub struct Config {
     /// never blocks rule 3.
     pub fallback_model: Option<String>,
     /// Also send the Messages API's server-side `fallbacks: "default"` (beta
-    /// `server-side-fallback-2026-07-01`). Off by default: the team subrouter
+    /// `server-side-fallback-2026-07-01`). Off by default: the team model pool
     /// may not forward the beta, and a 400 there would fail every call.
     pub server_fallback: bool,
     /// `output_config.effort` (`DEFAULT_EFFORT`); low effort overshot the
@@ -120,7 +120,7 @@ pub fn api_key(base_url: &str, env: impl Fn(&str) -> Option<String>) -> String {
             return key;
         }
     }
-    SUBROUTER_KEY.to_string()
+    POOL_PROXY_KEY.to_string()
 }
 
 impl fmt::Debug for Config {

@@ -66,7 +66,7 @@ const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT, m
 /// the same `HOST/ID` worked). A retry of a failed turn too (`_acpmux/retry`): a second delivery
 /// finds the first's turn under way (`retry.busy`) or the turn no longer failed
 /// (`retry.nothing_failed`), so it sends nothing twice. 2026-11-24: `acpmux retry HOST/NAME` of
-/// a lane only the hub reaches, cut by the SR2 pool's 503, answered "the mesh hub does not carry
+/// a lane only the hub reaches, cut by the pool pool's 503, answered "the mesh hub does not carry
 /// _acpmux/retry", so nothing could resume it from here. A hold or release (`_acpmux/session_hold`
 /// sets the hold tag to `held`) and a tag (`_acpmux/tag` sets and removes the keys it names) leave
 /// a session as once when run twice too. 2026-11-26: a fleet pause's wake of a held lane only the
@@ -344,7 +344,7 @@ const HUB_INFO_BYTES: usize = 56 * 1024;
 /// A chat's detail as one hub message, whatever its queue or fields hold: its queue cut to
 /// [`HUB_QUEUE_KEEP`], then its largest fields trimmed, marked `omitted` (`hub/reply_fit.rs`),
 /// until it fits [`HUB_INFO_BYTES`]. A whole detail went in 45 KiB parts, one round trip each:
-/// claude-sr2-coord's was 373 KB (229 KB of it 368 queued prompts, 76 KB `timeBreakdown`), ten
+/// claude-pool-coord's was 373 KB (229 KB of it 368 queued prompts, 76 KB `timeBreakdown`), ten
 /// round trips through a busy host's inbox, 52 to 106 s, past the 50 s a read waits
 /// (cmuxterm-hq#15806). `acpmux last HOST/NAME` reads it first, so it paid the same.
 fn fit_info(reply: &mut Value) {

@@ -3,13 +3,13 @@ import { componentEntry } from "../../gallery/format";
 import type { ManagedBannerDesignsProps } from "./ManagedBannerDesigns";
 import type { PromptRow } from "./managedBy";
 
-const manager = { kind: "agent", name: "claude-sr2-coord", sessionId: "s-coord" } as const;
+const manager = { kind: "agent", name: "claude-pool-coord", sessionId: "s-coord" } as const;
 const chief = { kind: "chief" } as const;
 const now = Date.UTC(2026, 10, 3, 0, 5);
 const minutes = (count: number) => now - count * 60_000;
 const fromCoord = {
   kind: "message",
-  message: { name: "claude-sr2-coord", sessionId: "s-coord", text: "", raw: "" },
+  message: { name: "claude-pool-coord", sessionId: "s-coord", text: "", raw: "" },
 } as const;
 /** A lane the coordinator dispatched an hour ago and never prompted again. */
 const dispatched: PromptRow[] = [
@@ -30,7 +30,7 @@ export default componentEntry<ManagedBannerDesignsProps>({
   styles: () => import("./styles.css"),
   load: () => import("./ManagedBannerDesigns").then((module) => module.ManagedBannerDesigns),
   variants: {
-    "pill": {
+    pill: {
       note: "Jump to latest's glass pill with the sentence and Hide.",
       props: { design: "pill", manager: chief },
     },

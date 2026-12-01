@@ -12,7 +12,7 @@
 //! from a login only this process holds:
 //!
 //! cmux runs the gateway (a tiny machine per person or team, or the person's
-//! own Mac mini or SR2); the subscription proxy behind it is the person's own
+//! own Mac mini or pool); the subscription proxy behind it is the person's own
 //! choice and responsibility, so nothing is picked by default:
 //! - `--upstream URL`: the person's own subscription proxy (CLIProxyAPI, or
 //!   their own router), which holds the login and refreshes it.
@@ -21,7 +21,7 @@
 //!   sends the call to ChatGPT's Codex backend and refreshes the token,
 //!   writing the rotated refresh token back to that file.
 //!
-//! It runs the same on a gateway machine, a Mac mini or SR2. The backend's
+//! It runs the same on a gateway machine, a Mac mini or pool. The backend's
 //! token for this socket comes from `--token-file` (read again on every
 //! connect), `--token-command` (run again on every connect), or
 //! `CMUX_CLOUD_ACCESS_TOKEN`; by default it runs `cmux auth token`, the
@@ -68,12 +68,12 @@ const INTERACTIVE_WAIT: Duration = Duration::from_secs(30);
 const BACKGROUND_WAIT: Duration = Duration::from_secs(10);
 /// A busy answer's Retry-After is full jitter: uniform in 1..=this many seconds (GatewayQueue.ts: min(30, 2 x 5)).
 const BUSY_RETRY_AFTER_MAX_S: u64 = 10;
-/// Of [`MAX_CALLS`], the calls only an interactive one may take (`x-subrouter-priority: interactive`:
-/// the person's chats and coordinators, acpmux `subrouter_priority.rs`): background calls (lanes,
+/// Of [`MAX_CALLS`], the calls only an interactive one may take (`pool_wire::PRIORITY_HEADER: interactive`:
+/// the person's chats and coordinators, acpmux `pool_wire::PRIORITY_ENV.rs`): background calls (lanes,
 /// helpers, subagents) reach the limit first, so Leo can still talk to his chats under load.
 const INTERACTIVE_RESERVE: usize = MAX_CALLS / 4;
-/// The request header naming a call's priority; sent upstream too, so the subrouter reserves the same.
-const PRIORITY_HEADER: &str = "x-subrouter-priority";
+/// The request header naming a call's priority; sent upstream too, so the model pool reserves the same.
+const PRIORITY_HEADER: &str = "x-cmux-pool-priority";
 /// All calls' request bodies held at once, from the first body frame until the provider call ends.
 const MAX_HELD_BYTES: usize = 64 * 1024 * 1024;
 // timeout: a WebSocket upgrade that never completes fails the connect.
@@ -168,7 +168,7 @@ The team's machines use the gateway once the team is in gateway mode
 (`cmux inference gateway mode gateway`). State and routing, with --json:
 {admin}  cmux inference route --machine vm_... [--agent claude|codex] [--json]
 
-Setup on a Freestyle VM, a Mac mini or an SR2 box: docs/inference-gateway.md in cmux-tui.
+Setup on a Freestyle VM, a Mac mini or an pool box: docs/inference-gateway.md in cmux-tui.
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1270,7 +1270,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
         ));
         tokio::time::sleep(wait).await;
     };
-    // The provider's head: a pool that holds its head until the first content (sr2) makes this the time to first token.
+    // The provider's head: a pool that holds its head until the first content (pool) makes this the time to first token.
     let head_ms = started.elapsed().as_millis();
     let mut first_ms = None;
     let status = response.status().as_u16();

@@ -1,11 +1,11 @@
 //! Part of `Hub`; see `hub/mod.rs`. A chat's permission policy held whatever mode its harness
 //! runs in, on acpmux's own Claude Code backend (`claude_stdio`, and so every Claude Code
-//! launcher profile, such as `claude-sr2`).
+//! launcher profile, such as `claude-pool`).
 //!
 //! acpmux's policy answers the questions a harness asks (`permissions.rs`), and the policy's mode
 //! (`policy_mode.rs`) makes the harness ask. For Claude Code that is not enough: in `auto` (its
 //! classifier decides) and for a call its own settings allow, it runs the tool without asking.
-//! W5-L, 2026-11-08: chats on the `claude-sr2` profile under deny-all and under review ran a
+//! W5-L, 2026-11-08: chats on the `claude-pool` profile under deny-all and under review ran a
 //! `touch` and a Write with no prompt and no deny, and the daemon only warned.
 //!
 //! So Claude Code's PreToolUse gate (`claude_stdio/policy_gate.rs`), a hook callback that Claude

@@ -94,7 +94,7 @@ describe("githubReferences", () => {
 });
 
 // A known repository's short name links in an agent reply (Leo 2026-11-07, on
-// "subrouter-internal#54": "should we auto-render this as a link?").
+// "the pool service#54": "should we auto-render this as a link?").
 describe("short repository names", () => {
   const pull = (repository: string, number: number) => `https://github.com/${repository}/pull/${number}`;
   const linked = (text: string, repository?: string) =>
@@ -119,10 +119,10 @@ describe("short repository names", () => {
     ["a word glued to #", "foo#12 and repo#3 and internal#54"],
     ["a path", "src/cmux#12/x is a path"],
     ["an email", "mail cmux@example.com#1"],
-    ["an unknown repository name", "subrouter-external#54"],
+    ["an unknown repository name", "pool-external#54"],
     // No team's own repositories (Leo 2026-11-26: "identify all the weird opinoinated fleet things
     // we shipped into the app and remove them").
-    ["a team's repository name", "subrouter-internal#54 and leo-workspace#843"],
+    ["a team's repository name", "the pool service#54 and leo-workspace#843"],
     ["a team's alias", "hq#4879 and (lw#1234)"],
     ["number zero", "cmux#0"],
   ];

@@ -22,12 +22,12 @@ So:
 |---|---|
 | Placement | `OPTCHAT_SUBAGENT_PEER=<peer>` on the Chief host. Set: every new subagent session is created on that peer. Unset: local, as before. |
 | Remote folder | `OPTCHAT_SUBAGENT_PEER_DIR` (default `/home/agent/work`). Each subagent makes its own worktree under it from the VM's clones (`~/src/<repo>`); its first message says how. A Mac path in `spawn(cwd)` is mapped to its repo name. |
-| Harness | `OPTCHAT_SUBAGENT_PEER_HARNESS` (default `claude`): the peer's own profile. The VM's Claude Code goes through sr2 (`ANTHROPIC_BASE_URL`), no personal login. |
+| Harness | `OPTCHAT_SUBAGENT_PEER_HARNESS` (default `claude`): the peer's own profile. The VM's Claude Code goes through pool (`ANTHROPIC_BASE_URL`), no personal login. |
 | Instructions | Local presets do not exist on the peer, so the subagent system text goes in front of its first message. |
 | Cap | `OPTCHAT_MAX_LIVE_SUBAGENTS` and `control cap` count local subagents only. A cloud subagent never queues and never takes a local slot. |
 | Record | `SubRecord.peer` keeps where it runs (state.json), so the count holds across a host restart. |
 | Workspace | Same as local: a cmux workspace whose tab is its chat (the local acpmux relays the peer session). |
-| Mac builds | The VM is on `tag:agent-cloud`, which reaches the fleet controller (`cmux-ci`) and sr2 only. |
+| Mac builds | The VM is on `tag:agent-cloud`, which reaches the fleet controller (`cmux-ci`) and pool only. |
 | Push | The VM pushes to GitHub with its own credential (see "Credentials"). |
 
 ## VM pool (cmuxterm-hq `tools/cloud-subagents`)
@@ -37,9 +37,9 @@ key (infrastructure, like `cloud-chief`; tenant workloads use the cmux Cloud VM
 API instead, see `plans/freestyle-tenant-DESIGN.md`):
 
 - tailnet node on `tag:agent-cloud` (one single-use key from tsadmin): reaches
-  sr2 :4016 and the controller :18765. lawbook0 reaches every port of the tag
+  pool :4016 and the controller :18765. lawbook0 reaches every port of the tag
   already, so no ACL change.
-- user `agent` (no sudo): Claude Code on sr2, Linux acpmux and cmux-tui from
+- user `agent` (no sudo): Claude Code on pool, Linux acpmux and cmux-tui from
   the same feat-cmux-next build as Cloud Chief, `acpmux daemon run`
   (systemd `chief-subagents-acpmux`).
 - blobless clones of cmux and cmuxterm-hq in `~/src`, worktrees in `~/work`.
@@ -56,7 +56,7 @@ variable; a list with least-loaded choice is the next step (below).
 
 Freestyle's smallest persistent size is 4 vCPU / 8 GiB at about 0.26 USD per
 running hour (a161's hub bill, 193 USD/month). Shared by N subagents, one
-agent-hour costs about 0.26/N USD of VM time plus its model tokens (sr2). A
+agent-hour costs about 0.26/N USD of VM time plus its model tokens (pool). A
 paused VM bills storage only; `deploy.sh pause` pauses a pool VM with no live
 session.
 
@@ -245,7 +245,7 @@ bigger sizes grow from it (Freestyle resize is grow-only).
 ### Disk
 
 - One shared base snapshot (`deploy.sh base`): git, tailscale (not joined),
-  Claude Code on sr2, Linux acpmux and cmux-tui, bun, and a depth-1,
+  Claude Code on pool, Linux acpmux and cmux-tui, bun, and a depth-1,
   single-branch, blobless clone of cmux feat-cmux-next. No Rust, no
   credential, no tailnet identity. Caches dropped and TRIMmed before the
   snapshot.
@@ -309,8 +309,8 @@ verbs (a475). Seven parts; for each, what exists and what is still to do.
 |---|---|---|---|
 | 1 | One base image: cmux and cmuxterm-hq, toolchains, build caches, acpmux, Claude Code; each VM starts from it | `deploy.sh base`: cmux clone (no checkout, hq #2989), acpmux, cmux-tui, Claude Code, bun. No cmuxterm-hq, no Rust/Go/Node, no `cmux-ci`, no caches. | V2-1 |
 | 2 | Cloud by default; the Mac only for the app window, screenshots, the user's machine | Off until `control cloud freestyle`; `needs_mac` keeps GUI tasks here. | V2-2 |
-| 3 | Swift/macOS builds go to the Mac minis through `cmux-ci` over Tailscale, with a short-lived tailnet key limited to what the VM needs | Fork joins with a 1 h, single-use, preauthorized `tag:agent-cloud` key. ACL lets the tag reach the controller :18765 and sr2 :4016, and also mini/macbuilder SSH and VNC (Lawrence, Oct 22). `cmux-ci` is not on the VM. | V2-1 (client), V2-3 (key) |
-| 4 | Auth through client sessions only: the team key stays on the Worker; Claude through the sr2 gateway; a short-lived scoped git token | The Mac runs `deploy.sh` with the HQ Freestyle key in `~/.secrets`. Claude goes through sr2 already. No git credential on the VM: `deploy.sh land` pushes through the Mac. | V2-4, V2-5 |
+| 3 | Swift/macOS builds go to the Mac minis through `cmux-ci` over Tailscale, with a short-lived tailnet key limited to what the VM needs | Fork joins with a 1 h, single-use, preauthorized `tag:agent-cloud` key. ACL lets the tag reach the controller :18765 and pool :4016, and also mini/macbuilder SSH and VNC (Lawrence, Oct 22). `cmux-ci` is not on the VM. | V2-1 (client), V2-3 (key) |
+| 4 | Auth through client sessions only: the team key stays on the Worker; Claude through the pool gateway; a short-lived scoped git token | The Mac runs `deploy.sh` with the HQ Freestyle key in `~/.secrets`. Claude goes through pool already. No git credential on the VM: `deploy.sh land` pushes through the Mac. | V2-4, V2-5 |
 | 5 | Pause on the final report; resume on a tell; pause while waiting on fleet jobs and wake on the result; remove after N days paused | Pause 60 s after the last live subagent; resume before a tell; delete 30 min after done (once pushed). No fleet wait. | V2-2 |
 | 6 | The app shows cloud agents like local ones: link, chat, terminal | Link and chat: the cmux workspace's chat tab relays the peer session. No terminal on the VM. | V2-6 |
 | 7 | Cost per hour at 1, 50 and 200 agents | Below. | - |
@@ -329,7 +329,7 @@ on the cmux VM Worker (`vm.cmux.dev`, `workers/cmux-vm`).
 | Subagent VM | a client session (one VM, Linux user `agent`, revoked at delete) only when the Mac needs SSH without the tailnet; a tailnet node identity (tag `agent-cloud`); a git token file that expires in 1 h | its own work |
 | Subagent VM, sandboxes | an agent key (sandbox keys above), labels `cmux.agent=<id>` | throwaway VMs it starts itself |
 
-- Claude Code: `ANTHROPIC_BASE_URL` = sr2 on the tailnet (the gateway's
+- Claude Code: `ANTHROPIC_BASE_URL` = pool on the tailnet (the gateway's
   tailnet-auth mode; the token in settings is a dummy). No Anthropic key.
 - Git: the host mints an installation token for `manaflow-ai/cmux` and
   `manaflow-ai/cmuxterm-hq` only, `contents: write` and `pull_requests:
@@ -355,7 +355,7 @@ under 10 s). The key goes to the VM as a file through the Worker's file write
 (never in an exec argument, which the audit log keeps) and the fork script
 deletes it after `tailscale up --auth-key=file:`. Delete removes the device.
 What the tag reaches is the ACL above; narrowing it to the controller and
-sr2 only would undo Lawrence's Oct 22 grant, so it stays, and the report says
+pool only would undo Lawrence's Oct 22 grant, so it stays, and the report says
 so.
 
 ### Lifecycle (V2-2)
@@ -410,7 +410,7 @@ gives medium to test and type-check tasks), 0.169 USD per agent-hour running.
 | 50 | 6.50 USD/h | 8.45 USD/h | 4.23 USD/h |
 | 200 | 26.00 USD/h | 33.80 USD/h | 16.90 USD/h |
 
-Not in the table: model tokens through sr2 (the largest cost; a444 measures
+Not in the table: model tokens through pool (the largest cost; a444 measures
 it per agent), paused storage (about 1 GB own bytes per VM above the shared
 base; Freestyle's storage price is not checked), and the fleet minis (owned).
 Limits to check before 200: the `deploy.sh` daily budget guard is 20 USD/day,
@@ -479,8 +479,8 @@ disk, as the acpmux cloud peer for Chief subagents.
   month if it never pauses. A pool VM has no 7-day auto-delete. The Chief host
   pauses it 60 s after its last live cloud subagent, never mid-turn.
 - acpmux on the box is built there from the NIGHTLY's sha (e80d1f65e), the same
-  build as the Mac. Claude Code goes through sr2, Codex (0.164.0) through the
-  cmux-lawrence account gateway (the tag:agent-cloud ACL now grants 100.89.225.106:31415).
+  build as the Mac. Claude Code goes through pool, Codex (0.164.0) through the
+  cmux-lawrence account gateway (the tag:agent-cloud ACL now grants the gateway host on port 31415).
 
 ### Why new peers failed with ssh exit 255
 

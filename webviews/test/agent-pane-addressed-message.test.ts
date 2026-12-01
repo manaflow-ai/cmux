@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
-// Leo 2026-10-22, on claude-sr2's chat: "this needs to be rendered better... it is now right".
+// Leo 2026-10-22, on claude-pool's chat: "this needs to be rendered better... it is now right".
 // summary-panel's report, relayed by `acpmux send` from another machine, drew as the person's grey
-// bubble: "summary-panel -> claude-sr2: Confirmed. …". acpmux records such a prompt with only its
+// bubble: "summary-panel -> claude-pool: Confirmed. …". acpmux records such a prompt with only its
 // client (`acpmux-peer#…`) and its text, so the pane reads the address line: a message names this
 // chat as its receiver, or a listed chat as its sender. The person's own "foo -> bar:" stays theirs.
 import { expect, test } from "bun:test";
@@ -34,7 +34,14 @@ const PANEL_ENTRY = { ...base, sessionId: PANEL, name: "huge-blue/summary-panel"
 /// `socket()` is the open connection, for a notification.
 function fakeDaemon(history: Rec[], listed: object[] = [PANEL_ENTRY], chat: object = {}) {
   let socket: any;
-  const session = { ...base, sessionId: CHAT, name: "claude-sr2", title: "Reply with only: OK", turnCount: 2, ...chat };
+  const session = {
+    ...base,
+    sessionId: CHAT,
+    name: "claude-pool",
+    title: "Reply with only: OK",
+    turnCount: 2,
+    ...chat,
+  };
   const answer = (method: string) => {
     switch (method) {
       case "initialize":
@@ -82,7 +89,7 @@ async function rowsOf(history: Rec[], daemon = fakeDaemon(history)): Promise<Acp
 }
 
 const CONFIRMED =
-  "summary-panel -> claude-sr2: Confirmed. On feat-cmux-next today, the overlay card is as tall as its content and ends 15px under its last section.";
+  "summary-panel -> claude-pool: Confirmed. On feat-cmux-next today, the overlay card is as tall as its content and ends 15px under its last section.";
 
 test("another agent's addressed report, relayed from a peer as a steer, is its message card", async () => {
   const rows = await rowsOf(

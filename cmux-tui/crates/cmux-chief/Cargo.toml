@@ -11,6 +11,8 @@ description = "Sans-I/O core of the Chief brain host: inbox, turns, supervisor, 
 workspace = true
 
 [dependencies]
+# The pool proxy program name (`Route::ModelPool`).
+cmux-upstream-error = { path = "../cmux-upstream-error" }
 cmux-conversation.workspace = true
 serde.workspace = true
 # float_roundtrip: exact float text parsing, so a count written as `9007199254740991.0` reads as

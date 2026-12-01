@@ -406,17 +406,23 @@ fn fleet_names_are_agent_infrastructure() {
         "fs-example-1",
         "fs-other-2",
         "fs-long-exercise-name",
-        "sr2-probe",
+        "pool-probe",
         "lane-vm-9",
         "fleet-probe",
         "FS-Example-1",
-        "  sr2-x  ",
+        "  pool-x  ",
     ] {
         assert!(is_agent_infrastructure(Some(name)), "{name}");
     }
-    for name in
-        ["brave-teal-otter", "calm-amber-heron", "Cloud Machine 2", "my-fs-box", "fsbox", "sr2", ""]
-    {
+    for name in [
+        "brave-teal-otter",
+        "calm-amber-heron",
+        "Cloud Machine 2",
+        "my-fs-box",
+        "fsbox",
+        "pool",
+        "",
+    ] {
         assert!(!is_agent_infrastructure(Some(name)), "{name}");
     }
     assert!(!is_agent_infrastructure(None));
@@ -432,7 +438,7 @@ fn the_shown_name_decides_agent_infrastructure() {
     };
     assert!(named(Some("fs-example-1"), None, "vm-1"));
     assert!(!named(Some("quiet-rose-finch"), Some("fs-example-2"), "vm-2"));
-    assert!(named(None, Some("sr2-probe"), "vm-3"));
+    assert!(named(None, Some("pool-probe"), "vm-3"));
     assert!(!named(None, None, "fs-vm-4"), "no name: the id is not a name");
 }
 

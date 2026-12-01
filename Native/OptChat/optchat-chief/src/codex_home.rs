@@ -74,7 +74,7 @@ pub fn user_codex_home() -> PathBuf {
 }
 
 /// Top-level keys of the user's codex config.toml a compactor slot keeps:
-/// where its requests go (the team subrouter) and the model it asks for.
+/// where its requests go (the team model pool) and the model it asks for.
 /// Nothing else: no MCP servers, profiles, hooks, notify, projects,
 /// plugins or skills.
 /// Not `service_tier`: a slot sets its own (`codex_compactor_config_at`).
@@ -277,7 +277,7 @@ pub fn prepare_codex_homes_at(paths: &Paths, user_home: &Path, fast: bool) -> Re
     Ok(())
 }
 
-/// The installation id every codex compactor slot sends: the subrouter
+/// The installation id every codex compactor slot sends: the model pool
 /// keeps one installation id on one account, and OpenAI's prompt cache is
 /// per account, so slots with their own ids never read each other's prefix
 /// (checked live 2026-10-04: 0 of 31.5k tokens with two ids, 30,464 with

@@ -31,9 +31,9 @@ describe("acpmuxSend", () => {
   test("options before, between and after the words, per acpmux send --help", () => {
     expect(
       read(
-        "acpmux send --no-wait --steer --from palette-audit --prompt-id 01a15c51 --timeout=30 claude-sr2 'done' --json",
+        "acpmux send --no-wait --steer --from palette-audit --prompt-id 01a15c51 --timeout=30 claude-pool 'done' --json",
       ),
-    ).toEqual({ target: "claude-sr2", text: "done", noWait: true });
+    ).toEqual({ target: "claude-pool", text: "done", noWait: true });
     expect(read("acpmux send -q --on-permission deny --stall 0 --supersede k lane -- --not-a-flag")?.text).toBe(
       "--not-a-flag",
     );
@@ -184,7 +184,7 @@ describe("acpmuxSend", () => {
     });
     expect(
       read(
-        `scp -q /tmp/claude-sr2/m318.txt cmux16:/tmp/cx-lanes/ && ssh cmux16 'acpmux send --no-wait cx-lane "$(cat /tmp/cx-lanes/m318.txt)"'`,
+        `scp -q /tmp/claude-pool/m318.txt cmux16:/tmp/cx-lanes/ && ssh cmux16 'acpmux send --no-wait cx-lane "$(cat /tmp/cx-lanes/m318.txt)"'`,
       ),
     ).toEqual({ target: "cmux16/cx-lane", file: "/tmp/cx-lanes/m318.txt", noWait: true, others: 1 });
     // Options, a user and a port: the host is what names the machine.
@@ -331,7 +331,7 @@ describe("acpmuxSend", () => {
   test("a send anywhere in a compound command, with the other work counted", () => {
     expect(
       read(
-        "cd ~/wt/base && git fetch -q origin && acpmux send --no-wait --from claude-sr2 coord-deputy 'Restore base first.'; reach studio-mac 'df -h'",
+        "cd ~/wt/base && git fetch -q origin && acpmux send --no-wait --from claude-pool coord-deputy 'Restore base first.'; reach studio-mac 'df -h'",
       ),
     ).toEqual({ target: "coord-deputy", text: "Restore base first.", noWait: true, others: 2 });
     // In a subshell, with a fallback that only reports.

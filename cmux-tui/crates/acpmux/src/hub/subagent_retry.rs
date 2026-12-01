@@ -1,5 +1,5 @@
 //! A Claude subagent that failed on a transient upstream error is resumed (Leo, 2026-10-26:
-//! "this needs to retry :("). Two of his chat's subagents ended "Subagent failed" on SR2's
+//! "this needs to retry :("). Two of his chat's subagents ended "Subagent failed" on pool's
 //! "API Error: 503 no non-exhausted claude accounts available"; the chat's own turn did not
 //! fail, so a turn retry (`auto_resume.rs`) never saw them.
 //!

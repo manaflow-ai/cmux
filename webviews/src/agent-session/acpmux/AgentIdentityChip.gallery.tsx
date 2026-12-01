@@ -21,7 +21,7 @@ const SAMPLES: readonly Sample[] = [
     name: "Mango",
     icon: { kind: "emoji", text: "🥭", source: "session" },
     harness: "claude",
-    formerNames: ["claude-sr2-7", "claude-sr2-coord-old"],
+    formerNames: ["claude-pool-7", "claude-pool-coord-old"],
   },
   {
     // The gallery has no host to draw SF Symbols, so the symbol's monogram shows, as on a page

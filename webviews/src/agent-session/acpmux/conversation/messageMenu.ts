@@ -128,7 +128,7 @@ export function forkToTarget(snapshot: AcpmuxSnapshot): { live: true } | { throu
 }
 
 /// Whether every completed turn can be forked: Claude and Codex through any turn (`hub/fork_at.rs`, cx-yqiv, cx-a7r);
-/// others only at the end. acpmux reports it per chat (`forksAnyTurn` on the session row, by kind, so `claude-sr2` works);
+/// others only at the end. acpmux reports it per chat (`forksAnyTurn` on the session row, by kind, so `claude-pool` works);
 /// only an older acpmux is read by family. A row without the field is unknown: the chat's last known answer stands, else the family's, never false.
 export function forksAnyTurn(snapshot: Pick<AcpmuxSnapshot, "summary" | "sessions" | "sessionId">): boolean {
   const id = snapshot.summary?.sessionId ?? snapshot.sessionId;

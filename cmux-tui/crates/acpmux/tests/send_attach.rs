@@ -1,5 +1,5 @@
 //! Files sent with a message between sessions (`acpmux send --attach FILE`, `src/attach.rs`;
-//! claude-sr2 scp'd Leo's screenshots to big-red one at a time on 2026-10-25). The receiving
+//! claude-pool scp'd Leo's screenshots to big-red one at a time on 2026-10-25). The receiving
 //! daemon saves each owner-only in the session's uploads, an image reaches the agent and the
 //! transcript as an image, a peer's session gets it over the link, and files past the old caps,
 //! the names, a retried delivery and a held one are checked.
@@ -511,7 +511,7 @@ async fn a_send_to_a_peers_session_lands_the_attachment_on_the_peer() {
     let mut ca = client(&a, Origin::Local);
     let (shot, id) = (png(64 << 10), v7());
     let mut sent = json!({"sessionId": "b/attach-far", "prompt": [{"type": "text", "text": "see"},
-        image("leo.png", &shot)], "_meta": {"acpmux": {"promptId": id, "fromAgent": "claude-sr2"}}});
+        image("leo.png", &shot)], "_meta": {"acpmux": {"promptId": id, "fromAgent": "claude-pool"}}});
     let (reply, echoed) = ca.call_text(method::SESSION_PROMPT, sent.take()).await;
     assert!(reply.get("error").is_none(), "{reply}");
     assert_eq!(reply["result"]["peer"], "b", "{reply}");
@@ -520,7 +520,7 @@ async fn a_send_to_a_peers_session_lands_the_attachment_on_the_peer() {
     let messages = cb.user_messages(&remote).await;
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert_eq!(messages[0]["images"][0]["id"], sha(&shot), "{messages:?}");
-    assert_eq!(messages[0]["_meta"]["provenance"]["fromName"], "claude-sr2", "{messages:?}");
+    assert_eq!(messages[0]["_meta"]["provenance"]["fromName"], "claude-pool", "{messages:?}");
     let read =
         ca.call("_acpmux/attachment", json!({"sessionId": "b/attach-far", "id": sha(&shot)})).await;
     assert_eq!(read["result"]["data"], b64(&shot), "{read}");

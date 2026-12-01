@@ -20,7 +20,7 @@ const COORD = {
   id: "msg_5a0c1e7d9b2f4a6c8e0d1f3b5a7c9e1d",
   thread: "msg_5a0c1e7d9b2f4a6c8e0d1f3b5a7c9e1d",
   sender: "acp:0190a000-0000-7000-8000-0000000000c1",
-  name: "claude-sr2-coord-old",
+  name: "claude-pool-coord-old",
   body: "I picked up three items, each with a helper or reply: the land queue, the stuck screen-share jobs and the owners' table.",
 };
 const ARCH = {

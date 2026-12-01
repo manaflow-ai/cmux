@@ -40,7 +40,7 @@ const CODEX: TurnFoldStyle = { conclusion: true, runs: false, countsMessages: fa
 /// "15 tool calls"); opened, its runs fold per run.
 const WORKED_FOR: TurnFoldStyle = { conclusion: true, runs: true, countsMessages: false, countsCalls: false };
 
-/// Keyed by the harness family's agent (agentKey: "claude-sr2" is "claude"). A family missing here
+/// Keyed by the harness family's agent (agentKey: "claude-pool" is "claude"). A family missing here
 /// folds as Codex does, as every family but Claude did before this table.
 export const TURN_FOLD_STYLES: Readonly<Record<string, TurnFoldStyle>> = {
   codex: CODEX,

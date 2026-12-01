@@ -966,7 +966,7 @@ fn cache_ttl_queue_cancels_on_state_change_and_fires_once() {
 fn a_given_handle_names_the_notice_before_the_task_title() {
     let chat = Chat::of(&json!({
         "sessionId": "chat-1",
-        "name": "claude-sr2-coord-old",
+        "name": "claude-pool-coord-old",
         "displayName": "Mango",
         "title": "Fleet and CI capacity",
         "lastSeq": 1,

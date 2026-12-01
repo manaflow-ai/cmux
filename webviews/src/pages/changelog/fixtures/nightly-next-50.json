@@ -5337,7 +5337,7 @@
       },
       {
         "author": "Lawrence Chen",
-        "title": "first-turn cost guard: a failed count_tokens (the team subrouter answers 502) falls back to ceil(request JSON bytes without deferred tools / 3.2) with a WARNING line and still fails over the limit; the stand-in run no longer needs the route; real=1 checks the first turn's provider usage against the limit (cx-68uof)"
+        "title": "first-turn cost guard: a failed count_tokens (the team model pool answers 502) falls back to ceil(request JSON bytes without deferred tools / 3.2) with a WARNING line and still fails over the limit; the stand-in run no longer needs the route; real=1 checks the first turn's provider usage against the limit (cx-68uof)"
       },
       {
         "author": "Lawrence Chen",
@@ -6092,7 +6092,7 @@
       },
       {
         "author": "Lawrence Chen",
-        "title": "chief-first-turn-cost: turns=N and real=1 (the real model through the subrouter) print the cache hit of each turn; min_hit fails a warm turn under it (cx-d7a4d)"
+        "title": "chief-first-turn-cost: turns=N and real=1 (the real model through the model pool) print the cache hit of each turn; min_hit fails a warm turn under it (cx-d7a4d)"
       },
       {
         "author": "Lawrence Chen",

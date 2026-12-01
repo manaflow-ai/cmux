@@ -27,9 +27,9 @@ fn autocompact_reads_argv_then_env() {
 
 fn meta(options: Value) -> SessionMeta {
     serde_json::from_value(json!({
-        "schema": META_SCHEMA, "id": "p", "name": "p", "harness": "claude-sr2", "cwd": "/tmp",
+        "schema": META_SCHEMA, "id": "p", "name": "p", "harness": "claude-pool", "cwd": "/tmp",
         "status": "idle", "createdAt": 1, "updatedAt": 1, "configOptions": options,
-        "harnessArgv": ["claude"], "spawnArgv": ["sr2", "claude", "--autocompact", "400000"],
+        "harnessArgv": ["claude"], "spawnArgv": ["pool", "claude", "--autocompact", "400000"],
     }))
     .unwrap()
 }
@@ -39,7 +39,7 @@ fn harness_from_copies_ultracode_and_codex_reasoning_effort() {
     let opt = |id: &str, v: &str| json!({"id": id, "currentValue": v});
     let claude = meta(json!([opt("effort", "xhigh"), opt("ultracode", "on")]));
     assert_eq!(harness_copy(&claude).effort.as_deref(), Some("ultracode"));
-    assert_eq!(harness_copy(&claude).harness.as_deref(), Some("claude-sr2"));
+    assert_eq!(harness_copy(&claude).harness.as_deref(), Some("claude-pool"));
     let codex = meta(json!([opt("reasoning_effort", "high")]));
     assert_eq!(harness_copy(&codex).effort.as_deref(), Some("high"));
 }
@@ -47,7 +47,7 @@ fn harness_from_copies_ultracode_and_codex_reasoning_effort() {
 #[test]
 fn the_launcher_and_cap_are_what_it_last_started_with() {
     let s = shape(&meta(json!([])), &Config::default());
-    assert_eq!(s.launcher.as_deref(), Some("sr2"));
+    assert_eq!(s.launcher.as_deref(), Some("pool"));
     assert_eq!(s.autocompact.as_deref(), Some("400000"));
 }
 

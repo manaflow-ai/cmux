@@ -83,7 +83,7 @@ another name that look up `claude` on PATH are not affected.
 ### Claude started by full path or by a launcher
 
 The shim only covers a `claude` found on `PATH`. A launcher that runs Claude
-by its full path (`sr2 claude` when a login shell has put `~/.local/bin`
+by its full path (`the pool launcher` when a login shell has put `~/.local/bin`
 ahead of the shim, a version manager's shim, an alias to the full path, or a
 typed `/path/to/claude`) skips it. For those launches each terminal also
 names this build's Claude Code plugin in `CLAUDE_CODE_PLUGIN_DIRS`, which

@@ -187,7 +187,7 @@ pub mod reason {
 }
 
 /// `start {agent: "claude@gateway"}` (or `codex@gateway`): the chat's agent uses cmux's
-/// gateway (SR2: the team's CodeRouter account, through the machine's edge) instead of a sign-in
+/// gateway (pool: the team's CodeRouter account, through the machine's edge) instead of a sign-in
 /// of its own, as `cr use team <agent>` records it. The suffix rides the sign-in card's existing
 /// `start` step, so every host and relay that carries a sign-in carries this too.
 pub const GATEWAY_SUFFIX: &str = "@gateway";

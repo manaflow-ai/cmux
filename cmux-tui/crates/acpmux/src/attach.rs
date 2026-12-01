@@ -1,4 +1,4 @@
-//! Files sent with a message between sessions: `acpmux send --attach FILE` (claude-sr2 scp'd Leo's
+//! Files sent with a message between sessions: `acpmux send --attach FILE` (claude-pool scp'd Leo's
 //! screenshots to big-red one at a time on 2026-10-25; Leo: "If this doesn't work as well as it
 //! should, we need to improve ACP Mux.").
 //!

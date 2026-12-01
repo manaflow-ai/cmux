@@ -6,7 +6,7 @@ import Foundation
 import Testing
 
 /// `cmux settings check-for-updates` and `install-available-update` answer what happened
-/// (claude-sr2 2026-10-26: "Fix the CLI commands so they install, or return a real error, never
+/// (claude-pool 2026-10-26: "Fix the CLI commands so they install, or return a real error, never
 /// "target -""): the check returns the running and newest builds or its failure; the install
 /// returns once the update installs, with why nothing installs, or with the state it reached.
 @MainActor @Suite(.serialized) struct UpdateActionResultTests {

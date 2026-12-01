@@ -81,10 +81,10 @@ function turn(): AcpmuxRow[] {
     row("user", { id: "prompt", text: "Coordinate the lanes" }),
     activity(
       [
-        send("lane-2/coord-dispatcher", "From claude-sr2-coord, for nightly freshness"),
-        send("lane-2/cpu-acpmux-index", "From claude-sr2-coord: re-profile"),
+        send("lane-2/coord-dispatcher", "From claude-pool-coord, for nightly freshness"),
+        send("lane-2/cpu-acpmux-index", "From claude-pool-coord: re-profile"),
         read("/tmp/probe-22.log"),
-        send("lane-12/cloud-item-11", "From claude-sr2-coord: probe 22"),
+        send("lane-12/cloud-item-11", "From claude-pool-coord: probe 22"),
       ],
       "run-1",
     ),

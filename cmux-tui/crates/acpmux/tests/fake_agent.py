@@ -146,7 +146,7 @@ no reset, as a model endpoint that refuses every request on a spent account limi
 FAKE_UPSTREAM_URL=<url>: every prompt is a model call to a fake Anthropic upstream at <url> (the
 529-storm chaos test's, tests/hub_integration/auto_resume_529_chaos.rs); see `upstream_turn`.
 FAKE_CAPACITY_FILE=<path>: while <path> exists, every prompt, `/compact` too, fails with a capacity
-error, in turn the provider's 529 overloaded, the SR2 gateway's 503 "no non-exhausted accounts"
+error, in turn the provider's 529 overloaded, the pool gateway's 503 "no non-exhausted accounts"
 and the worker gateway's 502 "at its call limit": an overload storm. Each prompt's text is appended
 to <path>.seen, one JSON string per line, so a test sees what reached the model.
 FAKE_PROMPT_ERROR=<message>: every prompt fails with <message> as its error, as a harness's
@@ -775,11 +775,11 @@ def answer_review_threads(text):
 
 
 def upstream_priority():
-    """The X-Subrouter-Priority this process's requests carry, as Claude Code sends it: the line
+    """The X-Cmux-Pool-Priority this process's requests carry, as Claude Code sends it: the line
     in ANTHROPIC_CUSTOM_HEADERS, else the SUBROUTER_PRIORITY acpmux put in its env."""
     for line in os.environ.get("ANTHROPIC_CUSTOM_HEADERS", "").splitlines():
         name, _, value = line.partition(":")
-        if name.strip().lower() == "x-subrouter-priority":
+        if name.strip().lower() == "x-cmux-pool-priority":
             return value.strip()
     return os.environ.get("SUBROUTER_PRIORITY", "")
 
@@ -787,7 +787,7 @@ def upstream_priority():
 def upstream_turn(rid, sid, text):
     """FAKE_UPSTREAM_URL=<url>: every prompt is one Anthropic-shaped model call (POST
     <url>/v1/messages), as Claude Code makes one: the session's model (FAKE_PICKER's), its
-    X-Subrouter-Priority, and X-Fake-Session=<ACPMUX_SESSION_ID or pid>. A 200 completes the turn;
+    X-Cmux-Pool-Priority, and X-Fake-Session=<ACPMUX_SESSION_ID or pid>. A 200 completes the turn;
     a 529 (or any error) is retried FAKE_UPSTREAM_RETRIES times inside the turn, as Claude Code
     retries an overload itself, waiting the answer's Retry-After (seconds, fractions allowed) or
     FAKE_UPSTREAM_BACKOFF_MS doubling; then the turn fails as Claude Code's does, "API Error: 529
@@ -799,7 +799,7 @@ def upstream_turn(rid, sid, text):
     body = json.dumps({"model": model, "max_tokens": 16,
                        "messages": [{"role": "user", "content": text[:200]}]}).encode()
     headers = {"content-type": "application/json", "anthropic-version": "2023-06-01",
-               "x-subrouter-priority": upstream_priority(), "x-fake-session": who}
+               "x-cmux-pool-priority": upstream_priority(), "x-fake-session": who}
     retries = int(os.environ.get("FAKE_UPSTREAM_RETRIES", "0") or 0)
     backoff = int(os.environ.get("FAKE_UPSTREAM_BACKOFF_MS", "50") or 50) / 1000
     status, reply = 0, ""
@@ -1043,13 +1043,13 @@ def handle_prompt(rid, params):
         failed_once.add(sid)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": text.removeprefix("recover-once: ")}})
         return
-    # "cap-fail-once: X" fails that prompt once per session with the SR2 gateway's capacity
+    # "cap-fail-once: X" fails that prompt once per session with the pool gateway's capacity
     # error (every pooled account exhausted for a moment); the session's next prompt runs.
     if text.startswith("cap-fail-once:") and sid not in failed_once:
         failed_once.add(sid)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: 503 no non-exhausted claude accounts available. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:4016). (error type server_error, HTTP 503)"}})
         return
-    # "cap-fail-three: X" keeps the SR2 capacity error across the first three
+    # "cap-fail-three: X" keeps the pool capacity error across the first three
     # turns.  The fourth prompt succeeds so liveness tests can verify that a
     # successful turn clears a session's stuck state.
     if (text.startswith("cap-fail-three:") or sid in cap_failures) and cap_failures.get(sid, 0) < 3:
@@ -1900,7 +1900,7 @@ def handle_prompt(rid, params):
     if text.startswith("overloaded:"):
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}"}})
         return
-    # "cap-fail-then-exit": the SR2 gateway's capacity error, then the agent exits.
+    # "cap-fail-then-exit": the pool gateway's capacity error, then the agent exits.
     if text == "cap-fail-then-exit":
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: 503 no non-exhausted claude accounts available. (error type server_error, HTTP 503)"}})
         time.sleep(0.05)

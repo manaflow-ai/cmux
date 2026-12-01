@@ -106,7 +106,7 @@ const HARNESSES: { id: string; name: string; mark: string; models: Row[] }[] = [
   { id: "codex", name: "Codex", mark: "openai", models: [GPT, OPUS, SONNET] },
   { id: "gemini", name: "Antigravity", mark: "antigravity", models: [GEMINI] },
   { id: "opencode", name: "OpenCode", mark: "opencode", models: [DEEPSEEK, OC_CLAUDE, OC_GPT] },
-  { id: "claude-sr2", name: "Claude (router)", mark: "claude", models: [OPUS, GPT] },
+  { id: "claude-pool", name: "Claude (router)", mark: "claude", models: [OPUS, GPT] },
 ];
 const EFFORTS = [
   ["low", "Low"],
@@ -119,7 +119,7 @@ const LEVELS = ["default", "low", "medium", "high", "xhigh", "max"];
 const catalog = HARNESSES.map((harness) => ({
   id: harness.id,
   name: harness.name,
-  family: harness.id === "claude-sr2" ? "claude" : harness.id,
+  family: harness.id === "claude-pool" ? "claude" : harness.id,
   models: harness.models.map(({ id, name }) => ({ id, name })),
 })) as unknown as Snapshot["catalog"];
 
@@ -127,7 +127,7 @@ function summary(harness: string, model: string, effort: string) {
   return {
     sessionId: "s-1",
     harness,
-    family: harness === "claude-sr2" ? "claude" : harness,
+    family: harness === "claude-pool" ? "claude" : harness,
     model,
     turnCount: 1,
     configOptions: [

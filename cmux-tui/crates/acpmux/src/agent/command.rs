@@ -310,9 +310,9 @@ fn build_harness_command(
     // So is the manifest's tool listing (`session_manifest.rs`).
     env.remove(crate::session_manifest::RECORDED_ENV);
     env.remove(crate::session_manifest::CODEX_ENV);
-    // A person's chat asks sr2 for its reserve (`sr2_priority.rs`): the mark is the daemon's,
+    // A person's chat asks pool for its reserve (`pool_person.rs`): the mark is the daemon's,
     // for the request header below only.
-    let sr2_person = env.remove(crate::sr2_priority::PERSON_ENV).as_deref() == Some("1");
+    let pool_person = env.remove(crate::pool_person::PERSON_ENV).as_deref() == Some("1");
     // OpenCode asked to ask (`opencode_ask.rs`): its config is set below.
     let opencode_ask = env.remove(crate::opencode_ask::MARKER).is_some();
     // The person's `agents.envExclude` (agent_env.rs): removed last, below.
@@ -404,7 +404,7 @@ fn build_harness_command(
     cmd.env_remove(crate::owner_exit::OWNER_APP_PID_ENV);
     // A tool call's bound in the daemon's env (a bounded command started the daemon) is not
     // the agent's: the fleet's orphan reaper ends a process past its CMUX_DEADLINE, so an agent
-    // that inherited it was SIGTERMed (`subrouter: exit status 143`) mid-turn, also after a
+    // that inherited it was SIGTERMed (`model pool: exit status 143`) mid-turn, also after a
     // relaunch handed it to the next daemon.
     for key in CALL_BOUND_ENV {
         cmd.env_remove(key);
@@ -607,7 +607,7 @@ fn build_harness_command(
     crate::chat_secrets::apply(&mut cmd, session.map(|(id, _)| id));
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
     // A Chief turn or compactor (fresh process per turn): one sticky
-    // subrouter account, so its prompt cache stays readable (subrouter_session.rs).
+    // model pool account, so its prompt cache stays readable (pool_session.rs).
     let claude_code = profile.kind == crate::config::HarnessKind::ClaudeStdio
         || family.is_some_and(|f| f.starts_with("claude"));
     if claude_code {
@@ -627,37 +627,37 @@ fn build_harness_command(
         if get(crate::claude_stdio::native_messaging::SWITCH_ENV).is_none() {
             cmd.env(crate::claude_stdio::native_messaging::SWITCH_ENV, "0");
         }
-        if let Some(headers) = crate::subrouter_session::custom_headers(get) {
-            cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
+        if let Some(headers) = crate::pool_session::custom_headers(get) {
+            cmd.env(crate::pool_session::HEADERS_ENV, headers);
         }
-        // The sr and sr2 launchers reach their gateway with no base URL of their own.
+        // The sr and pool launchers reach their gateway with no base URL of their own.
         let launcher = [Some(program.as_str()), Some(name), family]
             .into_iter()
             .flatten()
-            .any(|p| crate::sr2_priority::is_sr2_launcher(p) || is_sr_launcher(p));
-        // Interactive or background (subrouter_priority.rs), after the lines already set; only
+            .any(|p| crate::pool_person::is_pool_launcher(p) || is_sr_launcher(p));
+        // Interactive or background (pool_wire::PRIORITY_ENV.rs), after the lines already set; only
         // on a gateway's route, never on a direct Anthropic request.
         let env = command_env_with(&cmd, !remote_environment);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-        if let Some(headers) = crate::subrouter_priority::custom_headers(get, launcher) {
-            cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
+        if let Some(headers) = crate::pool_priority::custom_headers(get, launcher) {
+            cmd.env(crate::pool_session::HEADERS_ENV, headers);
         }
-        // sr2 cost labels (sr2_cost_labels.rs), over the lines set just above.
+        // pool cost labels (pool_cost_labels.rs), over the lines set just above.
         let env = command_env_with(&cmd, !remote_environment);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-        if let Some(headers) = crate::sr2_cost_labels::custom_headers(get) {
-            cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
+        if let Some(headers) = crate::pool_cost_labels::custom_headers(get) {
+            cmd.env(crate::pool_session::HEADERS_ENV, headers);
         }
-        // sr2 person priority (sr2_priority.rs), over the lines set just above. Never a
+        // pool person priority (pool_person.rs), over the lines set just above. Never a
         // mark the daemon's own env carries.
-        cmd.env_remove(crate::sr2_priority::PERSON_ENV);
+        cmd.env_remove(crate::pool_person::PERSON_ENV);
         let env = command_env_with(&cmd, !remote_environment);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-        let sr2_launcher = crate::sr2_priority::is_sr2_launcher(program)
-            || crate::sr2_priority::is_sr2_launcher(name)
-            || family.is_some_and(crate::sr2_priority::is_sr2_launcher);
-        if let Some(headers) = crate::sr2_priority::custom_headers(get, sr2_launcher, sr2_person) {
-            cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
+        let pool_launcher = crate::pool_person::is_pool_launcher(program)
+            || crate::pool_person::is_pool_launcher(name)
+            || family.is_some_and(crate::pool_person::is_pool_launcher);
+        if let Some(headers) = crate::pool_person::custom_headers(get, pool_launcher, pool_person) {
+            cmd.env(crate::pool_session::HEADERS_ENV, headers);
         }
     }
     // Claude Code's question previews in the format the hub labels them with
@@ -732,8 +732,8 @@ fn ask_opencode(cmd: &mut Command, name: &str, inherit_ambient: bool) {
     }
 }
 
-/// Whether `program` (or a profile name) is the subrouter launcher: `sr` (`sr claude ...`) or
-/// the `claude-sr` profile named for it, which runs through the subrouter gateway.
+/// Whether `program` (or a profile name) is the model pool launcher: `sr` (`sr claude ...`) or
+/// the `claude-sr` profile named for it, which runs through the model pool gateway.
 fn is_sr_launcher(program: &str) -> bool {
     let base = std::path::Path::new(program.trim()).file_name().and_then(|n| n.to_str());
     base.is_some_and(|b| b == "sr" || b == "claude-sr")

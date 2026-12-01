@@ -17,7 +17,7 @@ use optchat_core::CompactPrompt;
 use optchat_host::{Config, Kind, OptChat};
 
 #[test]
-#[ignore = "spends real tokens; run with --ignored on a host that reaches the subrouter"]
+#[ignore = "spends real tokens; run with --ignored on a host that reaches the model pool"]
 fn replay_a_log_through_both_compactor_prompts() {
     let log = std::env::var("OPTCHAT_REPLAY_LOG").expect("OPTCHAT_REPLAY_LOG");
     let out =

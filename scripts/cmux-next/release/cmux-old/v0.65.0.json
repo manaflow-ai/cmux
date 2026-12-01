@@ -558,7 +558,7 @@
     },
     {
       "method": "GET",
-      "path": "/api/subrouter/accounts",
+      "path": "/api/model pool/accounts",
       "params": [],
       "headers": [
         "Authorization",
@@ -580,7 +580,7 @@
     },
     {
       "method": "POST",
-      "path": "/api/subrouter/accounts",
+      "path": "/api/model pool/accounts",
       "params": [],
       "headers": [
         "Authorization",
@@ -600,7 +600,7 @@
     },
     {
       "method": "DELETE",
-      "path": "/api/subrouter/accounts/{escaped}",
+      "path": "/api/model pool/accounts/{escaped}",
       "params": [
         "escaped"
       ],

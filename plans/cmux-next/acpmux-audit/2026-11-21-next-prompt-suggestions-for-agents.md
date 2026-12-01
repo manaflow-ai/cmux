@@ -1,6 +1,6 @@
 # No next-prompt suggestions for agent turns, and hosts that move onto the new build
 
-From the sr2 token-waste audit (2026-11-21). The sr2 gateway saw about 1,000 Claude Code
+From the pool token-waste audit (2026-11-21). The pool gateway saw about 1,000 Claude Code
 next-prompt suggestions an hour (about $0.10 each) for turns that no person reads. Five
 commits on feat-cmux-next:
 
@@ -38,7 +38,7 @@ After 0a4bf688 reached the lanes, fleet suggestions were about 102 an hour (03:2
 largest source was one team gateway (`cmux inference gateway` on gcp-agent-lane-13). It serves
 the Freestyle machines fs-agent-lane-1 and fs-agent-lane-2, which both ran 6b8c79ba6. In 90
 minutes it sent 30 suggestions in 430 calls. The gateway passes no `x-claude-code-session-id`
-(`cli/inference_gateway.rs` `PASS_HEADERS`), so sr2 shows these calls as `fallback:` ids.
+(`cli/inference_gateway.rs` `PASS_HEADERS`), so pool shows these calls as `fallback:` ids.
 
 Cause: `session/new` took a pooled Claude Code for any chat with a plain shape, also for a chat
 that a script made. The pool starts each agent for the person, so its `initialize` asks for

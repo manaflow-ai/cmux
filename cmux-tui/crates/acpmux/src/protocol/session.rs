@@ -66,7 +66,7 @@ pub struct SessionSummary {
     /// The name every human-visible surface shows for it (tab, sidebar row, lists, chat header,
     /// notices, a message's sender): its handle when one was given (`acpmux rename @ Mango
     /// --handle`), absent otherwise (a derived handle is no name a person chose; show `name`).
-    /// Its former names and handles are `formerNames` ("Mango (fka claude-sr2-coord-old)").
+    /// Its former names and handles are `formerNames` ("Mango (fka claude-pool-coord-old)").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default)]
     pub display_name: Option<String>,
@@ -450,7 +450,7 @@ pub struct LoopEpisodeSummary {
 #[serde(rename_all = "camelCase")]
 #[schemars(transform = require_all)]
 pub struct UsageStats {
-    /// The executable its harness runs, by file name (`claude`, `claude-sr2`,
+    /// The executable its harness runs, by file name (`claude`, `claude-pool`,
     /// `codex-acp`); `harness` is the profile. Null when this daemon did not
     /// start it (an adopted, watched or revived chat).
     pub launcher: Option<String>,

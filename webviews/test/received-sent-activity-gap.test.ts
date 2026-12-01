@@ -19,7 +19,7 @@ const received = row("user-12", {
   text: "chat-scenarios: no lane of mine holds it",
   incoming: {
     kind: "message",
-    message: { fromName: "claude-sr2-coord", from: "fromAgent", text: "chat-scenarios: no lane of mine holds it" },
+    message: { fromName: "claude-pool-coord", from: "fromAgent", text: "chat-scenarios: no lane of mine holds it" },
   } as never,
 });
 const sendItem = {

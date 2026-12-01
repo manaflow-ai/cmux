@@ -422,7 +422,7 @@ fn said_by(provenance: &str, extra: &str) -> (BTreeMap<String, String>, State) {
 fn incoming_names_the_sender_the_record_proves() {
     // Another chat here, by its session: its short name, its harness.
     let (row, _) = said_by(
-        r#"{"kind":"session_message","from":"acp:s1","fromName":"claude-sr2/coordinator","fromShortName":"coordinator","fromHarness":"claude","fromSessionId":"s1"}"#,
+        r#"{"kind":"session_message","from":"acp:s1","fromName":"claude-pool/coordinator","fromShortName":"coordinator","fromHarness":"claude","fromSessionId":"s1"}"#,
         "",
     );
     assert_eq!(

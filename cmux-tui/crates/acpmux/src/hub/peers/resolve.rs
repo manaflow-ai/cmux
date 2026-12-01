@@ -52,7 +52,7 @@ impl Hub {
 
     /// Look a key up among peer sessions: exact id, `peer/name`, or a unique name or id prefix;
     /// failing those, the one peer session whose short name `key` is ([`remote_segment`]):
-    /// `mac-ci-3` for `claude-sr2/mac-ci-3` when `key` names no session here in any way
+    /// `mac-ci-3` for `claude-pool/mac-ci-3` when `key` names no session here in any way
     /// (`Hub::local_match_counts`), or `PEER/mac-ci-3` on that peer only.
     pub fn resolve_remote(&self, key: &str) -> Option<(Arc<crate::peer::Peer>, String, Value)> {
         let map = self.remote_sessions.read();
@@ -155,7 +155,7 @@ pub(in crate::hub) fn remote_closed(r: &RemoteSession) -> bool {
 }
 
 /// Whether `key` is peer session `r`'s short name, its name's last segment: a bare
-/// `mac-ci-3` for `PEER/claude-sr2/mac-ci-3` on any peer, or `PEER/mac-ci-3` on that peer only.
+/// `mac-ci-3` for `PEER/claude-pool/mac-ci-3` on any peer, or `PEER/mac-ci-3` on that peer only.
 pub(in crate::hub) fn remote_segment(r: &RemoteSession, key: &str) -> bool {
     let name = r.summary.name().unwrap_or("");
     if !key.contains('/') {

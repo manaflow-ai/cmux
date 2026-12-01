@@ -84,7 +84,7 @@
       "decodable": "MobileMacCompatRemoteList",
       "source": "Packages/iOS/CmuxMobileShell/Sources/CmuxMobileShell/MobileMacCompatPolicy.swift:182"
     },
-    "GET /api/subrouter/accounts": {
+    "GET /api/model pool/accounts": {
       "shape": {
         "accounts": [
           "object"

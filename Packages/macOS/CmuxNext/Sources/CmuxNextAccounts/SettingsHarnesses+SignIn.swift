@@ -90,7 +90,7 @@ extension SettingsHarnesses: AgentSignInSource {
     }
 
     /// acpmux lists a configured Claude route the Chief answers through (optchat-chief `host::default_harness`:
-    /// `claude-cr` whenever acpmux has it; `claude-sr2` is only an explicit choice, never the default).
+    /// `claude-cr` whenever acpmux has it; `claude-pool` is only an explicit choice, never the default).
     public var chiefUsesRoute: Bool {
         rows.contains { $0.id == "claude-cr" }
     }

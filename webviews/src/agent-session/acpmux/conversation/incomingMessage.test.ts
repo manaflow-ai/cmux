@@ -56,7 +56,7 @@ test("agent_message provenance names the sending chat", () => {
 
 test("a report whose sender acpmux recorded by name is that agent's, from the machine it came from", () => {
   // acpmux prompt_provenance.rs `named_sender`: `--from`, `ACPMUX_FROM`, or a peer daemon naming
-  // the session that sent it (claude-sr2, 2026-10-24: these read as the person's own words).
+  // the session that sent it (claude-pool, 2026-10-24: these read as the person's own words).
   const named = { kind: "agent_message", from: "fromAgent", fromName: "codex-lane", to: "s-1" };
   expect(incomingPrompt("#24927 merged.", { _meta: { provenance: named }, client: "acpmux-peer#01a16e" })).toEqual({
     kind: "message",
@@ -271,7 +271,7 @@ test("numeric entities decode", () => {
 const family = {
   kind: "subsession_message",
   from: "parent-1",
-  fromName: "claude-sr2/coordinator",
+  fromName: "claude-pool/coordinator",
   to: "child-1",
   fromRole: "parent",
 };
@@ -280,7 +280,7 @@ test("a sub-session family's message names its sender, who it is to this chat, a
   expect(incomingPrompt(" Run the tests. ", { _meta: { provenance: family }, client: "acpmux-subsession" })).toEqual({
     kind: "message",
     message: {
-      name: "claude-sr2/coordinator",
+      name: "claude-pool/coordinator",
       sessionId: "parent-1",
       relation: "parent",
       text: "Run the tests.",
@@ -293,7 +293,7 @@ test("a sub-session family's message names its sender, who it is to this chat, a
       provenance: {
         ...family,
         from: "child-1",
-        fromName: "claude-sr2/coordinator/tests",
+        fromName: "claude-pool/coordinator/tests",
         fromShortName: "tests",
         to: "parent-1",
         fromRole: "subsession",
@@ -360,10 +360,10 @@ test("`acpmux send` from a shell is the message of the agent named first in brac
     });
   }
   // The body may start on the next line and run over several.
-  const long = "[claude-sr2/coordinator]\nTwo merged:\n- #1\n- #2\n";
+  const long = "[claude-pool/coordinator]\nTwo merged:\n- #1\n- #2\n";
   expect(incomingPrompt(long, { client: "acpmux-cli#a1b2c3" })).toEqual({
     kind: "message",
-    message: { name: "claude-sr2/coordinator", text: "Two merged:\n- #1\n- #2", raw: long },
+    message: { name: "claude-pool/coordinator", text: "Two merged:\n- #1\n- #2", raw: long },
   });
   // Another client's bracketed prompt is the person's.
   expect(incomingPrompt(sent, undefined)).toBeUndefined();
@@ -403,7 +403,7 @@ test("recorded identity wins over signatures, which still leave the message text
   });
   // A sub-session family's message keeps who it is to this chat.
   const family = { ...session, kind: "subsession_message", fromRole: "parent" };
-  const fromCoord = "From claude-sr2: still live in the nightly.";
+  const fromCoord = "From claude-pool: still live in the nightly.";
   expect(incomingPrompt(fromCoord, { _meta: { provenance: family } })).toEqual({
     kind: "message",
     message: {
@@ -415,15 +415,15 @@ test("recorded identity wins over signatures, which still leave the message text
     },
   });
   // SendMessage from another Claude session: Claude Code's envelope after its line about it.
-  const envelope = `Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/a.sock" from-name="Leo's chat">\nFrom claude-sr2: merge it.\n</cross-session-message>${NOTE}`;
+  const envelope = `Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/a.sock" from-name="Leo's chat">\nFrom claude-pool: merge it.\n</cross-session-message>${NOTE}`;
   expect(incomingPrompt(envelope, adopted)).toEqual({
     kind: "message",
-    message: { name: "claude-sr2", text: "merge it.", raw: envelope },
+    message: { name: "claude-pool", text: "merge it.", raw: envelope },
   });
   // A relay from a peer machine: no provenance, the signature is all that names the sender.
   for (const [relayed, name, text] of [
     ["[lane-x] Rebased on #23838.", "lane-x", "Rebased on #23838."],
-    ["From claude-sr2. Leo, furious, on nightly 3a63d6d.", "claude-sr2", "Leo, furious, on nightly 3a63d6d."],
+    ["From claude-pool. Leo, furious, on nightly 3a63d6d.", "claude-pool", "Leo, furious, on nightly 3a63d6d."],
   ] as const)
     expect(incomingPrompt(relayed, { client: "acpmux-peer#huge-blue" })).toEqual({
       kind: "message",
@@ -594,13 +594,13 @@ test("a message's closed line previews its first line of text, its spaces collap
 });
 
 // `acpmux send` relayed from another machine records no provenance (`client: "acpmux-peer#…"`), so
-// an agent that addresses its message sender first is known only by its text: claude-sr2's chat,
+// an agent that addresses its message sender first is known only by its text: claude-pool's chat,
 // 2026-10-22, showed summary-panel's report as the person's bubble.
 test("a message addressed sender first is that agent's when it names this chat or a listed sender", () => {
   const peer = { client: "acpmux-peer#01a161" };
-  const here = { isThisChat: (name: string) => name.toLowerCase() === "claude-sr2" };
+  const here = { isThisChat: (name: string) => name.toLowerCase() === "claude-pool" };
   const sent =
-    "summary-panel -> claude-sr2: Confirmed. On feat-cmux-next today, the overlay card is **as tall** as its content.";
+    "summary-panel -> claude-pool: Confirmed. On feat-cmux-next today, the overlay card is **as tall** as its content.";
   // Relayed from another machine, so its files are that machine's (#24190).
   expect(incomingPrompt(sent, peer, here)).toEqual({
     kind: "message",
@@ -613,10 +613,10 @@ test("a message addressed sender first is that agent's when it names this chat o
   });
   // The arrow `→`, spaces or none, the body on the next lines, from a shell here too.
   for (const text of [
-    "summary-panel → claude-sr2: Done.",
-    "summary-panel->claude-sr2: Done.",
-    "summary-panel→claude-sr2:\nDone.",
-    "summary-panel  ->  Claude-SR2: Done.",
+    "summary-panel → claude-pool: Done.",
+    "summary-panel->claude-pool: Done.",
+    "summary-panel→claude-pool:\nDone.",
+    "summary-panel  ->  Claude-pool: Done.",
   ])
     for (const client of ["acpmux-peer#01a161", "acpmux-cli#a1b2c3"]) {
       const remote = client.startsWith("acpmux-peer#") ? { remote: true as const } : {};
@@ -630,48 +630,48 @@ test("a message addressed sender first is that agent's when it names this chat o
     isThisChat: (name: string) => name === "coordinator",
     isChat: (name: string) => name === "summary-panel",
   };
-  expect(incomingPrompt("summary-panel -> claude-sr2: Done.", peer, listed)).toMatchObject({
+  expect(incomingPrompt("summary-panel -> claude-pool: Done.", peer, listed)).toMatchObject({
     message: { name: "summary-panel", text: "Done." },
   });
   // An adopted or watched chat's transcript records no client of the sender's either.
   for (const client of ["adopt", "watch"])
-    expect(incomingPrompt("summary-panel -> claude-sr2: Done.", { client }, here)).toMatchObject({
+    expect(incomingPrompt("summary-panel -> claude-pool: Done.", { client }, here)).toMatchObject({
       message: { name: "summary-panel", text: "Done." },
     });
 });
 
 test("the person's arrow is their own words", () => {
   const here = {
-    isThisChat: (name: string) => name === "claude-sr2",
+    isThisChat: (name: string) => name === "claude-pool",
     isChat: (name: string) => name === "summary-panel" || name === "reviewer",
   };
   // Typed in the pane: the person's, whatever it names.
   for (const client of [undefined, "web", "cmux-pane#1", "acpmux"])
-    expect(incomingPrompt("summary-panel -> claude-sr2: Done.", { client }, here)).toBeUndefined();
+    expect(incomingPrompt("summary-panel -> claude-pool: Done.", { client }, here)).toBeUndefined();
   // Typed at the acpmux TUI or sent from a shell, naming neither this chat nor a listed sender.
   for (const text of ["foo -> bar: rename it", "a -> b: see", "foo→bar: x"])
     expect(incomingPrompt(text, { client: "acpmux-cli#a1b2c3" }, here)).toBeUndefined();
   // To this chat, from a name no agent's and no listed chat's (the person signing at the TUI).
-  for (const text of ["leo -> claude-sr2: merge it", "Leo → claude-sr2: merge it"])
+  for (const text of ["leo -> claude-pool: merge it", "Leo → claude-pool: merge it"])
     expect(incomingPrompt(text, { client: "acpmux-cli#a1b2c3" }, here)).toBeUndefined();
   // A listed chat's one-word name is its sender's.
-  expect(incomingPrompt("reviewer -> claude-sr2: SHIP", { client: "acpmux-cli#a1b2c3" }, here)).toMatchObject({
+  expect(incomingPrompt("reviewer -> claude-pool: SHIP", { client: "acpmux-cli#a1b2c3" }, here)).toMatchObject({
     message: { name: "reviewer", text: "SHIP" },
   });
   // Not first, more than one word, no colon after the receiver, or a longer arrow: prose.
   for (const text of [
     "Then a -> b: see the log",
-    "Then summary-panel -> claude-sr2: see the log",
-    "the summary panel -> claude-sr2: see",
-    "summary-panel -> claude-sr2 then merge",
-    "summary-panel -> claude-sr2:",
+    "Then summary-panel -> claude-pool: see the log",
+    "the summary panel -> claude-pool: see",
+    "summary-panel -> claude-pool then merge",
+    "summary-panel -> claude-pool:",
     "summary-panel -> https://example.com/x",
-    "summary-panel-->claude-sr2: Done.",
-    "summary-panel -> -claude-sr2: Done.",
+    "summary-panel-->claude-pool: Done.",
+    "summary-panel -> -claude-pool: Done.",
   ])
     expect(incomingPrompt(text, { client: "acpmux-cli#a1b2c3" }, here)).toBeUndefined();
   // No context (a caller that knows no chat): never a message.
-  expect(incomingPrompt("summary-panel -> claude-sr2: Done.", { client: "acpmux-cli#a1b2c3" })).toBeUndefined();
+  expect(incomingPrompt("summary-panel -> claude-pool: Done.", { client: "acpmux-cli#a1b2c3" })).toBeUndefined();
   // An adopted chat's typed prompt behind a reminder stays the person's.
   expect(
     incomingPrompt("<system-reminder>r</system-reminder>\nfoo -> bar: rename it", { client: "adopt" }, here),
@@ -683,7 +683,7 @@ test("the person's arrow is their own words", () => {
 
 test("an envelope that names its sender drops the sender's address line", () => {
   const session = { kind: "session_message", from: "acp:panel-1", fromName: "summary-panel", to: "acp:parent" };
-  const text = "summary-panel -> claude-sr2: Confirmed.";
+  const text = "summary-panel -> claude-pool: Confirmed.";
   expect(incomingPrompt(text, { _meta: { provenance: session } })).toEqual({
     kind: "message",
     message: { name: "summary-panel", sessionId: "panel-1", text: "Confirmed.", raw: text },
@@ -710,7 +710,7 @@ test("a watched chat's Claude Code envelope is the sender's message, as an adopt
 test("the lane's own signature leaves its message on every path, history included", () => {
   const sent = "[agent-message-style] MERGED #23825 (4c656ea8) manaflow-ai/cmux#23825";
   const body = "MERGED #23825 (4c656ea8) manaflow-ai/cmux#23825";
-  const session = { kind: "session_message", from: "acp:lane-1", fromName: "agent-message-style", to: "acp:sr2" };
+  const session = { kind: "session_message", from: "acp:lane-1", fromName: "agent-message-style", to: "acp:pool" };
   for (const msg of [
     { _meta: { provenance: session }, client: "acpmux-cli#a1" },
     { _meta: { provenance: { ...session, kind: "subsession_message", fromRole: "subsession" } } },
@@ -757,7 +757,7 @@ test("a turn of several agents' messages shows each under its sender, signatures
 test("a card drops a signature naming its sender that a record still has", () => {
   expect(unsigned("[agent-message-style] MERGED", "agent-message-style")).toBe("MERGED");
   expect(unsigned("[huge-blue/agent-message-style] MERGED", "agent-message-style")).toBe("MERGED");
-  expect(unsigned("From claude-sr2: hi", "claude-sr2")).toBe("hi");
+  expect(unsigned("From claude-pool: hi", "claude-pool")).toBe("hi");
   expect(unsigned("[WIP] MERGED", "agent-message-style")).toBe("[WIP] MERGED");
   expect(unsigned("[lane-b] MERGED", "lane-a")).toBe("[lane-b] MERGED");
   // A sender's name and a colon, its machine's prefix on the sender or not.
@@ -935,11 +935,11 @@ test("hub inbox notices keep thread identity and participants without inventing 
 });
 
 test("Claude Code's SendMessage ([from NAME]) draws as that session's message, signed once", () => {
-  const raw = "[from claude-sr2-coord] From claude-sr2-coord: Leo's screenshot is saved.\n**Do** this next.";
+  const raw = "[from claude-pool-coord] From claude-pool-coord: Leo's screenshot is saved.\n**Do** this next.";
   for (const client of ["adopt", "watch"]) {
     expect(incomingPrompt(raw, { client })).toEqual({
       kind: "message",
-      message: { name: "claude-sr2-coord", text: "Leo's screenshot is saved.\n**Do** this next.", raw },
+      message: { name: "claude-pool-coord", text: "Leo's screenshot is saved.\n**Do** this next.", raw },
     });
   }
   expect(incomingPrompt("[from lane-a] rebase when free", { client: "acpmux-cli#a1b2c3" })).toMatchObject({

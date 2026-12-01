@@ -1,5 +1,5 @@
 //! A 429 storm on a long-context chat (cmuxterm-hq `docs/handbook/rate-limit-spiral-resends-the-context.md`,
-//! the class's missing acpmux test). Leo, 2026-11-18: "claude-sr2-coord fell into a weird "rate
+//! the class's missing acpmux test). Leo, 2026-11-18: "claude-pool-coord fell into a weird "rate
 //! limited" loop again 429 and whatever". A coordinator whose account answers every request with
 //! 429 keeps getting messages from other agents; every turn it starts re-sends its whole context
 //! into a limit that is already refusing.

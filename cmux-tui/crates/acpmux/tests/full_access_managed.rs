@@ -1,6 +1,6 @@
 //! `sessions.allowFullAccess` as MDM or the team policy forces it, pushed by the app
 //! (`_acpmux/chat_settings` `allowFullAccess` + `allowFullAccessManaged`, which acpmux keeps in
-//! start-mode.json). claude-sr2, 2026-10-25: "an MDM-managed value is an upper bound the user
+//! start-mode.json). claude-pool, 2026-10-25: "an MDM-managed value is an upper bound the user
 //! can't override. If MDM sets allowFullAccess=false, Full access is unavailable and the mode menu
 //! says "Managed by your organization". If MDM is unset, nothing changes."
 //! Its own test binary: it sets CMUX_NEXT_CONFIG_FILE, which every start and switch reads.
@@ -365,7 +365,7 @@ fn off() -> Value {
     serde_json::from_str(OFF).unwrap()
 }
 
-/// The bound itself (claude-sr2's decision), and the pinned profiles of rounds 1 and 2.
+/// The bound itself (claude-pool's decision), and the pinned profiles of rounds 1 and 2.
 const BOUND: &[Case] = &[
     ("MDM unset changes nothing", |name| {
         Box::pin(async move {

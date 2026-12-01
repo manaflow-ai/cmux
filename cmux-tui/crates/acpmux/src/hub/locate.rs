@@ -460,7 +460,7 @@ fn family_of(summary: &Value) -> &str {
 /// The harness names an opaque id for a session of `family` may be minted under: the family
 /// itself, then the harness it runs when that is another name. agent-identity names a Claude
 /// Code session `claude` from inside it (CLAUDE_CODE_SESSION_ID) whatever profile started it,
-/// so a `claude-sr2` chat's PR footer hashes as `claude`; the part before the first `-` is that
+/// so a `claude-pool` chat's PR footer hashes as `claude`; the part before the first `-` is that
 /// harness, as `config::derive_family` falls back to. At most two names, so two hashes a row.
 fn minted_harnesses(family: &str) -> impl Iterator<Item = &str> {
     let base = family.split('-').next().filter(|base| !base.is_empty() && *base != family);
@@ -543,7 +543,7 @@ fn follow_moves<'a>(found: Vec<&'a Value>, summaries: &'a [Value], own: &str) ->
 /// The sessions `key` names: ids take precedence over names. A bare name includes every
 /// host, so a local chat cannot hide a peer's chat with the same name from control callers.
 /// Qualified names select their host; bead ids still find the sessions that carry them. A
-/// sub-session's short name (`mac-ci-3` for `claude-sr2/mac-ci-3`,
+/// sub-session's short name (`mac-ci-3` for `claude-pool/mac-ci-3`,
 /// `session_name::ends_with_segments`) names it only where no id, name or prefix does: a bare
 /// one on every host, `HOST/SHORT` on that host only.
 fn by_key<'a>(summaries: &'a [Value], key: &str, own: &str) -> Vec<&'a Value> {

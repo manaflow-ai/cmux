@@ -158,14 +158,14 @@ class Workflow(unittest.TestCase):
         self.assertEqual(broad["run"].count('${heavy_skip[@]+"${heavy_skip[@]}"}'), 2)
 
     def test_the_changed_suites_pass_skips_the_heavy_suites_too(self) -> None:
-        # sr2 on #26809: a change touching AAGroupLineGalleryTests and SidebarScrollCostTests selected both into
+        # pool on #26809: a change touching AAGroupLineGalleryTests and SidebarScrollCostTests selected both into
         # the one changed-suites process, where the windows piled up again.
         broad = self.step("Run package tests (changed suites first")["run"]
         priority = broad[broad.index('--filter "$SWIFT_PRIORITY_FILTER"'):]
         self.assertTrue(priority.split("then", 1)[0].rstrip().endswith('${heavy_skip[@]+"${heavy_skip[@]}"};'))
 
     def test_only_the_selected_targets_heavy_suites_run(self) -> None:
-        # sr2 on #26809: a control-only change ran all 56 heavy suites (AppKit benches, WebKit downloads).
+        # pool on #26809: a control-only change ran all 56 heavy suites (AppKit benches, WebKit downloads).
         derive = self.step("Find the main-thread-heavy suites")["run"]
         self.assertEqual(derive.count('--targets "$SWIFT_TARGETS"'), 2)
         self.assertEqual(heavy.heavy_suites(TESTS, "CmuxNextControlTests"), [])

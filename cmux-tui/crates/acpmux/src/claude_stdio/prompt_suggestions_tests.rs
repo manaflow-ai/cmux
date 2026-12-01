@@ -208,7 +208,7 @@ async fn pause_before(t: &Translator, prompt: &Message) -> Option<bool> {
 }
 
 /// No agent reads a predicted next prompt, and each costs a model call over the whole
-/// conversation: 84% of them on the team gateway followed turns no person started (sr2 audit
+/// conversation: 84% of them on the team gateway followed turns no person started (pool audit
 /// 2026-11-20). So Claude Code is asked for one only after a person's own turn.
 #[tokio::test]
 async fn only_a_persons_own_turn_asks_for_a_suggestion() {

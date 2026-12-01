@@ -1107,7 +1107,7 @@ GENERIC_ENTRY = {"id": "fixes-and-improvements", "category": "improved", "title"
 
 def generic_whats_new_digest(args):
     """The digest of a build with nothing user-facing to say: one "Fixes and improvements" entry
-    whose link lists the span's commits. claude-sr2, 2026-10-27: a build with no What's New entry
+    whose link lists the span's commits. claude-pool, 2026-10-27: a build with no What's New entry
     publishes with this instead of failing publish-nightly (9 of 79 attempts threw away a notarized
     build); `check` warns about it."""
     link = (f"https://github.com/{REPO}/compare/{args.since}...{args.head}" if args.since
@@ -1497,7 +1497,7 @@ def check(args):
     """The release gate (2026-10-20, Lawrence: "the change log needs to be better at all times"):
     the whole digest validates, so a malformed entry fails the release. A build with nothing
     user-facing carries the generic "Fixes and improvements" entry (generic_whats_new_digest) and
-    passes with a warning (claude-sr2, 2026-10-27). Notes with no entry at all, which `build` now
+    passes with a warning (claude-pool, 2026-10-27). Notes with no entry at all, which `build` now
     leaves only when every highlight file failed validation, still fail."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "whats-new"))
     import validate

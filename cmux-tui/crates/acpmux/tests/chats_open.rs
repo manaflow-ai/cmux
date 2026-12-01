@@ -2,7 +2,7 @@
 //!
 //! - A Claude/Codex chat in the store of a configured profile resumes
 //!   through acpmux adopt with that profile (`session/new` params).
-//! - A Claude/Codex chat in a store no profile uses (a subrouter account
+//! - A Claude/Codex chat in a store no profile uses (a model pool account
 //!   home, a root the person added) resumes through adopt too, on its
 //!   family's profile, with that store as the harness's store (cx-vx54).
 //! - Every harness without adopt opens a terminal tab with the resume argv.
@@ -186,7 +186,7 @@ async fn call_text(
 async fn a_chat_in_a_store_no_profile_uses_adopts_with_that_store() {
     let h = home("any-store");
     let project = mkdir(&h.0.join("work/api"));
-    let other = mkdir(&h.0.join("subrouter/codex-home"));
+    let other = mkdir(&h.0.join("pool/codex-home"));
     write_rollout(&other, &project);
     let mut cfg = config(json!({"fakecodex": codex_profile(&[])}));
     cfg.default_harness = Some("fakecodex".into());

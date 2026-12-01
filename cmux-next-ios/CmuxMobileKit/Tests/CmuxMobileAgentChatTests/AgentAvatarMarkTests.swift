@@ -19,8 +19,8 @@ import UIKit
     }
 
     @Test func aProfileIdDrawsItsFamilysMark() {
-        #expect(AgentAvatarMark.spec(harness: "claude-sr2", side: 40) == AgentAvatarMark.spec(harness: "claude", side: 40))
-        #expect(AgentAvatarMark.rendered(harness: "claude-sr2", side: 40, scale: 3).isMark)
+        #expect(AgentAvatarMark.spec(harness: "claude-pool", side: 40) == AgentAvatarMark.spec(harness: "claude", side: 40))
+        #expect(AgentAvatarMark.rendered(harness: "claude-pool", side: 40, scale: 3).isMark)
     }
 
     @Test func theCircleIsTintedWithTheMarksColor() throws {

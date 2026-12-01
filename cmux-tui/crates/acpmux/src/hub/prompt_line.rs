@@ -157,7 +157,7 @@ fn rendered_body<'a>(text: &'a str, msg_id: &str) -> Option<&'a str> {
 }
 
 /// `[name] words`: a sender's name in brackets (a word or a few, as `coord-deputy` or
-/// `claude-sr2/coordinator`) before its words. Claude Code's "[Request interrupted …]" and cmux's
+/// `claude-pool/coordinator`) before its words. Claude Code's "[Request interrupted …]" and cmux's
 /// own "[cmux agent message]" header are not a name.
 fn name_prefixed(text: &str) -> Option<(String, String)> {
     let rest = text.trim().strip_prefix('[')?;
@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn a_session_message_reads_as_its_short_name() {
-        let p = json!({"kind": "subsession_message", "from": "s1", "fromName": "claude-sr2/tests", "fromShortName": "tests", "to": "s2"});
+        let p = json!({"kind": "subsession_message", "from": "s1", "fromName": "claude-pool/tests", "fromShortName": "tests", "to": "s2"});
         assert_eq!(prompt_line("\n  All green\nok", "acpmux-cli#1", Some(&p)), "tests: All green");
         let p = json!({"kind": "session_message", "from": "s1", "fromName": "coord", "to": "s2"});
         assert_eq!(prompt_line("Ship it", "x", Some(&p)), "coord: Ship it");

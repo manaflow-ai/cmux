@@ -418,7 +418,7 @@ export interface WorkerBindings {
   readonly HAND_SANDBOX_WORKDIR?: string
   /**
    * "1": Chiefs of owners on CHIEF_BRAIN_CLAUDE_OWNERS run each turn as Claude Code in a Freestyle VM whose model
-   * calls go to the team's sr2 gateway over the tailnet (chief-brain-cc/, personal use, Lawrence 2026-10-20). Needs
+   * calls go to the team's pool gateway over the tailnet (chief-brain-cc/, personal use, Lawrence 2026-10-20). Needs
    * the two secrets and the snapshot below; off otherwise. Not charged to Cloud credits.
    */
   readonly CHIEF_CC_ENABLED?: string

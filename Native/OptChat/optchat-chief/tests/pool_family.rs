@@ -1,7 +1,7 @@
-//! A Claude Code harness under its own family (`claude-sr2`: Claude Code
-//! through subrouter2, `~/.config/cmux/harnesses/claude-sr2.toml`) is a
+//! A Claude Code harness under its own family (`claude-pool`: Claude Code
+//! through pool launcher, `~/.config/cmux/harnesses/claude-pool.toml`) is a
 //! Claude harness to the Chief, so its turns and subagents keep the Claude
-//! presets (Lawrence 2026-10-18: "make sure that cmux-home talks to sr2").
+//! presets (Lawrence 2026-10-18: "make sure that cmux-home talks to pool").
 
 use optchat_chief::acpmux::{Family, harness_family};
 use optchat_chief::harness_gate::admit;
@@ -10,28 +10,28 @@ use serde_json::{Value, json};
 fn answer() -> Value {
     json!({"harnesses": {
         "claude": {"kind": "claude-stdio", "argv": ["/u/.local/bin/claude"], "family": "claude"},
-        "claude-sr2": {"kind": "claude-stdio", "argv": ["/u/.local/bin/sr2", "claude"], "family": "claude-sr2"},
-        "sr2-acp": {"kind": "acp", "argv": ["/u/bin/some-acp"], "family": "claude-sr2"},
+        "claude-pool": {"kind": "claude-stdio", "argv": ["/u/.local/bin/pool", "claude"], "family": "claude-pool"},
+        "pool-acp": {"kind": "acp", "argv": ["/u/bin/some-acp"], "family": "claude-pool"},
         "codex": {"argv": ["/x/codex-acp"], "family": "codex"},
     }, "defaultHarness": "claude"})
 }
 
 #[test]
 fn a_claude_stdio_harness_with_its_own_family_is_claude() {
-    assert_eq!(harness_family(&answer(), "claude-sr2"), Ok(Family::Claude));
+    assert_eq!(harness_family(&answer(), "claude-pool"), Ok(Family::Claude));
     assert_eq!(harness_family(&answer(), "claude"), Ok(Family::Claude));
     assert_eq!(harness_family(&answer(), "codex"), Ok(Family::Codex));
 }
 
 #[test]
 fn an_acp_harness_with_an_unknown_family_stays_other() {
-    assert_eq!(harness_family(&answer(), "sr2-acp"), Ok(Family::Other));
+    assert_eq!(harness_family(&answer(), "pool-acp"), Ok(Family::Other));
 }
 
 #[test]
-fn the_gate_admits_claude_sr2_as_a_claude_stdio_profile() {
-    let admitted = admit(&answer(), "claude-sr2").expect("claude-sr2 is admitted");
-    assert_eq!(admitted.profile, "claude-sr2");
+fn the_gate_admits_claude_pool_as_a_claude_stdio_profile() {
+    let admitted = admit(&answer(), "claude-pool").expect("claude-pool is admitted");
+    assert_eq!(admitted.profile, "claude-pool");
     assert_eq!(admitted.kind, "claude-stdio");
     assert_eq!(admitted.family, Family::Claude);
 }
@@ -39,36 +39,36 @@ fn the_gate_admits_claude_sr2_as_a_claude_stdio_profile() {
 /// With no harness set, the Chief, its compactor and its subagents run the
 /// user's own Claude CLI (acpmux's `claude`: the `claude` on the login
 /// shell's PATH, with the user's `~/.claude/settings.json` and login), even
-/// when the sr2 harness file is installed and runnable (Lawrence
+/// when the pool harness file is installed and runnable (Lawrence
 /// 2026-10-19: "make sure Chief, by default, will talk to the correct
-/// Claude, using the user's Claude CLI"). sr2 is an explicit choice
-/// (`chief engine set --harness claude-sr2`), never a fallback: with no
+/// Claude, using the user's Claude CLI"). pool is an explicit choice
+/// (`chief engine set --harness claude-pool`), never a fallback: with no
 /// usable `claude` the default stays `claude`, refused with its reason. A
 /// configured CodeRouter route still wins.
 #[test]
-fn the_default_is_the_users_own_claude_cli_even_when_sr2_runs() {
+fn the_default_is_the_users_own_claude_cli_even_when_pool_runs() {
     use optchat_chief::host::default_harness;
     assert_eq!(default_harness(&answer()), "claude");
     let admitted = admit(&answer(), default_harness(&answer())).unwrap();
     assert_eq!(admitted.argv0, "/u/.local/bin/claude");
     let down = json!({"harnesses": {
         "claude": {"kind": "claude-stdio", "argv": ["/u/.local/bin/claude"]},
-        "claude-sr2": {"kind": "claude-stdio", "argv": ["/u/.local/bin/sr2", "claude"],
-                       "unavailable": "`sr2 --version` failed"},
+        "claude-pool": {"kind": "claude-stdio", "argv": ["/u/.local/bin/pool", "claude"],
+                       "unavailable": "`pool --version` failed"},
     }});
     assert_eq!(default_harness(&down), "claude");
     // No usable `claude` on the PATH: still `claude`, whose refusal says
-    // why, never a move to the sr2 route the person did not pick.
+    // why, never a move to the pool route the person did not pick.
     let no_cli = json!({"harnesses": {
         "claude": {"kind": "claude-stdio", "argv": ["claude"],
                    "unavailable": "claude was not found on PATH"},
-        "claude-sr2": {"kind": "claude-stdio", "argv": ["/u/.local/bin/sr2", "claude"]},
+        "claude-pool": {"kind": "claude-stdio", "argv": ["/u/.local/bin/pool", "claude"]},
     }});
     assert_eq!(default_harness(&no_cli), "claude");
     let routed = json!({"harnesses": {
         "claude": {"kind": "claude-stdio", "argv": ["/u/.local/bin/claude"]},
         "claude-cr": {"kind": "claude-stdio", "argv": ["/u/bin/coderouter", "team-route"]},
-        "claude-sr2": {"kind": "claude-stdio", "argv": ["/u/.local/bin/sr2", "claude"]},
+        "claude-pool": {"kind": "claude-stdio", "argv": ["/u/.local/bin/pool", "claude"]},
     }});
     assert_eq!(
         default_harness(&routed),
@@ -78,7 +78,7 @@ fn the_default_is_the_users_own_claude_cli_even_when_sr2_runs() {
 }
 
 /// The compactor of a Chief with an empty engine.json runs the same CLI as
-/// its turns: the user's own `claude`, not sr2.
+/// its turns: the user's own `claude`, not pool.
 #[test]
 fn an_empty_engine_compacts_on_the_users_own_claude_cli() {
     use optchat_chief::host::{compactor_harness_for, default_harness};
@@ -90,12 +90,12 @@ fn an_empty_engine_compacts_on_the_users_own_claude_cli() {
     );
     // An explicit choice still wins.
     let set = optchat_chief::engine::EngineChoice {
-        harness: Some("claude-sr2".into()),
+        harness: Some("claude-pool".into()),
         ..Default::default()
     };
     assert_eq!(
         compactor_harness_for(&answer(), None, turn, &set),
-        "claude-sr2"
+        "claude-pool"
     );
 }
 

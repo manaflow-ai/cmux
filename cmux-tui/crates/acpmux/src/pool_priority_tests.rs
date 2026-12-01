@@ -21,23 +21,24 @@ fn a_direct_anthropic_chat_sends_no_priority() {
     // Anthropic's own API named by hand is not a gateway either.
     let direct = env(&[(ENV, BACKGROUND), ("ANTHROPIC_BASE_URL", "https://api.anthropic.com")]);
     assert_eq!(custom_headers(|k| direct.get(k).cloned(), false), None);
-    // The sr2 launcher with no base URL still reaches its gateway.
+    // The pool launcher with no base URL still reaches its gateway.
     assert_eq!(
         custom_headers(|k| plain.get(k).cloned(), true).as_deref(),
-        Some("X-Subrouter-Priority: interactive")
+        Some("X-Cmux-Pool-Priority: interactive")
     );
     // A gateway base URL gets it.
-    let sr2 = env(&[(ENV, BACKGROUND), ("ANTHROPIC_BASE_URL", "http://sr2-gateway.example:4016/")]);
+    let pool =
+        env(&[(ENV, BACKGROUND), ("ANTHROPIC_BASE_URL", "http://pool-gateway.example:4016/")]);
     assert_eq!(
-        custom_headers(|k| sr2.get(k).cloned(), false).as_deref(),
-        Some("X-Subrouter-Priority: background")
+        custom_headers(|k| pool.get(k).cloned(), false).as_deref(),
+        Some("X-Cmux-Pool-Priority: background")
     );
 }
 
 #[test]
 fn person_chats_and_coordinators_are_interactive() {
     assert_eq!(classify("claude-17", true), INTERACTIVE);
-    for coord in ["claude-sr2-coord", "claude-sr2-coord-old", "interim-coord", "web-coord"] {
+    for coord in ["claude-pool-coord", "claude-pool-coord-old", "interim-coord", "web-coord"] {
         assert_eq!(classify(coord, false), INTERACTIVE, "{coord}");
     }
     for lane in ["ci-217x-dictator", "merge-dictator-2", "ask-efe8c0bf62", "ASK-gui-chats"] {
@@ -67,7 +68,7 @@ fn leaders_interim_coordinators_and_chief_are_interactive_by_role() {
         assert_eq!(classify_role(name, false, 0, None), BACKGROUND, "{name}");
     }
     // The names classify() knew still count, under a parent's prefix too.
-    assert_eq!(classify_role("x/claude-sr2-coord", false, 0, None), INTERACTIVE);
+    assert_eq!(classify_role("x/claude-pool-coord", false, 0, None), INTERACTIVE);
     assert_eq!(classify_role("lane-3", true, 0, None), INTERACTIVE);
 }
 
@@ -82,10 +83,10 @@ fn the_priority_tag_wins_over_the_role() {
 fn appends_after_existing_lines_and_replaces_an_older_priority() {
     let got = run(&[
         (ENV, "interactive"),
-        (HEADERS_ENV, "X-Subrouter-Session: s1\nx-subrouter-priority: background"),
+        (HEADERS_ENV, "X-Cmux-Pool-Session: s1\nx-cmux-pool-priority: background"),
     ]);
-    assert_eq!(got.as_deref(), Some("X-Subrouter-Session: s1\nX-Subrouter-Priority: interactive"));
-    assert_eq!(run(&[(ENV, "background")]).as_deref(), Some("X-Subrouter-Priority: background"));
+    assert_eq!(got.as_deref(), Some("X-Cmux-Pool-Session: s1\nX-Cmux-Pool-Priority: interactive"));
+    assert_eq!(run(&[(ENV, "background")]).as_deref(), Some("X-Cmux-Pool-Priority: background"));
 }
 
 #[test]

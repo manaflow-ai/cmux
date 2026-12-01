@@ -182,7 +182,7 @@ describe("the questions the composer hat holds", () => {
       {
         sessionId: "child",
         name: "coord-deputy",
-        title: "From claude-sr2-coord: coord-deputy left real product a…",
+        title: "From claude-pool-coord: coord-deputy left real product a…",
         harness: "claude",
         startedBy: "chat",
         pendingPermissions: 1,

@@ -30,10 +30,9 @@ export function spawnFloor(_autoApprove: boolean, turnAsk: boolean, askChildLive
 }
 
 export const CLAUDE_STDIO = "claude-stdio";
-export const TEAM_SUBROUTER_URLS = [
+export const TEAM_POOL_URLS = [
   "http://cmux-lawrences-mac-mini:31415",
-  "http://cmux-lawrences-mac-mini.tail137216.ts.net:31415",
-  "http://100.89.225.106:31415",
+  "http://cmux-lawrences-mac-mini.example.ts.net:31415",
 ];
 
 export interface Admission {
@@ -45,10 +44,12 @@ export interface Admission {
 }
 
 type Profile = Record<string, unknown>;
-type Route = "subrouter" | "direct";
+// Wire name: the proxy launcher's long program name.
+const POOL_PROXY_PROGRAM = "subrouter";
+type Route = "pool" | "direct";
 
-const routeOf = (name: string): Route | undefined => (name === "claude-sr" ? "subrouter" : name === "claude" ? "direct" : undefined);
-const routeCommand = (route: Route) => (route === "subrouter" ? "`sr claude proxy`" : "`claude`");
+const routeOf = (name: string): Route | undefined => (name === "claude-sr" ? "pool" : name === "claude" ? "direct" : undefined);
+const routeCommand = (route: Route) => (route === "pool" ? "`sr claude proxy`" : "`claude`");
 const basename = (word: string) => word.split("/").pop() ?? "";
 const kindOf = (p: Profile) => (typeof p.kind === "string" ? p.kind : "acp");
 const argvOf = (p: Profile): string[] => (Array.isArray(p.argv) ? p.argv.filter((w): w is string => typeof w === "string") : []);
@@ -61,15 +62,15 @@ function routeMatches(route: Route, argv: string[]): boolean {
   if (argv.length === 0) return false;
   const exe = basename(argv[0]);
   if (route === "direct") return exe === "claude";
-  return (exe === "sr" || exe === "subrouter") && argv.length === 3 && argv[1] === "claude" && argv[2] === "proxy";
+  return (exe === "sr" || exe === POOL_PROXY_PROGRAM) && argv.length === 3 && argv[1] === "claude" && argv[2] === "proxy";
 }
 
-function routedToTeamSubrouter(p: Profile): boolean {
+function routedToTeamPool(p: Profile): boolean {
   const argv = argvOf(p);
   const env = p.env as Record<string, unknown> | undefined;
   const raw = env && typeof env.ANTHROPIC_BASE_URL === "string" ? env.ANTHROPIC_BASE_URL : undefined;
   const url = raw?.trim().replace(/\/+$/, "");
-  return argv.length === 1 && basename(argv[0]) === "claude" && url !== undefined && TEAM_SUBROUTER_URLS.includes(url);
+  return argv.length === 1 && basename(argv[0]) === "claude" && url !== undefined && TEAM_POOL_URLS.includes(url);
 }
 
 function whatIs(answer: unknown, name: string): string {
@@ -100,7 +101,7 @@ const byCodeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export function admitHarness(answer: unknown, requested: string): { admitted: Admission } | { refused: string } {
   const route = routeOf(requested);
   if (!route) return admitProfile(answer, requested);
-  const routed = (p: Profile) => route === "subrouter" && routedToTeamSubrouter(p);
+  const routed = (p: Profile) => route === "pool" && routedToTeamPool(p);
   const found = Object.entries(harnessesOf(answer))
     .filter(([, p]) => kindOf(p) === CLAUDE_STDIO && p.unavailable === undefined && (routeMatches(route, argvOf(p)) || routed(p)))
     // A real `sr claude proxy` first, then the reserved name's profile.

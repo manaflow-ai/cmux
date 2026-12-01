@@ -264,7 +264,7 @@ async fn a_subagents_whole_assistant_lines_carry_its_text_and_thinking() {
     assert!(updates(&t.inbound(&own).await).is_empty());
 }
 
-/// Claude Code's end of a background agent the SR2 gateway refused (hb-acpmux's own chat,
+/// Claude Code's end of a background agent the pool gateway refused (hb-acpmux's own chat,
 /// 2026-10-26): `task_id` is the agent id SendMessage resumes it by.
 fn failed_503(task: &str, tool: &str) -> Value {
     json!({"type": "system", "subtype": "task_notification", "task_id": task, "tool_use_id": tool, "status": "failed",

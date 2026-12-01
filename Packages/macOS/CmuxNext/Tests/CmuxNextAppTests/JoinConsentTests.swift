@@ -332,7 +332,7 @@ import Testing
         }
     }
 
-    /// sr2's ruling: an acpmux without `machine-consent-v1` has granted nothing. Its switches stay off with
+    /// pool's ruling: an acpmux without `machine-consent-v1` has granted nothing. Its switches stay off with
     /// the reason, an on writes nothing, and Mac Screen (which the app serves) is refused with the sheet.
     @Test func aDaemonWithoutConsentSupportGrantsNothingAndMacScreenIsRefusedWithTheSheet() async throws {
         let fake = Fake()

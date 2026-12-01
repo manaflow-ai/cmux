@@ -6,7 +6,7 @@ public import WebKit
 // (AgentPaneSchemeHandler). A web bundle swap reloaded those with a plain `reload()`, so every open
 // chat went blank and drew itself again, twice (the after-run of cmux#50535 on its fleet build:
 // 17 transient frames, 9 to 11 blank, in both a focused and an unfocused chat). Leo, 2026-11-22:
-// "the agent pane reloaded. i was talking with claude-sr2-coord-old ... no shift, no anything,
+// "the agent pane reloaded. i was talking with claude-pool-coord-old ... no shift, no anything,
 // just... ok now it changed". It now swaps the way a page does (PageWebView+GracefulSwap.swift):
 // the document hands its state over (`window.cmuxWebSwap.prepare()`), a still of its last frame
 // covers the view while the new document restores itself, and the still goes once the restored

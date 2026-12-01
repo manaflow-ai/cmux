@@ -4,11 +4,11 @@ Run on 2026-10-20 by a226. Script: `Native/OptChat/optchat-chief/measure/unii_be
 
 Setup:
 - **Model and effort:** `claude-opus-5-5`, effort medium.
-- **Route:** the team sr2 gateway (`sr2-gateway.tail137216.ts.net:4016`).
+- **Route:** the team pool gateway (`pool-gateway.tail137216.ts.net:4016`).
 - **Input:** a 100 KB synthetic view and 6 one-line user turns.
 - **Unii baseline:** UniiChat's request shape (its `prompt.txt` and 9 tools, 4-line view blocks, its marks, adaptive thinking), sent straight to the API.
 - **Chief harness:** a fresh `claude -p` per turn, with the Chief's live preset system prompt (11.6 KB), the turn isolation args, and our three 1-hour marks.
-- **sticky / plain:** "sticky" sends `X-Subrouter-Session`, which is what acpmux now does for Chief turns. "plain" sends no session header, which is what the Chief did before this fix.
+- **sticky / plain:** "sticky" sends `pool_wire::SESSION_HEADER`, which is what acpmux now does for Chief turns. "plain" sends no session header, which is what the Chief did before this fix.
 - **Where it ran:** on this Mac. It makes network calls only and builds nothing; the four runs ran in parallel.
 
 | Run | Turns | Warm hit | Cold warm turns | TTFT p50 s | Turn p50 s | Start p50 s | Prompt tok turn 1 | Uncached in/turn | Cost 6 turns $ |
@@ -36,7 +36,7 @@ How to read the table:
 **First request of each turn**
 - **Prompt:** p50 62k tokens.
 - **Cache hit:** 54.9%.
-- **Cold turns:** 181 of 419 wrote more than 20k tokens: 152 of 293 on `claude-sr2` and 29 of 127 on `claude`.
+- **Cold turns:** 181 of 419 wrote more than 20k tokens: 152 of 293 on `claude-pool` and 29 of 127 on `claude`.
 - **Not caused by expiry:** the gap before a cold turn (p50 30 s) is the same as before a warm one (p50 28 s), so these turns did not hit the TTL. They landed on another account.
 
 **All requests (turns plus tool steps):** 92.7% hit.
@@ -45,7 +45,7 @@ How to read the table:
 
 **Gateway probe (16 identical cached Haiku calls):**
 - Without a session header, 4 of 16 missed (calls 1, 7, 11 and 15).
-- With `X-Subrouter-Session`, 0 of 15 warm calls missed.
+- With `pool_wire::SESSION_HEADER`, 0 of 15 warm calls missed.
 
 ## Result
 
@@ -69,7 +69,7 @@ How to read the table:
 
 ## Phase 2: a kept turn session (2026-10-20, a226)
 
-Run on the Mac mini `cmux-macmini` (Apple M4, macOS 26.3.1, Claude Code 2.1.300), not on this Mac. Two runs, one harness at a time (no parallel runs), Opus 5.5, effort medium, sr2, sticky, 6 turns, 100 KB view. `chief-keep` is the new default (`--harness chief-keep`): one Claude Code process for all turns, Claude Code's own 1h marks, and each turn sends only its new message.
+Run on the Mac mini `cmux-macmini` (Apple M4, macOS 26.3.1, Claude Code 2.1.300), not on this Mac. Two runs, one harness at a time (no parallel runs), Opus 5.5, effort medium, pool, sticky, 6 turns, 100 KB view. `chief-keep` is the new default (`--harness chief-keep`): one Claude Code process for all turns, Claude Code's own 1h marks, and each turn sends only its new message.
 
 Warm turns 2 to 6 of both runs (10 turns per harness):
 

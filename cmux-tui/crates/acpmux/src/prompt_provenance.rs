@@ -1091,7 +1091,7 @@ pub fn display_name_of(provenance: Option<&Value>) -> Option<&str> {
 }
 
 /// How a line names a sender or recipient: its given handle first, then the `HOST/NAME` (or
-/// name) it was known by, `Mango · studio-mac/claude-sr2-coord-old`, the same `HANDLE · NAME`
+/// name) it was known by, `Mango · studio-mac/claude-pool-coord-old`, the same `HANDLE · NAME`
 /// form `acpmux ls` prints and every resolver takes (#49803). `name` alone when no handle was
 /// given, or when `name` already is the handle.
 pub fn display_label(display_name: Option<&str>, name: &str) -> String {

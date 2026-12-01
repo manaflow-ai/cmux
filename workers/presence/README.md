@@ -160,7 +160,7 @@ Optional plain var `STACK_API_URL` defaults to `https://api.stack-auth.com`.
 ### Dev/staging instance
 
 A dev instance runs as `cmux-presence-dev` on the team Cloudflare account
-(the same one the regatta subrouter deploys to), configured with the dev
+(the same one the regatta model pool deploys to), configured with the dev
 Stack project's Worker secrets:
 
 ```

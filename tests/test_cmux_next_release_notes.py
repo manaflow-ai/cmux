@@ -523,7 +523,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assert_valid_digest(notes["whatsNew"])
 
     def test_empty_summary_gets_the_generic_digest_with_the_range_link(self):
-        # claude-sr2, 2026-10-27: a span with nothing user-facing publishes "Fixes and improvements"
+        # claude-pool, 2026-10-27: a span with nothing user-facing publishes "Fixes and improvements"
         # linking the span's commits, instead of failing publish-nightly (runs 40357660985, 40232558078).
         since = self.head
         git(self.repo, "commit", "-q", "--allow-empty", "-m", "ci: Refresh build cache")

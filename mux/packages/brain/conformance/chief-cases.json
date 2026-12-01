@@ -415,7 +415,7 @@
    }
   },
   {
-   "name": "claude-sr prefers a real sr claude proxy over a claude profile pointed at the team subrouter",
+   "name": "claude-sr prefers a real sr claude proxy over a claude profile pointed at the team model pool",
    "fn": "harness_admit",
    "args": {
     "requested": "claude-sr",
@@ -428,7 +428,7 @@
        ],
        "family": "claude",
        "env": {
-        "ANTHROPIC_BASE_URL": "http://100.89.225.106:31415/"
+        "ANTHROPIC_BASE_URL": "http://cmux-lawrences-mac-mini:31415/"
        }
       },
       "mine": {
@@ -453,7 +453,7 @@
    }
   },
   {
-   "name": "claude-sr takes a claude profile pointed at the team subrouter when no sr runs",
+   "name": "claude-sr takes a claude profile pointed at the team model pool when no sr runs",
    "fn": "harness_admit",
    "args": {
     "requested": "claude-sr",
@@ -466,7 +466,7 @@
        ],
        "family": "claude",
        "env": {
-        "ANTHROPIC_BASE_URL": "http://100.89.225.106:31415/"
+        "ANTHROPIC_BASE_URL": "http://cmux-lawrences-mac-mini:31415/"
        }
       }
      }

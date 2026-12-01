@@ -142,24 +142,24 @@ fn w3h_ready_and_blocked_hold_only_once_the_screen_stood_still() {
 fn w3h_launch_argv_keeps_each_argument_out_of_the_shell_and_resumes_per_harness() {
     let launch = Launch {
         shell: "/bin/zsh".into(),
-        launcher: "sr2 claude".into(),
+        launcher: "pool claude".into(),
         args: strings(&["--model", "opus"]),
     };
     let argv = launch.argv();
     assert_eq!(
         argv,
-        strings(&["/bin/zsh", "-lc", "sr2 claude \"$@\"", "cmux-agent", "--model", "opus"])
+        strings(&["/bin/zsh", "-lc", "pool claude \"$@\"", "cmux-agent", "--model", "opus"])
     );
     assert_eq!(Launch::from_argv(&argv), Some(launch));
     assert_eq!(Launch::from_argv(&strings(&["/bin/zsh"])), None);
     assert_eq!(Launch::from_argv(&strings(&["/bin/zsh", "-lc", "claude"])), None);
 
-    assert_eq!(launch::harness_of("sr2 claude").as_deref(), Some("claude"));
+    assert_eq!(launch::harness_of("pool claude").as_deref(), Some("claude"));
     assert_eq!(launch::harness_of("/opt/bin/claude-code --x").as_deref(), Some("claude"));
     assert_eq!(launch::harness_of("codex --model o3").as_deref(), Some("codex"));
     assert_eq!(launch::harness_of("my-agent"), None);
-    assert_eq!(launch::launcher_from(Some(" sr2 codex "), Some("claude")), "sr2 codex");
-    assert_eq!(launch::launcher_from(None, Some("sr2 claude")), "sr2 claude");
+    assert_eq!(launch::launcher_from(Some(" pool codex "), Some("claude")), "pool codex");
+    assert_eq!(launch::launcher_from(None, Some("pool claude")), "pool claude");
     assert_eq!(launch::launcher_from(None, None), "claude");
     assert_eq!(launch::shell_from(Some("/bin/zsh")), "/bin/zsh");
     assert_eq!(launch::shell_from(Some("/usr/local/bin/fish")), "/bin/sh");
@@ -187,7 +187,7 @@ fn w3h_agent_start_and_resume_parse_names_launchers_and_placement() {
         "start",
         "alpha",
         "--cmd",
-        "sr2 claude",
+        "pool claude",
         "--split=down",
         "--no-focus",
         "--timeout",
@@ -200,7 +200,7 @@ fn w3h_agent_start_and_resume_parse_names_launchers_and_placement() {
         panic!("{:?}", parse(&words));
     };
     assert_eq!(name, "alpha");
-    assert_eq!(options.cmd.as_deref(), Some("sr2 claude"));
+    assert_eq!(options.cmd.as_deref(), Some("pool claude"));
     assert_eq!(options.split.as_deref(), Some("down"));
     assert!(!options.focus);
     assert_eq!(options.timeout, Duration::from_secs(120));
@@ -275,7 +275,7 @@ impl<F: Fn(&str, &Value, usize) -> Value> Daemon for Fake<F> {
 fn snapshot() -> Value {
     let old_argv = Launch {
         shell: "/bin/zsh".into(),
-        launcher: "sr2 claude".into(),
+        launcher: "pool claude".into(),
         args: strings(&["--resume", "older"]),
     }
     .argv();
@@ -360,7 +360,7 @@ fn w3h_resume_reruns_the_recorded_launcher_with_the_harness_session_and_takes_th
     assert_eq!(run["cwd"], "/w/proj");
     assert_eq!(
         run["argv"],
-        json!(["/bin/zsh", "-lc", "sr2 claude \"$@\"", "cmux-agent", "--resume", SESSION]),
+        json!(["/bin/zsh", "-lc", "pool claude \"$@\"", "cmux-agent", "--resume", SESSION]),
         "the old --resume is replaced, the id is its own argv word"
     );
     assert!(daemon.sent("pane.split").is_empty());
@@ -447,7 +447,7 @@ fn w3h_resume_reads_the_session_id_kept_on_the_terminal_after_the_session_ended(
     assert_eq!(runs.len(), 1);
     assert_eq!(
         runs[0]["argv"],
-        json!(["/bin/zsh", "-lc", "sr2 claude \"$@\"", "cmux-agent", "--resume", SESSION])
+        json!(["/bin/zsh", "-lc", "pool claude \"$@\"", "cmux-agent", "--resume", SESSION])
     );
 }
 
@@ -472,7 +472,7 @@ fn w3h_start_splits_the_callers_pane_runs_a_named_tab_and_reports_the_trust_dial
         "agent.list" => json!([]),
         _ => json!({}),
     });
-    let options = Options { cmd: Some("sr2 claude".into()), ..Options::default() };
+    let options = Options { cmd: Some("pool claude".into()), ..Options::default() };
     let (report, exit) =
         run_with_clock(|clock| start(&daemon, &env(), clock, "beta", &options)).expect("start");
     assert_eq!(exit, super::BLOCKED_EXIT, "{report}");
@@ -480,7 +480,7 @@ fn w3h_start_splits_the_callers_pane_runs_a_named_tab_and_reports_the_trust_dial
     assert_eq!(report["dialog"], "folder_trust");
     assert!(report["reason"].as_str().is_some_and(|reason| reason.contains("trust")));
     assert_eq!(report["harness"], "claude");
-    assert_eq!(report["launcher"], "sr2 claude");
+    assert_eq!(report["launcher"], "pool claude");
     assert_eq!(report["tab_id"], "tab_b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0");
     let split = &daemon.sent("pane.split")[0];
     assert_eq!(
@@ -491,7 +491,7 @@ fn w3h_start_splits_the_callers_pane_runs_a_named_tab_and_reports_the_trust_dial
     let run = &daemon.sent("pane.run")[0];
     assert_eq!(run["pane"], "pane_33333333333333333333333333333333");
     assert_eq!(run["name"], "beta");
-    assert_eq!(run["argv"], json!(["/bin/zsh", "-lc", "sr2 claude \"$@\"", "cmux-agent"]));
+    assert_eq!(run["argv"], json!(["/bin/zsh", "-lc", "pool claude \"$@\"", "cmux-agent"]));
     // The split's shell ends (its terminal closes, taking its tab; a tab
     // close alone left the shell running with no tab, W5-O); the agent's tab
     // is focused.
@@ -542,7 +542,7 @@ fn w3h_start_in_a_session_with_no_pane_opens_a_workspace_for_the_agent() {
         _ => json!({}),
     });
     let env = Env { caller_terminal: None, ..env() };
-    let options = Options { cmd: Some("sr2 claude".into()), focus: false, ..Options::default() };
+    let options = Options { cmd: Some("pool claude".into()), focus: false, ..Options::default() };
     let (report, exit) =
         run_with_clock(|clock| start(&daemon, &env, clock, "alpha", &options)).expect("start");
     assert_eq!(exit, 0, "{report}");
@@ -717,7 +717,7 @@ fn start_at_trust(screen: &'static str) -> Value {
         "agent.list" => json!([]),
         _ => json!({}),
     });
-    let options = Options { cmd: Some("sr2 claude".into()), ..Options::default() };
+    let options = Options { cmd: Some("pool claude".into()), ..Options::default() };
     let (report, exit) =
         run_with_clock(|clock| start(&daemon, &env(), clock, "beta", &options)).expect("start");
     assert_eq!(exit, super::BLOCKED_EXIT, "{report}");
@@ -785,7 +785,7 @@ fn w5q_a_ready_start_has_no_dialog_options() {
         "agent.list" => json!([]),
         _ => json!({}),
     });
-    let options = Options { cmd: Some("sr2 claude".into()), ..Options::default() };
+    let options = Options { cmd: Some("pool claude".into()), ..Options::default() };
     let (report, exit) =
         run_with_clock(|clock| start(&daemon, &env(), clock, "beta", &options)).expect("start");
     assert_eq!(exit, 0, "{report}");
@@ -867,7 +867,7 @@ fn w5q_start_split_keeps_the_persons_column_width() {
         "agent.list" => json!([]),
         _ => json!({}),
     });
-    let options = Options { cmd: Some("sr2 claude".into()), ..Options::default() };
+    let options = Options { cmd: Some("pool claude".into()), ..Options::default() };
     let (report, exit) =
         run_with_clock(|clock| start(&daemon, &env(), clock, "beta", &options)).expect("start");
     assert_eq!(exit, 0, "{report}");
@@ -929,7 +929,7 @@ fn w5q_start_split_keeps_a_person_pane_with_an_agent_name() {
         "agent.list" => json!([]),
         _ => json!({}),
     });
-    let options = Options { cmd: Some("sr2 claude".into()), ..Options::default() };
+    let options = Options { cmd: Some("pool claude".into()), ..Options::default() };
     let (report, exit) =
         run_with_clock(|clock| start(&daemon, &env(), clock, "beta", &options)).expect("start");
     assert_eq!(exit, 0, "{report}");
@@ -1007,7 +1007,7 @@ fn three_agent_row_widths(alpha: &str, agent_state: Option<&str>) -> [f64; 4] {
         _ => json!({}),
     });
     let options = Options {
-        cmd: Some("sr2 claude".into()),
+        cmd: Some("pool claude".into()),
         pane: Some(BETA_PANE.into()),
         split: Some("right".into()),
         ..Options::default()
@@ -1121,7 +1121,7 @@ fn w5q_start_split_gives_each_pane_of_its_row_the_same_width() {
         _ => json!({}),
     });
     let options = Options {
-        cmd: Some("sr2 claude".into()),
+        cmd: Some("pool claude".into()),
         pane: Some(ALPHA_PANE.into()),
         split: Some("right".into()),
         ..Options::default()
@@ -1158,7 +1158,7 @@ fn w5q_start_split_in_a_column_screen_changes_no_ratio() {
         "agent.list" => json!([]),
         _ => json!({}),
     });
-    let options = Options { cmd: Some("sr2 claude".into()), ..Options::default() };
+    let options = Options { cmd: Some("pool claude".into()), ..Options::default() };
     let (report, exit) =
         run_with_clock(|clock| start(&daemon, &env(), clock, "beta", &options)).expect("start");
     assert_eq!(exit, 0, "{report}");
@@ -1319,10 +1319,10 @@ fn w5_a_look_sends_a_two_field_cursor_back_unchanged() {
     assert_eq!(*events.opened_from.borrow(), [None, Some(first)]);
 }
 
-/// What sr2 prints before Claude Code starts: no input box yet.
+/// What pool prints before Claude Code starts: no input box yet.
 const LAUNCHER_BANNER: &str = "\
-sr2 route: gateway http://sr2-gateway.example:4016
-sr2 claude2: automatic /compact through cmux terminal term_c7d53df9a7de; log /tmp/claude2.log";
+pool route: gateway http://pool-gateway.example:4016
+pool claude: automatic /compact through cmux terminal term_c7d53df9a7de; log /tmp/claude2.log";
 
 /// A resume whose new terminal shows `screen` and whose `agent list` gives
 /// `records`, waited on for at most 5 s.

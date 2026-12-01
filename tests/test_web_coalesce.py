@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cmux-next-web.yml's coalesced push runs (scripts/ci/web_coalesce.py) and their bisect.
 
-The decision (claude-sr2-coord, 2026-11-03): coalesce the push runs to the newest tip when (1) a run still starts
+The decision (claude-pool-coord, 2026-11-03): coalesce the push runs to the newest tip when (1) a run still starts
 at least every 120 minutes of landings (15 until 2026-11-04, 30 until 2026-11-21), (2) a red coalesced run bisects only its failing named tests over the commits
 it skipped, so test_reds.py still names the first red commit and its pull request, and (3) the PR-time webview
 verdict (react-apps-base-check) is unchanged.

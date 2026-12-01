@@ -13,7 +13,7 @@
 //!
 //! The store kept no record of who set a policy. Its log is no proof either: the vmHost path and
 //! an owner's own `_acpmux/set_policy` write the same `policy` record, and an older peer could
-//! name approve-all in its session/new request, which leaves none. claude-sr2, 2026-10-27: "Fail
+//! name approve-all in its session/new request, which leaves none. claude-pool, 2026-10-27: "Fail
 //! closed: if a grant could be either, clear it. The owner can re-grant with one click; a silent
 //! approve-all inside a team VM can't be undone."
 //!

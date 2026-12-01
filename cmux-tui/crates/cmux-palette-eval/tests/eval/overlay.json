@@ -70,9 +70,9 @@
       "order": 10
     },
     "entry": {
-      "title": "subrouter",
+      "title": "pool",
       "keywords": ["workspace"],
-      "subtitle": "~/fun/subrouter",
+      "subtitle": "~/fun/model pool",
       "accessory": null,
       "rankBias": 0,
       "frecencyKey": "workspace:w4",
@@ -282,7 +282,7 @@
     "entry": {
       "title": "htop",
       "keywords": ["tab"],
-      "subtitle": "subrouter",
+      "subtitle": "pool",
       "accessory": null,
       "rankBias": 0,
       "frecencyKey": "tab:t7",
@@ -324,7 +324,7 @@
     "entry": {
       "title": "ssh cmux-lawrence",
       "keywords": ["tab"],
-      "subtitle": "subrouter",
+      "subtitle": "pool",
       "accessory": null,
       "rankBias": 0,
       "frecencyKey": "tab:t9",

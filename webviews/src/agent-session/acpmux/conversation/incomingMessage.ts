@@ -3,7 +3,7 @@
 // `subsession_message` (hub/subsessions.rs `send_family_prompt`: parent to child, child's first prompt, child's report) names its sender as the receiver's chat knows it, its short name, and its relation to this chat.
 // `session_message` (`acpmux send` inside another session) and `task_result` (hub/tasks.rs `acpmux task done`) name the session the same way, without a relation.
 // `acpmux send` at a shell records no provenance (client `acpmux-cli#…` or `acpmux-peer#…`), so agents put their name first by convention: `[coord-deputy] Merged #23727`. No chat id comes with it, so the card opens the listed chat of that name (subsessions.ts `useSenderChat`).
-// An agent may also address one sender first: `summary-panel -> claude-sr2: Confirmed.` (`→`, spaces or none). A person can type the same at the acpmux TUI, so it is a message only when the sender is a listed chat, or the receiver is this chat and the sender reads as an agent name (`IncomingContext`). A watched chat (`client: "watch"`, hub/watch.rs) records transcript prompts like an adopted one, envelopes included.
+// An agent may also address one sender first: `summary-panel -> claude-pool: Confirmed.` (`→`, spaces or none). A person can type the same at the acpmux TUI, so it is a message only when the sender is a listed chat, or the receiver is this chat and the sender reads as an agent name (`IncomingContext`). A watched chat (`client: "watch"`, hub/watch.rs) records transcript prompts like an adopted one, envelopes included.
 // `unverified` (a plain `acpmux send` at a shell, a script, an outside agent) is never the person's: a card from the name put first, else an unverified sender, marked unverified. The daemon's `program: {name, path?}` (sender_program.rs) names the card over any claimed name, still not proven an agent.
 // No provenance and no `_meta.origin` (acpmux's mark of the proven person's prompt) predates both: it keeps its plain bubble, unmarked.
 // A record with that mark is the person's whatever its client (the owner's `acpmux send` at a terminal keeps a CLI client): its text is never read for a sender label or notice, like the composer's (`ownerRecord`).
@@ -470,7 +470,7 @@ function promptOf(
     // A Chief's turn: the Chief, whose session is no chat to open.
     const chief = chiefOf(provenance);
     // `from` is the sender's raw session id, always a chat here; a sub-session's short name reads
-    // better (`claude-sr2/coordinator`).
+    // better (`claude-pool/coordinator`).
     const sessionId = chief ? undefined : provenance.from.replace(/^acp:/, "") || undefined;
     const name = trimmed(provenance.fromShortName) ?? trimmed(provenance.fromName) ?? provenance.from;
     const relation =
@@ -844,12 +844,12 @@ const ACPMUX_SENDER = "acpmux";
 /// Clients `acpmux send` records: shell, and relayed from a peer machine.
 const CLI_CLIENT = /^acpmux-(?:cli|peer)#/;
 /// The daemon's outbox (`acpmux send --no-wait`, server/outbox.rs), how a sub-session usually
-/// notes its parent ("From claude-sr2/ui-think-tank: merged …"). The person sends through it too,
+/// notes its parent ("From claude-pool/ui-think-tank: merged …"). The person sends through it too,
 /// so only that strict lead names a sender, never a bracket (`[P1] Fix it`).
 const OUTBOX_CLIENT = /^acpmux-outbox#/;
 /// A sender's name in brackets before its message, on the line or below.
 const NAME_PREFIX = /^\[([^\]\n]{1,64})\]\s+(\S[\s\S]*)$/;
-/// An agent's name: a word or a few (`coord-deputy`, `claude-sr2/coordinator`, `Grid fix`).
+/// An agent's name: a word or a few (`coord-deputy`, `claude-pool/coordinator`, `Grid fix`).
 const AGENT_NAME = /^[\w.@/:-]+(?: [\w.@/:-]+){0,3}$/;
 /// Brackets that aren't a sender: Claude Code's interruption note, a subagent's hand-back, cmux's
 /// message header.
@@ -866,7 +866,7 @@ function colonFirst(text: string): { name: string; text: string } | undefined {
 
 /// Claude Code's SendMessage delivers another session's words as a user prompt `[from <name>] <text>`
 /// in the receiver's transcript, read back for adopted or watched chats. A repeated signature
-/// (`[from claude-sr2-coord] From claude-sr2-coord: …`) is redundant with the chip (Leo, 2026-11-03, on such a message drawn as his own bubble: "this should be somewhat
+/// (`[from claude-pool-coord] From claude-pool-coord: …`) is redundant with the chip (Leo, 2026-11-03, on such a message drawn as his own bubble: "this should be somewhat
 /// rendered?").
 const SENT_PREFIX = /^\[from ([\w.@/:-]{1,64})\]\s+(\S[\s\S]*)$/;
 function sentFirst(text: string): { name: string; text: string } | undefined {
@@ -919,7 +919,7 @@ function namedFirst(text: string): { name: string; app?: string; persona?: strin
 /// joined by `-` or `/` (`coord-deputy`), which a tag is not.
 const ENVELOPE_AGENT = /^(?=[^A-Z]*$)(?=.*[a-z])[\w.@:]+(?:[-/][\w.@:]+)+$/;
 
-/// A sender's name after "From": `From claude-sr2: …` or `From claude-sr2. …`.
+/// A sender's name after "From": `From claude-pool: …` or `From claude-pool. …`.
 const FROM_PREFIX = /^From ([\w@/:-]+(?:\.[\w@/:-]+)*)[:.]\s+(\S[\s\S]*)$/;
 
 /// The agent named after a leading "From" and its message; "From now on: …" is not one.

@@ -12,11 +12,11 @@ fn opt_in_adds_one_line_and_replaces_an_older_one() {
     let got = run(&[
         (HEADER_ENV, "1"),
         (KEY_ENV, "optchat-a-turn"),
-        (HEADERS_ENV, "X-Subrouter-Agent: claude\nx-subrouter-session: old"),
+        (HEADERS_ENV, "X-Cmux-Pool-Agent: claude\nx-cmux-pool-session: old"),
     ]);
     assert_eq!(
         got.as_deref(),
-        Some("X-Subrouter-Agent: claude\nX-Subrouter-Session: optchat-a-turn")
+        Some("X-Cmux-Pool-Agent: claude\nX-Cmux-Pool-Session: optchat-a-turn")
     );
 }
 

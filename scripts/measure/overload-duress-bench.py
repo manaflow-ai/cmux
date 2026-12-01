@@ -6,7 +6,7 @@ Leo, 2026-11-29: "we can't be letting important rfds like that take breaks unles
 wide pauses, esp when this is stuff that materially improves the app".
 
 The storm is the stand-in agent's (`tests/fake_agent.py`): while FAKE_CAPACITY_FILE exists every
-prompt fails with a capacity error (the provider's 529, the SR2 gateway's 503 "no non-exhausted
+prompt fails with a capacity error (the provider's 529, the pool gateway's 503 "no non-exhausted
 accounts", the worker gateway's 502), so every chat's turn is cut and `hub/auto_resume.rs` schedules
 its continuation (reason `capacity`). Then, per case, on a fresh daemon home each:
 

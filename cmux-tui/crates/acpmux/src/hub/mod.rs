@@ -2427,7 +2427,7 @@ impl Hub {
         let saved_meta = saved.then(|| meta.clone());
         let mut meta = meta;
         // An agent whose host still runs keeps its saved status until adoption reaches it:
-        // it works on meanwhile, never shown idle (claude-sr2, 2026-10-26).
+        // it works on meanwhile, never shown idle (a coord, 2026-10-26).
         let kept = deferred
             && hosted
             && matches!(
@@ -2922,7 +2922,7 @@ impl Hub {
     /// This daemon's own session `key` names: its id, its whole name, then a unique prefix of
     /// either. Only when none of those finds a session here and no peer lists one `key` names
     /// (by id, id prefix, whole name or `PEER/NAME`, `Hub::remote_strict_matches`), a bare key
-    /// (no `/`) that is a sub-session's last name segment (`mac-ci-3` for `claude-sr2/mac-ci-3`,
+    /// (no `/`) that is a sub-session's last name segment (`mac-ci-3` for `coord/mac-ci-3`,
     /// `session_name::ends_with_segments`) names it: so no key that found a session before
     /// short names, or was refused, finds another now. A short name only a peer's session has
     /// is the peer route's (`Hub::resolve_remote`); one several sessions share, here or on

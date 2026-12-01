@@ -1,4 +1,4 @@
-//! sr2 person priority: a chat a person started asks the sr2 gateway for the
+//! pool person priority: a chat a person started asks the pool gateway for the
 //! last usable Claude accounts, so agent lanes that drain the pool never lock
 //! the person out of their own chats (Leo, 2026-11-23: "man i cant even
 //! fucking talk to the gui chats rn cuz of alleged "overload@"). The pool's
@@ -12,27 +12,27 @@
 //! the session env. A sub-session, a lane an agent started or a script's chat
 //! is no person's. The command builder (`agent/command.rs`) takes the mark
 //! off the env, as it does acpmux's other markers, so the agent never sees it
-//! and a daemon's own env can never pass one on. The launch then sends `X-Subrouter-Priority: person` in
+//! and a daemon's own env can never pass one on. The launch then sends `pool_wire::PRIORITY_HEADER: person` in
 //! `ANTHROPIC_CUSTOM_HEADERS` ([`custom_headers`]) when the request goes to
-//! the sr2 gateway: its base URL names the gateway
-//! (`sr2_cost_labels::is_sr2_gateway`), or the harness is the sr2 launcher
-//! ([`is_sr2_launcher`]: `sr2`, the `claude-sr2` wrapper the app's default chat
+//! the pool gateway: its base URL names the gateway
+//! (`pool_cost_labels::is_pool_gateway`), or the harness is the pool launcher
+//! ([`is_pool_launcher`]: `pool`, the `claude-pool` wrapper the app's default chat
 //! profile runs, or a profile named for it), which keeps every line that is not
 //! `X-Cmux-*`.
 //! Any other route gets nothing. An older priority line is dropped, so a lane
 //! never inherits one from its login, except the one acpmux itself set from
-//! [`crate::subrouter_priority::ENV`] (a coordinator's `coordinator`, a
+//! [`crate::pool_wire::PRIORITY_ENV::ENV`] (a coordinator's `coordinator`, a
 //! lane's `background`): until 2026-11-24 this pass dropped that one too, so
-//! on sr2 every coordinator ran as a lane and its `/compact` got the pool's
+//! on pool every coordinator ran as a lane and its `/compact` got the pool's
 //! 503 (Leo, 2026-11-24: "fix 529s properly with better designs"). The
-//! gateway reads the header as an admission class (subrouter
+//! gateway reads the header as an admission class (model pool
 //! `internal/proxy/admission_class.go`).
 
-use crate::subrouter_session::HEADERS_ENV;
+use crate::pool_session::HEADERS_ENV;
 
 /// `1`: this chat is a person's. Set only by [`mark`], read and removed by the command builder.
-pub const PERSON_ENV: &str = "ACPMUX_SR2_PERSON";
-const HEADER: &str = "X-Subrouter-Priority";
+pub const PERSON_ENV: &str = "ACPMUX_POOL_PERSON";
+const HEADER: &str = "X-Cmux-Pool-Priority";
 
 /// Set [`PERSON_ENV`] in a spawn's env for a person's chat, remove it otherwise.
 pub fn mark(env: &mut std::collections::BTreeMap<String, String>, person: bool) {
@@ -43,40 +43,39 @@ pub fn mark(env: &mut std::collections::BTreeMap<String, String>, person: bool) 
     }
 }
 
-/// Whether `program` (or a profile or family name) is the sr2 launcher: `sr2`
-/// itself (`sr2 claude2 ...`), or the `claude-sr2` wrapper and the profiles
-/// named for it (`claude-sr2`, `claude-sr2-pipe`). The app's default chat
-/// profile is a `claude-stdio` one whose argv is `~/.local/bin/claude-sr2`, so
+/// Whether `program` (or a profile or family name) is the pool launcher: `pool`
+/// itself (`the pool launcher ...`), or the `claude-pool` wrapper and the profiles
+/// named for it (`claude-pool`, `claude-pool-pipe`). The app's default chat
+/// profile is a `claude-stdio` one whose argv is `~/.local/bin/claude-pool`, so
 /// its family derives to plain `claude`: the program and profile name are what
-/// say it goes to sr2.
-pub fn is_sr2_launcher(program: &str) -> bool {
-    let base = std::path::Path::new(program.trim()).file_name().and_then(|n| n.to_str());
-    base.is_some_and(|b| b == "sr2" || b == "claude-sr2" || b.starts_with("claude-sr2-"))
+/// say it goes to pool.
+pub fn is_pool_launcher(program: &str) -> bool {
+    cmux_upstream_error::pool_wire::is_launcher(program)
 }
 
 /// The `ANTHROPIC_CUSTOM_HEADERS` value for a launch whose final env is `get`,
-/// whose program is the sr2 launcher when `launcher`, and that is a person's
+/// whose program is the pool launcher when `launcher`, and that is a person's
 /// chat when `person`: the existing lines minus any older priority line, plus
 /// this chat's when it is a person's; `None` to leave the value unchanged (not
-/// an sr2 route, or nothing to change).
+/// an pool route, or nothing to change).
 pub fn custom_headers(
     get: impl Fn(&str) -> Option<String>,
     launcher: bool,
     person: bool,
 ) -> Option<String> {
     let gateway =
-        get("ANTHROPIC_BASE_URL").is_some_and(|u| crate::sr2_cost_labels::is_sr2_gateway(&u));
+        get("ANTHROPIC_BASE_URL").is_some_and(|u| crate::pool_cost_labels::is_pool_gateway(&u));
     if !gateway && !launcher {
         return None;
     }
     let existing = get(HEADERS_ENV).unwrap_or_default();
     let is_priority =
         |l: &str| l.split(':').next().unwrap_or("").trim().eq_ignore_ascii_case(HEADER);
-    // acpmux's own class for this session (subrouter_priority.rs), which a
+    // acpmux's own class for this session (pool_wire::PRIORITY_ENV.rs), which a
     // login's line must not replace and this pass must not drop.
-    let own = get(crate::subrouter_priority::ENV)
+    let own = get(crate::pool_priority::ENV)
         .map(|v| v.trim().to_ascii_lowercase())
-        .filter(|v| crate::subrouter_priority::is_known(v));
+        .filter(|v| crate::pool_priority::is_known(v));
     let want = if person { Some("person".to_owned()) } else { own };
     let mut lines: Vec<String> = existing
         .lines()
@@ -93,5 +92,5 @@ pub fn custom_headers(
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
-#[path = "sr2_priority_tests.rs"]
+#[path = "pool_person_tests.rs"]
 mod tests;

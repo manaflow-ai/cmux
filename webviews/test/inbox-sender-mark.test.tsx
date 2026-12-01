@@ -2,7 +2,7 @@
 // An inbox line's sender mark (conversation/InboxNoticeCard.tsx through IncomingMessageCard.tsx
 // SenderMark) is the sender's real harness: the listed chat's, else the one acpmux bound on the
 // notice (`fromHarness`), else the neutral agent glyph. Never a mark guessed from the sender's name:
-// a Codex lane called `claude-sr2-fleet-mesh-2` drew a mark from its name (cmux#30247). A folded
+// a Codex lane called `claude-pool-fleet-mesh-2` drew a mark from its name (cmux#30247). A folded
 // group of one sender draws that sender's mark in the tool rows' icon slot; of several, the messages
 // glyph. Leo, 2026-11-01: "i wanted this to be left aligned with the other tool calls".
 import { afterAll, afterEach, expect, test } from "bun:test";
@@ -67,7 +67,7 @@ const entry = (fields: Partial<AcpmuxSessionEntry> & { sessionId: string }) =>
 const sessions = [
   entry({ sessionId: "s-claude", name: "grid-lane", harness: "claude" }),
   // A Codex chat whose name starts with another harness's.
-  entry({ sessionId: "s-mesh", name: "claude-sr2-fleet-mesh-2", harness: "codex" }),
+  entry({ sessionId: "s-mesh", name: "claude-pool-fleet-mesh-2", harness: "codex" }),
   // Two different chats with one name, on different harnesses (cmux#30821).
   entry({ sessionId: "s-rev-claude", name: "reviewer", harness: "claude" }),
   entry({ sessionId: "s-rev-codex", name: "reviewer", harness: "codex" }),
@@ -116,7 +116,7 @@ test("a Claude sender acpmux bound, listed nowhere here, draws the Claude mark",
 });
 
 test("a Codex chat named claude-… draws its own harness's mark, not Claude's", async () => {
-  await render({ threads: [thread("claude-sr2-fleet-mesh-2")] });
+  await render({ threads: [thread("claude-pool-fleet-mesh-2")] });
   expect(marks(".cv-received__mark")).toEqual(["openai"]);
 });
 

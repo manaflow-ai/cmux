@@ -77,7 +77,7 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
     public var treeDepth = 0
     /// The session tree: the parent's title, when this row's own title is the same name. The row reads
     /// "Subagent of <parent>" instead of its parent's name again (Leo 2026-10-30: "the sidebar tab shouldn't
-    /// just be named claude sr2 coord if you can just say it's Subagent of sr2 coord").
+    /// just be named claude pool coord if you can just say it's Subagent of pool coord").
     public var subagentOf: String?
     /// The session tree: the Command-number that goes to the row (1 to 9), drawn as a keycap.
     public var keycap: Int?
@@ -126,7 +126,7 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
     /// the last activity shows a time (today) or a date. The second line holds
     /// only the elements the person turned on (`sidebar.workspaceRow`, none by
     /// default): no line of its own repeating the computer, its folder, a Cloud
-    /// stage or the description (Leo 2026-10-30, of "local · claude-sr2-coord":
+    /// stage or the description (Leo 2026-10-30, of "local · claude-pool-coord":
     /// "remove the second line"). The computer stays in the row's machine mark,
     /// its hover card and its accessibility label; the description in its hover
     /// card; an expanded row (`init(expanded:...)`) keeps its own meta line.

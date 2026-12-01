@@ -17,7 +17,7 @@ import { sliceWhole } from "../../../ui/wholeChars";
 
 /// One agent a shell call starts.
 export type AgentRun = {
-  /// Its harness family (`codex`, `claude`), or the harness acpmux was told to run (`claude-sr2`);
+  /// Its harness family (`codex`, `claude`), or the harness acpmux was told to run (`claude-pool`);
   /// none for an acpmux run that names no harness (the daemon's default).
   harness?: string;
   model?: string;
@@ -633,7 +633,7 @@ export function runModel(run: Pick<AgentRun, "model" | "effort">): string | unde
   return [run.model, run.effort].filter(Boolean).join(" ") || undefined;
 }
 
-/// The family of a harness or profile id (`claude-sr2` is Claude's).
+/// The family of a harness or profile id (`claude-pool` is Claude's).
 export const harnessFamily = (harness: string) => harness.split(/[-_/]/)[0]!.toLowerCase();
 
 /// A harness's family as a name: "Codex", "Claude".

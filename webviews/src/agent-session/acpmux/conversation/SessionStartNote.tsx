@@ -1,5 +1,5 @@
 // A Claude Code chat's model and route, in the quiet one-line style of the transcript's other notes
-// (a background task's end, a compaction): "Claude Code · Sonnet 5.5 · sr2". The transcript draws
+// (a background task's end, a compaction): "Claude Code · Sonnet 5.5 · pool". The transcript draws
 // it nowhere (Lucas, 2026-11-06: it landed inside the first turn's work and read as noise;
 // rows/SessionStartRow.tsx), so it lives in the gallery and its unit test; /status says the same
 // facts (Leo, 2026-11-05: "why does it even show that ... like we know what it is ... giving tmi").

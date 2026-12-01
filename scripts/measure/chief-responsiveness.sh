@@ -11,7 +11,7 @@
 #     [--arg=model=claude-opus-5-5] [--arg=effort=high] [--arg=only=trivial,burst2] \
 #     [--arg=idle=360] [--arg=env=KEY=VALUE ...] [--arg=claude=2.1.325] --timeout 14400
 # base_url= is a Claude route that needs no credential (a router that signs
-# requests itself, SR2 http://100.120.48.119:4016); Claude Code gets only that
+# requests itself, pool http://100.120.48.119:4016); Claude Code gets only that
 # base URL and a placeholder key, so no credential reaches the worker.
 # harness= is the Chief's engine harness (an acpmux harness name: claude,
 # codex, or another brain acpmux knows); model= and effort= its turn engine.
@@ -61,7 +61,7 @@ work="$root/.build/chief-responsiveness"
 rm -rf "$work"
 mkdir -p "$work/bin" "$work/home/.local/bin"
 echo "CHIEF-RESP-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) cores=$(sysctl -n hw.ncpu) ram_gb=$(( $(sysctl -n hw.memsize) / 1073741824 )) macos=$(sw_vers -productVersion) rev=$(git rev-parse HEAD) harness=$harness model=$model effort=$effort rounds=$rounds env=${host_env[*]+"${host_env[*]}"}"
-curl -fsS -m 10 -o /dev/null "$base_url/_subrouter/ready" || { echo "CHIEF-RESP the route $base_url is not reachable from this worker" >&2; exit 1; }
+curl -fsS -m 10 -o /dev/null "$base_url/_pool/ready" || { echo "CHIEF-RESP the route $base_url is not reachable from this worker" >&2; exit 1; }
 # Ready says nothing about Claude (a router answered 200 here while every
 # request got 502): one tiny real request, else stop before any round.
 probe_status=0

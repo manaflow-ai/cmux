@@ -32,7 +32,7 @@ async fn a_handle_the_hub_lists_is_sent_to_by_id() {
             ..Default::default()
         }],
         sessions: vec![crate::mesh::BookSession {
-            name: "claude-sr2-coord-old".into(),
+            name: "claude-pool-coord-old".into(),
             session_id: id.into(),
             host: "machine-b".into(),
             daemon_id: "d-b".into(),
@@ -56,8 +56,8 @@ async fn a_handle_the_hub_lists_is_sent_to_by_id() {
             "{key}"
         );
     }
-    let to = recipient_in(&hub, "machine-b/claude-sr2-coord-old");
-    assert_eq!(to.name.as_deref(), Some("claude-sr2-coord-old"));
+    let to = recipient_in(&hub, "machine-b/claude-pool-coord-old");
+    assert_eq!(to.name.as_deref(), Some("claude-pool-coord-old"));
     assert_eq!(recipient_in(&hub, "machine-b/Kiwi").name.as_deref(), Some("Kiwi"));
 }
 

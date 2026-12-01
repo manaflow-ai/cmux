@@ -22,7 +22,7 @@ export default componentEntry<Props>({
     },
     agent: {
       props: {
-        manager: { kind: "agent", name: "claude-sr2-coord", sessionId: "s-coord" },
+        manager: { kind: "agent", name: "claude-pool-coord", sessionId: "s-coord" },
         onHide,
         onOpenManager,
       },

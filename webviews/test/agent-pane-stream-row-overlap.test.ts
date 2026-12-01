@@ -233,7 +233,7 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
   /// a stream's pace.
   const coordinator = (
     await Bun.file(
-      path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/fixtures/sr2-coord-197051.ndjson"),
+      path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/fixtures/pool-coord-197051.ndjson"),
     ).text()
   )
     .split("\n")

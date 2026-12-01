@@ -28,7 +28,7 @@ const record = (steps: Step[], from = 1) =>
 /// A daemon over a fake socket: attach answers with `history`'s newest `page` events; `push` sends live ones.
 function fakeDaemon(
   history: ReturnType<typeof record>,
-  harness = "claude-sr2",
+  harness = "claude-pool",
   page = history.length,
   detail: Record<string, unknown> = {},
 ) {
@@ -146,7 +146,7 @@ test("a chat on one model draws no start line; its facts are in the summary, the
     agent: "claude",
     version: "2.1.303",
     model: "claude-opus-5-5",
-    harness: "claude-sr2",
+    harness: "claude-pool",
     cwd: "/Users/dev/fun/cmux",
   });
 
@@ -208,7 +208,7 @@ test("a first turn not on the chat's own model says so", async () => {
       ["mux", "user_message", { text: "hello" }],
       ["in", "session_info_update", init("2.1.303", "claude-haiku-5-5")],
     ]),
-    "claude-sr2",
+    "claude-pool",
     undefined,
     { model: "claude-opus-5-5[1m]" },
   );
@@ -225,7 +225,7 @@ test("a first turn not on the chat's own model says so", async () => {
       ["mux", "user_message", { text: "hello" }],
       ["in", "session_info_update", init("2.1.303", "claude-opus-5-5")],
     ]),
-    "claude-sr2",
+    "claude-pool",
     undefined,
     { model: "claude-opus-5-5[1m]" },
   );
@@ -238,7 +238,7 @@ test("change points stay right when an older page's init lines land after newer 
     agent: "claude",
     version,
     model,
-    harness: "claude-sr2",
+    harness: "claude-pool",
   });
   const changes: RunChange[] = [];
   const add = (seq: number, model: string, version?: string) =>
@@ -278,7 +278,7 @@ test("an older page landing late never takes the summary back to an older versio
       ["mux", "user_message", { text: "again" }],
       ["in", "session_info_update", init("2.1.312", "claude-opus-5-5")],
     ]),
-    "claude-sr2",
+    "claude-pool",
     1,
   );
   const { client, rows, summary } = await connect(daemon);
@@ -299,7 +299,7 @@ test("an older page that moves a change point back leaves one line, at the earli
       ["mux", "user_message", { text: "again" }],
       ["in", "session_info_update", init("2.1.303", "claude-sonnet-5-5")],
     ]),
-    "claude-sr2",
+    "claude-pool",
     2,
     { model: "claude-opus-5-5" },
   );
@@ -419,19 +419,19 @@ test("the session detail's usage limits reach the summary, and malformed ones re
     ],
   };
   const history = () => record([["mux", "user_message", { text: "hello" }]]);
-  const reported = await connect(fakeDaemon(history(), "claude-sr2", 1, { usageLimits }));
+  const reported = await connect(fakeDaemon(history(), "claude-pool", 1, { usageLimits }));
   expect(reported.summary()?.usageLimits).toEqual(usageLimits);
 
   // A window without an id or a finite percent is dropped; none left is no report at all.
   const mixed = { windows: [{ id: "weekly", usedPercent: 40 }, { usedPercent: 5 }, { id: "x", usedPercent: "1" }] };
-  const kept = await connect(fakeDaemon(history(), "claude-sr2", 1, { usageLimits: mixed }));
+  const kept = await connect(fakeDaemon(history(), "claude-pool", 1, { usageLimits: mixed }));
   expect(kept.summary()?.usageLimits).toEqual({ windows: [{ id: "weekly", usedPercent: 40 }] });
   for (const malformed of [{ windows: "weekly" }, { windows: [{ id: "session" }] }, null, 42]) {
-    const dropped = await connect(fakeDaemon(history(), "claude-sr2", 1, { usageLimits: malformed }));
+    const dropped = await connect(fakeDaemon(history(), "claude-pool", 1, { usageLimits: malformed }));
     expect(dropped.summary()?.usageLimits).toBeUndefined();
   }
   // A harness that reports its limits as text keeps them.
-  const plain = await connect(fakeDaemon(history(), "claude-sr2", 1, { usageLimits: "Weekly: 62% remaining" }));
+  const plain = await connect(fakeDaemon(history(), "claude-pool", 1, { usageLimits: "Weekly: 62% remaining" }));
   expect(plain.summary()?.usageLimits).toBe("Weekly: 62% remaining");
 });
 
@@ -443,7 +443,7 @@ test("usage limits acpmux reports after the chat opened reach the summary withou
       // Already in the detail: replayed with the page, it never takes the detail's back.
       ["mux", "usage_limits", { usageLimits: { windows: [{ id: "weekly", usedPercent: 3 }] } }],
     ]),
-    "claude-sr2",
+    "claude-pool",
     2,
     { usageLimits: detail },
   );

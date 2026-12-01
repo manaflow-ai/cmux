@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures (sample pull requests), not shipped UI.
-// A GitHub reference in a reply links (Leo 2026-11-07, on "Relay deploy (subrouter-internal#54):":
+// A GitHub reference in a reply links (Leo 2026-11-07, on "Relay deploy (the pool service#54):":
 // "should we auto-render this as a link?"). Every look renders the real reply renderer.
 import { componentEntry, type ChipHostFixture } from "../../../gallery/format";
 import { GALLERY_NOW, minutesAgo } from "../../../gallery/clock";

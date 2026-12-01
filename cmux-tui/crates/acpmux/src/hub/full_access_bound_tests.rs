@@ -123,7 +123,7 @@ async fn an_unset_racing_a_start_does_not_erase_the_off_it_began_under() {
     assert!(pinned.is_err(), "an unset during the read let a pinned probe start");
 }
 
-/// claude-sr2's bound: a forced off wins over the person's on; a forced on, or nothing
+/// claude-pool's bound: a forced off wins over the person's on; a forced on, or nothing
 /// forced, leaves the person's own answer.
 #[test]
 fn a_forced_off_is_an_upper_bound_and_nothing_else_changes() {

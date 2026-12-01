@@ -16,9 +16,9 @@ fn a_sender_shows_its_app_and_persona_and_keeps_its_routing_name() {
 
 #[test]
 fn a_marked_id_names_its_sender_class_and_thread() {
-    let sender = AgentSender::new("claude-sr2-coord", Some("question"), Some("pr:123")).unwrap();
+    let sender = AgentSender::new("claude-pool-coord", Some("question"), Some("pr:123")).unwrap();
     let id = sender.client_msg_id("0123456789abcdef0123");
-    assert_eq!(id, "agent~claude-sr2-coord~question~pr:123~0123456789abcdef");
+    assert_eq!(id, "agent~claude-pool-coord~question~pr:123~0123456789abcdef");
     assert!(crate::valid_token(&id));
     assert_eq!(of_client_msg_id(&id), Some(sender));
 }

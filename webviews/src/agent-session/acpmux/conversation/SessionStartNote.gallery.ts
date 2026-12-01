@@ -19,7 +19,7 @@ const start = (harness: string) => ({
 const managed = () =>
   chat([
     user("Fix the flaky sidebar test", 4),
-    row("sessionStart", 4, start("claude-sr2")),
+    row("sessionStart", 4, start("claude-pool")),
     assistant("Looking at the sidebar test first.", 3),
     summary(3, { status: "completed", durationMs: 9_000, toolCount: 1 }),
   ]);
@@ -32,7 +32,7 @@ export default agentPaneEntry({
   covers: ["agent-session/acpmux/conversation/SessionStartNote.tsx"],
   variants: {
     managed: {
-      note: "Play: a chat on sr2 with a session start row draws no line for it; the prompt and the reply alone.",
+      note: "Play: a chat on pool with a session start row draws no line for it; the prompt and the reply alone.",
       snapshot: managed(),
       play: async (ctx) => {
         await ctx.waitFor(() => ctx.document.body.textContent?.includes("Looking at the sidebar test first."));

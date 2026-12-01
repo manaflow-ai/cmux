@@ -84,7 +84,7 @@ There is nothing to install or sign in on a Cloud machine.
 4. If the Mac sleeps, its socket goes silent, and calls fail with `inference.gateway_offline` until
    it wakes. Turn sleep off on a gateway Mac.
 
-## On an SR2 box
+## On an pool box
 
 1. Run your proxy there. Plain http is accepted only to loopback or a private network such as a
    tailnet. A key file (`--upstream-key-file`) is sent only over https or to loopback.

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 const FAKE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
-const SUBROUTER: &str = "http://100.89.225.106:31415";
+const POOL: &str = "http://192.0.2.10:31415";
 
 struct Rpc {
     lines: tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
@@ -253,14 +253,14 @@ async fn a_route_only_in_the_login_shell_reaches_the_agent() {
     let dir = scratch(
         "sr",
         &format!(
-            "export ANTHROPIC_BASE_URL={SUBROUTER}\nexport ANTHROPIC_AUTH_TOKEN=ignored-by-router\n"
+            "export ANTHROPIC_BASE_URL={POOL}\nexport ANTHROPIC_AUTH_TOKEN=ignored-by-router\n"
         ),
     );
     let d = start(&dir, json!({"claude": claude(json!({}))}), &[]).await;
     let (reply, _) = ask(&d, "claude").await;
     let v = found(&reply);
     assert_eq!(v["auth"], json!(["ANTHROPIC_AUTH_TOKEN"]), "{v}");
-    assert_eq!(v["base"], SUBROUTER, "{v}");
+    assert_eq!(v["base"], POOL, "{v}");
 }
 
 /// (a2) A daemon started inside a Claude Code session: that session's own
@@ -271,7 +271,7 @@ async fn a_daemon_inside_a_claude_session_gives_agents_the_login_route() {
     let dir = scratch(
         "nest",
         &format!(
-            "export ANTHROPIC_BASE_URL={SUBROUTER}\nexport ANTHROPIC_AUTH_TOKEN=ignored-by-router\n"
+            "export ANTHROPIC_BASE_URL={POOL}\nexport ANTHROPIC_AUTH_TOKEN=ignored-by-router\n"
         ),
     );
     let parent = [
@@ -285,7 +285,7 @@ async fn a_daemon_inside_a_claude_session_gives_agents_the_login_route() {
         let d = start(&dir, json!({"claude": claude(json!({}))}), &parent).await;
         let (reply, _) = ask(&d, "claude").await;
         let v = found(&reply);
-        assert_eq!(v["base"], SUBROUTER, "start {start_no}: {v}");
+        assert_eq!(v["base"], POOL, "start {start_no}: {v}");
         assert_eq!(v["auth"], json!(["ANTHROPIC_AUTH_TOKEN"]), "start {start_no}: {v}");
     }
 }
@@ -330,7 +330,7 @@ async fn the_daemons_prompt_cache_switches_never_reach_an_agent() {
 }
 
 /// The values of one turn or session of whoever started the daemon (a Chief
-/// turn's subrouter session key and seal, 2026-10-19; a terminal Claude's
+/// turn's model pool session key and seal, 2026-10-19; a terminal Claude's
 /// CMUX_AGENT_TOOLS_ANSWER) never reach an agent
 /// the daemon spawns; a profile that sets one on purpose still passes it.
 #[tokio::test]
@@ -369,16 +369,16 @@ async fn the_daemons_turn_values_never_reach_an_agent() {
 }
 
 /// A Chief turn or compactor runs a fresh Claude process per turn; its
-/// preset's SUBROUTER_SESSION_KEY with SUBROUTER_SESSION_HEADER=1 must reach
-/// the API as `X-Subrouter-Session`, next to the route's own header lines,
-/// or the sr2 gateway spreads the turns over accounts and their prompt
+/// preset's pool_wire::SESSION_KEY_ENV with pool_wire::SESSION_HEADER_ENV=1 must reach
+/// the API as `pool_wire::SESSION_HEADER`, next to the route's own header lines,
+/// or the pool gateway spreads the turns over accounts and their prompt
 /// cache goes cold (a226: 43% of Chief turns rewrote 38k-83k tokens). A
 /// preset without the opt-in (a subagent, one long session) sends none, and
 /// the daemon's own turn values never become a header.
 #[tokio::test]
-async fn a_turn_session_key_becomes_the_subrouter_session_header() {
+async fn a_turn_session_key_becomes_the_pool_session_header() {
     let dir = scratch("srsession", "export EDITOR=vi\n");
-    let route = "X-Subrouter-Agent: claude";
+    let route = "X-Cmux-Pool-Agent: claude";
     let turn = json!({"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_CUSTOM_HEADERS": route,
         "SUBROUTER_SESSION_KEY": "optchat-c0eb-turn", "SUBROUTER_SESSION_HEADER": "1"});
     let bare = json!({"ANTHROPIC_API_KEY": "sk-test",
@@ -390,8 +390,8 @@ async fn a_turn_session_key_becomes_the_subrouter_session_header() {
     let harnesses = json!({"claude": claude(turn), "bare": claude(bare), "sub": claude(sub), "bad": claude(bad)});
     let daemon_turn = [("SUBROUTER_SESSION_KEY", "daemon-turn"), ("SUBROUTER_SESSION_HEADER", "1")];
     for (harness, want) in [
-        ("claude", json!("X-Subrouter-Agent: claude\nX-Subrouter-Session: optchat-c0eb-turn")),
-        ("bare", json!("X-Subrouter-Session: optchat-c0eb-compact")),
+        ("claude", json!("X-Cmux-Pool-Agent: claude\nX-Cmux-Pool-Session: optchat-c0eb-turn")),
+        ("bare", json!("X-Cmux-Pool-Session: optchat-c0eb-compact")),
         ("sub", json!(route)),
         ("bad", json!(route)),
     ] {
@@ -495,9 +495,7 @@ async fn an_agent_on_another_claude_home_names_both_homes() {
     let dir = scratch("home", "export EDITOR=vi\n");
     std::fs::write(
         dir.join("home/.claude/settings.json"),
-        format!(
-            r#"{{"env": {{"ANTHROPIC_BASE_URL": "{SUBROUTER}", "ANTHROPIC_AUTH_TOKEN": "x"}}}}"#
-        ),
+        format!(r#"{{"env": {{"ANTHROPIC_BASE_URL": "{POOL}", "ANTHROPIC_AUTH_TOKEN": "x"}}}}"#),
     )
     .unwrap();
     std::fs::create_dir_all(dir.join("home/.chief/claude")).unwrap();
@@ -509,7 +507,7 @@ async fn an_agent_on_another_claude_home_names_both_homes() {
     for part in [
         "Claude is not signed in here.",
         "This agent found no sign-in (Claude home ~/.chief/claude).",
-        "Your terminal signs in with ANTHROPIC_AUTH_TOKEN in ~/.claude/settings.json through a custom API endpoint (100.89.225.106:31415, ANTHROPIC_BASE_URL).",
+        "Your terminal signs in with ANTHROPIC_AUTH_TOKEN in ~/.claude/settings.json through a custom API endpoint (192.0.2.10:31415, ANTHROPIC_BASE_URL).",
         "Remove CLAUDE_CONFIG_DIR from this agent's profile",
     ] {
         assert!(text.contains(part), "missing {part:?} in {text:?}");
@@ -591,7 +589,7 @@ fn slow_base_url_rc(url: &str) -> String {
 #[tokio::test]
 async fn a_cached_restart_keeps_the_login_base_url_while_the_shell_is_slow() {
     for hosted in [false, true] {
-        let dir = scratch(if hosted { "bu-h" } else { "bu-d" }, &slow_base_url_rc(SUBROUTER));
+        let dir = scratch(if hosted { "bu-h" } else { "bu-d" }, &slow_base_url_rc(POOL));
         let config = json!({"harnesses": {
                 "claude": claude(json!({})),
                 "claude-ref": claude(json!({"ANTHROPIC_BASE_URL": "${env:ANTHROPIC_BASE_URL}"})),
@@ -600,16 +598,16 @@ async fn a_cached_restart_keeps_the_login_base_url_while_the_shell_is_slow() {
         {
             let d = start_with(&dir, config.clone(), &signed_in, hosted).await;
             let (reply, _) = ask_as(&d, "claude", "first").await;
-            assert_eq!(found(&reply)["base"], SUBROUTER, "first start, hosted {hosted}");
+            assert_eq!(found(&reply)["base"], POOL, "first start, hosted {hosted}");
         }
         let text = std::fs::read_to_string(dir.join("login-env.json")).unwrap();
-        assert!(text.contains(SUBROUTER), "a plain base URL is cached by value: {text}");
+        assert!(text.contains(POOL), "a plain base URL is cached by value: {text}");
         std::fs::write(dir.join("home/slow"), "5").unwrap();
         let d = start_with(&dir, config, &signed_in, hosted).await;
         for (harness, name) in [("claude", "restarted"), ("claude-ref", "by-reference")] {
             let started = Instant::now();
             let (reply, _) = ask_as(&d, harness, name).await;
-            assert_eq!(found(&reply)["base"], SUBROUTER, "{harness}, hosted {hosted}");
+            assert_eq!(found(&reply)["base"], POOL, "{harness}, hosted {hosted}");
             let took = started.elapsed();
             assert!(took < Duration::from_secs(3), "{harness} waited {took:?}, hosted {hosted}");
         }
@@ -623,7 +621,7 @@ async fn a_cached_restart_keeps_the_login_base_url_while_the_shell_is_slow() {
 /// profile's `${env:ANTHROPIC_BASE_URL}`.
 #[tokio::test]
 async fn a_base_url_with_a_credential_waits_for_the_shell_and_never_falls_back() {
-    let url = format!("{SUBROUTER}/v1?api_key=s3cret-in-url");
+    let url = format!("{POOL}/v1?api_key=s3cret-in-url");
     let dir = scratch("bu-key", &slow_base_url_rc(&url));
     let config = json!({"harnesses": {
             "claude": claude(json!({})),
@@ -1180,7 +1178,7 @@ async fn session_info_names_host_sign_in_route_settings_and_limits() {
     let env = json!({
         "CLAUDE_CONFIG_DIR": home,
         "ANTHROPIC_AUTH_TOKEN": "status-secret-token",
-        "ANTHROPIC_BASE_URL": "http://sr2-gateway.example:4016",
+        "ANTHROPIC_BASE_URL": "http://pool-gateway.example:4016",
     });
     let profile = json!({"argv": ["python3", FAKE_CLAUDE], "kind": "claude-stdio", "env": env});
     let d = start(&dir, json!({"claude": profile}), &[]).await;
@@ -1202,7 +1200,7 @@ async fn session_info_names_host_sign_in_route_settings_and_limits() {
     // `host` means a chat on another machine to clients: a local chat's detail has none.
     assert!(info.get("host").is_none_or(Value::is_null), "{info}");
     assert_eq!(info["authSource"], "Auth token (ANTHROPIC_AUTH_TOKEN, from its profile)", "{info}");
-    assert_eq!(info["route"], "SR2 gateway (sr2-gateway.example:4016)", "{info}");
+    assert_eq!(info["route"], "pool gateway (pool-gateway.example:4016)", "{info}");
     let settings: Vec<&str> = info["settingsSources"]
         .as_array()
         .unwrap_or_else(|| panic!("settingsSources: {info}"))

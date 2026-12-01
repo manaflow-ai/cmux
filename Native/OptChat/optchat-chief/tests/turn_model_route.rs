@@ -33,7 +33,7 @@ fn a_claude_turn_preset_leaves_login_and_route_alone() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("mux");
     let paths = optchat_chief::paths::Paths::new(&home);
-    for harness in ["claude", "claude-sr", "claude-sr2"] {
+    for harness in ["claude", "claude-sr", "claude-pool"] {
         for isolate in [true, false] {
             let preset =
                 turn_preset(&paths, &home, harness, Family::Claude, isolate, "SYS").unwrap();
@@ -116,7 +116,7 @@ fn the_credential_goes_to_the_chiefs_own_claude_sessions_only() {
     // Not to another Claude route (it would lose its own route), Codex, a peer machine's
     // session, or a session that is not the Chief's own.
     for other in [
-        spec("claude-sr2", Some("turn"), None),
+        spec("claude-pool", Some("turn"), None),
         spec("codex", Some("turn"), None),
         spec("claude", Some("turn"), Some("peer-vm")),
         spec("claude", None, None),

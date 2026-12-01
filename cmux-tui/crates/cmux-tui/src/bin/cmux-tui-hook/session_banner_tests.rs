@@ -1,18 +1,18 @@
 use super::*;
 
 #[test]
-fn the_sr2_supervisor_socket_means_managed_compaction() {
-    let gateway = Some("http://sr2-gateway.tail137216.ts.net:4016");
-    assert_eq!(compaction(Some("/tmp/sr2-claude2-1/hook.sock"), gateway), Compaction::Managed);
+fn the_pool_supervisor_socket_means_managed_compaction() {
+    let gateway = Some("http://pool-gateway.example:4016");
+    assert_eq!(compaction(Some("/tmp/pool-claude2-1/hook.sock"), gateway), Compaction::Managed);
     assert_eq!(compaction(Some("/tmp/x/hook.sock"), None), Compaction::Managed);
     assert_eq!(compaction(Some("  "), gateway), Compaction::Unmanaged);
 }
 
 #[test]
-fn plain_claude_on_the_sr2_gateway_is_unmanaged() {
+fn plain_claude_on_the_pool_gateway_is_unmanaged() {
     for url in [
-        "http://sr2-gateway.tail137216.ts.net:4016",
-        "HTTP://SR2-GATEWAY.tail137216.ts.net:4016/",
+        "http://pool-gateway.example:4016",
+        "HTTP://pool-GATEWAY.example.ts.net:4016/",
         "http://127.0.0.1:31416",
         "http://localhost:31416/v1",
     ] {
@@ -26,9 +26,9 @@ fn any_other_route_is_stock() {
         None,
         Some(""),
         Some("https://api.anthropic.com"),
-        Some("http://100.89.225.106:31415"),
-        Some("http://example.com/sr2-gateway"),
-        Some("http://notsr2-gateway.example.com"),
+        Some("http://192.0.2.10:31415"),
+        Some("http://example.com/pool-gateway"),
+        Some("http://notpool-gateway.example.com"),
     ] {
         assert_eq!(compaction(None, url), Compaction::Stock, "{url:?}");
     }
@@ -50,7 +50,7 @@ fn the_line_shows_once_per_process_start_and_matches_the_capability() {
             && MANAGED.contains("fresh account")
     );
     assert!(
-        UNMANAGED.contains("`sr2 claude`")
+        UNMANAGED.contains("`the pool launcher`")
             && !UNMANAGED.contains("/compact into this terminal between turns")
     );
 }

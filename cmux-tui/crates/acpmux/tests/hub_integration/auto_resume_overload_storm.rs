@@ -1,7 +1,7 @@
 //! A 529/503/502 storm (Leo, 2026-11-23: "I can't even talk to the GUI chats right now because
 //! of alleged overload"; "idk why you keep dying"). The model answers every request, `/compact`
 //! included, with a capacity error (`FAKE_CAPACITY_FILE`): the provider's 529 overloaded, the
-//! SR2 gateway's 503 "no non-exhausted accounts" and the worker gateway's 502 "at its call
+//! pool gateway's 503 "no non-exhausted accounts" and the worker gateway's 502 "at its call
 //! limit", in turn, for longer than the configured waits last. What must hold:
 //! - the session never gives up: its continuation goes on past the configured attempts and no
 //!   `auto_resume_exhausted` is written; the row says a capacity retry waits, and when;

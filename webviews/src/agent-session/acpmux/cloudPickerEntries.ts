@@ -1,7 +1,7 @@
 // The model picker with Cloud picked, or in a chat that runs on a Cloud machine (cmux#51731): it
 // lists the agents a Cloud machine carries (Claude Code, Codex, OpenCode, pi:
 // web/services/vms/images/agents.ts) with their models, and hides this Mac's own harness profiles
-// (claude-sr2, a folder's profile), which exist only here. Each is pickable whatever this Mac has: the
+// (claude-pool, a folder's profile), which exist only here. Each is pickable whatever this Mac has: the
 // machine carries the binary, and what lets it run is a connection that serves Cloud (Settings > Cloud >
 // Models), not this Mac's install or login. Claude and
 // Codex both run once their family is connected for Cloud; a send on one that is not gets the Set up
@@ -53,7 +53,7 @@ const brandOf = (entry: Entry) => [entry.icon, entry.family, entry.id].map(agent
 
 /** The picker's entries on Cloud when the host says what Cloud serves (`cloud.readiness`, cloudServed.ts):
  *  the machine's agents, the harnesses the host names, and other products' harnesses (they list as
- *  "Runs on Cloud soon"). Never this Mac's own launch profiles of a machine agent (`claude-sr2`: icon
+ *  "Runs on Cloud soon"). Never this Mac's own launch profiles of a machine agent (`claude-pool`: icon
  *  `claude`, a Claude Code launcher only this Mac has) or a folder's profile: drawn with the agent's mark,
  *  they fold into its tab, and its account card listed them as accounts of the Cloud machine
  *  (cmux#66503). */

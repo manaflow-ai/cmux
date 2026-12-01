@@ -6,7 +6,7 @@ fn doc(level: &str, at: f64, room: bool) -> Value {
 }
 
 #[test]
-fn reads_the_verdict_sr2_pool_wrote_and_drops_a_stale_or_ok_one() {
+fn reads_the_verdict_pool_pool_wrote_and_drops_a_stale_or_ok_one() {
     let now = 1_000_000.0;
     let shed = parse(&doc("shed", now - 30.0, true), now).unwrap();
     assert_eq!(shed.level, Level::Shed);
@@ -15,7 +15,7 @@ fn reads_the_verdict_sr2_pool_wrote_and_drops_a_stale_or_ok_one() {
     assert_eq!(parse(&doc("tight", now, false), now).unwrap().level, Level::Tight);
     assert_eq!(parse(&doc("ok", now, true), now), None);
     assert_eq!(parse(&doc("shed", now - 601.0, true), now), None, "stale: no pressure");
-    assert_eq!(parse(&json!({"at": now, "pool": {}}), now), None, "an older sr2_pool");
+    assert_eq!(parse(&json!({"at": now, "pool": {}}), now), None, "an older pool_pool");
 }
 
 #[test]
@@ -54,12 +54,12 @@ fn only_background_work_sleeps_sooner_and_only_while_the_pool_sheds() {
     let now = 5.0;
     let shed = parse(&doc("shed", now, true), now);
     let tight = parse(&doc("tight", now, true), now);
-    use crate::subrouter_priority::{BACKGROUND, INTERACTIVE};
+    use crate::pool_priority::{BACKGROUND, INTERACTIVE};
     assert!(sleeps_sooner(shed.as_ref(), BACKGROUND));
     assert!(!sleeps_sooner(shed.as_ref(), INTERACTIVE), "person, coordinator, Chief: never");
     assert!(!sleeps_sooner(tight.as_ref(), BACKGROUND), "tight only warns");
     assert!(!sleeps_sooner(None, BACKGROUND));
-    assert!(is_claude("claude") && is_claude("claude-sr2") && !is_claude("codex"));
+    assert!(is_claude("claude") && is_claude("claude-pool") && !is_claude("codex"));
 }
 
 #[test]

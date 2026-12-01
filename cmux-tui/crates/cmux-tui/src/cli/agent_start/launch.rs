@@ -1,6 +1,6 @@
 //! The argv an agent tab runs, and reading it back for `resume`.
 //!
-//! A launcher is a shell command line (`claude`, `sr2 claude`, `codex
+//! A launcher is a shell command line (`claude`, `the pool launcher`, `codex
 //! --model o3`). The tab runs `SHELL -lc 'LAUNCHER "$@"' cmux-agent ARGS…`:
 //! the login shell finds the launcher on the person's `PATH`, and every
 //! extra argument (`--resume <id>`, a session id) stays its own argv word
@@ -86,7 +86,7 @@ pub(in crate::cli) fn launcher_from(given: Option<&str>, env: Option<&str>) -> S
 }
 
 /// The harness a launcher runs: the first word whose file name is a known
-/// harness (or one of its aliases), so `sr2 claude` and
+/// harness (or one of its aliases), so `the pool launcher` and
 /// `/opt/bin/claude-code --x` are `claude`.
 pub(in crate::cli) fn harness_of(launcher: &str) -> Option<String> {
     launcher.split_whitespace().find_map(|word| {

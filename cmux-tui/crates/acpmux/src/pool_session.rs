@@ -1,27 +1,27 @@
-//! The sticky subrouter session of a caller that runs one conversation as
+//! The sticky model pool session of a caller that runs one conversation as
 //! many short Claude processes (a Chief's turns and compactor nodes).
 //!
-//! The subrouter picks an upstream account per session, and each account has
+//! The model pool picks an upstream account per session, and each account has
 //! its own prompt cache. A Chief starts a fresh Claude Code session for every
 //! turn, so without one stable session the gateway may put the next turn on
 //! another account and the whole cached prefix is written again (Oct 18-19:
-//! 52% of claude-sr2 Chief turns rewrote 38k-83k tokens). `sr claude proxy`
-//! turned `SUBROUTER_SESSION_KEY` into `X-Subrouter-Session`; `sr2 claude`
+//! 52% of claude-pool Chief turns rewrote 38k-83k tokens). `sr claude proxy`
+//! turned `pool_wire::SESSION_KEY_ENV` into `pool_wire::SESSION_HEADER`; `the pool launcher`
 //! and plain routes do not, so acpmux adds the header itself for a preset
-//! that opts in with `SUBROUTER_SESSION_HEADER=1`. A subagent (one long
+//! that opts in with `pool_wire::SESSION_HEADER_ENV=1`. A subagent (one long
 //! session, already sticky by its own session id) does not opt in, so a
 //! Chief's subagents are not all pinned to one account.
 
 /// The key of the conversation (`optchat-<chief>-turn`, …).
 pub const KEY_ENV: &str = "SUBROUTER_SESSION_KEY";
-/// `1`: send [`KEY_ENV`] as the `X-Subrouter-Session` request header.
+/// `1`: send [`KEY_ENV`] as the `pool_wire::SESSION_HEADER` request header.
 pub const HEADER_ENV: &str = "SUBROUTER_SESSION_HEADER";
 /// Claude Code's extra request headers, one `Name: value` per line.
 pub const HEADERS_ENV: &str = "ANTHROPIC_CUSTOM_HEADERS";
-const HEADER: &str = "X-Subrouter-Session";
+const HEADER: &str = "X-Cmux-Pool-Session";
 
 /// The `ANTHROPIC_CUSTOM_HEADERS` value for a process whose final env is
-/// `get`: the existing lines (any older `X-Subrouter-Session` line dropped)
+/// `get`: the existing lines (any older `pool_wire::SESSION_HEADER` line dropped)
 /// plus this session's line, or `None` to leave it unchanged (no opt-in, or
 /// a key that is not a plain token: it would become a header line).
 pub fn custom_headers(get: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -50,5 +50,5 @@ pub fn custom_headers(get: impl Fn(&str) -> Option<String>) -> Option<String> {
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
-#[path = "subrouter_session_tests.rs"]
+#[path = "pool_session_tests.rs"]
 mod tests;

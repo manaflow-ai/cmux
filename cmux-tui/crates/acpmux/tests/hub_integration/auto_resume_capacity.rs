@@ -1,4 +1,4 @@
-//! A turn the model provider or the SR2 gateway had no capacity for goes on by itself in the same
+//! A turn the model provider or the pool gateway had no capacity for goes on by itself in the same
 //! session (`hub/auto_resume.rs`, reason `capacity`), and the session row says a retry waits.
 //! subsession-card's ask, from Leo's "this needs to retry :(" (2026-10-26): five helpers died on
 //! "API Error: 503 no non-exhausted claude accounts available" and sat failed.

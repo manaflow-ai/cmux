@@ -122,9 +122,9 @@ function leoChat(): AcpmuxSnapshot {
       summary(5.4, { id: "ra-footer", status: "completed", durationMs: 380_000, toolCount: 7 }),
     ],
     {
-      title: "claude-sr2-coord",
+      title: "claude-pool-coord",
       sessions: [
-        session({ sessionId: SESSION_ID, title: "claude-sr2-coord", name: "claude-sr2-coord" }),
+        session({ sessionId: SESSION_ID, title: "claude-pool-coord", name: "claude-pool-coord" }),
         session({
           sessionId: "s-fable",
           name: `${PEER}/fable-screen-share-arch`,

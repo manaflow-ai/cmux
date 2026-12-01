@@ -373,11 +373,11 @@ pub fn env_lacking_at_move() -> u64 {
 }
 
 // fleet-only-ok: names acpmux sets on every start, for every user; left out so a move never warns
-/// The sr2 person mark, the cmux tools answer, the display mark, cmux-harness's store folders and
+/// The pool person mark, the cmux tools answer, the display mark, cmux-harness's store folders and
 /// the chat's store home: names each start sets from its own machine and the chat's own state,
 /// never from the person's setup there. A target never lacks one, so a move never asks.
 pub const SET_BY_EACH_START: [&str; 8] = [
-    crate::sr2_priority::PERSON_ENV,
+    crate::pool_person::PERSON_ENV,
     crate::agent_tools::TOOLS_ANSWER_ENV,
     crate::agent_displays::WORKSPACE_KEY,
     "CMUX_HARNESS_SESSION_DIR",

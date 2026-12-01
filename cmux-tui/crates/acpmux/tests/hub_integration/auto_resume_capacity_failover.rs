@@ -1,7 +1,7 @@
 //! A chat whose provider stays overloaded goes on on a smaller model, and back once a turn there
 //! ends well (`hub/auto_resume/capacity_failover.rs`; Leo, 2026-11-24: "fix 529s properly with
 //! better designs"). The fake agent here acts as Claude Code (a `model` option, set_model) and
-//! fails its first three turns with the SR2 gateway's capacity error (`cap-fail-three:`).
+//! fails its first three turns with the pool gateway's capacity error (`cap-fail-three:`).
 use super::*;
 
 const OPUS: &str = "claude-opus-5-5";

@@ -237,7 +237,7 @@ import Testing
     /// `updates.status` (and `cmux version`) report whether this app downloads by itself, from its
     /// own `updates.downloadAutomatically`, not Sparkle's `SUAutomaticallyUpdate`: cmux NEXT turns
     /// that key off at every launch and the legacy NIGHTLY app shares it, so it read "false" on a
-    /// NIGHTLY that downloads every build by itself (claude-sr2 2026-10-26 took Leo's Mac for opted out).
+    /// NIGHTLY that downloads every build by itself (claude-pool 2026-10-26 took Leo's Mac for opted out).
     @Test func statusReportsTheAppsOwnDownloadSetting() {
         let identity = UpdateBuildIdentity(bundleIdentifier: "com.cmuxterm.app.nightly", shortVersion: "1.0.0-nightly.100",
                                            build: "100", minimumSystemVersion: nil,

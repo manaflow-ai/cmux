@@ -165,11 +165,11 @@ const TRANSIENT_START_FAILURES: [&str; 3] = [
 
 /// acpmux's error for a harness that exited while it started (`initialize`,
 /// `session/new`), with the stderr line that says why when it has one:
-/// "agent process closed (claude-sr2): <line>" (acpmux hub/turns.rs
+/// "agent process closed (claude-pool): <line>" (acpmux hub/turns.rs
 /// `explain_start_failure`).
 const PROCESS_CLOSED: &str = "agent process closed";
 
-/// Words of a stderr reason that a moment later is gone: sr2 or Claude Code
+/// Words of a stderr reason that a moment later is gone: pool or Claude Code
 /// could not reach its gateway in time (acp-chief-issues.md #3, 2026-10-19:
 /// "read rotation: ... context deadline exceeded", "connect: connection
 /// refused", "502").
@@ -206,7 +206,7 @@ pub fn is_transient_start_failure(error: &str) -> bool {
 }
 
 /// The pauses before the second and third `session/new` of a subagent whose
-/// start failed for a passing reason (``is_transient_start_failure``): sr2
+/// start failed for a passing reason (``is_transient_start_failure``): pool
 /// that could not reach its gateway in time usually can a moment later.
 pub const START_RETRY_PAUSES: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
 
@@ -1284,7 +1284,7 @@ impl Spawner {
         }
         // acpmux's agent host can miss its 5 s startup handshake while the
         // machine is busy (a10, 2026-10-13: "agent host did not answer hello
-        // within 5s"), and sr2 exits while it starts when its gateway is
+        // within 5s"), and pool exits while it starts when its gateway is
         // slow (a198, 2026-10-19: "agent process closed"); the same spawn
         // a moment later starts. acpmux replaces a slow host once itself
         // (cx-7gs9r), but not a harness that exited. Up to three tries,

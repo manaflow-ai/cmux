@@ -31,9 +31,9 @@
     },
     {
       "method": "GET",
-      "path": "/api/subrouter/accounts",
+      "path": "/api/model pool/accounts",
       "status": 502,
-      "reason": "signed in, staging answers {\"error\":\"upstream_request_failed\"}: the hosted subrouter (staging.sr.cmux.com; production sr.cmux.com) has had no DNS since 2026-09-30, so production fails the same way (v0.65.0 AI accounts list is broken there too)",
+      "reason": "signed in, staging answers {\"error\":\"upstream_request_failed\"}: the hosted model pool (staging.sr.cmux.com; production sr.cmux.com) has had no DNS since 2026-09-30, so production fails the same way (v0.65.0 AI accounts list is broken there too)",
       "since": "2026-10-09"
     }
   ]

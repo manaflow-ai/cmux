@@ -46,7 +46,7 @@
     },
     {
       "id": "ws_06",
-      "title": "subrouter deploy"
+      "title": "model pool deploy"
     },
     {
       "id": "ws_07",
@@ -191,7 +191,7 @@
           "origin": "remote",
           "op": "rename",
           "id": "ws_06",
-          "title": "subrouter deploy (running)"
+          "title": "model pool deploy (running)"
         },
         {
           "at": 410,
@@ -243,7 +243,7 @@
             },
             {
               "id": "ws_06",
-              "title": "subrouter deploy"
+              "title": "model pool deploy"
             },
             {
               "id": "ws_07",

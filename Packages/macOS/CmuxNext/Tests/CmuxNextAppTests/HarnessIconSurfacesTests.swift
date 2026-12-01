@@ -24,7 +24,7 @@ struct HarnessIconSurfacesTests {
         "hammer": ["iconSpec": ["kind": "symbol", "name": "hammer.fill", "text": "H", "hue": 10, "source": "profile"]],
         "my-gem": ["iconSpec": ["kind": "brand", "brand": "gemini", "source": "command"]],
         "zeta-bot": ["iconSpec": ["kind": "monogram", "text": "ZB", "hue": 37, "source": "default"]],
-        "claude-sr2": ["iconSpec": ["kind": "emoji", "text": "🐙", "source": "profile"]],
+        "claude-pool": ["iconSpec": ["kind": "emoji", "text": "🐙", "source": "profile"]],
         "claude": ["iconSpec": ["kind": "brand", "brand": "claude", "source": "id"]],
     ]]
     let artwork = HarnessIconArtwork()
@@ -39,7 +39,7 @@ struct HarnessIconSurfacesTests {
         #expect(tabIcon("fox") == tabIcon("fox"))
         guard case .image = tabIcon("fox") else { Issue.record("an emoji draws as an image: \(tabIcon("fox"))"); return }
         guard case .image = tabIcon("zeta-bot") else { Issue.record("a monogram draws as an image: \(tabIcon("zeta-bot"))"); return }
-        guard case .image = tabIcon("claude-sr2") else { Issue.record("its own icon beats the id's mark"); return }
+        guard case .image = tabIcon("claude-pool") else { Issue.record("its own icon beats the id's mark"); return }
         #expect(tabIcon("hammer") == .symbol("hammer.fill"))
         #expect(tabIcon("my-gem") == .agentMark("gemini"))
         #expect(tabIcon("claude") == .agentMark("claude"))

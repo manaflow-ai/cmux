@@ -240,7 +240,7 @@ test("a handshake refused as message.too_large is told apart from every other re
   expect(hostRefusedTooLarge(null)).toBe(false);
 });
 
-// Leo, 2026-11-23: "im getting an infinite Reconnecting... thing with claude-sr2-coord-old". A chat
+// Leo, 2026-11-23: "im getting an infinite Reconnecting... thing with claude-pool-coord-old". A chat
 // that never opens (its attach never answers, or the daemon drops the pane right after every
 // connect) was a bare "Reconnecting…" forever: no reason, no Details, no Retry. The loop below is the
 // pane's own (App.tsx): each connect clears `failingSince`, so only the trouble clock, which a

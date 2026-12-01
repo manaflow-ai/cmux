@@ -1,5 +1,5 @@
 //! chief.engine.get's `offered.harnesses`: the engines the Chief's picker
-//! lists (Leo #89 item 3: Claude Code via sr2, Codex, OpenCode, the other
+//! lists (Leo #89 item 3: Claude Code via pool, Codex, OpenCode, the other
 //! acpmux harnesses, UniiChat), each with what it supports and, when it
 //! cannot run a turn, why. The Chief harness (the person's chat with a
 //! Chief) is never listed. Read from acpmux's `_acpmux/harnesses` at each

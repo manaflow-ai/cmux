@@ -253,7 +253,7 @@ fn warn_is_one_word_and_shows_only_while_a_row_has_one() {
     // Wide names each rule with its number and the command that answers it.
     assert!(
         wide.contains(
-            "no-cap: sessions rotate big --harness claude-sr2; \
+            "no-cap: sessions rotate big --harness claude-pool; \
              ctx 955k: acpmux send big /compact | sessions rotate big; \
              90 sub/h: acpmux session cancel big"
         ),
@@ -318,11 +318,11 @@ fn every_view_keeps_the_daemons_order() {
 
 #[test]
 fn wide_usage_cells_say_unknown_as_a_question_mark() {
-    let row = json!({"usageStats": {"launcher": "claude-sr2", "autocompact": "none",
+    let row = json!({"usageStats": {"launcher": "claude-pool", "autocompact": "none",
         "autocompactCap": null, "contextTokens": 312_400, "compactions24h": 3,
         "subagentsLive": 4, "subagents24h": 90, "tokens24h": 1_234_567_890u64,
         "costUsd24h": 1234.5}});
-    assert_eq!(usage(&row), ["claude-sr2", "none", "312k", "3", "4/90", "1234.6M", "$1234"]);
+    assert_eq!(usage(&row), ["claude-pool", "none", "312k", "3", "4/90", "1234.6M", "$1234"]);
     let capped = json!({"usageStats": {"autocompact": "capped", "autocompactCap": 200_000,
         "contextTokens": 0, "compactions24h": 0, "subagentsLive": 0, "subagents24h": 0,
         "tokens24h": 0, "costUsd24h": null, "launcher": "claude"}});
@@ -339,7 +339,7 @@ fn wide_usage_cells_say_unknown_as_a_question_mark() {
     // The wide table puts them before LAST; the compact one has none.
     let out =
         render(&[with(lane("a"), row)], Some(&[]), View { all: false, wide: true }, false, NOW);
-    assert!(out.lines().nth(1).unwrap().contains("claude-sr2  none  312k"), "{out}");
+    assert!(out.lines().nth(1).unwrap().contains("claude-pool  none  312k"), "{out}");
     assert!(!compact(&[lane("a")]).contains("LAUNCHER"));
 }
 

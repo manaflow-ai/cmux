@@ -29,10 +29,10 @@ function work(): AcpmuxRow[] {
   return [
     activity(
       [
-        send("lane-2/coord-dispatcher", "From claude-sr2-coord, for nightly-next freshness: the 21:00 cut is late."),
-        send("lane-2/cpu-acpmux-index", "From claude-sr2-coord: re-profile on studio-mac with the new index."),
+        send("lane-2/coord-dispatcher", "From claude-pool-coord, for nightly-next freshness: the 21:00 cut is late."),
+        send("lane-2/cpu-acpmux-index", "From claude-pool-coord: re-profile on studio-mac with the new index."),
         read("Read probe 22 diagnostics", "/tmp/probe-22/diagnostics.log"),
-        send("lane-12/cloud-item-11", "From claude-sr2-coord: probe 22 (HQ run 4131) failed at sign-in."),
+        send("lane-12/cloud-item-11", "From claude-pool-coord: probe 22 (HQ run 4131) failed at sign-in."),
       ],
       9,
     ),
@@ -47,10 +47,10 @@ function work(): AcpmuxRow[] {
       [
         run("Listed the open lanes", "acpmux ls --json"),
         read("Read the lane notes", "/tmp/lanes/notes.md"),
-        send("lane-2/ask-8a6cb9b118", "From claude-sr2-coord, answering your ask-8a6cb9b118: yes, land it."),
-        send("lane-2/acpmux-owner", "From claude-sr2-coord: bug for you (acpmux): 'acpmux ls' hangs on a dead peer."),
+        send("lane-2/ask-8a6cb9b118", "From claude-pool-coord, answering your ask-8a6cb9b118: yes, land it."),
+        send("lane-2/acpmux-owner", "From claude-pool-coord: bug for you (acpmux): 'acpmux ls' hangs on a dead peer."),
         read("Read daemon exe links on build-box", "/tmp/build-box/daemon-links.txt"),
-        send("lane-2/acpmux-owner", "From claude-sr2-coord: confirmed on build-box, the old exe is still linked."),
+        send("lane-2/acpmux-owner", "From claude-pool-coord: confirmed on build-box, the old exe is still linked."),
       ],
       8,
     ),

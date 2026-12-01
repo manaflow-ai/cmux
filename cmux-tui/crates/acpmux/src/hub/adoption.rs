@@ -58,7 +58,7 @@ impl Hub {
         if family.is_empty() {
             return Ok(None);
         }
-        // A profile name (`claude-sr2`) reads its store family's store, as `new_session` does.
+        // A profile name (`claude-pool`) reads its store family's store, as `new_session` does.
         let family = {
             let cfg = self.config.read().await;
             cfg.resolve_harness(family)
@@ -276,7 +276,7 @@ fn own_hosts() -> Vec<crate::adopt_live::OwnHost> {
 }
 
 /// The stores acpmux's chat index holds the `family` chat `id` in (none
-/// before the index starts): a subrouter account home or a root the person
+/// before the index starts): a model pool account home or a root the person
 /// added, which adopt may resume from though no profile's store is one.
 fn indexed_stores(
     index: Option<&crate::chats::ChatService>,
@@ -493,7 +493,7 @@ pub(super) fn session_store(stores: &StoreFamilies, m: &SessionMeta) -> Option<S
 
 /// The session in `sessions` that adopted or ran `agent_session_id` in store `family`, on
 /// whichever profile: adopting the chat again opens it, on the profile it recorded (a
-/// `claude-sr2` chat adopted as `claude` stays on `claude-sr2`).
+/// `claude-pool` chat adopted as `claude` stays on `claude-pool`).
 pub(super) fn adopted_in(
     sessions: &HashMap<String, Arc<Session>>,
     stores: &StoreFamilies,

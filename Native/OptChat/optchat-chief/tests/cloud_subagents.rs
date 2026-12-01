@@ -2312,7 +2312,7 @@ fn fleet_instructions_only_on_a_host_with_the_fleet_client() {
     assert!(client_in(Some(&home), None));
     let task = cloud().task("a1", Some("~/fun/cmux"), "build the web page");
     assert!(task.contains("fleet-wait: JOB_ID"), "{task}");
-    assert!(!task.contains("sr2"), "{task}");
+    assert!(!task.contains("pool"), "{task}");
     assert!(!task.contains("fleet controller"), "{task}");
     let without = CloudPlacement {
         fleet: false,

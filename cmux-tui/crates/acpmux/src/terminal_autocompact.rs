@@ -6,7 +6,7 @@
 //! An agent chat starts with its profile's command line, so a profile that names
 //! `--autocompact N` (157125 on Leo's machines) compacts there; one that names none gets the
 //! window the cmux settings name, if any ([`crate::harness_limits::claude_autocompact_window`]).
-//! A terminal's `claude` read neither: it got the window only, and under `sr2 claude` not even that, because sr2
+//! A terminal's `claude` read neither: it got the window only, and under `the pool launcher` not even that, because pool
 //! prepends its own `--autocompact`, drawn from 380k-420k per launch, and the window yields to
 //! any `--autocompact`. Such a session then re-read about 250k tokens a turn and
 //! compacted only near 386k.
@@ -66,9 +66,9 @@ fn last_autocompact(argv: &[String]) -> Option<String> {
 }
 
 /// Where in a terminal launch's arguments a launcher, not the person, put an `--autocompact`
-/// value: `sr2 claude` starts Claude with `[--session-id ID] --autocompact N --settings
+/// value: `the pool launcher` starts Claude with `[--session-id ID] --autocompact N --settings
 /// DIR/settings.json ARGS`, where `DIR` also holds the hook socket it names in
-/// `SR2_CLAUDE2_HOOK_SOCKET`. The index is the value's.
+/// `pool_wire::HOOK_SOCKET_ENV`. The index is the value's.
 pub fn launcher_draw(args: &[String], getenv: impl Fn(&str) -> Option<String>) -> Option<usize> {
     let socket = getenv("SR2_CLAUDE2_HOOK_SOCKET")?;
     let dir = Path::new(&socket).parent()?;

@@ -11,7 +11,8 @@ const TEAM_ONLY: &[&str] = &[
     "cmux_worktree",
     "git cow",
     "manaflow",
-    "sr2",
+    // Private project names are not listed here (this repo is public): the
+    // private-names check in CI reads them from the team's own repo.
     "cmux-ci",
     "glaeda",
     "#NEXT",

@@ -10,7 +10,7 @@ nonisolated public enum UpdateAnswerField: Sendable, Equatable {
 }
 
 /// What a waiting caller of Check for Updates or Install Available Update learns (the CLI,
-/// claude-sr2 2026-10-26: "Fix the CLI commands so they install, or return a real error, never
+/// claude-pool 2026-10-26: "Fix the CLI commands so they install, or return a real error, never
 /// "target -""): the answer's fields, a refusal (nothing to install, the policy forbids it) or a
 /// failure.
 nonisolated public enum UpdateCommandAnswer: Sendable, Equatable {

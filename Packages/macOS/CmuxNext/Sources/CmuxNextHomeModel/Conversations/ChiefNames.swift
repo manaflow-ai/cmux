@@ -1,14 +1,14 @@
 public import Foundation
 
 /// Names a person reads for the ids a Chief's engine reports (Leo 2026-10-21, #89: the Chief
-/// settings showed `claude-sr2-pipe` and `claude-opus-5-5`). An official engine keeps its own
+/// settings showed `claude-pool-pipe` and `claude-opus-5-5`). An official engine keeps its own
 /// title (``ChiefBackend/title``) and a model the catalog names keeps that name; these are the
 /// fallback for every other id, so a raw id never shows as a title. The raw id stays in a
 /// tooltip or a detail line where one helps. The rules are Rust's `chief_settings.harnessName`
 /// and `chief_settings.modelName` (cmux-home-rules `chief_settings/names.rs`).
 extension String {
     /// A harness id as a name: the official engine or acpmux built-in it starts with, then the
-    /// rest in brackets (`claude-sr2-pipe` → "Claude (SR2 Pipe)", `claude-cr` → "Claude
+    /// rest in brackets (`claude-pool-pipe` → "Claude (pool Pipe)", `claude-cr` → "Claude
     /// (CodeRouter)", `gemini` → "Gemini CLI"). A blank id comes back as it is.
     public nonisolated var chiefHarnessName: String {
         ChiefNameMemo.harnesses.value(HomeRuleLanguageKey(self)) {

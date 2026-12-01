@@ -20,7 +20,13 @@ const snapshot = (steer: "waiting" | "landed" = "waiting") => {
   );
   return {
     ...state,
-    summary: { ...state.summary!, harness: "claude-sr2", family: "claude-sr2", steering: true, backgroundsWork: true },
+    summary: {
+      ...state.summary!,
+      harness: "claude-pool",
+      family: "claude-pool",
+      steering: true,
+      backgroundsWork: true,
+    },
   };
 };
 // Three waiting steers, oldest first: only the newest offers Send now (#31419), the earlier ones keep
@@ -40,7 +46,13 @@ const stack = () => {
   );
   return {
     ...state,
-    summary: { ...state.summary!, harness: "claude-sr2", family: "claude-sr2", steering: true, backgroundsWork: true },
+    summary: {
+      ...state.summary!,
+      harness: "claude-pool",
+      family: "claude-pool",
+      steering: true,
+      backgroundsWork: true,
+    },
   };
 };
 /// Every waiting steer's controls sit as a sent prompt's row does (Leo, relayed 2026-11-03: "Send now

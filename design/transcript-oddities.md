@@ -53,7 +53,7 @@ State: **fixed** (merged), **open** (root cause known), **unknown** (seen, not r
 
 ### T1. A reply in a background finish's turn never draws
 
-- **Seen**: Leo, 2026-11-21 05:18Z, chat `claude-sr2-coord`. He sent a message with a screenshot.
+- **Seen**: Leo, 2026-11-21 05:18Z, chat `claude-pool-coord`. He sent a message with a screenshot.
   The pane drew his message, "Used a tool and ran a command", "Worked for 18s", no reply, then the
   next turn's first words. The agent had answered in five paragraphs.
 - **Recorded order** (acpmux log, seq 1009805 to 1010120): a background command's finish opened the

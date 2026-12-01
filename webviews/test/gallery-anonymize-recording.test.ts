@@ -21,7 +21,7 @@ test("protocol words stay, ids and names do not, and events renumber from one", 
         sessionId: "real-session",
         kind: "user_message",
         msg: {
-          _meta: { provenance: { from: "fromAgent", fromName: "claude-sr2", kind: "agent_message" } },
+          _meta: { provenance: { from: "fromAgent", fromName: "claude-pool", kind: "agent_message" } },
           text: "secret plan",
         },
       },
@@ -49,6 +49,6 @@ test("protocol words stay, ids and names do not, and events renumber from one", 
     [2, "tool_call", "fixture"],
   ]);
   const text = JSON.stringify(out);
-  for (const word of ["secret", "claude-sr2", "exec-1", "real-session"]) expect(text).not.toContain(word);
+  for (const word of ["secret", "claude-pool", "exec-1", "real-session"]) expect(text).not.toContain(word);
   for (const word of ["fromAgent", "agent_message", "tool_call", "execute", "completed"]) expect(text).toContain(word);
 });

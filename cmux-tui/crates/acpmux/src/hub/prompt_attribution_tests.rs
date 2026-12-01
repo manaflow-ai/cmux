@@ -151,13 +151,13 @@ fn an_agents_line_names_its_harness_when_bound() {
 fn an_agents_line_names_its_given_handle_first() {
     let mut params = json!({"sessionId": "s", "prompt": [{"type": "text", "text": "PR is green"}]});
     let provenance = json!({"kind": "session_message", "from": "s2",
-        "fromName": "studio-mac/claude-sr2-coord-old", "fromHarness": "claude",
+        "fromName": "studio-mac/claude-pool-coord-old", "fromHarness": "claude",
         "fromDisplayName": "Mango"});
-    mark(&mut params, Some("studio-mac/claude-sr2-coord-old"), Some(&provenance));
+    mark(&mut params, Some("studio-mac/claude-pool-coord-old"), Some(&provenance));
     assert_eq!(
         texts(&params),
         vec![
-            "From another agent (Mango · studio-mac/claude-sr2-coord-old, claude), not the \
+            "From another agent (Mango · studio-mac/claude-pool-coord-old, claude), not the \
                  person:",
             "PR is green"
         ]

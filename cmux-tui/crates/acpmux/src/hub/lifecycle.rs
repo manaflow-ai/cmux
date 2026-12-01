@@ -177,7 +177,7 @@ impl Hub {
         }
         let family = crate::config::derive_family(agent, &profile);
         // The store an adopt reads: every Claude Code profile's is Claude's, whatever its family
-        // (`claude-sr2`); the chat keeps `family` and the profile it was asked on.
+        // (`claude-pool`); the chat keeps `family` and the profile it was asked on.
         let store_family = crate::config::store_family(agent, &profile);
         // The starter whose limits this chat takes (`start_mode.rs`, "Inherit"): a sub-session's
         // parent, a starter in full access, or any starter under `holdAgentStartsToStarter`. Else
@@ -517,7 +517,7 @@ impl Hub {
             if let Some(value) = priority {
                 let tag = crate::store::Tag { value, expires_at: None };
                 // fleet-only-ok: every user's Cloud chat hits the gateway's class split.
-                meta.tags.insert(crate::subrouter_priority::TAG.to_owned(), tag);
+                meta.tags.insert(crate::pool_priority::TAG.to_owned(), tag);
             }
             let session = self.make_session(meta);
             if adopt.is_none()

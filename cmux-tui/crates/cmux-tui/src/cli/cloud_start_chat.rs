@@ -2507,7 +2507,7 @@ fn wait_turn(
 }
 
 /// The answer's `capacity_wait` when a failed turn's `error` is a capacity error the guest's acpmux waits out and
-/// continues in the same chat (`hub/auto_resume.rs`: the prompt `<id>~resume-N`): the SR2 gateway's 503 "no
+/// continues in the same chat (`hub/auto_resume.rs`: the prompt `<id>~resume-N`): the pool's 503 "no
 /// non-exhausted ... accounts", a 529 overloaded. acpmux's own classifier says so
 /// ([`acpmux::hub::transient_cause`]), unless the error's record (`typed`) carries an `errorKind`: none is
 /// capacity (a usage limit, a sign-in, a dead agent). `retry_after_s`: the wait the error names, else its record's

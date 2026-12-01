@@ -9,8 +9,8 @@ import Testing
 @MainActor @Suite struct HomeEngineTurnFieldsTests {
     /// The brain's turn summary (engine_control.rs `turn_summary`), as a newer brain sends it.
     static let newer = #"""
-    {"engine": {"harness": "claude-sr2-pipe"}, "recent": [{"turn": 7, "ts": 1792600000000, "status": "error",
-      "harness": "claude-sr2-pipe", "harness_profile": null, "model": "claude-opus-5-5", "effort": "high", "ms": 7840,
+    {"engine": {"harness": "claude-pool-pipe"}, "recent": [{"turn": 7, "ts": 1792600000000, "status": "error",
+      "harness": "claude-pool-pipe", "harness_profile": null, "model": "claude-opus-5-5", "effort": "high", "ms": 7840,
       "tools": 3, "tool_errors": 1, "cost_usd": null,
       "usage": {"input": 1000, "cache_read": 8000, "cache_write": 1000, "output": 2345},
       "reply": "Both subagents are done", "error": "harness exited"}]}

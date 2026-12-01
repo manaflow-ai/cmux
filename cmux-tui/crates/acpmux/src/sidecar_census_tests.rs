@@ -285,11 +285,11 @@ fn a_relay_or_helper_is_its_executable_not_its_argv() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A native wrapper harness (`sr2 claude ARGS`, `sr codex ARGS`) runs the agent as its child with
+/// A native wrapper harness (`pool claude ARGS`, `sr codex ARGS`) runs the agent as its child with
 /// the same args plus its own, before them (`claude --settings S ARGS`) or after them
 /// (`cmux-codex ARGS -c model_provider=...`), and that agent starts the MCP servers. The census
 /// took the agent itself for work the harness left running, so no idle wrapped chat ever ended:
-/// 54 `sr2 -> claude` and 40 `sr -> cmux-codex` harnesses on one Mac (2026-10-30), about 180 MB
+/// 54 `pool -> claude` and 40 `sr -> cmux-codex` harnesses on one Mac (2026-10-30), about 180 MB
 /// and 12 processes each.
 #[test]
 fn a_native_wrappers_relayed_agent_and_its_servers_let_it_end() {
@@ -298,7 +298,7 @@ fn a_native_wrappers_relayed_agent_and_its_servers_let_it_end() {
         "forum": {"command": "/home/u/acpmux", "args": ["forum-mcp"]},
     })));
     let args = "-p --session-id S --mcp-config /home/u/.acpmux/run/mcp/S.json";
-    let sr2 = &format!("/home/u/.local/bin/sr2 claude {args}");
+    let pool = &format!("/home/u/.local/bin/pool claude {args}");
     let claude =
         format!("/opt/homebrew/bin/claude --autocompact 402663 --settings /tmp/s.json {args}");
     let idle = vec![
@@ -307,7 +307,7 @@ fn a_native_wrappers_relayed_agent_and_its_servers_let_it_end() {
         under(13, 12, "/home/u/acpmux secret-mcp"),
         under(14, 11, "/home/u/acpmux forum-mcp"),
     ];
-    assert!(matches!(census_of(&idle, sr2, &servers), Census::Clear));
+    assert!(matches!(census_of(&idle, pool, &servers), Census::Clear));
 
     // `sr codex ARGS` runs `cmux-codex ARGS EXTRA` and its helper beside it.
     let sr = "/home/u/bin/sr codex -c agents.max_depth=16 app-server";
@@ -329,14 +329,14 @@ fn a_native_wrappers_relayed_agent_and_its_servers_let_it_end() {
         under(16, 10, &format!("/usr/bin/python3 {args}")),
         under(16, 10, &format!("claude {args}")),
         under(16, 11, &claude),
-        under(16, 10, "/home/u/.local/bin/sr2-helper"),
+        under(16, 10, "/home/u/.local/bin/pool-helper"),
         // An agent under its own name has no helpers: its folder is often a shared `bin`.
         under(16, 11, "/opt/homebrew/bin/claude-code-router start"),
     ] {
         let mut found = idle.clone();
         found.push(extra);
         assert!(
-            matches!(census_of(&found, sr2, &servers), Census::Busy { pid: 16, .. }),
+            matches!(census_of(&found, pool, &servers), Census::Busy { pid: 16, .. }),
             "{:?}",
             found.last()
         );
@@ -346,7 +346,7 @@ fn a_native_wrappers_relayed_agent_and_its_servers_let_it_end() {
     // flag), a wrapper with no args to pass on, or an interpreter running a script.
     for leader in [
         format!("/opt/homebrew/bin/claude {args}"),
-        "/home/u/.local/bin/sr2 claude".to_owned(),
+        "/home/u/.local/bin/pool claude".to_owned(),
         format!("/usr/bin/python3 /tmp/wrap.py claude {args}"),
     ] {
         let census = census_of(&idle, &leader, &servers);
@@ -354,27 +354,27 @@ fn a_native_wrappers_relayed_agent_and_its_servers_let_it_end() {
     }
 }
 
-/// sr2 names an account's agent with a number (`sr2 claude2 ARGS`) and runs `claude` for it. The
-/// census took that `claude` for work the harness left running, so no idle `claude-sr2` chat ever
+/// pool names an account's agent with a number (`pool claude2 ARGS`) and runs `claude` for it. The
+/// census took that `claude` for work the harness left running, so no idle `claude-pool` chat ever
 /// ended: 20 of them up for hours on one Mac (2026-11-03), which with the rest pushed it into swap.
 #[test]
 fn a_native_wrappers_numbered_agent_name_relays_to_the_agent() {
     let servers =
         from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
     let args = "-p --session-id S --mcp-config /home/u/.acpmux/run/mcp/S.json";
-    let sr2 = &format!("/home/u/.local/bin/sr2 claude2 {args}");
+    let pool = &format!("/home/u/.local/bin/pool claude2 {args}");
     let claude =
         format!("/home/u/.local/bin/claude --autocompact 404061 --settings /tmp/s.json {args}");
     let idle = vec![under(11, 10, &claude), under(12, 11, "/home/u/cmux mcp serve")];
-    assert!(matches!(census_of(&idle, sr2, &servers), Census::Clear));
+    assert!(matches!(census_of(&idle, pool, &servers), Census::Clear));
     // An agent really named with the number still relays.
     let claude2 = format!("/home/u/.local/bin/claude2 --settings /tmp/s.json {args}");
     let named = vec![under(11, 10, &claude2), under(12, 11, "/home/u/cmux mcp serve")];
-    assert!(matches!(census_of(&named, sr2, &servers), Census::Clear));
+    assert!(matches!(census_of(&named, pool, &servers), Census::Clear));
     // Only a number after the agent's name: another word names another program.
     for leader in [
-        format!("/home/u/.local/bin/sr2 claudex {args}"),
-        format!("/home/u/.local/bin/sr2 claude2x {args}"),
+        format!("/home/u/.local/bin/pool claudex {args}"),
+        format!("/home/u/.local/bin/pool claude2x {args}"),
     ] {
         let census = census_of(&idle, &leader, &servers);
         assert!(matches!(census, Census::Busy { pid: 11, .. }), "{leader}");
@@ -431,8 +431,8 @@ fn a_native_wrapper_or_its_agent_is_its_executable_not_its_argv() {
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: None,
     };
-    let (sr2, claude) = ("/home/u/.local/bin/sr2", "/opt/homebrew/bin/claude");
-    let leader = who(sr2, &[sr2, "claude", "-p", "--session-id", "S"]);
+    let (pool, claude) = ("/home/u/.local/bin/pool", "/opt/homebrew/bin/claude");
+    let leader = who(pool, &[pool, "claude", "-p", "--session-id", "S"]);
     let agent = who(claude, &[claude, "--settings", "x", "-p", "--session-id", "S"]);
     let server = who("/home/u/cmux", &["/home/u/cmux", "mcp"]);
     let found = [under(11, 10, "claude"), under(12, 11, "cmux")];
@@ -447,7 +447,7 @@ fn a_native_wrapper_or_its_agent_is_its_executable_not_its_argv() {
     assert!(matches!(census(&leader, &agent), Census::Clear));
     let spoofed = who("/usr/bin/python3", &[claude, "--settings", "x", "-p", "--session-id", "S"]);
     assert!(matches!(census(&leader, &spoofed), Census::Busy { pid: 11, .. }));
-    let spoofed = who("/usr/bin/python3", &[sr2, "claude", "-p", "--session-id", "S"]);
+    let spoofed = who("/usr/bin/python3", &[pool, "claude", "-p", "--session-id", "S"]);
     assert!(matches!(census(&spoofed, &agent), Census::Busy { pid: 11, .. }));
 }
 
@@ -759,7 +759,7 @@ fn an_older_orphan_exit_record_loads_without_interpreter_or_folder() {
     assert_eq!(exit.servers[0].interpreter, None);
 }
 
-/// A profile of Claude Code's stream-json kind under another family name (`claude-sr2`, a
+/// A profile of Claude Code's stream-json kind under another family name (`claude-pool`, a
 /// wrapper that runs `claude`) reads Claude Code's configs: its user servers (`yab mcp` in
 /// `~/.claude.json`) are its MCP servers, not work that keeps the idle harness up.
 #[tokio::test]
@@ -773,12 +773,12 @@ async fn a_claude_wrapper_profile_reads_claude_codes_configs() {
         json!({"mcpServers": {"yab": {"command": "/Applications/yab.app/yab", "args": ["mcp"]}}});
     std::fs::write(home.join(".claude.json"), user.to_string()).unwrap();
     let launch = crate::agent::Launch {
-        args: vec!["/Users/me/.local/bin/claude-sr2".into()],
+        args: vec!["/Users/me/.local/bin/claude-pool".into()],
         env: [("HOME".to_string(), home.to_string_lossy().into_owned())].into_iter().collect(),
         cwd: cwd.clone(),
     };
     let read =
-        LaunchServers::read(&launch, "claude-sr2".into(), crate::config::HarnessKind::ClaudeStdio)
+        LaunchServers::read(&launch, "claude-pool".into(), crate::config::HarnessKind::ClaudeStdio)
             .await;
     let LaunchServers::Known { servers, .. } = read else { panic!("the configs were not read") };
     assert_eq!(
@@ -787,7 +787,7 @@ async fn a_claude_wrapper_profile_reads_claude_codes_configs() {
     );
     // An ACP profile's family still decides (its own configs, none here).
     let acp =
-        LaunchServers::read(&launch, "claude-sr2".into(), crate::config::HarnessKind::Acp).await;
+        LaunchServers::read(&launch, "claude-pool".into(), crate::config::HarnessKind::Acp).await;
     assert!(matches!(acp, LaunchServers::Known { servers, .. } if servers.is_empty()));
     let _ = std::fs::remove_dir_all(root);
 }
@@ -806,14 +806,14 @@ async fn a_launch_read_that_missed_its_budget_is_read_again() {
         json!({"mcpServers": {"yab": {"command": "/Applications/yab.app/yab", "args": ["mcp"]}}});
     std::fs::write(home.join(".claude.json"), user.to_string()).unwrap();
     let launch = crate::agent::Launch {
-        args: vec!["/Users/me/.local/bin/claude-sr2".into()],
+        args: vec!["/Users/me/.local/bin/claude-pool".into()],
         env: [("HOME".to_string(), home.to_string_lossy().into_owned())].into_iter().collect(),
         cwd: cwd.clone(),
     };
     // What `read` keeps when its budget passes.
     let read = |running: bool| LaunchRead {
         launch: launch.clone(),
-        family: "claude-sr2".into(),
+        family: "claude-pool".into(),
         kind: crate::config::HarnessKind::ClaudeStdio,
         running: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(running)),
     };

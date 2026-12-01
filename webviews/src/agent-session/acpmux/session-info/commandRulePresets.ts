@@ -78,7 +78,7 @@ const CMUX_FLEET: readonly CommandRule[] = [
         return { key: "commandRules.fleetTestsOf", values: { what: crate ? `${detail} ${crate}` : detail } };
       }
       if (words[1] === "run") {
-        // A PR number inside the run's key: `sr2c-ctx-34769-$(date +%s)`.
+        // A PR number inside the run's key: `poolc-ctx-34769-$(date +%s)`.
         const pr = /(?:^|[-_/#])(\d{4,6})(?=$|[-_/])/.exec(flag(words, "--key") ?? "")?.[1];
         return pr
           ? { key: "commandRules.fleetRunFor", values: { target: `#${pr}` } }

@@ -1076,7 +1076,7 @@ const route = (id: string, name: string, group: string, extra: Partial<QuickFami
 });
 const familyRail = [
   route("claude", "Claude Code", "claude"),
-  route("claude-sr2", "Claude Code (sr2)", "claude"),
+  route("claude-pool", "Claude Code (pool)", "claude"),
   route("claude-work", "Claude Code (work)", "claude", { launch: true, models: [] }),
   route("codex", "Codex", "openai"),
   route("codex-app-server", "Codex (app-server)", "openai"),
@@ -1087,7 +1087,7 @@ test("familyTabs: one tab per model family, its routes in rail order", async () 
   const { familyTabs } = await import("./quickModelMenuModel");
   const tabs = familyTabs(familyRail);
   expect(tabs.map((tab) => [tab.key, tab.name, tab.routes.map((entry) => entry.id)])).toEqual([
-    ["claude", "Claude Code", ["claude", "claude-sr2", "claude-work"]],
+    ["claude", "Claude Code", ["claude", "claude-pool", "claude-work"]],
     ["openai", "Codex", ["codex", "codex-app-server"]],
     ["vercel", "Vercel AI Gateway", ["vercel"]],
   ]);
@@ -1202,7 +1202,7 @@ test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot
 test("searchGroups: a family's routes share one heading and list a model once", async () => {
   const { searchGroups } = await import("./quickModelMenuModel");
   const found: QuickModel[] = [
-    { id: "opus", name: "Opus", family: "claude-sr2" },
+    { id: "opus", name: "Opus", family: "claude-pool" },
     { id: "opus", name: "Opus", family: "claude" },
     { id: "sol", name: "Sol", family: "codex-app-server" },
   ];
@@ -1229,10 +1229,10 @@ test("the symbols row draws one tab per family and the Account row switches its 
         onMore={() => {}}
         menu={{
           models: [],
-          current: "claude-sr2-m",
+          current: "claude-pool-m",
           onModel() {},
           harnessPlacement: "symbols",
-          families: { current: "claude-sr2", onPick() {}, onLaunch: (id) => launched.push(id), list: familyRail },
+          families: { current: "claude-pool", onPick() {}, onLaunch: (id) => launched.push(id), list: familyRail },
         }}
       >
         Model
@@ -1254,22 +1254,22 @@ test("the symbols row draws one tab per family and the Account row switches its 
   expect(document.querySelector('.acpmux-quick-rail-tab[aria-pressed="true"]')?.getAttribute("aria-label")).toBe(
     "Claude Code",
   );
-  expect(labels(list())).toContain("Claude Code (sr2) model");
+  expect(labels(list())).toContain("Claude Code (pool) model");
   const account = () => document.querySelector<HTMLElement>(".acpmux-quick-account")!;
-  expect(account().textContent).toContain("Claude Code (sr2)");
+  expect(account().textContent).toContain("Claude Code (pool)");
   await act(async () => account().click());
   await settle();
   const routes = () => [...document.querySelectorAll<HTMLElement>(".acpmux-quick-route")];
   expect(routes().map((item) => item.querySelector(".acpmux-menu-label")?.textContent)).toEqual([
     "Claude Code",
-    "Claude Code (sr2)",
+    "Claude Code (pool)",
     "Claude Code (work)",
   ]);
   expect(routes()[1]!.getAttribute("aria-checked")).toBe("true");
   await act(async () => routes()[0]!.click());
   await settle();
   expect(labels(list())).toContain("Claude Code model");
-  expect(labels(list())).not.toContain("Claude Code (sr2) model");
+  expect(labels(list())).not.toContain("Claude Code (pool) model");
   // A route with no models of its own starts its harness, as its tab did.
   if (!document.querySelector(".acpmux-quick-route")) {
     await act(async () => account().click());
@@ -1321,13 +1321,13 @@ test("ordinary placement changes the open picker and resetting it restores the l
 });
 
 // cmux#63167: with no route bound, the Account row named "CLI login" whatever the harness signs in
-// with (a chat on SR2). It names the sign-in acpmux reports; a bound route still names its account.
+// with (a chat on pool). It names the sign-in acpmux reports; a bound route still names its account.
 for (const [why, routes, signIn, shown] of [
   ["a reported sign-in", { accounts: [] }, "Claude subscription (keychain)", "Claude subscription"],
   // cmux#66547: a launcher's pool is not an account of its own; the row names the default as a
   // new chat on the harness does.
-  ["a launcher's sign-in", { accounts: [] }, "SR2 token (sr2 claude)", "CLI login"],
-  ["a launcher's renamed sign-in", { accounts: [] }, "SR2 account pool (sr2 claude)", "CLI login"],
+  ["a launcher's sign-in", { accounts: [] }, "pool token (the pool launcher)", "CLI login"],
+  ["a launcher's renamed sign-in", { accounts: [] }, "Model pool (the pool launcher)", "CLI login"],
   ["no reported sign-in", { accounts: [] }, undefined, "CLI login"],
   [
     "a bound route",

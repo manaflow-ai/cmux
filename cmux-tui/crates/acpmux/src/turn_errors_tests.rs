@@ -60,7 +60,7 @@ fn claude_limit_texts_are_limits() {
         "Claude AI usage limit reached|1760000000",
         "You have hit your usage limit for Opus.",
         "API Error: 429 rate_limit_error",
-        // claude-sr2-coord-old, 2026-11-16: 207 of 400 turns failed with this one.
+        // claude-pool-coord-old, 2026-11-16: 207 of 400 turns failed with this one.
         "API Error: Request rejected (429) · This request would exceed your account's rate limit",
     ] {
         assert!(is_limit_error(m), "{m}");
@@ -109,7 +109,7 @@ fn a_dead_agent_is_continued_unless_it_died_of_a_limit_or_sign_in() {
 /// The gateway's and the provider's "try again in a moment" (subsession-card, 2026-10-26:
 /// five helpers died on the first of these and sat failed until a person typed "continue").
 const CAPACITY: &[&str] = &[
-    "API Error: 503 no non-exhausted claude accounts available. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (sr2-gateway.tail137216.ts.net:4016). (error type server_error, HTTP 503 Service Unavailable)",
+    "API Error: 503 no non-exhausted claude accounts available. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (pool-gateway.example:4016). (error type server_error, HTTP 503 Service Unavailable)",
     "API Error: 503 no non-exhausted claude accounts available, next account frees up in 50m (retry after 2401s). This is a server-side issue, usually temporary. Try again in a moment.",
     "API Error: 503 no non-exhausted claude accounts available, next account frees up in 7m (retry after 429s).",
     "API Error: 502 the gateway is at its call limit; retry",
@@ -265,14 +265,14 @@ fn limits_sign_in_bad_requests_and_refusals_are_never_continued() {
     assert!(!is_refused_request("retry after 4003s"));
 }
 
-/// The SR2 gateway's own 529s (RFD 0205 §3.3, subrouter-internal#89 and #185), as Claude Code
+/// The pool gateway's own 529s (RFD 0205 §3.3, the pool service#89 and #185), as Claude Code
 /// shows them: each is a capacity wait whose time is the gateway's `retry after`, so the chat
 /// reads "Waiting for capacity, about 1m" and never the raw text.
 #[test]
 fn the_gateway_shed_and_budget_529s_wait_for_capacity_until_their_retry_after() {
     for m in [
-        r#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded: upstream is overloaded and background requests are shed; retry after 60s (set X-Subrouter-Priority: interactive for a chat)"}}"#,
-        r#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded: the pool's forecast budget for background work is spent until the people's reserve is safe; retry after 60s (set X-Subrouter-Priority: interactive for a chat)"}}"#,
+        r#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded: upstream is overloaded and background requests are shed; retry after 60s (set X-Cmux-Pool-Priority: interactive for a chat)"}}"#,
+        r#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded: the pool's forecast budget for background work is spent until the people's reserve is safe; retry after 60s (set X-Cmux-Pool-Priority: interactive for a chat)"}}"#,
     ] {
         assert_eq!(resume_cause(m, m), Some("capacity"), "{m}");
         assert_eq!(crate::hub::retry_after_ms(m), Some(60_000), "{m}");

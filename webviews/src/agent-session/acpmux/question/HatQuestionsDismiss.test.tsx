@@ -45,7 +45,7 @@ const QUESTIONS: HatQuestion[] = [
     id: "acpmux:perm-child",
     source: "child",
     sessionId: "child",
-    who: "From claude-sr2-coord: coord-deputy left real product asks open",
+    who: "From claude-pool-coord: coord-deputy left real product asks open",
     prompt: "[irreversible] cosmic-gray's uplink is still saturated; move the builds?",
     answers: [],
     typed: false,
@@ -118,7 +118,7 @@ test("Escape with the focus in the band puts the shown question away", async () 
 test("a started chat's name has the head's line, its question the line under it", async () => {
   const band = await render([]);
   const head = band.querySelector(".acpmux-hat-questions__head")!;
-  expect(head.querySelector(".acpmux-hat-questions__who")?.textContent).toContain("claude-sr2-coord");
+  expect(head.querySelector(".acpmux-hat-questions__who")?.textContent).toContain("claude-pool-coord");
   expect(head.querySelector(".acpmux-hat-questions__prompt")).toBeNull();
   expect(
     band.querySelector(".acpmux-hat-questions__question[data-asker] > .acpmux-hat-questions__words")?.textContent,

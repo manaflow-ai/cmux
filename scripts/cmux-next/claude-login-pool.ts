@@ -183,7 +183,7 @@ export function rotationLine(pick: LoginPick): string {
  * Every slot spent: the real leg falls back to team mode, the app's default for a person who passes no login of
  * their own. No login is copied; the agent's model calls take the team's route (the edge's gateway rule or the
  * team's coderouter upstream), the same no-login real leg cloud-journey.ts runs without CLAUDE_CODE_OAUTH_TOKEN
- * (#63318) and cloud-claude-matrix.ts's sr2 row. CMUX_JOURNEY_TEAM_FALLBACK=0 keeps the older all-spent failure.
+ * (#63318) and cloud-claude-matrix.ts's pool row. CMUX_JOURNEY_TEAM_FALLBACK=0 keeps the older all-spent failure.
  */
 export function teamFallback(pick: LoginPick | null, env: Record<string, string | undefined>): boolean {
   return Boolean(pick && pick.login === null && pick.candidates > 0 && env.CMUX_JOURNEY_TEAM_FALLBACK !== "0");

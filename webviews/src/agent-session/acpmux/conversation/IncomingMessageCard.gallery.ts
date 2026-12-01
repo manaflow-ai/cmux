@@ -263,7 +263,7 @@ export default agentPaneEntry({
             incoming: {
               kind: "message",
               message: {
-                name: "claude-sr2/coordinator",
+                name: "claude-pool/coordinator",
                 sessionId: "parent-1",
                 relation: "parent",
                 text: "Run the net tests and report which fail.",
@@ -278,7 +278,7 @@ export default agentPaneEntry({
             incoming: {
               kind: "message",
               message: {
-                name: "claude-sr2/coordinator",
+                name: "claude-pool/coordinator",
                 sessionId: "parent-1",
                 relation: "parent",
                 text: "Also check the retry tests.",
@@ -313,7 +313,7 @@ export default agentPaneEntry({
           incoming: {
             kind: "message",
             message: {
-              name: "claude-sr2/coordinator",
+              name: "claude-pool/coordinator",
               sessionId: "parent-1",
               relation: "parent",
               text: "Run the net tests and report which fail.",

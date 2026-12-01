@@ -8,7 +8,7 @@
 //!
 //! [`no_way_in`] is the cheap part: no sign-in file or key (`Inputs::own_login`), no Mac broker
 //! access file, no `OPENAI_API_KEY` or `OPENAI_BASE_URL`, and no model provider other than the
-//! built-in `openai` in the argv or `config.toml` (a lane VM's `subrouter` provider needs no
+//! built-in `openai` in the argv or `config.toml` (a lane VM's `model pool` provider needs no
 //! `codex login`). Only then does [`says_not_logged_in`] ask the launch's own program
 //! (`codex login status`), which also sees a keyring sign-in. Only its plain "Not logged in"
 //! refuses; a timeout, an error or any other answer lets the launch start as before.

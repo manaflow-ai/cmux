@@ -7,15 +7,16 @@ import type { Translate } from "../i18n";
 import type { AcpmuxSessionStart } from "../model";
 import { modelIdName } from "../defaultChoice";
 
-/// sr2's harness (`~/.config/cmux/harnesses/claude-sr2.toml`).
-export const SR2_HARNESS = "claude-sr2";
+/// pool's harness (`~/.config/cmux/harnesses/claude-pool.toml`).
+// Wire name: the harness id the daemon reports for the pool launcher.
+export const POOL_HARNESS = "claude-sr2";
 
-/// Which way the chat reaches Claude: sr2's gateway, or the person's own Claude Code setup (their
+/// Which way the chat reaches Claude: pool's gateway, or the person's own Claude Code setup (their
 /// `claude` and its settings).
-export type ClaudeRoute = "sr2" | "own";
+export type ClaudeRoute = "pool" | "own";
 
 export function routeOf(harness: string | undefined): ClaudeRoute {
-  if (harness === SR2_HARNESS) return "sr2";
+  if (harness === POOL_HARNESS) return "pool";
   return "own";
 }
 
@@ -72,19 +73,19 @@ export function insertRunChange(changes: RunChange[], change: RunChange): boolea
   return true;
 }
 
-/// A start's short line ("Claude Code · Opus 5.5 · sr2") and its whole facts (version, model id,
+/// A start's short line ("Claude Code · Opus 5.5 · pool") and its whole facts (version, model id,
 /// route, folder), as the transcript's change line and Session Info both say them.
 export function sessionStartLabels(start: AcpmuxSessionStart, t: Translate): { short: string; facts: string } {
   const route = routeOf(start.harness);
   const short = [
     t("sessionStart.agent"),
     start.model ? modelIdName(start.model, t) : undefined,
-    route === "sr2" ? t("sessionStart.routeShort.sr2") : undefined,
+    route === "pool" ? t("sessionStart.routeShort.pool") : undefined,
   ].filter((fact): fact is string => !!fact);
   const facts = [
     t("sessionStart.claudeCode", { version: start.version }),
     start.model,
-    route === "sr2" ? t("sessionStart.route.sr2") : t("sessionStart.route.own"),
+    route === "pool" ? t("sessionStart.route.pool") : t("sessionStart.route.own"),
     start.cwd ? foldHome(start.cwd) : undefined,
   ].filter((fact): fact is string => !!fact);
   return { short: short.join(" · "), facts: facts.join(" · ") };

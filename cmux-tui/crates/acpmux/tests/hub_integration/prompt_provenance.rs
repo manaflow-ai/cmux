@@ -949,7 +949,7 @@ async fn a_relayed_sender_comes_from_a_relay_outside_any_session_or_a_peer_link_
     assert_eq!(record["verification"], "declared", "{record}");
 }
 
-/// claude-sr2, 2026-10-24: lanes on other machines reached its daemon over the peer link, or ran
+/// claude-pool, 2026-10-24: lanes on other machines reached its daemon over the peer link, or ran
 /// `acpmux send --from` there over ssh, naming themselves only in `fromAgent`; each report
 /// recorded no provenance and read as the person's own words.
 #[tokio::test]

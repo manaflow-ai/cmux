@@ -21,7 +21,7 @@ type Props = {
   anchorMiddle?: boolean;
   routeLayout?: QuickMenu["routeLayout"];
   widthLook?: QuickMenu["widthLook"];
-  /** Leo's rail: Claude Code with claude-sr2 and a work login, Codex with its app server and an SR route. */
+  /** Leo's rail: Claude Code with claude-pool and a work login, Codex with its app server and an SR route. */
   routes?: boolean;
   noFamilies?: boolean;
   /** Gemini CLI and Antigravity, the Google tab's two routes. */
@@ -81,10 +81,10 @@ const families: QuickFamily[] = [
 const routeFamilies: QuickFamily[] = [
   families[0]!,
   {
-    id: "claude-sr2",
-    name: "claude-sr2",
+    id: "claude-pool",
+    name: "claude-pool",
     mark: "claude",
-    models: models("claude-sr2", ["Opus 5.5", "Sonnet 5.5"]),
+    models: models("claude-pool", ["Opus 5.5", "Sonnet 5.5"]),
     more: [],
   },
   families[1]!,
@@ -95,7 +95,7 @@ const routeFamilies: QuickFamily[] = [
     models: models("codex-app-server", ["GPT-6.1-Sol"]),
     more: [],
   },
-  { id: "codex-sr2", name: "codex-sr2", mark: "codex", models: [], more: [], launch: true },
+  { id: "codex-pool", name: "codex-pool", mark: "codex", models: [], more: [], launch: true },
   { id: "cursor", name: "Cursor", mark: "cursor", models: models("cursor", ["Composer 2"]), more: [] },
   { id: "claude-work", name: "Claude Code (work)", mark: "claude", models: [], more: [], launch: true },
   families[2]!,

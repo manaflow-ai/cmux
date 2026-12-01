@@ -447,7 +447,7 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
     /// The harness store of an adopted chat that no profile's store holds
-    /// (a subrouter account home, a root the person added; cx-vx54). acpmux
+    /// (a model pool account home, a root the person added; cx-vx54). acpmux
     /// found it in its own chat index, never in a request; every spawn runs
     /// the harness on it (``SessionMeta::apply_chat_store``).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -865,7 +865,7 @@ impl SessionMeta {
     ///
     /// Another ACP harness's input (Codex's, Gemini's) counts the cache's reads in it. A record
     /// that never started its agent says nothing of either, and is read by its names: a harness
-    /// named `claude…`, a Claude leaf family (`claude-sr2`), or the `cmux` router's profile
+    /// named `claude…`, a Claude leaf family (`claude-pool`), or the `cmux` router's profile
     /// (family `claude`). Plain family `claude` alone is not one, as opencode on a Claude model
     /// is filed under it with its own usage.
     pub fn input_excludes_cache(&self) -> bool {

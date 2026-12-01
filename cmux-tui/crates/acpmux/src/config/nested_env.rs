@@ -65,7 +65,7 @@ pub(crate) fn is_prompt_cache_key(key: &str) -> bool {
 }
 
 /// Values that name one turn or one session of the process that started
-/// the daemon. A Chief turn's shell carries its turn's subrouter session key
+/// the daemon. A Chief turn's shell carries its turn's model pool session key
 /// and seal; an acpmux client run from that shell started the NIGHTLY
 /// Chief's daemon with them (2026-10-19), and every agent it spawned
 /// inherited what its preset did not set again: its subagents and
@@ -74,9 +74,9 @@ pub(crate) fn is_prompt_cache_key(key: &str) -> bool {
 /// (`ACPMUX_*`, `CMUX_AGENT_SESSION`) are set again for each agent in
 /// `agent/command.rs`; these have no per-agent value, so they are removed.
 pub(crate) const TURN_SCOPED_ENV: [&str; 13] = [
-    // `sr claude proxy` sends it as X-Subrouter-Session: one sticky account.
+    // `sr claude proxy` sends it as pool_wire::SESSION_HEADER: one sticky account.
     "SUBROUTER_SESSION_KEY",
-    // Its opt-in for acpmux to send that header itself (subrouter_session.rs).
+    // Its opt-in for acpmux to send that header itself (pool_session.rs).
     "SUBROUTER_SESSION_HEADER",
     // Codex's prompt-cache key, the same per-role key for Codex harnesses.
     "CODEX_PROMPT_CACHE_KEY",

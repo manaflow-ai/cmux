@@ -309,9 +309,9 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
 
 /// The agent as people name it in a failure sentence ("Claude is rate limited"),
 /// never a tab's title or a raw profile id. A tab's title is its session's name (an acpmux
-/// session such as "Reviving claude-sr2-coord after rate-limit loop"), which read as the subject
+/// session such as "Reviving claude-pool-coord after rate-limit loop"), which read as the subject
 /// of the chat's sentences when it stood in for the agent (Leo, 2026-11-17: the error card said
-/// "Reviving claude-sr2-coord after rate-limit loop is rate limited or out of capacity").
+/// "Reviving claude-pool-coord after rate-limit loop is rate limited or out of capacity").
 /// A profile that reaches its agent through a route (`claude-sr`, `claude-cr`) is still that
 /// agent; the error card's detail names the route.
 public enum AgentHarnessName {

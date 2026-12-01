@@ -13,10 +13,10 @@
 # line per check (passes/N) and exits 1 when any check failed in any run.
 # responsive=CLASSES: after the proof, one round of measure/responsive.py (the
 # responsiveness lane's harness) on the same brain, for those ask classes.
-# claude_url= is a Claude route that signs requests itself (SR2): the default harness and the
+# claude_url= is a Claude route that signs requests itself (pool): the default harness and the
 # compactor run on it. brain_url= is the OpenAI-compatible gateway the brain's own model calls go
-# to (default the team account gateway, http://100.89.225.106:31415; fleet workers do not resolve its
-# name). No key reaches the worker: every route here signs requests itself, and the brain sends
+# to (default $CHIEF_BRAIN_URL, else the team account gateway by name; set CHIEF_BRAIN_URL where a
+# worker does not resolve it). No key reaches the worker: every route here signs requests itself, and the brain sends
 # a placeholder key.
 # Everything is installed under the step only (.build/chief-brain-proof, a fresh HOME): Claude
 # Code at the pinned version (checked against its release manifest), uv at a pinned version
@@ -27,7 +27,7 @@
 set -euo pipefail
 brain=""
 claude_url=""
-brain_url="http://100.89.225.106:31415"
+brain_url="${CHIEF_BRAIN_URL:-http://cmux-lawrences-mac-mini:31415}"
 model=""
 claude_version="2.1.300"
 responsive=""

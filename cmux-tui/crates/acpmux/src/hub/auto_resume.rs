@@ -1,7 +1,7 @@
 //! A turn a connection error cut off goes on by itself (cmuxterm-hq#2503). On 2026-10-18 one
 //! relay host went dark for 24 minutes and every Codex turn streaming through it failed with
 //! "stream disconnected"; each chat then sat idle until a person typed "continue". A turn the
-//! provider or the SR2 gateway had no capacity for goes on the same way (subsession-card,
+//! provider or the pool gateway had no capacity for goes on the same way (subsession-card,
 //! 2026-10-26: five helpers died on "API Error: 503 no non-exhausted claude accounts").
 //!
 //! When a turn fails with a transient error ([`super::turn_errors::resume_cause`]: `capacity`,
@@ -46,7 +46,7 @@
 //!   is settled, so the row it answers with names the retry that waits, if one does. A
 //!   decision for no retry records `auto_resume_settled` `{turnId, why}`, so a peer that keeps
 //!   the row hears it too.
-//! - A capacity error does not hop to the fallback profile: the SR2 pool reports it, and a 529
+//! - A capacity error does not hop to the fallback profile: the pool pool reports it, and a 529
 //!   is the provider's whatever account asks, so the session waits where it is. After
 //!   `capacityFallbackAfter` capacity failures of one prompt (default 0: never), its attempts run on a
 //!   smaller model of the same harness until a turn there ends well ([`capacity_failover`]).
@@ -169,13 +169,13 @@ pub(in crate::hub) fn configured_attempts(delays: Option<&Vec<u64>>) -> usize {
 
 /// The longest a capacity continuation waits between attempts, unless the error's own
 /// `retry-after` says longer (Leo, 2026-11-23: "I can't even talk to the GUI chats right now
-/// because of alleged overload"). A capacity outage (HTTP 529, the SR2 gateway's 503 "no
+/// because of alleged overload"). A capacity outage (HTTP 529, the pool gateway's 503 "no
 /// non-exhausted accounts" or 502 "at its call limit") ends when capacity comes back, so its
 /// continuation never runs out of attempts: past the configured waits it waits this long.
 pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 
 /// Whether a continuation for `reason` never runs out of attempts: a capacity outage (the
-/// provider's 529, the SR2 gateway's 503 "no non-exhausted accounts ... next account frees up in
+/// provider's 529, the pool gateway's 503 "no non-exhausted accounts ... next account frees up in
 /// Nm") and an account's rate limit (HTTP 429) both end by themselves, so the chat waits them out
 /// (Leo, 2026-11-24: "didn't we build auto retries for this? why do they fail instead of waiting
 /// it out?"). On 2026-11-23 18 lanes on one machine sat failed for 18 h: the 503s ran out of
@@ -216,7 +216,7 @@ pub(super) fn capacity_wait(index: usize, delays: &[u64], session_id: &str) -> u
 }
 
 /// The deadline a capacity error's own `retry after Ss` names, jittered per chat and attempt:
-/// up to a fifth later, never earlier. Every chat the SR2 pool turned away at once is told the
+/// up to a fifth later, never earlier. Every chat the pool pool turned away at once is told the
 /// same `retry after`, so without the jitter they all came back at the moment the next account
 /// freed and emptied it again (2026-11-24: one lane's continuations were scheduled at exactly
 /// `delayMs: 203000` for `retry after 203s`). Any other reason's deadline is kept as it is.

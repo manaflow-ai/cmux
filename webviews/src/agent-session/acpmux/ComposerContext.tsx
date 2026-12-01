@@ -307,7 +307,7 @@ export function ComposerContext({
   /// A Cloud chat whose first send failed: picking another Cloud machine moves it there and resends the first
   /// prompt (`cloud.repickChat`), not a new empty chat. Resolves false if the app declined: the pick then acts
   /// as for any new chat. Leo, 2026-10-31: he "picked zesty-indigo-lemur in the
-  /// machine picker, but the chat stayed on sr2-tunnel-probe".
+  /// machine picker, but the chat stayed on pool-tunnel-probe".
   onRepick?(machine: RepickMachine): Promise<boolean>;
   /// The account's Cloud machines (cloudMachines.ts); default the app's list, re-read as the list opens. New chats only.
   cloudMachines?: readonly CloudMachine[];

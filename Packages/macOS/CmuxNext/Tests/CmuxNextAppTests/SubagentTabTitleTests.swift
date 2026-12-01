@@ -33,7 +33,7 @@ struct SubagentTabTitleTests {
 
         let titles = SubagentTabTitles()
         var strip = TabTitleResolver(newTabPages: [])
-        strip.chatTitle = { _ in "claude-sr2-coord" }
+        strip.chatTitle = { _ in "claude-pool-coord" }
         strip.subagentTitle = { titles.title(ofTab: $0.id) }
         #expect(strip.title(subagentTab) == strip.title(chatTab), "fixture: before, the subagent's tab reads like its chat")
 
@@ -41,7 +41,7 @@ struct SubagentTabTitleTests {
         titles.name("agent-1", of: session, title: "  Review the tray motion diff \n")
         titles.bind("agent-1", of: session, toTab: subagentTab.id)
         #expect(strip.title(subagentTab) == "Review the tray motion diff")
-        #expect(strip.title(chatTab) == "claude-sr2-coord", "the chat lost its own name")
+        #expect(strip.title(chatTab) == "claude-pool-coord", "the chat lost its own name")
     }
 
     @Test func onlyANamedSubagentsOpenTabIsRenamed() {

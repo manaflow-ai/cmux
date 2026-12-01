@@ -2361,7 +2361,7 @@ class CmuxNextWiring(unittest.TestCase):
                 self.assertEqual(evaluate(expression, self.push_context("4", runner=STD)), FALLBACK, (name, key))
 
     def test_the_rescues_first_rerun_overflows_to_blacksmith(self):
-        """claude-sr2, 2026-10-21: the bot's first re-run (attempt 2) may go to Blacksmith macOS as
+        """claude-pool, 2026-10-21: the bot's first re-run (attempt 2) may go to Blacksmith macOS as
         overflow capacity. It used to queue on the minis again, so under saturation a pull request lost a
         second rescue window (about 10 minutes) and its running jobs before attempt 3 overflowed."""
         jobs = self.workflow()["jobs"]

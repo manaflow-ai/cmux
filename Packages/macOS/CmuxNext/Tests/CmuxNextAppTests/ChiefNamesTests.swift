@@ -4,7 +4,7 @@ import AppKit
 @testable import CmuxNextHomeEngine
 import Testing
 
-/// Leo 2026-10-21 (#89): the Chief settings showed raw ids (`claude-sr2-pipe`,
+/// Leo 2026-10-21 (#89): the Chief settings showed raw ids (`claude-pool-pipe`,
 /// `claude-opus-5-5`). Every harness and model shows by a name a person reads: an official
 /// engine's title, a model's catalog name, else the id made readable; the raw id stays only in a
 /// tooltip.
@@ -13,7 +13,7 @@ import Testing
     /// covers them); this checks the Swift callers reach them through the FFI.
     @Test func theNamesRulesAnswerThroughTheFFI() {
         #expect("claude-opus-5-5".chiefModelName == "Claude Opus 5.5")
-        #expect("claude-sr2-pipe".chiefHarnessName == "\(ChiefBackend.claude.title) (SR2 Pipe)")
+        #expect("claude-pool-pipe".chiefHarnessName == "\(ChiefBackend.claude.title) (pool Pipe)")
         #expect(ChiefBackend.badge(for: "claude") == nil)
     }
 
@@ -33,9 +33,9 @@ import Testing
     @Test func theBackendPopupShowsAChosenRouteByName() {
         let home = FileManager.default.temporaryDirectory
         let view = HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))
-        view.show(HomeChiefSnapshot(harness: "claude-sr2-pipe", model: nil, effort: nil, avatar: nil, turns: []))
-        #expect(view.harness.selectedItem?.title == "\(ChiefBackend.claude.title) (SR2 Pipe)")
-        #expect(view.harness.selectedItem?.toolTip == "claude-sr2-pipe")
-        #expect(!view.harness.itemTitles.contains("claude-sr2-pipe"))
+        view.show(HomeChiefSnapshot(harness: "claude-pool-pipe", model: nil, effort: nil, avatar: nil, turns: []))
+        #expect(view.harness.selectedItem?.title == "\(ChiefBackend.claude.title) (pool Pipe)")
+        #expect(view.harness.selectedItem?.toolTip == "claude-pool-pipe")
+        #expect(!view.harness.itemTitles.contains("claude-pool-pipe"))
     }
 }

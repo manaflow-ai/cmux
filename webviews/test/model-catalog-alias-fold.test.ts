@@ -9,23 +9,23 @@ import { expect, test } from "bun:test";
 import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 
-/** A Claude Code profile the catalog does not map (Leo's claude-sr2), listing `opus` and the release. */
+/** A Claude Code profile the catalog does not map (Leo's claude-pool), listing `opus` and the release. */
 const profile = (models: { id: string; name: string }[]): AcpmuxSnapshot["catalog"] =>
-  [{ id: "claude-sr2", name: "Claude Code", family: "claude-sr2", models }] as AcpmuxSnapshot["catalog"];
+  [{ id: "claude-pool", name: "Claude Code", family: "claude-pool", models }] as AcpmuxSnapshot["catalog"];
 
 const modelsOf = (catalog: ReturnType<typeof buildPickerCatalog>) =>
-  catalog.harnesses.find((harness) => harness.id === "claude-sr2")!.models;
+  catalog.harnesses.find((harness) => harness.id === "claude-pool")!.models;
 
 test("a renamed running release stays in the harness-reported alias shortlist", () => {
   const joined = buildPickerCatalog({
     catalog: BUNDLED_MODEL_CATALOG,
-    user: { overrides: { "claude-sr2/opus": { name: "My Opus", shortName: "My Opus" } } },
+    user: { overrides: { "claude-pool/opus": { name: "My Opus", shortName: "My Opus" } } },
     acpmux: profile([
       { id: "opus", name: "Opus 5.5" },
       { id: "claude-opus-5-5", name: "Opus 5.5" },
     ]),
     session: {
-      harness: "claude-sr2",
+      harness: "claude-pool",
       model: "claude-opus-5-5",
       configOptions: [
         {
@@ -38,14 +38,14 @@ test("a renamed running release stays in the harness-reported alias shortlist", 
       ],
     },
   });
-  expect(joined.harnesses.find((harness) => harness.id === "claude-sr2")!.topModels).toEqual(["claude-opus-5-5"]);
+  expect(joined.harnesses.find((harness) => harness.id === "claude-pool")!.topModels).toEqual(["claude-opus-5-5"]);
 });
 
 test("a folded alias keeps the user's overrides of it", () => {
   const models = modelsOf(
     buildPickerCatalog({
       catalog: BUNDLED_MODEL_CATALOG,
-      user: { overrides: { "claude-sr2/opus": { fast: false, efforts: ["low"], defaultEffort: "low" } } },
+      user: { overrides: { "claude-pool/opus": { fast: false, efforts: ["low"], defaultEffort: "low" } } },
       acpmux: profile([{ id: "opus", name: "Opus 5.5" }]),
     }),
   );
@@ -69,7 +69,7 @@ test("a session reporting the pinned release with no model option keeps that rel
         { id: "opus", name: "Opus 5.5" },
         { id: "claude-opus-5-5", name: "Opus 5.5" },
       ]),
-      session: { harness: "claude-sr2", model: "claude-opus-5-5" },
+      session: { harness: "claude-pool", model: "claude-opus-5-5" },
     }),
   );
   const ids = models.map((model) => model.id);
@@ -87,12 +87,12 @@ test("the running release keeps the folded alias's overrides, and stays the chec
   const models = modelsOf(
     buildPickerCatalog({
       catalog: BUNDLED_MODEL_CATALOG,
-      user: { overrides: { "claude-sr2/opus": { fast: false, efforts: ["low"], defaultEffort: "low" } } },
+      user: { overrides: { "claude-pool/opus": { fast: false, efforts: ["low"], defaultEffort: "low" } } },
       acpmux: profile([
         { id: "opus", name: "Opus 5.5" },
         { id: "claude-opus-5-5", name: "Opus 5.5" },
       ]),
-      session: { harness: "claude-sr2", model: "claude-opus-5-5" },
+      session: { harness: "claude-pool", model: "claude-opus-5-5" },
     }),
   );
   const ids = models.map((model) => model.id);
@@ -131,12 +131,12 @@ test("the session's fast and effort options do not undo what the alias's declara
       ],
     },
   ] as NonNullable<Parameters<typeof buildPickerCatalog>[0]["session"]>["configOptions"];
-  const session = { harness: "claude-sr2", model: "claude-opus-5-5", configOptions: live };
+  const session = { harness: "claude-pool", model: "claude-opus-5-5", configOptions: live };
   const disabled = { fast: false, efforts: [] };
   const fromOverride = modelsOf(
     buildPickerCatalog({
       catalog: BUNDLED_MODEL_CATALOG,
-      user: { overrides: { "claude-sr2/opus": disabled } },
+      user: { overrides: { "claude-pool/opus": disabled } },
       acpmux: profile([
         { id: "opus", name: "Opus 5.5" },
         { id: "claude-opus-5-5", name: "Opus 5.5" },
@@ -170,7 +170,7 @@ test("the session's fast and effort options do not undo what the alias's declara
 test("a direct session running the release the probe lists only as an alias shows that release, checked", () => {
   for (const [harness, acpmux] of [
     ["claude", [{ id: "claude", name: "Claude Code", models: [{ id: "opus", name: "Opus 5.5" }] }]],
-    ["claude-sr2", profile([{ id: "opus", name: "Opus 5.5" }])],
+    ["claude-pool", profile([{ id: "opus", name: "Opus 5.5" }])],
   ] as const) {
     const catalog = buildPickerCatalog({
       catalog: BUNDLED_MODEL_CATALOG,
@@ -198,7 +198,7 @@ test("a direct session running the release the probe lists only as an alias show
 
 // Codex review at a14ff113 and the sweep after it: every override field, on the paths this PR added
 // (the alias fold, the running release, the session's options), for a profile the catalog does not
-// map (claude-sr2, whose kin is Claude Code) and for the catalog's own Claude Code.
+// map (claude-pool, whose kin is Claude Code) and for the catalog's own Claude Code.
 const fastAndEffort = [
   {
     id: "fast-mode",
@@ -246,7 +246,7 @@ const rowsFor = (
 const opusRows = (models: ReturnType<typeof rowsFor>) =>
   models.filter((model) => model.shortName === "Opus 5.5" || model.id === "claude-opus-5-5" || model.id === "opus");
 
-for (const harness of ["claude-sr2", "claude"])
+for (const harness of ["claude-pool", "claude"])
   for (const key of [`${harness}/opus`, "*/opus", `${harness}/claude-opus-5-5`])
     test(`${harness}: hiding ${key} keeps the running release out, as before the fold`, () => {
       // Alias-only probe, a direct session that reports the release it runs (no model option).
@@ -258,7 +258,7 @@ for (const harness of ["claude-sr2", "claude"])
       );
     });
 
-for (const harness of ["claude-sr2", "claude"])
+for (const harness of ["claude-pool", "claude"])
   test(`${harness}: hiding an alias also hides a simultaneously reported release`, () => {
     const models = rowsFor(
       harness,
@@ -277,12 +277,12 @@ for (const harness of ["claude-sr2", "claude"])
 
 test("an alias the user renamed still folds into its release: one row", () => {
   const models = rowsFor(
-    "claude-sr2",
+    "claude-pool",
     [
       { id: "opus", name: "Opus 5.5" },
       { id: "claude-opus-5-5", name: "Opus 5.5" },
     ],
-    { "claude-sr2/opus": { name: "My Opus", shortName: "My Opus" } },
+    { "claude-pool/opus": { name: "My Opus", shortName: "My Opus" } },
   );
   const rows = opusRows(models).concat(models.filter((model) => model.name === "My Opus"));
   expect([...new Set(rows.map((model) => model.id))], models.map((model) => model.id).join(", ")).toEqual([
@@ -312,9 +312,9 @@ test("a release the user renamed still takes the alias the harness names as it: 
 for (const [harness, probe] of [
   ["claude", [{ id: "opus", name: "Opus 5.5" }]],
   ["claude", []],
-  ["claude-sr2", [{ id: "opus", name: "Opus 5.5" }]],
+  ["claude-pool", [{ id: "opus", name: "Opus 5.5" }]],
   [
-    "claude-sr2",
+    "claude-pool",
     [
       { id: "opus", name: "Opus 5.5" },
       { id: "claude-opus-5-5", name: "Opus 5.5" },

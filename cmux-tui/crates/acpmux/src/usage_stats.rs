@@ -1084,7 +1084,7 @@ fn claude_project_dir(cwd: &Path) -> String {
     cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
-/// The executable the harness runs, by file name (`claude`, `claude-sr2`, `codex-acp`).
+/// The executable the harness runs, by file name (`claude`, `claude-pool`, `codex-acp`).
 pub fn launcher(argv: &[String]) -> Option<String> {
     let program = argv.first()?;
     let name = Path::new(program).file_name()?.to_string_lossy().into_owned();

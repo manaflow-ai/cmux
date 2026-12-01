@@ -8,14 +8,14 @@ sandbox_mode = "danger-full-access"
 
 [model_providers.gateway]
 name = "Team account gateway"
-base_url = "http://100.89.225.106:31415/v1"
+base_url = "http://cmux-lawrences-mac-mini:31415/v1"
 wire_api = "responses"
 requires_openai_auth = false
-experimental_bearer_token = "subrouter"
+experimental_bearer_token = "pool"
 supports_websockets = true
 
 [model_providers.gateway.http_headers]
-X-Subrouter-Agent = "codex"
+X-Cmux-Pool-Agent = "codex"
 X-Subrouter-Client = "cu-bench-vm"
 
 [features]

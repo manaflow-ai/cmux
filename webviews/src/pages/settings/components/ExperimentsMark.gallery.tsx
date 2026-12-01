@@ -84,7 +84,7 @@ async function load() {
         )}
         <div className="ahf-list">
           <span className="ahf-list-row">workspace-404</span>
-          <span className="ahf-list-row">claude-sr2-coord</span>
+          <span className="ahf-list-row">claude-pool-coord</span>
           <span className="ahf-list-row">chat-export-anywhere</span>
           <span className="ahf-list-row">settings-library</span>
         </div>

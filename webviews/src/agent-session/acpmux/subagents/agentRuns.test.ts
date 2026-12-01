@@ -46,8 +46,8 @@ describe("agentRun", () => {
         "timeout 120 acpmux new -n wn-review-24143 -m codex -e xhigh --policy approve-reads --cwd /tmp/wn --prompt-file /tmp/wn/review-prompt.md -d --stall 0 --json 2>&1 | tail -3",
       ),
     ).toEqual({ harness: "codex", effort: "xhigh", session: "wn-review-24143" });
-    expect(agentRun(`acpmux run -m claude-sr2/opus --host big-red "Review #24977"`)).toEqual({
-      harness: "claude-sr2",
+    expect(agentRun(`acpmux run -m claude-pool/opus --host big-red "Review #24977"`)).toEqual({
+      harness: "claude-pool",
       model: "opus",
       host: "big-red",
       prompt: "Review #24977",

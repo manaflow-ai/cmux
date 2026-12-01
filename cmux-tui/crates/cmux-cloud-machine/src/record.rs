@@ -675,10 +675,11 @@ pub fn from_next(value: &Value) -> Option<Machine> {
 }
 
 /// The name prefixes that tag a Cloud machine as agent or fleet infrastructure: VMs our agent
-/// tooling makes under a person's account (lane hosts and peers `fs-…`, probes `sr2-…`, lane VMs
+/// tooling makes under a person's account (lane hosts and peers `fs-…`, pool probes, lane VMs
 /// `lane-vm-…`, and `fleet-…` for any new kind). leo-workspace `tools/cloud-vm-up`
 /// (`FLEET_NAME_PREFIXES`) names every VM it makes with one; the two lists stay the same.
-pub const AGENT_INFRASTRUCTURE_PREFIXES: [&str; 4] = ["fleet-", "fs-", "sr2-", "lane-vm-"];
+pub const AGENT_INFRASTRUCTURE_PREFIXES: [&str; 4] =
+    ["fleet-", "fs-", cmux_upstream_error::pool_wire::PROBE_MACHINE_PREFIX, "lane-vm-"];
 
 /// Whether a machine named `name` is agent infrastructure (trimmed, case-insensitive).
 pub fn is_agent_infrastructure(name: Option<&str>) -> bool {

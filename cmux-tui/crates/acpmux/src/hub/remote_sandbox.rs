@@ -52,7 +52,7 @@
 //! source (`--setting-sources project,local`), whose env would otherwise
 //! replace the route's endpoint and key. `sr claude proxy` (`claude-sr`)
 //! starts its own proxy, which the sandbox never allows: a remote chain runs
-//! Claude Code straight to the subrouter server that proxy would use, as
+//! Claude Code straight to the model pool server that proxy would use, as
 //! acpmux does when that launcher cannot run (`config/launchers.rs`).
 //!
 //! Refused as well, before any process starts: a platform without either
@@ -172,12 +172,12 @@ pub(super) fn user_settings_endpoint(home: &Path) -> Option<String> {
 }
 
 /// `sr claude proxy` for a remote chain: Claude Code itself (`claude`, the
-/// first word of acpmux's own Claude profile) on the subrouter server
+/// first word of acpmux's own Claude profile) on the model pool server
 /// `route`, as `config/launchers.rs` routes it when the launcher cannot run.
 /// The proxy `sr` would start needs a loopback listener, which the sandbox
 /// refuses. `args` are the plan's, after `claude proxy`; a profile with any
 /// other `sr` word is refused.
-pub(super) fn subrouter_plan(
+pub(super) fn pool_proxy_plan(
     profile: &HarnessProfile,
     args: Vec<String>,
     claude: Option<String>,
@@ -187,7 +187,7 @@ pub(super) fn subrouter_plan(
         return Err("a remote chain runs `sr claude proxy` only without other sr options".into());
     }
     let route = route.ok_or(
-        "`sr claude proxy` starts its own proxy, which a remote chain may not, and no subrouter server is configured (SUBROUTER_URL or sr's default server)",
+        "`sr claude proxy` starts its own proxy, which a remote chain may not, and no model pool server is configured (SUBROUTER_URL or sr's default server)",
     )?;
     let claude = claude.ok_or(
         "`sr claude proxy` needs acpmux's own Claude Code profile (`claude`) for a remote chain",
@@ -197,8 +197,11 @@ pub(super) fn subrouter_plan(
     profile.argv = vec![claude.clone()];
     profile.env.insert("ANTHROPIC_BASE_URL".into(), route);
     // The server picks the pooled account and ignores the client token.
-    profile.env.insert("ANTHROPIC_AUTH_TOKEN".into(), "subrouter".into());
-    profile.env.insert("ANTHROPIC_CUSTOM_HEADERS".into(), "X-Subrouter-Agent: claude".into());
+    profile.env.insert(
+        "ANTHROPIC_AUTH_TOKEN".into(),
+        cmux_upstream_error::pool_wire::PROXY_AUTH_TOKEN.into(),
+    );
+    profile.env.insert("ANTHROPIC_CUSTOM_HEADERS".into(), "X-Cmux-Pool-Agent: claude".into());
     Ok((claude, args, profile))
 }
 
@@ -459,8 +462,8 @@ fn own_dir(dir: &Path, uid: u32) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 mod accounts;
-#[path = "fleet/remote_sandbox_sr2.rs"]
-mod sr2; // fleet-only-ok: reached only when the person's own harness is the sr2 launcher, as subrouter_plan is for `sr claude proxy`; it runs Claude Code where sr2 hangs
+#[path = "fleet/remote_sandbox_pool.rs"]
+mod pool; // fleet-only-ok: reached only when the person's own harness is the pool launcher, as pool_proxy_plan is for `sr claude proxy`; it runs Claude Code where pool hangs
 
 /// Ok when no one but `uid` can write `path` or any folder above it up to
 /// `boundary` (a sticky `boundary` such as `/tmp` excepted when
@@ -900,7 +903,7 @@ fn linux_keeper_args_with_exe(
         }
         out.extend(["--api-port".into(), port.to_string(), "--api-loopback-v4".into()]);
     }
-    // A router on another host (a cloud VM's sr2 :4016): open that port as the
+    // A router on another host (a cloud VM's pool :4016): open that port as the
     // macOS profile does; 80 and 443 are open already.
     if let Some((port, false)) = bound.api_port.filter(|(p, _)| !matches!(p, 80 | 443)) {
         out.extend(["--api-remote-port".into(), port.to_string()]);
@@ -1403,7 +1406,7 @@ impl Hub {
             return Ok((plan, std::borrow::Cow::Borrowed(profile)));
         }
         let refused = |why: Refused| why.error();
-        let (plan, mut profile) = if crate::config::is_subrouter_proxy(&profile.argv) {
+        let (plan, mut profile) = if crate::config::is_pool_proxy(&profile.argv) {
             let claude = self
                 .config
                 .read()
@@ -1414,20 +1417,20 @@ impl Hub {
                 .and_then(|c| c.argv.first().cloned());
             let route = {
                 let servers = dirs::home_dir()
-                    .map(|home| home.join(".subrouter/codex/servers.json"))
+                    .map(|home| home.join(cmux_upstream_error::pool_wire::SERVERS_JSON))
                     .unwrap_or_default();
                 let env = std::env::var("SUBROUTER_URL")
                     .ok()
                     .or_else(|| crate::login_env::var("SUBROUTER_URL"));
-                crate::config::subrouter_route(env.as_deref(), &servers)
+                crate::config::pool_proxy_route(env.as_deref(), &servers)
             };
             let refused = |why| refused(Refused::Start(why));
             let (program, args, routed) =
-                subrouter_plan(profile, plan.args, claude, route).map_err(refused)?;
+                pool_proxy_plan(profile, plan.args, claude, route).map_err(refused)?;
             (crate::claude_stdio::SpawnPlan { program, args }, routed)
-        } else if sr2::is_sr2(&profile.argv) {
-            // fleet-only-ok: only an sr2 harness
-            // fleet-only-ok: sr2 blocks before its main in the sandbox (`fleet/remote_sandbox_sr2.rs`).
+        } else if pool::is_pool(&profile.argv) {
+            // fleet-only-ok: only an pool harness
+            // fleet-only-ok: pool blocks before its main in the sandbox (`fleet/remote_sandbox_pool.rs`).
             let claude = self
                 .config
                 .read()
@@ -1435,11 +1438,11 @@ impl Hub {
                 .harnesses
                 .get("claude")
                 .filter(|c| c.kind == crate::config::HarnessKind::ClaudeStdio)
-                // fleet-only-ok: still the sr2 branch; a `claude` profile that runs sr2 (behind a wrapper too) names no Claude Code.
-                .filter(|c| !sr2::is_sr2(&c.argv))
+                // fleet-only-ok: still the pool branch; a `claude` profile that runs pool (behind a wrapper too) names no Claude Code.
+                .filter(|c| !pool::is_pool(&c.argv))
                 .and_then(|c| c.argv.first().cloned());
-            let route = sr2::route(profile); // fleet-only-ok: see the branch above
-            let (program, args, routed) = sr2::sr2_plan(profile, plan.args, claude, route)
+            let route = pool::route(profile); // fleet-only-ok: see the branch above
+            let (program, args, routed) = pool::pool_plan(profile, plan.args, claude, route)
                 .map_err(|why| {
                     self.append(session, "mux", "remote_sandbox", json!({"refused": why}));
                     refused(Refused::Start(why))
@@ -1448,7 +1451,7 @@ impl Hub {
                 session,
                 "mux",
                 "remote_sandbox",
-                json!({"sr2": "claude on the sr2 gateway", "program": program}), // fleet-only-ok: see the branch above
+                json!({"pool": "claude on the pool gateway", "program": program}), // fleet-only-ok: see the branch above
             );
             (crate::claude_stdio::SpawnPlan { program, args }, routed)
         } else {

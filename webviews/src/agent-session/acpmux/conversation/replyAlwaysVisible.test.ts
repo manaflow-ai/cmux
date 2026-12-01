@@ -65,7 +65,7 @@ const steer = (text: string, promptId?: string) =>
 const steerRead = (promptId: string) => event("steer_read", "mux", { promptId });
 const started = () => event("turn_started", "mux", {});
 const ended = () => event("turn_result", "mux", { status: "completed" });
-const noticeText = "[inbox] New messages from other agents in 1 thread.\n- 1 new in #41780 from claude-sr2: Pushed.";
+const noticeText = "[inbox] New messages from other agents in 1 thread.\n- 1 new in #41780 from claude-pool: Pushed.";
 const notice = () =>
   event("user_message", "mux", {
     text: noticeText,
@@ -76,10 +76,10 @@ const notice = () =>
         noticeId: `notice-${seq}`,
         threads: [
           {
-            threadId: "from:claude-sr2/pr:41780",
+            threadId: "from:claude-pool/pr:41780",
             label: "#41780",
             new: 1,
-            from: ["claude-sr2"],
+            from: ["claude-pool"],
             promptIds: [`m-${seq}`],
             blocker: false,
             preview: "Pushed.",
@@ -137,14 +137,14 @@ test("an answer the agent followed with a send draws under the prompt, beside it
     say("so it looked like I ignored you.\n\n"),
     task(),
     say("My answer was **no**, it shouldn't say cmux."),
-    ...call("send-1", "acpmux send claude-sr2 'carryPrompts: look at turn 2235274'"),
+    ...call("send-1", "acpmux send claude-pool 'carryPrompts: look at turn 2235274'"),
     subagent(),
     ended(),
     notice(),
     started(),
-    ...call("read-2", "inbox_read from:claude-sr2/pr:41780", "read"),
+    ...call("read-2", "inbox_read from:claude-pool/pr:41780", "read"),
     task(),
-    ...call("send-2", "acpmux send claude-sr2 'thanks'"),
+    ...call("send-2", "acpmux send claude-pool 'thanks'"),
     ended(),
   ];
   const view = drawn(replay(events));

@@ -6,7 +6,7 @@ pub fn payer_provider(harness: &str, base_url: Option<&str>) -> (&'static str, &
     let url = base_url.and_then(|s| url::Url::parse(s).ok());
     let host = url.as_ref().and_then(url::Url::host_str).unwrap_or("");
     let declared_proxy = url.as_ref().is_some_and(|actual| {
-        crate::harness_gate::TEAM_SUBROUTER_URLS.iter().any(|base| {
+        crate::harness_gate::TEAM_POOL_URLS.iter().any(|base| {
             url::Url::parse(base).is_ok_and(|declared| actual.origin() == declared.origin())
         })
     });
@@ -19,7 +19,12 @@ pub fn payer_provider(harness: &str, base_url: Option<&str>) -> (&'static str, &
     if platform
         || matches!(
             harness,
-            "cmux" | "cmux-router" | "claude-cr" | "codex-cr" | "claude-sr" | "claude-sr2"
+            "cmux"
+                | "cmux-router"
+                | "claude-cr"
+                | "codex-cr"
+                | "claude-sr"
+                | cmux_upstream_error::pool_wire::LAUNCHER_WRAPPER
         )
     {
         return ("platform", "cmux-router");
@@ -291,7 +296,7 @@ mod tests {
             ("platform", "cmux-router")
         );
         assert_eq!(
-            payer_provider("native", Some(crate::harness_gate::TEAM_SUBROUTER_URLS[0])),
+            payer_provider("native", Some(crate::harness_gate::TEAM_POOL_URLS[0])),
             ("platform", "cmux-router")
         );
         assert_eq!(

@@ -23,8 +23,8 @@ dollar total, no breakdown and no UI. On this Mac the default Chief's trace is 2
 (about 30k `request` and `tool` lines), so a year of raw trace is about 600 MB: too big to scan for
 each chart.
 
-a226's numbers (sr2 bench, plans/cmux-next/BENCH-unii.md) are what the view must make visible:
-Chief cache hit 39.4% → 98.5% after `X-Subrouter-Session`, turn p50 11.1 s → 6.1 s, 6-turn cost
+a226's numbers (pool bench, plans/cmux-next/BENCH-unii.md) are what the view must make visible:
+Chief cache hit 39.4% → 98.5% after `pool_wire::SESSION_HEADER`, turn p50 11.1 s → 6.1 s, 6-turn cost
 $1.87 → $0.59. The hit-rate formula stays the trace's: `cache_read / (cache_read + cache_write +
 input)`.
 
@@ -168,5 +168,5 @@ Idle cost: the page reads once when shown and when the window changes; no pollin
 ## 7. Not in v1
 
 - A paired server's Chief (needs `chief.usage.get` through the daemon).
-- Per-account (sr2) attribution: the account gateway does not say which account served a request.
+- Per-account (pool) attribution: the account gateway does not say which account served a request.
 - Budgets and alerts ("tell me when a day passes $20"): the ledger has what they need.

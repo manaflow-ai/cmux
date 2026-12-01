@@ -30,7 +30,7 @@ use serde_json::Value;
 const ENGINES: &[(&str, bool)] = &[
     ("claude", false),
     ("claude-sr", false),
-    ("claude-sr2", false),
+    (cmux_upstream_error::pool_wire::LAUNCHER_WRAPPER, false),
     ("claude-acp", false),
     ("native", false),
     ("pi-durable", false),

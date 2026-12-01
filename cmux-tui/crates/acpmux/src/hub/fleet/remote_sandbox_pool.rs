@@ -1,47 +1,47 @@
-//! The sr2 launcher for a remote chain: Claude Code itself on the sr2 gateway.
+//! The pool launcher for a remote chain: Claude Code itself on the pool gateway.
 //!
-//! `sr2 claude2` (subrouter2) cannot run inside `remote-chain.sb`. Before its
+//! `the pool launcher` (pool launcher) cannot run inside `remote-chain.sb`. Before its
 //! `main`, CoreFoundation's initializer asks notifyd for the user's encoding
 //! (`getpwuid_r` -> `notify_register_check` -> `bootstrap_look_up3`), a Mach
 //! lookup the profile denies, and the reply never comes: the launch sleeps
-//! forever with no child (a Mac, 2026-11-28: sr2 16861 and 18931, 80743 and
+//! forever with no child (a Mac, 2026-11-28: pool 16861 and 18931, 80743 and
 //! 81030 for 88 minutes). When it gets past that, it writes its account store
-//! (`~/.subrouter/codex/claude.json.lock`), which the profile also denies:
+//! (`~/.model pool/codex/claude.json.lock`), which the profile also denies:
 //! "operation not permitted". So a remote chain never runs the launcher: it
-//! runs what the launcher would, Claude Code on `SUBROUTER2_BASE_URL`, whose
+//! runs what the launcher would, Claude Code on `pool_wire::LAUNCHER_BASE_URL_ENV`, whose
 //! gateway picks the pooled account (tailnet identity) and ignores the client
-//! token, as `subrouter_plan` does for `sr claude proxy`.
+//! token, as `pool_proxy_plan` does for `sr claude proxy`.
 
 use super::*;
 
-/// The gateway sr2 reaches (its env, the daemon's or the login's).
+/// The gateway pool reaches (its env, the daemon's or the login's).
 pub(super) const ROUTE_ENV: &str = "SUBROUTER2_BASE_URL";
-/// The placeholder token sr2 gives Claude Code (the gateway ignores it).
+/// The placeholder token pool gives Claude Code (the gateway ignores it).
 const TOKEN: &str = "subrouter2";
 
-/// Where the sr2 launcher (`sr2 ...`, `claude-sr2`) starts in `argv`: its first
+/// Where the pool launcher (`pool ...`, `claude-pool`) starts in `argv`: its first
 /// word, or a later one when a wrapper execs the rest. Every Mac's `claude`
-/// profile is such a wrapper: `claude-coord-cap COORD DENY ~/bin/sr2 claude2
+/// profile is such a wrapper: `claude-coord-cap COORD DENY ~/bin/the pool launcher
 /// --autocompact N` (leo-workspace machines/harnesses/claude.toml), which a
-/// first-word test missed, so sr2 ran in the sandbox and every remote Claude
-/// turn on a Mac died on "subrouter: mkdir /tmp/sr2-claude2-N: operation
-/// not permitted" (2026-11-28 23:32Z on). A flag's value (`--settings x/sr2`) is
+/// first-word test missed, so pool ran in the sandbox and every remote Claude
+/// turn on a Mac died on "model pool: mkdir /tmp/pool-claude2-N: operation
+/// not permitted" (2026-11-28 23:32Z on). A flag's value (`--settings x/pool`) is
 /// not a launcher.
 pub(super) fn launcher_at(argv: &[String]) -> Option<usize> {
     let mut before: Option<&String> = None;
     argv.iter().position(|w| {
         let flag_value = before.is_some_and(|b| b.starts_with('-'));
         before = Some(w);
-        crate::sr2_priority::is_sr2_launcher(w) && !flag_value
+        crate::pool_person::is_pool_launcher(w) && !flag_value
     })
 }
 
-/// Whether `argv` runs the sr2 launcher, first or behind a wrapper.
-pub(super) fn is_sr2(argv: &[String]) -> bool {
+/// Whether `argv` runs the pool launcher, first or behind a wrapper.
+pub(super) fn is_pool(argv: &[String]) -> bool {
     launcher_at(argv).is_some()
 }
 
-/// The gateway route for `profile`: its own `SUBROUTER2_BASE_URL`, else the
+/// The gateway route for `profile`: its own `pool_wire::LAUNCHER_BASE_URL_ENV`, else the
 /// daemon's, else the login environment's.
 pub(super) fn route(profile: &HarnessProfile) -> Option<String> {
     profile
@@ -54,18 +54,17 @@ pub(super) fn route(profile: &HarnessProfile) -> Option<String> {
         .filter(|v| v.starts_with("http://") || v.starts_with("https://"))
 }
 
-/// Whether `word` names sr2's Claude agent: `claude`, or `claude` and an
+/// Whether `word` names pool's Claude agent: `claude`, or `claude` and an
 /// account number (`claude2`).
 fn claude_word(word: &str) -> bool {
     word.strip_prefix("claude").is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Whether `words` (after sr2's agent word) are Claude Code's own, which sr2 hands Claude Code
-/// as they are: `--autocompact N` pairs, and acpmux's own `--disallowedTools NAME` pairs
-/// (`tools::disallowed_args`, a tool the chat started without), which `refused_arg` lets a
-/// chain keep. Refusing those refused every turn of a chat started without AskUserQuestion
-/// on a Mac whose profile is sr2 behind a wrapper (2026-11-29 21:55Z): "... sr2 claude2
-/// --autocompact N --disallowedTools AskUserQuestion is not `[WRAPPER ...] sr2 claude[N]`".
+/// Whether `words` (after the pool's agent word) are Claude Code's own, which the pool hands
+/// Claude Code as they are: `--autocompact N` pairs, and acpmux's own `--disallowedTools NAME`
+/// pairs (`tools::disallowed_args`, a tool the chat started without), which `refused_arg` lets
+/// a chain keep. Refusing those refused every turn of a chat started without AskUserQuestion on
+/// a Mac whose profile is the pool launcher behind a wrapper (2026-11-29 21:55Z).
 fn claude_words(words: &[String]) -> bool {
     words.chunks(2).all(|pair| match pair {
         [flag, n] if flag == "--autocompact" => {
@@ -76,14 +75,14 @@ fn claude_words(words: &[String]) -> bool {
     })
 }
 
-/// The plan for an sr2 `profile` in a remote chain: `claude` (a Claude Code
+/// The plan for an pool `profile` in a remote chain: `claude` (a Claude Code
 /// that is not itself a launcher: acpmux's `claude` profile's first word, else
 /// `claude` on PATH) in place of the launcher and its agent word, on `route`.
 /// A wrapper before the launcher stays and now execs that Claude Code, so its
 /// per-session words (a coordinator's --autocompact and deny list) still apply.
-/// Any other sr2 shape (an option of sr2's own, another agent) is refused with
+/// Any other pool shape (an option of pool's own, another agent) is refused with
 /// the reason, never started.
-pub(super) fn sr2_plan(
+pub(super) fn pool_plan(
     profile: &HarnessProfile,
     args: Vec<String>,
     claude: Option<String>,
@@ -91,7 +90,7 @@ pub(super) fn sr2_plan(
 ) -> Result<(String, Vec<String>, HarnessProfile), String> {
     let refused = || {
         format!(
-            "the sr2 launcher cannot run in a remote chain's sandbox, and {:?} is not `[WRAPPER ...] sr2 claude[N] [--autocompact N] [--disallowedTools NAME]` that acpmux can run as Claude Code on the sr2 gateway; set this harness to Claude Code with ANTHROPIC_BASE_URL",
+            "the pool launcher cannot run in a remote chain's sandbox, and {:?} is not `[WRAPPER ...] the pool launcher[N] [--autocompact N] [--disallowedTools NAME]` that acpmux can run as Claude Code on the pool gateway; set this harness to Claude Code with ANTHROPIC_BASE_URL",
             profile.argv.join(" ")
         )
     };
@@ -107,15 +106,15 @@ pub(super) fn sr2_plan(
         return Err(refused());
     }
     let route = route.ok_or(format!(
-        "the sr2 launcher cannot run in a remote chain's sandbox (its startup is blocked there), and no sr2 gateway is known to run Claude Code on directly: set {ROUTE_ENV}"
+        "the pool launcher cannot run in a remote chain's sandbox (its startup is blocked there), and no pool gateway is known to run Claude Code on directly: set {ROUTE_ENV}"
     ))?;
-    // A `claude` profile that is itself a launcher (one Mac's is `sr2 claude2`), or this
+    // A `claude` profile that is itself a launcher (one Mac's is `the pool launcher`), or this
     // profile's own wrapper, is not Claude Code.
     let base = |p: &str| {
         std::path::Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or(p).to_owned()
     };
     let not_claude = |p: &str| {
-        crate::sr2_priority::is_sr2_launcher(p)
+        crate::pool_person::is_pool_launcher(p)
             || matches!(base(p).as_str(), "sr" | "claude-sr")
             || wrapper.first().is_some_and(|w| base(w) == base(p))
     };
@@ -136,5 +135,5 @@ pub(super) fn sr2_plan(
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
-#[path = "remote_sandbox_sr2_tests.rs"]
+#[path = "remote_sandbox_pool_tests.rs"]
 mod tests;

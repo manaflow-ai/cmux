@@ -8,8 +8,15 @@ use optchat_chief::engine::EngineChoice;
 use optchat_chief::paths::Paths;
 use serde_json::json;
 
-/// The team hosts this product must never name on its own (cmux-chief TEAM_SUBROUTER_URLS).
-const TEAM_HOSTS: [&str; 3] = ["cmux-lawrences-mac-mini", "tail137216", "100.89.225.106"];
+/// The team hosts this product must never name on its own (cmux-chief TEAM_POOL_URLS).
+fn team_hosts() -> Vec<String> {
+    let mut hosts: Vec<String> = optchat_chief::harness_gate::TEAM_POOL_URLS
+        .iter()
+        .filter_map(|u| url::Url::parse(u).ok()?.host_str().map(str::to_owned))
+        .collect();
+    hosts.push("tail137216".into());
+    hosts
+}
 
 fn daemon_with_hermes() -> serde_json::Value {
     json!({
@@ -46,9 +53,9 @@ fn a_brain_with_no_gateway_set_is_unavailable_and_names_no_team_host() {
     assert!(listing.contains("no model gateway is set"), "{listing}");
     for f in files_under(dir.path()) {
         let text = std::fs::read_to_string(&f).unwrap_or_default();
-        for host in TEAM_HOSTS {
+        for host in team_hosts() {
             assert!(
-                !text.contains(host),
+                !text.contains(&host),
                 "{} names the team host {host}",
                 f.display()
             );
@@ -71,9 +78,9 @@ fn a_brain_with_no_gateway_set_is_unavailable_and_names_no_team_host() {
         config.contains("http://gateway.example:8080/v1"),
         "{config}"
     );
-    for host in TEAM_HOSTS {
+    for host in team_hosts() {
         assert!(
-            !config.contains(host),
+            !config.contains(&host),
             "config.yaml names the team host {host}"
         );
     }

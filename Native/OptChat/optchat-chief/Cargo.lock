@@ -112,6 +112,7 @@ name = "chief-kernel"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "cmux-upstream-error",
  "optchat-core",
  "serde",
  "serde_json",
@@ -191,6 +192,7 @@ name = "cmux-chief"
 version = "0.1.0"
 dependencies = [
  "cmux-conversation",
+ "cmux-upstream-error",
  "serde",
  "serde_json",
 ]

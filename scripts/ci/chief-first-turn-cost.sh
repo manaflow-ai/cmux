@@ -10,8 +10,8 @@
 #     [--arg=force_full_tools=1] [--arg=turns=N] [--arg=real=1 --arg=min_hit=PCT] --timeout 6000
 # count_url= is a Claude route that needs no credential (a router that signs
 # requests itself); only count_tokens goes there, never a turn (except real=1).
-# Use SR2, http://100.120.48.119:4016 (by IP: fleet workers do not resolve
-# sr2-gateway); the old account gateway on :31415 answers 502 to every Claude request.
+# Use pool, http://100.120.48.119:4016 (by IP: fleet workers do not resolve
+# pool-gateway); the old account gateway on :31415 answers 502 to every Claude request.
 # real=1 sends one tiny request first and stops (exit 3) when it gets a 5xx.
 # force_full_tools=1 proves the guard red: Claude Code gets a --settings file
 # with ENABLE_TOOL_SEARCH=false (it wins over the turn's project
@@ -72,7 +72,7 @@ work="$root/.build/chief-first-turn"
 rm -rf "$work"
 mkdir -p "$work/bin" "$work/home/.local/bin" "$work/cap"
 echo "FIRST-TURN-COST-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) rev=$(git rev-parse HEAD) limit=$limit force_full_tools=$force_full_tools turns=$turns real=$real min_hit=$min_hit"
-ready="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$count_url/_subrouter/ready" || true)"
+ready="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$count_url/_pool/ready" || true)"
 if [[ "$real" == 1 ]]; then
   # The turns run on this route: it must be up.
   if [[ "$ready" == 503 ]]; then echo "FIRST-TURN-COST the route $count_url answered 503. Stop: the route is down." >&2; exit 3; fi

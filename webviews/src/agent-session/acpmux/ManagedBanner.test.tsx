@@ -54,14 +54,14 @@ test("the line says the agent is sending messages here, and Hide is a button wit
   await act(async () =>
     root!.render(
       <ManagedBanner
-        manager={{ kind: "agent", name: "claude-sr2-coord", sessionId: "s-coord" }}
+        manager={{ kind: "agent", name: "claude-pool-coord", sessionId: "s-coord" }}
         onHide={() => hidden++}
         onOpenManager={() => undefined}
       />,
     ),
   );
   expect(container.textContent).toContain(
-    "claude-sr2-coord is sending messages here. What you type still sends as you.",
+    "claude-pool-coord is sending messages here. What you type still sends as you.",
   );
   expect(container.textContent).not.toContain("managing this chat");
   expect(container.textContent).not.toContain("Take over");

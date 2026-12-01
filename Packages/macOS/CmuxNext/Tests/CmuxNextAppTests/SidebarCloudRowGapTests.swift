@@ -53,23 +53,23 @@ import Testing
     }
 
     @Test func aCloudRowFollowsTheLastLocalRowByTheRowSpacing() {
-        let sections = [Self.machine("This Mac", kind: .local, ["1l", "2"]), Self.machine("sr2-tunnel-probe", kind: .cloud, ["1"])]
+        let sections = [Self.machine("This Mac", kind: .local, ["1l", "2"]), Self.machine("pool-tunnel-probe", kind: .cloud, ["1"])]
         Self.expectEvenPitch(sections, selected: "2", "one Cloud machine")
     }
 
     /// Cloud machines made from one image list its workspace ids again (Leo's capture: two "workspace-1" tabs).
     @Test func cloudMachinesSharingAWorkspaceIDLeaveNoBand() {
         let sections = [Self.machine("This Mac", kind: .local, ["1l", "2"]),
-                        Self.machine("sr2-tunnel-a", kind: .cloud, ["1"]),
-                        Self.machine("sr2-tunnel-b", kind: .cloud, ["1"]),
-                        Self.machine("sr2-tunnel-c", kind: .cloud, ["3"])]
+                        Self.machine("pool-tunnel-a", kind: .cloud, ["1"]),
+                        Self.machine("pool-tunnel-b", kind: .cloud, ["1"]),
+                        Self.machine("pool-tunnel-c", kind: .cloud, ["3"])]
         Self.expectEvenPitch(sections, selected: "2", "cloned Cloud machines")
     }
 
     /// A Cloud machine that lists a workspace id this Mac lists too draws only this Mac's row.
     @Test func aCloudCopyOfALocalWorkspaceLeavesNoBand() {
         let sections = [Self.machine("This Mac", kind: .local, ["1l", "2"]),
-                        Self.machine("sr2-tunnel-a", kind: .cloud, ["2", "1"])]
+                        Self.machine("pool-tunnel-a", kind: .cloud, ["2", "1"])]
         Self.expectEvenPitch(sections, selected: "2", "a Cloud copy of a local id")
     }
 
@@ -77,8 +77,8 @@ import Testing
     @Test func anEmptyCloudMachineBetweenLeavesNoBand() {
         for status: SidebarMachine.Status in [.connected, .connecting, .paused, .disconnected, .failed] {
             let sections = [Self.machine("This Mac", kind: .local, ["1l", "2"]),
-                            Self.machine("sr2-tunnel-empty", kind: .cloud, status: status, []),
-                            Self.machine("sr2-tunnel-probe", kind: .cloud, ["1"])]
+                            Self.machine("pool-tunnel-empty", kind: .cloud, status: status, []),
+                            Self.machine("pool-tunnel-probe", kind: .cloud, ["1"])]
             Self.expectEvenPitch(sections, selected: "2", "an empty \(status) Cloud machine")
         }
     }
@@ -87,7 +87,7 @@ import Testing
     @Test func aCloudMachineInAnyStateLeavesNoBand() {
         for status: SidebarMachine.Status in [.connecting, .reconnecting, .paused, .disconnected, .failed, .unreachable] {
             let sections = [Self.machine("This Mac", kind: .local, ["1l", "2"]),
-                            Self.machine("sr2-tunnel-probe", kind: .cloud, status: status, ["1"])]
+                            Self.machine("pool-tunnel-probe", kind: .cloud, status: status, ["1"])]
             Self.expectEvenPitch(sections, selected: "2", "a \(status) Cloud machine")
         }
     }

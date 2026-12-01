@@ -217,7 +217,7 @@ test("a failover to the fallback harness is noted", async () => {
     record([
       ["mux", "user_message", { text: "keep going" }],
       ["mux", "turn_started", {}],
-      ["mux", "failover", { from: "claude-sr2", to: "codex", reason: "Claude AI usage limit reached", turnId: "t1" }],
+      ["mux", "failover", { from: "claude-pool", to: "codex", reason: "Claude AI usage limit reached", turnId: "t1" }],
     ]),
   );
   const { rows } = await connect(daemon);
@@ -225,7 +225,7 @@ test("a failover to the fallback harness is noted", async () => {
     rows()
       .filter((row) => row.kind === "failover")
       .map((row) => row.failover),
-  ).toEqual([{ from: "claude-sr2", to: "codex" }]);
+  ).toEqual([{ from: "claude-pool", to: "codex" }]);
 });
 
 test("token counts read as thousands", () => {
@@ -1295,7 +1295,7 @@ test("a compaction fence lifts at the next explicit prompt, so a later turn's co
   client.close();
 });
 
-// Recorded from a claude-sr2 chat (2026-10-20): Claude Code repeats `status: compacting` every 30s
+// Recorded from a claude-pool chat (2026-10-20): Claude Code repeats `status: compacting` every 30s
 // while a compaction runs, so one compaction sends several running updates. Each used to start its
 // own row, and the turn's end noted every one the completion did not replace as failed: three
 // "Compaction failed" rows above "Conversation compacted · context 352k → 24k".
@@ -1339,7 +1339,7 @@ test("a compaction's repeated running updates stay its one row", async () => {
   expect(compactions()).toEqual([[3, { state: "completed", trigger: "auto", preTokens: 352235, postTokens: 24315 }]]);
 });
 
-// The same chat later: sr2 started an account-switch compaction between turns, the next prompt's
+// The same chat later: pool started an account-switch compaction between turns, the next prompt's
 // turn started while it ran (which settles it), and its next running update and its end came after.
 test("a compaction still running when the next turn starts is taken back by its next running update", async () => {
   const steps: Step[] = [

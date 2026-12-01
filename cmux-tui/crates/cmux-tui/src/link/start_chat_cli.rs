@@ -1259,7 +1259,7 @@ pub(super) fn with_handling(
 /// workspace has it ([`pick::claim`]). A repick, a send already pinned to the
 /// workspace's own machine pinned elsewhere, moves the workspace with it
 /// (Leo, 2026-10-31: "picked zesty-indigo-lemur in the machine picker, but the
-/// chat stayed on sr2-tunnel-probe"), unless another workspace has the pick.
+/// chat stayed on pool-tunnel-probe"), unless another workspace has the pick.
 pub(super) fn pin(
     ledger: &Path,
     key: &str,

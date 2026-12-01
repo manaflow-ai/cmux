@@ -408,8 +408,8 @@ test("Starred lists each model once when multiple routes or harnesses share the 
       models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
     },
     {
-      id: "claude-sr2",
-      name: "Claude Code SR2",
+      id: "claude-pool",
+      name: "Claude Code pool",
       models: [
         { id: "claude-opus-5-5", name: "Opus 5.5" },
         { id: "claude-fable-5-2", name: "Fable 5.2" },
@@ -449,8 +449,8 @@ test("Starred prefers the running route when a later route shares a starred mode
       models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
     },
     {
-      id: "claude-sr2",
-      name: "Claude Code SR2",
+      id: "claude-pool",
+      name: "Claude Code pool",
       models: [
         { id: "claude-opus-5-5", name: "Opus 5.5" },
         { id: "claude-fable-5-2", name: "Fable 5.2" },
@@ -461,7 +461,7 @@ test("Starred prefers the running route when a later route shares a starred mode
     "cmux.model-picker.favorites",
     JSON.stringify(["claude-opus-5-5", "claude-fable-5-2", "gemini-4-neon"]),
   );
-  const { landed, switched } = await mount("claude-opus-5-5", { catalog, fixed: false, harness: "claude-sr2" });
+  const { landed, switched } = await mount("claude-opus-5-5", { catalog, fixed: false, harness: "claude-pool" });
   const starred = colTab("Starred")!;
   await act(async () => starred.click());
   expect(colRows().map(colName)).toEqual(["Opus 5.5", "Fable 5.2", "Gemini 4 Neon"]);

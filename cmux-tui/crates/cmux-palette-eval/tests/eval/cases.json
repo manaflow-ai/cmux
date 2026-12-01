@@ -563,7 +563,7 @@
       "group": "entity"
     },
     {
-      "query": "subrouter",
+      "query": "pool",
       "expect": ["workspace:w4"],
       "group": "entity"
     },

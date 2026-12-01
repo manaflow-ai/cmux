@@ -6,7 +6,7 @@ import CmuxNextTestSupport
 import Testing
 
 /// Lawrence 2026-11-09 (screenshot 6:55 PM): "the cmux app icon on 'cmux-next landing' looks smaller than the other
-/// icons, and the gap between the icon and the title is too wide; the GitHub logo on 'SR2 route move' and the browser
+/// icons, and the gap between the icon and the title is too wide; the GitHub logo on 'pool route move' and the browser
 /// globe are different sizes". Each glyph was fitted by its image square, so a favicon with a transparent margin (an
 /// app icon) drew its ink smaller than a full-bleed mark or a symbol, and the title, placed after the square, sat
 /// further from that smaller ink.

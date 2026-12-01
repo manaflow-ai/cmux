@@ -78,7 +78,7 @@
  * model request must carry the passed login (its SHA-256, which the stub logs: the credential hop), and one Bash tool
  * call must come back with its output. Account, machine, acpmux and the Claude Code binary are the real ones.
  * --stub-login none (Claude only) passes no login at all: the sign-in a person without one has (team mode, the
- * SR2/CodeRouter route). Every stub request must then carry only the machine's own route key (the model-route
+ * pool/CodeRouter route). Every stub request must then carry only the machine's own route key (the model-route
  * placeholder or the stub settings' placeholder), never a person's login (judgeStubNoLogin). With --model stub,
  * `--agent claude/MODEL` checks the model each chat turn asked the stub for (stubSessionModelVerdict).
  *
@@ -6888,7 +6888,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const modelStub = argValue("--model", argv) === "stub";
   // --stub-replay (or CMUX_JOURNEY_STUB_REPLAY): the stub answers its first model request after a captured real time
   // to first token (journeyStubScript), so the stub leg's create_to_first_text has a real-sized model term.
-  // --stub-login none: a stub run with no login of the person's (team mode), as the matrix's sr2 row signs in.
+  // --stub-login none: a stub run with no login of the person's (team mode), as the matrix's pool row signs in.
   const stubLoginArg = argValue("--stub-login", argv) ?? "made-up";
   if (stubLoginArg !== "made-up" && stubLoginArg !== "none") throw new Error(`--stub-login ${stubLoginArg}: made-up or none`);
   if (stubLoginArg === "none" && !modelStub) throw new Error("--stub-login needs --model stub");

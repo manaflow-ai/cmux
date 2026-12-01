@@ -23,7 +23,7 @@ test("a harness list's icons reach every AgentMark given the harness id", () => 
       fox: { iconSpec: { kind: "emoji", text: "🦊", source: "profile" } },
       "zeta-bot": { iconSpec: { kind: "monogram", text: "ZB", hue: 200, source: "default" } },
       "my-gem": { iconSpec: { kind: "brand", brand: "gemini", source: "command" } },
-      "claude-sr2": { iconSpec: { kind: "emoji", text: "🐙", source: "profile" } },
+      "claude-pool": { iconSpec: { kind: "emoji", text: "🐙", source: "profile" } },
       "claude-sr3": { iconSpec: { kind: "brand", brand: "claude", source: "id" } },
       hammer: { iconSpec: { kind: "symbol", name: "hammer.fill", text: "H", hue: 10, source: "profile" } },
       logo: { iconSpec: { kind: "image", mime: "image/png", data: "iVBORw==", source: "profile" } },
@@ -41,7 +41,7 @@ test("a harness list's icons reach every AgentMark given the harness id", () => 
   // A detected brand draws that agent's mark.
   expect(draw("my-gem")).toContain('data-agent="gemini"');
   // The profile's own icon beats the mark its id suggests; a detected one does not.
-  expect(draw("claude-sr2")).toContain("🐙");
+  expect(draw("claude-pool")).toContain("🐙");
   expect(draw("claude-sr3")).toContain('data-agent="claude"');
   expect(draw("hammer")).toContain(">H<");
   expect(draw("logo")).toContain('src="data:image/png;base64,iVBORw=="');

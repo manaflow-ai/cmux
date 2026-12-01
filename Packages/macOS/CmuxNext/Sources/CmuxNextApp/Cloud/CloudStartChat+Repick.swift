@@ -13,7 +13,7 @@ import Foundation
 /// the same prompt, and its tab on the machine it was on closes.
 ///
 /// Leo, 2026-10-31: he "picked zesty-indigo-lemur in the machine picker, but the chat stayed on
-/// sr2-tunnel-probe (the location menu's top row and the tab title still show sr2-tunnel-probe) and
+/// pool-tunnel-probe (the location menu's top row and the tab title still show pool-tunnel-probe) and
 /// failed again". The picker had only started a new empty chat through that machine's acpmux, or
 /// opened the picked machine and waited; nothing moved the chat or sent its prompt again.
 extension CloudStartChat {

@@ -4,7 +4,7 @@ use serde_json::json;
 fn rows() -> Vec<Value> {
     vec![
         json!({"name": "hb/old", "peer": "hb", "status": "closed"}),
-        json!({"name": "claude-sr2/mac-ci-3", "status": "running"}),
+        json!({"name": "claude-pool/mac-ci-3", "status": "running"}),
         json!({"name": "hb/review-1", "peer": "hb", "status": "ready"}),
         json!({"name": "done", "status": "closed"}),
         json!({"name": "idle-one", "status": "idle"}),
@@ -65,11 +65,11 @@ fn scope_line_names_the_machines_only_when_a_row_is_remote() {
 fn live_and_host_filter_the_rows() {
     let own = || "this-mac".to_owned();
     let live = RowFilter::new(true, None, own()).unwrap();
-    assert_eq!(kept(&live), ["claude-sr2/mac-ci-3", "hb/review-1", "idle-one"]);
+    assert_eq!(kept(&live), ["claude-pool/mac-ci-3", "hb/review-1", "idle-one"]);
     let peer = RowFilter::new(true, Some("HB"), own()).unwrap();
     assert_eq!(kept(&peer), ["hb/review-1"]);
     let here = RowFilter::new(false, Some("this-mac"), own()).unwrap();
-    assert_eq!(kept(&here), ["claude-sr2/mac-ci-3", "done", "idle-one"]);
+    assert_eq!(kept(&here), ["claude-pool/mac-ci-3", "done", "idle-one"]);
     let local = RowFilter::new(false, Some("local"), own()).unwrap();
     assert_eq!(kept(&local), kept(&here));
     assert!(!RowFilter::new(false, None, own()).unwrap().narrows());

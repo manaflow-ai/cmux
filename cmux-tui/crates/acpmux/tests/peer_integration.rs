@@ -374,7 +374,7 @@ async fn peer_sessions_are_listed_prompted_and_permission_routed() {
 
 /// An agent on A reports to a chat on B through A's peer link (`acpmux send b/chat` in an acpmux
 /// session): B records it as that agent's message. B sees neither A's session nor its caller
-/// proof, so A names the sender; the person's prompt through A names no one (claude-sr2,
+/// proof, so A names the sender; the person's prompt through A names no one (claude-pool,
 /// 2026-10-24: every remote lane's report read as the person's own words).
 #[tokio::test]
 async fn a_prompt_an_agent_sends_through_a_peer_names_that_agent_on_the_owning_daemon() {
@@ -4309,7 +4309,7 @@ async fn an_opaque_agent_link_resolves_to_its_session_where_the_key_is() {
     let _ = std::fs::remove_file(&key_file);
 }
 
-/// A PR footer written inside a profile's chat (`claude-sr2`, a router's Claude Code) names the
+/// A PR footer written inside a profile's chat (`claude-pool`, a router's Claude Code) names the
 /// harness it runs, `claude`, not the profile's family: agent-identity reads it from inside the
 /// session (CLAUDE_CODE_SESSION_ID). The id still opens the chat. Before, only the family was
 /// hashed, so every footer from such a chat named nothing and cmux.com's page was a dead end.
@@ -4318,9 +4318,9 @@ async fn an_opaque_agent_link_resolves_to_its_session_where_the_key_is() {
 async fn an_opaque_agent_link_minted_under_the_base_harness_resolves_a_profile_chat() {
     let mut cfg = config(PermissionPolicy::Ask);
     let mut profile = cfg.harnesses["fake"].clone();
-    profile.family = Some("fake-sr2".into());
-    cfg.harnesses.insert("fake-sr2".into(), profile);
-    cfg.default_harness = Some("fake-sr2".into());
+    profile.family = Some("fake-pool".into());
+    cfg.harnesses.insert("fake-pool".into(), profile);
+    cfg.default_harness = Some("fake-pool".into());
     let a = hub(cfg).await;
     let mut ca = client(a.clone()).await;
     let new = json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": "profile-opaque"}}});
@@ -4329,7 +4329,7 @@ async fn an_opaque_agent_link_minted_under_the_base_harness_resolves_a_profile_c
     let info = ca.call(method::MUX_INFO, json!({"session": chat})).await.unwrap();
     let agent = info["agentSessionId"].as_str().expect("an agent session id").to_owned();
     let family = info["family"].as_str().or(info["harness"].as_str()).unwrap().to_owned();
-    assert_eq!(family, "fake-sr2", "{info}");
+    assert_eq!(family, "fake-pool", "{info}");
 
     let home = acpmux::config::home();
     let scratch = std::path::PathBuf::from(std::env::var_os("HOME").expect("the hermetic HOME"));
@@ -4348,7 +4348,7 @@ async fn an_opaque_agent_link_minted_under_the_base_harness_resolves_a_profile_c
     let key = acpmux::opaque_agent_id::Key::load(&home).expect("the key just written");
     let here = acpmux::pairing::machine_name();
 
-    for harness in ["fake", "fake-sr2"] {
+    for harness in ["fake", "fake-pool"] {
         let id = key.id(&here, harness, &agent);
         // The bare id: what the app hands acpmux for `cmux://agent?id=aid-...`.
         let r = ca.call("_acpmux/resolve", json!({"query": id})).await.unwrap();

@@ -52,8 +52,8 @@ pub fn naming_hint(name: &str) -> Option<String> {
     })
 }
 
-/// Whether `key` is `name`'s last `/`-separated segments: `mac-ci-3` and `sr2/mac-ci-3` name
-/// the sub-session `claude-sr2/mac-ci-3` (a child is named `PARENT/SHORT`, `hub/subsessions.rs`),
+/// Whether `key` is `name`'s last `/`-separated segments: `mac-ci-3` and `pool/mac-ci-3` name
+/// the sub-session `claude-pool/mac-ci-3` (a child is named `PARENT/SHORT`, `hub/subsessions.rs`),
 /// `ci-3` does not. The one rule every resolver applies after an exact id or name misses
 /// (`Hub::resolve`, `Hub::resolve_remote`, `hub/locate.rs`), so a coordinator's lane is found
 /// by the short name `acpmux ls` shows under its parent.

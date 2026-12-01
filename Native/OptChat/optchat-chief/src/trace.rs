@@ -242,7 +242,7 @@ pub fn requests(trace: &Trace, scope: &Value, requests: &[crate::fold::Request])
         f.insert("headers_ms".into(), json!(r.headers_ms));
         f.insert("ttft_ms".into(), json!(r.ttft_ms));
         // Which account served it (cache misses on a turn's first request,
-        // Chief review cause 7): the subrouter does not say, so the ids it
+        // Chief review cause 7): the model pool does not say, so the ids it
         // keys and logs requests by. Recorded only; nothing routes on them.
         if !r.id.is_empty() {
             f.insert("message_id".into(), json!(r.id));

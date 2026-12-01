@@ -71,15 +71,16 @@ fn the_route_is_its_name_its_gateway_or_direct() {
     assert_eq!(route_label(&none, None, None), "Direct (Anthropic)");
     let named = found(&[], &[], Some("router.example:443"));
     assert_eq!(route_label(&named, Some("Team router"), None), "Team router (router.example:443)");
-    let sr2 = found(&[], &[], Some("sr2-gateway.tail:4016"));
+    let pool = found(&[], &[], Some("pool-gateway.tail:4016"));
     assert_eq!(
-        route_label(&sr2, None, Some("http://sr2-gateway.tail:4016")),
-        "SR2 gateway (sr2-gateway.tail:4016)"
+        route_label(&pool, None, Some("http://pool-gateway.tail:4016")),
+        "pool gateway (pool-gateway.tail:4016)"
     );
-    let sub = found(&[], &[], Some("subrouter.example"));
+    let host = format!("{}.example", cmux_upstream_error::pool_wire::PROXY_PROGRAM);
+    let sub = found(&[], &[], Some(&host));
     assert_eq!(
-        route_label(&sub, None, Some("https://subrouter.example")),
-        "Subrouter (subrouter.example)"
+        route_label(&sub, None, Some(&format!("https://{host}"))),
+        format!("Model pool ({host})")
     );
     let api = found(&[], &[], Some("api.anthropic.com"));
     assert_eq!(
@@ -99,24 +100,30 @@ fn the_route_is_its_name_its_gateway_or_direct() {
 fn a_launcher_brings_its_own_sign_in_and_route() {
     let argv = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
     assert_eq!(
-        launcher(&argv(&["/usr/local/bin/sr2", "claude"])),
-        Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
+        launcher(&argv(&[
+            concat!("/usr/local/bin/", cmux_upstream_error::pool_launcher!()),
+            "claude"
+        ])),
+        Some(("Model pool (the pool launcher)", "pool (the pool launcher)"))
     );
     assert_eq!(
         launcher(&argv(&["sr", "claude", "proxy"])),
-        Some(("Subrouter account pool (sr claude proxy)", "Subrouter (sr claude proxy)"))
+        Some(("Model pool (sr claude proxy)", "Model pool (sr claude proxy)"))
     );
-    // The wrapper a harness profile runs (cmux#63167): `claude-sr2` execs `sr2 claude`.
+    // The wrapper a harness profile runs (cmux#63167): `claude-pool` execs `the pool launcher`.
     assert_eq!(
-        launcher(&argv(&["/Users/me/.local/bin/claude-sr2"])),
-        Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
+        launcher(&argv(&[concat!(
+            "/Users/me/.local/bin/",
+            cmux_upstream_error::pool_launcher_wrapper!()
+        )])),
+        Some(("Model pool (the pool launcher)", "pool (the pool launcher)"))
     );
     assert_eq!(
-        launcher(&argv(&["claude-sr2-pipe"])),
-        Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
+        launcher(&argv(&[concat!(cmux_upstream_error::pool_launcher_wrapper!(), "-pipe")])),
+        Some(("Model pool (the pool launcher)", "pool (the pool launcher)"))
     );
-    // `sr2` alone launches Claude only with `claude` after it.
-    assert_eq!(launcher(&argv(&["sr2", "health"])), None);
+    // `pool` alone launches Claude only with `claude` after it.
+    assert_eq!(launcher(&argv(&[cmux_upstream_error::pool_launcher!(), "health"])), None);
     assert_eq!(launcher(&argv(&["claude"])), None);
     assert_eq!(launcher(&argv(&["/opt/homebrew/bin/claude"])), None);
 }
@@ -150,7 +157,7 @@ fn plan_limits_apply_to_a_subscription_or_a_router_only() {
     ));
     assert!(has_plan_limits(
         "Auth token (ANTHROPIC_AUTH_TOKEN, from its profile)",
-        "SR2 gateway (sr2-gateway:4016)"
+        "pool gateway (pool-gateway:4016)"
     ));
     assert!(!has_plan_limits(
         "API key (ANTHROPIC_API_KEY, from the environment)",

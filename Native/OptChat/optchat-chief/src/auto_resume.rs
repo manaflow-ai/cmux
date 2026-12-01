@@ -388,7 +388,7 @@ impl TcpProbe {
     /// The endpoints the Chief's sessions use: `OPTCHAT_REACH_PROBE`
     /// (comma-separated `host:port`), else the base URL of
     /// `ANTHROPIC_BASE_URL`, `OPTCHAT_ANTHROPIC_BASE_URL` or the `env` of
-    /// `~/.claude/settings.json` (the subrouter), else api.anthropic.com.
+    /// `~/.claude/settings.json` (the model pool), else api.anthropic.com.
     pub fn from_env(get: impl Fn(&str) -> Option<String>, home: Option<&Path>) -> TcpProbe {
         let mut endpoints: Vec<String> = get("OPTCHAT_REACH_PROBE")
             .map(|v| {
@@ -507,7 +507,7 @@ mod tests {
         assert!(matches!(classify(r, false), StopKind::Network(_)));
         let r = "(turn failed: fetch failed)";
         assert!(matches!(classify(r, false), StopKind::Network(_)));
-        let r = "(failed: error sending request for url (http://100.89.225.106:31415/v1/messages))";
+        let r = "(failed: error sending request for url (http://192.0.2.10:31415/v1/messages))";
         assert!(matches!(classify(r, false), StopKind::Network(_)));
     }
 
@@ -653,8 +653,8 @@ mod tests {
     #[test]
     fn probe_endpoints_come_from_the_base_url() {
         assert_eq!(
-            endpoint_of("http://100.89.225.106:31415").as_deref(),
-            Some("100.89.225.106:31415")
+            endpoint_of("http://192.0.2.10:31415").as_deref(),
+            Some("192.0.2.10:31415")
         );
         assert_eq!(
             endpoint_of("https://api.anthropic.com/v1").as_deref(),

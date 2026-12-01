@@ -585,7 +585,7 @@ impl Brain {
 /// `Membership::agent_sender`), with a line that names the agent, says it is
 /// not the user's word, and that its work runs restricted on purpose: the
 /// Chief tells the sender so, and never asks the user for access to do it
-/// (claude-sr2-coord, 2026-11-03: the Chief asked Leo for full access for
+/// (claude-pool-coord, 2026-11-03: the Chief asked Leo for full access for
 /// two agent-sent tasks).
 /// A `trusted` sender (`relay.trustedAgents`) may drive `tell` and `spawn`
 /// to the Chief's own subagents, and the line says so.

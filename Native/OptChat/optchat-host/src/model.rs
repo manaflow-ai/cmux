@@ -234,10 +234,10 @@ pub fn oversized_request(message: &str) -> bool {
 const CLAUDE_CODE_TOO_LONG: &str = "prompt is too long";
 
 /// How long an exhausted route asks to wait (a 429, 503 or 529, e.g. the
-/// subrouter's "no non-exhausted claude accounts available ... (retry after
+/// model pool's "no non-exhausted claude accounts available ... (retry after
 /// 3596s)"): None when `message` is not a capacity error.
 pub fn capacity_wait(message: &str) -> Option<std::time::Duration> {
-    // The provider's capacity (529, 503, overloaded, the subrouter's "no non-exhausted") or the
+    // The provider's capacity (529, 503, overloaded, the model pool's "no non-exhausted") or the
     // route's account limit (429): one reading with acpmux and the Chief turn
     // (cmux_upstream_error; ask-616b73f6bc).
     if !cmux_upstream_error::is_capacity(message) && !cmux_upstream_error::is_account_limit(message)
@@ -250,7 +250,7 @@ pub fn capacity_wait(message: &str) -> Option<std::time::Duration> {
 /// An exhausted route's wait when its error names none.
 pub const CAPACITY_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The wait an error text names: "retry after 3596s" (the subrouter) or
+/// The wait an error text names: "retry after 3596s" (the model pool) or
 /// "retry-after: 30".
 pub(crate) fn retry_after_in(message: &str) -> Option<std::time::Duration> {
     cmux_upstream_error::retry_after(message)

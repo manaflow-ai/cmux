@@ -98,7 +98,7 @@
       // INFERENCE_ALLOWED_TEAMS: team_6b6623866a52063af515 is the staging e2e account's personal team (paid-plan.md §8 per-provider turns).
       // CLOUD_ALLOWED_TEAMS "*" and PLATFORM_MACHINES: as on development. Creates still need CLOUD_FREESTYLE_SNAPSHOT (a cmuxnp-stg-vmimg- image) and the CLOUD_FREESTYLE_API_KEY secret.
       // CHIEF_CC_* (chief-brain-cc/, Lawrence 2026-10-20, personal use): owners on CHIEF_CC_OWNERS (also paid-model owners) run each turn as
-      // Claude Code in a Freestyle VM (snapshot from backend/chief-cc/bake.sh) through the sr2 gateway on the tailnet;
+      // Claude Code in a Freestyle VM (snapshot from backend/chief-cc/bake.sh) through the pool gateway on the tailnet;
       // secrets CHIEF_CC_FREESTYLE_API_KEY and CHIEF_CC_TS_OAUTH turn it on. Not charged to Cloud credits; counted in the daily paid-turn cap.
       // CHIEF_CC_COMPUTER_SNAPSHOT (unset): the Chief's computer image from backend/chief-cc/bake-computer.sh (`chief-vm create --image computer`);
       // unset, `chief-vm computer setup` installs the desktop and cua-driver on the sandbox.
@@ -168,7 +168,7 @@
       // CHIEF_CC_*: as on staging (chief-brain-cc/; on only once both CHIEF_CC_ secrets are set). Snapshot cmuxnp-chiefcc-v7
       // (msg 8200: gh, chief-vm, chief-agents, cmux/mac through the Mac gate, hub, cmux-ci, cached clones). CHIEF_CC_TS_TAG:
       // turn nodes are tag:lawrence-chief (Lawrence's Chief only; its CHIEF_CC_TS_OAUTH client owns that tag), which reaches
-      // sr2, the controller, the hub and the Mac gate (hq acl.manaflow.hujson). Secrets CHIEF_CC_TURN_FILES (Mac gate and
+      // pool, the controller, the hub and the Mac gate (hq acl.manaflow.hujson). Secrets CHIEF_CC_TURN_FILES (Mac gate and
       // hub tokens) and CHIEF_CC_GITHUB_TOKEN are production only.
       // CI_SESSION_TRUST (ci-session.ts, hq#7076, carried from cmux#36164): main's cloud-journey-prod.yml (schedule or dispatch) signs in
       // by its GitHub OIDC token as cmux-cloud-capture-prod@manaflow.dev (Stack user 3d89cfba, made by cloud-capture-provision.yml), 40 min.

@@ -1348,8 +1348,8 @@ link, including another account's dial refused).
   own route skips the user settings source (`--setting-sources project,local`),
   whose env would replace the route's key. No new hole: one port, as before.
 - `sr claude proxy` (`claude-sr`) would start a loopback listener, which the
-  sandbox forbids; a remote chain runs Claude Code itself to the subrouter server
-  (`SUBROUTER_URL` or sr's default server), with the same placeholder token the
+  sandbox forbids; a remote chain runs Claude Code itself to the model pool server
+  (`pool_wire::PROXY_URL_ENV` or sr's default server), with the same placeholder token the
   launcher fallback uses (the server ignores it). Refused when no server is set
   or the profile carries other `sr` options.
 - Tests: `endpoint_tests` (order, pin, setting sources, one loopback port, sr)

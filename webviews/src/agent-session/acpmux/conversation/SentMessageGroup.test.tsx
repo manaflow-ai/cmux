@@ -78,7 +78,7 @@ type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const LANES = ["ux-a", "ux-b", "ci-c", "ci-d", "cloud-e", "cloud-f", "perf-g", "perf-h"];
 /// The call Leo's screenshot shows: one Bash loop of sends to 8 sessions, then one memory note.
 const LOOP =
-  `for s in ${LANES.join(" ")}; do acpmux send --no-wait "$s" "From claude-sr2-coord: the broker merges directly now."; done; ` +
+  `for s in ${LANES.join(" ")}; do acpmux send --no-wait "$s" "From claude-pool-coord: the broker merges directly now."; done; ` +
   `agent-memory remember "broker merges directly"`;
 
 const call = (command: string, fields: Partial<Tool> = {}): AcpmuxActivity => {

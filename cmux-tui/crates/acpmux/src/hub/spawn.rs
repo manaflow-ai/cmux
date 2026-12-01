@@ -304,9 +304,9 @@ impl Hub {
             }
             p.env.insert(k.clone(), v.clone());
         }
-        // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
+        // A chat a person started asks pool for its person reserve (`pool_person.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
-        crate::sr2_priority::mark(
+        crate::pool_person::mark(
             &mut p.env,
             meta.created_by.as_ref().is_some_and(|c| c.kind == crate::store::CreatorKind::Person),
         );

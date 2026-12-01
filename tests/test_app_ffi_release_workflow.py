@@ -2021,7 +2021,7 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
                      "RUNNER_POOLS": json.dumps({"macos_26": self.SMALL})}})
 
     def test_every_attempt_takes_the_nightly_slot_ahead_of_pull_request_jobs(self):
-        # RELEASE_FIRST (claude-sr2-coord, 2026-11-16): run 43869638705's build, a dispatch, queued 1 to 4 hours on
+        # RELEASE_FIRST (claude-pool-coord, 2026-11-16): run 43869638705's build, a dispatch, queued 1 to 4 hours on
         # glaeda-side-std-xcode-26.6 behind PR jobs. glaeda's nightly slot label carries no PR job, and glaeda's
         # hook ranks this build as a nightly job there.
         for event in ("push", "workflow_dispatch"):

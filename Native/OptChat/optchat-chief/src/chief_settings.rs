@@ -449,8 +449,8 @@ mod trusted_agent_tests {
     #[test]
     fn no_session_is_trusted_by_default() {
         let s = ChiefSettings::default();
-        assert!(!s.trusts_agent("claude-sr2-coord"));
-        assert!(!s.trusts_agent("peer/claude-sr2-coord"));
+        assert!(!s.trusts_agent("claude-pool-coord"));
+        assert!(!s.trusts_agent("peer/claude-pool-coord"));
         assert!(!s.trusts_agent("lane-a"));
         assert!(!s.trusts_agent("coord-lane"));
         assert!(!s.trusts_agent(""));

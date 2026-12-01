@@ -13,7 +13,7 @@
 //!   sessions (running, ready, waiting). A create at the cap starts with a warning
 //!   (`admission` in the reply, `acpmux: warning:` on stderr), never a refusal: no launch
 //!   is refused for load or a cap (huge-blue at its 12 refused the stall reconciler's
-//!   PONG to claude-sr2, 2026-10-26).
+//!   PONG to claude-pool, 2026-10-26).
 //!
 //! Disk floors and lane caps are advisory; `--force-admit` remains compatible. A send to an existing session and a restart
 //! of one are never refused, and a host with no registry or no entry admits.

@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture prompts, replies and titles, not shipped UI.
 // cmux-web-test-timeout: 300
 //
-// Leo, 2026-10-21: he reopened a closed chat (the coordinator's, claude-sr2) and got a big blank
+// Leo, 2026-10-21: he reopened a closed chat (the coordinator's, claude-pool) and got a big blank
 // gap between the transcript and the composer, with only the last messages in it: no older
 // history, and he could not scroll up.
 //

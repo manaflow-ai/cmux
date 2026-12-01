@@ -1889,7 +1889,7 @@ function policyCases(): PolicyCase[] {
   const sr = { kind: "claude-stdio", argv: ["/Users/me/bin/sr", "claude", "proxy"], family: "claude" };
   const acp = { kind: "acp", argv: ["/opt/homebrew/bin/claude-code-acp"], family: "claude", description: "imported from ~/.acpx" };
   const direct = { kind: "claude-stdio", argv: ["/Users/me/.local/bin/claude"], family: "claude" };
-  const viaUrl = { kind: "claude-stdio", argv: ["claude"], family: "claude", env: { ANTHROPIC_BASE_URL: "http://100.89.225.106:31415/" } };
+  const viaUrl = { kind: "claude-stdio", argv: ["claude"], family: "claude", env: { ANTHROPIC_BASE_URL: "http://cmux-lawrences-mac-mini:31415/" } };
   const codex = { kind: "acp", argv: ["/usr/local/bin/codex-acp"] };
   add("claude-sr routes to the claude-stdio profile that runs sr claude proxy", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "claude-sr": sr } } }, {
     admitted: { profile: "claude-sr", kind: "claude-stdio", argv0: "/Users/me/bin/sr", family: "claude" },
@@ -1898,10 +1898,10 @@ function policyCases(): PolicyCase[] {
     refused:
       "the Chief runs Claude only through acpmux's own Claude Code adapter (kind claude-stdio), and claude-sr asks for one running `sr claude proxy`; acpmux has none: acpmux's claude-sr is kind acp (/opt/homebrew/bin/claude-code-acp), \"imported from ~/.acpx\"",
   });
-  add("claude-sr prefers a real sr claude proxy over a claude profile pointed at the team subrouter", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl, mine: sr } } }, {
+  add("claude-sr prefers a real sr claude proxy over a claude profile pointed at the team model pool", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl, mine: sr } } }, {
     admitted: { profile: "mine", kind: "claude-stdio", argv0: "/Users/me/bin/sr", family: "claude" },
   });
-  add("claude-sr takes a claude profile pointed at the team subrouter when no sr runs", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl } } }, {
+  add("claude-sr takes a claude profile pointed at the team model pool when no sr runs", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl } } }, {
     admitted: { profile: "z-url", kind: "claude-stdio", argv0: "claude", family: "claude" },
   });
   add("claude routes to the direct claude login", "harness_admit", { requested: "claude", answer: { harnesses: { claude: direct, "claude-sr": sr } } }, {

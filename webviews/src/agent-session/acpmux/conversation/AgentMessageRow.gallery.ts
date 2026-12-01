@@ -278,17 +278,17 @@ const iconColumn = () =>
 
 const foldedRun = () =>
   chat([
-    received("claude-sr2", "The coordinator has the green build.", 4),
-    received("claude-sr2", "The exact head is 2a7ce36.", 3.8),
-    received("claude-sr2", "I am checking the final screenshots now.", 3.6),
-    received("claude-sr2", "I will report back when the review lands.", 3.4),
+    received("claude-pool", "The coordinator has the green build.", 4),
+    received("claude-pool", "The exact head is 2a7ce36.", 3.8),
+    received("claude-pool", "I am checking the final screenshots now.", 3.6),
+    received("claude-pool", "I will report back when the review lands.", 3.4),
   ]);
 
 const foldedMixedRun = () =>
   chat([
-    received("claude-sr2", "The coordinator has the green build.", 4),
+    received("claude-pool", "The coordinator has the green build.", 4),
     received("codex-review", "Astra found no blocking findings.", 3.8),
-    received("claude-sr2", "The exact head is 2a7ce36.", 3.6),
+    received("claude-pool", "The exact head is 2a7ce36.", 3.6),
     received("codex-review", "The visual check is ready.", 3.4),
   ]);
 
@@ -372,7 +372,7 @@ export default agentPaneEntry({
       },
     },
     "folded-run": {
-      note: 'Four consecutive messages from claude-sr2: one "Received 4 messages" row (#32720), closed, with claude-sr2\'s mark; opened, each message is its own line, and each line opens its whole message.',
+      note: 'Four consecutive messages from claude-pool: one "Received 4 messages" row (#32720), closed, with claude-pool\'s mark; opened, each message is its own line, and each line opens its whole message.',
       snapshot: foldedRun(),
     },
     "folded-run-mixed": {

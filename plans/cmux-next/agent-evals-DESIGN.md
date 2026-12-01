@@ -254,7 +254,7 @@ lines in the view a turn read).
 
 ### Baseline and first fixes (2026-10-26)
 
-claude-opus-5-5 at medium effort, judge claude-sonnet-5, sr2 gateway, run on
+claude-opus-5-5 at medium effort, judge claude-sonnet-5, pool gateway, run on
 the cmux-lawrence mini (the account gateway answered 502 that day).
 
 | run | cases x repeats | pass | wall | turn p50 / p90 | tokens/turn | cache hit | retry turns |
@@ -293,5 +293,5 @@ on the tailnet: the only GitHub OIDC trust credential for `tag:ci`
 skips its model cases with a warning. It needs a federated credential for
 `repo:manaflow-ai/cmux:ref:refs/heads/feat-cmux-next` (tag `tag:ci`, scope
 `auth_keys`) set as `vars.TS_CHIEF_EVALS_OIDC_CLIENT_ID`/`_AUDIENCE`. The
-account gateway itself answered 502 during this work (the sr2 gateway worked).
+account gateway itself answered 502 during this work (the pool gateway worked).
 Until then the model cases run on a mini: `evals/run.sh` on cmux-lawrence.

@@ -137,7 +137,7 @@ function rememberTrust(cwd: string, trust: FolderTrust | undefined) {
   }
 }
 
-/// The agent acpmux's gate reads for each chat's folder (`FolderTrust.family`, last read): a launcher like `claude-sr2` is Claude there. Kept per chat, not folder, so a switch back draws the chat's answer from its first render.
+/// The agent acpmux's gate reads for each chat's folder (`FolderTrust.family`, last read): a launcher like `claude-pool` is Claude there. Kept per chat, not folder, so a switch back draws the chat's answer from its first render.
 const GATE_FAMILY_LIMIT = 200;
 const gateFamilies = new Map<string, string>();
 

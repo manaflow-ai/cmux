@@ -4,11 +4,11 @@ import Foundation
 import CmuxNextTestSupport
 import Testing
 
-/// Leo 2026-11-05 (a recording: claude-sr2-coord, the Coordinators group's one workspace, dragged up out of
+/// Leo 2026-11-05 (a recording: claude-pool-coord, the Coordinators group's one workspace, dragged up out of
 /// it): "When I click and drag a workspace on the sidebar, it, like, briefly flickers for a bit." At the
 /// drop the emptied group's header left the list by fading where it stood, under the landing card. The card
 /// draws no material of its own in a translucent window (#32330), so for the fade both read through each
-/// other: "Coordinators" under "claude-sr2-coord", then the header gone. A row that leaves from under a
+/// other: "Coordinators" under "claude-pool-coord", then the header gone. A row that leaves from under a
 /// dropped card goes at once; rows elsewhere still fade.
 @MainActor @Suite(.serialized, .closesItsWindows) struct SidebarDropUnderCardTests {
     @Test func theEmptiedGroupsHeaderDoesNotFadeUnderTheLandingCard() throws {
@@ -46,7 +46,7 @@ import Testing
             }
         }, section: { _ in Self.section }, begin: { items in
             var table: [String: SidebarDocAcceptance] = [Self.section: SidebarDocAcceptance(before: false, into: true, after: false)]
-            for id in ["w_workspace-347", "w_workspace-330", "w_workspace-331", "w_claude-sr2-coord"] where !items.contains(id) {
+            for id in ["w_workspace-347", "w_workspace-330", "w_workspace-331", "w_claude-pool-coord"] where !items.contains(id) {
                 table[id] = SidebarDocAcceptance(before: true, into: false, after: true)
             }
             table["g_Coordinators"] = SidebarDocAcceptance(before: true, into: true, after: true, refusal: nil)
@@ -73,8 +73,8 @@ import Testing
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         let ws = { (id: String) in SidebarWorkspace(id: WorkspaceID(id), title: id) }
         let coord: SidebarNode = grouped
-            ? .group(SidebarGroup(id: GroupID("Coordinators"), name: "Coordinators", color: .blue, workspaces: [ws("claude-sr2-coord")]))
-            : .workspace(ws("claude-sr2-coord"))
+            ? .group(SidebarGroup(id: GroupID("Coordinators"), name: "Coordinators", color: .blue, workspaces: [ws("claude-pool-coord")]))
+            : .workspace(ws("claude-pool-coord"))
         return [SidebarSection(kind: .machine(machine), nodes: [
             .workspace(ws("workspace-347")), coord, .workspace(ws("workspace-330")), .workspace(ws("workspace-331")),
         ])]
@@ -94,10 +94,10 @@ import Testing
         return (list, window)
     }
 
-    /// Lifts claude-sr2-coord and moves it up a couple of points a frame until the drop is the loose slot after
+    /// Lifts claude-pool-coord and moves it up a couple of points a frame until the drop is the loose slot after
     /// workspace-347: the header's own place once the group is gone, where the recording's card landed.
     static func dragToHeadersSlot(_ list: SidebarListView) throws -> SidebarListDrag {
-        let dragged = SidebarRowKey.workspace(WorkspaceID("claude-sr2-coord"))
+        let dragged = SidebarRowKey.workspace(WorkspaceID("claude-pool-coord"))
         let row = try #require(list.displayed.row(for: dragged))
         let start = NSPoint(x: 80, y: row.y + row.height / 2)
         list.press = SidebarPress(key: dragged, point: start)
@@ -134,7 +134,7 @@ import Testing
      "items": [
        {"id": "w_workspace-347", "section": "sec_m_s1", "order": "a", "body": {"type": "workspace", "ref": {"session_id": "s1", "workspace_id": "workspace-347"}}},
        {"id": "g_Coordinators", "section": "sec_m_s1", "order": "b", "body": {"type": "group", "name": "Coordinators"}},
-       {"id": "w_claude-sr2-coord", "section": "sec_m_s1", "parent": "g_Coordinators", "order": "a", "body": {"type": "workspace", "ref": {"session_id": "s1", "workspace_id": "claude-sr2-coord"}}},
+       {"id": "w_claude-pool-coord", "section": "sec_m_s1", "parent": "g_Coordinators", "order": "a", "body": {"type": "workspace", "ref": {"session_id": "s1", "workspace_id": "claude-pool-coord"}}},
        {"id": "w_workspace-330", "section": "sec_m_s1", "order": "c", "body": {"type": "workspace", "ref": {"session_id": "s1", "workspace_id": "workspace-330"}}},
        {"id": "w_workspace-331", "section": "sec_m_s1", "order": "d", "body": {"type": "workspace", "ref": {"session_id": "s1", "workspace_id": "workspace-331"}}}
      ]}

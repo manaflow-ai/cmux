@@ -46,7 +46,7 @@ const snapshot = chat(
     assistant("Started dep-fleet, fanout-infra and nx-sidebar; they will message this chat.", 8.8),
     summary(8.8, { status: "completed" }),
     user(DEP_FLEET, 8, incoming("dep-fleet", DEP_FLEET, "s-dep")),
-    user(FANOUT, 7.6, incoming("claude-sr2/fanout-infra", FANOUT, "s-fanout")),
+    user(FANOUT, 7.6, incoming("claude-pool/fanout-infra", FANOUT, "s-fanout")),
     user(SIDEBAR, 7.2, incoming("nx-sidebar", SIDEBAR, "s-sidebar")),
     assistant("Noted. Rebasing the picker change onto #27104.", 6.8),
     summary(6.8, { status: "completed" }),
