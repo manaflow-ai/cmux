@@ -222,6 +222,7 @@ pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
 pub mod hosted_mcp;
+pub mod hosted_mcp_select;
 pub mod hub;
 /// The live stream to one's own machines through the platform's relay (`hub_carrier.rs`).
 #[cfg(feature = "hub-carrier")]
@@ -265,6 +266,7 @@ pub mod live_models;
 pub mod local_stream;
 pub mod lockdown;
 pub mod log_keep;
+pub mod log_repeats;
 pub mod log_sink;
 pub mod login_env;
 pub mod lossy_lines;
@@ -438,6 +440,7 @@ pub mod share_approval;
 /// The share host: a joined Mac's daemon serves screen shares with no app running (`share_host/`).
 pub mod share_host;
 pub(crate) mod single_flight;
+mod stamp_pool;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod transfer_service;

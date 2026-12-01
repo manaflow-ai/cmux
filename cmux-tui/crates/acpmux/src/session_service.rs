@@ -212,16 +212,12 @@ impl SessionGate for ConfiguredSessionGate {
         // machines): this machine's own read of the hub's book must list the dialer too.
         // A machine that just joined reaches here before the hub's next book does: wait for
         // the book a few seconds rather than refuse the dialer.
-        let listed = cmux_tui_util::retry::Patience::new("the hub book", BOOK_WAIT)
-            .quiet()
-            .spaced(std::time::Duration::from_millis(100), std::time::Duration::from_secs(1))
-            .run_async(|| (), {
-                let hub = &hub;
-                move || async move {
-                    hub.mesh_book_machine(from).ok_or(cmux_tui_util::retry::Attempt::Retry(()))
-                }
-            })
-            .await;
+        // A miss asks for a fresh read rather than waiting for the timed one
+        // (`Hub::mesh_book_find_fresh`).
+        let listed = hub
+            .mesh_book_find_fresh(BOOK_WAIT, |machines| machines.get(from).cloned())
+            .await
+            .ok_or(());
         let Ok(host) = listed else {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
@@ -236,6 +232,10 @@ impl SessionGate for ConfiguredSessionGate {
             let joined_elsewhere = crate::machine_record::joined_from_another_device();
             match decide(&consent, account.as_deref(), joined_elsewhere) {
                 Decision::Admit => {
+                    // Every admitted circuit is a way into this machine's terminals (New
+                    // Workspace, Screen Sharing's Open Terminal and Run Command): its record
+                    // names the machine that asked, here, under the `audit` target.
+                    tracing::info!(target: "audit", host = %host, "session circuit admitted");
                     let socket = std::env::var_os(crate::launch_credential::SESSION_SOCKET_ENV)
                         .filter(|s| !s.is_empty())
                         .map(PathBuf::from)
