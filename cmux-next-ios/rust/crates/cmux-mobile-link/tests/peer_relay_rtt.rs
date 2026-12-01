@@ -144,7 +144,6 @@ async fn a_far_from_pop_pair_relays_through_its_peer() {
         user_id: "u1".into(),
         url: "https://cloud-vm.example/v1/relay".into(),
         at_ms: 1_800_000_000_000,
-        ..Default::default()
     };
     let candidates = [PeerCandidate { offer: &vm, a_ms: PEER_A_MS, b_ms: PEER_B_MS }];
     let choice = choose_on("u1", "phone", "mac", POP_A_MS, POP_B_MS, &candidates, vm.at_ms);

@@ -46,6 +46,8 @@ die() { echo "swap-binary: $*" >&2; exit "${SB_EXIT:-1}"; }
 usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit "${1:-0}"; }
 # shellcheck source=lib/adhoc-seal.sh
 source "$here/lib/adhoc-seal.sh"
+# shellcheck source=lib/clone-keeps-promisor.sh
+source "$here/lib/clone-keeps-promisor.sh"
 # SWAP_BINARY_PLUTIL: a stand-in for tests (scripts/cmux-next/tests/test_swap_binary.py), as is ditto's fallback.
 plist_read() { "${SWAP_BINARY_PLUTIL:-/usr/bin/plutil}" -extract "$2" raw -o - "$1" 2>/dev/null; }
 copy_tree() { if command -v ditto >/dev/null; then ditto "$1" "$2"; else cp -R "$1" "$2"; fi; }
@@ -251,6 +253,9 @@ cmd_build() {
     # A shallow step checkout may refuse a local clone: then an empty repository that fetches REF from GitHub.
     rm -rf "$src"; git clone -q --no-checkout "$repo" "$src" 2>/dev/null || { rm -rf "$src"; git init -q "$src"; }
   fi
+  # A clone of a blobless step checkout lacks its blobs and its promisor, and this src is warm: every run (an old src
+  # too) gets the promisor, or checkout dies "unable to read sha1 file" (clone-keeps-promisor.sh).
+  clone_keeps_promisor "$repo" "$src"
   fetch_commit "$src" "$ref" || fetch_local "$src" "$repo" "$ref" || die "cannot fetch $ref"
   ref="$(git -C "$src" rev-parse "$ref^{commit}")"
   git -C "$src" -c advice.detachedHead=false checkout -q --force --detach "$ref"
