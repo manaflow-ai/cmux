@@ -859,7 +859,25 @@ impl Hub {
             {
                 crate::provider_cloud_auth::Mode::LeftAlone => {}
                 crate::provider_cloud_auth::Mode::Own(reason) => {
-                    tracing::info!(session = %meta.id, agent = provider.name(), reason, "agent on this Cloud machine uses its own sign-in");
+                    // No key, sign-in or endpoint of its own and no team gateway: the person's
+                    // home machine makes its calls, when this daemon holds a forward to one
+                    // (`model_relay_forward.rs`; Gemini only).
+                    #[cfg(feature = "hub-carrier")]
+                    let relayed = matches!(reason, "no-team-plane" | "probe-failed" | "not-served")
+                        .then(|| crate::model_relay::Provider::for_family(provider.name()))
+                        .flatten()
+                        .and_then(crate::model_relay_forward::launch_env);
+                    #[cfg(not(feature = "hub-carrier"))]
+                    let relayed: Option<Vec<(String, String)>> = None;
+                    match relayed {
+                        Some(env) => {
+                            tracing::info!(session = %meta.id, agent = provider.name(), reason, "agent on this Cloud machine uses the person's home machine");
+                            p.env.extend(env);
+                        }
+                        None => {
+                            tracing::info!(session = %meta.id, agent = provider.name(), reason, "agent on this Cloud machine uses its own sign-in");
+                        }
+                    }
                 }
                 crate::provider_cloud_auth::Mode::Team(team) => {
                     tracing::info!(session = %meta.id, agent = provider.name(), "agent on this Cloud machine uses the team's gateway");

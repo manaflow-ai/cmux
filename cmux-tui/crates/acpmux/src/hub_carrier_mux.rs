@@ -497,6 +497,12 @@ impl Mux {
             Ok(CircuitService::Echo) => {
                 self.carry_admitted(id, super::echo_stream(), events, credit).await
             }
+            Ok(CircuitService::ModelRelay) => {
+                match super::model_relay::open(incoming.carrier.model_relay_gate(), from).await {
+                    Ok(local) => self.carry_admitted(id, local, events, credit).await,
+                    Err(refusal) => refuse(refusal).await,
+                }
+            }
             Ok(CircuitService::LaneGhBroker) => {
                 match broker::open(incoming.carrier.lane_gh_broker_gate(), from).await {
                     Ok(local) => self.carry_admitted(id, local, events, credit).await,

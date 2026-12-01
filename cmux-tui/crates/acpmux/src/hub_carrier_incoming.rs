@@ -294,6 +294,7 @@ impl Incoming {
                         | CircuitService::TransferSource
                         | CircuitService::Echo
                         | CircuitService::LaneGhBroker
+                        | CircuitService::ModelRelay
                         | CircuitService::DirectOffer
                         | CircuitService::IrohAddr,
                     ) => Err(ServiceRefusal::new("service.unknown", "no such service")),

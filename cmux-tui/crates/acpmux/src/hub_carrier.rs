@@ -203,6 +203,11 @@ pub enum CircuitService {
     /// `ssh -R` forward. Hello `{"service":"lane-gh-broker"}`. Off unless the owner names the
     /// broker's socket (`laneGhBroker`); rides only a kept circuit's stream.
     LaneGhBroker,
+    /// This machine's home-machine model relay (`hub_carrier_model_relay.rs`): it makes a model
+    /// call for another of the same person's machines with the sign-in that lives here. Hello
+    /// `{"service":"model-relay"}`. Off unless this machine is a home (`modelRelayServe`), and
+    /// only for a machine the hub lists as the same person's; rides only a kept circuit's stream.
+    ModelRelay,
     /// This machine's iroh address (`hub_carrier_iroh.rs`), so the dialer can open the iroh
     /// path beside the relay; rides only a kept circuit's stream, and is refused while iroh is
     /// off.
@@ -222,6 +227,9 @@ pub const ECHO_SERVICE: &str = "echo";
 
 /// The service name a hello gives [`CircuitService::LaneGhBroker`].
 pub const LANE_GH_BROKER_SERVICE: &str = "lane-gh-broker";
+
+/// The service name a hello gives [`CircuitService::ModelRelay`].
+pub const MODEL_RELAY_SERVICE: &str = "model-relay";
 
 /// The service name a hello gives [`CircuitService::TransferSource`].
 pub const TRANSFER_SERVICE: &str = "acpmux-transfer";
@@ -264,6 +272,7 @@ impl CircuitLane {
             | CircuitService::MachineCall
             | CircuitService::Echo
             | CircuitService::LaneGhBroker
+            | CircuitService::ModelRelay
             | CircuitService::DirectOffer
             | CircuitService::IrohAddr => Self::Cheap,
         }
@@ -365,6 +374,7 @@ pub fn service_name(service: CircuitService) -> &'static str {
         CircuitService::TransferSource => TRANSFER_SERVICE,
         CircuitService::Echo => ECHO_SERVICE,
         CircuitService::LaneGhBroker => LANE_GH_BROKER_SERVICE,
+        CircuitService::ModelRelay => MODEL_RELAY_SERVICE,
         CircuitService::DirectOffer => punch::DIRECT_OFFER_SERVICE,
         CircuitService::IrohAddr => IROH_ADDR_SERVICE,
     }
@@ -400,6 +410,7 @@ fn hello_record(service: CircuitService) -> Bytes {
         CircuitService::TransferSource => serde_json::json!({"service": TRANSFER_SERVICE}),
         CircuitService::Echo => serde_json::json!({"service": ECHO_SERVICE}),
         CircuitService::LaneGhBroker => serde_json::json!({"service": LANE_GH_BROKER_SERVICE}),
+        CircuitService::ModelRelay => serde_json::json!({"service": MODEL_RELAY_SERVICE}),
         CircuitService::IrohAddr => serde_json::json!({"service": IROH_ADDR_SERVICE}),
         CircuitService::DirectOffer => serde_json::json!({"service": punch::DIRECT_OFFER_SERVICE}),
     };
@@ -449,6 +460,9 @@ fn named_service(first: &[u8]) -> Option<Result<CircuitService, ServiceRefusal>>
         }
         (Some(LANE_GH_BROKER_SERVICE), None, None) if hello.get("port").is_none() => {
             Ok(CircuitService::LaneGhBroker)
+        }
+        (Some(MODEL_RELAY_SERVICE), None, None) if hello.get("port").is_none() => {
+            Ok(CircuitService::ModelRelay)
         }
         (Some(IROH_ADDR_SERVICE), None, None) if hello.get("port").is_none() => {
             Ok(CircuitService::IrohAddr)
@@ -830,6 +844,8 @@ pub struct HubCarrier {
     transfer: RwLock<Option<Arc<dyn TransferGate>>>,
     /// Whether a stream may reach this machine's lane-gh broker; none refuses it.
     lane_gh_broker: RwLock<Option<Arc<dyn broker::LaneGhBrokerGate>>>,
+    /// Whether a stream may have this machine make a model call; none refuses it.
+    model_relay: RwLock<Option<Arc<dyn model_relay::ModelRelayGate>>>,
     /// Why this machine's own registration cannot heal by retrying alone, while it cannot
     /// (`credential-unavailable`: no Register ticket comes). [`Self::serve_reason`].
     serve_reason: RwLock<Option<OfflineReason>>,
@@ -889,6 +905,7 @@ impl HubCarrier {
             machine_call: RwLock::new(None),
             transfer: RwLock::new(None),
             lane_gh_broker: RwLock::new(None),
+            model_relay: RwLock::new(None),
             serve_reason: RwLock::new(None),
             kept: mux::KeptCircuits::default(),
             alive: Arc::new(()),
@@ -932,6 +949,7 @@ impl HubCarrier {
             machine_call: RwLock::new(None),
             transfer: RwLock::new(None),
             lane_gh_broker: RwLock::new(None),
+            model_relay: RwLock::new(None),
             serve_reason: RwLock::new(None),
             kept: mux::KeptCircuits::default(),
             alive: Arc::new(()),
@@ -1083,6 +1101,15 @@ impl HubCarrier {
 
     fn lane_gh_broker_gate(&self) -> Option<Arc<dyn broker::LaneGhBrokerGate>> {
         self.lane_gh_broker.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Let streams have this machine make model calls as `gate` decides (`model_relay.rs`).
+    pub fn set_model_relay_gate(&self, gate: Arc<dyn model_relay::ModelRelayGate>) {
+        *self.model_relay.write().unwrap_or_else(|e| e.into_inner()) = Some(gate);
+    }
+
+    fn model_relay_gate(&self) -> Option<Arc<dyn model_relay::ModelRelayGate>> {
+        self.model_relay.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -1551,6 +1578,8 @@ pub async fn start_configured(
     carrier.set_transfer_gate(Arc::new(crate::transfer_service::ConfiguredTransferGate::new(hub)));
     // The lane-gh broker, to the machines the hub names, only once the owner names its socket.
     carrier.set_lane_gh_broker_gate(Arc::new(broker::ConfiguredBrokerGate::new(hub)));
+    // The home-machine model relay, to the same person's machines, only on a home machine.
+    carrier.set_model_relay_gate(Arc::new(model_relay::ConfiguredRelayGate::new(hub)));
     hub.set_transfer_dial(Arc::new(crate::transfer_service::CarrierDial::new(hub)));
     hub.hub_carrier.set(carrier.clone());
     carrier.keep_reopening();
@@ -1686,6 +1715,9 @@ pub(crate) mod mux;
 
 #[path = "hub_carrier_broker.rs"]
 pub mod broker;
+
+#[path = "hub_carrier_model_relay.rs"]
+pub mod model_relay;
 
 #[path = "hub_carrier_rehome.rs"]
 mod rehome;
