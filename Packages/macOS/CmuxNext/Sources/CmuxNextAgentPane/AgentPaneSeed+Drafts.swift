@@ -3,7 +3,7 @@ public import Foundation
 /// The draft New Agent Chat takes from the tab it was opened from (#16620): a
 /// terminal's cwd and selection, a page's title, URL and selection. The
 /// draft has no prose of its own, so it reads the same in every language.
-extension AgentPaneSeed {
+nonisolated extension AgentPaneSeed {
     /// The longest selection the draft carries, in characters.
     public static let selectionLimit = 8_000
 
@@ -29,7 +29,6 @@ extension AgentPaneSeed {
         if let address { lines.append(address) }
         if let text = trimmed(selection) {
             if !lines.isEmpty { lines.append("") }
-            // main-actor-ok: `trimmed` caps the selection at selectionLimit (8,000 characters) before this split
             lines += text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? ">" : "> \($0)" }
         }
         return lines.isEmpty ? nil : lines.joined(separator: "\n") + "\n\n"
