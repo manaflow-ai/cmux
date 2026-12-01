@@ -1,5 +1,6 @@
 import { seedLastPicks } from "./lastPick";
 import { seedCloudLastPick } from "./cloudLastPick";
+import { seedNewChatModes } from "./newChatMode";
 import type { AcpmuxSnapshot } from "./model";
 import { MAX_NEW_TAB_ENTRIES, omnibarContext, type OmnibarContext, type OmnibarRow } from "./omnibar";
 import {
@@ -82,8 +83,6 @@ export type NewTabHost = {
   /// Host-scanned project folders, listed before session-derived ones.
   projects?: string[];
   omnibar?: OmnibarContext;
-  /// Workspace tabs a split's page offers to move into its pane (cx-jfo7).
-  openTabs?: OmnibarContext["tabs"];
   /// Debug Settings `newTab.layout`: "b" one-input screen (default), "a" Terminal | Browser | Agent page, kept until B passes dogfood (Q6).
   layout: "a" | "b";
   /// Extension drawn in the slot over the composer (`tabs.newTabApp`: app id with `cmux.newtab/1`, newtab/NewTabAppSlot.tsx); unset leaves the slot out. Never replaces the page.
@@ -144,6 +143,8 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
   seedLastPicks(object.lastPicks);
   // Cloud's bucket rides in the same blob (AgentPaneLastPicks `cloud`, cloudLastPick.ts).
   seedCloudLastPick((object.lastPicks as { cloud?: unknown } | undefined)?.cloud);
+  // The permission modes last picked for new chats ride there too (AgentPaneLastPicks `newChatModes`).
+  seedNewChatModes((object.lastPicks as { newChatModes?: unknown } | undefined)?.newChatModes);
   // Chats a page of this Mac listed last: the Chats list's first frame (newtab/warmSnapshot.ts).
   seedWarmNewTab(object.warm);
   const keys = (typeof object.hotkeys === "object" && object.hotkeys !== null ? object.hotkeys : {}) as Record<
@@ -156,7 +157,6 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
   const cwd =
     typeof object.cwd === "string" ? object.cwd : typeof handshake.cwd === "string" ? handshake.cwd : undefined;
   const omnibar = omnibarContext(object.omnibar);
-  const openTabs = Array.isArray(object.openTabs) ? omnibarContext({ tabs: object.openTabs })?.tabs : undefined;
   const template = parseNewTabTemplate(object.template);
   const order = suggestionOrder(object.suggestionOrder);
   const start = readNewTabStart(object.start);
@@ -168,7 +168,6 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
     ...(typeof object.location === "string" && object.location ? { location: object.location } : {}),
     ...(typeof object.draft === "string" && object.draft.trim() ? { draft: object.draft } : {}),
     ...(omnibar ? { omnibar } : {}),
-    ...(openTabs?.length ? { openTabs } : {}),
     ...(Array.isArray(object.projects)
       ? {
           projects: object.projects

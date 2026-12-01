@@ -16,6 +16,15 @@ T0 = datetime.datetime(2026, 10, 23, 12, 0, tzinfo=datetime.timezone.utc)
 ALL = [p["name"] for p in cron.PARTS]
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "..", "..", "..", "tests", "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 def at(hours):
     return T0 + datetime.timedelta(hours=hours)
 
@@ -1707,13 +1716,7 @@ class WebUiTests(unittest.TestCase):
         self.assertIsNone(code)
         self.assertLess(time.monotonic() - started, 10)
         child = int(out.split("child ", 1)[1].split()[0])
-        for _ in range(50):
-            try:
-                os.kill(child, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.1)
-        else:
+        if not process_gone.died(child, within=5):
             self.fail(f"the run's child {child} outlived its cap")
         out, _, code = cron.run_capped(["bash", "-c", "echo '{\"rows\": []}'; exit 3"], ".", dict(os.environ), 10)
         self.assertEqual((code, cron.last_json_object(out)), (3, {"rows": []}))
@@ -2578,6 +2581,16 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(cron.part_state(1, "j" * 24), "yielded", "cancelled by the cron for another job")
         cur = cron.new_measurement("a" * 40, "tip", ["motion"], T0)
         self.assertTrue(cron.record_part(cur, "motion", {"state": "failed", "timed_out": True}, "r")["timed_out"])
+
+    def test_a_mac_part_past_its_cap_runs_once_more(self):
+        cur = cron.new_measurement("a" * 40, "tip", ["build", "chat-snappy"], T0)
+        cron.record_part(cur, "chat-snappy", {"state": "failed", "timed_out": True, "tail": ["** BUILD SUCCEEDED **"]}, "r")
+        self.assertIn("chat-snappy", cur["parts_todo"], "the cold build is cached now: one more try")
+        self.assertEqual(cur["parts"]["chat-snappy"]["cap_retried"], "ran past its cap")
+        cron.record_part(cur, "chat-snappy", {"state": "failed", "timed_out": True}, "r")
+        self.assertNotIn("chat-snappy", cur["parts_todo"], "a second timeout ends it")
+        cron.record_part(cur, "build", {"state": "failed", "timed_out": True}, "r")
+        self.assertNotIn("build", cur["parts_todo"], "the build part is not retried for its cap")
 
 
 class LaunchTests(unittest.TestCase):
@@ -5715,6 +5728,41 @@ class UnreadPartFirstTests(unittest.TestCase):
         d = cron.decide(state, at(t + cron.PART_STALE_HOURS + 1), None, None, self.supported, None)
         self.assertEqual(d["linux_parts"], ["coord-sim"])
 
+    def test_a_goal_linux_part_is_left_to_the_side_ask_at_a_newer_tip(self):
+        # 2026-11-30: tip 1b98b229 (from 11-29) put its Linux parts back at 22:29Z; web-ui-god stored 20 idle wakeups at
+        # that old commit again, web-ui-ladder-500 waited on an unanswered request, and no side ask ran after 18:53Z,
+        # so the merged fix cmux#69724 (goal idle-cpu-wakeups) went unread at the newer tip.
+        self.assertTrue(cron.side_servable("coord-sim"))
+        state = self.mid_tip(stored=[])
+        cur = state["current"]
+        cur["yield_hours"] = 3 * cron.PART_STALE_HOURS
+        cron.record_part(cur, "coord-sim", {"state": "done", "worker": cron.LEGACY_LINUX_CLASS}, "u", T0)
+        t = cron.PART_STALE_HOURS + 1
+        for name, e in state["part_stored"].items():
+            if name != "coord-sim":
+                e["at"] = cron.iso(at(t - 1))
+        cur.pop("host_asked_since", None)
+        d = cron.decide(state, at(t), None, None, self.supported, None, side_tip=self.NEW)
+        self.assertNotIn("coord-sim", d["linux_parts"], "the side ask measures it at the newer tip, not the old one")
+        self.assertNotIn("coord-sim", cur["parts_todo"])
+        # One put back before the side tip was known leaves the to-do list, so side_linux_pick may ask again.
+        cur["parts_todo"].append("coord-sim")
+        cur["linux_reruns"] = {"coord-sim": cron.iso(at(t))}
+        cur.pop("host_asked_since", None)
+        cron.decide(state, at(t + 0.1), None, None, self.supported, None, side_tip=self.NEW)
+        self.assertNotIn("coord-sim", cur["parts_todo"])
+        self.assertIn("wake", cur["parts_todo"], "the Mac pass keeps its parts")
+        self.assertNotEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "",
+                            "with no Linux part to do, a goal Linux part is asked at the newer tip")
+        # Another Linux part's rerun at the old commit holds no ask back; a Linux part never run there does.
+        self.assertFalse(cron.side_servable("diff-viewer"))
+        cur["parts"]["diff-viewer"] = {"state": "done"}
+        cur["parts_todo"].append("diff-viewer")
+        cur["linux_reruns"]["diff-viewer"] = cron.iso(at(t))
+        self.assertNotEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "")
+        cur["parts"]["diff-viewer"] = {"state": "yielded"}
+        self.assertEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "")
+
     def test_no_linux_part_runs_again_once_the_mac_parts_are_done(self):
         state = self.mid_tip(stored=[])
         cur = state["current"]
@@ -5965,6 +6013,40 @@ class UnreadPartFirstTests(unittest.TestCase):
         self.assertIn("hot-swap", cur["superseded"]["why"])
         self.assertFalse([n for n in cur["parts_todo"] if not cron.is_linux_part(n)], "its Mac parts gave way")
         self.assertEqual({cur["parts"][n]["state"] for n in ("wake", "power")}, {"superseded"})
+
+    def test_a_goal_part_harness_lists_every_local_module_it_imports(self):
+        # 2026-11-30: hot-swap at tip 1b98b229 failed in bench_memory.py (fixed by cmux#69079), which graceful-swap-fleet.py
+        # imports but the harness list left out, so goal_harness_fixed never gave the Mac to a tip with the fix.
+        import ast
+        root = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+        lookin = [os.path.join(root, "scripts", "cmux-next"), os.path.join(root, "scripts", "measure")]
+
+        def local(path):
+            with open(path) as f:
+                text = f.read()
+            names = set(re.findall(r'NEXT\s*/\s*"([A-Za-z0-9_.-]+\.py)"', text))
+            for n in ast.walk(ast.parse(text)):
+                if isinstance(n, ast.Import):
+                    names |= {a.name.split(".")[0] + ".py" for a in n.names}
+                elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+                    names.add(n.module.split(".")[0] + ".py")
+            found = set()
+            for name in names:
+                for d in [os.path.dirname(path), *lookin]:
+                    if os.path.exists(os.path.join(d, name)):
+                        found.add(os.path.relpath(os.path.join(d, name), root))
+                        break
+            return found
+
+        for part in cron.PARTS:
+            listed = set(part.get("harness") or [])
+            todo, seen = [p for p in listed if p.endswith(".py")], set()
+            while todo:
+                p = todo.pop()
+                if p not in seen:
+                    seen.add(p)
+                    todo += local(os.path.join(root, p))
+            self.assertEqual(sorted(seen - listed), [], f"{part['name']}: harness misses modules its scripts import")
 
     def test_a_goal_part_keeps_the_rotation_without_a_harness_fix_or_with_its_row(self):
         state = self.goal_tip()

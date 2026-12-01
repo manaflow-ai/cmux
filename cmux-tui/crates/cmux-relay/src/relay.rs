@@ -16,8 +16,7 @@ use cmux_remote_protocol::{
     CircuitId, LaneToken, ProtocolRange, RelayControl, RelayPermission, RelayRole,
     RelayTicketClaims,
 };
-use futures_util::stream::{SplitSink, SplitStream};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use serde::Serialize;
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc, watch};
@@ -30,6 +29,9 @@ use crate::ticket::{TicketAuthority, TicketExpectation, tickets_equal};
 
 #[path = "relay_inline.rs"]
 mod inline;
+
+#[path = "relay_mux.rs"]
+mod mux;
 
 use inline::{Allocation, InlineLimits, StandbyRegistration};
 
@@ -45,6 +47,18 @@ const ALLOCATION_RATE_WINDOW: Duration = Duration::from_secs(1);
 
 type ConnectionId = u64;
 
+/// What a relay connection reads: a WebSocket's read half, or one stream of a mux socket
+/// (`relay_mux.rs`), which yields the same messages.
+pub(crate) trait SocketReader:
+    Stream<Item = Result<Message, axum::Error>> + Unpin + Send
+{
+}
+impl<T> SocketReader for T where T: Stream<Item = Result<Message, axum::Error>> + Unpin + Send {}
+
+/// What a relay connection writes to: a WebSocket's write half, or one stream of a mux socket.
+pub(crate) trait SocketWriter: Sink<Message> + Unpin + Send + 'static {}
+impl<T> SocketWriter for T where T: Sink<Message> + Unpin + Send + 'static {}
+
 #[derive(Clone)]
 pub struct Relay {
     inner: Arc<RelayInner>,
@@ -56,6 +70,9 @@ struct RelayInner {
     state: Mutex<RelayState>,
     next_connection_id: AtomicU64,
     active_connections: AtomicUsize,
+    /// Mux sockets open now, and the streams they carry (`relay_mux.rs`), for `/healthz`.
+    mux_sockets: AtomicUsize,
+    mux_streams: AtomicUsize,
 }
 
 struct UpgradedConnectionPermit {
@@ -287,11 +304,17 @@ enum ConnectionEnd {
 type ConnectionResult<T = ()> = Result<T, ConnectionEnd>;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub struct HealthSnapshot {
     pub status: &'static str,
     pub daemon_slots: usize,
     pub pending_circuits: usize,
     pub ready_circuits: usize,
+    /// Client sockets on `/v1/relay/mux`, each carrying many connections (`relay_mux.rs`).
+    pub mux_sockets: usize,
+    /// Connections carried as streams of those sockets. Each also counts toward the relay's
+    /// concurrent WebSocket limit, as the socket it replaces would.
+    pub mux_streams: usize,
 }
 
 impl Relay {
@@ -308,6 +331,8 @@ impl Relay {
                 state: Mutex::new(RelayState::default()),
                 next_connection_id: AtomicU64::new(1),
                 active_connections: AtomicUsize::new(0),
+                mux_sockets: AtomicUsize::new(0),
+                mux_streams: AtomicUsize::new(0),
             }),
         })
     }
@@ -327,6 +352,7 @@ impl Relay {
             .route("/healthz", get(Self::health_handler))
             .route("/v1/relay", get(Self::websocket_handler))
             .route("/ws", get(Self::websocket_handler))
+            .route(mux::MUX_PATH, get(Self::mux_handler))
             .with_state(self.clone())
             .layer(middleware::from_fn(Self::close_non_upgraded_keepalive))
     }
@@ -354,6 +380,8 @@ impl Relay {
             daemon_slots: state.controls.len(),
             pending_circuits: state.circuits.len() - ready_circuits,
             ready_circuits,
+            mux_sockets: self.inner.mux_sockets.load(Ordering::Relaxed),
+            mux_streams: self.inner.mux_streams.load(Ordering::Relaxed),
         }
     }
 
@@ -407,8 +435,14 @@ impl Relay {
     }
 
     async fn handle_socket(&self, socket: WebSocket, _permit: UpgradedConnectionPermit) {
-        let peer_id = self.inner.next_connection_id.fetch_add(1, Ordering::Relaxed);
         let (socket_writer, mut socket_reader) = socket.split();
+        self.serve(socket_writer, &mut socket_reader).await;
+    }
+
+    /// One relay connection, a WebSocket's or a mux stream's: its first control attaches it
+    /// (register, standby, connect, join), then it runs until either end closes.
+    async fn serve(&self, socket_writer: impl SocketWriter, socket_reader: &mut impl SocketReader) {
+        let peer_id = self.inner.next_connection_id.fetch_add(1, Ordering::Relaxed);
         let (outbound_sender, outbound_receiver) =
             mpsc::channel(self.inner.config.max_queue_frames);
         let (shutdown_sender, shutdown_receiver) = watch::channel(None);
@@ -424,8 +458,8 @@ impl Relay {
         let mut writer =
             tokio::spawn(Self::write_socket(socket_writer, outbound_receiver, shutdown_receiver));
 
-        let result = match self.read_attaching_control(&mut socket_reader, &peer).await {
-            Ok(control) => self.dispatch_connection(control, &mut socket_reader, &peer).await,
+        let result = match self.read_attaching_control(socket_reader, &peer).await {
+            Ok(control) => self.dispatch_connection(control, socket_reader, &peer).await,
             Err(end) => Err(end),
         };
 
@@ -450,7 +484,7 @@ impl Relay {
     async fn dispatch_connection(
         &self,
         control: RelayControl,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
     ) -> ConnectionResult {
         match control {
@@ -506,7 +540,7 @@ impl Relay {
 
     async fn run_daemon_control(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
         slot: &str,
     ) -> ConnectionResult {
@@ -541,7 +575,7 @@ impl Relay {
 
     async fn run_client_control(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
         attached_slot: &str,
     ) -> ConnectionResult {
@@ -589,7 +623,7 @@ impl Relay {
 
     async fn run_circuit(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
         circuit: CircuitId,
     ) -> ConnectionResult {
@@ -649,7 +683,7 @@ impl Relay {
 
     async fn read_control_or_shutdown(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
     ) -> ConnectionResult<RelayControl> {
         let mut shutdown = peer.shutdown.subscribe();
@@ -672,7 +706,7 @@ impl Relay {
     /// (`missing-attachment`).
     async fn read_attaching_control(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
     ) -> ConnectionResult<RelayControl> {
         let hold_until = Instant::now() + self.inner.config.preattach_hold;
@@ -701,7 +735,7 @@ impl Relay {
 
     async fn read_authenticated_control(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
     ) -> ConnectionResult<RelayControl> {
         self.read_authenticated_control_within(reader, peer, self.inner.config.control_idle_timeout)
@@ -727,7 +761,7 @@ impl Relay {
 
     async fn read_control(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
     ) -> ConnectionResult<RelayControl> {
         loop {
@@ -1475,7 +1509,7 @@ impl Relay {
     }
 
     async fn write_socket(
-        mut socket: SplitSink<WebSocket, Message>,
+        mut socket: impl SocketWriter,
         mut outbound: mpsc::Receiver<Outbound>,
         mut shutdown: watch::Receiver<Option<CloseNotice>>,
     ) {
@@ -1525,7 +1559,7 @@ impl Relay {
         }
     }
 
-    async fn write_outbound(socket: &mut SplitSink<WebSocket, Message>, message: Outbound) -> bool {
+    async fn write_outbound(socket: &mut impl SocketWriter, message: Outbound) -> bool {
         match message {
             Outbound::Control(control) => match serde_json::to_string(&control) {
                 Ok(text) => socket.send(Message::Text(text.into())).await.is_ok(),

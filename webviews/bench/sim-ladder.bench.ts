@@ -50,7 +50,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Browser, CDPSession, Page } from "playwright";
-import { chromium } from "./browsers";
+import { chromium, headlessShell } from "./browsers";
 import { servePane } from "./composer-arms";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import {
@@ -324,7 +324,7 @@ setInterval(() => { document.getElementById("clock").textContent = new Date().to
 
 /// A Chrome of this bench's own (a descendant, so its renderers are ours to read), DevTools endpoint from stderr: the
 /// installed Chrome in new headless mode; the headless shell only where none is installed. The shell
-/// (CMUX_CHROME_HEADLESS_SHELL, exported by ensure-system-chrome.sh) has no window to put a tab behind, so every page
+/// (browsers.ts headlessShell, exported by ensure-system-chrome.sh) has no window to put a tab behind, so every page
 /// reads "visible" and keeps drawing (chrome-headless-shell 157.0.8103.78: a background tab read visible at 19 frames in
 /// 300 ms; Chrome 157 --headless=new read hidden at 0). With the shell first, perf cron runs since 2026-11-25 08:54Z
 /// ended "sim-ladder: chats #N reads visible ..., not hidden" (run 45643103662 job 139309163781) and NOW's
@@ -334,9 +334,12 @@ async function launchChrome(): Promise<{
   close: () => Promise<void>;
 }> {
   const chrome = Bun.which("google-chrome") || Bun.which("google-chrome-stable");
-  const shell = chrome ? undefined : process.env.CMUX_CHROME_HEADLESS_SHELL;
+  const shell = chrome ? undefined : headlessShell();
   const exe = chrome || shell;
-  if (!exe) throw new Error("sim-ladder: no Chrome (set CMUX_CHROME_HEADLESS_SHELL or install google-chrome)");
+  if (!exe)
+    throw new Error(
+      "sim-ladder: no Chrome (install google-chrome or the headless shell: scripts/ci/ensure-system-chrome.sh)",
+    );
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "sim-ladder-"));
   // Chrome dies with this process. An abort (SIGABRT, OOM kill, `timeout -s KILL`) skips close() below; a tabs 50/200/500
   // run aborted at x200 left 348 Chrome processes holding 26 GB and the session's pids cap, so later forks failed.
@@ -566,7 +569,11 @@ function monoUs(): number {
 /// renderer has ended GC_CYCLES + 1 major collections, or the deadline (performance.now()). Chrome returns trace events
 /// only when a trace ends, hence segments; a collection in the gap between two is missed, which moves no rate (taken
 /// over whole cycles between the first and last end seen).
-async function traceMajorGcs(browserCdp: CDPSession, deadline: number) {
+async function traceMajorGcs(
+  browserCdp: CDPSession,
+  deadline: number,
+  enough: (steadyEnds: number[]) => boolean = () => true,
+) {
   const events: { pid: number; ts: number; dur: number; heapBefore: number }[] = [];
   const onData = (e: { value: Record<string, any>[] }) => {
     for (const ev of e.value)
@@ -586,7 +593,9 @@ async function traceMajorGcs(browserCdp: CDPSession, deadline: number) {
       await complete;
       const found = majorGcEnds(events);
       // GC_CYCLES steady cycles: early ones after the forced collection don't count (ladderRatio.ts steadyStart).
-      if (found.ends.length - steadyStart(found.ends) >= GC_CYCLES + 1 || performance.now() >= deadline) return found;
+      // Past them, more whole cycles while the rate's error is over the rung's target (enough), up to the deadline.
+      const steady = found.ends.slice(steadyStart(found.ends));
+      if ((steady.length >= GC_CYCLES + 1 && enough(steady)) || performance.now() >= deadline) return found;
     }
   } finally {
     browserCdp.off("Tracing.dataCollected", onData as any);
@@ -730,7 +739,23 @@ async function measure(
   // CPU_WINDOWS windows.
   let gc: { pid: number | null; ends: number[]; heaps: number[] } = { pid: null, ends: [], heaps: [] };
   if (cycles) {
-    gc = await traceMajorGcs(browserCdp, t0 + capMs);
+    // Past GC_CYCLES, more whole cycles while the CPU rate's error is over rungSeTarget, as the tabs axis adds windows:
+    // three cycles read chats cpu_window to an interval of -0.44 .. 1.24 on the perf cron (cmux-gcp-perf-jit-x64,
+    // 2026-11-30 02:17Z, both marginals 0.03 and 0.20 ms/s per chat under the 0.5 floor), the judged number of
+    // goal sim-fidelity-flat-ladder-500-tabs (<= 1.1). Bounded by the rung's capMs, as before.
+    const seTarget = rungSeTarget("cpu_window_ms_per_s", rungs, rung);
+    let logged = 0;
+    gc = await traceMajorGcs(browserCdp, t0 + capMs, (steady) => {
+      const cpu = cycleRate(steady, cpuT, cpuV);
+      const se = cpu?.se == null ? null : cpu.se * 1e6;
+      if (se === null || se <= seTarget) return true;
+      if (cpu!.cycles !== logged)
+        console.log(
+          `SIM-LADDER   cpu se ${se.toFixed(1)} ms/s over ${cpu!.cycles} whole gc cycles, over its ${seTarget.toFixed(1)}: one more`,
+        );
+      logged = cpu!.cycles;
+      return false;
+    });
     lastTraceMs = performance.now() - t0;
     const from = steadyStart(gc.ends);
     if (from > 0)
