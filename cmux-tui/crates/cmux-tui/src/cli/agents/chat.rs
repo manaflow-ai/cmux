@@ -516,7 +516,7 @@ pub(super) fn turn_failure(msg: &Value) -> Map<String, Value> {
     };
     let error = ["errorText", "error"].into_iter().find_map(|key| msg.get(key).and_then(text));
     if let Some(error) = error {
-        let mut error = acpmux::secret_scan::mask(&error);
+        let mut error = cmux_secret_scan::mask(&error);
         if error.len() > TURN_ERROR_MAX {
             let mut cut = TURN_ERROR_MAX;
             while !error.is_char_boundary(cut) {
@@ -537,7 +537,7 @@ pub(super) fn turn_failure(msg: &Value) -> Map<String, Value> {
     ] {
         match msg.get(from) {
             Some(Value::String(value)) if !value.is_empty() => {
-                out.insert(to.into(), json!(acpmux::secret_scan::mask(value)));
+                out.insert(to.into(), json!(cmux_secret_scan::mask(value)));
             }
             Some(value @ (Value::Number(_) | Value::Bool(_))) => {
                 out.insert(to.into(), value.clone());
@@ -836,7 +836,7 @@ impl Item {
 /// An unfinished answer drops its last word, which may be a secret only
 /// partly written; it comes back whole on the next read.
 fn visible_text(text: &str, partial: bool) -> String {
-    let masked = acpmux::secret_scan::mask(text);
+    let masked = cmux_secret_scan::mask(text);
     if !partial {
         return masked;
     }
@@ -882,7 +882,7 @@ impl Transcript {
                             [("from", "from"), ("fromName", "from_name"), ("msgId", "message_id")]
                         {
                             if let Some(value) = provenance[from].as_str() {
-                                extra.insert(to.into(), json!(acpmux::secret_scan::mask(value)));
+                                extra.insert(to.into(), json!(cmux_secret_scan::mask(value)));
                             }
                         }
                     }
@@ -894,7 +894,7 @@ impl Transcript {
                             .into_iter()
                             .flatten()
                             .filter_map(|m| m["from"].as_str())
-                            .map(|from| json!(acpmux::secret_scan::mask(from)))
+                            .map(|from| json!(cmux_secret_scan::mask(from)))
                             .collect();
                         extra.insert("senders".into(), Value::Array(senders));
                     }

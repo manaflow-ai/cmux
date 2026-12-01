@@ -467,7 +467,7 @@ fn acpmux_connect_baseline() {
         let ports = [free_udp().await, free_udp().await];
         let keys = homes
             .iter()
-            .map(|home| acpmux::cli::mesh_node_key::load_or_create_at(home.path()).unwrap())
+            .map(|home| cmux_node_key::load_or_create_at(home.path()).unwrap())
             .collect::<Vec<_>>();
         let service = ["10.77.0.1:4100", "10.77.0.2:4100"].map(|text| text.parse().unwrap());
         let config = |own: usize, other: usize| {

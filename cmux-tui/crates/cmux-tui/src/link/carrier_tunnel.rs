@@ -3,7 +3,7 @@
 //! that holds the machine's WireGuard key (#39120), and the tunnel enrolls that
 //! same key, so it runs here and the key never leaves its holder:
 //!
-//! - **Key**: the node key, read with [`acpmux::cli::mesh_node_key::read_held`]
+//! - **Key**: the node key, read with [`cmux_node_key::read_held`]
 //!   under the key lock this link holds, and only when that lock is in the
 //!   acpmux home the app recorded (the node key's own directory). The keeper
 //!   keeps no share of the lock ([`Weak`]): a link that lets go of it stops
@@ -123,7 +123,7 @@ fn joined_device(
 ) -> Result<Option<Joined>, String> {
     let Some(holder) = key.upgrade() else { return Ok(None) };
     let Some(device) = acpmux::cli::cloud_join::joined_device_at(home) else { return Ok(None) };
-    let wg_private = acpmux::cli::mesh_node_key::read_held(home, &holder)
+    let wg_private = cmux_node_key::read_held(home, &holder)
         .map_err(|error| format!("the node key could not be read: {error:#}"))?;
     Ok(Some(Joined {
         machine_id: device.machine_id,

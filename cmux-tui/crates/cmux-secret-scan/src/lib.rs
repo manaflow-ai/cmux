@@ -57,7 +57,7 @@ static SENSITIVE_FIELD: LazyLock<Option<Regex>> =
 
 /// Structured field names supply secret context even for short/non-string values.
 /// Callers bounding previews must bound the key before invoking this matcher.
-pub(crate) fn sensitive_field_name(key: &str) -> bool {
+pub fn sensitive_field_name(key: &str) -> bool {
     // Failure to compile a future pattern must redact every field, not leak values.
     SENSITIVE_FIELD.as_ref().is_none_or(|pattern| pattern.is_match(key.as_bytes()))
 }
@@ -781,9 +781,8 @@ pub fn mask(text: &str) -> String {
 
 /// Scans of texts starting with a marker a test watches: `SCANS` counts every test's scans at once.
 #[cfg(test)]
-#[path = "secret_scan_watched_tests.rs"]
+#[path = "watched_tests.rs"]
 pub(crate) mod watched;
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "secret_scan_tests.rs"]
+#[cfg(test)]
 mod tests;

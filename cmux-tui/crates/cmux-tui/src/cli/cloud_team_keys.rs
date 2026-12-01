@@ -223,10 +223,10 @@ fn read_key(agent: &str, file: Option<&PathBuf>) -> Result<Zeroizing<String>, Ap
                 .map_err(|e| {
                     local(format!("the --secret-file could not be read ({:?})", e.kind()))
                 })?;
-            acpmux::cli::harness_secret::read_secret_from(&mut file)
+            cmux_secret_store::read_secret_from(&mut file)
                 .map_err(|e| local(e.to_string()))?
         }
-        None => acpmux::cli::harness_secret::read_value(&format!("the team's {agent} key"))
+        None => cmux_secret_store::read_value(&format!("the team's {agent} key"))
             .map_err(|e| local(e.to_string()))?,
     };
     if value.is_empty() {

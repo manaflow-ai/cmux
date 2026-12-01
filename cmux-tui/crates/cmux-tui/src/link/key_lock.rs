@@ -9,7 +9,7 @@
 //!
 //! The rule: a link on its app's own state directory (`<CMUX_TUI_STATE_DIR>/link`,
 //! what the app starts) shares the lock with that app's acpmux, in its
-//! acpmux home ([`crate::acp::key_lock_home`]): `ACPMUX_HOME`, else
+//! acpmux home ([`crate::node_home::path`]): `ACPMUX_HOME`, else
 //! `~/.acpmux` for release and channel builds and `~/.acpmux/builds/<key>`
 //! for a tagged DEV build. A link on any other state directory, or outside
 //! any app without `ACPMUX_HOME` (a test, a hand-run link), has a key of its
@@ -49,7 +49,7 @@ pub(super) fn take(
     // A lock in the acpmux home this link adopts from may be held by acpmux's WireGuard
     // transport, started before this link was set up: it hands the lock over once it sees the
     // link (`Transport::yield_to_link`, every 2 s). Wait that long, never more.
-    let hands_over = acpmux::cli::mesh_node_key::recorded_home(state.dir())
+    let hands_over = cmux_node_key::recorded_home(state.dir())
         .is_some_and(|home| same_dir(&home, &dir));
     let deadline = std::time::Instant::now() + HANDOFF_WAIT;
     let mut acquired = KeyHolder::acquire(&dir);
@@ -100,16 +100,16 @@ pub(super) fn lock_dir(state: &LinkState) -> PathBuf {
 /// environment: only a link on its app's own state directory has one.
 fn acpmux_home(state: &LinkState) -> Option<PathBuf> {
     let own = state::default_dir().is_some_and(|own| same_dir(&own, state.dir()));
-    own.then(crate::acp::key_lock_home).flatten()
+    own.then(crate::node_home::path).flatten()
 }
 
 /// Record, from the app's own process (`init`, `ensure`, `install-agent`),
 /// the acpmux home [`lock_dir`] resolves for `state`'s link, or that it has
-/// none (`acpmux::cli::mesh_node_key::record_link_home`). `serve` adopts only
+/// none (`cmux_node_key::record_link_home`). `serve` adopts only
 /// that recorded home's node key: launchd starts it with none of the app's
 /// environment, so it never resolves the home itself.
 pub(super) fn record_home(state: &LinkState) -> anyhow::Result<()> {
-    acpmux::cli::mesh_node_key::record_link_home(state.dir(), acpmux_home(state).as_deref())
+    cmux_node_key::record_link_home(state.dir(), acpmux_home(state).as_deref())
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {

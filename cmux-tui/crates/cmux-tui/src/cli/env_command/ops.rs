@@ -80,7 +80,7 @@ impl Local for System {
 
     fn secret_value(&self, key: &str) -> Result<Zeroizing<String>, Failure> {
         // The message never quotes input: it names the key and why.
-        acpmux::cli::harness_secret::read_value(key)
+        cmux_secret_store::read_value(key)
             .map_err(|error| Failure::new("env.secret_unreadable", error.to_string(), 1))
     }
 }

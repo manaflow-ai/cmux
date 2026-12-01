@@ -48,7 +48,7 @@ fn machine_named(install: &str) -> Machine {
 }
 
 fn node_public(home: &Path) -> [u8; 32] {
-    acpmux::cli::mesh_node_key::public_key_at(home).unwrap()
+    cmux_node_key::public_key_at(home).unwrap()
 }
 
 /// Runs in a child process only ([`CHILD_LOCK`] set): an adoption that
@@ -939,7 +939,7 @@ fn joined_on(home: &Path, fingerprint: &str, key: &str) {
 /// Whether this box has an OS machine identity: without one acpmux's clone
 /// check compares nothing, and neither do these tests.
 fn box_named() -> bool {
-    let named = acpmux::cli::mesh_node_key::box_stamp().is_some();
+    let named = cmux_node_key::box_stamp().is_some();
     if !named {
         eprintln!("skipped: this box names no machine, so no copy can be told apart");
     }
@@ -981,8 +981,8 @@ async fn a_copied_home_with_an_adopted_link_refuses_to_serve_and_the_original_st
         assert!(refused.contains("cmux host join") && refused.contains("aside"), "{refused}");
     }
     assert!(copy.link.join(LINK_COPIED).is_file(), "the refusal was not kept");
-    assert!(acpmux::cli::mesh_node_key::serves_copied_key(&copy.home));
-    assert!(!acpmux::cli::mesh_node_key::link_serves_node_key(Some(&copy.link), &copy.home));
+    assert!(cmux_node_key::serves_copied_key(&copy.home));
+    assert!(!cmux_node_key::link_serves_node_key(Some(&copy.link), &copy.home));
     // A new join of the copy leaves the copied link refused.
     std::fs::remove_file(copy.home.join("machine-credential.json")).unwrap();
     let refused = refused(&copy, Some(&copy.home)).await;
@@ -991,8 +991,8 @@ async fn a_copied_home_with_an_adopted_link_refuses_to_serve_and_the_original_st
     let holder = KeyHolder::acquire(&original.home).unwrap();
     let served = serve_key(&state, &holder, Some(&original.home)).await.unwrap();
     assert_eq!(state::public_key(&served.key), node_public(&original.home));
-    acpmux::cli::mesh_node_key::record_link_home(&original.link, Some(&original.home)).unwrap();
-    assert!(acpmux::cli::mesh_node_key::link_serves_node_key(Some(&original.link), &original.home));
+    cmux_node_key::record_link_home(&original.link, Some(&original.home)).unwrap();
+    assert!(cmux_node_key::link_serves_node_key(Some(&original.link), &original.home));
 }
 
 /// Review F1 at d1e8f0ed: a leave on the copy finds it and removes the machine
@@ -1007,7 +1007,7 @@ async fn a_copy_found_then_left_before_the_link_starts_still_refuses() {
     let copy = adopted_machine().await;
     joined_on_another_box(&copy.home);
     // What `machine leave` does on a copy: the clone check, then the record goes.
-    assert!(acpmux::cli::mesh_node_key::home_copied(&copy.home));
+    assert!(cmux_node_key::home_copied(&copy.home));
     std::fs::remove_file(copy.home.join("machine-credential.json")).unwrap();
     assert!(!copy.link.join(LINK_COPIED).exists(), "the link has not started yet");
     let refused = refused(&copy, Some(&copy.home)).await;
@@ -1031,7 +1031,7 @@ async fn a_link_state_dir_stamped_on_another_box_never_serves() {
     stamped_elsewhere(&copy);
     let refused_now = refused(&copy, Some(&copy.home)).await;
     assert!(refused_now.starts_with("key_adoption.cloned_home:"), "{refused_now}");
-    assert!(acpmux::cli::mesh_node_key::serves_copied_key(&copy.home));
+    assert!(cmux_node_key::serves_copied_key(&copy.home));
     // Never adopted: its own copied key is not served either, under any lock.
     let fresh = machine();
     stamped_elsewhere(&fresh);
@@ -1068,7 +1068,7 @@ async fn an_adopted_link_with_no_stamp_fails_closed() {
 /// nothing either, since the key is provably this box's own.
 #[tokio::test]
 async fn a_rejoin_after_settling_then_a_restart_keeps_the_new_key() {
-    use acpmux::cli::mesh_node_key as node_key;
+    use cmux_node_key as node_key;
     if !box_named() {
         return;
     }
@@ -1077,11 +1077,11 @@ async fn a_rejoin_after_settling_then_a_restart_keeps_the_new_key() {
         let copy = adopted_machine().await;
         let adopted_elsewhere = node_public(&copy.home);
         assert!(
-            copy.link.join(acpmux::cli::mesh_node_key::LINK_ADOPTED_KEY).is_file(),
+            copy.link.join(cmux_node_key::LINK_ADOPTED_KEY).is_file(),
             "the adoption names its key"
         );
         if !named {
-            std::fs::remove_file(copy.link.join(acpmux::cli::mesh_node_key::LINK_ADOPTED_KEY))
+            std::fs::remove_file(copy.link.join(cmux_node_key::LINK_ADOPTED_KEY))
                 .unwrap();
         }
         // The link's state directory came from another box.
@@ -1115,7 +1115,7 @@ async fn a_rejoin_after_settling_then_a_restart_keeps_the_new_key() {
 /// finishes the evidence (the copied key recorded in the home, named in the refusal).
 #[tokio::test]
 async fn a_refusal_kept_without_its_evidence_keeps_acpmux_off_the_key_and_is_finished() {
-    use acpmux::cli::mesh_node_key as node_key;
+    use cmux_node_key as node_key;
     for named in [true, false] {
         let copy = adopted_machine().await;
         let copied = node_public(&copy.home);
@@ -1146,7 +1146,7 @@ async fn a_refusal_kept_without_its_evidence_keeps_acpmux_off_the_key_and_is_fin
 /// refusal, naming that key.
 #[test]
 fn a_start_cut_short_between_the_evidence_and_the_refusal_keeps_acpmux_off_the_key() {
-    use acpmux::cli::mesh_node_key as node_key;
+    use cmux_node_key as node_key;
     if !box_named() {
         return;
     }
@@ -1182,14 +1182,14 @@ fn a_start_cut_short_between_the_evidence_and_the_refusal_keeps_acpmux_off_the_k
 #[tokio::test]
 async fn a_fresh_link_never_adopts_a_copied_node_key() {
     let machine = machine();
-    let copied = acpmux::cli::mesh_node_key::load_or_create_at(&machine.home).unwrap();
-    acpmux::cli::mesh_node_key::record_copied_key(&machine.home).unwrap();
+    let copied = cmux_node_key::load_or_create_at(&machine.home).unwrap();
+    cmux_node_key::record_copied_key(&machine.home).unwrap();
     let refused = refused(&machine, Some(&machine.home)).await;
     assert!(refused.starts_with("key_adoption.cloned_home:"), "{refused}");
     assert!(!machine.link.join(LINK_COPIED).exists(), "the link's own identity is not copied");
     let state = LinkState::open(Some(machine.link.clone())).unwrap();
     assert!(adopted(&state).unwrap().is_none());
-    let fresh = acpmux::cli::mesh_node_key::replace_at(&machine.home).unwrap();
+    let fresh = cmux_node_key::replace_at(&machine.home).unwrap();
     assert_ne!(fresh.public_key, copied.public_key);
     let holder = KeyHolder::acquire(&machine.home).unwrap();
     let served = serve_key(&state, &holder, Some(&machine.home)).await.unwrap();
@@ -1204,14 +1204,14 @@ async fn a_copy_of_a_settled_copy_never_serves_the_settling_machines_key() {
     if !box_named() {
         return;
     }
-    let here = acpmux::cli::mesh_node_key::box_stamp().unwrap();
+    let here = cmux_node_key::box_stamp().unwrap();
     // (record as B left it, which box C is: another one, or this one for B itself)
     for (cloned, on_c) in [(false, true), (true, true), (false, false), (true, false)] {
         let machine = machine();
         let home = &machine.home;
-        acpmux::cli::mesh_node_key::load_or_create_at(home).unwrap();
-        acpmux::cli::mesh_node_key::record_copied_key(home).unwrap();
-        let key_b = acpmux::cli::mesh_node_key::replace_at(home).unwrap().public_key;
+        cmux_node_key::load_or_create_at(home).unwrap();
+        cmux_node_key::record_copied_key(home).unwrap();
+        let key_b = cmux_node_key::replace_at(home).unwrap().public_key;
         let box_b = if on_c { "box-b".to_owned() } else { here.clone() };
         let mut record = serde_json::json!({
             "credential": "cmm_b", "machine_id": "machine_b", "team_id": "team",
@@ -1233,7 +1233,7 @@ async fn a_copy_of_a_settled_copy_never_serves_the_settling_machines_key() {
                 .unwrap();
             std::io::Write::write_all(&mut file, record.to_string().as_bytes()).unwrap();
         }
-        assert!(!acpmux::cli::mesh_node_key::serves_copied_key(home), "the marker names A only");
+        assert!(!cmux_node_key::serves_copied_key(home), "the marker names A only");
         let state = LinkState::open(Some(machine.link.clone())).unwrap();
         let holder = KeyHolder::acquire(home).unwrap();
         let served = serve_key(&state, &holder, Some(home)).await;
@@ -1243,7 +1243,7 @@ async fn a_copy_of_a_settled_copy_never_serves_the_settling_machines_key() {
             };
             assert!(refused.to_string().starts_with("key_adoption.cloned_home:"), "{refused}");
             assert!(adopted(&state).unwrap().is_none(), "C adopted B's key");
-            assert!(acpmux::cli::mesh_node_key::serves_copied_key(home), "C's copy not recorded");
+            assert!(cmux_node_key::serves_copied_key(home), "C's copy not recorded");
         } else {
             let served = served.unwrap();
             assert_eq!(state::public_key(&served.key), key_b, "B serves its own key");
@@ -1260,7 +1260,7 @@ async fn a_pending_rekey_puts_off_the_first_adoption_until_it_is_settled() {
     for promoted in [true, false] {
         let machine = machine();
         let home = &machine.home;
-        let before = acpmux::cli::mesh_node_key::load_or_create_at(home).unwrap().public_key;
+        let before = cmux_node_key::load_or_create_at(home).unwrap().public_key;
         let candidate = [9u8; 32];
         {
             use std::os::unix::fs::OpenOptionsExt as _;
@@ -1280,7 +1280,7 @@ async fn a_pending_rekey_puts_off_the_first_adoption_until_it_is_settled() {
         assert!(adopted(&state).unwrap().is_none());
         assert!(state.has_link_key());
         assert_eq!(node_public(home), before);
-        assert!(acpmux::cli::mesh_node_key::rekey_pending(home), "the candidate went");
+        assert!(cmux_node_key::rekey_pending(home), "the candidate went");
         drop(holder);
         // acpmux settles it (`machine.tunnel` attach): promoted, or dropped as refused.
         if promoted {
@@ -1308,7 +1308,7 @@ async fn a_home_with_a_pending_join_from_another_box_is_never_adopted() {
     use std::os::unix::fs::OpenOptionsExt as _;
     let machine = machine();
     let home = &machine.home;
-    acpmux::cli::mesh_node_key::load_or_create_at(home).unwrap();
+    cmux_node_key::load_or_create_at(home).unwrap();
     let pending = serde_json::json!({"version": 1, "credential": "cmm_x",
         "hub": "https://example.com", "name": "original", "hostname": "original",
         "platform": "linux", "wg_public_key": "k", "prior": null, "host_fingerprint": "another-box"});
@@ -1324,5 +1324,5 @@ async fn a_home_with_a_pending_join_from_another_box_is_never_adopted() {
     assert!(refused.starts_with("key_adoption.cloned_home:"), "{refused}");
     let state = LinkState::open(Some(machine.link.clone())).unwrap();
     assert!(adopted(&state).unwrap().is_none());
-    assert!(acpmux::cli::mesh_node_key::serves_copied_key(home));
+    assert!(cmux_node_key::serves_copied_key(home));
 }

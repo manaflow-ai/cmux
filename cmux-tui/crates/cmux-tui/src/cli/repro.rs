@@ -64,7 +64,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 }
 
 fn masker(text: &str) -> String {
-    acpmux::secret_scan::mask(text)
+    cmux_secret_scan::mask(text)
 }
 
 fn read_capsule(path: &str) -> Result<Capsule, String> {

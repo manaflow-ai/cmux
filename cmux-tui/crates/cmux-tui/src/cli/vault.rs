@@ -366,7 +366,7 @@ impl DeviceStore for OsDeviceStore {
             }
             let text = Zeroizing::new(String::from_utf8_lossy(&raw).into_owned());
             let password = Zeroizing::new(
-                acpmux::config::profiles::parse_security_password(&text)
+                cmux_secret_store::parse_security_password(&text)
                     .ok_or_else(|| "the Keychain item is unreadable".to_owned())?,
             );
             return Ok(Self::decode(&password));
@@ -384,7 +384,7 @@ impl DeviceStore for OsDeviceStore {
             json!({"id": id, "privateKey": cmux_vault_e2e::b64::encode(private_key)}).to_string(),
         );
         if Self::keychain() {
-            let cmd = acpmux::cli::harness_secret::store_item(
+            let cmd = cmux_secret_store::store_item(
                 "macos",
                 &super::cloud_secret::service(),
                 &self.keychain_account(),
@@ -392,7 +392,7 @@ impl DeviceStore for OsDeviceStore {
                 &record,
             )
             .map_err(|_| "the Keychain refused the device key".to_owned())?;
-            return acpmux::cli::harness_secret::run_store(&cmd)
+            return cmux_secret_store::run_store(&cmd)
                 .map_err(|_| "the Keychain refused the device key".to_owned());
         }
         let path = self.file().ok_or_else(|| "no HOME for the device key".to_owned())?;
@@ -554,7 +554,7 @@ pub(super) fn perform(
             print(json!({"epoch": epoch}), format!("Rotated the vault key (epoch {epoch})."));
         }
         Verb::Set { name, scope } => {
-            let value = acpmux::cli::harness_secret::read_value(&name)
+            let value = cmux_secret_store::read_value(&name)
                 .map_err(|_| Failure::new("vault.no_value", "no value was read"))?;
             let revision = vault.set(&name, &scope, value.trim_end_matches(['\n', '\r']))?;
             let synced = vault.sync().map(|rows| rows.len()).unwrap_or(0);

@@ -1,13 +1,13 @@
 //! `cmux-redact`: reads text on stdin and writes it to stdout with known secret shapes masked.
 //!
-//! The matcher is acpmux's `secret_scan::mask` (gitleaks' rule set plus cmux's own), used as a
+//! The matcher is `cmux_secret_scan::mask` (gitleaks' rule set plus cmux's own), used as a
 //! library, so there is a single rule set and no second copy to drift. The text is
 //! handled one line at a time (a transcript is JSONL), so memory stays flat for any size. A line
 //! that is not valid UTF-8 is decoded lossily first: a masker must never pass bytes it could not
 //! read. Exit status is 0 on success and 1 on an I/O error; the output is then incomplete and the
 //! caller must discard it.
 
-use acpmux::secret_scan;
+use cmux_secret_scan as secret_scan;
 use std::io::{self, BufRead, BufWriter, Write};
 use std::process::ExitCode;
 

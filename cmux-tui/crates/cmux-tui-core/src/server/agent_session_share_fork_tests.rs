@@ -9,7 +9,7 @@ fn token() -> String {
 }
 
 fn mask(text: &str) -> String {
-    acpmux::secret_scan::mask(text)
+    cmux_secret_scan::mask(text)
 }
 
 fn record(seq: u64, kind: &str, text: &str) -> Value {

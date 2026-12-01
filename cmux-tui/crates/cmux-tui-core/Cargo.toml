@@ -178,6 +178,8 @@ futures-util.workspace = true
 tar.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
+# The share fork masker the tests install (the CLI installs the same one).
+cmux-secret-scan.workspace = true
 # The SDK's raw client drives the cloud.* operations in server/cloud_api_tests.rs.
 cmux-sdk = { path = "../../bindings/rust", default-features = false }
 # An agent service in the test's process that serves the v2 list (acpmux's `test-support`

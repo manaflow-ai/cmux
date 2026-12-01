@@ -162,6 +162,11 @@ terminput-crossterm.workspace = true
 parking_lot.workspace = true
 sha2.workspace = true
 cmux-vault-e2e.workspace = true
+cmux-secret-scan.workspace = true
+# The machine's WireGuard node key the cmux link adopts (link/key_*.rs).
+cmux-node-key.workspace = true
+# The OS secret store and no-echo prompts (`cmux vault`, `cmux keys`).
+cmux-secret-store.workspace = true
 # `cmux link sync pull` merges a text file both sides changed by line.
 diffy.workspace = true
 uuid.workspace = true

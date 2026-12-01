@@ -1,0 +1,27 @@
+[package]
+name = "cmux-node-key"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "This machine's WireGuard node key (node.wg.key) and the records the cmux link keeps about adopting it; moved out of acpmux's mesh_node_key."
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+cmux-link.workspace = true
+cmux-tui-platform.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+x25519-dalek.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "cmux-secret-scan"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Secret shapes in text (gitleaks' rule set plus cmux's own), found and masked: cmux-redact and the daemon's share fork use it."
+
+[dependencies]
+cmux-embed.workspace = true
+regex.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

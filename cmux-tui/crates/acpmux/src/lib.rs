@@ -321,7 +321,7 @@ pub(crate) mod owner_exit;
 #[cfg(windows)]
 mod owner_only;
 pub mod pairing;
-pub mod parent_watch;
+pub use cmux_process::parent_watch;
 pub mod parse_budget;
 pub mod path_canon;
 pub mod peer;
@@ -405,7 +405,7 @@ pub mod run_elsewhere;
 pub mod sccache_env;
 pub mod schema;
 pub mod secret_mcp;
-pub mod secret_scan;
+pub use cmux_secret_scan as secret_scan;
 pub mod self_command;
 pub mod send_fanout;
 pub mod send_trace;
@@ -466,6 +466,7 @@ mod source_scan_smoke;
 pub mod sr2_cost_labels;
 pub mod sr2_priority;
 pub mod ssh_config_hosts;
+
 pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
 pub(crate) mod ssh_master_sockets;

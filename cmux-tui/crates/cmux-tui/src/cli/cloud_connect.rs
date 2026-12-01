@@ -97,7 +97,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         keychain: &LiveKeychain(&daemon),
         claude_token: &|| capture::claude_setup_token(),
         api_key: &|provider: &str| {
-            acpmux::cli::harness_secret::read_value(&format!("the {provider} API key"))
+            cmux_secret_store::read_value(&format!("the {provider} API key"))
                 .map_err(|error| error.to_string())
         },
     };

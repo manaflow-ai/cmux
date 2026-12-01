@@ -12,7 +12,7 @@
 //!     cmux keys rm NAME                                          (or cmux keys revoke NAME)
 //!
 //! - **Where a value lives.** The OS secret store (the login Keychain on a Mac, the Secret Service
-//!   on Linux), item `key.NAME` of the store the machine vault uses (`acpmux::vault::store`). There
+//!   on Linux), item `key.NAME` of the store the machine vault uses (`cmux_secret_store::store`). There
 //!   is no file or memory fallback: a machine with no OS store refuses. The audit
 //!   (`~/.config/cmux-next/keys.json`, 0600) gets one record per key: its name, purpose, the hosts it is
 //!   for, who stored it and who asked, when it expires, every place a copy was written (`stores`)
@@ -151,14 +151,17 @@ pub(in crate::cli) trait KeyVault {
     fn delete(&self, item: &str) -> Result<(), String>;
 }
 
-/// The machine vault's OS store (`acpmux::vault::store::OsStore`): the login Keychain or the
+/// The machine vault's OS store (`cmux_secret_store::store::OsStore`): the login Keychain or the
 /// Secret Service.
 pub(in crate::cli) struct OsVault;
 
 impl OsVault {
-    fn store() -> Result<acpmux::vault::store::OsStore, String> {
-        use acpmux::vault::store::SecretStore as _;
-        let store = acpmux::vault::store::OsStore;
+    fn store() -> Result<cmux_secret_store::store::OsStore, String> {
+        use cmux_secret_store::store::SecretStore as _;
+        // Items keep the account of the node home they were stored under (acpmux's home).
+        let home = crate::node_home::path()
+            .ok_or_else(|| "cmux keys: no cmux app home to name the OS store items".to_owned())?;
+        let store = cmux_secret_store::store::OsStore::new(home);
         if !store.available() {
             return Err("this machine has no OS secret store (a Mac's login Keychain, or the Secret Service with secret-tool on Linux): cmux keys keeps values nowhere else".into());
         }
@@ -168,17 +171,17 @@ impl OsVault {
 
 impl KeyVault for OsVault {
     fn put(&self, item: &str, value: &str) -> Result<(), String> {
-        use acpmux::vault::store::SecretStore as _;
+        use cmux_secret_store::store::SecretStore as _;
         Self::store()?
             .put(item, value)
             .map_err(|code| format!("the OS secret store refused: {code}"))
     }
     fn get(&self, item: &str) -> Result<Option<Zeroizing<String>>, String> {
-        use acpmux::vault::store::SecretStore as _;
+        use cmux_secret_store::store::SecretStore as _;
         Self::store()?.get(item).map_err(|code| format!("the OS secret store refused: {code}"))
     }
     fn delete(&self, item: &str) -> Result<(), String> {
-        use acpmux::vault::store::SecretStore as _;
+        use cmux_secret_store::store::SecretStore as _;
         Self::store()?.delete(item).map_err(|code| format!("the OS secret store refused: {code}"))
     }
 }

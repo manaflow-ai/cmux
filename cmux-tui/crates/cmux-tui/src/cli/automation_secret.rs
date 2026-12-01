@@ -75,10 +75,10 @@ fn read_value(name: &str, file: Option<&PathBuf>) -> Result<Zeroizing<String>, F
                 // Neither the path nor the contents go into the error (a pasted value could be in either).
                 Failure::Usage(format!("the --secret-file could not be read ({:?})", e.kind()))
             })?;
-            acpmux::cli::harness_secret::read_secret_from(&mut f)
+            cmux_secret_store::read_secret_from(&mut f)
                 .map_err(|e| Failure::Usage(e.to_string()))?
         }
-        None => acpmux::cli::harness_secret::read_value(name)
+        None => cmux_secret_store::read_value(name)
             .map_err(|e| Failure::Usage(e.to_string()))?,
     };
     if value.is_empty() {

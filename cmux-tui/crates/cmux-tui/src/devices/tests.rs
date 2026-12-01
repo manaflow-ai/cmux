@@ -534,7 +534,7 @@ fn tailscale_reports_this_device_and_marks_my_nodes() {
       },
       "User": {"1": {"ID": 1, "LoginName": "lawrence@manaflow.ai"}, "9": {"ID": 9, "LoginName": "tagged-devices"}}
     }"#;
-    let status = acpmux::tailnet::parse_status(raw).expect("parses");
+    let status = crate::tailnet_cli::parse_status(raw).expect("parses");
     let net = TailscaleNetwork::from_status(Ok(status));
     let status = net.status();
     assert_eq!(status.kind, NetworkKind::Tailscale);

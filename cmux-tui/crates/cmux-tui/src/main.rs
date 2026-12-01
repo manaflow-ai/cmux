@@ -29,6 +29,8 @@ mod agent_terminal_identity;
 mod app;
 #[cfg(unix)]
 mod app_identity;
+#[cfg(unix)]
+mod node_home;
 mod attention;
 mod browser_input;
 #[cfg(unix)]
@@ -109,6 +111,8 @@ mod machine_provider_client;
 #[cfg(unix)]
 mod machine_provider_runtime;
 mod machine_runtime;
+mod ssh_config_hosts;
+mod tailnet_cli;
 mod plugin_manager;
 mod process_diagnostics;
 #[cfg(target_os = "linux")]

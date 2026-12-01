@@ -1822,7 +1822,7 @@ fn parent_process_is(_: u32) -> bool {
 
 /// Returns when the process `expected` (our parent at launch) exits. It
 /// waits on a kernel process-exit event (kqueue `NOTE_EXIT`, Linux pidfd,
-/// `acpmux::parent_watch`); it used to re-check `getppid` every 100 ms.
+/// `cmux_process::parent_watch`); it used to re-check `getppid` every 100 ms.
 /// Kernels without pidfd keep the old check as a fallback.
 ///
 /// The kernel wait runs on a detached thread, not tokio's blocking pool: a
@@ -1834,7 +1834,7 @@ async fn wait_for_parent_exit(expected: u32) {
     }
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let waiter = thread::Builder::new().name("cmux-parent-exit".into()).spawn(move || {
-        let _ = sender.send(acpmux::parent_watch::wait_for_parent(expected));
+        let _ = sender.send(cmux_process::parent_watch::wait_for_parent(expected));
     });
     if waiter.is_ok() && matches!(receiver.await, Ok(Ok(()))) {
         return;

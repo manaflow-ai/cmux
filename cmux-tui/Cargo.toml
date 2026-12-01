@@ -256,6 +256,9 @@ members = [
     "crates/cmux-embed",
     "crates/cmux-embed-macros",
     "crates/cmux-redact",
+    "crates/cmux-secret-scan",
+    "crates/cmux-node-key",
+    "crates/cmux-secret-store",
     "crates/cmux-repro",
     "crates/cmux-rollout",
 ]
@@ -614,6 +617,9 @@ cmux-json = { path = "crates/cmux-json" }
 cmux-browser-grants = { path = "crates/cmux-browser-grants" }
 cmux-intent = { path = "crates/cmux-intent" }
 cmux-embed = { path = "crates/cmux-embed" }
+cmux-secret-scan = { path = "crates/cmux-secret-scan" }
+cmux-node-key = { path = "crates/cmux-node-key" }
+cmux-secret-store = { path = "crates/cmux-secret-store" }
 cmux-local-url = { path = "crates/cmux-local-url" }
 cmux-journal = { path = "crates/cmux-journal" }
 cmux-kitty-media = { path = "crates/cmux-kitty-media" }

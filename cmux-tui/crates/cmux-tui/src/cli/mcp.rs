@@ -712,7 +712,7 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
             // reason instead of a closed connection; no cmux tool runs (`off`).
             eprintln!("cmux: {message}");
             let _ = crate::restore_default_termination_signals();
-            acpmux::parent_watch::exit_with_parent();
+            cmux_process::parent_watch::exit_with_parent();
             let output = watch::Output::new(io::stdout());
             return off::Off::new(message).run(io::stdin().lock(), &output);
         }
@@ -722,7 +722,7 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     }
     // Closed stdin, SIGTERM (not hidden by the blocking read) or the client's death end it.
     let _ = crate::restore_default_termination_signals();
-    acpmux::parent_watch::exit_with_parent();
+    cmux_process::parent_watch::exit_with_parent();
     let output = watch::Output::new(io::stdout());
     if !computer_use_only {
         watch::spawn(global.clone(), output.clone());

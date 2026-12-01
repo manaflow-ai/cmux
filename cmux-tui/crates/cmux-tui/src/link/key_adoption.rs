@@ -15,7 +15,7 @@
 //! add` lands either before the commit (and is told) or after it, when `link
 //! show` already names the node key. Each step is safe to be killed after:
 //!
-//! 1. The node key exists (`acpmux::cli::mesh_node_key::load_or_create_held`:
+//! 1. The node key exists (`cmux_node_key::load_or_create_held`:
 //!    a synced temporary file linked into place).
 //! 2. Commit: [`MARKER`] names where the node key is, the link key it
 //!    retires, the paired peers still to tell, and when the retired key is
@@ -68,7 +68,7 @@ pub(super) const MARKER: &str = "key-adopted.json";
 
 /// The kept refusal of a link whose acpmux home was copied from another
 /// machine ([`refuse_copied`]).
-pub(super) const LINK_COPIED: &str = acpmux::cli::mesh_node_key::LINK_COPIED;
+pub(super) const LINK_COPIED: &str = cmux_node_key::LINK_COPIED;
 
 /// How long the retired key still answers peers that were not told.
 pub(super) const RETIRED_KEY_KEPT_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60);
@@ -257,7 +257,7 @@ pub(super) async fn serve_key(
 /// ([`LINK_COPIED`]): a new join of the home does not make the link's copied
 /// pairings this machine's.
 fn refuse_copied(state: &LinkState, acpmux_home: Option<&Path>) -> anyhow::Result<()> {
-    use acpmux::cli::mesh_node_key as node_key;
+    use cmux_node_key as node_key;
     if state.config()?.server_identity.is_some() {
         return Ok(());
     }
@@ -341,12 +341,12 @@ pub(super) fn stamp_once(state: &LinkState) -> io::Result<()> {
     if path.symlink_metadata().is_ok() {
         return Ok(());
     }
-    let record = serde_json::json!({ "fingerprint": acpmux::cli::mesh_node_key::box_stamp() });
+    let record = serde_json::json!({ "fingerprint": cmux_node_key::box_stamp() });
     state::write_private_synced(&path, record.to_string().as_bytes())
 }
 
 fn name_adopted_key(state: &LinkState, public: &[u8; 32]) -> anyhow::Result<()> {
-    use acpmux::cli::mesh_node_key as node_key;
+    use cmux_node_key as node_key;
     if node_key::link_adopted_key(state.dir()).as_ref() == Some(public) {
         return Ok(());
     }
@@ -364,7 +364,7 @@ fn name_adopted_key(state: &LinkState, public: &[u8; 32]) -> anyhow::Result<()> 
 /// link adopted by an older build names none: the key in place is named unless it is provably
 /// this box's own (`mesh_node_key::node_key_own_here`).
 fn copied_key(state: &LinkState, home: &Path) -> Option<[u8; 32]> {
-    use acpmux::cli::mesh_node_key as node_key;
+    use cmux_node_key as node_key;
     node_key::link_adopted_key(state.dir())
         .or_else(|| node_key::public_key_at(home).filter(|_| !node_key::node_key_own_here(home)))
 }
@@ -384,7 +384,7 @@ fn keep_copied(state: &LinkState, home: &Path) -> anyhow::Error {
 }
 
 fn keep_copied_evidence(state: &LinkState, home: &Path) -> anyhow::Result<()> {
-    use acpmux::cli::mesh_node_key as node_key;
+    use cmux_node_key as node_key;
     let key = copied_key(state, home);
     node_key::remember_link_dir(home, state.dir()).context("list this link in the home")?;
     if let Some(key) = &key {
@@ -454,7 +454,7 @@ fn adopt(state: &LinkState, holder: &KeyHolder) -> anyhow::Result<ServeKey> {
     let earlier = adopted(state)?;
     if earlier.is_some() {
         node_key_kept(holder.dir())?;
-    } else if acpmux::cli::mesh_node_key::rekey_pending(holder.dir()) {
+    } else if cmux_node_key::rekey_pending(holder.dir()) {
         // A rotation whose answer was lost: the platform may hold the candidate, not the key
         // in place. The first adoption waits until acpmux finishes or drops it (its next
         // attach, with this link stopped); this link serves its own key meanwhile. Asked under
@@ -466,7 +466,7 @@ fn adopt(state: &LinkState, holder: &KeyHolder) -> anyhow::Result<ServeKey> {
         );
         return Ok(ServeKey { key: state.private_key(holder)?, retiring: None });
     }
-    let (_, node) = acpmux::cli::mesh_node_key::load_or_create_held(holder.dir(), holder)
+    let (_, node) = cmux_node_key::load_or_create_held(holder.dir(), holder)
         .context("the node key this link adopts")?;
     finished(Step::NodeKey);
     let node_public = state::public_key(&node);
