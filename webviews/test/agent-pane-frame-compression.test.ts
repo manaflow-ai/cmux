@@ -22,7 +22,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const MIN_BYTES = 16 << 10;
 
 /// Record `seq` (1-based) of a chat of two-record turns: a question and its answer.
-function recordAt(seq: number) {
+function recordAt(seq: number, detail = "") {
   const turn = Math.floor((seq - 1) / 2);
   const base = { sessionId: CHAT, seq, at: START + turn * 3_000 };
   if ((seq - 1) % 2 === 0) return { ...base, dir: "mux", kind: "user_message", msg: { text: `Question ${turn}` } };
@@ -34,7 +34,7 @@ function recordAt(seq: number) {
       method: "session/update",
       params: {
         sessionId: "agent-1",
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Answer ${turn}: green.` } },
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Answer ${turn}: green.${detail}` } },
       },
     },
   };
@@ -42,7 +42,16 @@ function recordAt(seq: number) {
 
 /// A stand-in acpmux for one chat of `records` records that compresses as acpmux does: once the
 /// connection's `initialize` lists `zlib`, every message of `MIN_BYTES` or more goes as Binary.
-function daemon(records: number, options: { closeAfterAttach?: boolean } = {}) {
+/// With `longNewest`, the newest answer runs past `MIN_BYTES` on its own: the open's first attach page is a
+/// screenful within `maxBytes` (#64821), and only a record past it (a page holds one at least) still makes
+/// that reply one acpmux compresses.
+function daemon(
+  records: number,
+  local: boolean,
+  options: { closeAfterAttach?: boolean; longNewest?: boolean } = {},
+) {
+  const at = (seq: number) =>
+    recordAt(seq, options.longNewest && seq === records ? " The retry path holds.".repeat(1_000) : "");
   const seen = { offered: undefined as unknown, binary: 0, textBytes: 0, binaryBytes: 0, opens: 0 };
   const session = {
     sessionId: CHAT,
@@ -55,10 +64,19 @@ function daemon(records: number, options: { closeAfterAttach?: boolean } = {}) {
     updatedAt: START,
     lastSeq: records,
   };
-  const page = (before: number, limit: number) => {
-    const from = Math.max(1, before - limit);
+  // As acpmux pages: the newest `limit` records before `before`, as many as fit `maxBytes` (one at least).
+  const page = (before: number, limit: number, maxBytes = Infinity) => {
     const events: unknown[] = [];
-    for (let seq = from; seq < before; seq += 1) events.push(recordAt(seq));
+    let bytes = 0;
+    let from = before;
+    while (from > 1 && events.length < limit) {
+      const record = at(from - 1);
+      const size = JSON.stringify(record).length;
+      if (events.length > 0 && bytes + size > maxBytes) break;
+      bytes += size;
+      events.unshift(record);
+      from -= 1;
+    }
     return { events, hasMore: from > 1 };
   };
   let compress = false;
@@ -69,12 +87,25 @@ function daemon(records: number, options: { closeAfterAttach?: boolean } = {}) {
         compress = Array.isArray(seen.offered) && seen.offered.includes("zlib");
         return {
           protocolVersion: 1,
-          _meta: { acpmux: { extensions: [], operations: [], ...(compress ? { compression: "zlib" } : {}) } },
+          // The origin acpmux names for the peer: the attach sent with initialize (#55175) guessed it from
+          // the endpoint, and holds only when they agree.
+          _meta: {
+            acpmux: {
+              origin: local ? "local" : "remote",
+              extensions: [],
+              operations: [],
+              ...(compress ? { compression: "zlib" } : {}),
+            },
+          },
         };
       case "_acpmux/watch":
         return { sessions: [session] };
       case "_acpmux/attach":
-        return { session, lastSeq: records, ...page(records + 1, Number(params?.limit ?? 400)) };
+        return {
+          session,
+          lastSeq: records,
+          ...page(records + 1, Number(params?.limit ?? 400), Number(params?.maxBytes ?? Infinity)),
+        };
       case "_acpmux/events":
         if (params?.beforeSeq === undefined || params?.promptIndex === true)
           return { events: [], hasMore: false, lastSeq: records };
@@ -122,8 +153,13 @@ function daemon(records: number, options: { closeAfterAttach?: boolean } = {}) {
   return { open, seen };
 }
 
-async function openChat(endpoint: string, records = 4_000, options: { closeAfterAttach?: boolean } = {}) {
-  const fake = daemon(records, options);
+async function openChat(
+  endpoint: string,
+  records = 4_000,
+  options: { closeAfterAttach?: boolean; longNewest?: boolean } = {},
+) {
+  const host = new URL(endpoint).hostname;
+  const fake = daemon(records, host === "localhost" || host === "[::1]" || host.startsWith("127."), options);
   let rows = "";
   let connectError: unknown;
   const client = await AcpmuxDirectClient.connect(
@@ -170,11 +206,11 @@ test("inflateFrame reads acpmux's zlib stream through the browser's own decoder"
 
 test("a compressed reply that fully arrived is read even when the socket closes while it inflates", async () => {
   // The same drop on an uncompressed (Text) reply: the reply is read before the close.
-  const text = await openChat("ws://127.0.0.1:7777/", 4_000, { closeAfterAttach: true });
+  const text = await openChat("ws://127.0.0.1:7777/", 4_000, { closeAfterAttach: true, longNewest: true });
   expect(text.seen.binary).toBe(0);
   expect(text.rows).toContain("Answer 1999: green.");
   // A compressed reply is still inflating when the close comes; the chat draws the same rows.
-  const zlib = await openChat("wss://box.example.net/app/ws", 4_000, { closeAfterAttach: true });
+  const zlib = await openChat("wss://box.example.net/app/ws", 4_000, { closeAfterAttach: true, longNewest: true });
   expect(zlib.seen.binary).toBe(1);
   expect(zlib.rows).toContain("Answer 1999: green.");
   expect(zlib.rows).toBe(text.rows);

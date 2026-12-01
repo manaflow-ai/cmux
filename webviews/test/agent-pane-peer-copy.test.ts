@@ -428,9 +428,12 @@ class Daemon {
       return this.reply(message.id, { result: { events, hasMore: false, lastSeq: seq } });
     }
     if (message.method === "_acpmux/events" && p.beforeSeq !== undefined) {
-      // An older page: the newest records before `beforeSeq`, as many as the limit takes.
+      // An older page: the newest records before `beforeSeq` (and after `afterSeq`), as many as the
+      // limit takes. A read for a turn's end (#69264 `wholeEndedTurn`) names those kinds: only they come.
       const before = Number(p.beforeSeq);
-      const older = this.log.filter((r) => r.seq < before);
+      const after = Number(p.afterSeq ?? -1);
+      const ends = Array.isArray(p.kinds) && p.kinds.includes("turn_end") ? new Set<unknown>(p.kinds) : undefined;
+      const older = this.log.filter((r) => r.seq < before && r.seq > after && (!ends || ends.has(r.kind)));
       const events = older.slice(-Number(p.limit ?? 400));
       return this.reply(message.id, {
         result: {

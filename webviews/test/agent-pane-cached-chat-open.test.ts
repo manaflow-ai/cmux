@@ -266,7 +266,9 @@ const paneOn = async (daemon: Daemon) => {
     {
       protocolVersion: 1,
       transport: "acpmux-websocket",
-      endpoint: "ws://cached.invalid/",
+      // A loopback socket, as this daemon's `origin: "local"` says: the attach sent with initialize
+      // (#55175, 0-RTT open) guesses the origin from the endpoint, and a miss asks the attach again.
+      endpoint: "ws://127.0.0.1:7777/",
       token: "t",
       sessionId: daemon.sessionA,
     },
