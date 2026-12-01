@@ -20,20 +20,9 @@ import { intl } from "../../ui/intl";
 import type { Strings } from "../shared/i18n";
 import { isRunning, type BoardFilter, type BoardRow, type BoardTotals, type Owner } from "./model";
 import type { BoardStore, RowView } from "./store";
-
-/** One row's height in CSS pixels (styles.css `--board-row`). */
-export const ROW_HEIGHT = 52;
-/** Rows rendered above and below the viewport. */
-export const OVERSCAN = 8;
-
-/** The rows a viewport shows: [first, end). */
-export function windowOf(scrollTop: number, viewport: number, count: number): [number, number] {
-  // A scroll offset past the end (the list just got shorter) shows the last screen.
-  const top = Math.max(0, Math.min(scrollTop, count * ROW_HEIGHT - viewport));
-  const first = Math.max(0, Math.floor(top / ROW_HEIGHT) - OVERSCAN);
-  const end = Math.min(count, Math.ceil((top + viewport) / ROW_HEIGHT) + OVERSCAN);
-  return [first, Math.max(first, end)];
-}
+import { doingText, OVERSCAN, ROW_HEIGHT, windowOf } from "./rows";
+import { Button } from "../../ui/Button";
+import { Tooltip } from "../../ui/Tooltip";
 
 const FILTERS: BoardFilter[] = ["all", "running", "waiting", "unowned"];
 
@@ -54,9 +43,9 @@ export function BoardPage({
   const { t, format } = strings;
   const money = useMoney(strings.language);
   const back = onBack && (
-    <button type="button" className="board-button board-back" onClick={onBack}>
+    <Button bare type="button" className="board-button board-back" onClick={onBack}>
       {t("board.back")}
-    </button>
+    </Button>
   );
 
   if (state.unavailable)
@@ -76,7 +65,8 @@ export function BoardPage({
         <div className="board-controls">
           <fieldset className="board-filters" aria-label={t("board.filter.label")}>
             {FILTERS.map((filter) => (
-              <button
+              <Button
+                bare
                 key={filter}
                 type="button"
                 aria-pressed={state.filter === filter}
@@ -84,7 +74,7 @@ export function BoardPage({
                 onClick={() => store.setFilter(filter)}
               >
                 {t(`board.filter.${filter}`)}
-              </button>
+              </Button>
             ))}
           </fieldset>
           <input
@@ -106,9 +96,9 @@ export function BoardPage({
       {state.failure && (
         <div className="board-notice" role="alert">
           <span>{format("board.failed", state.failure)}</span>
-          <button type="button" className="board-button" onClick={() => void store.refresh()}>
+          <Button bare type="button" className="board-button" onClick={() => void store.refresh()}>
             {t("board.retry")}
-          </button>
+          </Button>
         </div>
       )}
       <div className="board-columns" aria-hidden="true">
@@ -263,15 +253,17 @@ function RowBody({
       style={{ transform: `translateY(${index * ROW_HEIGHT}px)` }}
     >
       <div className="board-cell board-machine">
-        <span className="board-name" id={nameId} title={row.title}>
-          {row.title}
-        </span>
+        <Tooltip label={row.title}>
+          <span className="board-name" id={nameId}>
+            {row.title}
+          </span>
+        </Tooltip>
         <span className="board-sub">
           <OwnerText owner={row.owner} strings={strings} />
           {row.origin && (
-            <span className="board-origin" title={row.origin.label}>
-              {row.origin.label}
-            </span>
+            <Tooltip label={row.origin.label}>
+              <span className="board-origin">{row.origin.label}</span>
+            </Tooltip>
           )}
         </span>
       </div>
@@ -287,24 +279,26 @@ function RowBody({
         )}
       </div>
       <div className="board-cell board-num">
-        <span title={row.costUsd === null ? t("board.cost.unknown") : undefined}>
-          {row.costUsd === null ? "—" : money.total(row.costUsd)}
-        </span>
+        <Tooltip label={t("board.cost.unknown")} disabled={row.costUsd !== null}>
+          <span>{row.costUsd === null ? "—" : money.total(row.costUsd)}</span>
+        </Tooltip>
         <span className="board-sub">
           {running && row.hourlyUsd !== null ? strings.format("board.rate", money.rate(row.hourlyUsd)) : ""}
         </span>
       </div>
       <div className="board-cell board-actions">
-        <button
+        <Button
+          bare
           type="button"
           className="board-button"
           aria-describedby={nameId}
           onClick={() => void store.openMachine(row.id)}
         >
           {t("board.open")}
-        </button>
+        </Button>
         {(running || stopping) && (
-          <button
+          <Button
+            bare
             type="button"
             className="board-button danger"
             aria-describedby={nameId}
@@ -312,7 +306,7 @@ function RowBody({
             onClick={() => void store.stopMachine(row.id)}
           >
             {stopping ? t("board.stopping") : t("board.stop")}
-          </button>
+          </Button>
         )}
       </div>
     </li>
@@ -326,15 +320,15 @@ function OwnerText({ owner, strings }: { owner: Owner; strings: Strings }) {
       return <span className="board-owner">{t("board.owner.you")}</span>;
     case "member":
       return (
-        <span className="board-owner" title={owner.name}>
-          {owner.name}
-        </span>
+        <Tooltip label={owner.name}>
+          <span className="board-owner">{owner.name}</span>
+        </Tooltip>
       );
     case "unknown":
       return (
-        <span className="board-owner attention" title={owner.user}>
-          {strings.format("board.owner.notMember", owner.user)}
-        </span>
+        <Tooltip label={owner.user}>
+          <span className="board-owner attention">{strings.format("board.owner.notMember", owner.user)}</span>
+        </Tooltip>
       );
     case "none":
       return <span className="board-owner attention">{t("board.owner.none")}</span>;
@@ -342,17 +336,6 @@ function OwnerText({ owner, strings }: { owner: Owner; strings: Strings }) {
 }
 
 const KNOWN_ACTIONS = new Set(["create", "pause", "resume", "snapshot", "fork", "delete", "open", "restore"]);
-
-/** What the machine is doing: its first agent's state and task, else the machine's state. */
-export function doingText(row: BoardRow, strings: Strings): string {
-  const session = row.sessions[0];
-  if (session && isRunning(row.state)) {
-    const state = strings.t(`board.session.${session.state}`);
-    return session.title ? `${state} · ${session.agent} · ${session.title}` : `${state} · ${session.agent}`;
-  }
-  if (row.error) return `${strings.t("board.state.failed")} · ${row.error}`;
-  return strings.t(`board.state.${row.state}`);
-}
 
 function lastText(row: BoardRow, strings: Strings): string {
   if (!row.last) return "";

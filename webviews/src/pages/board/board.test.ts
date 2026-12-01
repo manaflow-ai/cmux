@@ -4,7 +4,7 @@ import { MockBoardProvider } from "./mockProvider";
 import { addToTotals, compareRows, emptyTotals, joinRows, ownerOf, saneUsd, type BoardTotals } from "./model";
 import { BoardStore } from "./store";
 import type { BoardSnapshot, TeamMachine } from "./types";
-import { OVERSCAN, ROW_HEIGHT, windowOf } from "./BoardPage";
+import { OVERSCAN, ROW_HEIGHT, windowOf } from "./rows";
 
 const machine = (id: string, extra: Partial<TeamMachine> = {}): TeamMachine => ({
   id,
