@@ -11,6 +11,7 @@ import CmuxNextDaemonService
 import CmuxNextFocus
 import CmuxNextLayout
 import CmuxNextSettings
+import CmuxNextTabs
 import CmuxNextWakeups
 
 /// Opens what the person opened from a pane where ``LinkOpenPlacement`` says
@@ -242,8 +243,7 @@ final class LinkOpener {
             let (pane, shown) = (found.pane, found.tab)
             // As for a new tab clicked open there: its close, emptying that pane, gives the focus back.
             returnFocus(of: shown.surface, to: from.layoutPaneID, in: content)
-            pane.select(StripTabID(shown.id))
-            pane.focusContent()
+            pane.select(StripTabID(shown.id)); pane.focusContent()
             return true
         }
         if CloudFrontedChats.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true }

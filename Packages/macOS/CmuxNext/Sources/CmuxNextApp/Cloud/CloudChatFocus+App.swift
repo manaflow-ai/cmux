@@ -82,7 +82,7 @@ extension CloudFrontedChats {
 }
 
 extension NewTabPage {
-    static func opensOnCloud(_ request: AgentPaneOpenTab, chat: AgentTabKey, in pane: PaneController? = nil, services: AppServices, close: @MainActor () -> Void) -> Bool {
+    static func opensOnCloud(_ request: AgentPaneOpenTab, chat: AgentTabKey, in pane: PaneController? = nil, services: AppServices, close: @escaping @MainActor () -> Void) -> Bool {
         guard MacScreenPages.pairingLinkRefusal(for: request.text) == nil, let pick = CloudChatFocus.pick(terminal: request.kind == .terminal, browser: request.kind == .browser, text: request.text, run: request.run, keep: request.keep, picked: request.picked) else { return false }
         switch pick {
         case .terminal(let typing): return CloudFrontedChats.openOnCloud(.terminal, chat: chat, in: pane, typing: typing, onOpened: close, services: services)
