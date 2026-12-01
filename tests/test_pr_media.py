@@ -1033,7 +1033,7 @@ class ApiFallbackUploadTests(unittest.TestCase):
                 code = MODULE.main(["--pr", "7", *map(str, shots)], runner=FakeGh())
         self.assertEqual(code, 0, out.getvalue())
         self.assertEqual(len(origin.api.calls), 4, [call["query"][:60] for call in origin.api.calls])
-        self.assertEqual(len(origin.files()), 12)
+        self.assertEqual(len([path for path in origin.files() if path.startswith("7/")]), 12)
 
     def test_a_lost_race_reads_the_new_tip_and_its_paths_again(self):
         origin = self.unreachable()
@@ -1101,8 +1101,8 @@ class ApiFallbackUploadTests(unittest.TestCase):
         real_tip = api.tip
         raced = []
 
-        def tip():
-            seen = real_tip()
+        def tip(fresh=False):
+            seen = real_tip(fresh=fresh)
             if not raced:
                 raced.append(seen)
                 origin.write({"9/other.png": b"theirs"})
