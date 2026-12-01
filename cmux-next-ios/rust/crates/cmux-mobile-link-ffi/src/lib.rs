@@ -2923,6 +2923,8 @@ fn dial_options(request: &ConnectRequest, ice_servers: Vec<IceServer>, timeline:
             require_proxy: simulated.proxy_only,
             ..Default::default()
         },
+        // What this network taught an earlier dial about UDP (dial/udp_memory.rs).
+        remember_udp: true,
         video_lane: request.video_lane,
         webrtc_media: request.webrtc_media,
         ultra: request.ultra,
