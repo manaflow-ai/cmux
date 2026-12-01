@@ -34,7 +34,9 @@ function rowRenders(elements: () => Iterable<Element>) {
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
+const { ArtBrowser } = await import("./components/ArtBrowser");
+const { MachinesSection } = await import("./components/HostSections");
 
 const activity = (count: number, from = 0) =>
   Array.from({ length: count }, (_, index) => ({
@@ -44,7 +46,7 @@ const activity = (count: number, from = 0) =>
   }));
 
 test("device activity: a host change, a Remove click and a new line draw no line already shown again", async () => {
-  const page = await renderPage({ path: "/settings/machines" });
+  const page = await renderCard(<MachinesSection title="Machines" />);
   const host = () => page.provider.host;
   await act(async () =>
     page.provider.setHost({ ...host(), devices: { ...host().devices!, activity: activity(8, 1) } }),
@@ -88,11 +90,7 @@ const works: MuseumArtResult[] = Array.from({ length: 36 }, (_, index) => ({
 }));
 
 test("Browse More Art: typing and a search answering the same works draw no tile again", async () => {
-  const page = await renderPage({ path: "/settings/personalization?part=background", mock: { museumArt: works } });
-  const open = Array.from(page.container.querySelectorAll<HTMLButtonElement>('[data-card="backdrop"] button')).find(
-    (button) => button.hasAttribute("aria-expanded"),
-  )!;
-  await act(async () => open.click());
+  const page = await renderCard(<ArtBrowser onClose={() => undefined} />, { mock: { museumArt: works } });
   const browser = page.container.querySelector<HTMLElement>('[data-card="art-browser"]')!;
   const field = browser.querySelector<HTMLInputElement>('input[type="search"]')!;
   const type = async (value: string) => {

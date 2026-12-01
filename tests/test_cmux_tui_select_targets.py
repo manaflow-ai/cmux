@@ -30,7 +30,7 @@ LINUX_RUNNER_EXPR = (
 LINUX_FAT_RUNNER_EXPR = (
     "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
     "inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && "
-    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || 'cmux-gcp-build-jit-x64') || '' }}"
+    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}"
 )
 INPUT_ENV = {
     "target_set": "TARGET_SET", "package_npm": "PACKAGE_NPM", "package_pypi": "PACKAGE_PYPI",
