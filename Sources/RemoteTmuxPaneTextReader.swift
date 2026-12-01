@@ -13,7 +13,7 @@ import Foundation
 /// then see a row twice or miss one at a chunk edge, and the oldest chunk reads at most
 /// ``RemoteTmuxPaneHistoryPlan/growthRows`` rows past the history planned; it never
 /// reads past the pane's history. When more rows than that arrived, older history went
-/// unread and the text is marked truncated.
+/// unread and the text is marked truncated, as it is when that history size can't be read.
 @MainActor
 struct RemoteTmuxPaneTextReader {
     /// Sends one command and returns its reply.
@@ -81,6 +81,9 @@ struct RemoteTmuxPaneTextReader {
             let reply = await query(RemoteTmuxControlConnection.paneHistoryShapeQueryCommand(paneId: paneId))
             if let line = reply.lines?.first, let now = RemoteTmuxPaneHistoryShape(reply: line) {
                 outgrewPlan = plan.oldestChunkMayHaveMissedRows(historySize: now.historySize)
+            } else {
+                // Without the size there is no telling whether older rows went unread.
+                outgrewPlan = true
             }
         }
         // A cancel during the last query has no later check to meet. The caller drops a
