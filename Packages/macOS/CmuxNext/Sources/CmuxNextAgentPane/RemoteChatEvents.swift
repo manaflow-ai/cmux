@@ -31,25 +31,60 @@ public final class RemoteChatEvents {
     /// Each peer's last pushed state, for the paint's `link`. Peers are few (enrolled machines).
     public private(set) var links: [String: String] = [:]
 
+    /// Chats that drew live before the lane list named their machine, with the time they drew, newest last. A
+    /// chat opened by `cmux agent open-tab` can paint before the app's lane list has it; the paint is published
+    /// once its machine is known instead of being dropped (cmuxterm-hq goal remote-reconnect-fast: runs
+    /// 46476199345 and 46559857108 read no paint within 15 s, while other runs read one in 0.7 to 2.2 s). A chat
+    /// on this Mac never gets a machine, so only the last few are kept.
+    private var waitingForPeer: [(session: String, atMs: JSONValue)] = []
+    /// Chats published from ``waitingForPeer``: the pane's next paint of one of them records it without a second event.
+    private var publishedWhileWaiting: Set<String> = []
+    private static let waitingLimit = 8
+
     public init() {}
 
     public func linkChanged(peer: String?, state: String?) {
         guard let peer, !peer.isEmpty, let state, !state.isEmpty else { return }
         links[peer] = state
         publish(Self.linkEvent, ["peer": .string(peer), "state": .string(state), "at_ms": atMilliseconds])
+        publishWaiting()
     }
 
     /// A pane drew `session` live (its settled view, or its attach answered); `last` is the session its previous paint published for. Publishes
     /// only the first settled paint of each chat a pane shows (the page reports one on every settled draw), so a
-    /// probe timing from it never reads a repaint. Returns the session the pane remembers.
+    /// probe timing from it never reads a repaint. Returns the session the pane remembers: still `last` while the
+    /// chat's machine is unknown, so its next paint asks again.
     public func livePainted(session: String?, last: String?) -> String? {
         guard let session, session != last else { return last }
-        guard let peer = peerOf(session), !peer.isEmpty else { return session }
+        if publishedWhileWaiting.remove(session) != nil { return session }
+        guard let peer = peerOf(session), !peer.isEmpty else {
+            if !waitingForPeer.contains(where: { $0.session == session }) {
+                waitingForPeer.append((session, atMilliseconds))
+                if waitingForPeer.count > Self.waitingLimit { waitingForPeer.removeFirst() }
+            }
+            return last
+        }
+        let waited = waitingForPeer.firstIndex { $0.session == session }.map { waitingForPeer.remove(at: $0).atMs }
+        publishPaint(session: session, peer: peer, atMs: waited ?? atMilliseconds)
+        return session
+    }
+
+    /// Publishes the paints of waiting chats whose machine the lane list now names, at the time they drew.
+    public func publishWaiting() {
+        guard !waitingForPeer.isEmpty else { return }
+        waitingForPeer.removeAll { waiting in
+            guard let peer = peerOf(waiting.session), !peer.isEmpty else { return false }
+            publishPaint(session: waiting.session, peer: peer, atMs: waiting.atMs)
+            publishedWhileWaiting.insert(waiting.session)
+            return true
+        }
+    }
+
+    private func publishPaint(session: String, peer: String, atMs: JSONValue) {
         publish(Self.livePaintEvent, [
             "session": .string(session), "peer": .string(peer),
-            "link": links[peer].map(JSONValue.string) ?? .null, "at_ms": atMilliseconds,
+            "link": links[peer].map(JSONValue.string) ?? .null, "at_ms": atMs,
         ])
-        return session
     }
 
     private var atMilliseconds: JSONValue { .number((now().timeIntervalSince1970 * 1000).rounded()) }
