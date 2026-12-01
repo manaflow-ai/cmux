@@ -446,6 +446,10 @@ pub enum Command {
     /// stdout (`placement/sub_fork_run.rs`; the parent's runner starts it over ssh).
     #[command(name = "sub-fork-job", hide = true)]
     SubForkJob,
+    /// Merge-back from a fork to its parent on a checkout, no daemon: `base`, `pack`, `apply`
+    /// (RFD 0168 row 7, `cli/fork_merge.rs`); the staging run drives it over ssh.
+    #[command(name = "fork-merge", hide = true)]
+    ForkMerge(crate::cli::fork_merge::ForkMergeArgs),
     /// A run-elsewhere task's runner for a Cloud or AutoCloud machine: writes the run's script
     /// there and runs it, both over the hub carrier (`cli/run_elsewhere_carrier.rs`).
     #[command(name = "run-elsewhere-carrier", hide = true)]
@@ -655,6 +659,12 @@ pub enum Command {
         /// 60 for an FYI (a block or a question wakes it at once). This only tightens that.
         #[arg(long, value_name = "DURATION", value_parser = crate::prompt_class::parse_within)]
         within: Option<u64>,
+        /// Send the same text to more than 8 sessions on other machines from outside any chat
+        /// on purpose. Without it, a script's ninth such send of one text in 10 minutes is
+        /// refused: that is a loop over `acpmux ls --json`, which lists every machine, when
+        /// `--machine local` was meant (`server/script_fanout.rs`). `--tag` sends pass it.
+        #[arg(long)]
+        fanout_ok: bool,
     },
     /// Team-scoped durable messages. Needs a team hub (`meshRelay`); on there by default.
     #[command(aliases = aliases::INBOX)]
@@ -1012,15 +1022,7 @@ pub enum Command {
     /// A Cloud machine: make the reserved folder of its first home chat and warm an agent in it
     /// (`hub/pool/reserved.rs`). The Cloud app runs it right after keying a spare machine.
     #[command(name = "warm-home", hide = true)]
-    WarmHome {
-        /// Answer once the agent is ready, not when it starts.
-        #[arg(long)]
-        wait: bool,
-        /// A harness and model the person set up, `HARNESS[:MODEL]`, warmed beside the default
-        /// (personal spares; repeat for each, at most 4).
-        #[arg(long = "shape", value_name = "HARNESS[:MODEL]")]
-        shapes: Vec<String>,
-    },
+    WarmHome(crate::cli::warm_home::WarmHomeArgs),
     /// The harnesses and models this machine's person used in the last week (newest first, at
     /// most 4), as `warm-home --shape` takes them: the Cloud app reads them on the Mac and warms
     /// a spare of each on the person's Cloud machine.
