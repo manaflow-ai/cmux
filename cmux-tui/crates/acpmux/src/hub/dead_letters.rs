@@ -99,7 +99,7 @@ fn other_blocks(d: &Delivery) -> Option<Value> {
             b
         })
         .collect();
-    (!blocks.is_empty()).then(|| Value::Array(blocks))
+    (!blocks.is_empty()).then_some(Value::Array(blocks))
 }
 
 /// The dead letter's line for `d`: the whole message, never a cut of it.
@@ -267,6 +267,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "dead_letters_tests.rs"]
 mod tests;

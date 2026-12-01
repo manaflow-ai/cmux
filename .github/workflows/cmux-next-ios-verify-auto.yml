@@ -28,7 +28,8 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && format('cmux ios veri
 # a day (12% of all), most of it on heads a newer push replaced before land read a record there. Leo, 2026-11-21:
 # "de facto, im asking for 99% fewer minutes of ci time, period." vars.CI_IOS_VERIFY_AT_LAND=0 (or
 # CI_HEAVY_AT_LAND=0) requests one on every opened and synchronize head again, and no label event does.
-# A newer request's run cancels the older one's (the fleet steps keep their own per-head keys,
+# A newer head's request cancels the older head's run; a request at a head already queued or running is not
+# dispatched again, so a land retry's ready-to-land pulse leaves it to finish (the fleet steps keep their own per-head keys,
 # ios-verify-PR-HEAD12-..., so a rerun reuses them). The gate is unchanged:
 # vars.CI_IOS_VERIFY_PROOF=0 still turns the requirement off, and vars.CI_IOS_VERIFY_AUTO=0 turns this off.
 # The push on this file's own path registers it, so the first dispatch does not 404
@@ -90,6 +91,10 @@ on:
 
 permissions: {}
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   request:
     name: request cmux ios verify
@@ -143,6 +148,17 @@ jobs:
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad head $SHA"; exit 1; }
           err="$(mktemp)"
           read -r -a tokens <<< "$TOKENS"
+          # The labeled event's payload can carry the head from before a push that landed seconds earlier: #66206's
+          # ready-to-land at 14:46:34Z (72 s after 772d2fcc was pushed) requested 804b7f03, and 772d2fcc merged with
+          # no simulator run (cmuxterm-hq#40986 finding 1). Verify the pull request's live head; the payload's is the
+          # fallback when every token's read fails.
+          for t in "${tokens[@]}"; do
+            live="$(GH_TOKEN="$t" gh api "repos/$REPO/pulls/$PR" --jq .head.sha 2>/dev/null)" || continue
+            [[ "$live" =~ ^[0-9a-f]{40}$ ]] || continue
+            [ "$live" = "$SHA" ] || echo "::notice title=cmux ios verify (auto)::event head ${SHA:0:12} is stale; verifying the live head ${live:0:12}"
+            SHA="$live"
+            break
+          done
           # dispatch: try each token's pool in turn; 0 = dispatched, 1 = every pool refused, last error in $err.
           # spent_reset: the soonest reset among the pools that answered `remaining 0` (rate_limit is free).
           dispatch() {
@@ -185,6 +201,27 @@ jobs:
             echo "### cmux ios verify #$PR at ${SHA:0:12}: parked ($1); cmux-next-ios-verify-requeue.yml dispatches it again after a backoff (20 min doubling to 180), for 12 h from the first park" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
+          # Already verifying this head: leave it to finish. land-judge pulses ready-to-land at the head it lands, and
+          # each pulse's dispatch took the verify group, cancelling the run already verifying that head (#54206 at
+          # 5d0c16b8: run 46313011606 cut after 59 min at 22:34Z 11-29 by run 46318523422 on the same head). A newer
+          # head still dispatches and cancels the older head's run; an unreadable list dispatches as before.
+          title="cmux ios verify #$PR at $SHA"
+          live=""
+          for t in "${tokens[@]}"; do
+            live=0
+            for st in in_progress queued; do
+              k="$(GH_TOKEN="$t" gh api -X GET "repos/$REPO/actions/workflows/cmux-next-ios-verify-auto.yml/runs" \
+                -f event=workflow_dispatch -f status="$st" -f per_page=100 \
+                --jq "[.workflow_runs[] | select(.display_title == \"$title\")] | length" 2>/dev/null)" \
+                && [[ "$k" =~ ^[0-9]+$ ]] || { live=""; break; }
+              live=$((live + k))
+            done
+            [ -z "$live" ] || break
+          done
+          if [ "${live:-0}" -gt 0 ]; then
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: already queued or running; not dispatched again" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           for try in 1 2 3; do
             dispatch && requested
             # Every pool spent: each returns only at its reset. A reset within IOS_VERIFY_RESET_WAIT_S is waited
@@ -237,6 +274,22 @@ jobs:
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
         # test before it, so the job falls back to the fleet and detaches instead of being cancelled at 150 min.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 150 * 60 ))" >> "$GITHUB_ENV"'
+      # The pool secrets are pushed by the key home every 15 min with 40 min to go; when its pushes stop, both answer
+      # 401 and a spent job-token hour leaves no one to post (2026-11-30 04:20Z-06:41Z: 7 ios fast verdict status
+      # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
+      - name: Mint the cmux-bot spare token
+        id: read-spare-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-pull-requests: read
       - name: Check the pull request
         id: resolve
         env:
@@ -246,7 +299,7 @@ jobs:
           SHA: ${{ inputs.sha }}
           # The job token's pool is the repository's one installation hour, shared by every workflow; the pool App
           # tokens are hours of their own. Read with each until one answers.
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.read-spare-token.outputs.token }}
           IOS_VERIFY_READ_TRIES: '3'
         run: |
           set -uo pipefail
@@ -266,6 +319,27 @@ jobs:
             done
             sleep $((try * 20))
           done
+          # Every token spent: wait for the soonest reset instead of failing. Run 46423364923 (11-30 13:01Z) went red
+          # here with all three hours spent, and the reruns that turned it green count as flakes. /rate_limit costs
+          # no quota. The wait is bounded at 15 min and by the job's deadline.
+          if [[ -z "$line" ]]; then
+            now=$(date +%s); soonest=""
+            for token in $TOKENS; do
+              reset="$(GH_TOKEN="$token" gh api rate_limit --jq '.resources.core | select(.remaining == 0) | .reset' 2>/dev/null)" || reset=""
+              [[ "$reset" =~ ^[0-9]+$ ]] && { [[ -z "$soonest" || "$reset" -lt "$soonest" ]] && soonest="$reset"; }
+            done
+            wait_s=$(( ${soonest:-$now} - now + 5 ))
+            if [[ -n "$soonest" && "$wait_s" -le 900 && $(( now + wait_s + 1800 )) -lt "${JOB_END_EPOCH:-0}" ]]; then
+              echo "::notice::every token's hour is spent; waiting ${wait_s}s for the soonest reset"
+              sleep "$wait_s"
+              for token in $TOKENS; do
+                line="$(GH_TOKEN="$token" gh api "repos/$REPO/pulls/$PR" --jq \
+                  '[.state, .head.sha, .base.ref, .head.repo.full_name] | @tsv' 2>/dev/null)" || line=""
+                [[ "$line" =~ ^(open|closed)$'\t'[0-9a-f]{40}$'\t'[^[:space:]]+$'\t'[^[:space:]]+$ ]] && break
+                line=""
+              done
+            fi
+          fi
           [[ -n "$line" ]] || { echo "::error title=cmux ios verify (auto)::pull request #$PR not read with any token; nothing verified, rerun this job"; exit 1; }
           IFS=$'\t' read -r state head base from <<< "$line"
           why=""
@@ -284,13 +358,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      # ios_verify.py diffs merge-base...head (git diff --name-only reads trees, not blobs), so it needs
-      # feat-cmux-next's history: that branch's alone, without blobs. checkout's fetch-depth 0 fetched every
-      # branch and tag (44,922 refs) and took 3.5 of the job's 5.3 minutes (job 141049085298, 2026-11-28: the
-      # pool's git mirror timed out at 120 s on that many refs, then the plain fetch took 81 s more).
-      - name: Fetch feat-cmux-next's history without blobs
-        if: ${{ steps.resolve.outputs.go == 'true' }}
-        run: scripts/ci/fetch_branch_history.sh feat-cmux-next
       - name: Mint the CI pool's tokens
         if: ${{ steps.resolve.outputs.go == 'true' }}
         continue-on-error: true
@@ -324,7 +391,14 @@ jobs:
           else
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Fetch the head into a worktree of its own
+      # ios_verify.py diffs merge-base...head (git diff --name-only reads trees, not blobs), so it needs
+      # feat-cmux-next's history: that branch's alone, without blobs. checkout's fetch-depth 0 fetched every
+      # branch and tag (44,922 refs) and took 3.5 of the job's 5.3 minutes (job 141049085298, 2026-11-28: the
+      # pool's git mirror timed out at 120 s on that many refs, then the plain fetch took 81 s more).
+      # The branch and the head come in one fetch, after the passing-record skip: two fetches were two negotiations
+      # with github.com, 35 s + 31 s of a 166 s mean job (20 jobs, 2026-12-01 01:4xZ, ~2,000 jobs a day), and a
+      # head with a record needed neither.
+      - name: Fetch feat-cmux-next's history and the head into a worktree of its own
         if: ${{ steps.proved.outputs.go == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -334,7 +408,7 @@ jobs:
           # The token goes on this one fetch's command line, never into .git/config: the head's scripts run in a
           # worktree that shares it.
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          git -c "http.https://github.com/.extraheader=$auth" fetch --no-recurse-submodules -q --filter=blob:none origin "$SHA"
+          FETCH_ALSO="$SHA" FETCH_AUTH_HEADER="$auth" scripts/ci/fetch_branch_history.sh feat-cmux-next
           # The fleet Macs keep this checkout across jobs but empty $RUNNER_TEMP, so an earlier job's worktree is
           # still registered with its folder gone, and `worktree add` refuses the path (exit 128; runs 46184455907,
           # 46184441265 on 11-28). prune drops only registrations whose folder is missing.
@@ -378,6 +452,7 @@ jobs:
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN }}
+          IOS_VERIFY_GH_FALLBACK_TOKEN: ${{ github.token }}  # a pool token expires in 1 h; ios_verify retries a 401 on this
           CMUX_IOS_VERIFY_POST_TOKEN: ${{ steps.post-token.outputs.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: 120
           # The CI Stack (dev) agent account (docs/ci/ios-e2e.md), so a pair-e2e step runs with
@@ -392,6 +467,10 @@ jobs:
           # --queue-timeout below (the queue_timeout input, 600 s, 120 s from the requeue) takes precedence and parks
           # the head; this bound is ios_verify.py's fallback when no flag is given.
           IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
+          IOS_VERIFY_SIGNED_QUEUE_S: "3600"
+          # Park a fresh signed step unsent when the controller's simulator p90 queue wait is over 2x that bound:
+          # it would hold this runner ~62 min and be cancelled (ios_verify.py SIGNED_P90_FACTOR).
+          IOS_VERIFY_SIGNED_P90_PARK: "1"
           # A step without --sign-in goes `cmux-ci run --report-check NAME --detach` and this job ends (exit 76, no
           # record, the gate stays pending) instead of waiting on the simulator queue (p90 315 min, 11-29): 46 of 197
           # runs in 23:10-03:10Z held this runner to the 150 min timeout. The step's check run, when it ends,

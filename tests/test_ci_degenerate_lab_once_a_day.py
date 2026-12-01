@@ -29,7 +29,7 @@ def step() -> dict:
     raise AssertionError("no done-api step in the plan job")
 
 
-def run(gh: str, hour: int) -> tuple[str, str]:
+def run(gh: str, hour: int, started: str = "") -> tuple[str, str]:
     """Runs the step's script with a fake gh, sleep and date; its output and GITHUB_OUTPUT."""
     s = step()
     with tempfile.TemporaryDirectory() as d:
@@ -53,6 +53,7 @@ def run(gh: str, hour: int) -> tuple[str, str]:
             "GITHUB_REPOSITORY": "manaflow-ai/cmux",
             "GITHUB_REF_NAME": "nightly-next",
             "GITHUB_RUN_ID": "9",
+            "STARTED_TODAY": started,
         }
         p = subprocess.run(["bash", "-c", s["run"]], env=env, capture_output=True, text=True, timeout=30)
         assert p.returncode == 0, p.stderr
@@ -68,8 +69,18 @@ class DegenerateLabOnceADay(unittest.TestCase):
         self.assertIn("hit=true", out)
         self.assertIn("next push", stdout)
 
-    def test_a_refused_runs_list_plans_the_lab_in_the_evening(self) -> None:
-        stdout, out = run(REFUSE, hour=19)
+    def test_a_refused_runs_list_skips_the_lab_at_19z(self) -> None:
+        # 2026-11-29: refused pushes at 20:23Z and 21:52Z each planned the whole matrix on cmux-gcp-perf-jit-x64.
+        _, out = run(REFUSE, hour=19)
+        self.assertIn("hit=true", out)
+
+    def test_a_refused_runs_list_skips_the_lab_a_push_already_started(self) -> None:
+        stdout, out = run(REFUSE, hour=23, started="true")
+        self.assertIn("hit=true", out)
+        self.assertIn("already started", stdout)
+
+    def test_a_refused_runs_list_plans_the_lab_late_when_nothing_started(self) -> None:
+        stdout, out = run(REFUSE, hour=23)
         self.assertNotIn("hit=true", out)
         self.assertIn("planning the lab", stdout)
 
@@ -95,6 +106,18 @@ class DegenerateLabOnceADay(unittest.TestCase):
         gh = 'case "$*" in *workflows/*) echo 41;; *) exit 1;; esac'
         _, out = run(gh, hour=8)
         self.assertIn("hit=true", out)
+
+
+class StartedMarker(unittest.TestCase):
+    def test_the_plan_job_saves_and_reads_one_started_key(self) -> None:
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["plan"]["steps"]
+        ids = [s.get("id") or s.get("name") for s in steps]
+        self.assertLess(ids.index("started"), ids.index("done-api"))
+        look = next(s for s in steps if s.get("id") == "started")
+        save = next(s for s in steps if s.get("name") == "Remember tonight's start")
+        self.assertEqual(look["with"]["key"], save["with"]["key"])
+        self.assertTrue(look["with"]["lookup-only"])
+        self.assertIn("steps.started.outputs.cache-hit", step()["env"]["STARTED_TODAY"])
 
 
 if __name__ == "__main__":
