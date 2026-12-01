@@ -358,10 +358,10 @@ fn on_free(ptr: *mut u8) {
                 && let Some(entry) = STACK_TABLE.get(stack)
             {
                 // Saturating: a free racing a restart's clear must not wrap a stack's count.
-                let _ = entry.live_bytes.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                let _ = entry.live_bytes.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
                     Some(v.saturating_sub(weight))
                 });
-                let _ = entry.live_blocks.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                let _ = entry.live_blocks.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
                     Some(v.saturating_sub(1))
                 });
             }

@@ -153,7 +153,7 @@ static TEAM_POLICY_READ_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 pub(super) fn team_policy_due(clock: &std::sync::atomic::AtomicU64, now: u64) -> bool {
     use std::sync::atomic::Ordering;
     clock
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |last| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |last| {
             (last == 0 || now.saturating_sub(last) >= TEAM_POLICY_EVERY_SECS).then_some(now.max(1))
         })
         .is_ok()
@@ -226,7 +226,7 @@ mod calls {
             Err(error) => return send_resource_response(writer, id, operation, Err(error)),
         };
         if WORKERS
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < MAX_WORKERS).then(|| n.saturating_add(1))
             })
             .is_err()

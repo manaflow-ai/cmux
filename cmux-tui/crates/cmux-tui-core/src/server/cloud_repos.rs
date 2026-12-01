@@ -54,7 +54,7 @@ fn take_slot(workers: &AtomicUsize, max: usize, wait: std::time::Duration) -> bo
         .spaced(std::time::Duration::from_millis(50), std::time::Duration::from_millis(500))
         .run(|| {
             workers
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < max).then_some(n + 1))
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < max).then_some(n + 1))
                 .map(|_| ())
                 .map_err(|_| Attempt::Retry(()))
         })
@@ -75,7 +75,7 @@ pub(super) fn try_handle(
         return Some(writer.send_control(&json!({"id":id,"ok":false,"error_code":"remote_denied","error":"permission denied"})).is_ok());
     }
     if QUEUED
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_QUEUED).then_some(n + 1))
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_QUEUED).then_some(n + 1))
         .is_err()
     {
         let message = format!(

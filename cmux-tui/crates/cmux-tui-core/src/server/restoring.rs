@@ -100,7 +100,7 @@ impl SessionSlot {
         }
         let claimed = self
             .answering
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < MAX_ANSWERING_CONNECTIONS).then_some(count + 1)
             })
             .is_ok();

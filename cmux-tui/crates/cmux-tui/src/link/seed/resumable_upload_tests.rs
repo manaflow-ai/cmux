@@ -13,7 +13,7 @@ impl PartStore for CutOff<'_> {
     fn put(&self, upload: &str, index: u32, bytes: &[u8]) -> anyhow::Result<()> {
         if self
             .allow
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_err()
         {
             bail!("connection reset");

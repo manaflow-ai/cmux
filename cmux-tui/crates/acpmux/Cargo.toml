@@ -440,3 +440,10 @@ required-features = ["hub-carrier"]
 name = "hub_move_manifest_e2e"
 path = "tests/hub_move_manifest_e2e.rs"
 required-features = ["hub-carrier"]
+
+[lints.clippy]
+# Rust 1.100 builds this crate while the workspace keeps a 1.91 MSRV; the
+# `try_update` calls (stable since 1.95) replace the deprecated `fetch_update`.
+# Same intent as the workspace's `incompatible_msrv = "allow"`, which this crate
+# does not inherit (it has no `lints.workspace = true`).
+incompatible_msrv = "allow"

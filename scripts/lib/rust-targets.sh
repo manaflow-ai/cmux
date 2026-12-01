@@ -19,8 +19,8 @@
 # The same for the toolchain itself. `rustup toolchain install` also syncs the
 # channel manifest on every call, installed or not: the nightly's Chief step
 # failed on exactly that (run 43180668014, 2026-11-12: "could not download file
-# from 'https://static.rust-lang.org/dist/channel-rust-1.95.0.toml.sha256' ...
-# Operation timed out" with 1.95.0 on disk). This reads `rustup toolchain list`
+# from 'https://static.rust-lang.org/dist/channel-rust-1.100.0.toml.sha256' ...
+# Operation timed out" with 1.100.0 on disk). This reads `rustup toolchain list`
 # (local) first and installs only a missing toolchain, with the same bounded
 # retry. A listed toolchain is skipped when every component asked for with
 # -c/--component is in `rustup component list --installed` (local too); one
