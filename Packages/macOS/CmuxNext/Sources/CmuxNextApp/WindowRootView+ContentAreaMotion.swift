@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextLayout
 import CmuxNextSidebar
 
 /// The window's chrome resizing the content area over several frames. Only the
@@ -18,38 +19,44 @@ extension WindowRootView {
     /// a costly resize does it once, now. The whole window and not only the
     /// content host: the motion is window-scoped, so a terminal anywhere in it
     /// held its grid and would otherwise hold it for good.
+    ///
+    /// Each shown workspace layout also takes the motion as a resize of its content area, as it takes a person's live
+    /// resize of the window (`LayoutRootView.contentAreaMotionDidChange(active:)`): its pane views post their frame
+    /// notices once at the landing and not in each frame, panes below the window's top row tell their content of their
+    /// window-frame move once, and panes scrolled out of the viewport lay out once. The side_close of nightly
+    /// f03fe4b38e72 spent 90.8 ms a frame (p50) with 9 chat panes and settled in 348 ms (s9-chat-w10).
     func wireContentAreaMotion() {
-        sidebar.onWidthMotionStart = { [weak self] from, to in self?.holdContentThroughSlide(from: from, to: to) }
         sidebar.onWidthMotionChange = { [weak self] animating in
-            guard !animating, let self else { return }
+            guard let self else { return }
+            guard !animating else {
+                for root in shownLayoutRoots() {
+                    contentAreaMotionRoots.add(root)
+                    root.contentAreaMotionDidChange(active: true)
+                }
+                return
+            }
             // Flush layout at the landed width before content hears the motion ended: the
             // workspace sizes its layout in `layout()` (an empty autoresizing mask), so the subtree is
-            // laid out now, or a terminal would settle at the held width and report a stale grid.
-            // Resolve the final card bounds while content is still held. Releasing first
-            // fits content to the previous frame, then immediately resizes it again.
+            // laid out now, or a terminal would settle at a stale width and report a stale grid.
             layoutSubtreeIfNeeded()
-            contentHost.contentHold = nil
-            layoutSubtreeIfNeeded()
+            let roots = contentAreaMotionRoots.allObjects
+            contentAreaMotionRoots.removeAllObjects()
+            for root in roots { root.contentAreaMotionDidChange(active: false) }
+            // The panes it kept out of the viewport at their old size lay out at their final one.
+            if !roots.isEmpty { layoutSubtreeIfNeeded() }
             notifyPaneMotionSettled()
         }
     }
 
-    /// Opt-in (`sidebar.slideHoldsContent`): sizes content once for the whole slide (GPU audit
-    /// 2026-10-21); the default follows the card each frame (#29894). The
-    /// sidebar's width animation moves the card's edge on every frame, and a card that resized its
-    /// content with it laid out every pane, terminal and Chromium page at a new width per frame. The
-    /// content takes its landing width now, pinned to the card's far edge (which does not move), and
-    /// stays still: a hide uncovers it, a show narrows it at once. Riding the moving edge at the widest
-    /// width laid it out away from where it lands and jumped there (Leo, 2026-11-01: "THE ENTIRE
-    /// OTHER PART OF THE APP SHIFT LAYOUT FOR NO REASON AND SNAP BACK"). A turnaround lays out again.
-    /// The rail style opens over the content (`WindowRootView+SidebarRail`), which never resizes:
-    /// nothing to hold. The card clips the held content while it holds it, square or rounded.
-    private func holdContentThroughSlide(from: CGFloat, to: CGFloat) {
-        let landing = contentHost.bounds.width + from - to
-        guard SidebarTunables.slideHoldsContent.value, sidebar.model.style != .rail, landing > 0 else {
-            contentHost.contentHold = nil
-            return
+    /// The workspace layouts shown in this window (none in a hidden subtree), for one walk at a motion's start.
+    private func shownLayoutRoots() -> [LayoutRootView] {
+        var roots: [LayoutRootView] = []
+        var pending: [NSView] = subviews
+        while let view = pending.popLast() {
+            guard !view.isHidden, view !== sidebar else { continue }
+            if let root = view as? LayoutRootView { roots.append(root); continue }
+            pending.append(contentsOf: view.subviews)
         }
-        contentHost.contentHold = MainPaneCardView.ContentHold(width: landing, pinsTrailingEdge: sidebarSide == .left)
+        return roots
     }
 }

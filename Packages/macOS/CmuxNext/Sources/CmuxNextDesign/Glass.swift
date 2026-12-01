@@ -81,44 +81,22 @@ public struct Glass {
     }
 
     /// A raw glass panel that hosts `content` edge to edge (Liquid Glass,
-    /// or the same shape in `NSVisualEffectView` before macOS 26). It has
-    /// no Reduce Transparency fallback: floating overlays use
+    /// or the same shape in `NSVisualEffectView` before macOS 26), tinted at
+    /// `level` (``GlassLevel``; chrome by default, the theme's glass tint as is).
+    /// It has no Reduce Transparency fallback: floating overlays use
     /// `makeOverlayPanel` instead.
     public static func makePanel(
         content: NSView? = nil,
         style: Style = .regular,
         cornerRadius: CGFloat = Metrics.panelCornerRadius,
         interactive: Bool = false,
+        level: GlassLevel = .chrome,
         activeLook: ActiveLookScope? = nil
     ) -> GlassPanelView {
         let glass = GlassPanelView(style: style, cornerRadius: cornerRadius, interactive: interactive, activeLook: activeLook)
         glass.translatesAutoresizingMaskIntoConstraints = false
-        glass.tintColor = Palette.glassTint
+        glass.tintColor = level.tint(Palette.glassTint)
         glass.contentView = content
         return glass
-    }
-
-    /// A container that merges nearby glass panels and batches rendering
-    /// (`NSGlassEffectContainerView`); before macOS 26 a plain view that
-    /// hosts `content` edge to edge.
-    public static func makeContainer(content: NSView, spacing: CGFloat = 0) -> NSView {
-        if #available(macOS 26.0, *), isLiquidGlassAvailable {
-            let container = NSGlassEffectContainerView()
-            container.translatesAutoresizingMaskIntoConstraints = false
-            container.spacing = spacing
-            container.contentView = content
-            return container
-        }
-        let container = NSView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        content.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(content)
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            content.topAnchor.constraint(equalTo: container.topAnchor),
-            content.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
-        return container
     }
 }

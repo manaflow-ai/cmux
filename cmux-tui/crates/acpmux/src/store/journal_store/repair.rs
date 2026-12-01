@@ -9,12 +9,70 @@ thread_local! {
     /// Tests: a repair on this thread stops the open with an error right after it cut a log, as a
     /// crash there would.
     pub(crate) static STOP_AFTER_CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: the next write-back of a verified range on this thread fails, as a write error
+    /// would (not a failed sync).
+    pub(crate) static FAIL_NEXT_WRITE_BACK: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    /// Tests: the open on this thread keeps at most this many written-back segments open
+    /// ([`held_cap`]).
+    pub(crate) static HELD_CAP: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The most written-back segments an open keeps open until its checkpoint syncs them
+/// ([`held_cap`]): far above any real count of replayed chats, and far below any raised limit.
+#[cfg(unix)]
+const HELD_MAX: usize = 4096;
+
+/// [`held_cap`] when the open-file limit cannot be read.
+#[cfg(unix)]
+const HELD_WHEN_UNKNOWN: usize = 64;
+
+/// A log segment the open wrote its verified bytes back into (`Order::read_segments`): the next
+/// checkpoint syncs it before it retires the records of those bytes.
+#[derive(Clone, Debug)]
+pub(super) enum WrittenBack {
+    /// Through the handle the open wrote with, kept open until that sync, after which the
+    /// checkpoint's thread closes it: the file the open read, wherever a delete, a folder move
+    /// or a retention rewrite has put it since. Within [`held_cap`] the open closes nothing it
+    /// wrote: on macOS a close right after the write cost the open about a quarter of a
+    /// millisecond per replayed chat and made the first acknowledged change after it about ten
+    /// times slower (the open-time A/B of delta review 3 of #35866, on three Macs).
+    Held(Arc<File>),
+    /// By path: the open closed the file after the write (Windows, where an open file can block
+    /// its folder's rename or removal, and the segments past [`held_cap`]).
+    Closed,
+}
+
+/// How many written-back segments the open keeps open (`WrittenBack::Held`): a quarter of the
+/// daemon's open-file limit, which it raised before the store opened, at most [`HELD_MAX`]. So a
+/// limit the daemon could not raise (256 under launchd) leaves room for everything else. None
+/// on Windows.
+#[cfg(unix)]
+pub(super) fn held_cap() -> usize {
+    #[cfg(test)]
+    if let Some(cap) = HELD_CAP.with(std::cell::Cell::get) {
+        return cap;
+    }
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit writes the struct it is given and reads nothing else.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return HELD_WHEN_UNKNOWN;
+    }
+    (usize::try_from(limit.rlim_cur).unwrap_or(usize::MAX) / 4).min(HELD_MAX)
+}
+
+#[cfg(not(unix))]
+pub(super) fn held_cap() -> usize {
+    0
 }
 
 /// The records after the checkpoint, by chat.
 #[derive(Default)]
 pub(super) struct Replay {
     chats: BTreeMap<String, Vec<(Lsn, Vec<u8>)>>,
+    /// A `frozen` record was replayed: a run after the checkpoint had a sync fail.
+    pub(super) frozen: bool,
     /// Each chat's newest metadata image after its last `forget` (S3a, `journal_store/meta.rs`).
     pub(super) metas: BTreeMap<String, super::meta::Replayed>,
 }
@@ -35,7 +93,8 @@ impl Replay {
                 self.chats.entry(chat.to_owned()).or_default().clear();
                 self.metas.remove(chat);
             }
-            super::meta::KIND_META => self.take_meta(&record)?,
+            super::meta::KIND_META | super::meta::KIND_META_PATCH => self.take_meta(&record)?,
+            KIND_FROZEN => self.frozen = true,
             other => return Err(format!("unknown event journal record kind {other}")),
         }
         Ok(())
@@ -76,12 +135,22 @@ impl Inner {
     /// keeps its lines in `journal-unapplied/` and the open goes on; only a failure to keep them
     /// fails it.
     pub(super) fn apply(&self, replay: Replay) -> Result<()> {
-        let Replay { chats, metas } = replay;
+        // `frozen` was read at the open into `Order::rewrite_all`, which `repair` reads for every
+        // replayed chat: a replayed freeze makes the open write every chat's lines again.
+        let Replay { chats, metas, frozen: _ } = replay;
+        let replayed: Vec<String> = chats
+            .iter()
+            .filter(|(_, lines)| !lines.is_empty())
+            .map(|(chat, _)| chat.clone())
+            .collect();
         // The metadata, then the logs. Neither makes a folder that is gone (`meta.rs`).
         self.apply_metas(metas)?;
-        for (chat, journaled) in chats {
+        let work: Vec<(String, Vec<(Lsn, Vec<u8>)>)> =
+            chats.into_iter().filter(|(_, lines)| !lines.is_empty()).collect();
+        let repaired = self.repair_all(&work);
+        for ((chat, journaled), repaired) in work.into_iter().zip(repaired) {
             let Some(first_lsn) = journaled.first().map(|(lsn, _)| *lsn) else { continue };
-            match self.repair(&chat, &journaled) {
+            match repaired {
                 Ok(Repaired::Done) => {
                     self.order.lock_or_recover().dirty.insert(chat);
                 }
@@ -106,7 +175,69 @@ impl Inner {
         }
         let mut order = self.order.lock_or_recover();
         order.applied = self.journal.last_lsn();
+        // Every replayed chat has records past the checkpoint (the replay's, and the lines its
+        // repair journaled again): an upper bound for each.
+        let newest = order.applied;
+        for chat in replayed {
+            order.log_lsns.entry(chat.clone()).or_default().bound(newest);
+            order.log_lsn.insert(chat, newest);
+        }
         Ok(())
+    }
+
+    /// Repairs every replayed chat's log ([`Inner::repair`]), each chat's result in `work`'s order.
+    ///
+    /// The chats' repairs run side by side: each reads and writes only its own chat's log, and the
+    /// shared state (`order`, the journal) is taken for a moment, as the appends of different
+    /// chats do. Run one after another, a restart after a shutdown that left its last checkpoint
+    /// to the replay (`checkpoint.rs`) read and wrote back thousands of chats' logs before the
+    /// first chat could attach: 3.6 to 4.1 s in the degenerate lab's god shape (base-red
+    /// `god_daemon.rs:1356`, restart to chat attach within 2 s). Tests run them on the open's
+    /// thread, where their thread-local switches (`STOP_AFTER_CUT`, `FAIL_NEXT_WRITE_BACK`) act.
+    fn repair_all(
+        &self,
+        work: &[(String, Vec<(Lsn, Vec<u8>)>)],
+    ) -> Vec<std::result::Result<Repaired, RepairError>> {
+        let threads = if cfg!(test) {
+            1
+        } else {
+            std::thread::available_parallelism()
+                .map_or(1, std::num::NonZeroUsize::get)
+                .min(REPAIR_THREADS)
+                .min(work.len())
+        };
+        if threads <= 1 {
+            return work.iter().map(|(chat, journaled)| self.repair(chat, journaled)).collect();
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<Mutex<Option<std::result::Result<Repaired, RepairError>>>> =
+            work.iter().map(|_| Mutex::new(None)).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    loop {
+                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((chat, journaled)) = work.get(at) else { break };
+                        let repaired = self.repair(chat, journaled);
+                        *slots[at].lock_or_recover() = Some(repaired);
+                    }
+                });
+            }
+        });
+        slots
+            .into_iter()
+            .zip(work)
+            .map(|(slot, (chat, _))| {
+                slot.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()).unwrap_or_else(
+                    || {
+                        Err(RepairError::Chat {
+                            error: anyhow::anyhow!("the repair of chat {chat} did not finish"),
+                            keep: Vec::new(),
+                        })
+                    },
+                )
+            })
+            .collect()
     }
 
     /// Repairs `id`'s log with its journaled lines (`journaled`, in LSN order): it never deletes a
@@ -118,11 +249,16 @@ impl Inner {
     /// A line is a whole JSON line: bytes that do not parse (a torn tail, a hole of zeros, a line
     /// a hole ran into a later one) are not a line and go.
     ///
-    /// Every merged line is written again from the repair start, even when the log has them all:
-    /// a killed daemon's log writes may be in the page cache only, and after a failed sync the
-    /// kernel may have dropped pages it still shows and that a later sync reports as written. So
-    /// the first checkpoint after this open syncs bytes this process wrote before it retires their
-    /// records (review 2 of #34901, finding 1). The lines that only the log has from the repair
+    /// A log that already holds every merged line in order, with nothing torn, keeps its bytes:
+    /// the bytes read are written back over themselves ([`Inner::write_back`]), and the next
+    /// checkpoint syncs its segments before it retires their records.
+    ///
+    /// Otherwise every merged line is written again from the repair start; also when the
+    /// previous run froze (a failed sync: the kernel may have dropped pages it still shows and
+    /// that a later sync reports as written), which a replayed `frozen` record says, and for a
+    /// chat whose lines come from a repair file. Either way the first
+    /// checkpoint after this open syncs the bytes before it retires their records (review 2 of
+    /// #34901, finding 1). The lines that only the log has from the repair
     /// start are journaled and made durable first; then the log is cut there and the merged lines
     /// written, so a crash at any step loses no line: the next open repairs the same way.
     fn repair(
@@ -132,7 +268,7 @@ impl Inner {
     ) -> std::result::Result<Repaired, RepairError> {
         let keep_journaled = || journaled.iter().map(|(_, line)| line.clone()).collect::<Vec<_>>();
         let chat_error = |error: anyhow::Error| RepairError::Chat { error, keep: keep_journaled() };
-        match std::fs::symlink_metadata(self.local.dir(id)) {
+        match crate::home_fs::symlink_metadata(self.local.dir(id)) {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Repaired::Gone);
@@ -164,6 +300,36 @@ impl Inner {
         }
         let merged: Vec<(u64, &[u8])> = merged.into_iter().collect();
         let keep_merged = || merged.iter().map(|(_, line)| line.to_vec()).collect::<Vec<_>>();
+        // The log already holds every merged line, in order, with nothing torn among them: it
+        // keeps its bytes, written back over themselves, and the next checkpoint syncs them
+        // before it retires their records (a killed daemon's writes may be in the page cache
+        // only). After a frozen run (`rewrite_all`), every replayed chat's lines are written
+        // again, as are those of a chat whose earlier repair failed (its repair file's).
+        let rewrite = {
+            let order = self.order.lock_or_recover();
+            order.rewrite_all || order.rewrite.contains(id)
+        };
+        let whole = pieces.len() == merged.len()
+            && pieces.iter().zip(&merged).all(|(piece, (seq, line))| {
+                piece
+                    .line
+                    .as_ref()
+                    .is_some_and(|(at, bytes)| at == seq && bytes.as_slice() == *line)
+            });
+        if whole && !rewrite {
+            match self.write_back(id, &pieces) {
+                Ok(written) => {
+                    self.order.lock_or_recover().read_segments.extend(written);
+                    return Ok(Repaired::Done);
+                }
+                // A write error, not a failed sync: the lines are written again from the repair
+                // start below, whose cut also removes a range written back in part (delta
+                // review 3 of #35866).
+                Err(error) => {
+                    tracing::warn!(session = %id, "write the log's verified bytes back: {error:#}; its lines are written again");
+                }
+            }
+        }
         if let Some(start) = pieces.first() {
             // The lines only the log holds from the repair start: into the journal first.
             let only_logged: Vec<&[u8]> = merged
@@ -185,6 +351,65 @@ impl Inner {
                 .map_err(|error| RepairError::Chat { error, keep: keep_merged() })?;
         }
         Ok(Repaired::Done)
+    }
+
+    /// Writes each segment's verified range of `id`'s log (the pieces of a whole read) back over
+    /// itself, and returns the segments written, for the next checkpoint to sync
+    /// (`Order::read_segments`). The bytes are the ones the read checked against the journal,
+    /// never read again: a page the kernel dropped after a previous run's failed sync may read
+    /// back stale. The write marks the range dirty again, so the checkpoint's sync puts these
+    /// bytes on the disk even when an earlier sync failed and left no note of it (delta review 2
+    /// of #35866, D2). It runs here, before any other thread uses the logs, so it writes the file
+    /// it read; the checkpoint only syncs, never writes, so a file that a delete, a folder
+    /// replace or a retention rewrite put at the path since is never changed (delta review 3,
+    /// D3). Each segment keeps its handle open for that sync while the open's budget
+    /// (`Order::held_left`, [`held_cap`]) lasts, else it is closed and synced by path.
+    fn write_back(&self, id: &str, pieces: &[Piece]) -> Result<Vec<(PathBuf, WrittenBack)>> {
+        let mut written = Vec::new();
+        for (index, path) in self.local.segments(id)? {
+            // The segment's verified range: from its first piece to its last piece's end, the
+            // pieces' bytes in order (contiguous: `read_pieces` reads every byte).
+            let mut range: Option<(u64, Vec<u8>)> = None;
+            for piece in pieces.iter().filter(|piece| piece.segment == index) {
+                let Some((_, line)) = &piece.line else { continue };
+                range.get_or_insert_with(|| (piece.offset, Vec::new())).1.extend_from_slice(line);
+            }
+            let Some((offset, bytes)) = range else { continue };
+            // Never into a cold segment's archive (`store/cold_segments.rs`): its bytes are the
+            // ones just read through it, synced when it went cold, which only a checkpoint that
+            // covered them allows. Nothing is written there.
+            if super::super::cold_segments::is_cold(&path) {
+                continue;
+            }
+            #[cfg(test)]
+            if FAIL_NEXT_WRITE_BACK.with(|fail| fail.replace(false)) {
+                anyhow::bail!("a failed write-back of {} (a test)", path.display());
+            }
+            let file = open_segment_to_write(&path)?;
+            // The same bytes go back: the log's modified time stays what it was. A closed chat's
+            // age is its log's modified time (`hub/retention.rs`), and a restart must not make a
+            // chat untouched for a month look written now.
+            let modified = file.metadata().and_then(|meta| meta.modified());
+            write_at(&file, &bytes, offset)
+                .with_context(|| format!("write back {}", path.display()))?;
+            if let Err(error) = modified.and_then(|at| file.set_modified(at)) {
+                // Only the chat's age: retention then keeps the log whole longer.
+                tracing::warn!(session = %id, "keep the modified time of {}: {error}", path.display());
+            }
+            #[cfg(all(test, unix))]
+            sync_model::rewritten(&file, offset);
+            let held = {
+                let mut order = self.order.lock_or_recover();
+                let left = order.held_left;
+                order.held_left = left.saturating_sub(1);
+                left > 0
+            };
+            written.push((
+                path,
+                if held { WrittenBack::Held(Arc::new(file)) } else { WrittenBack::Closed },
+            ));
+        }
+        Ok(written)
     }
 
     /// Appends `lines` of chat `id` to the journal and waits until they are durable.
@@ -230,6 +455,15 @@ impl Inner {
     /// again: else a crash could bring a removed segment back beside them.
     fn cut_at(&self, id: &str, segment: u32, offset: u64) -> Result<()> {
         let segments = self.local.segments(id)?;
+        // A cut never reaches into a cold segment (`store/cold_segments.rs`): it went cold only
+        // once a checkpoint covered it, so no replay is past it; refused, the chat's lines stay
+        // in its repair file and nothing is cut.
+        if let Some((index, _)) = segments
+            .iter()
+            .find(|(index, path)| *index >= segment && super::super::cold_segments::is_cold(path))
+        {
+            anyhow::bail!("a cut of chat {id}'s log reaches cold segment {index:06}: refused");
+        }
         for (index, _) in segments.iter().filter(|(index, _)| *index >= segment) {
             self.forget_index_copy(id, *index)?;
         }
@@ -237,18 +471,19 @@ impl Inner {
         for (index, path) in segments.iter().rev() {
             if *index > segment {
                 crate::config::refuse_lost_home(path)?;
-                std::fs::remove_file(path).with_context(|| format!("remove {}", path.display()))?;
+                crate::home_fs::remove_file(path)
+                    .with_context(|| format!("remove {}", path.display()))?;
             } else if *index == segment {
                 truncate_private(path, offset)?;
             }
         }
-        sync_directory(&self.local.dir(id).join("events"))
+        log_sync::sync_directory_ordered(&self.local.dir(id).join("events"))
     }
 
     fn forget_index_copy(&self, id: &str, index: u32) -> Result<()> {
         let copy = self.local.dir(id).join(kind_index::DIR).join(format!("{index:06}.ndjson"));
         crate::config::refuse_lost_home(&copy)?;
-        match std::fs::remove_file(&copy) {
+        match crate::home_fs::remove_file(&copy) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => {
@@ -305,13 +540,12 @@ impl Inner {
         let rest = rest.strip_suffix(".ndjson").unwrap_or(rest);
         let tmp = dir.join(format!("{name}.{rest}{KEPT_TEMPORARY}{}-{n}", std::process::id()));
         let written = (|| -> Result<()> {
-            let mut options = OpenOptions::new();
-            options.write(true).create(true).truncate(true);
+            // Through the folder this daemon holds (`home_fs`): a home replaced after the check
+            // never gets the file.
+            let mut options = crate::home_fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true).mode(0o600);
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-            }
+            options.custom_flags(libc::O_NOFOLLOW);
             let mut file =
                 options.open(&tmp).with_context(|| format!("write {}", tmp.display()))?;
             if let Some(header) = header {
@@ -326,12 +560,12 @@ impl Inner {
                 .map_err(SyncFailed)
                 .with_context(|| format!("sync {}", tmp.display()))?;
             drop(file);
-            std::fs::rename(&tmp, &path)
+            crate::home_fs::rename(&tmp, &path)
                 .with_context(|| format!("rename to {}", path.display()))?;
             sync_directory(&dir)
         })();
         if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = crate::home_fs::remove_file(&tmp);
         }
         written.map(|()| path)
     }
@@ -355,7 +589,7 @@ impl Inner {
             let path = entry.path();
             if name.contains(KEPT_TEMPORARY) {
                 if let Err(error) = crate::config::refuse_lost_home(&path)
-                    .and_then(|()| std::fs::remove_file(&path).map_err(anyhow::Error::from))
+                    .and_then(|()| crate::home_fs::remove_file(&path).map_err(anyhow::Error::from))
                 {
                     tracing::warn!("remove {}: {error:#}", path.display());
                 }
@@ -387,9 +621,10 @@ impl Inner {
         }
         let mut removed = false;
         for (path, chat, lines) in taken {
+            self.order.lock_or_recover().rewrite.insert(chat.clone());
             replay.chats.entry(chat).or_default().extend(lines);
             match crate::config::refuse_lost_home(&path)
-                .and_then(|()| std::fs::remove_file(&path).map_err(anyhow::Error::from))
+                .and_then(|()| crate::home_fs::remove_file(&path).map_err(anyhow::Error::from))
             {
                 Ok(()) => removed = true,
                 Err(error) => tracing::warn!("remove {}: {error:#}", path.display()),
@@ -469,7 +704,7 @@ impl Inner {
     /// Removes a repair file (`Store::delete` of its chat) and syncs its folder.
     pub(super) fn remove_repair(&self, path: &Path) -> Result<()> {
         crate::config::refuse_lost_home(path)?;
-        match std::fs::remove_file(path) {
+        match crate::home_fs::remove_file(path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => {
@@ -485,7 +720,8 @@ impl Inner {
 /// Reads `path` (segment `segment`) from `from` into `out`, piece by piece.
 fn read_pieces(path: &Path, segment: u32, from: u64, out: &mut Vec<Piece>) -> Result<()> {
     use std::io::{Seek, SeekFrom};
-    let mut file = crate::config::private_state_file(path)?;
+    // A cold segment reads back through its archive (`store/cold_segments.rs`).
+    let mut file = super::super::cold_segments::open_segment(path)?;
     file.seek(SeekFrom::Start(from))?;
     let mut reader = BufReader::new(file);
     let mut line = Vec::new();
@@ -532,8 +768,8 @@ fn piece_seq(line: &[u8]) -> Option<u64> {
 
 /// Syncs the folder at `path`; nothing when it is not there.
 fn sync_if_there(path: &Path) -> Result<()> {
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => sync_directory(path),
+    match crate::home_fs::symlink_metadata(path) {
+        Ok(_) => log_sync::sync_directory_ordered(path),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(anyhow::Error::from(error).context(format!("stat {}", path.display()))),
     }
@@ -542,7 +778,7 @@ fn sync_if_there(path: &Path) -> Result<()> {
 /// The offset right after the last whole line of `path` whose `seq` reads and is below
 /// `from_seq`; 0 when there is none.
 fn end_of_last_line_before(path: &Path, from_seq: u64) -> Result<u64> {
-    let mut reader = BufReader::new(crate::config::private_state_file(path)?);
+    let mut reader = BufReader::new(super::super::cold_segments::open_segment(path)?);
     let mut line = Vec::new();
     let (mut offset, mut keep) = (0u64, 0u64);
     loop {
@@ -564,17 +800,54 @@ fn end_of_last_line_before(path: &Path, from_seq: u64) -> Result<u64> {
 /// Shortens the log segment at `path` (owner-only, never through a symlink) and syncs it.
 fn truncate_private(path: &Path, len: u64) -> Result<()> {
     crate::config::refuse_lost_home(path)?;
-    let mut options = OpenOptions::new();
+    // Through the folder this daemon holds (`home_fs`), never the new home's segment.
+    let mut options = crate::home_fs::OpenOptions::new();
     options.write(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
+    options.custom_flags(libc::O_NOFOLLOW);
     let file = options.open(path).with_context(|| format!("open {}", path.display()))?;
     file.set_len(len).with_context(|| format!("shorten {}", path.display()))?;
     #[cfg(all(test, unix))]
     sync_model::cut(&file, len);
-    log_sync::sync_segment(&file, true)?;
+    log_sync::sync_segment_ordered(&file)?;
     Ok(())
+}
+
+/// The log segment at `path` opened to write in place (the open's write-back) or to sync (the
+/// checkpoint's: Windows flushes only a handle that may write): never made, never through a final
+/// link, never under a lost home, and only an owner-only file of this user (the checks of
+/// `config::private_state_file`, which every read of a segment makes).
+#[cfg(unix)]
+pub(in crate::store) fn open_segment_to_write(path: &Path) -> Result<File> {
+    crate::config::refuse_lost_home(path)?;
+    // Through the folder this daemon holds (`home_fs`), never the new home's segment.
+    let file = crate::home_fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .with_context(|| format!("open {} to write", path.display()))?;
+    crate::config::validate_private_state_file(&file, path)?;
+    Ok(file)
+}
+
+#[cfg(windows)]
+pub(in crate::store) fn open_segment_to_write(path: &Path) -> Result<File> {
+    crate::config::refuse_lost_home(path)?;
+    Ok(crate::owner_only::open_rw_existing(path)?)
+}
+
+/// Writes `bytes` at `offset` of `file`, whole.
+fn write_at(file: &File, bytes: &[u8], offset: u64) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        file.write_all_at(bytes, offset)
+    }
+    #[cfg(not(unix))]
+    {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut file = file;
+        file.seek(SeekFrom::Start(offset))?;
+        file.write_all(bytes)
+    }
 }

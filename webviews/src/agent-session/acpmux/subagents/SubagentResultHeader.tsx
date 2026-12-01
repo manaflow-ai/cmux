@@ -9,11 +9,12 @@ import { formatDuration } from "../conversation/turns";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxActivity } from "../model";
-import { AgentIdentity, SUBAGENT_FALLBACK } from "./AgentIdentity";
+import { AgentIdentity } from "./AgentIdentity";
+import { SUBAGENT_FALLBACK } from "./agentIdentityModel";
 import { agentTone } from "./agentTones";
 import type { Subagent } from "./subagentFold";
-import { STATE_LABEL, SubagentHarnessContext, elapsed, running, useNow } from "./SubagentGroup";
-import { useTranscriptDisclosure } from "../conversation/transcriptDisclosure";
+import { STATE_LABEL, SubagentHarnessContext, elapsed, running, useNow } from "./subagentGroupModel";
+import { useTranscriptDisclosure } from "../conversation/transcriptDisclosureModel";
 
 
 function resultState(agent: Subagent): keyof typeof STATE_LABEL {

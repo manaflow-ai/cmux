@@ -57,6 +57,25 @@ pub(in crate::cli) fn resolve_socket_with_env(
     global: &GlobalArgs,
     env: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> anyhow::Result<(PathBuf, bool)> {
+    resolve_socket_inner(global, env, live_cloud_daemon_socket)
+}
+
+fn live_cloud_daemon_socket() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::agent_start_host::read_daemon_socket(crate::agent_start_host::cloud_etc())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+fn resolve_socket_inner(
+    global: &GlobalArgs,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+    cloud_socket: impl FnOnce() -> Option<PathBuf>,
+) -> anyhow::Result<(PathBuf, bool)> {
     if let Some(path) = &global.socket {
         return Ok((path.clone(), false));
     }
@@ -138,7 +157,47 @@ pub(in crate::cli) fn resolve_socket_with_env(
     if app_socket_named {
         return Err(AppSocketOnly.into());
     }
+    // On a cmux Cloud VM (Linux), the session host runs `--session cloud` and
+    // records its socket in `/etc/cmux/daemon-socket` (cmux-host `daemon_spec.rs`);
+    // agents in Cloud chats have no `CMUX_TUI_SOCKET`, so without this they fell
+    // back to a nonexistent `main.sock` and could not carry own-place calls
+    // (`cloud_host_call.rs`) to the app showing the chat.
+    if let Some(path) = cloud_socket() {
+        return Ok((path, true));
+    }
     Ok((cmux_tui_core::server::try_default_socket_path("main")?, true))
+}
+
+/// Whether this call reaches the session of the caller's own terminal, so
+/// `caller` and `current` name the caller's objects (cli/resolve.rs): no
+/// `--socket` or `--session`, or one that names the socket the caller's
+/// terminal belongs to (`CMUX_TUI_SOCKET`, `CMUX_MUX_SOCKET`). A route to any
+/// other session is never the caller's.
+pub(in crate::cli) fn routes_to_caller_session(global: &GlobalArgs) -> bool {
+    routes_to_caller_session_with(global, |name| std::env::var_os(name))
+}
+
+/// [`routes_to_caller_session`] with the environment `env`.
+pub(in crate::cli) fn routes_to_caller_session_with(
+    global: &GlobalArgs,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> bool {
+    if global.socket.is_none() && global.session.is_none() {
+        return true;
+    }
+    let Some(own) = ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"]
+        .into_iter()
+        .find_map(|name| env(name).filter(|path| !path.is_empty()))
+        .map(PathBuf::from)
+    else {
+        return false;
+    };
+    let Ok((target, _)) = resolve_socket_with_env(global, &env) else { return false };
+    own == target
+        || matches!(
+            (std::fs::canonicalize(&own), std::fs::canonicalize(&target)),
+            (Ok(own), Ok(target)) if own == target
+        )
 }
 
 /// `CMUX_SOCKET_PATH` names an app socket and nothing names that app's
@@ -153,3 +212,7 @@ impl std::fmt::Display for AppSocketOnly {
 }
 
 impl std::error::Error for AppSocketOnly {}
+
+#[cfg(test)]
+#[path = "socket_tests.rs"]
+mod tests;

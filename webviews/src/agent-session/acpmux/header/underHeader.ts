@@ -8,12 +8,12 @@ export type UnderHeaderLines = {
   checkpointReview: boolean;
   liveChat: boolean;
   peerCopy: boolean;
+  /// An Auto chat's line or its kept-changes notice (autoSession/AutoSessionBanner.tsx).
+  autoSession: boolean;
   /// The tab's chat is not listed yet, drawn from its last-read rows (ChatUnavailableState `line`).
   unavailable: boolean;
   watching: boolean;
   handoffError: boolean;
-  /// A result-first subagent header is also an in-flow line under the header.
-  resultHead: boolean;
 };
 
 /// Whether any line sits under the header.

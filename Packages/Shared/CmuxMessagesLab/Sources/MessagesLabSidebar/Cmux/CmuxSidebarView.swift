@@ -50,30 +50,11 @@ public struct CmuxSidebarEntry: Hashable, Sendable {
     /// A short tag after the name (the engine a Home Chief runs on, "UniiChat"); nil shows none.
     /// The vendored row draws only the name, so the tag is part of the name it is given.
     public var badge: String?
-    /// What the conversation's own `avatar` shows its Chief doing: nil shows nothing (``SidebarAvatarMotion``).
-    public var avatarMotion: AvatarMotion?
-
-    /// A Chief's state, each drawn its own way on its avatar (the Codex pet's states).
-    public enum AvatarMotion: Hashable, Sendable {
-        case idle
-        /// Its turn runs in the model (thinking, writing the reply).
-        case thinking
-        /// Its turn runs a tool.
-        case tool
-        /// It asked the person something (a question or an approval) and waits on them.
-        case waiting
-        /// Its turn ended and the reply is unread.
-        case done
-        /// A message to it failed to send.
-        case failed
-    }
 
     public init(id: String, title: String, people: [Person], preview: String, previewSender: String?, lastAt: Date,
                 unreadCount: Int, pinned: Bool, muted: Bool = false, typing: Bool = false,
-                knownSender: Bool = true, spam: Bool = false, deletedAt: Date? = nil, avatar: Avatar? = nil, badge: String? = nil,
-                avatarMotion: AvatarMotion? = nil) {
+                knownSender: Bool = true, spam: Bool = false, deletedAt: Date? = nil, avatar: Avatar? = nil, badge: String? = nil) {
         self.avatar = avatar
-        self.avatarMotion = avatarMotion
         self.badge = badge
         self.knownSender = knownSender
         self.spam = spam
@@ -114,16 +95,6 @@ public struct CmuxSidebarEntry: Hashable, Sendable {
         s.knownSender = knownSender
         s.spam = spam
         s.deletedAt = deletedAt
-        s.avatarMotion = own == nil ? nil : avatarMotion.map {
-            switch $0 {
-            case .idle: .idle
-            case .thinking: .thinking
-            case .tool: .tool
-            case .waiting: .waiting
-            case .done: .done
-            case .failed: .failed
-            }
-        }
         return s
     }
 }
@@ -144,6 +115,9 @@ public final class CmuxSidebarView: NSView {
     /// there). The host changes its order and calls `show` before returning, so the tiles land
     /// from where they were drawn. A tile dragged onto the list goes to `onSetPinned(false, _)`.
     public var onPlacePinned: (String, Int) -> Void = { _, _ in }
+    /// A row or tile drag left the list sideways (the conversation's id, the pointer on screen): true takes
+    /// it over (cmux: the Chief dragged into the app's sidebar); the list puts the drag back and stops.
+    public var onDragOut: (String, CGPoint) -> Bool = { _, _ in false }
     /// Mark as Read (true) on an unread conversation, Mark as Unread (false) on a read one.
     public var onSetRead: (Bool, String) -> Void = { _, _ in }
     /// Host items for a conversation's context menu after Pin and Read (MessagesLab v1.1
@@ -203,9 +177,9 @@ public final class CmuxSidebarView: NSView {
     }
     /// The x's tooltip and accessibility label ("Close New Message").
     public var closeTitle: String {
-        get { rowClose.button.toolTip ?? "" }
+        get { rowClose.button.accessibilityLabel() ?? "" }
         set {
-            rowClose.button.toolTip = newValue
+            rowClose.button.setSidebarToolTip(newValue)
             rowClose.button.setAccessibilityLabel(newValue)
         }
     }
@@ -408,7 +382,7 @@ public struct CmuxSidebarSearchSection: Hashable, Sendable {
 /// The controller's data source, delegate and search provider (it holds them weakly).
 @MainActor
 private final class SidebarLink: @preconcurrency SidebarDataSource, @preconcurrency SidebarDelegate, @preconcurrency SidebarSearchProvider,
-    @preconcurrency SidebarPinPlacing {
+    @preconcurrency SidebarPinPlacing, @preconcurrency SidebarDragOutHandling {
     weak var owner: CmuxSidebarView?
 
     func sidebarSnapshot(_ sidebar: SidebarController) -> ConversationListSnapshot {
@@ -420,6 +394,9 @@ private final class SidebarLink: @preconcurrency SidebarDataSource, @preconcurre
     func sidebar(_ sidebar: SidebarController, setPinned pinned: Bool, for id: ConversationID) { owner?.onSetPinned(pinned, id) }
     func sidebar(_ sidebar: SidebarController, setRead read: Bool, for id: ConversationID) { owner?.onSetRead(read, id) }
     func sidebar(_ sidebar: SidebarController, place id: ConversationID, at index: Int) { owner?.onPlacePinned(id, index) }
+    func sidebar(_ sidebar: SidebarController, dragOut id: ConversationID, at screenPoint: CGPoint) -> Bool {
+        owner?.onDragOut(id, screenPoint) ?? false
+    }
     // v1.2: MessagesLab's own tile reorder reports its drop here; the same placement as a pin drag.
     func sidebar(_ sidebar: SidebarController, movePinned id: ConversationID, to index: Int) { owner?.onPlacePinned(id, index) }
     // Pin, and Mark as Read on an unread conversation or Mark as Unread on a read one (the

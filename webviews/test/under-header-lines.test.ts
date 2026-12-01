@@ -5,20 +5,16 @@
 import { expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  anyUnderHeader,
-  runsUnderTabRow,
-  type UnderHeaderLines,
-} from "../src/agent-session/acpmux/header/underHeader";
+import { anyUnderHeader, runsUnderTabRow, type UnderHeaderLines } from "../src/agent-session/acpmux/header/underHeader";
 
 const none: UnderHeaderLines = {
   checkpointReview: false,
   liveChat: false,
   peerCopy: false,
+  autoSession: false,
   unavailable: false,
   watching: false,
   handoffError: false,
-  resultHead: false,
 };
 
 test("the transcript runs under a solo row only when no line sits under the header", () => {
@@ -32,30 +28,25 @@ test("the transcript runs under a solo row only when no line sits under the head
 });
 
 test("App.tsx gates every line under the header by the record the transcript reads", () => {
-  const app = fs.readFileSync(
-    path.resolve(import.meta.dir, "../src/agent-session/acpmux/App.tsx"),
-    "utf8",
-  );
+  const app = fs.readFileSync(path.resolve(import.meta.dir, "../src/agent-session/acpmux/App.tsx"), "utf8");
   expect(app).toContain("const soloUnder = runsUnderTabRow(soloTab, underHeader);");
   expect(app).toContain("checkpointReview: checkpoints.review != null,");
-  expect(app).toContain(
-    "const resultHead = Boolean(childRows && subagentView && freshAgentMap.has(subagentView));",
-  );
-  // The stage's lines between the header and the chat body.
-  const start = app.indexOf("{/* A feature tip under its header control");
-  const end = app.indexOf("{viewedSandbox ? (", start);
+  // The stage's lines between the header and the chat body, drawn in the pane body (pane/PaneBody.tsx).
+  const body = fs.readFileSync(path.resolve(import.meta.dir, "../src/agent-session/acpmux/pane/PaneBody.tsx"), "utf8");
+  const start = body.indexOf("{/* A feature tip under its header control");
+  const end = body.indexOf("{viewedSandbox ? (", start);
   expect(start).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(start);
-  const between = app.slice(start, end);
+  const between = body.slice(start, end);
   // Each top-level conditional there is a line under the header and reads `underHeader.`, except the ones that
-  // float over the chat (a feature tip portals out, the summary card is a popover).
+  // float over the chat (a feature tip portals out, the summary card is a popover, the Environment card
+  // is absolute at the chat's top right, #47049).
   const floating = [
     "!quick && !showNewTab && snapshot.sessionId && <PaneFeatureTips",
     "!sessionInfo.on && !summaryCard.column && summaryPanel",
+    "environmentCardNode}",
   ];
-  const conditionals = [...between.matchAll(/^ {16}\{(?!\/\*)([^\n]*)/gm)].map(
-    (match) => match[1]!,
-  );
+  const conditionals = [...between.matchAll(/^ {16}\{(?!\/\*)([^\n]*)/gm)].map((match) => match[1]!);
   expect(conditionals.length).toBeGreaterThan(5);
   for (const line of conditionals) {
     if (floating.some((prefix) => line.startsWith(prefix))) continue;

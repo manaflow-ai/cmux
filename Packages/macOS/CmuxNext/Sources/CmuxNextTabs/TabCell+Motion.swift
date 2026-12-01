@@ -11,7 +11,7 @@ extension TabCell {
     func beginClosing() {
         isHovered = false
         isSelected = false
-        showsZoom = false // the zoom indicator goes to the new selection
+        showsZoom = false // the zoomed state goes to the new selection
         isMultiSelected = false
         showsSeparator = false
         isClosing = true
@@ -42,7 +42,8 @@ extension TabCell {
     func occlude(visible: CGRect?) {
         for key in TabOcclusion.keys { occlusionMaskIfMade?.removeAnimation(forKey: key) }
         guard let visible else {
-            if layer.mask != nil, layer.mask === occlusionMaskIfMade { layer.mask = nil }
+            // An opening tab's reveal (`openClip`) clips it again once nothing crosses it.
+            if layer.mask != nil, layer.mask === occlusionMaskIfMade { layer.mask = openClip }
             return
         }
         CATransaction.begin()

@@ -8,13 +8,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use base64::Engine as _;
 use ghostty_vt_sys as sys;
 
+use crate::formatter_options::{
+    FormatterScreenExtra, FormatterTerminalExtra, FormatterTerminalOptions,
+};
 use crate::kitty::{
     self, KITTY_INFLIGHT_REPLAY_MAX_BYTES, KittyGraphicsSnapshot, KittyImage, KittyImageAlias,
     KittyInFlightTracker, KittyPlacement, KittyPlacementAnchor, KittyReplaySnapshot,
     MAX_KITTY_IMAGE_BYTES, MAX_KITTY_IMAGES, MAX_KITTY_PLACEMENTS,
 };
 use crate::mouse::{MouseModeProbe, MouseModeSignature, MouseWireFormat};
-use crate::render::{Cell, CellWidth, CursorShape, read_grid_ref_cell, terminal_palette};
+use crate::render::{
+    Cell, CellWidth, CursorShape, GridCellReader, read_grid_ref_cell, terminal_palette,
+};
 use crate::{Error, Result, check};
 
 pub(crate) mod byte_scan;
@@ -27,6 +32,13 @@ mod vt_boundary;
 use vt_boundary::*;
 
 mod replay_rows;
+
+mod window_replay;
+pub use window_replay::VtReplayWindow;
+
+mod settled_replay;
+
+mod alternate_replay;
 
 mod color_override;
 use color_override::*;
@@ -53,7 +65,12 @@ pub use callbacks::{Callbacks, NotifyFn, PtyWriteFn};
 
 mod active_text;
 
+mod logical_text;
+
 mod clear_history;
+
+mod command_output;
+pub use command_output::CommandOutput;
 
 mod program_status;
 pub use program_status::{
@@ -78,6 +95,8 @@ const _: () = assert!(
 );
 const MAX_COLOR_OSC_BYTES: usize = 16 * 1024;
 const MOUSE_DEC_MODES: [u16; 8] = [9, 1000, 1002, 1003, 1005, 1006, 1015, 1016];
+/// DEC private mode 2026, synchronized output.
+const SYNCHRONIZED_OUTPUT_MODE: u16 = 2026;
 
 /// Per-terminal Kitty resource limits that every byte-stream emulator must
 /// share to make admission and eviction deterministic.
@@ -205,6 +224,15 @@ pub struct VtReplay {
     /// and after anything the consumer appends, immediately before the live
     /// stream that completes it.
     pub pending_sequence: Vec<u8>,
+}
+
+/// A replay that keeps only the newest rows of the history
+/// ([`Terminal::vt_replay_tail_theme_portable_with_aliases`]).
+#[derive(Debug, Clone)]
+pub struct VtReplayTail {
+    pub replay: VtReplay,
+    /// Rows of history older than the replay's first row, left out.
+    pub history_rows_omitted: u64,
 }
 
 impl VtReplay {
@@ -379,6 +407,9 @@ pub struct Terminal {
     /// Stable primary-screen row markers (`terminal.history`).
     history_markers: history::HistoryMarkers,
     empty_kitty_probe_filter: EmptyKittyProbeFilter,
+    /// A resize may have put off a prompt clear the replay must show run
+    /// (`settled_replay`); false once a snapshot showed none waits.
+    prompt_clear_may_wait: bool,
 }
 
 enum PendingSequenceReplay<'a> {
@@ -482,6 +513,24 @@ impl Terminal {
             unsafe { sys::ghostty_terminal_free(raw) };
             return Err(error);
         }
+        // A resize's prompt clear (OSC 133 redraw=1) waits for the shell's
+        // next byte and runs only if the grid then differs from the grid
+        // the shell drew at. A bounce (34 -> 35 -> 34 columns) whose
+        // SIGWINCHes the shell reads as one keeps its prompt: zsh redraws
+        // nothing for an unchanged size, so an immediate clear left a new
+        // pane empty (close-then-type P0). The host and the daemon's
+        // mirror get the same bytes and resizes, so both stay the same.
+        let prompt_clear_waits = true;
+        if let Err(error) = check(unsafe {
+            sys::ghostty_terminal_set(
+                raw,
+                sys::GHOSTTY_TERMINAL_OPT_PROMPT_REDRAW_WAITS_FOR_SHELL,
+                (&prompt_clear_waits as *const bool).cast(),
+            )
+        }) {
+            unsafe { sys::ghostty_terminal_free(raw) };
+            return Err(error);
+        }
 
         let mut term = Terminal {
             raw,
@@ -505,6 +554,7 @@ impl Terminal {
             c1_normalizer: C1Normalizer::default(),
             history_markers: Default::default(),
             empty_kitty_probe_filter: EmptyKittyProbeFilter,
+            prompt_clear_may_wait: false,
         };
         // SAFETY: `hooks` is heap-pinned for the terminal's lifetime and
         // Drop uninstalls the trampolines before the Box is freed.
@@ -574,15 +624,27 @@ impl Terminal {
     /// Process hosts should publish this returned stream so every frontend
     /// parses the same bytes as the authoritative terminal.
     pub fn vt_write_with_normalized<'a>(&mut self, data: &'a [u8]) -> Cow<'a, [u8]> {
+        self.vt_write_forwarding(data, |_| {})
+    }
+
+    /// [`Self::vt_write_with_normalized`] that hands the accepted bytes to
+    /// `forward` before Ghostty parses them: a host can send its viewers the
+    /// exact stream its own parser takes while that parse runs, instead of
+    /// after it (goal terminal-throughput, G3). `forward` is not called for
+    /// empty `data`.
+    pub fn vt_write_forwarding<'a, F: FnMut(&[u8])>(
+        &mut self,
+        data: &'a [u8],
+        mut forward: F,
+    ) -> Cow<'a, [u8]> {
         if data.is_empty() {
             return Cow::Borrowed(data);
         }
         self.ensure_history_anchor();
         let previous_history_rows = self.scrollback_rows();
         let history_anchor_missing = previous_history_rows > 0 && self.history_anchor.is_null();
-        let normalized = self.c1_normalizer.normalize(data);
-        let normalized = self.empty_kitty_probe_filter.write(normalized);
-        let mouse_modes_may_have_changed = self.feed_trackers(&normalized);
+        let (normalized, mouse_modes_may_have_changed) = self.prepare_write(data);
+        forward(&normalized);
         self.history_markers_before_write();
         unsafe { sys::ghostty_terminal_vt_write(self.raw, normalized.as_ptr(), normalized.len()) };
         self.history_markers_after_write();
@@ -694,6 +756,15 @@ impl Terminal {
     /// flags cannot represent when several format modes are flagged at once.
     pub fn active_mouse_format(&self) -> MouseWireFormat {
         self.active_mouse_format
+    }
+
+    /// How many synchronized updates (DEC private mode 2026) the program may
+    /// have started so far, counted as the parser meets each `CSI ? 2026 h`.
+    /// A reader that looks at the mode only now and then compares it with
+    /// the count it last saw: a change means a new update began since, even
+    /// when the last one ended and this one started between two looks.
+    pub fn synchronized_update_starts(&self) -> u64 {
+        self.mouse_mode_change_detector.synchronized_update_starts
     }
 
     fn current_mouse_mode_bits(&self) -> u8 {
@@ -815,16 +886,16 @@ impl Terminal {
         unsafe {
             if let Some(style) = style {
                 let style = match style {
-                    CursorShape::Bar => sys::GHOSTTY_TERMINAL_CURSOR_STYLE_BAR,
-                    CursorShape::Underline => sys::GHOSTTY_TERMINAL_CURSOR_STYLE_UNDERLINE,
+                    CursorShape::Bar => sys::GHOSTTY_CURSOR_STYLE_BAR,
+                    CursorShape::Underline => sys::GHOSTTY_CURSOR_STYLE_UNDERLINE,
                     CursorShape::Block | CursorShape::BlockHollow => {
-                        sys::GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK
+                        sys::GHOSTTY_CURSOR_STYLE_BLOCK
                     }
                 };
                 sys::ghostty_terminal_set(
                     self.raw,
                     sys::GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE,
-                    &style as *const sys::GhosttyTerminalCursorStyle as *const c_void,
+                    &style as *const sys::GhosttyCursorStyle as *const c_void,
                 );
             }
             if let Some(blink) = blink {
@@ -841,11 +912,9 @@ impl Terminal {
     /// and restores Ghostty's built-in default for that channel.
     pub fn replace_default_cursor(&mut self, style: Option<CursorShape>, blink: Option<bool>) {
         let style = style.map(|style| match style {
-            CursorShape::Bar => sys::GHOSTTY_TERMINAL_CURSOR_STYLE_BAR,
-            CursorShape::Underline => sys::GHOSTTY_TERMINAL_CURSOR_STYLE_UNDERLINE,
-            CursorShape::Block | CursorShape::BlockHollow => {
-                sys::GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK
-            }
+            CursorShape::Bar => sys::GHOSTTY_CURSOR_STYLE_BAR,
+            CursorShape::Underline => sys::GHOSTTY_CURSOR_STYLE_UNDERLINE,
+            CursorShape::Block | CursorShape::BlockHollow => sys::GHOSTTY_CURSOR_STYLE_BLOCK,
         });
         unsafe {
             sys::ghostty_terminal_set(
@@ -853,7 +922,7 @@ impl Terminal {
                 sys::GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE,
                 style
                     .as_ref()
-                    .map(|style| style as *const sys::GhosttyTerminalCursorStyle as *const c_void)
+                    .map(|style| style as *const sys::GhosttyCursorStyle as *const c_void)
                     .unwrap_or(ptr::null()),
             );
             sys::ghostty_terminal_set(
@@ -883,12 +952,12 @@ impl Terminal {
     /// Effective cursor visual for the active screen, including DECSCUSR,
     /// alternate-screen state, DEC mode 12, and embedder defaults.
     pub fn effective_cursor_visual(&self) -> Result<(CursorShape, bool)> {
-        let shape = match self.get::<sys::GhosttyTerminalCursorStyle>(
-            sys::GHOSTTY_TERMINAL_DATA_CURSOR_VISUAL_STYLE,
-        )? {
-            sys::GHOSTTY_TERMINAL_CURSOR_STYLE_BAR => CursorShape::Bar,
-            sys::GHOSTTY_TERMINAL_CURSOR_STYLE_UNDERLINE => CursorShape::Underline,
-            sys::GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW => CursorShape::BlockHollow,
+        let shape = match self
+            .get::<sys::GhosttyCursorStyle>(sys::GHOSTTY_TERMINAL_DATA_CURSOR_VISUAL_STYLE)?
+        {
+            sys::GHOSTTY_CURSOR_STYLE_BAR => CursorShape::Bar,
+            sys::GHOSTTY_CURSOR_STYLE_UNDERLINE => CursorShape::Underline,
+            sys::GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW => CursorShape::BlockHollow,
             _ => CursorShape::Block,
         };
         let blinking: bool = self.get(sys::GHOSTTY_TERMINAL_DATA_CURSOR_BLINKING)?;
@@ -953,19 +1022,6 @@ impl Terminal {
 
     fn cursor_pending_wrap(&self) -> bool {
         self.get::<bool>(sys::GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP).unwrap_or(true)
-    }
-
-    fn active_prompt_start_row(&self, cursor_y: u16) -> Option<u16> {
-        let mut prompt_y = (0..=cursor_y).rev().find(|&y| {
-            self.active_row_prompt_semantic(y) == Some(sys::GHOSTTY_ROW_SEMANTIC_PROMPT)
-        })?;
-        while prompt_y > 0
-            && self.active_row_prompt_semantic(prompt_y - 1)
-                == Some(sys::GHOSTTY_ROW_SEMANTIC_PROMPT)
-        {
-            prompt_y -= 1;
-        }
-        Some(prompt_y)
     }
 
     fn active_logical_line_start_row(&self, mut y: u16) -> Option<u16> {
@@ -1035,6 +1091,7 @@ impl Terminal {
             cell_height: cell_height_px,
         };
         if reflows {
+            self.prompt_clear_may_wait = true;
             self.bump_history_epoch();
             self.reset_history_anchor();
             self.history_markers_reflowed();
@@ -1525,6 +1582,25 @@ impl Terminal {
     /// empty page. This uses Ghostty's read-only history-coordinate grid refs;
     /// it never scrolls the shared viewport or updates a render state.
     pub fn styled_history_rows(&self, start: u32, count: u16) -> Result<Vec<Vec<Cell>>> {
+        let palette = terminal_palette(self.raw, sys::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE)?;
+        let mut reader = GridCellReader::new(&palette);
+        self.styled_history_rows_with(start, count, |grid_ref| reader.read(grid_ref))
+    }
+
+    /// [`Self::styled_history_rows`] as it was before page runs and the
+    /// batched reader: two history lookups a row, then the per-cell read,
+    /// field by field. The oracle (and the bench's "before") the fast path is
+    /// held to.
+    #[cfg(test)]
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "test-only oracle: the old loop kept verbatim; end > start and cols > 0 are checked before each subtraction"
+    )]
+    pub(crate) fn styled_history_rows_per_cell(
+        &self,
+        start: u32,
+        count: u16,
+    ) -> Result<Vec<Vec<Cell>>> {
         let total = self.history_rows();
         if count == 0 || start >= total {
             return Ok(Vec::new());
@@ -1538,23 +1614,128 @@ impl Terminal {
 
         for y in start..end {
             let mut row = Vec::with_capacity(cols as usize);
+            let first = if cols == 0 { None } else { Some(self.history_grid_ref(0, y)?) };
+            let whole_row = first.filter(|first| {
+                cols == 1
+                    || self.history_grid_ref(cols - 1, y).is_ok_and(|last| {
+                        last.node == first.node && last.y == first.y && last.x == cols - 1
+                    })
+            });
             for x in 0..cols {
-                let point = sys::GhosttyPoint {
-                    tag: sys::GHOSTTY_POINT_TAG_HISTORY,
-                    value: sys::GhosttyPointValue {
-                        coordinate: sys::GhosttyPointCoordinate { x, y },
-                    },
+                let grid_ref = match whole_row {
+                    Some(first) => sys::GhosttyGridRef { x, ..first },
+                    None => self.history_grid_ref(x, y)?,
                 };
-                let mut grid_ref = sys::GhosttyGridRef {
-                    size: size_of::<sys::GhosttyGridRef>(),
-                    ..Default::default()
-                };
-                check(unsafe { sys::ghostty_terminal_grid_ref(self.raw, point, &mut grid_ref) })?;
                 row.push(read_grid_ref_cell(&grid_ref, &palette, &mut grapheme_buf)?);
             }
             rows.push(row);
         }
         Ok(rows)
+    }
+
+    fn styled_history_rows_with(
+        &self,
+        start: u32,
+        count: u16,
+        mut read: impl FnMut(&sys::GhosttyGridRef) -> Result<Cell>,
+    ) -> Result<Vec<Vec<Cell>>> {
+        let total = self.history_rows();
+        if count == 0 || start >= total {
+            return Ok(Vec::new());
+        }
+
+        let end = start.saturating_add(u32::from(count)).min(total);
+        let cols = self.cols();
+        let mut rows = Vec::with_capacity(end.saturating_sub(start) as usize);
+        if cols == 0 {
+            rows.resize_with(end.saturating_sub(start) as usize, Vec::new);
+            return Ok(rows);
+        }
+
+        for run in self.history_row_runs(start, end)? {
+            // Every row of a run is on one page, and a page's rows are all
+            // as wide as the page, so the run's first row tells whether each
+            // column is on its row. A page narrower than the terminal (a
+            // reflow not done yet) takes the checked lookup for each cell, as
+            // before.
+            let whole_rows = cols == 1
+                || self.history_grid_ref(cols.saturating_sub(1), run.start).is_ok_and(|last| {
+                    last.node == run.first.node
+                        && last.y == run.first.y
+                        && last.x == cols.saturating_sub(1)
+                });
+            for offset in 0..run.len {
+                let y = run.start.saturating_add(u32::from(offset));
+                let first =
+                    sys::GhosttyGridRef { y: run.first.y.saturating_add(offset), ..run.first };
+                let mut row = Vec::with_capacity(usize::from(cols));
+                for x in 0..cols {
+                    let grid_ref = if whole_rows {
+                        sys::GhosttyGridRef { x, ..first }
+                    } else {
+                        self.history_grid_ref(x, y)?
+                    };
+                    row.push(read(&grid_ref)?);
+                }
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
+
+    /// History rows `start..end` as runs of consecutive rows on one page.
+    ///
+    /// A history lookup walks the page list from the top of the history, so
+    /// a lookup per row made a page of a long history cost a walk per row.
+    /// The rows of one page node are consecutive, in order, so when rows
+    /// `lo` and `hi` resolve to the same node `hi - lo` rows apart, every
+    /// row between them is on that node too, at its offset. The range is
+    /// bisected until each piece passes that check: a page of rows costs
+    /// O(pages x log rows) lookups, not one per row.
+    fn history_row_runs(&self, start: u32, end: u32) -> Result<Vec<HistoryRowRun>> {
+        let mut runs = Vec::new();
+        let Some(last) = end.checked_sub(1).filter(|last| *last >= start) else {
+            return Ok(runs);
+        };
+        // Pieces still to place, newest first so `pop` takes the oldest:
+        // (lo, hi, ref of lo, ref of hi). A piece places rows lo..hi (hi
+        // excluded: it is the next piece's lo); the last row goes on after.
+        let last_ref = self.history_grid_ref(0, last)?;
+        let mut pending = Vec::new();
+        if last > start {
+            pending.push((start, last, self.history_grid_ref(0, start)?, last_ref));
+        }
+        while let Some((lo, hi, lo_ref, hi_ref)) = pending.pop() {
+            let span = hi.saturating_sub(lo);
+            let one_page = lo_ref.node == hi_ref.node
+                && hi_ref.y >= lo_ref.y
+                && u32::from(hi_ref.y.saturating_sub(lo_ref.y)) == span;
+            if one_page || span <= 1 {
+                // A one-page span is a difference of two u16 page rows.
+                push_history_run(&mut runs, lo, lo_ref, u16::try_from(span).unwrap_or(u16::MAX));
+            } else {
+                let mid = lo.saturating_add(span / 2);
+                let mid_ref = self.history_grid_ref(0, mid)?;
+                pending.push((mid, hi, mid_ref, hi_ref));
+                pending.push((lo, mid, lo_ref, mid_ref));
+            }
+        }
+        push_history_run(&mut runs, last, last_ref, 1);
+        Ok(runs)
+    }
+
+    /// The grid ref of history cell (`x`, `y`), `y` from the oldest
+    /// retained row.
+    fn history_grid_ref(&self, x: u16, y: u32) -> Result<sys::GhosttyGridRef> {
+        let point = sys::GhosttyPoint {
+            tag: sys::GHOSTTY_POINT_TAG_HISTORY,
+            value: sys::GhosttyPointValue { coordinate: sys::GhosttyPointCoordinate { x, y } },
+        };
+        let mut grid_ref = sys::GhosttyGridRef::default();
+        #[cfg(test)]
+        HISTORY_GRID_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
+        check(unsafe { sys::ghostty_terminal_grid_ref(self.raw, point, &mut grid_ref) })?;
+        Ok(grid_ref)
     }
 
     /// Terminal title as set by OSC 0/2, if any.
@@ -1577,6 +1758,26 @@ impl Terminal {
         Some(String::from_utf8_lossy(bytes).into_owned())
     }
 
+    /// Whether [`Terminal::pwd`] would return `expected`, without building a
+    /// `String`. A pwd that is not valid UTF-8 never matches here (`pwd`
+    /// returns it lossily), so a caller then falls back to `pwd`.
+    pub fn pwd_is(&self, expected: Option<&str>) -> bool {
+        let current: Option<sys::GhosttyString> = self
+            .get(sys::GHOSTTY_TERMINAL_DATA_PWD)
+            .ok()
+            .filter(|s: &sys::GhosttyString| s.len != 0 && !s.ptr.is_null());
+        match (current, expected) {
+            (None, None) => true,
+            (Some(s), Some(expected)) => {
+                // SAFETY: the terminal owns `len` bytes at `ptr` until its
+                // next write, and `&self` rules a write out for this borrow.
+                let bytes = unsafe { std::slice::from_raw_parts(s.ptr, s.len) };
+                bytes == expected.as_bytes()
+            }
+            _ => false,
+        }
+    }
+
     /// Query a terminal mode (DEC private when `ansi` is false).
     pub fn mode(&self, mode: u16, ansi: bool) -> bool {
         let mut config = sys::GhosttyTerminalModeConfig {
@@ -1595,18 +1796,19 @@ impl Terminal {
 
     pub fn scroll_delta(&mut self, delta: isize) {
         let behavior = sys::GhosttyTerminalScrollViewport {
-            tag: sys::GHOSTTY_SCROLL_VIEWPORT_DELTA,
+            tag: sys::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
             value: sys::GhosttyTerminalScrollViewportValue { delta },
         };
-        unsafe { sys::ghostty_terminal_scroll_viewport(self.raw, behavior) }
+        // GHOSTTY_INVALID_VALUE only for an unknown tag; these are known.
+        let _ = unsafe { sys::ghostty_terminal_scroll_viewport(self.raw, behavior) };
     }
 
     pub fn scroll_to_bottom(&mut self) {
         let behavior = sys::GhosttyTerminalScrollViewport {
-            tag: sys::GHOSTTY_SCROLL_VIEWPORT_BOTTOM,
+            tag: sys::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM,
             value: sys::GhosttyTerminalScrollViewportValue { delta: 0 },
         };
-        unsafe { sys::ghostty_terminal_scroll_viewport(self.raw, behavior) }
+        let _ = unsafe { sys::ghostty_terminal_scroll_viewport(self.raw, behavior) };
     }
 
     /// Scrollbar geometry for the current viewport. The engine notes this
@@ -1713,10 +1915,7 @@ impl Terminal {
             boundary_codepoints: ptr::null(),
             boundary_codepoints_len: 0,
         };
-        let mut selection = sys::GhosttySelection {
-            size: size_of::<sys::GhosttySelection>(),
-            ..Default::default()
-        };
+        let mut selection = sys::GhosttySelection { ..Default::default() };
         let result =
             unsafe { sys::ghostty_terminal_select_word(self.raw, &options, &mut selection) };
         if result == sys::GHOSTTY_NO_VALUE {
@@ -1747,10 +1946,7 @@ impl Terminal {
             boundary_codepoints: ptr::null(),
             boundary_codepoints_len: 0,
         };
-        let mut selection = sys::GhosttySelection {
-            size: size_of::<sys::GhosttySelection>(),
-            ..Default::default()
-        };
+        let mut selection = sys::GhosttySelection { ..Default::default() };
         let result = unsafe {
             sys::ghostty_terminal_select_word_between(self.raw, &options, &mut selection)
         };
@@ -1805,10 +2001,7 @@ impl Terminal {
             whitespace_len,
             semantic_prompt_boundary: true,
         };
-        let mut selection = sys::GhosttySelection {
-            size: size_of::<sys::GhosttySelection>(),
-            ..Default::default()
-        };
+        let mut selection = sys::GhosttySelection { ..Default::default() };
         let result =
             unsafe { sys::ghostty_terminal_select_line(self.raw, &options, &mut selection) };
         if result == sys::GHOSTTY_NO_VALUE {
@@ -1908,20 +2101,15 @@ impl Terminal {
         trim: bool,
     ) -> Option<String> {
         let selection = sys::GhosttySelection {
-            size: size_of::<sys::GhosttySelection>(),
             start: self.grid_ref(tag, start.0, start.1)?,
             end: self.grid_ref(tag, end.0, end.1)?,
             rectangle: false,
         };
-        let opts = sys::GhosttyFormatterTerminalOptions {
-            size: size_of::<sys::GhosttyFormatterTerminalOptions>(),
+        let opts = FormatterTerminalOptions {
             emit: sys::GHOSTTY_FORMATTER_FORMAT_PLAIN,
             unwrap: unwrap_lines,
             trim,
-            extra: sys::GhosttyFormatterTerminalExtra {
-                size: size_of::<sys::GhosttyFormatterTerminalExtra>(),
-                ..Default::default()
-            },
+            extra: FormatterTerminalExtra { ..Default::default() },
             selection: &selection,
         };
         let bytes = self.format(opts).ok()?;
@@ -1931,18 +2119,30 @@ impl Terminal {
     /// Plain-text dump of the active screen's full page list, INCLUDING
     /// scrollback. For the rendered viewport only, use [`Self::viewport_text`].
     pub fn plain_text(&mut self) -> Result<String> {
-        let opts = sys::GhosttyFormatterTerminalOptions {
-            size: size_of::<sys::GhosttyFormatterTerminalOptions>(),
+        let opts = FormatterTerminalOptions {
             emit: sys::GHOSTTY_FORMATTER_FORMAT_PLAIN,
             unwrap: false,
             trim: true,
-            extra: sys::GhosttyFormatterTerminalExtra {
-                size: size_of::<sys::GhosttyFormatterTerminalExtra>(),
-                ..Default::default()
-            },
+            extra: FormatterTerminalExtra { ..Default::default() },
             selection: ptr::null(),
         };
         Ok(String::from_utf8_lossy(&self.format(opts)?).into_owned())
+    }
+
+    /// Bounded plain text of the active screen and its retained history.
+    /// `None` means the formatter would exceed `max_bytes`; it never builds
+    /// an unbounded output buffer first.
+    pub fn plain_text_bounded(&mut self, max_bytes: usize) -> Result<Option<String>> {
+        let opts = FormatterTerminalOptions {
+            emit: sys::GHOSTTY_FORMATTER_FORMAT_PLAIN,
+            unwrap: false,
+            trim: true,
+            extra: FormatterTerminalExtra { ..Default::default() },
+            selection: ptr::null(),
+        };
+        Ok(self
+            .format_bounded(opts, max_bytes)?
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
     }
 
     /// Replay of the terminal's current state.
@@ -2046,6 +2246,21 @@ impl Terminal {
         self.vt_replay_bounded_with_palette(max_bytes, false)
     }
 
+    /// [`Self::vt_replay_bounded_theme_portable_with_aliases`] that keeps at
+    /// most `max_history_rows` rows of scrollback above the active area: the
+    /// latest screen first, for a viewer that fetches older rows later. The
+    /// active area itself always comes whole, and so do the rows of the
+    /// visible Kitty images' anchors.
+    /// `history_rows_omitted` says how many older rows were left out (0: the
+    /// replay holds the whole history).
+    pub fn vt_replay_tail_theme_portable_with_aliases(
+        &mut self,
+        max_bytes: usize,
+        max_history_rows: u64,
+    ) -> Result<VtReplayTail> {
+        self.vt_replay_bounded_tail(max_bytes, false, Some(max_history_rows))
+    }
+
     /// Bytes appended after the formatted replay for state Ghostty's VT
     /// formatter does not emit.
     fn replay_state_suffix(&self) -> Vec<u8> {
@@ -2110,6 +2325,15 @@ impl Terminal {
         max_bytes: usize,
         include_palette: bool,
     ) -> Result<VtReplay> {
+        self.vt_replay_bounded_tail(max_bytes, include_palette, None).map(|tail| tail.replay)
+    }
+
+    fn vt_replay_bounded_tail(
+        &mut self,
+        max_bytes: usize,
+        include_palette: bool,
+        max_history_rows: Option<u64>,
+    ) -> Result<VtReplayTail> {
         let (inflight, pending) = self.replay_inflight_and_pending(max_bytes)?;
         let state_suffix = self.replay_state_suffix();
         let remaining = max_bytes
@@ -2129,12 +2353,19 @@ impl Terminal {
             let visible_start = catalog.visible_anchor_start().unwrap_or(viewport_start);
             viewport_start.min(visible_start)
         });
-        let active_text = self.vt_replay_text_layout_bounded(
-            remaining,
-            catalog.placement_rows(),
-            active_start,
-            include_palette,
-        )?;
+        // While a resize's prompt clear waits for the shell, the text comes
+        // from a copy that has run it, so a byte mirror matches this
+        // terminal after the shell's redraw (`settled_replay`).
+        let settled = self.settled_prompt_copy();
+        let active_text = self.with_replay_grid(settled.as_ref(), |term| {
+            term.vt_replay_text_layout_bounded(
+                remaining,
+                catalog.placement_rows(),
+                active_start,
+                include_palette,
+                max_history_rows,
+            )
+        })?;
         let visible_cost =
             active_text.range.map(|range| catalog.visible_cost(range, remaining)).unwrap_or(0);
 
@@ -2149,13 +2380,17 @@ impl Terminal {
         let text = if reuse {
             active_text
         } else {
-            self.vt_replay_text_layout_bounded(
-                text_budget,
-                catalog.placement_rows(),
-                active_start,
-                include_palette,
-            )?
+            self.with_replay_grid(settled.as_ref(), |term| {
+                term.vt_replay_text_layout_bounded(
+                    text_budget,
+                    catalog.placement_rows(),
+                    active_start,
+                    include_palette,
+                    max_history_rows,
+                )
+            })?
         };
+        let history_rows_omitted = text.range.map_or(0, |range| range.start);
         let graphics_budget = remaining.saturating_sub(text.bytes.len());
         let graphics = catalog.plan(text.range, graphics_budget, false);
         let reset_before_images = text.range.is_none();
@@ -2172,7 +2407,21 @@ impl Terminal {
         if total > max_bytes || graphics.total_len > graphics_budget {
             return Err(Error::OutOfSpace);
         }
-        let mut bytes = Vec::with_capacity(total);
+        // Under an alternate screen, the primary screen and its history go
+        // first, in what the alternate replay left (`alternate_replay`). Not
+        // before a reset, which would clear them.
+        let primary = if reset_before_images {
+            None
+        } else {
+            self.primary_under_alternate_replay(
+                max_bytes - total,
+                include_palette,
+                max_history_rows,
+            )
+        }
+        .unwrap_or_default();
+        let mut bytes = Vec::with_capacity(total + primary.len());
+        bytes.extend_from_slice(&primary);
         if reset_before_images {
             bytes.extend_from_slice(&interleaved);
             bytes.extend_from_slice(&graphics.image_bytes);
@@ -2185,12 +2434,13 @@ impl Terminal {
         bytes.extend_from_slice(&state_suffix);
         let replay_cursor_offset = u32::try_from(bytes.len()).map_err(|_| Error::OutOfSpace)?;
         bytes.extend_from_slice(&inflight);
-        Ok(VtReplay {
+        let replay = VtReplay {
             bytes,
             kitty_image_aliases: graphics.aliases,
             kitty_state: self.kitty_replay_state(replay_cursor_offset)?,
             pending_sequence: pending,
-        })
+        };
+        Ok(VtReplayTail { replay, history_rows_omitted })
     }
 
     /// Bounded byte-only compatibility replay. This discards Kitty aliases.
@@ -2204,6 +2454,7 @@ impl Terminal {
         placement_rows: &KittyReplayRowIndex,
         minimum_start: Option<u64>,
         include_palette: bool,
+        max_history_rows: Option<u64>,
     ) -> Result<ReplayText> {
         #[cfg(test)]
         REPLAY_TEXT_LAYOUTS.with(|count| count.set(count.get() + 1));
@@ -2219,10 +2470,17 @@ impl Terminal {
             .unwrap_or_else(|| scrollbar.total.saturating_sub(screen_rows))
             .min(scrollbar.total - 1);
         let minimum_rows = scrollbar.total.saturating_sub(minimum_start).max(screen_rows);
+        // The newest rows a tail replay may hold: the screen and its history
+        // allowance, never fewer than the rows that must come whole.
+        let limit = max_history_rows
+            .map_or(scrollbar.total, |history| {
+                screen_rows.saturating_add(history).max(minimum_rows)
+            })
+            .min(scrollbar.total);
         let mut tail_rows =
             vt_replay_row_window(scrollbar.total, screen_rows, self.cols(), max_bytes)
                 .max(minimum_rows)
-                .min(scrollbar.total);
+                .min(limit);
         let mut best = None;
         let mut failed_start = None;
 
@@ -2237,7 +2495,7 @@ impl Terminal {
                 max_bytes,
                 include_palette,
             )? {
-                if tail_rows == scrollbar.total {
+                if tail_rows == limit {
                     return Ok(replay);
                 }
                 if let Some(failed_start) = failed_start {
@@ -2250,7 +2508,7 @@ impl Terminal {
                     );
                 }
                 best = Some(replay);
-                let next = tail_rows.saturating_mul(2).min(scrollbar.total);
+                let next = tail_rows.saturating_mul(2).min(limit);
                 if next == tail_rows {
                     break;
                 }
@@ -2322,7 +2580,6 @@ impl Terminal {
             return Err(Error::InvalidValue);
         }
         Ok(sys::GhosttySelection {
-            size: size_of::<sys::GhosttySelection>(),
             start: self
                 .grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, 0, start_row)
                 .ok_or(Error::InvalidValue)?,
@@ -2364,28 +2621,24 @@ impl Terminal {
             x
         };
         let selection = sys::GhosttySelection {
-            size: size_of::<sys::GhosttySelection>(),
             start: self
                 .grid_ref(sys::GHOSTTY_POINT_TAG_ACTIVE, start_x, u64::from(y))
                 .ok_or(Error::InvalidValue)?,
             end: cursor_ref,
             rectangle: false,
         };
-        let opts = sys::GhosttyFormatterTerminalOptions {
-            size: size_of::<sys::GhosttyFormatterTerminalOptions>(),
+        let opts = FormatterTerminalOptions {
             emit: sys::GHOSTTY_FORMATTER_FORMAT_VT,
             unwrap: false,
             trim: false,
-            extra: sys::GhosttyFormatterTerminalExtra {
-                size: size_of::<sys::GhosttyFormatterTerminalExtra>(),
+            extra: FormatterTerminalExtra {
                 palette: false,
                 modes: false,
                 scrolling_region: false,
                 tabstops: false,
                 pwd: false,
                 keyboard: false,
-                screen: sys::GhosttyFormatterScreenExtra {
-                    size: size_of::<sys::GhosttyFormatterScreenExtra>(),
+                screen: FormatterScreenExtra {
                     cursor: false,
                     style: true,
                     hyperlink: true,
@@ -2408,7 +2661,7 @@ impl Terminal {
         last: bool,
         include_palette: bool,
         unwrap_soft_wrap: bool,
-    ) -> sys::GhosttyFormatterTerminalOptions {
+    ) -> FormatterTerminalOptions {
         let mut options =
             Self::vt_replay_options(Some(selection), include_palette, unwrap_soft_wrap);
         options.extra.palette = include_palette && first;
@@ -2430,22 +2683,19 @@ impl Terminal {
         selection: Option<&sys::GhosttySelection>,
         include_palette: bool,
         unwrap_soft_wrap: bool,
-    ) -> sys::GhosttyFormatterTerminalOptions {
-        sys::GhosttyFormatterTerminalOptions {
-            size: size_of::<sys::GhosttyFormatterTerminalOptions>(),
+    ) -> FormatterTerminalOptions {
+        FormatterTerminalOptions {
             emit: sys::GHOSTTY_FORMATTER_FORMAT_VT,
             unwrap: unwrap_soft_wrap,
             trim: false,
-            extra: sys::GhosttyFormatterTerminalExtra {
-                size: size_of::<sys::GhosttyFormatterTerminalExtra>(),
+            extra: FormatterTerminalExtra {
                 palette: include_palette,
                 modes: true,
                 scrolling_region: true,
                 tabstops: true,
                 pwd: true,
                 keyboard: true,
-                screen: sys::GhosttyFormatterScreenExtra {
-                    size: size_of::<sys::GhosttyFormatterScreenExtra>(),
+                screen: FormatterScreenExtra {
                     cursor: true,
                     style: true,
                     hyperlink: true,
@@ -2472,17 +2722,15 @@ impl Terminal {
             tag,
             value: sys::GhosttyPointValue { coordinate: sys::GhosttyPointCoordinate { x, y } },
         };
-        let mut out =
-            sys::GhosttyGridRef { size: size_of::<sys::GhosttyGridRef>(), ..Default::default() };
+        let mut out = sys::GhosttyGridRef::default();
+        #[cfg(test)]
+        GRID_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         let result = unsafe { sys::ghostty_terminal_grid_ref(self.raw, point, &mut out) };
         (result == sys::GHOSTTY_SUCCESS).then_some(out)
     }
 
-    fn format(&mut self, opts: sys::GhosttyFormatterTerminalOptions) -> Result<Vec<u8>> {
-        let mut formatter: sys::GhosttyFormatter = ptr::null_mut();
-        check(unsafe {
-            sys::ghostty_formatter_terminal_new(ptr::null(), &mut formatter, self.raw, opts)
-        })?;
+    fn format(&mut self, opts: FormatterTerminalOptions) -> Result<Vec<u8>> {
+        let formatter = opts.new_formatter(self.raw)?;
         let result = (|| {
             let mut needed: usize = 0;
             let query = unsafe {
@@ -2510,13 +2758,10 @@ impl Terminal {
 
     fn format_bounded(
         &mut self,
-        opts: sys::GhosttyFormatterTerminalOptions,
+        opts: FormatterTerminalOptions,
         max_bytes: usize,
     ) -> Result<Option<Vec<u8>>> {
-        let mut formatter: sys::GhosttyFormatter = ptr::null_mut();
-        check(unsafe {
-            sys::ghostty_formatter_terminal_new(ptr::null(), &mut formatter, self.raw, opts)
-        })?;
+        let formatter = opts.new_formatter(self.raw)?;
         let result = (|| {
             let mut needed: usize = 0;
             let query = unsafe {
@@ -3152,18 +3397,72 @@ impl Drop for Terminal {
     }
 }
 
+/// Appends `len` rows from history row `start` (page ref `first`) to
+/// `runs`, extending the last run when they continue it on the same page.
+fn push_history_run(
+    runs: &mut Vec<HistoryRowRun>,
+    start: u32,
+    first: sys::GhosttyGridRef,
+    len: u16,
+) {
+    if len == 0 {
+        return;
+    }
+    if let Some(run) = runs.last_mut()
+        && run.first.node == first.node
+        && run.start.saturating_add(u32::from(run.len)) == start
+        && run.first.y.checked_add(run.len) == Some(first.y)
+    {
+        run.len = run.len.saturating_add(len);
+        return;
+    }
+    runs.push(HistoryRowRun { start, first, len });
+}
+
+/// Consecutive history rows on one page: row `start` is `first` (column
+/// 0), and row `start + i` is the same page's row `first.y + i`.
+struct HistoryRowRun {
+    start: u32,
+    first: sys::GhosttyGridRef,
+    len: u16,
+}
+
 #[cfg(test)]
 thread_local! {
     /// Tests: text layouts (formatter passes) since the thread started.
     static REPLAY_TEXT_LAYOUTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Tests: lay the text out twice, as before the reuse.
     static FORCE_TWO_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: history grid lookups `styled_history_rows` made.
+    static HISTORY_GRID_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Tests: grid lookups (`grid_ref`, each a page-list walk) since the thread started.
+    pub(crate) static GRID_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
+
+#[cfg(test)]
+#[path = "styled_history_tests.rs"]
+mod styled_history_tests;
 
 #[cfg(test)]
 #[path = "replay_layout_tests.rs"]
 mod replay_layout_tests;
 
+#[cfg(test)]
+#[path = "prompt_clear_tests.rs"]
+mod prompt_clear_tests;
+
+#[cfg(test)]
+#[path = "alternate_replay_tests.rs"]
+mod alternate_replay_tests;
+
+#[cfg(test)]
+#[path = "window_replay_tests.rs"]
+mod window_replay_tests;
+
 #[path = "terminal_history.rs"]
 mod history;
 pub use history::{HistoryPage, HistoryPages, HistorySnapshot, MarkerError};
+
+#[cfg(test)]
+#[path = "vt_write_breakdown_tests.rs"]
+mod vt_write_breakdown_tests;

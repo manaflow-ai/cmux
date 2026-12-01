@@ -9,15 +9,16 @@
 // - a chevron (`disclosure.*`) is drawn only inside something that clicks;
 // - a disabled button never takes a hover background (a rule's `:hover` that would match it), so
 //   what cannot be clicked never looks as if it could.
-// A background task's row opens its terminal in a chat on this Mac; a peer's (SSH) or Cloud chat's
-// has none, so the row shows the Bash call that started it, or, with no call to show, is not a
-// button at all and says why (cmux#24116's audit).
+// A background task's row opens its terminal in a chat on this Mac or a Cloud chat (on its machine);
+// a peer's (SSH) chat's has none, so the row shows the Bash call that started it, or, with no call
+// to show, is not a button at all and says why (cmux#24116's audit).
 // Every section in view (`setSessionInfoMore(true)`): the panel's compact default view is
 // session-info-compact-default.test.tsx's.
 import { afterAll, expect, setSystemTime, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { JSDOM, VirtualConsole } from "jsdom";
+import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
   url: "http://localhost/",
@@ -61,7 +62,7 @@ setSystemTime(new Date("2026-10-21T12:00:00Z"));
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+const { setPaneLanguage, translatorFor } = await import("../src/agent-session/acpmux/i18n");
 const { SessionInfo } = await import("../src/agent-session/acpmux/session-info/SessionInfo");
 const { resetSessionInfoState, setSessionInfoMore } =
   await import("../src/agent-session/acpmux/session-info/sessionInfoState");
@@ -73,14 +74,10 @@ type TrayItem = import("../src/agent-session/acpmux/subagents/runningTray").Tray
 type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
 type AcpmuxRow = import("../src/agent-session/acpmux/model").AcpmuxRow;
 
-afterAll(() => {
+afterAll(async () => {
   setSystemTime();
   setPaneLanguage("en");
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { window: dom.window, scope });
 });
 setPaneLanguage("en");
 
@@ -110,6 +107,10 @@ let terminalOpens = true;
 
 /// A fresh place to draw into.
 function mount(): HTMLElement {
+  // A view tall enough for every row of the fixture: a long list mounts the rows in view and its
+  // overscan (WindowedRows.tsx; session-info-windowed-rows-renders.test.tsx counts that window), and
+  // jsdom, which has no layout, cannot scroll to the rest. Every line has to be there to be clicked.
+  Object.defineProperty(dom.window, "innerHeight", { configurable: true, value: 8_000 });
   const container = dom.window.document.createElement("main");
   dom.window.document.body.replaceChildren(container);
   return container;
@@ -236,22 +237,15 @@ test("every clickable thing in Session Info does something, and nothing else loo
   for (const id of ["environment", "context", "connectors", "changes", "subagents", "tasks", "outputs"])
     expect(sections).toContain(id);
   // The dev servers head Background tasks (SessionInfo.tsx RAIL_LAYOUT).
-  expect(container.querySelector('section[data-section="tasks"] .acpmux-session-info-server')).not.toBeNull();
+  expect(container.querySelector('section[data-section="tasks"] [data-kind="server"]')).not.toBeNull();
   expect(container.querySelector(".acpmux-session-info-subagents__more")).not.toBeNull();
   expect(container.querySelector(".acpmux-session-info-subagents__ended")).not.toBeNull();
-  // Ended-agent avatars preview the fold; their containing button owns the click.
-  const avatars = [...container.querySelectorAll(".cv-subagent-avatar")];
-  expect(avatars.length).toBeGreaterThan(0);
-  for (const avatar of avatars) {
-    expect(avatar.closest("button.acpmux-session-info-subagents__ended")).not.toBeNull();
-    expect(avatar.closest('[aria-hidden="true"]')).not.toBeNull();
-  }
   expect(loneChevrons(container)).toEqual([]);
   const { dead, clicked } = await deadClicks(container, calls);
   expect(dead).toEqual([]);
   // The folds opened as it went: every ended subagent's line was clicked too.
   expect(clicked).toBeGreaterThan(150);
-  for (const handler of ["onOpenSubagent", "onOpenSession", "onOpenUrl", "onOpenOutput", "onStopProcess"])
+  for (const handler of ["onOpenSubagent", "onOpenSession", "onOpenUrl", "onStopProcess"])
     expect(calls).toContain(handler);
   // A background task's row opens its terminal through the host.
   expect(native).toContain("chat.processTerminal");
@@ -272,74 +266,87 @@ const agent = (index: number, fields: Partial<Subagent> = {}): Subagent => ({
   ...fields,
 });
 
-test("every line of the tray, and its header, does something", async () => {
-  const container = mount();
-  const calls: string[] = [];
-  const items: TrayItem[] = [
-    { kind: "agent", id: "tray-0", agent: agent(0), depth: 0 },
-    { kind: "agent", id: "tray-1", agent: agent(1, { parent: "tray-0" }), depth: 1 },
-    {
-      kind: "command",
-      id: "cmd",
-      command: { id: "cmd", command: "bun run dev", state: "running", startedAt: started - 30_000, processId: "p/1" },
-    },
-    {
-      kind: "session",
-      id: "lane-a",
-      session: { sessionId: "lane-a", title: "summary-panel", state: "running", createdAt: started - 300_000 },
-    },
-    {
-      kind: "session",
-      id: "lane-b",
-      session: { sessionId: "lane-b", title: "priority-view", state: "running", createdAt: started - 200_000 },
-    },
-  ];
-  const props = spied(
-    {
-      items,
-      working: true,
-      waiting: new Set<string>(),
-      onOpen: () => undefined,
-      onOpenCommand: () => undefined,
-      onOpenSession: () => undefined,
-      stop: async () => undefined,
-      stopProcess: async () => undefined,
-    },
-    calls,
-  );
-  const root = createRoot(container);
-  await act(async () => root.render(createElement(SubagentTray, props)));
-  await settle();
-  // Five items start folded to the header; clicking it opens them, and then each line is clicked.
-  expect(loneChevrons(container)).toEqual([]);
-  const { dead } = await deadClicks(container, calls);
-  expect(dead).toEqual([]);
-  for (const handler of ["onOpen", "onOpenCommand", "onOpenSession"]) expect(calls).toContain(handler);
-  // Folded, the header names what runs; open, it reads the counts (#33104), so the sweep sees it as a
-  // second control and its last round, the one that clicks what closes, folds the tray again. Open it
-  // to reach the lines' menus.
-  const head = container.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
-  if (head.getAttribute("aria-expanded") !== "true") await act(async () => head.click());
-  // A line's Stop is in its context menu (#28533), and each one there does something too.
-  for (const name of ["Land piece 0", "bun run dev"]) {
-    const line = [...container.querySelectorAll<HTMLElement>(".acpmux-agent-line")].find((each) =>
-      each.textContent?.includes(name),
-    )!;
-    await act(async () => {
-      line
-        .querySelector(".acpmux-agent-line__button")!
-        .dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-    const item = dom.window.document.body.querySelector<HTMLButtonElement>('[role="menu"] [role="menuitem"]')!;
-    await act(async () => item.click());
-  }
-  for (const handler of ["stop", "stopProcess"]) expect(calls).toContain(handler);
-  // The session lines open their session (App.tsx `openOfferChat`), never nothing.
-  expect(calls.filter((call) => call === "onOpenSession")).toHaveLength(2);
-  expect(hoverOnDisabled(container)).toEqual([]);
-  await act(async () => root.unmount());
-});
+// The shipped header is one plain line of words (#56287; Leo, 2026-11-25: "like claude code just has this
+// and they tuck it at the very bottom of the transcript after the latest message"); the kinds header,
+// still an experiment arm, draws one icon per subagent and chat (#49824). Both are swept.
+for (const foldHeadLook of [undefined, "kinds"] as const)
+  test(`every line of the tray, and its header, does something (${foldHeadLook ?? "the default line"} header)`, async () => {
+    const container = mount();
+    const calls: string[] = [];
+    const items: TrayItem[] = [
+      { kind: "agent", id: "tray-0", agent: agent(0), depth: 0 },
+      { kind: "agent", id: "tray-1", agent: agent(1, { parent: "tray-0" }), depth: 1 },
+      {
+        kind: "command",
+        id: "cmd",
+        command: { id: "cmd", command: "bun run dev", state: "running", startedAt: started - 30_000, processId: "p/1" },
+      },
+      {
+        kind: "session",
+        id: "lane-a",
+        session: { sessionId: "lane-a", title: "summary-panel", state: "running", createdAt: started - 300_000 },
+      },
+      {
+        kind: "session",
+        id: "lane-b",
+        session: { sessionId: "lane-b", title: "priority-view", state: "running", createdAt: started - 200_000 },
+      },
+    ];
+    const props = spied(
+      {
+        items,
+        working: true,
+        waiting: new Set<string>(),
+        onOpen: () => undefined,
+        onOpenCommand: () => undefined,
+        onOpenSession: () => undefined,
+        stop: async () => undefined,
+        stopProcess: async () => undefined,
+        foldHeadLook,
+      },
+      calls,
+    );
+    const root = createRoot(container);
+    await act(async () => root.render(createElement(SubagentTray, props)));
+    await settle();
+    // Five items start folded to the header; clicking it opens them, and then each line is clicked.
+    expect(loneChevrons(container)).toEqual([]);
+    // Folded, the header draws one icon per subagent and chat, and a click on one opens it (HatFaces.tsx,
+    // #49824): the two chats' icons are there to click.
+    const sessionFaces = [...container.querySelectorAll(".acpmux-hat-face")].filter((face) =>
+      /^(summary-panel|priority-view),/.test(face.getAttribute("aria-label") ?? ""),
+    );
+    const faces = foldHeadLook === "kinds" ? 2 : 0;
+    expect(sessionFaces).toHaveLength(faces);
+    const { dead } = await deadClicks(container, calls);
+    expect(dead).toEqual([]);
+    for (const handler of ["onOpen", "onOpenCommand", "onOpenSession"]) expect(calls).toContain(handler);
+    // Folded, the header names what runs; open, it reads the counts (#33104), so the sweep sees it as a
+    // second control and its last round, the one that clicks what closes, folds the tray again. Open it
+    // to reach the lines' menus.
+    const head = container.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
+    if (head.getAttribute("aria-expanded") !== "true") await act(async () => head.click());
+    // A line's Stop is in its context menu (#28533), and each one there does something too.
+    for (const name of ["Land piece 0", "bun run dev"]) {
+      const line = [...container.querySelectorAll<HTMLElement>(".acpmux-agent-line")].find((each) =>
+        each.textContent?.includes(name),
+      )!;
+      await act(async () => {
+        line
+          .querySelector(".acpmux-agent-line__button")!
+          .dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      const item = dom.window.document.body.querySelector<HTMLButtonElement>('[role="menu"] [role="menuitem"]')!;
+      await act(async () => item.click());
+    }
+    for (const handler of ["stop", "stopProcess"]) expect(calls).toContain(handler);
+    // The session lines open their session (App.tsx `openOfferChat`), never nothing, and so do their
+    // icons in the folded header: two lines, and two icons where the header draws them.
+    expect(calls.filter((call) => call === "onOpenSession")).toHaveLength(2 + faces);
+    expect(hoverOnDisabled(container)).toEqual([]);
+    await act(async () => root.unmount());
+  });
 
 test("a line that cannot open (no handler) is disabled and never lights on hover", async () => {
   resetSessionInfoState();
@@ -398,10 +405,7 @@ async function tasksOf(place: Partial<NonNullable<SessionInfoProps["summary"]>>,
   return { container, root, row };
 }
 
-for (const [label, place] of [
-  ["an SSH peer's", { peer: "huge-blue", host: "huge-blue" }],
-  ["a Cloud", { host: "cloud-vm-1", hostKind: "cloud" as const }],
-] as const)
+for (const [label, place] of [["an SSH peer's", { peer: "huge-blue", host: "huge-blue" }]] as const)
   test(`${label} chat's background task row shows its Bash call, or is not clickable and says why`, async () => {
     const calls: string[] = [];
     native.length = 0;
@@ -416,34 +420,45 @@ for (const [label, place] of [
     // A command whose call is not loaded has nothing to open: not a button, and it says why.
     const cargo = row("cargo watch");
     expect(cargo.disabled).toBe(true);
-    expect(cargo.closest("li")?.getAttribute("title") ?? "").not.toBe("");
+    // It says why in the row's tooltip and to VoiceOver, never as row text that squeezes the command
+    // (#51164, cmuxterm-hq#19495): the tooltip is on the row, since a disabled button takes no hover.
+    const why = translatorFor("en")("sessionInfo.tasks.noTerminal.remote");
+    expect(cargo.querySelector(".acpmux-session-info-task__why")).toBeNull();
+    expect(cargo.closest("li")?.getAttribute("title")).toBe(why);
+    expect(cargo.getAttribute("aria-description")).toBe(why);
     const { dead } = await deadClicks(container, calls);
     expect(dead).toEqual([]);
     expect(hoverOnDisabled(container)).toEqual([]);
     await act(async () => root.unmount());
   });
 
-test("a local chat's background task row opens its terminal, else its Bash call", async () => {
-  const calls: string[] = [];
-  native.length = 0;
-  const { root, row } = await tasksOf({}, calls);
-  await act(async () => row("pytest -x").click());
-  await settle();
-  expect(native).toContain("chat.processTerminal");
-  expect(calls).not.toContain("onShowCall");
-  // Its call not loaded, it still tries the terminal.
-  expect(row("cargo watch").disabled).toBe(false);
-  // The host refuses (no hook): the row shows the call instead.
-  terminalOpens = false;
-  try {
+// "Whatever works on a local chat should work on a Cloud chat" (Leo, cmuxterm-hq#7856): a Cloud
+// chat's terminal opens on its machine (AgentPaneProcessViewer `onChatMachine`).
+for (const [label, place] of [
+  ["a local", {}],
+  ["a Cloud", { host: "cloud-vm-1", hostKind: "cloud" as const }],
+] as const)
+  test(`${label} chat's background task row opens its terminal, else its Bash call`, async () => {
+    const calls: string[] = [];
+    native.length = 0;
+    const { root, row } = await tasksOf(place, calls);
     await act(async () => row("pytest -x").click());
     await settle();
-    expect(calls).toContain("onShowCall");
-  } finally {
-    terminalOpens = true;
-  }
-  await act(async () => root.unmount());
-});
+    expect(native).toContain("chat.processTerminal");
+    expect(calls).not.toContain("onShowCall");
+    // Its call not loaded, it still tries the terminal.
+    expect(row("cargo watch").disabled).toBe(false);
+    // The host refuses (no hook): the row shows the call instead.
+    terminalOpens = false;
+    try {
+      await act(async () => row("pytest -x").click());
+      await settle();
+      expect(calls).toContain("onShowCall");
+    } finally {
+      terminalOpens = true;
+    }
+    await act(async () => root.unmount());
+  });
 
 test("the tray's command line opens the terminal, else the Bash call, else says it opened nothing", async () => {
   native.length = 0;

@@ -1,7 +1,9 @@
 public import CmuxNextWakeups
 public import CmuxNextHibernation
 import CmuxNextBridge
+import CmuxNextBrowser
 import CmuxNextCompat
+import CmuxNextResources
 import CmuxNextSettings
 
 // Browser hibernation and the memory-budgeted warm sets
@@ -21,7 +23,12 @@ extension AppServices {
             guard let self else { return [:] }
             return await self.resources.sample(.everything).browserTabMemory()
         }
+        hibernation.workspaceTabs = { [weak self] workspace, window in self?.windows.controller(for: window)?.shownTabsIfSelected(workspace) ?? [] }
         hibernation.agentPages = AgentPageHibernation(services: self)
+        // On by default (#61534); CMUX_NEXT_CHAT_RENDERER_RECYCLE=0 turns it off so the bench can compare.
+        if CEFChatRendererRecycle.isEnabledHere { hibernation.agentPages?.startRendererRecycle(services: self) }
+        // The focused chat's own renderer only while a chat streams (memory-per-chat).
+        cache.cef.followChatStreaming { AgentTurnStateStore.shared.hasWorkingSession }
         hibernation.follow(settings)
         hibernation.start()
     }
@@ -31,6 +38,9 @@ extension AppServices {
         cache.setWarmBudget(budget)
         // Critical keeps only what shows, the parked workspaces too.
         if level == .critical { windows.controllers.forEach { $0.releaseParked() } }
+        daemon.store.reservationPaused = level != .normal // the next Cmd-N's reservation goes until normal (views, store, page)
+        windows.controllers.forEach { level == .normal ? $0.reservedContent.fill() : $0.reservedContent.drop() }
+        if level != .normal { agentTabs.releaseReservedWorkspace(on: daemon.store, .pressure) }
         workspaceHibernation.pressureDidChange(level)
     }
 }
@@ -43,14 +53,14 @@ extension AppServices {
     /// A window opened or closed (`WindowManager.controllers`): none left means background mode (cx-ghagp), and a
     /// close can hide a space, so workspace hibernation re-plans (#30854).
     func windowsDidChange() {
-        background.windowsDidChange()
-        workspaceHibernation.windowsDidChange()
+        background.windowsDidChange(); workspaceHibernation.windowsDidChange()
+        chiefSidePanel.windowsDidChange(dockFrames) // a new window gets Chief in Side Panel
     }
 
     /// Unmounts workspace `id` in every window, then frees its tabs' surfaces and pages.
-    func hibernateWorkspace(_ id: String) {
+    func hibernateWorkspace(_ id: String, byPerson: Bool = false) {
         windows.releaseParked(id)
-        cache.hibernateTabs(machines.workspace(id: id)?.0.screens.flatMap(\.panes).flatMap(\.tabs).map(\.id) ?? [])
+        cache.hibernateTabs(machines.workspace(id: id)?.0.screens.flatMap(\.panes).flatMap(\.tabs).map(\.id) ?? [], byPerson: byPerson)
     }
 }
 

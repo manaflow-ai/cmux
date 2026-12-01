@@ -7,10 +7,18 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { ContextRing } from "../src/agent-session/acpmux/ComposerPickers";
-import { contextBreakdown, ContextSection } from "../src/agent-session/acpmux/session-info/ContextSection";
-import { SessionInfo } from "../src/agent-session/acpmux/session-info/SessionInfo";
-import { COMPACT_PROMPT, compactThrough } from "../src/agent-session/acpmux/conversation/turnActions";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { ContextRing } = await importWithDom(() => import("../src/agent-session/acpmux/ComposerPickers"));
+const { ContextSection } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/ContextSection"));
+const { contextBreakdown } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/contextSectionModel"),
+);
+const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
+const { COMPACT_PROMPT, compactThrough } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/turnActions"),
+);
 
 const BREAKDOWN = {
   categories: [
@@ -30,21 +38,23 @@ const BREAKDOWN = {
   maxTokens: 400_000,
 };
 
-test("used categories come largest first, then the buffer, the deferred ones and the free space", () => {
+// Claude Code desktop's order (#53132; Lucas, 2026-11-23: "make it more identical to claude"): the
+// free space closes the window's share, the deferred ones follow it.
+test("used categories come largest first, then the buffer, the free space and the deferred ones", () => {
   const rows = contextBreakdown(BREAKDOWN)!.rows;
   expect(rows.map((row) => row.name)).toEqual([
     "Messages",
     "Memory files",
     "System prompt",
     "Autocompact buffer",
-    "System tools (deferred)",
     "Free space",
+    "System tools (deferred)",
   ]);
   expect(rows.map((row) => row.tone)).toEqual([0, 1, 2, undefined, undefined, undefined]);
   expect(rows[0]!.share).toBeCloseTo(0.4245);
   // A deferred category takes no room until it loads: no share.
-  expect(rows[4]!.share).toBeUndefined();
-  expect(rows[5]!.share).toBeCloseTo(0.36675);
+  expect(rows[5]!.share).toBeUndefined();
+  expect(rows[4]!.share).toBeCloseTo(0.36675);
 });
 
 test("the folds name each MCP tool without its server prefix, each memory file by its name", () => {
@@ -112,6 +122,7 @@ function installDom(): HTMLElement {
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -211,28 +222,42 @@ test("Session Info's Context offers Compact only with a compact, and sends it on
   expect(sent).toEqual(["compact"]);
 });
 
-test("Session Info's Compact session stays live while a turn runs, and its click sends /compact", async () => {
+test("Session Info's Compact stays live while a turn runs, and its click sends /compact", async () => {
   // Leo, 2026-10-31: "COMPACT BUTTON LITERALLY DOESN'T EVEN F***IN WORK". It was disabled while a
   // turn ran, and his chats nearly always run; the /compact now queues behind the turn as one typed
   // in the composer does. The click goes through App.tsx's own path: compactThrough's chat.send.
+  // Context is one line that opens the composer's context card (no Compact there, Lucas 2026-11-05);
+  // Usage's "Context per call" row keeps Compact.
   const container = installDom();
   root = createRoot(container);
   const calls: Array<[string, Record<string, unknown>]> = [];
   const callNative = async (method: string, params: Record<string, unknown>) => {
     calls.push([method, params]);
   };
+  const full = (await import("../src/agent-session/acpmux/session-info/SessionInfo.gallery")).default.variants.full!
+    .props as Parameters<typeof SessionInfo>[0];
   await act(async () =>
     root!.render(
       // SessionInfo takes no working state at all: nothing a running turn sets can turn Compact off.
       <SessionInfo
-        summary={{ usage: { used: 94_000, size: 200_000 } } as never}
-        sections={{ context: true } as never}
+        {...full}
+        more
+        sections={{ ...full.sections, usage: true } as never}
         onCompact={compactThrough(callNative)}
       />,
     ),
   );
-  const button = container.querySelector<HTMLButtonElement>(".acpmux-session-info-context__compact")!;
-  expect(button.textContent).toBe("Compact session");
+  const context = container.querySelector('[data-section="context"]')!;
+  expect(context.querySelector(".acpmux-session-info-context__compact")).toBeNull();
+  // Its line is a fold (Lucas, 2026-11-06): unfolded, the share and tokens on a line above the bar,
+  // then the breakdown's rows (#53132; Lucas, 2026-11-23: "move the tokens and percentage to the context bar").
+  const trigger = context.querySelector<HTMLButtonElement>("button.ui-disclosure-trigger")!;
+  if (trigger.getAttribute("aria-expanded") !== "true") await act(async () => trigger.click());
+  expect(context.querySelector(".acpmux-session-info-context__total")).not.toBeNull();
+  expect(context.querySelector(".acpmux-session-info-context__bar")).not.toBeNull();
+  expect(context.querySelectorAll(".acpmux-session-info-context .acpmux-session-info-row").length).toBeGreaterThan(0);
+  const button = container.querySelector<HTMLButtonElement>(".acpmux-session-info-usage__action")!;
+  expect(button.textContent).toBe("Compact");
   expect(button.disabled).toBe(false);
   await act(async () => button.click());
   expect(calls).toEqual([["chat.send", { text: COMPACT_PROMPT }]]);

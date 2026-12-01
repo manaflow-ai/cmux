@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A Stop that comes while a prompt's model-sized copies are made (`model_copies.rs`,
 //! `turns::agent_blocks`) is never overtaken: the prompt is not written to the agent, at a
 //! turn's start, for a steer into a running turn, or on the fallback after a failover.
@@ -48,6 +49,63 @@ fn written(hub: &Hub, session: &Session, text: &str) -> usize {
 fn stopped(r: Result<Value, RpcError>) {
     let e = r.expect_err("the prompt ran after the Stop");
     assert_eq!(e.data.as_ref().map(|d| d["reason"].clone()), Some(json!("stopped")), "{e:?}");
+}
+
+/// Stop is visible and its deadline runs even when a previous transport handoff is stuck.
+/// Once recovery has ended that generation, releasing the writer cannot cancel a new turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_with_a_blocked_input_handoff_recovers_before_the_writer_is_released() {
+    let (hub, s) = chat(&[], false).await;
+    let mut events = hub.subscribe();
+    let running = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt(&s, vec![json!({"type": "text", "text": "hang"})], "test", false).await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["content"]["text"] == "working" {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the prompt reached the harness");
+    let old_child = s.child.lock().await.clone().unwrap();
+    let conversation = s.meta().agent_session_id;
+    let blocked_writer = s.input_handoff.clone().lock_owned().await;
+    let cancel = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move { hub.cancel(&s).await })
+    };
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if events.recv().await.unwrap().record.kind == "stopping" {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("Stop must be visible before the writer is released");
+    tokio::time::timeout(Duration::from_secs(12), cancel)
+        .await
+        .expect("the cancel request waited indefinitely on the writer")
+        .unwrap()
+        .unwrap();
+    let result = tokio::time::timeout(WAIT, running)
+        .await
+        .expect("recovery waited for the blocked writer")
+        .unwrap()
+        .unwrap();
+    assert_eq!(result["_meta"]["acpmux"]["restarted"], true, "{result}");
+    assert!(!old_child.is_alive().await, "the wedged generation survived recovery");
+    assert_eq!(s.meta().agent_session_id, conversation);
+    drop(blocked_writer);
+    let next = hub.prompt(&s, vec![json!({"type": "text", "text": "slow"})], "test", false);
+    let result = tokio::time::timeout(WAIT, next).await.unwrap().unwrap();
+    assert_eq!(result["stopReason"], "end_turn", "the stale cancel reached the new turn");
 }
 
 /// A forced compaction Stop can finish while its session-wide cancel is still waiting
@@ -309,6 +367,7 @@ async fn compaction_queue_interrupt_preserves_only_its_replacement_prompt() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_delayed_remote_floor_cancel_cannot_cancel_the_next_turn() {
     let (hub, s) = chat(&["FAKE_RESET_CANCEL_ON_PROMPT=1"], false).await;
+    let mut events = hub.subscribe();
     let running = {
         let (hub, s) = (hub.clone(), s.clone());
         tokio::spawn(async move {
@@ -316,9 +375,15 @@ async fn a_delayed_remote_floor_cancel_cannot_cancel_the_next_turn() {
                 .await
         })
     };
+    // The agent's own "running", not the chat's Running status: this agent forgets a cancel
+    // that comes before it starts the prompt (FAKE_RESET_CANCEL_ON_PROMPT), and the chat is
+    // Running once the prompt is written, which on a loaded runner can be well before that.
     let started = async {
-        while s.meta().status != SessionStatus::Running {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["content"]["text"] == "running" {
+                break;
+            }
         }
     };
     tokio::time::timeout(WAIT, started).await.expect("the first turn runs");

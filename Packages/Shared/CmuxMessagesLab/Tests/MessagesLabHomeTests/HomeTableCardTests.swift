@@ -26,11 +26,8 @@ import UniformTypeIdentifiers
 
     init() {
         HomeMarkdownPolicy.install()
-        HomeTableRowProvider.isOn = true
         HomePlanRowProvider.plan = .empty
-        CustomRows.unregister(HomeTableRowProvider.kind)
-        CustomRows.unregister(HomePlanRowProvider.kind)
-        HomeTableRowProvider.install()
+        HomeTableRowProvider.reinstall()
     }
 
     static func table(_ text: String) -> HomeTable? {
@@ -146,13 +143,6 @@ import UniformTypeIdentifiers
         #expect(card.flatMap { HomePlanRowProvider.payload($0)?.raw }?.contains("| 3 | A map from changed files") == true)
     }
 
-    @Test func withRichTablesOffTheTableStaysInTheBubble() {
-        HomeTableRowProvider.isOn = false
-        defer { HomeTableRowProvider.isOn = true }
-        let parts = HomeMapping.parts(.text(Self.reply), markdown: true)
-        #expect(!parts.contains { if case .custom = $0 { return true } else { return false } })
-    }
-
     @Test func peoplesTablesStayText() {
         let parts = HomeMapping.parts(.text("| a | b |\n|---|---|\n| 1 | 2 |"), markdown: false)
         #expect(!parts.contains { if case .custom = $0 { return true } else { return false } })
@@ -212,6 +202,25 @@ import UniformTypeIdentifiers
         #expect(early?.version != card.version)
     }
 
+    /// The user, 2026-11-04, msg 21749 ("we need to improve before/after thing"): the Chief's before and after
+    /// table showed "[before] [after]" in the real app. HomeMedia hands out a picture as its `file:` URL string
+    /// (`HomeMedia.asset`, the form MessagesLab's bubbles read), not a bare path; the card must still find it.
+    @Test func anAttachmentPictureAsHomeMediaGivesItDrawsInItsCell() throws {
+        let before = try Self.picture("table-before-\(UUID().uuidString).png", width: 800, height: 500)
+        let after = try Self.picture("table-after-\(UUID().uuidString).png", width: 800, height: 500)
+        let text = """
+        | Before | After |
+        |---|---|
+        | ![before](cmux-attachment:h1) | ![after](cmux-attachment:h2) |
+        """
+        let assets = ["h1": URL(fileURLWithPath: before).absoluteString, "h2": URL(fileURLWithPath: after).absoluteString]
+        let parts = HomeMapping.parts(.text(text), media: { assets[$0] }, markdown: true)
+        let card = try #require(parts.compactMap { part -> CustomPart? in if case .custom(let c) = part { return c } else { return nil } }.first)
+        let grid = HomeTableGrid(try #require(HomeTableRowProvider.payload(card)).table, available: 700)
+        #expect(grid.pictures[1][0].count == 1 && grid.pictures[1][1].count == 1)
+        #expect(grid.cells[1][0].string.isEmpty && grid.cells[1][1].string.isEmpty)
+    }
+
     @Test func columnsKeepTheirNaturalWidthsWhenTheyFit() {
         #expect(HomeTableColumns.widths(natural: [60, 200, 90], available: 600) == [60, 200, 90])
     }
@@ -235,5 +244,19 @@ import UniformTypeIdentifiers
         // Five body rows and the header, each at least one line tall.
         #expect(grid.heights.count == 6)
         #expect(grid.heights.allSatisfy { $0 >= Fixture.bodyFont.pointSize })
+    }
+
+    /// Issue 66303: a card narrower than the row starts at the row's leading edge, like the Chief's text bubbles
+    /// (it was centered in the row); one whose columns fill the row starts there too.
+    @Test func aNarrowTableStartsAtTheLeadingEdgeAsAFullOneDoes() throws {
+        let narrow = HomeTable(header: ["Agent", "State"], alignments: [.leading, .leading],
+                               rows: [["a42", "building"], ["a49", "done"]], pictures: nil, loading: nil)
+        let small = HomeTableGrid(narrow, available: 760)
+        #expect(small.cardWidth < 760)
+        #expect(small.cardOrigin(CGPoint(x: 10, y: 4)) == CGPoint(x: 10, y: 4))
+        let wide = HomeTableGrid(try #require(Self.table(Self.reply)), available: 400)
+        // Its columns share the row (each rounded down to a whole point): it fills the row.
+        #expect(wide.cardWidth > 400 - 8)
+        #expect(wide.cardOrigin(CGPoint(x: 10, y: 4)) == CGPoint(x: 10, y: 4))
     }
 }

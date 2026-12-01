@@ -16,7 +16,7 @@ enum ChiefViewsPageTab {
             machineName: { [weak services] daemon in services.flatMap { ControlSessions.machineName(daemon, machines: $0.machines) } },
             openChat: { [weak services] in try services.map(DeepLinkNavigator.init)?.open(DeepLink(.session($0, turn: nil)), background: false) },
             revealTab: { [weak services] in services?.revealTab($0) ?? false },
-            openURL: { [weak services] in services?.home.dock.openLink($0, on: services?.daemon.connection) })
+            openURL: { [weak services] in services?.home.dock.openLink($0, on: services?.daemon.connection) }).followingAgentGlow { [weak services] in services?.daemon.identity?.machineName }
         services.pages.register(WebPageTab(page, symbol: ChiefViewsPage.symbol, title: ChiefViewsPage.title) {
             ChiefViewsPage(host: host).makeView()
         })
@@ -53,6 +53,13 @@ enum ChiefViewsPageTab {
                                                  test: invocation["test"]?.stringValue)
                 var spawn = WorkspaceSpawn(cwd: opened.worktree, name: WebProjection.workspaceName(opened.worktree))
                 spawn.opensNewTabPage = true
+                if let page = invocation["page"]?.stringValue, !page.isEmpty {
+                    spawn.onListed = { [weak services] _, _ in
+                        guard let services, let state = services.windows.controller(for: opened.windowID)?.state else { return }
+                        TopPages.show(.page(InternalPageID(rawValue: page)), services: services, in: state)
+                        projection.reloadStale() // `page` is the window's top page; a kept view (Settings) may hold the shipped files
+                    }
+                }
                 services?.windows.startDetached(spawn, into: opened.windowID)
                 return .done
             } catch { return .refused(error.message) }

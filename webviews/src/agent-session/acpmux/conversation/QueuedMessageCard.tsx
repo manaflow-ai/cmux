@@ -12,7 +12,7 @@
 // held: Approve (primary) and Decline (quiet) in the line's action area, then "Waiting for you".
 // Return approves it while the card has the focus. Approved, it waits as any queued message does;
 // declined, it is one quiet line "Declined: <first line>" that opens on a click.
-import { useContext, useState, type KeyboardEvent } from "react";
+import { useContext, useMemo, useState, type KeyboardEvent } from "react";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxRow, QueuedPromptImage } from "../model";
@@ -20,14 +20,17 @@ import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { Face } from "../multiplayer/Faces";
 import type { Participant } from "../multiplayer/participants";
 import { PromptMarksSession } from "../threadMinimap/promptMarks";
-import { ChevronRight } from "./icons";
+import { ChevronRight, Check, Close } from "./icons";
 import { IncomingMessageLine } from "./IncomingMessageCard";
-import { recordedFiles } from "./UserBubble";
-import type { FileAttachmentInfo } from "../FileAttachment";
-import { messageOpened, setMessageOpened } from "./incomingOpened";
+
+import { useDisclosure } from "./useDisclosure";
+import "./cardFit.css";
 import { messagePreview, type IncomingMessage } from "./incomingMessage";
 import { MessageFooterRow } from "./MessageActions";
 import { TurnActionsContext } from "./turnActions";
+import { heldLook, heldFiles } from "./queuedMessageCardModel";
+import { sentVideosOf, sentVideoFor } from "./sentVideos";
+import { withoutVideoFrames } from "../composer/videoPrompt";
 
 /// What the ⋯ menu does (App.tsx, through TurnActions `queuedMessages`); each is false once the
 /// message started. `edit`, `sideChat`, `position` and `move` serve the person's own queue rows.
@@ -88,15 +91,6 @@ export function WaitingMessageMenu({ sendNow, dismiss }: { sendNow?: () => void;
 /// the owner answers again); `gone`, it no longer waits (answered elsewhere); `failed`, anything else.
 export type HeldAnswer = "ok" | "stale" | "gone" | "failed";
 
-/// Where a held message's Approve and Decline sit: in the line's action area (`inline`, the pick),
-/// in a compact bar under the message (`bar`), or in a ⋯ menu beside the label (`menu`). The
-/// gallery compares them through `<html data-held-card-look>`; the app sets none.
-export type HeldLook = "inline" | "bar" | "menu";
-export function heldLook(root: { dataset: DOMStringMap } | undefined = globalThis.document?.documentElement): HeldLook {
-  const value = root?.dataset.heldCardLook;
-  return value === "bar" || value === "menu" ? value : "inline";
-}
-
 export function QueuedMessageCard({
   row,
   onOpen,
@@ -153,25 +147,6 @@ export function QueuedMessageCard({
   );
 }
 
-/// Everything a held message sends beyond its text and images, so the owner approves what they
-/// see: its resource links as a sent prompt draws them (UserBubble.tsx `recordedFiles`), and its
-/// documents and audio as the same file chips (a sent prompt's own bubble has them in the
-/// composer's attachments instead).
-export function heldFiles(parts: AcpmuxRow["inlineParts"]): FileAttachmentInfo[] {
-  const media = (parts ?? []).flatMap((part): FileAttachmentInfo[] =>
-    (part.kind === "document" || part.kind === "audio") && part.companionOf === undefined
-      ? [
-          {
-            name: part.name,
-            ...(part.mimeType ? { mimeType: part.mimeType } : {}),
-            ...(part.size ? { size: part.size } : {}),
-          },
-        ]
-      : [],
-  );
-  return [...(recordedFiles(parts) ?? []), ...media];
-}
-
 /// A person's (a guest's) waiting prompt: held with Approve and Decline, or approved and waiting
 /// with no note.
 /// The owner changes nothing else of it (acpmux `queue.not_author`).
@@ -196,16 +171,29 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
   };
   const answers = held && act?.answerHeld !== undefined;
   const look = heldLook();
-  const button = (approve: boolean) => (
-    <button
-      type="button"
-      className={approve ? "cv-held__approve" : "cv-held__decline"}
-      disabled={answering || updating}
-      onClick={() => answer(approve)}
-    >
-      {t(approve ? "queue.held.approve" : "queue.held.decline")}
-    </button>
-  );
+  // A video is its tile, as in a sent prompt (UserBubble.tsx): not also a chip, nor its frames.
+  const { videos, files, images } = useMemo(() => {
+    const videos = sentVideosOf(row);
+    const files = heldFiles(row.inlineParts).filter((file) => !sentVideoFor(file, videos));
+    return { videos, files, images: withoutVideoFrames(row).images };
+  }, [row]);
+  // Words shrink to icons in a narrow card (cardFit.css); the name stays on the button.
+  const button = (approve: boolean) => {
+    const word = t(approve ? "queue.held.approve" : "queue.held.decline");
+    return (
+      <button
+        type="button"
+        className={approve ? "cv-held__approve" : "cv-held__decline"}
+        disabled={answering || updating}
+        title={word}
+        aria-label={word}
+        onClick={() => answer(approve)}
+      >
+        {approve ? <Check size={14} /> : <Close size={14} />}
+        <span className="cv-fit-label">{word}</span>
+      </button>
+    );
+  };
   const menu = (
     <span className="cv-received-actions cv-received__queued-actions">
       <Menu>
@@ -247,7 +235,7 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
   return (
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the held card takes the focus so Return approves it (design/chat-multiplayer.md)
     <div
-      className="cv-incoming cv-held"
+      className="cv-incoming cv-held cv-fit"
       data-queued-message={promptId}
       data-held={held || undefined}
       data-look={held ? look : undefined}
@@ -260,13 +248,14 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
         message={message}
         person={queued.person}
         whole
-        files={heldFiles(row.inlineParts)}
-        images={row.images}
+        files={files}
+        images={images}
+        videos={videos}
         onOpen={() => undefined}
         actions={
           <>
             {answers && look === "inline" && (
-              <span className="cv-held__actions">
+              <span className="cv-held__actions cv-fit-actions">
                 {button(true)}
                 {button(false)}
               </span>
@@ -290,7 +279,7 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
         }
       />
       {answers && look === "bar" && (
-        <div className="cv-held__actions cv-held__bar">
+        <div className="cv-held__actions cv-held__bar cv-fit-actions">
           {button(true)}
           {button(false)}
         </div>
@@ -304,12 +293,8 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
 function DeclinedLine({ row, person }: { row: AcpmuxRow; person?: Participant }) {
   const t = useT();
   const session = useContext(PromptMarksSession);
-  const [open, setOpen] = useState(() => messageOpened(session, row.id));
+  const { open, toggle } = useDisclosure({ message: row.id, sessionId: session });
   const text = row.text ?? "";
-  const toggle = () => {
-    setMessageOpened(session, row.id, !open);
-    setOpen(!open);
-  };
   return (
     <div className="cv-incoming cv-declined" data-declined-message={row.queuedMessage?.promptId}>
       <button type="button" className="cv-declined__line" aria-expanded={open} onClick={toggle}>
