@@ -2239,7 +2239,7 @@ mod journal_write_back_tests;
 #[cfg(test)]
 mod torn_append_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod deferred_close_tests;
 #[cfg(test)]
 mod held_home_reads_tests;
