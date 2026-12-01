@@ -44,6 +44,7 @@ import { StandalonePage, StandalonePageHeader } from "../components/ui/standalon
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
+import { isCmuxEmbedded, showsEngineSidebar } from "../cmux/embed";
 import { useClientSettings } from "../hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -185,42 +186,49 @@ function RootRouteBranch() {
   }
 
   const isWelcome = pathname === "/welcome";
+  const embedded = isCmuxEmbedded();
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
     return <Outlet />;
   }
 
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
   // first-run gate and the event router, whose first navigation would leave the page.
+  // Inside a cmux pane, cmux owns the window, sign-in, relay pairing and app activation, so the
+  // hosts for those stay unmounted. SSH password prompts stay: SSH machines are engine environments.
   const appHosts = (
     <>
-      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
+      {!embedded && (primaryEnvironmentAuthenticated || localEnvironmentDisabled) ? (
         <>
           <DesktopAppActivationCoordinator />
           <DesktopWebLinkCoordinator />
         </>
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
-      <RelayClientInstallDialog />
-      <ConnectOnboardingDialog />
+      {embedded ? null : (
+        <>
+          <RelayClientInstallDialog />
+          <ConnectOnboardingDialog />
+          <SnapShotCoordinator />
+          <GuestShareDialogHost />
+          <ConnectDeviceApprovalCoordinator />
+          <UseInAnotherAppDialogHost />
+        </>
+      )}
       <SshPasswordPromptDialog />
-      <SnapShotCoordinator />
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
-      <GuestShareDialogHost />
       <ThreadHandoffDialogHost />
       <ProjectCloneToastCoordinator />
-      <ConnectDeviceApprovalCoordinator />
       <AddProjectToMachineDialogHost />
-      <UseInAnotherAppDialogHost />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
   const appShell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <AppSidebarLayout showSidebar={!isWelcome}>
+      <AppSidebarLayout showSidebar={!isWelcome && showsEngineSidebar()}>
         <Outlet />
       </AppSidebarLayout>
     </CommandPalette>
@@ -228,7 +236,8 @@ function RootRouteBranch() {
 
   return (
     <>
-      <ChatGptWelcomeCoordinator />
+      {/* cmux runs its own onboarding: an embedded pane skips the welcome flow and first-run gate. */}
+      {embedded ? null : <ChatGptWelcomeCoordinator />}
       {isWelcome ? (
         <>
           {appHosts}
@@ -236,7 +245,7 @@ function RootRouteBranch() {
         </>
       ) : (
         <FirstRunGate
-          enabled={primaryEnvironmentAuthenticated}
+          enabled={primaryEnvironmentAuthenticated && !embedded}
           hostedStatic={authGateState.status === "hosted-static"}
         >
           {appHosts}

@@ -4,6 +4,8 @@ import ReactDOM from "react-dom/client";
 import "@fontsource-variable/inter";
 import "./index.css";
 
+import { installCmuxEngineBridge } from "./cmux/bridgeTransport";
+import { applyCmuxEmbedMode } from "./cmux/embed";
 import { trackKeyboardLayout } from "./keyboardLayout";
 import { hasCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
@@ -11,6 +13,10 @@ import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
+
+// Before any engine connection opens: inside the cmux app, engine traffic goes through the host.
+installCmuxEngineBridge();
+applyCmuxEmbedMode();
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);

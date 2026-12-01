@@ -1,11 +1,17 @@
 import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopEnvironmentBootstrap } from "@cmux-engine/contracts";
 import * as Schema from "effect/Schema";
 
+import {
+  BRIDGE_HTTP_ORIGIN,
+  BRIDGE_WS_ORIGIN,
+  isCmuxEngineBridgeAvailable,
+} from "../../cmux/bridgeTransport";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { msg } from "gt-react";
 import { m } from "../../i18n/messages";
 
 const PrimaryEnvironmentTargetSource = Schema.Literals([
+  "cmux-bridge",
   "configured",
   "window-origin",
   "desktop-managed",
@@ -291,12 +297,22 @@ export function resolvePrimaryEnvironmentHttpUrl(
   return url.toString();
 }
 
+/** Inside the cmux app the host owns engine connections; see cmux/bridgeTransport.ts. */
+function resolveCmuxBridgePrimaryTarget(): PrimaryEnvironmentTarget | null {
+  if (!isCmuxEngineBridgeAvailable()) return null;
+  return {
+    source: "cmux-bridge",
+    target: { httpBaseUrl: `${BRIDGE_HTTP_ORIGIN}/`, wsBaseUrl: `${BRIDGE_WS_ORIGIN}/` },
+  };
+}
+
 /** Null only for desktop with its local environment disabled; other hosts fall back to page origin. */
 export function readPrimaryEnvironmentTarget(): PrimaryEnvironmentTarget | null {
   if (isLocalEnvironmentDisabled()) {
     return null;
   }
   return (
+    resolveCmuxBridgePrimaryTarget() ??
     resolveDesktopPrimaryTarget() ??
     resolveConfiguredPrimaryTarget() ??
     resolveWindowOriginPrimaryTarget()
