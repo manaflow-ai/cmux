@@ -510,8 +510,6 @@ pub fn plan_refs(
     Some(Plan { block, files, tokens })
 }
 
-/// The running turn's prefetch and the reads of its files seen since.
-#[derive(Debug, Default, Clone)]
 /// A session's prefetch state: the running turn's, and whether the working set its manifest
 /// carries was looked at for this daemon's first turn of it (`prefetch_arrival.rs`), set once
 /// so the set is attached at most once per daemon.
@@ -525,6 +523,8 @@ pub struct PrefetchSlot {
 #[path = "prefetch_arrival.rs"]
 mod arrival;
 
+/// The running turn's prefetch and the reads of its files seen since.
+#[derive(Debug, Default, Clone)]
 pub struct PrefetchTurn {
     pub turn_id: String,
     /// Canonical paths, and the forms the prompt named each by.
