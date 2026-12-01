@@ -2020,8 +2020,9 @@ export class AcpmuxDirectClient {
   private newerLeft?: { after: number; live: number; fold?: Record<string, unknown>; prompts: PromptHead[] };
   /// `loadNewer`/`returnToLatest` in flight.
   private loadingNewer?: Promise<void>;
-  /// Shed prompts by seq; the rail keeps ticks.
-  private shedPrompts = new Map<number, PromptHead>();
+  /// Shed prompts, oldest first; the rail keeps ticks. Columns, not a head object a prompt: a grown chat's 50k shed
+  /// prompts held 7.8 MB a chat as a Map of heads (bench/chat-100k-flat.bench.ts grown x5 HEAP_RETAINERS).
+  private shedPrompts: PromptHeads = PromptHeads.EMPTY;
   private shedPromptsVersion = 0;
   /// Shed never cuts above (`setKeepFrom`).
   private keepFromRow?: string;
@@ -3104,7 +3105,7 @@ export class AcpmuxDirectClient {
     this.historyExhausted = false;
     this.newerLeft = undefined;
     this.loadingNewer = undefined;
-    this.shedPrompts?.clear();
+    this.shedPrompts = PromptHeads.EMPTY;
     this.shedPromptsVersion += 1;
     this.nativeSeed = undefined;
     this.nativeNext = undefined;
@@ -7782,9 +7783,7 @@ export class AcpmuxDirectClient {
     const openerSeq = opener?.seq;
     // Leaving prompts stay on the rail (`shownEarlierPrompts`, cf. `shedWindowTop`); count-only
     // remounted 56-104 entries at 6,000 rows (composer-typing --probe).
-    for (const head of this.promptsHeldIn(-Infinity, this.events[cut]!.seq))
-      if (head.seq !== openerSeq) this.shedPrompts.set(head.seq, head);
-    this.shedPromptsVersion += 1;
+    this.shedHeld(this.promptsHeldIn(-Infinity, this.events[cut]!.seq).filter((head) => head.seq !== openerSeq));
     this.dropHeldRun(
       0,
       cut,
@@ -8134,6 +8133,13 @@ export class AcpmuxDirectClient {
     return last < 0 ? undefined : { first, last };
   }
 
+  /// Keeps `heads` (a shed's prompts) on the rail as earlier ones (`shownEarlierPrompts`): a seq already kept keeps its
+  /// head, with this one's reply when it had none (`PromptHeads.merged`).
+  private shedHeld(heads: readonly PromptHead[]): void {
+    if (heads.length > 0) this.shedPrompts = PromptHeads.merged(this.shedPrompts, heads);
+    this.shedPromptsVersion += 1;
+  }
+
   /// Prompts from held records in [from, before) for rail ticks once shed (promptHeads.ts).
   private promptsHeldIn(from: number, before: number): PromptHead[] {
     const prompts: PromptHead[] = [];
@@ -8286,7 +8292,7 @@ export class AcpmuxDirectClient {
       Object.assign(this, kept);
       const heard = left.live;
       this.newerLeft = undefined;
-      this.shedPrompts.clear();
+      this.shedPrompts = PromptHeads.EMPTY;
       this.shedPromptsVersion += 1;
       const sessionId = this.selectedSessionId;
       // Records the page missed (other kinds, or written mid-read): read as a gap.
@@ -8315,8 +8321,7 @@ export class AcpmuxDirectClient {
     let cut = rebuildCut(this.events, Infinity, Infinity, this.events.length - limit);
     cut = spanCut(this.events, cut, (seq) => this.spanningAt(seq));
     if (cut <= 0) return;
-    for (const head of this.promptsHeldIn(-Infinity, this.events[cut]!.seq)) this.shedPrompts.set(head.seq, head);
-    this.shedPromptsVersion += 1;
+    this.shedHeld(this.promptsHeldIn(-Infinity, this.events[cut]!.seq));
     this.dropHeldRun(0, cut);
     this.turnOpener = undefined;
     this.historyExhausted = false;
@@ -8366,7 +8371,7 @@ export class AcpmuxDirectClient {
       if (stale()) return;
       const heard = left.live;
       this.newerLeft = undefined;
-      this.shedPrompts.clear();
+      this.shedPrompts = PromptHeads.EMPTY;
       this.shedPromptsVersion += 1;
       this.events = held;
       this.turnOpener = opener;
@@ -8428,8 +8433,7 @@ export class AcpmuxDirectClient {
     const start = older.length === 0 ? -1 : startsTurn(older[0]!) ? 0 : newerCut(older, 0, () => Infinity);
     const above = start >= 0 ? older.slice(start) : [];
     // The window's prompts stay on the rail as earlier ones.
-    for (const head of this.promptsHeldIn(-Infinity, Infinity)) this.shedPrompts.set(head.seq, head);
-    this.shedPromptsVersion += 1;
+    this.shedHeld(this.promptsHeldIn(-Infinity, Infinity));
     const whole = result?.hasMore !== true;
     left.prompts = left.prompts.filter((head) => head.seq > page.at(-1)!.seq);
     if (whole) this.newerLeft = undefined;
@@ -8473,7 +8477,7 @@ export class AcpmuxDirectClient {
       (head) => head.seq > after,
     );
     this.newerLeft = { after, live: heard, prompts };
-    this.shedPrompts.clear();
+    this.shedPrompts = PromptHeads.EMPTY;
     this.shedPromptsVersion += 1;
     this.events = window;
     this.turnOpener = undefined;
@@ -16681,7 +16685,7 @@ export class AcpmuxDirectClient {
     // Until the index names them, prompts a shed let go (`shedOlderHeld`, `shedWindowTop`) are the
     // earlier ones known; the rest stay count-only (`promptCountAwaited`).
     const heads = (current && !index.failed && index.heads) || NO_EARLIER_PROMPTS;
-    if (heads === NO_EARLIER_PROMPTS && this.shedPrompts.size === 0) return NO_EARLIER_PROMPTS;
+    if (heads === NO_EARLIER_PROMPTS && this.shedPrompts.length === 0) return NO_EARLIER_PROMPTS;
     // The turn opener drawn above the held page is held: only prompts before it are earlier.
     const before = Math.min(this.firstSeq, this.turnOpener?.seq ?? Infinity);
     const kept = this.earlierShown;
@@ -16689,9 +16693,11 @@ export class AcpmuxDirectClient {
       return kept.list;
     // Prompts a window shed from its top (`shedWindowTop`) that the index, read at open, lacks.
     const list =
-      this.shedPrompts.size > 0
-        ? PromptHeads.merged(heads, this.shedPrompts.values(), -Infinity, before)
-        : PromptHeads.before(heads, before);
+      this.shedPrompts.length === 0
+        ? PromptHeads.before(heads, before)
+        : heads.length === 0
+          ? PromptHeads.before(this.shedPrompts, before)
+          : PromptHeads.merged(heads, PromptHeads.heads(this.shedPrompts), -Infinity, before);
     this.earlierShown = { heads, before, list, shed: this.shedPromptsVersion };
     return list;
   }
