@@ -220,7 +220,11 @@ impl Leader {
         let (synced_id, _) = self.state.load()?;
         proto::write_frame(
             &mut w,
-            &Msg::Hello { protocol: proto::PROTOCOL, synced: synced_id.clone() },
+            &Msg::Hello {
+                protocol: proto::PROTOCOL,
+                synced: synced_id.clone(),
+                protocol_min: Some(proto::PROTOCOL_MIN),
+            },
             &[],
         )?;
 
@@ -230,13 +234,11 @@ impl Leader {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match rx.recv_timeout(left) {
-                Ok(In::Frame(Msg::Hello { protocol, .. }, _)) if protocol != proto::PROTOCOL => {
-                    anyhow::bail!(
-                        "follower speaks protocol {protocol}, this Mac {}",
-                        proto::PROTOCOL
-                    )
+                // A range, not an equality (hq RFD 0246 rule 2): a follower one protocol apart is
+                // still served; one outside the window gets the typed `version.incompatible`.
+                Ok(In::Frame(Msg::Hello { protocol, protocol_min, .. }, _)) => {
+                    proto::negotiate(protocol, protocol_min)?;
                 }
-                Ok(In::Frame(Msg::Hello { .. }, _)) => {}
                 Ok(In::Frame(Msg::SyncedTree { tree, .. }, _)) => {
                     follower_synced = Some(tree.into_iter().collect());
                 }
