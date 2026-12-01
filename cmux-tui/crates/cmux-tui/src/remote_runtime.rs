@@ -1089,8 +1089,10 @@ fn preferred_beside(
     first: Option<usize>,
     late: u64,
 ) -> Option<usize> {
-    (0..first?.min(routes.len()).min(64))
-        .find(|&index| late & (1 << index) == 0 && routes[index].endpoint.scheme() != "ssh")
+    (0..first?.min(routes.len()).min(64)).find(|&index| {
+        late & (1 << index) == 0
+            && routes.get(index).is_some_and(|route| route.endpoint.scheme() != "ssh")
+    })
 }
 
 /// `CMUX_REMOTE_ROUTE_RACE=0` dials the routes one at a time again (the A/B for the race's
@@ -1430,8 +1432,8 @@ async fn close_failed_initial_group(group: &Arc<dyn LinkGroup>) {
 #[derive(Debug)]
 pub(crate) struct SshBootstrapInterrupted;
 
-impl std::fmt::Display for SshBootstrapInterrupted {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for SshBootstrapInterrupted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("SSH bootstrap interrupted")
     }
 }

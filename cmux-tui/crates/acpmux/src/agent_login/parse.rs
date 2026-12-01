@@ -26,14 +26,16 @@ pub const CURSOR_HOSTS: &[&str] = &["cursor.com"];
 /// The host GitHub's device sign-in link may point at (`gh auth login --web`), and only GitHub's.
 pub const GITHUB_HOSTS: &[&str] = &["github.com"];
 
+/// The host Google's OAuth sign-in link may point at (Gemini CLI and Antigravity `agy acp --login`).
+pub const GOOGLE_HOSTS: &[&str] = &["accounts.google.com"];
+
 /// The hosts `agent`'s sign-in link may point at.
 pub fn hosts(agent: Agent) -> &'static [&'static str] {
     match agent {
         Agent::Cursor => CURSOR_HOSTS,
         Agent::Github => GITHUB_HOSTS,
-        Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Grok | Agent::OpenCode => {
-            ALLOWED_HOSTS
-        }
+        Agent::Gemini | Agent::Antigravity => GOOGLE_HOSTS,
+        Agent::Claude | Agent::Codex | Agent::Grok | Agent::OpenCode => ALLOWED_HOSTS,
     }
 }
 
@@ -60,7 +62,8 @@ pub fn page_hosts(agent: Agent, url: &str) -> Vec<String> {
         Agent::Grok => &["accounts.x.ai", "auth.x.ai"],
         Agent::Cursor => CURSOR_HOSTS,
         Agent::Github => GITHUB_HOSTS,
-        Agent::Gemini | Agent::OpenCode => &[],
+        Agent::Gemini | Agent::Antigravity => GOOGLE_HOSTS,
+        Agent::OpenCode => &[],
     };
     let rest = url.strip_prefix("https://").unwrap_or(&url);
     let first = rest.split(['/', '?', '#']).next().unwrap_or(rest).to_ascii_lowercase();
@@ -266,27 +269,31 @@ pub fn offer(agent: Agent, output: &str) -> Option<Offer> {
     let (plain, links) = strip_terminal(output);
     let url = first_url_on(hosts(agent), &plain, &links)?;
     match agent {
-        Agent::Claude | Agent::Cursor => Some(Offer { url, user_code: None }),
+        Agent::Claude | Agent::Cursor | Agent::Gemini | Agent::Antigravity => {
+            Some(Offer { url, user_code: None })
+        }
         Agent::Codex => Some(Offer { url, user_code: Some(device_code(&plain)?) }),
         Agent::Grok => Some(Offer { url, user_code: Some(grok_code(&plain)?) }),
         Agent::Github => Some(Offer { url, user_code: Some(github_code(&plain)?) }),
-        Agent::Gemini | Agent::OpenCode => None,
+        Agent::OpenCode => None,
     }
 }
 
-/// The page Claude Code asks `$BROWSER` to open (`agent_login`'s shim saved it, one argument per
+/// The page a CLI asks `$BROWSER` to open (`agent_login`'s shim saved it, one argument per
 /// line): its automatic sign-in link, whose approve sends the code straight back to the CLI's own
-/// listener on this machine. Only an allowed link (``allowed_url``) whose `redirect_uri` is
-/// exactly `http://localhost:<port>/callback` counts; the link and that port.
+/// listener on this machine. Only an allowed link whose `redirect_uri` is
+/// `http://localhost:<port>/callback` (Claude) or `http://localhost:<port>/oauth2callback` (Google)
+/// counts; the link and that port.
 pub fn auto_url(saved: &str) -> Option<(String, u16)> {
     saved.lines().map(str::trim).find_map(|line| {
-        let url = allowed_url(line)?;
+        let url = allowed_url(line).or_else(|| allowed_url_on(GOOGLE_HOSTS, line))?;
         let port = callback_port(&url)?;
         Some((url, port))
     })
 }
 
-/// The port of `url`'s one `redirect_uri` when it is `http://localhost:<port>/callback`.
+/// The port of `url`'s one `redirect_uri` when it is `http://localhost:<port>/callback`
+/// or `http://localhost:<port>/oauth2callback`.
 fn callback_port(url: &str) -> Option<u16> {
     let query = url.split_once('?')?.1.split('#').next().unwrap_or_default();
     let mut found = query.split('&').filter_map(|pair| pair.strip_prefix("redirect_uri="));
@@ -295,7 +302,8 @@ fn callback_port(url: &str) -> Option<u16> {
         return None;
     }
     let redirect = percent_decode(raw)?;
-    let digits = redirect.strip_prefix("http://localhost:")?.strip_suffix("/callback")?;
+    let rest = redirect.strip_prefix("http://localhost:")?;
+    let digits = rest.strip_suffix("/callback").or_else(|| rest.strip_suffix("/oauth2callback"))?;
     let port: u16 = digits.parse().ok().filter(|p| *p > 0)?;
     // No leading zeros, no sign: the port as it is written.
     (port.to_string() == digits).then_some(port)

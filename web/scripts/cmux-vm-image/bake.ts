@@ -158,6 +158,7 @@ import {
   type LayerName,
   type ListedSnapshot,
 } from "./layers";
+import { PAGE_IN_SCRIPT, PAGE_IN_UNIT, pageInEnableCommand, pageInScript, pageInUnit } from "./page-in";
 import { HOST_CLI, HOST_CONFIG_PATH, HOST_UNIT, SELF_UPDATE_OFF, hostConfig, hostUnit } from "./host-agent";
 import {
   METADATA_GUARD_FILE,
@@ -983,6 +984,15 @@ async function installMetadataGuard(ctx: Ctx): Promise<void> {
 }
 
 /** Loopback sshd that trusts only the CA bind writes (cloud-automation.md 5, D-A4). No key material is baked. */
+/** Agent CLIs read back in after each clone or resume (page-in.ts), started now so the parked snapshot carries it. */
+async function installPageIn(ctx: Ctx): Promise<void> {
+  const { vm, L } = ctx;
+  await writeGuestFile(vm, PAGE_IN_SCRIPT, pageInScript(), 0o755);
+  await L.step(vm, "page-in-script", `bash -n ${PAGE_IN_SCRIPT}`);
+  await writeGuestFile(vm, `/etc/systemd/system/${PAGE_IN_UNIT}`, pageInUnit(), 0o644);
+  ctx.result.pageIn = (await L.step(vm, "page-in", pageInEnableCommand(), 180_000)).trim().split("\n").at(-1);
+}
+
 async function configureSshd(ctx: Ctx): Promise<void> {
   const { vm, L } = ctx;
   await writeGuestFile(vm, SSHD_DROP_IN, sshdDropIn(DEVBOX_WORK_USER), 0o644);
@@ -1290,7 +1300,8 @@ export function acpmuxHarnessChecksDoneCommand(limitSeconds = 180): string {
  */
 /**
  * The exec bound for acpmuxProbesQuietCommand: its wall-time wait plus 300 s for the rest, which at most is a last
- * scan (10 s), the TERM and KILL waits (2 x 5 turns of a 1 s sleep and a 10 s scan, 110 s), the final scans and slack.
+ * quiet check (21 s), the TERM and KILL waits (2 x 5 turns of a 1 s sleep and two 10 s scans, 210 s), the final
+ * scans and slack.
  */
 export function acpmuxProbesQuietStepMs(limitSeconds = 120): number {
   return (limitSeconds + 300 + 30 + ACPMUX_KEPT_PROBES_SETTLE_S) * 1000;
@@ -1323,14 +1334,19 @@ export function acpmuxProbesQuietCommand(limitSeconds = 120, unattended?: string
       : []),
     `dir=${dir}`,
     `probes() {\n${probes}\n}`,
-    `t0=$(date +%s); i=0; while [ "$i" -lt ${limitSeconds} ] && [ -n "$(probes)" ]; do sleep 1; i=$(($(date +%s) - t0)); done`,
+    // Quiet is two empty scans a second apart: the daemon runs its probes one after another, so a single empty
+    // scan can land in the gap between two (roll 46309095889 passed the wait at 13 s, then met the next probe).
+    'quiet() { [ -z "$(probes)" ] && sleep 1 && [ -z "$(probes)" ]; }',
+    `t0=$(date +%s); i=0; while [ "$i" -lt ${limitSeconds} ] && ! quiet; do sleep 1; i=$(($(date +%s) - t0)); done`,
     `if [ "$i" -gt ${limitSeconds} ]; then i=${limitSeconds}; fi`,
     `left="$(probes)"`,
     'if [ -z "$left" ]; then echo "acpmux-probes-quiet after ${i}s"; exit 0; fi',
     `echo "acpmux's model probes still run after ${limitSeconds}s; stopping them:"; printf '%s\\n' "$left"`,
     `stop() { for p in $(probes | sed -n 's/^  probe pid \\([0-9]*\\):.*/\\1/p'); do kill "-$1" "$p" 2>/dev/null || true; done; }`,
-    'stop TERM; t1=$(date +%s); while [ $(( $(date +%s) - t1 )) -lt 5 ] && [ -n "$(probes)" ]; do sleep 1; done',
-    'if [ -n "$(probes)" ]; then stop KILL; t1=$(date +%s); while [ $(( $(date +%s) - t1 )) -lt 5 ] && [ -n "$(probes)" ]; do sleep 1; done; fi',
+    // Each turn signals what is there now, so a probe the daemon starts after the first signal is stopped too
+    // (roll 46309095889: TERM stopped pid 19513, the next probe 19589 started and was never signalled).
+    'stop TERM; t1=$(date +%s); while [ $(( $(date +%s) - t1 )) -lt 5 ] && [ -n "$(probes)" ]; do sleep 1; stop TERM; done',
+    'if [ -n "$(probes)" ]; then stop KILL; t1=$(date +%s); while [ $(( $(date +%s) - t1 )) -lt 5 ] && ! quiet; do stop KILL; sleep 1; done; fi',
     `left="$(probes)"; if [ -n "$left" ]; then echo "acpmux's model probes survived KILL:" >&2; printf '%s\\n' "$left" >&2; exit 1; fi`,
     'echo "acpmux-probes-quiet after ${i}s (stopped the rest)"',
   ].join(" && ");
@@ -1513,7 +1529,7 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
  * and daemon units were already running (rolls 46226656246, 46237335587, 46239711674, 46244589136).
  */
 export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
-  const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
+  const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", "installPageIn", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
   if (options.layered) return head;
   return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
 }
@@ -1536,6 +1552,7 @@ async function baseSteps(ctx: Ctx): Promise<void> {
     configureSystem: () => configureSystem(ctx),
     installMetadataGuard: () => installMetadataGuard(ctx),
     configureSshd: () => configureSshd(ctx),
+    installPageIn: () => installPageIn(ctx),
     teamVmDirs: async () => { ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim(); },
     configureRoles: () => configureRoles(ctx),
     installAgentTools: () => installAgentTools(ctx),

@@ -27,7 +27,19 @@ nonisolated enum RustSidebarModel {
         var attention: Bool
     }
 
-    struct Machines: Decodable {
+    /// What `listMachines` reads of the listed machines, the key of the model's reply cache: no localized label is read
+    /// for a list whose machines' kinds and statuses did not change.
+    struct MachinesRequest: Hashable, Sendable {
+        struct Listed: Hashable, Sendable { var id: String, kind: String, holdsStatusLabel: Bool, status: SidebarMachine.Status }
+        var machines: [Listed], groupsByComputer: Bool, showsLocalMachine: Bool
+
+        init(_ listed: [SidebarMachine], groupsByComputer: Bool, showsLocalMachine: Bool) {
+            machines = listed.map { Listed(id: $0.id.rawValue, kind: $0.kind.rawValue, holdsStatusLabel: $0.holdsStatusLabel, status: $0.status) }
+            (self.groupsByComputer, self.showsLocalMachine) = (groupsByComputer, showsLocalMachine)
+        }
+    }
+
+    struct Machines: Decodable, Sendable {
         var cloud: [String]
         var markedAt: [Int]
         var statusLabelsAt: [Int]
@@ -60,6 +72,17 @@ nonisolated enum RustSidebarModel {
                                           closed: closed.map(\.rawValue), successor: successor?.rawValue), as: AfterClose.self)
         else { return nil }
         return (Set(reply.selection.map { WorkspaceID($0) }), reply.active.map { WorkspaceID($0) }, reply.moved)
+    }
+
+    /// `listMachines`, answered from `cache` while the machines' kinds and statuses stay the same: no JSON call and no
+    /// localized label read per relayout. `attention`: whether `Strings.attentionStatus` has a label for a status.
+    static func listMachines(_ listed: [SidebarMachine], cache: RustReplyCache<MachinesRequest, Machines>,
+                             attention: (SidebarMachine.Status) -> Bool, groupsByComputer: Bool, showsLocalMachine: Bool) -> Machines? {
+        let request = MachinesRequest(listed, groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine)
+        return cache.reply(request) {
+            listMachines(listed, attention: listed.map { attention($0.status) }, groupsByComputer: groupsByComputer,
+                         showsLocalMachine: showsLocalMachine)
+        }
     }
 
     /// `attention`: per listed machine, whether `Strings.attentionStatus` has a label for it (read on the main actor).

@@ -95,6 +95,11 @@ export type AvatarRef = {
   readonly bytes: number
 }
 
+export type BoardMember = {
+  readonly user: UserId
+  readonly name?: string
+}
+
 export type Body = {
   readonly type: "agent_prompt"
   readonly instructions: string
@@ -573,6 +578,22 @@ export type CloudUsageCurrent = {
     readonly last4?: string | null
   }
   readonly stripe_mode: "test" | "live"
+  readonly plan?: CloudUsagePlan | null
+}
+
+export type CloudUsagePlan = {
+  readonly plan_id: string
+  readonly kind: "monthly" | "pass"
+  readonly included_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly released_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly next_release_at: number | null
+  readonly used_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly remaining_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly percent: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_usd: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_vcpu_hour_usd: number | "Infinity" | "-Infinity" | "NaN"
+  readonly ends_at: number | null
 }
 
 export type CloudVmNetwork = {
@@ -2369,6 +2390,17 @@ export interface CloudOps {
       readonly machine: CloudMachine
     }
   }
+  /** The team board in one read: `machines`, `usage` and `audit` are exactly what GET /v1/machines, GET /v1/machines/usage (the last 30 days) and GET /v1/machines/audit (the newest 50 rows) answer the caller (TeamMachine[], MachineUsage, MachineAuditRow[]); `members` is the first 200 of the team's members by user id with their display names (team.members.list), or null when the caller may not read them; `self` is the caller's user id. The same access as those reads: a member of the team, or its billing role. */
+  readonly "cloud.machine.board": {
+    readonly params: Readonly<Record<string, never>>
+    readonly result: {
+      readonly machines: ReadonlyArray<unknown>
+      readonly usage: unknown
+      readonly audit: ReadonlyArray<unknown>
+      readonly members: ReadonlyArray<BoardMember> | null
+      readonly self: UserId
+    }
+  }
   /** How `cmux link` reaches a machine (contract 1.7). Give exactly one of machine and host. Peer data comes in every bound state; a paused machine is state paused, not an error. cloud.machine.not_bound while it provisions. A read never mints a credential: the dial token comes from cloud.machine.link_token. vm_kind is the caller's kind on this machine (owner for its creator on any team, never an agent token; every other member is team). */
   readonly "cloud.machine.connect_info": {
     readonly params: {
@@ -2630,6 +2662,22 @@ export interface CloudOps {
     }
     readonly result: {
       readonly delivered: boolean
+    }
+  }
+  /** Keep this machine awake for N hours (at most 24): no idle or backstop pause until then, billed at its size while it runs; 0 hours ends it. A person's pause still pauses it. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine). */
+  readonly "cloud.vm.machine.keep_warm": {
+    readonly params: {
+      readonly machine: MachineId
+      readonly hours: number | "Infinity" | "-Infinity" | "NaN"
+      readonly for: string
+    }
+    readonly result: {
+      readonly outcome: "kept" | "ended" | "refused"
+      readonly message: string
+      readonly machine: string
+      readonly until?: number
+      readonly usd_per_hour?: number | "Infinity" | "-Infinity" | "NaN"
+      readonly code?: string
     }
   }
   /** Ask for more capacity for the work this machine runs: grows it live within the creator's plan, or says what it takes (over the plan, a kind not offered); past one machine, makes a fan-out of K machines and answers its handle (each machine's id). Never waits for a machine to be ready. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine). */
@@ -4930,6 +4978,7 @@ export const cloudOpMeta = {
   "cloud.environment.list": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.environment.set": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
   "cloud.machine.archive_delete": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "destructive" },
+  "cloud.machine.board": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.machine.connect_info": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.machine.create": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
   "cloud.machine.delete": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "destructive" },
@@ -4957,6 +5006,7 @@ export const cloudOpMeta = {
   "cloud.usage.current": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.vm.attention.emit": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.vm.event.emit": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.vm.machine.keep_warm": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.vm.machine.request": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.vm.network_policy": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.vm.receiver.lifecycle": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },

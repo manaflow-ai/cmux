@@ -126,10 +126,24 @@ fn settle_secs() -> u64 {
     })
 }
 
+/// How many more times, [`SETTLE_RETRY_SECS`] apart, the settle check asks a daemon that gave
+/// no pid before it calls it wedged. a Linux host, 2026-11-29: at load1 64 to 134 on
+/// 32 cores a good build (8a7d8a4ac) was still loading 36 chat logs (13.5 s) when its one
+/// settle ask landed; it missed that one answer, was rolled back and marked, and the host then
+/// refused the channel's build until a newer one. A wedged runtime answers none of these asks.
+const SETTLE_RETRIES: u32 = 4;
+/// Seconds between [`SETTLE_RETRIES`].
+const SETTLE_RETRY_SECS: u64 = 5;
+
 /// Waits `secs`, then prints the daemon's `--json daemon status` (a wedged daemon's CLI gives up
-/// on its hello and prints `"running": false`).
+/// on its hello and prints `"running": false`), asking [`SETTLE_RETRIES`] more times while the
+/// reply has no pid, so one answer missed on a loaded host is not read as a wedge.
 fn settle_script(secs: u64) -> String {
-    format!("sleep {secs}; ~/.local/bin/acpmux --json daemon status 2>/dev/null")
+    format!(
+        "sleep {secs}; i=0; while :; do s=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); \
+         case \"$s\" in *'\"pid\":'*) break;; esac; [ \"$i\" -ge {SETTLE_RETRIES} ] && break; \
+         i=$((i+1)); sleep {SETTLE_RETRY_SECS}; done; printf '%s\\n' \"$s\""
+    )
 }
 
 /// Why the daemon that answered `first` did not answer as the same process `secs` later, in
@@ -459,6 +473,10 @@ pub fn busy_sessions(ls: &str, caller: Option<&str>) -> Option<Vec<String>> {
             }
             asks || !s.get("turn").unwrap_or(&Value::Null).is_null()
                 || matches!(s.get("status").and_then(Value::as_str), Some("running" | "waiting"))
+                // A move of it under way (`moving`): a restart cuts the transfer, and the move
+                // fails as "acpmux is restarting" (a drain, 2026-11-30 10:52Z: the self-update
+                // swapped the binary mid-drain and 54 moves were cut).
+                || s.get("moving").and_then(Value::as_bool) == Some(true)
                 // An agent start under way (`starting`): a restart now ends it. A row without the
                 // field is from an older acpmux: one it made or changed in the last two minutes
                 // may be starting.
@@ -1451,6 +1469,6 @@ pub(crate) async fn update(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_update_tests.rs"]
 mod tests;

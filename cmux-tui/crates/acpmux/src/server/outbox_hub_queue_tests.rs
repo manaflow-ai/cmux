@@ -816,3 +816,129 @@ async fn an_unknown_recipient_refusal_names_the_fields_the_hub_was_asked_by() {
     assert!(text.contains("name `nobody` on host `far-host`"), "{text}");
     assert!(text.contains("acpmux resolve far-host/nobody"), "{text}");
 }
+
+/// A send relay in `dir` (`sendRelay`): its listing names `listed` on `far-host`, and its send
+/// keeps each message in `sent-N.txt` (its target first) and exits `exit`.
+#[cfg(unix)]
+fn broker(dir: &std::path::Path, listed: &[&str], exit: i32) -> crate::config::SendRelay {
+    use std::os::unix::fs::PermissionsExt as _;
+    let rows: Vec<Value> = listed
+        .iter()
+        .enumerate()
+        .map(|(n, name)| json!({"peer": "far-host", "sessionId": format!("sid-{n}"), "name": name}))
+        .collect();
+    std::fs::write(dir.join("listing.json"), json!({"sessions": rows}).to_string()).unwrap();
+    let script = dir.join("broker");
+    let body = format!(
+        "#!/bin/sh\nd={dir}\nif [ \"$1\" = sessions ]; then cat \"$d/listing.json\"; exit 0; fi\n\
+         n=$(ls \"$d\" | grep -c '^sent-')\n{{ echo \"$2\"; cat; }} > \"$d/sent-$n.txt\"\n\
+         echo '{{\"deliveryId\": \"lg-'$n'\"}}'\nexit {exit}\n",
+        dir = dir.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = script.display().to_string();
+    crate::config::SendRelay {
+        argv: vec![program.clone(), "send".into()],
+        ls_argv: Some(vec![program, "sessions".into()]),
+    }
+}
+
+/// The messages the broker in `dir` was handed, in order.
+#[cfg(unix)]
+fn broker_sent(dir: &std::path::Path) -> Vec<String> {
+    let mut sent: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("sent-")))
+        .collect();
+    sent.sort();
+    sent.iter().map(|p| std::fs::read_to_string(p).unwrap()).collect()
+}
+
+/// Three kept sends whose target the hub answers 404 for on every attempt: the hub is
+/// reachable but has forgotten the target. How many fail, with `relay` as the send relay.
+#[cfg(unix)]
+async fn three_sends_the_hub_forgot(
+    relay: Option<crate::config::SendRelay>,
+    home: &std::path::Path,
+) -> usize {
+    let mut script = vec![Answer::Fail(503, "mesh.unavailable")];
+    script.extend(vec![Answer::Fail(404, "mesh.unknown_recipient"); 40]);
+    let (hub, stub) = setup(StubHub { script: Mutex::new(script.into()), ..StubHub::default() });
+    let _ = hub.outbox.open(&home.join("outbox.json"));
+    hub.config.write().await.send_relay = relay;
+    let mut ids = Vec::new();
+    for n in 0..3 {
+        let key = format!("prompt-forgot-{n}");
+        let (answer, _, _) = timed_send(&hub, request("far-host/coord", &key)).await;
+        let queued = answer.expect("kept while the hub fails");
+        assert_eq!(queued["status"], "queued", "{queued}");
+        ids.push(queued["deliveryId"].as_str().unwrap().to_owned());
+    }
+    let mut failed = 0;
+    for id in &ids {
+        let d = settled(&hub, id, Duration::from_secs(1200)).await;
+        if d.state == State::Failed {
+            failed += 1;
+        }
+    }
+    assert!(stub.held.lock().unwrap().is_empty(), "the hub never took one");
+    failed
+}
+
+/// 2026-11-29 09:20-09:27Z: sends to a session `acpmux ls` listed as working
+/// (from the send relay's listing) were queued, answered `404 mesh.unknown_recipient` by the hub
+/// on every attempt and bounced, while `lane-gh send` through the broker delivered. The outbox
+/// now hands such a delivery to the relay: 3 of 3 bounced before, 0 of 3 after, each delivered
+/// once with its whole text.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_name_only_the_relay_lists_is_handed_to_it_not_bounced() {
+    let before = tempfile::tempdir().unwrap();
+    assert_eq!(three_sends_the_hub_forgot(None, before.path()).await, 3, "before: all bounce");
+
+    let home = tempfile::tempdir().unwrap();
+    let relay = broker(home.path(), &["coord"], 0);
+    assert_eq!(three_sends_the_hub_forgot(Some(relay), home.path()).await, 0, "after: none");
+    let sent = broker_sent(home.path());
+    assert_eq!(sent.len(), 3, "each handed over once: {sent:?}");
+    assert!(sent.iter().all(|s| s == "far-host/coord\nfrom a lane VM"), "{sent:?}");
+}
+
+/// A name the relay does not list either (a typo) waits out its attempts and fails as before:
+/// the relay is never handed a message for a session nobody lists.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_name_nobody_lists_still_fails_and_the_relay_is_not_asked() {
+    let home = tempfile::tempdir().unwrap();
+    let relay = broker(home.path(), &["someone-else"], 0);
+    assert_eq!(three_sends_the_hub_forgot(Some(relay), home.path()).await, 3);
+    assert!(broker_sent(home.path()).is_empty());
+}
+
+/// A relay that refuses it sent nothing: the hub's path goes on (and here fails), the mark is
+/// cleared, and the reason says the relay refused it too.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_refuses_leaves_the_hubs_path() {
+    let home = tempfile::tempdir().unwrap();
+    let relay = broker(home.path(), &["coord"], 3);
+    assert_eq!(three_sends_the_hub_forgot(Some(relay), home.path()).await, 3);
+    // Each attempt that met a 404 asked the relay again: it never took one.
+    assert!(broker_sent(home.path()).len() >= 3);
+}
+
+/// A delivery saved as maybe handed to the relay (a crash or a relay past its deadline) is
+/// failed, never sent again another way.
+#[test]
+fn a_delivery_maybe_handed_over_is_not_sent_again() {
+    let now = crate::store::now_ms();
+    let mut d = super::retry_delay_tests::delivery(now, false);
+    assert!(super::super::outbox_broker::handed_before(&d).is_none());
+    d.broker_maybe = true;
+    let why = super::super::outbox_broker::handed_before(&d).unwrap();
+    assert!(why.contains("not sent again"), "{why}");
+    let saved: Delivery = serde_json::from_value(serde_json::to_value(&d).unwrap()).unwrap();
+    assert!(saved.broker_maybe, "kept across a restart");
+}

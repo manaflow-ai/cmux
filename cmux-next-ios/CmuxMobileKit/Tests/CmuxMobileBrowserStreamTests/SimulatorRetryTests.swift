@@ -8,7 +8,7 @@ import Testing
 /// A failed open is opened again on its own (the page's AutoRetry runs
 /// ``StreamedBrowserModel/reconnectAnswered(within:)``), never behind a Retry button;
 /// a refusal is not retried.
-@MainActor @Suite struct SimulatorRetryTests {
+@MainActor @Suite(.timeLimit(.minutes(2))) struct SimulatorRetryTests {
     /// Fails its first open with `error`, then opens like ``FakeOpener``.
     final class FailingOnce: @unchecked Sendable {
         let opener = FakeOpener()
