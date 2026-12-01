@@ -51,14 +51,15 @@ public final class AppHealth: Sendable {
 
     /// What the host does to a part (the contract's `action`).
     public enum Repair: String, Sendable {
-        case reloadPage, restartRenderer, reconnect, restartConnection, restartPageHost, holdReplace, none
+        case probePage, reloadPage, restartRenderer, reconnect, restartConnection, restartPageHost, holdReplace, none
     }
 
     /// The contract's events (`event {id, event}`). `navigationStarted`: the host started loading a page's
     /// document (a reload, crash recovery, a repair), so the page loads and is not hung until `loaded` (a
-    /// model older than ABI 3 ignores it).
+    /// model older than ABI 3 ignores it). `busy`: a visible page drew a long frame, so its thread runs (an older
+    /// model ignores it).
     public enum Event: String, Sendable {
-        case crashed, loaded, navigationStarted, unresponsive, responsive, connected, disconnected, loadFailed, listenerMissing
+        case busy, crashed, loaded, navigationStarted, unresponsive, responsive, connected, disconnected, loadFailed, listenerMissing
         case started, ready, exited, restoreProgress, restoreStarted, restoreFinished
     }
 
@@ -112,7 +113,6 @@ public final class AppHealth: Sendable {
     public static let sessionDaemonID = "sessionDaemon"
     public static let acpmuxID = "acpmux"
     public static let pageHostID = "pageHost"
-    public static let rosterID = "roster"
 
     private struct Box {
         let model = Model()

@@ -6,7 +6,6 @@ import {
   use,
   useCallback,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -16,13 +15,16 @@ import {
   type PointerEvent,
   type ReactNode,
   type RefObject,
+  useMemo,
 } from "react";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { useOverlayPosition, usePopupHost, usePortalContainer } from "./UiProvider";
+import { useClosesWhenSurfaceHidden } from "./surfaceHidden";
 import { useEscapingPopup, type AnchorBox } from "./popupHost";
 import { useNativePopup, type NativePopupDescription, type NativePopupEvent } from "./nativePopup";
 import { popupAction } from "./popupDescriptors";
 import { cx } from "./cx";
+import { Spinner } from "../agent-session/acpmux/conversation/Spinner";
 import { KeyHint } from "./KeyHint";
 import { MenuCheckGlyph } from "./MenuCheckGlyph";
 import { useScrollEdges } from "./scrollEdges";
@@ -70,6 +72,8 @@ interface MenuRowActions {
 }
 interface MenuContextValue {
   isOpen: boolean;
+  /** Its page is hidden under another: the popup is not drawn (surfaceHidden.ts). */
+  surfaceHidden: boolean;
   nativeAvailable: boolean;
   /** The menu button, where Escape hands the keyboard back. */
   trigger: RefObject<HTMLButtonElement | null>;
@@ -123,6 +127,9 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
     onOpenChange?.(next);
   };
   const nativeAvailable = native !== undefined && nativePopup.available;
+  // A page hidden under another keeps its state but not its portal: the menu shows closed there and
+  // closes once the page shows (surfaceHidden.ts).
+  const surfaceHidden = useClosesWhenSurfaceHidden(isOpen, () => setMenuOpen(false));
   // The rows' actions close through this render's setMenuOpen, read when a row is picked.
   const closeMenu = useRef(() => {});
   useLayoutEffect(() => {
@@ -154,6 +161,7 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
   }));
   const context: MenuContextValue = {
     isOpen,
+    surfaceHidden,
     nativeAvailable,
     trigger,
     opener,
@@ -241,7 +249,8 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
       <MenuRowContext value={rowActions}>
         <BaseMenu.Root
           modal={false}
-          open={isOpen}
+          // Closed while its page is hidden, so it never draws again as a closing menu (surfaceHidden.ts).
+          open={isOpen && !surfaceHidden}
           onOpenChange={setMenuOpen}
           onOpenChangeComplete={onOpenChangeComplete}
         >
@@ -259,6 +268,7 @@ export interface MenuButtonProps {
   /** The hover tooltip (the page's title tooltips show it). */
   title?: string;
   disabled?: boolean;
+  "aria-disabled"?: boolean;
   "aria-haspopup"?: "menu" | "listbox" | "dialog";
   "aria-labelledby"?: string;
   /** The name automation finds the menu by (`button[data-menu]`), whatever the UI language. */
@@ -281,6 +291,7 @@ export function MenuButton({
   label,
   title,
   disabled,
+  "aria-disabled": ariaDisabled,
   "aria-haspopup": ariaHasPopup,
   "aria-labelledby": ariaLabelledBy,
   "data-menu": dataMenu,
@@ -310,6 +321,7 @@ export function MenuButton({
       aria-label={label}
       title={title}
       aria-labelledby={ariaLabelledBy}
+      aria-disabled={ariaDisabled}
       aria-haspopup={ariaHasPopup}
       data-menu={dataMenu}
       data-tooltip-shortcut={tooltipShortcut || undefined}
@@ -488,6 +500,7 @@ export function MenuPopup({
     },
   );
   if (menu?.nativeAvailable) return null;
+  if (menu?.surfaceHidden) return null;
   return (
     <BaseMenu.Portal container={container}>
       <BaseMenu.Positioner
@@ -800,7 +813,7 @@ export function MenuItem({
       {/* The async row's trailing slot, reserved from the start so its spinner moves nothing. */}
       {waits ? (
         <span className="ui-menu-async" aria-hidden="true">
-          {pending ? <span className="ui-menu-spinner" /> : null}
+          {pending ? <Spinner size={12} loading className="ui-menu-spinner" /> : null}
         </span>
       ) : null}
     </BaseMenu.Item>

@@ -13,8 +13,10 @@ import Testing
         #expect(subject?.link == "cmux://workspace/ws_0123456789abcdef0123456789abcdef")
         #expect(subject?.mention == "[api (beta)](cmux://workspace/ws_0123456789abcdef0123456789abcdef) ")
         #expect(subject?.macID == "mac-1")
-        // The link parses back to what it names.
+        #if os(iOS)
+        // The link parses back to what it names. Parsing is Rust's and links on iOS only (CmuxLinkTests.swift).
         #expect(subject.flatMap { URL(string: $0.link) }.flatMap(CmuxLink.init(url:))?.target == .workspace("ws_0123456789abcdef0123456789abcdef"))
+        #endif
     }
 
     @Test func messageAboutRefusesAnIDThatWouldBreakTheLink() {
