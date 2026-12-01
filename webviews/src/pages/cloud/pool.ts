@@ -66,14 +66,14 @@ export const MAX_SPEND_LIMIT_USD = 10_000;
 const DEFAULT_VCPUS = 4;
 const DEFAULT_VCPU_HOUR_USD = 0.02;
 
-/** Whether the switch is on: the host's data attribute, else the dev loop's `?spendLimit=1`. Default off. */
+/** Whether the switch is on: on by default; the host's data attribute or `?spendLimit=0` can turn it off. */
 export function spendLimitEnabled(
   root: { dataset: DOMStringMap } | undefined = typeof document === "undefined" ? undefined : document.documentElement,
   search: string = typeof location === "undefined" ? "" : location.search,
 ): boolean {
   const attr = root?.dataset.cloudSpendLimit;
-  if (attr !== undefined) return attr === "on";
-  return new URLSearchParams(search).get("spendLimit") === "1";
+  if (attr !== undefined) return attr !== "off";
+  return new URLSearchParams(search).get("spendLimit") !== "0";
 }
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
