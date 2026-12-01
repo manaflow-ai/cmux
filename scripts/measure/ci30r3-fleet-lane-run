@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Run ci140-fleet-lane on the fleet: pull the last 24 h of controller jobs through the meter, then print its table.
+
+Usage (through cmux-ci run, which can reach the controller): ci30r3-fleet-lane-run --meter DIR --merged N
+"""
+import argparse, importlib.util, json, subprocess, sys, tempfile, time
+from pathlib import Path
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--meter", required=True)
+ap.add_argument("--merged", type=int, required=True)
+a = ap.parse_args()
+sys.path.insert(0, a.meter)
+import ci_per_pr as c  # noqa: E402
+
+until = int(time.time()) // 3600 * 3600
+since = until - 86400
+jobs = [c.fleet_slim(j) for j in c.fetch_fleet(since, until)]
+with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+    json.dump(jobs, f)
+iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+sys.exit(subprocess.call([sys.executable, str(Path(__file__).with_name("ci140-fleet-lane")), f.name, "--meter-dir", a.meter,
+                          "--merged", str(a.merged), "--since", iso(since), "--until", iso(until)]))
