@@ -153,6 +153,9 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 # more than the pace line allows, sleeps until it is on pace: the same line as github_token_pace.py, 4% at the open,
 # then an even share of the rest each minute, plus 0-30 s of jitter. Bounded: at most one read per token every 30 s
 # or 25 calls, at most 120 s a call and 600 s a job. A read that fails is on pace. API_CALL_LOG_PACE=off skips it.
+# Only bulk callers are paced: a job's first API_CALL_LOG_PACE_FREE (default 50) core calls per token go straight
+# through. A job with a handful of calls cannot drain the hour, and sleeping it only moves the same calls later
+# while its runner bills the wait (risk evidence and Pick tours slept 120 s before 5-7 calls, 2026-12-01).
 # It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
 if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
   [ "${ep:-}" != /rate_limit ] && [ -d "$API_CALL_LOG_DIR" ]; then
