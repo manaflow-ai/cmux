@@ -33,9 +33,12 @@ use std::time::Duration;
 /// How long the master gets to bind a forward (`ssh -O forward` is a local round trip).
 const FORWARD_WITHIN: Duration = Duration::from_secs(10);
 
-/// A stream's carrier: an `ssh -W` process, or a channel of the host's master (no process).
+/// A stream's carrier: an `ssh -W` process, a channel of the host's master, or a channel of
+/// the daemon's own connection to the host (`peer_ssh_direct.rs`; neither runs a process).
 pub(crate) enum Tunnel {
     Process(tokio::process::Child),
+    /// The task that carries the stream over its in-process channel; aborting it closes it.
+    Direct(tokio::task::JoinHandle<()>),
     #[cfg(unix)]
     /// A handle on the stream's socket, so a stop ends the stream as killing `-W` did.
     Channel(std::os::unix::net::UnixStream),
@@ -48,6 +51,7 @@ impl Tunnel {
             Self::Process(child) => {
                 let _ = child.start_kill();
             }
+            Self::Direct(task) => task.abort(),
             #[cfg(unix)]
             Self::Channel(stream) => {
                 let _ = stream.shutdown(std::net::Shutdown::Both);
@@ -62,13 +66,17 @@ impl Tunnel {
     }
 }
 
-#[cfg(unix)]
 impl Drop for Tunnel {
     fn drop(&mut self) {
         // A Process ends by `kill_on_drop`; a Channel's socket closes with its last handle, but a
-        // reader on the other handle must see it now.
-        if let Self::Channel(stream) = self {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+        // reader on the other handle must see it now; a Direct stream's task ends with it.
+        match self {
+            Self::Process(_) => {}
+            Self::Direct(task) => task.abort(),
+            #[cfg(unix)]
+            Self::Channel(stream) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
         }
     }
 }
@@ -307,6 +315,27 @@ fn forward_argv(destination: &str, local: &str, port: u16) -> [String; 6] {
         "--".into(),
         destination.to_owned(),
     ]
+}
+
+impl Peer {
+    /// `spawn_tunnel`'s stream to `to` over the daemon's own connection to the host, when it
+    /// takes this host's route (`peer_ssh_direct.rs`): no ssh process at all.
+    pub(in crate::peer) async fn direct_tunnel(
+        &self,
+        to: std::net::SocketAddr,
+    ) -> Option<(Tunnel, crate::peer::carriers::BoxDuplex, ssh_errors::Capture)> {
+        let direct = self.ssh_direct_stream(to).await?;
+        let (ours, mut theirs) = tokio::io::duplex(64 * 1024);
+        // Owned by the peer's scope: its close ends a stream still carried (check-spawn-owner).
+        let task = self.scope.spawn(async move {
+            let super::direct::DirectStream { mut stream, lease } = direct;
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut theirs).await;
+            drop(lease);
+        });
+        // The channel is open: no ssh stderr to read a failure class from.
+        let (_, set) = tokio::sync::watch::channel(Some(None));
+        Some((Tunnel::Direct(task), Box::new(ours), ssh_errors::Capture::Set(set)))
+    }
 }
 
 #[cfg(not(unix))]

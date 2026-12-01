@@ -260,6 +260,8 @@ diffy.workspace = true
 # P-256 signatures of the person's phones (src/hub/approvers.rs); ring is
 # already in the graph through rustls.
 ring.workspace = true
+# In-process ssh: one connection per peer host, no ssh process (`src/peer_ssh_direct.rs`).
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
 toml.workspace = true
 toml_edit.workspace = true
 thiserror = "2"
