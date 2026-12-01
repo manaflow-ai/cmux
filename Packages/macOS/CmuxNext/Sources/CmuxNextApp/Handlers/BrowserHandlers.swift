@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextFocus
+import CmuxNextTabs
 
 /// Browser-category actions that act on the focused page or create browser
 /// panes. Back, forward, reload, zoom, and the address bar are bound in
@@ -139,7 +140,9 @@ enum BrowserHandlers {
     private static func bindSplits(into registry: ActionRegistry, context: AppActionContext) {
         for (id, direction) in [("splitBrowserRight", SplitDirection.right), ("splitBrowserDown", .down)] {
             registry.bindEffect(ActionID(rawValue: id), requires: DaemonCapability.frontendBrowserTabs.rawValue, daemon: context.daemon, effect: { invocation in
-                try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
+                // A person's browser split from a Cloud tab: a cmux browser bound to that VM's localhost (cmux#57249).
+                if let pane = context.daemonPane(invocation), CloudFrontedChats.openOnCloud(.browser, pane: pane, invocation: invocation, split: direction, services: context.services) { return .done }
+                return try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
                                  context: context)
             })
         }
