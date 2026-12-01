@@ -1973,9 +1973,8 @@ def job_probes_today(runs: list[dict], suite: str, only: str, now: datetime, leg
 
 def over_probe_cap(runs: list[dict], suites: dict, suite: str, name: str, now: datetime) -> int:
     """The suite job's probe count today when it is at or over job_probes_per_day(), else 0. The legs of a leg_probes
-    job share one cap: each leg's probe is titled `ID-N` (leg_only), so each leg had a cap of its own, and from
-    11-30 06Z to 12-01 06Z the six pr-pipeline-linux legs, red on nearly every commit, ran 42 probes (about 2,600
-    runner-min; 178 of the workflow's 289 probes ended red) where one job's cap allows 12."""
+    job share one cap: each leg's probe is titled `ID-N` (leg_only), so counted per title each leg had a cap of its
+    own, and a job whose legs are all red ran its cap once per leg."""
     cap = job_probes_per_day()
     if cap <= 0 or suite not in suites:
         return 0
