@@ -44,7 +44,7 @@ import Testing
             switch call["op"] as? String {
             case "integration.approval.get":
                 // A running approved op reads pending.
-                value = ["value": ["op": "cloud.machine.place", "state": "pending", "params": held, "digest": "dg_1"]]
+                value = ["value": ["op": "cloud.machine.create", "state": "pending", "params": held, "digest": "dg_1"]]
             case "feed.list":
                 let wantsOpen = params["state"] as? String == "open"
                 value = ["value": ["items": answeredOnPhone == !wantsOpen ? [item] : []]]
@@ -59,7 +59,7 @@ import Testing
 
         private var item: [String: Any] {
             ["id": "fi_1", "kind": "approve",
-             "prompt": ["action": ["type": "tool", "tool": "cloud.machine.place",
+             "prompt": ["action": ["type": "tool", "tool": "cloud.machine.create",
                                    "input": ["approval": ["team": itemTeam, "request": "apr_1", "digest": "dg_1"]]]],
              "poster": ["kind": "integration", "scope": "system:cloud:\(itemTeam)"]]
         }
@@ -129,7 +129,7 @@ import Testing
             let wire: [String: Any] = [
                 "id": "fi_1", "title": "Approve a Cloud change from your device", "created_at": 1, "kind": "approve", "state": "answered", "home": home,
                 "poster": ["kind": poster, "scope": scope],
-                "prompt": ["action": ["type": "tool", "tool": "cloud.machine.place",
+                "prompt": ["action": ["type": "tool", "tool": "cloud.machine.create",
                                       "input": ["approval": ["team": team, "request": "apr_1", "digest": "dg_1"]]]],
             ]
             return try JSONDecoder().decode(FeedDaemonItem.self, from: JSONSerialization.data(withJSONObject: wire)).cloudHold?.request
