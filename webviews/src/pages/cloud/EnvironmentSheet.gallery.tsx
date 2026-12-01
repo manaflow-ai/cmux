@@ -16,6 +16,8 @@ type Props = {
   readDown?: boolean;
   /** The suggested setup script's read stays down: the sheet reads it again on its own. */
   deriveDown?: boolean;
+  /** No secrets and no variables: every summary reads None. */
+  empty?: boolean;
 };
 const ready: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector(".cloud-environment-sheet .env-fields"));
@@ -99,6 +101,7 @@ export default componentEntry<Props>({
       legacy,
       readDown,
       deriveDown,
+      empty,
     }: Props) {
       const [strings] = useState(() => createStrings(table));
       const [store] = useState(() => {
@@ -108,36 +111,40 @@ export default componentEntry<Props>({
           name: "Default",
           is_default: true,
           setup_script: null,
-          env_vars: [
-            { name: "NODE_ENV", value: "development" },
-            { name: "LOG_LEVEL", value: "info" },
-          ],
-          secrets: [
-            legacy
-              ? { name: "PACKAGE_TOKEN", updated_at: "2026-11-01T00:00:00Z" }
-              : { name: "PACKAGE_TOKEN", updated_at: "2026-11-01T00:00:00Z", hosts: ["registry.npmjs.org"] },
-            ...(delivery
-              ? [
-                  // The default header (absent): Authorization: Bearer {value}.
-                  { name: "GITHUB_TOKEN", updated_at: "2026-11-01T00:00:00Z", hosts: ["api.github.com"] },
-                  {
-                    name: "SEARCH_KEY",
-                    updated_at: "2026-11-01T00:00:00Z",
-                    hosts: ["search.example.com", "search-eu.example.com"],
-                    header: { name: "x-api-key", format: "{value}" },
-                  },
-                ]
-              : []),
-            ...(many
-              ? ["STRIPE_KEY", "SENTRY_TOKEN", "OPENAI_KEY", "LINEAR_TOKEN", "SLACK_TOKEN", "VERCEL_TOKEN"].map(
-                  (name, index) => ({
-                    name,
-                    updated_at: "2026-11-01T00:00:00Z",
-                    hosts: [`api${index}.example.com`, `uploads${index}.example.com`],
-                  }),
-                )
-              : []),
-          ],
+          env_vars: empty
+            ? []
+            : [
+                { name: "NODE_ENV", value: "development" },
+                { name: "LOG_LEVEL", value: "info" },
+              ],
+          secrets: empty
+            ? []
+            : [
+                legacy
+                  ? { name: "PACKAGE_TOKEN", updated_at: "2026-11-01T00:00:00Z" }
+                  : { name: "PACKAGE_TOKEN", updated_at: "2026-11-01T00:00:00Z", hosts: ["registry.npmjs.org"] },
+                ...(delivery
+                  ? [
+                      // The default header (absent): Authorization: Bearer {value}.
+                      { name: "GITHUB_TOKEN", updated_at: "2026-11-01T00:00:00Z", hosts: ["api.github.com"] },
+                      {
+                        name: "SEARCH_KEY",
+                        updated_at: "2026-11-01T00:00:00Z",
+                        hosts: ["search.example.com", "search-eu.example.com"],
+                        header: { name: "x-api-key", format: "{value}" },
+                      },
+                    ]
+                  : []),
+                ...(many
+                  ? ["STRIPE_KEY", "SENTRY_TOKEN", "OPENAI_KEY", "LINEAR_TOKEN", "SLACK_TOKEN", "VERCEL_TOKEN"].map(
+                      (name, index) => ({
+                        name,
+                        updated_at: "2026-11-01T00:00:00Z",
+                        hosts: [`api${index}.example.com`, `uploads${index}.example.com`],
+                      }),
+                    )
+                  : []),
+              ],
           // This service keeps where each secret goes (cmux-platform#1008), so the delivery controls show.
           secret_routes: true,
           network: {
@@ -197,6 +204,16 @@ export default componentEntry<Props>({
     overview: {
       note: "The locked personal Default and the four shared drill-in pages.",
       props: { section: "overview" },
+      play: ready,
+    },
+    "overview-empty": {
+      note: "Nothing set yet: full network, and every other row reads None.",
+      props: { section: "overview", full: true, empty: true },
+      play: ready,
+    },
+    "overview-long": {
+      note: "Nine secrets: the row's value is cut with an ellipsis on one line, whole in its tooltip.",
+      props: { section: "overview", delivery: true, many: true },
       play: ready,
     },
     script: {
