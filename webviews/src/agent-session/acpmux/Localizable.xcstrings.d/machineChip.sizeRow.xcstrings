@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{name} · {cpu} vCPU · {memory} غيغابايت"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · {memory} GB RAM-a"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · {memory} GB RAM"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · {memory} GB RAM"
           }
         },
         "en" : {
@@ -37,97 +37,97 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · {memory} GB de RAM"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{name} · {cpu} vCPU · {memory} Go"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · {memory} GB di RAM"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · vCPU {cpu} 基 · メモリ {memory} GB"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · RAM {memory} GB"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{name} · vCPU {cpu}개 · {memory}GB"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · {memory} GB RAM"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · {memory} GB RAM"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · {memory} GB de RAM"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{name} · {cpu} vCPU · {memory} ГБ"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · RAM {memory} GB"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · {memory} GB RAM"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{name} · {cpu} vCPU · {memory} ГБ"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} · {cpu} vCPU · {memory} GB"
+            "state" : "translated",
+            "value" : "{name} · {cpu} vCPU · {memory} GB RAM"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{name} · {cpu} 个 vCPU · {memory} GB"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{name} · {cpu} 個 vCPU · {memory} GB"
           }
         }
