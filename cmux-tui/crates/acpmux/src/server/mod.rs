@@ -107,6 +107,10 @@ mod fix_from_link;
 mod follow;
 mod fork_through;
 mod forum;
+mod frame_rows;
+#[cfg(test)]
+#[path = "frame_rows_tests.rs"]
+mod frame_rows_tests;
 mod github_lane;
 mod github_prs;
 mod github_write;
@@ -507,6 +511,8 @@ pub struct Conn {
     /// The rows of an attached chat's turn-opening records, held so the turn's first output is
     /// not queued behind them (`held_rows.rs`).
     held_rows: held_rows::HeldRows,
+    /// Its unattached sidebar rows, one per chat per frame (`frame_rows.rs`).
+    frame_rows: frame_rows::FrameRows,
     /// The chats attached here that moved to a peer, or are being moved (`follow.rs`).
     follows: follow::Follows,
     /// The chats a `session/load` replayed here: their message notices go once.
