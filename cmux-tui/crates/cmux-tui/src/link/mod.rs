@@ -2,6 +2,7 @@
 //! endpoint (plans/cmux-next/transport.md 3 and 12a). Slice 1: direct paths
 //! to paired peers only, no relay.
 
+use cmux_tui_core::server::agent_transfer::MuxAgentTransferExt;
 mod access_cli;
 mod acpmux;
 mod agent_cli;
