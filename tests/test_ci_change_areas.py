@@ -2837,6 +2837,9 @@ def test_every_github_file_is_placed_by_the_helper_walk() -> None:
     assert module.referrer_role(".github/scripts/windows-step.ps1") == "script"
     # A captured CI log quotes the commands a run printed; it runs none of them (#41545's fixtures).
     assert module.referrer_role("tests/fixtures/base_red_excuse_step_mapping/run-head.log") == "documentation"
+    # A run-request file is prose whose edit triggers a workflow; #70854 added one nobody listed.
+    assert module.referrer_role(".github/some-new-sweep/request") == "data"
+    assert module.referrer_role(".github/some-new-sweep/nested/request") is None
     tracked = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "--", ".github"],
         capture_output=True, text=True, check=True,
