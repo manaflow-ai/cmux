@@ -440,7 +440,7 @@ const vite = await createServer({
 const results: Record<string, unknown>[] = [];
 try {
   await vite.listen();
-  await warmViteServer(vite, "/?mock");
+  await warmViteServer(vite, "/?mock", { timeoutMs: 400_000 });
   const { port } = vite.httpServer!.address() as { port: number };
   for (const size of SIZES) {
     const browser = await chromium.launch({ headless: true, args: ["--renderer-process-limit=1"] });
