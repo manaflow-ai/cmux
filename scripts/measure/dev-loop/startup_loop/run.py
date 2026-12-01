@@ -214,6 +214,55 @@ def frontend_command(text, suffix):
     return None, None
 
 
+def driver_command(text, suffix):
+    """The builtin-SwiftDriver command (argv, cwd) of the module whose .SwiftFileList names a file ending with suffix.
+
+    Xcode 26.6's Swift Build logs each module as builtin-SwiftDriver, builtin-Swift-Compilation-Requirements and
+    builtin-Swift-Compilation lines, with no swift-frontend command (step 3bd98c55e8484ff07f320a1e: 17880 lines,
+    0 swift-frontend). A module with no readable file list matches on -module-name, the folder before suffix's file."""
+    cwd, module = None, suffix.strip("/").split("/")[0]
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("cd "):
+            cwd = shlex.split(s)[1]
+        if not s.startswith("builtin-SwiftDriver "):
+            continue
+        try:
+            words = shlex.split(s.split(" -- ", 1)[1] if " -- " in s else s[len("builtin-SwiftDriver "):])
+        except ValueError:
+            continue
+        filelist = next((w[1:] for w in words if w.startswith("@") and w.endswith(".SwiftFileList")), None)
+        if filelist and os.path.exists(filelist):
+            if any(f.strip().strip("'\"").endswith(suffix) for f in open(filelist, errors="replace")):
+                return words, cwd
+        elif "-module-name" in words[:-1] and words[words.index("-module-name") + 1] == module:
+            return words, cwd
+    return None, None
+
+
+# Driver options that change what -driver-print-jobs prints: an incremental driver prints only the jobs its last build
+# left out of date (none, after the round), batch mode puts many primaries in one job, parseable output prints JSON.
+DRIVER_DROP = {"-incremental", "-enable-incremental-file-hashing", "-enable-batch-mode", "-parseable-output",
+               "-use-frontend-parseable-output"}
+
+
+def driver_replay(argv, cwd, suffix, tmp, run=subprocess.run):
+    """The swift-frontend command for suffix that the module's own driver command plans: the driver line rerun with
+    -driver-print-jobs, one file per job, every file inline (no -filelist), and -save-temps so the output file maps and
+    module maps the printed job names outlive the driver."""
+    swiftc = argv[0] if os.path.isabs(argv[0]) else run(["xcrun", "--find", "swiftc"], capture_output=True,
+                                                        text=True).stdout.strip() or argv[0]
+    cmd = [swiftc] + [a for a in argv[1:] if a not in DRIVER_DROP] + [
+        "-disable-batch-mode", "-driver-filelist-threshold", "1000000", "-save-temps", "-driver-print-jobs"]
+    p = run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=tmp + "/"))
+    jobs, _ = frontend_command(p.stdout, suffix)
+    if not jobs:
+        raise RuntimeError("compile floor: %s -driver-print-jobs (exit %d) printed no swift-frontend job for %s: %s" % (
+            os.path.basename(swiftc), p.returncode, os.path.basename(suffix),
+            ((p.stderr or "") + (p.stdout or ""))[-600:].strip()))
+    return jobs, cwd
+
+
 def log_census(paths, suffix):
     """What the build logs held, for an error when no compile command matched: size, swift-frontend lines, lines naming
     the edited file, and the first of those."""
@@ -307,23 +356,77 @@ def remap_link(argv, tmp, k):
 WARM_BUILD_S = 4800  # the untimed warm build from a cold slot (see Loop.reload's warm call)
 
 
+# A compiler or tool diagnostic: `path:line[:col]: error: ...`, a bare `error: ...` (xcodebuild, ld, codesign), or the
+# `- error:` annotation under the source excerpt Swift 6's diagnostic style prints. Not a line that merely contains the
+# word: step f6cc915354acb0e912b044bf's r4 ("exited 65") reported "3 error line(s)" that were source excerpts
+# (`35 |     static func newWorkspaceFailed(_ name: String, _ error: Error)`) and hid the real failure.
+DIAGNOSTIC = re.compile(r"^(?:\S[^|]*?:\d+(?::\d+)?:\s*)?(?:fatal error|error):\s|^\|?\s*`-\s*error:\s")
+FAILED_COMMAND = re.compile(r"^(?:Command \S+ failed|\*\* BUILD FAILED \*\*)")
+
+
 def failure_lines(text, limit=1500):
-    """A failed reload.sh's compiler `error:` lines, from its output and the xcodebuild log it names
-    (`==> log: PATH`), else its tail. Step 2e5202168283826e8d6f9ade kept only the tail, xcodebuild's list of
-    the failed target's files, and lost the error itself."""
+    """A failed reload.sh's diagnostics, from its output and the xcodebuild log it names (`==> log: PATH`): `error:`
+    lines (DIAGNOSTIC), xcodebuild's failed commands, then the output's tail. Step 2e5202168283826e8d6f9ade kept only
+    the tail, xcodebuild's list of the failed target's files, and lost the error itself."""
     logs = re.findall(r"^==> log: (\S.*?)\s*$", text, re.M)
     build_log = ""
     if logs and os.path.exists(logs[-1]):
         build_log = open(logs[-1], errors="replace").read()
-    seen, errors = set(), []
-    for line in (build_log + "\n" + text).splitlines():
-        line = line.strip()
-        if re.search(r"(^|\s)(error|fatal error):\s", line) and line not in seen:
+    seen, errors, failed = set(), [], []
+    lines = (build_log + "\n" + text).splitlines()
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        if line in seen:
+            continue
+        if DIAGNOSTIC.search(line):
             seen.add(line)
             errors.append(line)
-    if not errors:
+        elif FAILED_COMMAND.search(line) or line == "The following build commands failed:":
+            seen.add(line)
+            failed.append(line)
+            if line == "The following build commands failed:":
+                failed += [l.strip() for l in lines[i + 1:i + 6] if l.strip()]
+    tail = text.strip()[-400:]
+    parts = []
+    if errors:
+        parts.append("%d error line(s): %s" % (len(errors), " | ".join(errors[:12])))
+    if failed:
+        parts.append("failed: " + " | ".join(failed[:8]))
+    if not parts:
         return text[-limit:]
-    return ("%d error line(s): " % len(errors) + " | ".join(errors[:12]))[:limit * 2]
+    if not errors:  # failed commands alone: the output's tail says what the command printed
+        parts.append("tail: " + tail)
+    return " || ".join(parts)[:limit * 2]
+
+
+def uncovered_by_process(procs, spans, t0, t1, root_pid, top=8):
+    """ms of [t0, t1] no compile/link/sign/quit span covers, each moment to the newest live process under root_pid
+    (reload.sh), by executable name: where a round's unattributed build time goes (cargo, node, xcodebuild's own
+    planning, a script phase). Moments with none of them live are `(none)`. Sampled at 10 ms, so shorter processes
+    fold into their parent."""
+    parents = dict((r["pid"], r["ppid"]) for r in procs)
+
+    def under(pid):
+        for _ in range(64):
+            if pid == root_pid:
+                return True
+            pid = parents.get(pid)
+            if pid is None:
+                return False
+        return False
+    mine = [r for r in procs if r["pid"] != root_pid and under(r["pid"])]
+    ends = lambda r: r["end"] if r["end"] is not None else t1
+    points = sorted(set([t0, t1] + [min(max(t, t0), t1) for _, a, b in spans for t in (a, b)]
+                        + [min(max(t, t0), t1) for r in mine for t in (r["start"], ends(r))]))
+    total = {}
+    for a, b in zip(points, points[1:]):
+        mid = (a + b) / 2
+        if any(s <= mid < e for _, s, e in spans):
+            continue
+        live = [r for r in mine if r["start"] <= mid < ends(r)]
+        name = (os.path.basename(max(live, key=lambda r: r["start"])["path"]) or "?") if live else "(none)"
+        total[name] = total.get(name, 0.0) + (b - a)
+    return dict(sorted(((k, round(v, 1)) for k, v in total.items()), key=lambda kv: -kv[1])[:top])
 
 
 def timed(argv, cwd=None, timeout=600):
@@ -691,15 +794,16 @@ class Loop:
                 raise RuntimeError("round %s: no quit waiter under reload.sh at the old app's exit" % label)
             spans = classify(procs) + [("quit", span[0], span[1])]
             build = sweep(spans, t0, r1)
+            gaps = uncovered_by_process(procs, spans, r0, r1, reload_pid)
             p, outp, request, pid = self.launch(label, 3600)
             pending = {"label": label, "t0": t0, "reload": [r0, r1], "build": build, "request": request,
-                       "build_log": build_log, "procs": len(procs)}
+                       "build_log": build_log, "procs": len(procs), "gaps": gaps}
             time.sleep(IDLE_S)
             if not alive(pid):
                 raise RuntimeError("round %s: relaunched app %d ended by itself" % (label, pid))
             self.hold_front(label)
             old_p, old_out, old_pid = p, outp, pid
-            log(label, "reload", round(r1 - r0), dict((c, round(v)) for c, v in build.items()))
+            log(label, "reload", round(r1 - r0), dict((c, round(v)) for c, v in build.items()), "uncovered", gaps)
         os.kill(old_pid, signal.SIGTERM)
         if wait_exit(old_pid, 60) is None:
             raise RuntimeError("last relaunched app %d did not quit in 60 s" % old_pid)
@@ -726,7 +830,7 @@ class Loop:
             "finished_launching_ms": row.get("finished_launching"), "first_window_frame_committed_ms":
                 (row.get("marks") or {}).get("first_window_frame_committed"),
             "terminal_input_accepted_ms": (row.get("marks") or {}).get("terminal_input_accepted"),
-            "processes_sampled": pending["procs"]}})
+            "processes_sampled": pending["procs"], "reload_uncovered_by_process_ms": pending["gaps"]}})
         log(label, "end_to_end", round(e2e), stages)
 
     def run_floors_build(self, n):
@@ -736,15 +840,25 @@ class Loop:
         text = next((open(p, errors="replace").read() for p in logs if os.path.exists(p)
                      and frontend_command(open(p, errors="replace").read(), suffix)[0]), "")
         argv, cwd = frontend_command(text, suffix)
+        source = "the build log's swift-frontend command"
         if not argv:
-            raise RuntimeError("compile floor: no swift-frontend command for AppDelegate.swift in the round build logs (%s)"
-                               % log_census(logs, suffix))
+            # Xcode 26.6 logs no frontend command; its driver line plans the same compile.
+            text = next((open(p, errors="replace").read() for p in logs if os.path.exists(p)
+                         and driver_command(open(p, errors="replace").read(), suffix)[0]), "")
+            dargv, dcwd = driver_command(text, suffix)
+            if not dargv:
+                raise RuntimeError("compile floor: no swift-frontend or builtin-SwiftDriver command for AppDelegate.swift "
+                                   "in the round build logs (%s)" % log_census(logs, suffix))
+            argv, cwd = driver_replay(dargv, dcwd, suffix, tmp)
+            source = "its module's builtin-SwiftDriver command replayed with -driver-print-jobs"
+        self.notes.append("compile floor: AppDelegate.swift's swift-frontend job from %s" % source)
         cmd = remap_frontend(argv, suffix, tmp)
         for _ in range(n):
             self.floors["compile"].append(round(timed(cmd, cwd), 1))
         links = link_commands(text)
         if not links:
-            raise RuntimeError("link floor: no Ld command in the round build log")
+            raise RuntimeError("link floor: no Ld command in the round build log (%d lines starting Ld)"
+                               % sum(l.startswith("Ld") for l in text.splitlines()))
         for _ in range(n):
             self.floors["link"].append(round(sum(timed(remap_link(a, tmp, k), c) for k, (a, c) in enumerate(links)), 1))
         self.notes.append("link floor: %d Ld command(s) from round 1's build log rerun unchanged, outputs in a temp dir: %s"
@@ -832,6 +946,10 @@ def main():
         doc["summary_p50_ms"] = {"end_to_end": p50([r["end_to_end_ms"] for r in doc["rounds"]]),
                                  "stages": dict((s, p50([r["stages_ms"][s] for r in doc["rounds"]])) for s in STAGES + ["unattributed"]),
                                  "floors": dict((s, p50(v)) for s, v in doc["floors_ms"].items())}
+        names = set(k for r in doc["rounds"] for k in r["detail"].get("reload_uncovered_by_process_ms", {}))
+        doc["summary_p50_ms"]["reload_uncovered_by_process"] = dict(sorted(
+            ((k, p50([r["detail"].get("reload_uncovered_by_process_ms", {}).get(k, 0.0) for r in doc["rounds"]])) for k in names),
+            key=lambda kv: -kv[1]))
     with open(os.path.join(args.out, "startup_loop.json"), "w") as f:
         json.dump(doc, f, indent=1)
     print(json.dumps(doc.get("summary_p50_ms", {})))
@@ -858,7 +976,8 @@ def notes(n):
         "terminal_echo, both from launch-ready's LR-RUN. LaunchServices' open request to process start, xcodebuild's "
         "own planning, reload.sh's script work (bundle clone, plist, xattr, bundle checks, mv) are unattributed; each "
         "round's detail keeps reload_sh_ms, reload_end_to_open_request_ms and open_request_to_process_start_ms.",
-        "Floors: compile = round 1's swift-frontend command for AppDelegate.swift from the xcodebuild log, its one "
+        "Floors: compile = round 1's swift-frontend command for AppDelegate.swift from the xcodebuild log (Xcode 26.6 "
+        "logs none: its module's builtin-SwiftDriver line rerun with -driver-print-jobs, one file per job), its one "
         "primary file kept, outputs in a temp dir, rerun %d times against the built module; link = the round's Ld "
         "command(s) rerun with no change, outputs in a temp dir; sign = codesign of an APFS clone of the unchanged "
         "tagged bundle with reload.sh's flags; quit = SIGTERM to an idle instance (%d s after launch) to its exit; "
@@ -896,6 +1015,47 @@ def self_test():
     cmd = remap_frontend(argv, "/CmuxNextApp/AppDelegate.swift", "/t")
     assert cmd.count("-primary-file") == 1 and cmd[cmd.index("-o") + 1] == "/t/floor.o" and cmd.count("-o") == 1, cmd
     assert cmd[cmd.index("-index-store-path") + 1] == "/t/Index", cmd
+    with tempfile.TemporaryDirectory() as d:
+        fl = os.path.join(d, "CmuxNextApp.SwiftFileList")
+        open(fl, "w").write("/r/Sources/CmuxNextApp/A.swift\n/r/Sources/CmuxNextApp/AppDelegate.swift\n")
+        swb = "\n".join([
+            "SwiftDriver CmuxNextCore normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CmuxNextCore')",
+            "    cd /r/Packages",
+            "    builtin-SwiftDriver -- /X/swiftc -module-name CmuxNextCore @/nowhere/CmuxNextCore.SwiftFileList",
+            "SwiftDriver CmuxNextApp normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CmuxNextApp')",
+            "    cd /r/Packages/macOS/CmuxNext",
+            "    builtin-SwiftDriver -- /X/swiftc -module-name CmuxNextApp -incremental -enable-batch-mode "
+            "-parseable-output -Onone @%s -output-file-map /d/ofm.json" % fl,
+            "    builtin-Swift-Compilation -- /X/swiftc -module-name CmuxNextApp @%s" % fl,
+            "SwiftCompile normal arm64 Compiling\\ AppDelegate.swift /r/Sources/CmuxNextApp/AppDelegate.swift (in target 'CmuxNextApp')",
+        ])
+        assert frontend_command(swb, "/CmuxNextApp/AppDelegate.swift") == (None, None)
+        dargv, dcwd = driver_command(swb, "/CmuxNextApp/AppDelegate.swift")
+        assert dcwd == "/r/Packages/macOS/CmuxNext" and dargv[:3] == ["/X/swiftc", "-module-name", "CmuxNextApp"], dargv
+        assert driver_command(swb.replace(fl, "/gone/CmuxNextApp.SwiftFileList"), "/CmuxNextApp/AppDelegate.swift")[0]
+        assert driver_command(swb, "/CmuxNextApp/Nope.swift") == (None, None)
+        seen = {}
+
+        class P:
+            returncode = 0
+            stderr = ""
+            stdout = ("/X/swift-frontend -frontend -c -primary-file /r/Sources/CmuxNextApp/A.swift /r/Sources/CmuxNextApp/AppDelegate.swift -o /d/A.o\n"
+                      "/X/swift-frontend -frontend -c /r/Sources/CmuxNextApp/A.swift -primary-file /r/Sources/CmuxNextApp/AppDelegate.swift -o /d/AppDelegate.o\n")
+
+        def fake(cmd, **kw):
+            seen["cmd"], seen["kw"] = cmd, kw
+            return P()
+        jobs, jcwd = driver_replay(dargv, dcwd, "/CmuxNextApp/AppDelegate.swift", "/t", run=fake)
+        assert jobs[-1] == "/d/AppDelegate.o" and jcwd == dcwd, jobs
+        c = seen["cmd"]
+        assert c[0] == "/X/swiftc" and "-incremental" not in c and "-enable-batch-mode" not in c and "-parseable-output" not in c \
+            and c[-1] == "-driver-print-jobs" and "-disable-batch-mode" in c and "-save-temps" in c and "-Onone" in c, c
+        P.stdout = ""
+        try:
+            driver_replay(dargv, dcwd, "/CmuxNextApp/AppDelegate.swift", "/t", run=fake)
+            raise AssertionError("no job must raise")
+        except RuntimeError as e:
+            assert "printed no swift-frontend job" in str(e), e
     links = link_commands(log_text)
     assert len(links) == 1 and links[0][1] == "/r", links
     l = remap_link(links[0][0], "/t", 0)
@@ -907,6 +1067,18 @@ def self_test():
     assert quit_span(procs, 10, 78, 45) == (50, 78)
     assert quit_span(procs, 10, 78, 60) is None
     assert classify(procs) == [("sign", 31, 45)]
+    got = uncovered_by_process(procs, [("sign", 31, 45)], 0, 100, 10)
+    assert got == {"python3": 55.0, "(none)": 31.0}, got
+    excerpt = ("/r/Sources/A.swift:35:10: error: cannot find 'x' in scope\n"
+               "35 |     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {\n"
+               "   |          `- error: cannot find 'x' in scope\n"
+               "120 | private nonisolated func controlError(_ error: Error) -> ControlError {\n"
+               "error: unable to spawn process\n")
+    got = failure_lines(excerpt)
+    assert got.startswith("3 error line(s): /r/Sources/A.swift:35:10: error: cannot find") and "controlError" not in got \
+        and "newWorkspaceFailed" not in got and "error: unable to spawn process" in got, got
+    got = failure_lines("note\n** BUILD FAILED **\n\nThe following build commands failed:\n\tCodeSign /x/cmux.app\n(1 failure)\n")
+    assert got.startswith("failed: ** BUILD FAILED ** | The following build commands failed: | CodeSign /x/cmux.app"), got
     app_out = "==> reload succeeded in 9s\n\nApp path:\n  /d/Build/Products/Debug/cmux DEV dlc-startup.app\n"
     assert re.findall(r"^App path:[ \t]*\n[ \t]*(\S.*\.app)[ \t]*$", app_out, re.M) == ["/d/Build/Products/Debug/cmux DEV dlc-startup.app"]
     print("self-test ok")

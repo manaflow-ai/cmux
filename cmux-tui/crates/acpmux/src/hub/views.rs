@@ -130,8 +130,11 @@ fn live_activity_tag<'a>(m: &'a SessionMeta, key: &str, at: u64) -> Option<&'a s
     tag.expires_at.is_none_or(|expires| expires > at).then_some(tag.value.as_str())
 }
 
-/// Whether a session is agent-started and therefore must be explicitly opened before a client
-/// projects it into an automatic sidebar row. The durable `parent` and validated `spawnedBy`
+/// Whether a session is agent-started or ephemeral background work and therefore must be
+/// explicitly opened before a client projects it into an automatic sidebar row. An ephemeral
+/// one-shot (`acpmux exec`, `run --ephemeral`, fs-slot-gate's probes) lives for seconds: drawn,
+/// it is a row that appears and is gone (Leo, 2026-11-30: "the sidebar keeps redrawing adjusting
+/// things keep moving and getting added"). The durable `parent` and validated `spawnedBy`
 /// fields cover current and older daemons; the raw tags preserve the classification when a
 /// parent is gone or a coordinator child predates lineage recording.
 fn sidebar_requires_open(summary: &Value) -> bool {
@@ -139,7 +142,8 @@ fn sidebar_requires_open(summary: &Value) -> bool {
         value.and_then(Value::as_str).is_some_and(|value| !value.is_empty())
     };
     let tags = summary.get("tags");
-    nonempty(summary.get("parent"))
+    summary.get("ephemeral").and_then(Value::as_bool) == Some(true)
+        || nonempty(summary.get("parent"))
         || nonempty(summary.get("spawnedBy"))
         || nonempty(tags.and_then(|tags| tags.get(SPAWNED_BY_TAG)))
         || nonempty(tags.and_then(|tags| tags.get(COORDINATOR_PARENT_TAG)))
@@ -882,6 +886,7 @@ impl Hub {
             root: lineage.as_ref().map_or_else(|| m.id.clone(), |l| l.root.clone()),
             spawn_tool_call_id: lineage.as_ref().and_then(|l| l.tool_call_id.clone()),
             created_by: m.created_by.clone(),
+            ephemeral: crate::session_env::ephemeral(&m.session_env),
             pull_requests: m.pull_requests.clone(),
             taint: super::taint::letters(&m.taint),
             started_by: m.subsession.as_ref().map(|l| l.started_by.clone()),
@@ -1218,11 +1223,6 @@ impl Hub {
             if !facts.plan_limits && m.usage_limits.is_none() {
                 v.set("usageLimitsApply", json!(false));
             }
-        } else if let Some(label) = google_auth_source(m.family.as_deref().unwrap_or(&m.harness)) {
-            // Gemini CLI and Antigravity: the Google account the chat runs as, which the picker's
-            // Account row names (Leo, 2026-11-30: "i have a couple google accounts so idk which
-            // one this is supposed to be"). `signInName` shows the part before the parentheses.
-            v.set("authSource", json!(label));
         }
         // The newest command list: a client that has it needs no read of the log for it.
         if let Some(commands) = &m.available_commands {
@@ -1301,7 +1301,10 @@ impl Hub {
                 if loading {
                     return Value::Null;
                 }
-                tokio::task::spawn_blocking(move || crate::recovery::disk_status(low))
+                // Reused for a second (`qos::Recent`): no blocking hop on most calls.
+                static DISK: crate::qos::Recent<u64, Value> =
+                    crate::qos::Recent::new(crate::qos::STATUS_READ_KEEP);
+                DISK.get(low, move || crate::recovery::disk_status(low))
                     .await
                     .unwrap_or(Value::Null)
             }),
@@ -1631,21 +1634,3 @@ mod status_budget_tests;
 #[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;
-
-/// The `/status` sign-in line of a Gemini CLI or Antigravity chat: its Google account's email,
-/// with how many others this machine has signed in to; None for any other harness.
-fn google_auth_source(family: &str) -> Option<String> {
-    use crate::agent_login::{Agent, Cli, google_account};
-    let agent = match family {
-        "antigravity" => Agent::Antigravity,
-        "gemini" => Agent::Gemini,
-        _ => return None,
-    };
-    let store = Cli::default().store(agent);
-    let account = google_account::read(agent, &store);
-    let email = account.email?;
-    Some(match account.others.len() {
-        0 => format!("{email} (Google account)"),
-        n => format!("{email} (Google account; {n} more on this machine)"),
-    })
-}

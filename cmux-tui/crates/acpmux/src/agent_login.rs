@@ -92,7 +92,6 @@ use zeroize::Zeroizing;
 
 mod cursor_keychain;
 pub mod github;
-pub(crate) mod google_account;
 mod hot;
 pub mod machine_sign_out;
 pub mod parse;
@@ -1107,44 +1106,12 @@ pub(crate) fn google_oauth_status(
             let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
             dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
         });
-    // Which Google account it runs as, and the others this machine remembers (never a token).
-    let account = google_account::read(agent, &store);
     Ok(serde_json::json!({
         "signedIn": signed_in,
         "apiKey": api_key,
-        "email": if signed_in { account.email } else { None },
-        "otherAccounts": account.others,
     }))
 }
 
-/// Removes the Google OAuth token file(s) for Gemini CLI or Antigravity on this machine.
-pub(crate) fn google_oauth_logout(
-    machine: &Machine,
-    cli: &Cli,
-    agent: Agent,
-) -> Result<(), LoginError> {
-    machine.refuse_shared()?;
-    let store = cli.store(agent);
-    let paths: Vec<PathBuf> = match agent {
-        Agent::Antigravity => vec![
-            store.join("antigravity-acp/acp_token.json"),
-            cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token"),
-        ],
-        Agent::Gemini => vec![store.join("oauth_creds.json")],
-        _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
-    };
-    for path in paths {
-        if let Err(e) = crate::home_fs::remove_file(&path)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(LoginError::new(
-                reason::FAILED,
-                format!("could not remove {}: {e}", path.display()),
-            ));
-        }
-    }
-    Ok(())
-}
 /// Starts `agent`'s own sign-in with `cli` on `machine` (module docs).
 pub async fn start(
     machine: &Machine,
