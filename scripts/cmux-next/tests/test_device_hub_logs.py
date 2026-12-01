@@ -56,6 +56,17 @@ class DeviceHubLogs(unittest.TestCase):
         self.assertIn("| UserDo | GET | /v1/devices/:id/mac-screen | 200 | ok | 1 |", body)
         self.assertNotIn(dev, body)
 
+    def test_event_shapes_name_fields_never_values(self):
+        dev = "6f1c2a9e-4b7d-4e0a-9c3f-1a2b3c4d5e6f"
+        head, body = self.run_on([{"timestamp": 1, "$metadata": {"type": "cf-worker", "message": "secret text"},
+                                   "$workers": {"eventType": "fetch", "wallTimeMs": 7, dev: {"x": 1},
+                                                "event": {"request": {"url": f"https://hub.example/v1/devices/{dev}"}}}}])
+        self.assertIn("| cf-worker | fetch | 1 |", body)
+        self.assertIn("$workers.wallTimeMs (1)", body)
+        self.assertIn("$workers.event.request.url (1)", body)
+        self.assertNotIn(dev, body)
+        self.assertNotIn("secret text", body)
+
 
 if __name__ == "__main__":
     unittest.main()

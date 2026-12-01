@@ -169,7 +169,8 @@ import { DropOverlay } from "./composer/DropOverlay";
 import type { SendBlock } from "./useFolderTrustAsk";
 import { folder, promptSuggestion, type LivePullRequest, type PromptSuggestion } from "./promptSuggestion";
 import { useHeaderState } from "./header/headerState";
-import { queuePauseReason, resumePausedQueue } from "./queuePause";
+import { queuePauseReason } from "./queuePause";
+import { MachineLinkStatus } from "./MachineLinkStatus";
 import { stopTurnFromAction } from "./stopTurnAction";
 import {
   CAPTURE_MODES,
@@ -194,8 +195,6 @@ import { keepSendOrigins, noteSendOrigins } from "./conversation/sendMorph";
 import { playUnpop } from "./conversation/unpopMorph";
 import { sendTucks, tuckContent, tuckSent } from "./conversation/sendTuck";
 import { shouldScrollToBottomAfterSend } from "./sendScrollSetting";
-import { ComposerStatusFoot } from "./ComposerStatusDot";
-import { dotSaysQueuePaused, statusDotMounts } from "./composerStatusDotModel";
 import { peerLink, type PeerLink } from "./peerLink";
 import type { EmojiTrigger } from "./emojiShortcodes";
 import type { MentionTrigger } from "./composer/emojiTokens";
@@ -3308,15 +3307,6 @@ function ComposerFrame({
   );
   // Why a failed turn paused the queue: the paused note names it (queuePause.ts).
   const pauseReason = snapshot.summary?.queuePaused === true ? queuePauseReason(snapshot.rows) : undefined;
-  // The status dot says a paused queue, reason and Resume (RFD 0128): the queue's note stays out.
-  const pauseSaid = snapshot.summary?.queuePaused === true && dotSaysQueuePaused(snapshot);
-  // The dot's Resume is the paused note's (the queue's first held prompt), there whenever the note's was; with no queued prompt, the composer's own Resume.
-  const resumeQueue =
-    snapshot.summary?.queuePaused === true && onQueueChange && snapshot.queue.length > 0
-      ? () => resumePausedQueue(snapshot.queue, onQueueChange)
-      : canResume && !resuming
-        ? () => runResume(canResume)
-        : undefined;
   return (
     <form
       ref={form}
@@ -3390,7 +3380,6 @@ function ComposerFrame({
         paused={snapshot.summary?.queuePaused === true}
         {...(snapshot.summary?.rateLimitedUntil ? { heldUntil: snapshot.summary.rateLimitedUntil } : {})}
         {...(pauseReason ? { pauseReason } : {})}
-        pauseSaid={pauseSaid}
         t={t}
         onRemove={onQueueRemove}
         onCancelEdit={onQueueCancelEdit}
@@ -3493,10 +3482,8 @@ function ComposerFrame({
         pending={pending}
         setAttachments={setAttachments}
         attachmentsRef={attachmentsRef}
-        // A held send is the status dot's to show when mounted (ComposerStatusDot.tsx).
-        attachError={
-          attachError ?? (heldForHost && !statusDotMounts(snapshot) ? t("composer.sendingWhenReady") : undefined)
-        }
+        // A held send says so under the prompt (Leo, 2026-11-30, the composer status dot removed).
+        attachError={attachError ?? (heldForHost ? t("composer.sendingWhenReady") : undefined)}
         codex={snapshot.summary?.family === "codex" || snapshot.summary?.harness === "codex"}
         onRemoveAttachment={(id) => {
           setAttachments((current) => current.filter((item) => item.id !== id));
@@ -3671,14 +3658,9 @@ function ComposerFrame({
                 strip that drew it goes at the first send (locationRow.ts), so the chat keeps its AutoCloud
                 on/off here. Leo 2026-11-30: "we need to be able to toggle a chat on and off of autocloud". */}
             {!locationVisible && placeControl}
-            <ComposerStatusFoot
-              snapshot={snapshot}
-              link={machineLink}
-              heldForHost={heldForHost}
-              onReconnectMachine={onReconnectMachine}
-              onResumeQueue={resumeQueue}
-              pauseReason={pauseReason}
-            />
+            {/* No status dot (Leo, 2026-11-30: "why have you not removed this yellow dot green red dot
+                thing yet"): a remote chat's link says only a link a person must know about, in words. */}
+            <MachineLinkStatus link={machineLink} look="bare" onReconnect={onReconnectMachine} />
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).
