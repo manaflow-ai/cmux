@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { type ComposerAttachment, inlineToken, promptBlocks, withoutInlineTokens } from "../attachments";
 import { agentText, readsAsAgent } from "../agentText";
-import sharedCases from "../../../../../cmux-tui/crates/acpmux/src/agent_text_cases.json";
+import sharedCases from "./agentTextCases.json";
 import { PASTE_CHIP_CHARS, PASTE_CHIP_WORDS, pastedTextAttachment } from "../pastedText";
 import { PastedText, PromptText } from "../conversation/PromptText";
 import { markPastes, marksPaste, remember, unmarkPastes } from "./pasteMarks";

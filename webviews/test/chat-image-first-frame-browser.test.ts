@@ -35,7 +35,7 @@ await requireBrowserLane("chat-image-first-frame-browser.test.ts", async () => {
   }
   const webviews = path.resolve(import.meta.dir, "..");
   const src = path.join(webviews, "src");
-  const fixture = path.resolve(webviews, "../cmux-tui/crates/acpmux/src/hub/image_size_fixture.json");
+  const fixture = path.join(webviews, "test/fixtures/chat-image-size.json");
   // Any id: the page's reader answers every image with the same late bytes.
   const msg = JSON.parse((await readFile(fixture, "utf8")).replaceAll("{{id}}", "a".repeat(64))).msg as {
     images: Record<string, unknown>[];

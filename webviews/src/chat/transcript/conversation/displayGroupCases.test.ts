@@ -1,9 +1,9 @@
 // l10n-allow-file: test fixtures.
-// A turn's display groups are the daemon's (acpmux-book translate/groups.rs; transcript motion
-// model step 9, "The daemon owns shape"). Until the translator writes them on rows, the page's
-// `toolGroups` reads the same cases the daemon's test does, so the two cannot drift.
+// A turn's display groups (transcript motion model step 9, "The daemon owns shape"). The cases came
+// from the removed acpmux-book translator's shared fixture; they now live beside this test and pin
+// the page's `toolGroups`.
 import { expect, test } from "bun:test";
-import shared from "../../../../../cmux-tui/crates/acpmux-book/src/translate/fixtures/display-groups-cases.json";
+import shared from "./displayGroupCases.json";
 import type { AcpmuxActivity } from "../model";
 import { mcpCall } from "./mcpCalls";
 import { type ToolGroup, toolGroupKind, toolGroups } from "./toolGroups";
