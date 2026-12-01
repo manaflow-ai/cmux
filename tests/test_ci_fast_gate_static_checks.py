@@ -24,6 +24,9 @@ class Test(unittest.TestCase):
         self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
         self.assertEqual(len(names(["Packages/macOS/CmuxNext/Sources/A.swift"])), len(mod.GUARDS))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
+        # The retry-prompts check reads every surface it scans: Rust and Shared prompts landed unjudged on 11-30.
+        for path in ("cmux-tui/crates/acpmux/src/a.rs", "Packages/Shared/A.swift", "scripts/cmux-next/retry-prompts-baseline.tsv"):
+            self.assertIn("Retry prompts", names([path]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
 
     def test_only_a_new_red_fails(self):

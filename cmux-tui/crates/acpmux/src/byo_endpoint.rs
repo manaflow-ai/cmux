@@ -181,8 +181,8 @@ impl CmuxModels {
             Self::SignedOut => "cmux models need you signed in to cmux",
             Self::Off => "cmux models are not available on this cmux deployment",
             Self::Empty => "no cmux models are available here yet: the model router lists none",
-            Self::Busy => "cmux models are busy: try again in a minute",
-            Self::Down => "cmux models are not answering right now: try again in a few minutes",
+            Self::Busy => "cmux models are busy: the router refused all 3 tries over 6 s",
+            Self::Down => "cmux models are not answering right now: all 3 tries over 6 s failed",
         }
     }
 
@@ -201,26 +201,25 @@ pub fn cmux_models_fix(problem: Problem, detail: &str) -> String {
             .to_owned();
     }
     if has_code(&t, "429") || t.contains("rate limit") || t.contains("rate_limited") {
-        return "cmux models are busy or this team reached its limit: wait a minute, then try again"
+        // Claude Code retries a 429 with its own backoff before the turn ends, so this is after them.
+        return "cmux models are busy or this team reached its limit: the router still refused after Claude Code's own retries"
             .to_owned();
     }
     if has_code(&t, "503") || has_code(&t, "502") || t.contains("unavailable") {
-        return "cmux models are not answering right now: try again in a few minutes".to_owned();
+        return "cmux models are not answering right now: they still failed after Claude Code's own retries"
+            .to_owned();
     }
     match problem {
-        Problem::Key => {
-            "sign in to cmux in the cmux app (Sign In to cmux), then try again".to_owned()
-        }
+        Problem::Key => "sign in to cmux in the cmux app (Sign In to cmux)".to_owned(),
         Problem::Model => {
             "this model is no longer served: fetch the cmux models again and pick one".to_owned()
         }
         Problem::BaseUrl => {
-            "cmux was not reached: check your connection, then try again".to_owned()
+            "cmux was not reached, even after Claude Code's own retries: check your connection"
+                .to_owned()
         }
         Problem::UpdateOpenCode => "Update OpenCode to use this connection.".to_owned(),
-        Problem::Credit | Problem::Other => {
-            "check your cmux sign-in and the model, then try again".to_owned()
-        }
+        Problem::Credit | Problem::Other => "check your cmux sign-in and the model".to_owned(),
     }
 }
 
@@ -893,6 +892,11 @@ pub async fn fetch_models(
     fetch_model_list(kind, &url, key, timeout).await
 }
 
+/// How many times a busy or down cmux model router is asked for its list, and the first wait
+/// between asks (doubling): 3 tries over 6 s, as [`CmuxModels::message`] says.
+const CMUX_MODELS_TRIES: u32 = 3;
+const CMUX_MODELS_BACKOFF: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Reads a model list at a caller-validated URL or a fixed provider endpoint.
 pub(crate) async fn fetch_model_list(
     kind: Kind,
@@ -920,24 +924,37 @@ pub(crate) async fn fetch_model_list(
             request = request.header("x-api-key", key);
         }
     }
-    let response = request.send().await.map_err(|e| {
-        if e.is_timeout() {
-            format!("the endpoint did not answer in {} s", timeout.as_secs())
-        } else if certificate_error(&e) {
-            "the endpoint's TLS certificate could not be verified".to_owned()
-        } else {
-            "the endpoint was not reached: check the base URL".to_owned()
-        }
-    })?;
-    let status = response.status().as_u16();
-    let provider = reqwest::Url::parse(url).ok();
-    let host = provider.as_ref().and_then(reqwest::Url::host_str);
     // cmux's model router (its list sits at `<base>/models`): its states read as its own.
     let cmux = url
         .split('?')
         .next()
         .and_then(|path| path.strip_suffix("/models"))
         .is_some_and(is_cmux_models_url);
+    // A busy or down router (429, 502, 503) is asked again by itself, CMUX_MODELS_TRIES times
+    // 2 s and 4 s apart, before its state is said ("refused all 3 tries over 6 s").
+    let mut attempt = 1;
+    let response = loop {
+        let send = request.try_clone().ok_or("cannot make the request")?.send();
+        let response = send.await.map_err(|e| {
+            if e.is_timeout() {
+                format!("the endpoint did not answer in {} s", timeout.as_secs())
+            } else if certificate_error(&e) {
+                "the endpoint's TLS certificate could not be verified".to_owned()
+            } else {
+                "the endpoint was not reached: check the base URL".to_owned()
+            }
+        })?;
+        let busy = matches!(response.status().as_u16(), 429 | 502 | 503);
+        if cmux && busy && attempt < CMUX_MODELS_TRIES {
+            tokio::time::sleep(CMUX_MODELS_BACKOFF * attempt).await;
+            attempt += 1;
+            continue;
+        }
+        break response;
+    };
+    let status = response.status().as_u16();
+    let provider = reqwest::Url::parse(url).ok();
+    let host = provider.as_ref().and_then(reqwest::Url::host_str);
     if !(200..=299).contains(&status) {
         match status {
             404 if cmux => return Err(format!("{} (HTTP 404)", CmuxModels::Off.message())),

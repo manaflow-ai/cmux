@@ -47,6 +47,11 @@ struct Tab {
 
 enum Reply {
     Directory,
+    /// A request for a chat this adapter did not know: the directory read again by itself, then
+    /// the request taken once more ([`Adapter::phone`]).
+    Rediscover {
+        request: Value,
+    },
     Page {
         session: String,
         surface: u64,
@@ -140,6 +145,11 @@ impl Adapter {
     }
 
     pub fn phone(&mut self, request: Value) -> Result<Effects, String> {
+        self.phone_after(request, false)
+    }
+
+    /// [`Self::phone`]; `rediscovered`: the directory was just read again for this request.
+    fn phone_after(&mut self, request: Value, rediscovered: bool) -> Result<Effects, String> {
         let object = request.as_object().ok_or("ACP request must be an object")?;
         let id = object.get("id").cloned();
         if id.as_ref().is_some_and(|v| !v.is_string() && !v.is_number()) {
@@ -187,10 +197,19 @@ impl Adapter {
             return Ok(error(id, -32602, "sessionId is required"));
         };
         let Some(tab) = self.tabs.get(session) else {
+            if !rediscovered {
+                // A chat started since the phone's last directory read: read it again by itself.
+                let request = request.clone();
+                return Ok(self.call(
+                    json!({"cmd":"list-workspaces"}),
+                    id,
+                    Reply::Rediscover { request },
+                ));
+            }
             return Ok(error(
                 id,
                 -32000,
-                "Cloud chat is not in this machine's directory; reconnect to refresh",
+                "Cloud chat is not in this machine's directory, read again just now",
             ));
         };
         let surface = tab.surface;
@@ -281,6 +300,28 @@ impl Adapter {
         Ok(self.call(command, id, Reply::Simple { session: session.into(), surface, kind }))
     }
 
+    /// Takes a directory read: the tabs it names, and a detach for each attached surface that
+    /// no longer names the same chat.
+    fn note_directory(&mut self, data: &Value) -> Result<Effects, String> {
+        let tabs = discover(data)?;
+        let next: HashMap<_, _> =
+            tabs.iter().map(|(session, tab)| (tab.surface, session.clone())).collect();
+        let stale: Vec<_> = self
+            .attached
+            .iter()
+            .copied()
+            .filter(|surface| self.surface_sessions.get(surface) != next.get(surface))
+            .collect();
+        let mut effects = Effects::default();
+        for surface in stale {
+            self.attached.remove(&surface);
+            effects.to_native.push(json!({"cmd":"agent-session-detach","surface":surface}));
+        }
+        self.surface_sessions = next;
+        self.tabs = tabs;
+        Ok(effects)
+    }
+
     pub fn native(&mut self, response: Value) -> Result<Effects, String> {
         self.native_at(Instant::now(), response)
     }
@@ -310,24 +351,17 @@ impl Adapter {
         let data = response.get("data").cloned().unwrap_or_else(|| json!({}));
         let phone = pending.phone_id;
         match pending.reply {
+            Reply::Rediscover { request } => {
+                let mut effects = self.note_directory(&data)?;
+                let again = self.phone_after(request, true)?;
+                effects.to_phone.extend(again.to_phone);
+                effects.to_native.extend(again.to_native);
+                Ok(effects)
+            }
             Reply::Directory => {
-                let tabs = discover(&data)?;
-                let summaries = tabs.values().map(|t| t.summary.clone()).collect::<Vec<_>>();
-                let next: HashMap<_, _> =
-                    tabs.iter().map(|(session, tab)| (tab.surface, session.clone())).collect();
-                let stale: Vec<_> = self
-                    .attached
-                    .iter()
-                    .copied()
-                    .filter(|surface| self.surface_sessions.get(surface) != next.get(surface))
-                    .collect();
-                let mut reply = answer(phone, json!({"sessions":summaries}));
-                for surface in stale {
-                    self.attached.remove(&surface);
-                    reply.to_native.push(json!({"cmd":"agent-session-detach","surface":surface}));
-                }
-                self.surface_sessions = next;
-                self.tabs = tabs;
+                let mut reply = self.note_directory(&data)?;
+                let summaries = self.tabs.values().map(|t| t.summary.clone()).collect::<Vec<_>>();
+                reply.to_phone.extend(answer(phone, json!({"sessions":summaries})).to_phone);
                 Ok(reply)
             }
             Reply::Page { session, surface, info } => {
@@ -852,7 +886,6 @@ mod tests {
         let mut a = adapter();
         directory(&mut a);
         for (method, params) in [
-            ("_acpmux/attach", json!({"sessionId":"other","surface":7})),
             ("agent-session-trust", json!({"surface":7})),
             ("_acpmux/permission_respond", json!({"sessionId":"sess_a","optionId":"allow"})),
             (
@@ -865,6 +898,39 @@ mod tests {
             assert!(reply.to_phone[0].get("error").is_some());
             assert!(reply.to_phone[0].get("result").is_none());
         }
+        // An unknown chat reads the directory again by itself, once; still unknown, it is refused.
+        let asked = phone(&mut a, 3, "_acpmux/attach", json!({"sessionId":"other","surface":7}));
+        assert_eq!(asked.to_native[0]["cmd"], "list-workspaces");
+        assert!(asked.to_phone.is_empty());
+        let reply = respond(
+            &mut a,
+            &asked.to_native[0],
+            json!({"workspaces":[{"screens":[{"panes":[{"tabs":[
+                {"surface":7,"name":"Cloud chat","conversation":{"agent_session":{"session":"sess_a","harness":"claude"}}}
+            ]}]}]}]}),
+        );
+        assert!(reply.to_native.is_empty());
+        assert_eq!(reply.to_phone[0]["id"], 3);
+        assert!(reply.to_phone[0].get("error").is_some());
+    }
+
+    #[test]
+    fn a_chat_started_since_the_last_directory_read_is_found_by_reading_it_again() {
+        let mut a = adapter();
+        directory(&mut a);
+        let asked = phone(&mut a, 2, "_acpmux/attach", json!({"sessionId":"sess_b"}));
+        assert_eq!(asked.to_native[0]["cmd"], "list-workspaces");
+        let attach = respond(
+            &mut a,
+            &asked.to_native[0],
+            json!({"workspaces":[{"screens":[{"panes":[{"tabs":[
+                {"surface":7,"name":"Cloud chat","conversation":{"agent_session":{"session":"sess_a","harness":"claude"}}},
+                {"surface":8,"name":"New chat","conversation":{"agent_session":{"session":"sess_b","harness":"claude"}}}
+            ]}]}]}]}),
+        );
+        assert!(attach.to_phone.is_empty());
+        assert_eq!(attach.to_native[0]["cmd"], "agent-session-attach");
+        assert_eq!(attach.to_native[0]["surface"], 8);
     }
 
     #[test]

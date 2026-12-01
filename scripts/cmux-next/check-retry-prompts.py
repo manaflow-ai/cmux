@@ -92,6 +92,10 @@ RETRY_STATUS = re.compile(
     r"|^retry sent[.!]?$|^reconnect(?:-failed:| \{attempt\}:| backoff$| deadline expired$)"
     r"|\b(?:retry|reconnect) failed(?=:|[.!]?$)|\breload-config(?= takes no arguments)"
     r"|\btrying again(?= \{next\}:)|^retry \{attempt\} of \{of\} waits out\b"
+    # A progress line on its own ("Still connecting … / Trying again."): the app is the one retrying.
+    r"|^trying again[.\u2026]*$"
+    # A glyph named in a design token's description, not an ask: "Back, forward and reload glyph boxes".
+    r"|\b(?:retry|reload|reconnect) glyphs?\b"
 )
 
 
@@ -102,7 +106,8 @@ def has_prompt_words(text: str) -> bool:
 # A string literal that is copy: it starts with a capital or has a space.
 TEXT_SHAPE = re.compile(r"^[\s“\"'(%\\]*[A-Z]|\s")
 # A regular expression, a path or a URL, not copy.
-NOT_COPY = re.compile(r"\(\?|\\b|\||^/|://|\{\{|<script")
+# A command-line flag's value (`--description=cmux: retry the deferred package update`) is read by a program.
+NOT_COPY = re.compile(r"\(\?|\\b|\||^/|://|\{\{|<script|^--[a-z][a-z-]*=")
 # A dotted string-table key.
 KEY_SHAPE = re.compile(r"^[A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+$")
 # Lines that are not text a person sees: logs, traces, assertions.

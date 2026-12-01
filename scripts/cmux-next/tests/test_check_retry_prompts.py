@@ -176,6 +176,21 @@ class RetryPrompts(unittest.TestCase):
                 self.write("webviews/src/Notice.ts", f'const action = "{prompt}";')
                 self.assertEqual(self.run_check()[0], 1)
 
+    def test_progress_lines_glyph_names_and_flags_are_not_prompts(self) -> None:
+        # The 11-30 false positives: a lone progress line, a design token naming the reload glyph, and a
+        # systemd unit description passed as a flag. Each still fails once it asks the person.
+        for quiet in ("Trying again.", "Back, forward and reload glyph boxes.",
+                      "--description=cmux: retry the deferred package update"):
+            with self.subTest(quiet=quiet):
+                self.assertFalse(crp.has_prompt_words(quiet) and not crp.NOT_COPY.search(quiet), quiet)
+        for prompt in ("Trying again didn't help. Try again.", "Reload the page, then retry glyph sync.",
+                       "Reload to fetch the glyph"):
+            with self.subTest(prompt=prompt):
+                self.write("webviews/src/Notice.ts", f'const action = "{prompt}";')
+                self.assertEqual(self.run_check()[0], 1, prompt)
+        self.write("webviews/src/Notice.ts", 'const status = "Trying again.";')
+        self.assertEqual(self.run_check()[0], 0)
+
     def test_chat_simulator_inputs_are_not_shipped_copy(self) -> None:
         self.write("webviews/src/agent-session/acpmux/sim/layoutCases.ts", """
             const REPLY = "Mixed: retry three times then stop.";
