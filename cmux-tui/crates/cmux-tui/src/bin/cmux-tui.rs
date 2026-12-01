@@ -64,6 +64,9 @@ fn main() -> std::process::ExitCode {
         cmux_build_identity::BUILD_IDENTITY,
         cmux_build_identity::BUILD_TIME,
     );
+    // The packaged build's stamps, the same way: a new commit's stamp
+    // recompiles this crate, not the library (cmux-tui-lib src/build_stamps.rs).
+    cmux_tui::build_stamps::install(cmux_tui::compiled_stamps!());
     cmux_tui_core::server::install_identify(identify::identify);
     cmux_tui::main()
 }

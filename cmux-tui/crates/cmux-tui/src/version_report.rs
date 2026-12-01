@@ -11,24 +11,28 @@ use std::path::Path;
 pub(crate) use cmux_tui_core::release::InstallChannel;
 use cmux_tui_core::release::is_release;
 
-/// This binary's release stamp, `None` for a build that has none. Read only
-/// here: cmux-tui-core gets it at start (`install_distribution_version`), so a
-/// new stamp recompiles this crate and not the libraries.
-pub(crate) const DISTRIBUTION_STAMP: Option<&str> = option_env!("CMUX_TUI_DISTRIBUTION_VERSION");
+/// This binary's release stamp, `None` for a build that has none. The binary
+/// installs it at start (crate::build_stamps), and passes it on to
+/// cmux-tui-core (`install_distribution_version`), so a new stamp recompiles
+/// the small cmux-tui binary and not this library.
+pub(crate) fn distribution_stamp() -> Option<&'static str> {
+    crate::build_stamps::get().distribution_version
+}
 
 /// The npm/PyPI release that contains this binary, as
 /// `cmux_tui_core::release::distribution_version` reports it once installed.
-pub(crate) const DISTRIBUTION_VERSION: &str = match DISTRIBUTION_STAMP {
-    Some(version) if is_release(version) => version,
-    _ => env!("CARGO_PKG_VERSION"),
-};
+pub(crate) fn distribution_version() -> &'static str {
+    match distribution_stamp() {
+        Some(version) if is_release(version) => version,
+        _ => env!("CARGO_PKG_VERSION"),
+    }
+}
 
 /// Whether this binary was stamped as an npm/PyPI release (not a `0.0.0-…`
 /// placeholder): crash forwarding and the update check run only then.
-pub(crate) const RELEASE_STAMPED: bool = match DISTRIBUTION_STAMP {
-    Some(version) => is_release(version),
-    None => false,
-};
+pub(crate) fn release_stamped() -> bool {
+    distribution_stamp().is_some_and(is_release)
+}
 
 /// The release `cmux --version` names. An unpublished commit artifact (the R2
 /// tree builds the cmux-next app bundles, stamped `0.0.0-r2.sha-<commit>`)

@@ -854,7 +854,7 @@ fn setup_dir(checkout: &Checkout, reference: &Reference) -> PathBuf {
 }
 
 fn running_version() -> &'static str {
-    crate::distribution::DISTRIBUTION_VERSION
+    crate::distribution::distribution_version()
 }
 
 /// The scopes an extension asks for, as the App Store names them; `None`

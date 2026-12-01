@@ -18,6 +18,7 @@ mod agent_computer_use;
 #[cfg(unix)]
 mod agent_mcp_choice;
 pub mod build_identity;
+pub mod build_stamps;
 use cmux_tui_hooks as agent_hook_install;
 mod agent_plugin_config;
 #[cfg(unix)]
@@ -1143,9 +1144,10 @@ fn parse_args_result(args: impl IntoIterator<Item = String>) -> Result<Args, Str
     Ok(out)
 }
 
-/// The packaged build's source stamps. Only this crate reads them at compile
-/// time; cmux-tui-core gets them at start (`install_build_stamp`), so a new
-/// stamp recompiles this crate and not the libraries.
+/// The packaged build's source stamps. The cmux-tui binary reads them at
+/// compile time and installs them (build_stamps.rs); cmux-tui-core gets them
+/// at start (`install_build_stamp`), so a new stamp recompiles that binary and
+/// not this library or the ones below it.
 fn build_stamp() -> cmux_tui_core::server::BuildStamp {
     // The source commit's time (`identify {revisions: true}`): what
     // `link machine update --if-older` orders two builds by.
@@ -1161,13 +1163,12 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
         .ok()
         .and_then(|time| time.trim().parse().ok())
         .unwrap_or(build_time);
+    let stamps = build_stamps::get();
     cmux_tui_core::server::BuildStamp::new(
         // `or` before the filter: a set but empty CMUX_TUI_BUILD_COMMIT hides
         // CMUX_MUX_BUILD_COMMIT (no stamp), as before the stamp moved here.
-        option_env!("CMUX_TUI_BUILD_COMMIT")
-            .or(option_env!("CMUX_MUX_BUILD_COMMIT"))
-            .filter(|commit| !commit.is_empty()),
-        option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
+        stamps.build_commit.or(stamps.mux_build_commit).filter(|commit| !commit.is_empty()),
+        stamps.ghostty_commit,
     )
     .with_build_time(build_time)
 }
@@ -1180,7 +1181,7 @@ pub(crate) fn version_string() -> String {
     let stamp = build_stamp();
     version_report::version_text(
         version_report::release_version(
-            version_report::DISTRIBUTION_VERSION,
+            version_report::distribution_version(),
             env!("CARGO_PKG_VERSION"),
         ),
         stamp.build_commit(),
@@ -1899,7 +1900,7 @@ pub fn main() -> std::process::ExitCode {
     // Before any mode can serve `identify` or `ping`, or run acpmux.
     cmux_tui_core::server::install_build_stamp(build_stamp());
     cmux_tui_core::server::hooks::install_hooks();
-    cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
+    cmux_tui_core::release::install_distribution_version(version_report::distribution_stamp());
     acpmux::hub::install_build(acpmux_build_id::build());
     // acpmux is headless; its interactive commands open the terminal UI this binary links.
     acpmux_tui::install();
@@ -1975,7 +1976,11 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
     }
     let args = || std::env::args().skip(1).collect::<Vec<_>>();
     Some(match name {
-        "cmux-browser-host" => low_byte(cmux_browser_host::cli::run(args())),
+        "cmux-browser-host" => {
+            // Its `version` names this build's commit, installed rather than compiled in.
+            cmux_browser_host::cli::install_build_commit(build_stamps::get().build_commit);
+            low_byte(cmux_browser_host::cli::run(args()))
+        }
         "cmux-app-host" => low_byte(cmux_app_host::entry::run(&args())),
         // A panic in the plugin still ends its process here, where panics
         // unwind: `cli::run` installs that hook (its own build is panic=abort).
