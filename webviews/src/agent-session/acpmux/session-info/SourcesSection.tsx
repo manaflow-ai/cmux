@@ -10,7 +10,8 @@ import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { openPullRequestDiff, pullRequestDiffUrl } from "./pullRequestDiff";
 import { heightAbove, useFoldMotion } from "./foldMotion";
 import { revealControls } from "../../../ui/revealCover";
-import { SOURCES_SHOWN, sourceLabels, scopedPath } from "./sourcesSectionModel";
+import { SOURCES_SHOWN, sourceLabels, sourcePath } from "./sourcesSectionModel";
+import { pageOpensLink } from "./sessionInfoLinks";
 import { SessionInfoFold } from "./SessionInfoSection";
 import { WindowedRows } from "./WindowedRows";
 
@@ -22,6 +23,7 @@ type RowProps = {
   readImage?: (id: string) => Promise<string | undefined>;
   onOpenFile?: (path: string) => unknown;
   cwd?: string;
+  onRemoveFolder?: (folder: string) => Promise<unknown> | unknown;
 };
 
 export function SourcesSection({
@@ -52,13 +54,7 @@ export function SourcesSection({
     <>
       <ul ref={fold.ref} className="acpmux-session-info-list" data-section="sources">
         {folders.map((folder) => (
-          // tooltip-allow: the row shows the folder's name; the tooltip is its full path
-          <li key={`folder:${folder}`} className="acpmux-session-info-source" data-kind="folder" title={folder}>
-            <span className="acpmux-session-info-source__link">
-              <Icon name="folder" size={rowIconSize(12)} row />
-              <span className="acpmux-session-info-source__label ui-reveal-text">{extraFolderName(folder)}</span>
-            </span>
-          </li>
+          <FolderRow key={`folder:${folder}`} folder={folder} onRemove={navigation.onRemoveFolder} />
         ))}
         <WindowedRows
           items={shown}
@@ -84,6 +80,48 @@ export function SourcesSection({
         </SessionInfoFold>
       )}
     </>
+  );
+}
+
+function FolderRow({
+  folder,
+  onRemove,
+}: {
+  folder: string;
+  onRemove?: (folder: string) => Promise<unknown> | unknown;
+}) {
+  const t = useT();
+  const [failure, setFailure] = useState<string>();
+  const name = extraFolderName(folder);
+  return (
+    // tooltip-allow: the row shows the folder's name; the tooltip is its full path
+    <li className="acpmux-session-info-source ui-reveal-host" data-kind="folder" title={folder}>
+      {failure ? (
+        <span role="alert">{failure}</span>
+      ) : (
+        <span className="acpmux-session-info-source__link">
+          <Icon name="folder" size={rowIconSize(12)} row />
+          <span className="acpmux-session-info-source__label ui-reveal-text">{name}</span>
+        </span>
+      )}
+      {onRemove && !failure && (
+        <span className="acpmux-session-info-source__actions" ref={revealControls}>
+          <button
+            type="button"
+            className="acpmux-session-info-icon-button acpmux-session-info-source__more"
+            aria-label={t("composer.removeFolder", { name })}
+            onClick={() => {
+              setFailure(undefined);
+              Promise.resolve(onRemove(folder)).catch((error: unknown) =>
+                setFailure(error instanceof Error ? error.message : t("image.actionFailed")),
+              );
+            }}
+          >
+            <Icon name="action.close" size={14} />
+          </button>
+        </span>
+      )}
+    </li>
   );
 }
 
@@ -117,7 +155,7 @@ function SourceRow({
       <span className="acpmux-session-info-source__label">{label || t("image.viewer")}</span>
     </>
   );
-  const path = source.kind === "file" ? scopedPath(source.label, cwd) : undefined;
+  const path = source.kind === "file" ? sourcePath(source.label, cwd) : undefined;
   const image = source.image;
   let target = content;
   if (image && onOpenImage && (image.src || readImage))
@@ -159,9 +197,10 @@ function SourceRow({
         className="acpmux-session-info-source__link"
         href={source.url}
         onClick={(event) => {
-          if (!onOpenBeside || event.metaKey || event.ctrlKey || event.shiftKey) return;
+          // A cmux app link keeps the anchor's own click, which the App opens (sessionInfoLinks.ts).
+          if (!onOpenBeside || !pageOpensLink(source.url) || event.metaKey || event.ctrlKey || event.shiftKey) return;
           event.preventDefault();
-          onOpenBeside(source.url!);
+          onOpenBeside(source.url);
         }}
       >
         {content}

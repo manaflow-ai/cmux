@@ -6,6 +6,9 @@
 //                                              browser) | { opened: false } (already connected); refused with
 //                                              github.signed_out | github.not_configured | github.unavailable |
 //                                              github.connect_failed and a short message
+//   github.connect       { add_account }   -> as github.connect: GitHub's account chooser, one more organization
+//   (github.status also says `progress`: on_github | finishing | connected | requested, and `account`: where the app's
+//   own connect stands, its GitHub page open in the app's panel, so no page of ours needs a click)
 //   github.repos.list    { query }         -> { repos: [{ full_name, private, default_branch }], truncated }
 // A repository picked as the chat's folder is the folder string `github:owner/name`: the composer
 // carries it where a folder path goes (App.tsx `projectDraft`), and the Cloud start sends it as
@@ -37,7 +40,12 @@ export type GitHubStatus = {
   message?: string;
   pendingApproval?: boolean;
   connecting?: boolean;
+  /// Where the app's own connect stands (its GitHub panel, cmux#55885's follow-up): GitHub's page is open in the app,
+  /// the app is finishing GitHub's return, it connected `account`, or an organization owner has the request for `account`.
+  progress?: GitHubProgress;
+  account?: string;
 };
+export type GitHubProgress = "on_github" | "finishing" | "connected" | "requested";
 export type GitHubRepo = { fullName: string; private: boolean; defaultBranch: string | null };
 
 /// What the folder menu draws. `status` undefined: not read yet (nothing shows); `not_connected`, or
@@ -60,6 +68,14 @@ export type GitHubPickerState = {
   connecting?: boolean;
   rateLimited?: boolean;
   retryAfter?: number;
+  /// The repository the person wanted when Connect (or Choose more repositories…) started: what they typed, else the
+  /// chosen folder's (`owner/name`). Kept here only, never sent to the host. The next repository list after GitHub
+  /// changed answers it: `returned` when listed, `missing` when not (Leo 2026-11-25, github-setup-handoffs).
+  wanted?: string;
+  /// The wanted repository came back listed: the folder menu picks it once (``GitHubPicker/onTakeReturned``).
+  returned?: string;
+  /// The wanted repository is still not shared with the app: the GitHub step says how to add it.
+  missing?: string;
 };
 
 /// The folder menu's handle on the store (a gallery or test passes its own).
@@ -67,8 +83,13 @@ export type GitHubPicker = {
   state: GitHubPickerState;
   /// The menu opened: read the status (and the repositories, once it is ready).
   onOpen(): void;
-  /// Connect to GitHub, or Choose more repositories…: the host opens GitHub.
-  onConnect(): void;
+  /// Connect to GitHub, or Choose more repositories…: the host opens GitHub. `want`: the repository the person is
+  /// after (typed or chosen; `owner/name`, `github:owner/name` or a github.com URL), picked once it comes back.
+  onConnect(want?: string): void;
+  /// Add organization: GitHub's account chooser for one more organization, even with one connected already.
+  onAddAccount?(): void;
+  /// The folder menu picked `returned`: forget it.
+  onTakeReturned?(): void;
   /// Read the repositories again for `query` (Enter on a search the loaded page has no match for).
   onSearch(query: string | null): void;
   onRetry(): void;
@@ -89,6 +110,26 @@ export function githubFolderRepo(folder: string | undefined): string | undefined
   return githubRepository(name) === name ? name : undefined;
 }
 
+/// An https Git URL picked for a new Cloud chat's folder (`git:URL`, Add project's Git URL with Cloud picked): the
+/// Cloud machine clones it, on any host (GitLab too), and nothing of this Mac is copied. The host reads the URL
+/// (AgentPaneGitHubFolder, Rust's `cloud_machine_repo_parse`); the page only carries it.
+export const GIT_URL_FOLDER_PREFIX = "git:";
+
+export function gitURLFolder(url: string): string {
+  return GIT_URL_FOLDER_PREFIX + url.trim();
+}
+
+export function isGitURLFolder(folder: string | undefined): boolean {
+  return (
+    folder !== undefined && folder.startsWith(GIT_URL_FOLDER_PREFIX) && folder.length > GIT_URL_FOLDER_PREFIX.length
+  );
+}
+
+/// A repository a Cloud machine clones (`github:owner/name` or `git:URL`): no folder of this Mac, nothing to grant or copy.
+export function isCloneFolder(folder: string | undefined): boolean {
+  return githubFolderRepo(folder) !== undefined || isGitURLFolder(folder);
+}
+
 export function githubStatusFromReply(reply: unknown): GitHubStatus {
   const raw = (reply ?? {}) as {
     state?: unknown;
@@ -97,9 +138,20 @@ export function githubStatusFromReply(reply: unknown): GitHubStatus {
     message?: unknown;
     pending_approval?: unknown;
     connecting?: unknown;
+    progress?: unknown;
+    account?: unknown;
   };
   const state: GitHubConnection = raw.state === "ready" || raw.state === "not_connected" ? raw.state : "unavailable";
   const reposScope = raw.repos_scope === "all" || raw.repos_scope === "selected" ? raw.repos_scope : null;
+  const progress: GitHubProgress | undefined =
+    raw.progress === "on_github" ||
+    raw.progress === "finishing" ||
+    raw.progress === "connected" ||
+    raw.progress === "requested"
+      ? raw.progress
+      : undefined;
+  const account = typeof raw.account === "string" && raw.account.trim() ? raw.account.trim() : undefined;
+  const where = { ...(progress ? { progress } : {}), ...(account ? { account } : {}) };
   if (state === "not_connected") {
     const message = typeof raw.message === "string" ? raw.message.trim() : undefined;
     return {
@@ -108,9 +160,10 @@ export function githubStatusFromReply(reply: unknown): GitHubStatus {
       ...(message ? { message } : {}),
       ...(raw.connecting === true ? { connecting: true } : {}),
       ...(raw.pending_approval === true ? { pendingApproval: true } : {}),
+      ...where,
     };
   }
-  if (state !== "unavailable") return { state, reposScope };
+  if (state !== "unavailable") return { state, reposScope, ...where };
   const reason: GitHubUnavailableReason =
     raw.reason === "signed_out" || raw.reason === "not_configured" || raw.reason === "not_allowed"
       ? raw.reason
@@ -152,6 +205,23 @@ export function matchingRepos(repos: readonly GitHubRepo[], query: string): GitH
     const name = repo.fullName.toLowerCase();
     return words.every((word) => name.includes(word));
   });
+}
+
+/// What the folder menu does with the Add project palette a Connect to GitHub closed (FolderPopover's reopen), at a
+/// render: `from` is the status GitHub had as it closed. `reopen`: GitHub is ready, the palette opens again on its
+/// GitHub page with the repositories. `wait`: no answer yet, or the app's own connect is still on GitHub's page or
+/// finishing its return (those steps re-read the status too, and say not connected: cmux#55104, the menu was gone after
+/// Connect). `drop`: any other answer (the person cancelled), so a later connect elsewhere never opens it unasked.
+export function reopenAfterConnect(
+  from: GitHubStatus | undefined,
+  state: Pick<GitHubPickerState, "status" | "connecting">,
+): "reopen" | "wait" | "drop" {
+  const status = state.status;
+  if (state.connecting === true || status === from) return "wait";
+  // Still on GitHub's page even with GitHub ready (Choose more repositories…, Add organization): not over yet.
+  if (status?.progress === "on_github" || status?.progress === "finishing") return "wait";
+  if (status?.state === "ready") return "reopen";
+  return "drop";
 }
 
 const statusKey = (status?: GitHubStatus) => `${status?.state}:${status?.reason ?? ""}`;
@@ -215,6 +285,21 @@ export function createGitHubPicker(
     unwatch?.();
     unwatch = undefined;
   };
+  // A list read after GitHub changed (or the page came back from GitHub) answers `wanted`; a list read for any
+  // other reason (the menu opening before Connect) does not.
+  let checksWanted = false;
+  const settleWanted = (wanted: string, repos: readonly GitHubRepo[], truncated: boolean, query: string | null) => {
+    const found = repos.find((repo) => repo.fullName.toLowerCase() === wanted.toLowerCase());
+    if (found) {
+      checksWanted = false;
+      set({ wanted: undefined, missing: undefined, returned: found.fullName });
+    } else if (truncated && query !== wanted) {
+      listRepos(wanted); // a page that stops short: ask for the repository by name before saying it's missing
+    } else {
+      checksWanted = false;
+      set({ wanted: undefined, missing: wanted });
+    }
+  };
   const listRepos = (query: string | null) => {
     const turn = ++reposTurn;
     set({ loading: true, error: undefined, rateLimited: undefined, retryAfter: undefined, query });
@@ -223,6 +308,7 @@ export function createGitHubPicker(
         if (turn !== reposTurn) return;
         const { repos, truncated } = githubReposFromReply(reply);
         set({ repos, truncated, loading: false });
+        if (state.wanted && !state.waiting && checksWanted) settleWanted(state.wanted, repos, truncated, query);
       },
       (error: unknown) => {
         if (turn !== reposTurn) return;
@@ -283,7 +369,8 @@ export function createGitHubPicker(
   // The app finished a connection (or a Reconfigure changed it): a menu that read the status reads it again, and its
   // repositories with it, with no restart and no click.
   watchChanged(() => {
-    if (state.status !== undefined) readStatus(true);
+    if (state.wanted) checksWanted = true;
+    if (state.status !== undefined || state.wanted) readStatus(true);
     const runs = [...afterChanges];
     afterChanges.clear();
     for (const run of runs) run();
@@ -299,22 +386,31 @@ export function createGitHubPicker(
       if (state.connectError !== undefined) set({ connectError: undefined });
       if (!statusOut) readStatus();
     },
-    connect() {
+    connect(want?: string, addAccount = false) {
       if (state.connecting) return;
-      set({ connectError: undefined, connecting: true });
-      call("github.connect", {}).then(
+      const wanted = addAccount ? undefined : githubFullName(want);
+      checksWanted = false;
+      set({ connectError: undefined, connecting: true, wanted, missing: undefined, returned: undefined });
+      // The wanted repository goes to the host too: GitHub's page opens for its owner, and a connection that already
+      // covers it answers `opened: false` with nothing to open. Add organization asks for GitHub's account chooser.
+      call("github.connect", addAccount ? { add_account: true } : wanted ? { repo: wanted } : {}).then(
         (reply) => {
           set({ connecting: false });
           // Already connected (the host found it so as it re-read the status): read it here too.
           if ((reply as { opened?: unknown } | null)?.opened === false) {
-            readStatus();
+            if (state.wanted) checksWanted = true;
+            readStatus(state.wanted !== undefined);
             return;
           }
           waitingFrom = statusKey(state.status);
           set({ waiting: true });
           // Back from the browser: the page becomes the key one again, and the status is read.
           unwatch ??= watchKey(() => {
-            if (isKey()) readStatus();
+            if (!isKey()) return;
+            // Choose more repositories… from a ready list: the status stays ready, so the list is read again for the
+            // wanted repository (GitHub's settings page may not hand back to the app).
+            if (state.wanted) checksWanted = true;
+            readStatus(state.wanted !== undefined);
           });
         },
         (error: unknown) => {
@@ -328,6 +424,10 @@ export function createGitHubPicker(
           });
         },
       );
+    },
+    /// Add organization: GitHub's account chooser, the same wait as Connect.
+    addAccount() {
+      picker.connect(undefined, true);
     },
     /// A Cloud start card's Connect GitHub for `repo` (`owner/name`, #55104): the host asks the API for that
     /// repository, which reuses a connection that covers it (`connected`) or opens GitHub's page (`opened`), whose
@@ -354,6 +454,9 @@ export function createGitHubPicker(
       );
     },
     /// Runs `run` once, the next time the app says GitHub changed (a connect it finished); returns the cancel.
+    takeReturned() {
+      if (state.returned !== undefined) set({ returned: undefined });
+    },
     afterChange(run: () => void): () => void {
       afterChanges.add(run);
       return () => void afterChanges.delete(run);
@@ -385,8 +488,10 @@ export function useGitHubPicker(store?: GitHubPickerStore): GitHubPicker {
   return {
     state,
     onOpen: picker.open,
-    onConnect: picker.connect,
+    onConnect: (want?: string) => picker.connect(want),
+    onAddAccount: picker.addAccount,
     onSearch: picker.search,
     onRetry: picker.retry,
+    onTakeReturned: picker.takeReturned,
   };
 }

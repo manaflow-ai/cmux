@@ -55,7 +55,7 @@ pub struct ForkParams {
 /// session arrives as the peer daemon's own summary plus `peer`, with
 /// `status` `unreachable` while the peer is gone; a peer on an older
 /// acpmux may lack newer fields, so nullable ones are optional here.
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     pub session_id: String,
@@ -124,6 +124,10 @@ pub struct SessionSummary {
     #[serde(default)]
     #[schemars(default)]
     pub harness_sandbox_failing: bool,
+    /// The refused operation, redacted and bounded; cleared on recovery.
+    #[serde(default)]
+    #[schemars(default)]
+    pub harness_sandbox_error: Option<String>,
     pub agent_session_id: Option<String>,
     /// The chat's earlier native ids, oldest first (`SessionMeta::retired_agent_session_ids`):
     /// a Codex chat's earlier roots, which its older records still name, so a client folding
@@ -182,11 +186,25 @@ pub struct SessionSummary {
     #[serde(default)]
     #[schemars(default)]
     pub created_by: Option<crate::store::CreatedBy>,
+    /// A one-shot session purged when the connection that made it closes (`acpmux run
+    /// --ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client
+    /// never draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(default)]
+    pub ephemeral: bool,
     /// The pull request URLs its `gh pr create` calls printed, oldest first;
     /// absent from a peer on an older acpmux.
     #[serde(default)]
     #[schemars(default)]
     pub pull_requests: Vec<String>,
+    /// Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge
+    /// (`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),
+    /// `R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report
+    /// about it says it ran something unusual; empty, and absent from a peer on an older acpmux,
+    /// when it did none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[schemars(default)]
+    pub taint: String,
     /// The session whose agent started this one with its `start_session`
     /// tool (`hub/subsessions.rs`); null for a session a person or client
     /// started. Kept when the parent is closed or gone, so a client draws
@@ -210,12 +228,6 @@ pub struct SessionSummary {
     pub preview: Option<String>,
     /// One sidebar line; null before the first prompt.
     pub last_message: Option<LastMessage>,
-    /// What is done and what is next across the chat's turns (`task_list.rs`): its harness's
-    /// latest plan (TodoWrite, update_plan) or the list its agent or Chief keeps
-    /// (`_acpmux/task_list/set`); null until one is written. Absent from a peer on an older acpmux.
-    #[serde(default)]
-    #[schemars(default)]
-    pub task_list: Option<crate::task_list::TaskListSummary>,
     /// The plan the person last approved in this chat (`hub/plan_build.rs`), which the pane keeps
     /// in sight while the agent builds it. Absent until one, and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +240,11 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[schemars(default)]
     pub has_draft: bool,
+    /// A person pinned it (`_acpmux/pin`), on any of their replicas (`hub/synced.rs`). Absent
+    /// otherwise, and from a peer on an older acpmux.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(default)]
+    pub pinned: bool,
     /// Work runs below it with no turn open: a background subagent, a harness background process,
     /// or a sub-session at work (what keeps the idle pass from ending it, `hub/idle.rs`). An app
     /// update that installs when idle waits for it. Absent otherwise, and from a peer on an older
@@ -235,6 +252,13 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[schemars(default)]
     pub working_below: bool,
+    /// What the chat costs its machine now, versioned (`v`): `resident` (a harness runs),
+    /// `busy` (a turn runs), `hibernatedAt`, and the idle `policy` with this chat's
+    /// period (`hub/residency.rs`, `acpmux_list_types::residency`). A cap counts every resident
+    /// chat. Absent from a peer on an older acpmux: unknown, not idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default)]
+    pub residency: Option<Value>,
     /// A turn failed: the prompts behind it wait for a client to resume them.
     pub queue_paused: bool,
     /// A daemon start holds what this chat queued until a person opens it: its folder is guarded
@@ -313,6 +337,10 @@ pub struct SessionSummary {
     /// The harness's current reasoning effort, when it reports one.
     /// Additive for older clients and peers.
     pub effort: Option<String>,
+    /// The resolved effort this new chat will start on, until the harness reports its options.
+    /// Unlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_effort: Option<String>,
     pub policy: Option<String>,
     #[schemars(with = "Enforcement")]
     pub enforcement: Value,
@@ -400,7 +428,7 @@ pub struct SessionSummary {
 /// The bounded diagnosis shown beside a looping chat. The daemon emits one event when this
 /// becomes active and another when progress clears it; the summary lets a newly attached client
 /// render the current state without replaying the transcript.
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LoopEpisodeSummary {
     pub episode_id: u64,
@@ -453,8 +481,14 @@ pub struct UsageStats {
     pub tokens24h: Option<u64>,
     #[serde(rename = "tokensByModel1h")]
     pub tokens_by_model1h: Option<BTreeMap<String, u64>>,
+    /// Cache-read prompt tokens by call model in the rolling last hour.
+    #[serde(rename = "cacheReadByModel1h")]
+    pub cache_read_by_model1h: Option<BTreeMap<String, u64>>,
     /// Tokens per call model in the completed UTC hour preceding the hour of updatedAt.
     pub tokens_by_model_previous_utc_hour: Option<BTreeMap<String, u64>>,
+    /// Cache-read prompt tokens by call model in the completed UTC hour preceding updatedAt.
+    #[serde(rename = "cacheReadByModelPreviousUtcHour")]
+    pub cache_read_by_model_previous_utc_hour: Option<BTreeMap<String, u64>>,
     /// Those tokens at the model catalog's list prices, USD; null when no model
     /// they ran on has a price, or when `tokens24h` is null.
     #[serde(rename = "costUsd24h")]
@@ -489,7 +523,7 @@ pub enum Autocompact {
 /// A durable lifecycle fact supplied by an explicit producer. This contract
 /// is intentionally optional and opaque to the session sidebar until a
 /// producer wires it to a real controller receipt.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(transform = require_all)]
 pub struct LifecycleReceipt {
@@ -511,7 +545,7 @@ pub enum Indicator {
 }
 
 /// One row of a chat's tool list (`store::ToolRow`).
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(transform = require_all)]
 pub struct ToolSummary {
@@ -580,7 +614,7 @@ impl McpServerSummary {
 }
 
 /// The session's lane (cx-v9k2f), decided once by the daemon (`views::lane`).
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(transform = require_all)]
 pub struct Lane {
     pub state: LaneState,
@@ -612,14 +646,14 @@ pub enum LaneState {
     Idle,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageRole {
     Agent,
     User,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LastMessage {
     pub role: MessageRole,
     pub text: String,
@@ -627,7 +661,7 @@ pub struct LastMessage {
 
 /// What a daemon start holds for a person (`SessionSummary::person_hold`): the chat's folder and
 /// why an agent does not start there unasked.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(transform = require_all)]
 pub struct PersonHold {
@@ -636,7 +670,7 @@ pub struct PersonHold {
 }
 
 /// The running turn.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(transform = require_all)]
 pub struct TurnSummary {
@@ -649,16 +683,33 @@ pub struct TurnSummary {
     /// What the turn does right now: its latest tool call's title, masked
     /// (`secret_scan`); null until it calls one (`hub/activity.rs`).
     pub activity: Option<String>,
-    /// Its plan's entry in progress, masked; null without one.
-    pub plan_step: Option<String>,
     /// Since when it has stalled: no tool call in flight and no sign of its
-    /// model since then, for `stalledTurnMs` or more (`hub/activity.rs`);
+    /// model since then, for `stalledTurnMs` or more, or a call in flight
+    /// 2 min past the bound it declared, from then (`hub/activity.rs`);
     /// null while it has not.
     pub stalled_since: Option<u64>,
+    /// What it sleeps on (RFD 0179 idea 12): its oldest tool call in flight; null while none is.
+    #[serde(default)]
+    #[schemars(default)]
+    pub wchan: Option<Wchan>,
+}
+
+/// A running turn's oldest tool call in flight (`TurnSummary::wchan`, `hub/activity.rs`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(transform = require_all)]
+pub struct Wchan {
+    pub tool_call_id: String,
+    /// Its title, masked (`secret_scan`) and cut; null while untitled.
+    pub title: Option<String>,
+    /// When acpmux first saw it, ms since the epoch.
+    pub started_at: u64,
+    /// The bound it declared at its start (`rawInput.timeout`, ms); null when it declared none.
+    pub bound_ms: Option<u64>,
 }
 
 /// A prompt waiting for the running turn to end.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(transform = require_all)]
 pub struct QueuedPromptSummary {
@@ -777,7 +828,7 @@ fn require_all_but_avatar(schema: &mut schemars::Schema) {
 }
 
 /// An image a queued prompt sends.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(transform = require_all_but_source)]
 pub struct QueuedImage {

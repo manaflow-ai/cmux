@@ -69,6 +69,8 @@ public final class DeviceHubService {
     /// The signed-in account's user id; nil when signed out.
     private var user: String?
     private var watch: Task<Void, Never>?
+    /// Follows this Mac's kind (``follow(deviceKind:)``).
+    private var kindWatch: Task<Void, Never>?
     /// Follows what the pages say before a hub exists: whether the address is valid, and the restore.
     private var setupWatch: Task<Void, Never>?
     /// Follows the running hub's socket: another device removed this Mac.
@@ -100,6 +102,11 @@ public final class DeviceHubService {
     public var makeRemoteHub: (@MainActor (URL, String) async throws -> DeviceHub?)?
     /// The running hub, its account and address after every change (the App anchors cmux Remote).
     public var hubChanged: (@MainActor (DeviceHub?, String?, URL?) -> Void)?
+    /// This Mac's kind as its daemon reports it (`identify` `machine_device`: `macbook`, `mac-mini`),
+    /// which the hub records so the other devices draw what it is. The App sets it.
+    public var deviceKind: String? {
+        didSet { hub?.reportKind(deviceKind) }
+    }
 
     public init(pages: MacScreenPages, account: Account, bundleIdentifier: String?, loginKeychain: LoginKeychain, selectedBaseURL: URL? = nil,
                 buildSpace: DeviceHubBuildSpace = .nightly, retryClock: any Clock<Duration> = ContinuousClock(), makeAppHub: AppHubFactory? = nil) {
@@ -139,10 +146,13 @@ public final class DeviceHubService {
         watch?.cancel()
         setupWatch?.cancel()
         removalWatch?.cancel()
+        kindWatch?.cancel()
     }
 
     /// Follows the hub address and the account from now on.
-    public func start(settings: SettingsController) {
+    /// `deviceKind`, when given, is what kind of Mac this is (``follow(deviceKind:)``).
+    public func start(settings: SettingsController, deviceKind: (@MainActor () -> String?)? = nil) {
+        if let deviceKind { follow(deviceKind: deviceKind) }
         guard watch == nil else { return }
         let account = account, selectedBaseURL = selectedBaseURL
         // The pages' setup words never wait for the restore: "not configured" means only an address that is
@@ -166,6 +176,20 @@ public final class DeviceHubService {
                 url = address
                 self.user = user
                 reconcile()
+            }
+        }
+    }
+
+    /// Follows what kind of Mac this is (`kind`: the local daemon's `identify` `machine_device`, read
+    /// under Observation) for the app's life, so the hub records it and Screen Sharing on the
+    /// other devices draws a MacBook or a Mac mini. A nil read (no daemon yet) keeps the last kind.
+    public func follow(deviceKind kind: @escaping @MainActor () -> String?) {
+        guard kindWatch == nil else { return }
+        // task-owner: DeviceHubService.kindWatch: lives with the app; follows the daemon across reconnects
+        kindWatch = Task { [weak self] in
+            for await next in ObservationStream(kind) {
+                guard let self else { return }
+                if let next { deviceKind = next }
             }
         }
     }
@@ -261,6 +285,7 @@ public final class DeviceHubService {
     private func install(_ hub: DeviceHub, url: URL, user: String) {
         self.hub = hub
         running = (url, user)
+        hub.deviceKind = deviceKind
         pages.hub = hub
         // task-owner: the registration and socket start, tried again after each failed registration (the page
         // says "cmux keeps trying"); stopHub cancels it with the hub's other starts.
@@ -292,6 +317,17 @@ public final class DeviceHubService {
         }
         hubChanged?(hub, user, url)
         logger.info("device hub started")
+    }
+
+    /// `hub` runs a device this Mac should no longer use (the acpmux daemon came online as another, ShareHostDevice.swift):
+    /// the hub starts again for the same account and address, so ``makeRemoteHub`` picks the device again. The old one only
+    /// stops: no sign-out, so its sharing bit stays as the person set it and its sessions end as the hub ends an offline
+    /// device's. Nothing when `hub` no longer runs.
+    func restartHub(replacing hub: DeviceHub) {
+        guard self.hub === hub, let running else { return }
+        logger.info("device hub restarting: this Mac's device changed")
+        stopHub(endingSessions: false)
+        startHub(url: running.url, user: running.user)
     }
 
     /// A sign-out starts (the account's tokens still work): the hub hears
@@ -378,6 +414,10 @@ public final class DeviceHubService {
         }
         // task-owner: the sign-out call (an older hub: one /end per session), then the stop
         let completion = Task {
+            // Signed out, this Mac is no longer the account's to view: its sharing bit goes off first (the
+            // hub's sign-out keeps it; a removal clears it there). Not the person's off: a later sign-in
+            // turns it on again by default.
+            await Self.clearSharing(hub)
             await hub.freezeForCapture()
             for start in starts { await start.completion.value }
             await hub.signOut(ending: ids, reason: MacScreenHubReason.signedOut.rawValue)
@@ -385,6 +425,13 @@ public final class DeviceHubService {
         }
         trackStop(completion)
         logger.info("device hub signing out")
+    }
+
+    /// Sign-out turns this Mac's sharing bit off when the hub has it on (one write; it fails only with
+    /// the hub unreachable, and then no device can reach this Mac through it either).
+    static func clearSharing(_ hub: DeviceHub) async {
+        guard hub.thisDevice?.macScreenShared == true else { return }
+        try? await hub.setMacScreenShared(false)
     }
 
     private func trackLoading(_ task: Task<Void, Never>) {

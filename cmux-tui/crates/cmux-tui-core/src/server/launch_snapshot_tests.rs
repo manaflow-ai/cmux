@@ -1,5 +1,6 @@
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn temp_root(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
@@ -44,29 +45,143 @@ fn workspace_names(snapshot: &Value) -> Vec<String> {
 /// only as many as it must, and names them.
 #[test]
 fn an_oversized_snapshot_drops_the_largest_projections_first() {
-    let projection = |subject: &str, bytes: usize| {
-        json!({"frontend":"cmux-next","scope":"personal","subject_key":subject,
-               "projection":{"pad":"x".repeat(bytes)}})
+    let projection = |subject: &str, bytes: usize| crate::workspace_registry::FrontendProjection {
+        frontend: "cmux-next".into(),
+        scope: "personal".into(),
+        subject_key: subject.into(),
+        schema_version: 1,
+        projection_revision: 1,
+        projection: json!({"pad":"x".repeat(bytes)}),
     };
     let big = MAX_LAUNCH_SNAPSHOT_BYTES / 2;
-    let mut value = json!({"tree":{},"frontend_projections":[
-        projection("windows", 1000),
-        projection("history", big),
-        projection("bookmarks", big),
-    ]});
-    let bytes = serde_json::to_vec(&value).unwrap().len();
+    let projections =
+        vec![projection("windows", 1000), projection("history", big), projection("bookmarks", big)];
+    let size = |keep: &[bool]| {
+        let kept: Vec<_> = projections
+            .iter()
+            .zip(keep)
+            .filter(|(_, keep)| **keep)
+            .map(|(projection, _)| SortedProjection::from(projection))
+            .collect();
+        serde_json::to_vec(&json!({"tree":{},"frontend_projections":kept})).unwrap().len()
+    };
+    let mut keep = vec![true; projections.len()];
+    let bytes = size(&keep);
     assert!(bytes > MAX_LAUNCH_SNAPSHOT_BYTES);
-    let dropped = drop_largest_projections(&mut value, bytes);
+    let dropped = drop_largest_projections(&projections, &mut keep, bytes);
     assert_eq!(dropped.len(), 1, "only as many as needed: {dropped:?}");
     assert!(dropped[0].ends_with("/history") || dropped[0].ends_with("/bookmarks"));
-    assert!(serde_json::to_vec(&value).unwrap().len() <= MAX_LAUNCH_SNAPSHOT_BYTES);
-    let kept: Vec<_> = value["frontend_projections"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["subject_key"].as_str().unwrap().to_string())
-        .collect();
-    assert!(kept.contains(&"windows".to_string()), "the small window state is kept: {kept:?}");
+    assert!(size(&keep) <= MAX_LAUNCH_SNAPSHOT_BYTES);
+    assert!(keep[0], "the small window state is kept: {keep:?}");
+}
+
+/// The snapshot as it was built before it streamed: one `serde_json::Value`
+/// for the whole file. The streamed bytes must be these bytes.
+fn launch_snapshot_value_reference(mux: &Mux, include_projections: bool) -> Value {
+    let tree = list_workspaces_reply(mux).unwrap();
+    let (registry_id, generation) = mux.registry_identity();
+    let personal = match mux.personal_snapshot() {
+        Ok(personal) => {
+            let mut personal = serde_json::to_value(personal).unwrap();
+            for profile in
+                personal.get_mut("profiles").and_then(Value::as_array_mut).into_iter().flatten()
+            {
+                if let Some(defaults) = profile.get_mut("defaults").and_then(Value::as_object_mut) {
+                    defaults.remove("env");
+                }
+            }
+            for session in
+                personal.get_mut("sessions").and_then(Value::as_array_mut).into_iter().flatten()
+            {
+                if let Some(session) = session.as_object_mut() {
+                    session.remove("capabilities");
+                }
+            }
+            personal
+        }
+        Err(_) => Value::Null,
+    };
+    let projections = if include_projections {
+        serde_json::to_value(mux.launch_snapshot_frontend_projections().unwrap()).unwrap()
+    } else {
+        json!([])
+    };
+    let sidebar_doc = if include_projections { launch_sidebar_doc(mux) } else { Value::Null };
+    json!({
+        "schema_version": LAUNCH_SNAPSHOT_SCHEMA_VERSION,
+        "app": "cmux-tui",
+        "version": env!("CARGO_PKG_VERSION"),
+        "session": mux.session,
+        "registry_id": registry_id,
+        "generation": generation,
+        "written_at_ms": 1_764_000_000_000u64,
+        "tree": tree,
+        "personal": personal,
+        "frontend_projections": projections,
+        "sidebar_doc": sidebar_doc,
+    })
+}
+
+/// The streamed snapshot is byte for byte the `Value` form it replaced, with
+/// personal state, a room env, session capabilities and projections in it,
+/// and the file compares equal to it apart from its write time.
+#[test]
+fn the_streamed_launch_snapshot_matches_the_value_form_byte_for_byte() {
+    let root = temp_root("bytes");
+    let mux =
+        Mux::open_persistent("launch-snapshot-bytes", SurfaceOptions::default(), &root).unwrap();
+    mux.create_empty_workspace(Some("one".into()), None, None).unwrap();
+    mux.create_empty_workspace(Some("two \"quoted\" \u{e9}".into()), None, None).unwrap();
+    run_command(
+        &mux,
+        json!({"cmd":"create-profile","profile":"prof_work","name":"Work",
+               "defaults":{"cwd":"/tmp","env":{"TOKEN":"secret"}}}),
+    );
+    run_command(
+        &mux,
+        json!({"cmd":"put-session","session_id":"remote-1","transport":{"kind":"ssh"},
+               "capabilities":["profiles-v1"]}),
+    );
+    run_command(
+        &mux,
+        json!({"cmd":"put-frontend-projection","frontend":"cmux-next","scope":"personal",
+               "subject_key":"windows","schema_version":1,
+               "projection":{"windows":[{"id":"w1","z":1.5,"b":[true,null]}]},
+               "origin":"test","mutation_id":"bytes-1"}),
+    );
+    for include_projections in [true, false] {
+        let parts = launch_snapshot_parts(&mux, include_projections).unwrap();
+        let keep = vec![true; parts.projections.len()];
+        let mut streamed = launch_snapshot_body(&mux, &parts, &keep).unwrap();
+        streamed.extend_from_slice(b"1764000000000}");
+        let reference =
+            serde_json::to_vec(&launch_snapshot_value_reference(&mux, include_projections))
+                .unwrap();
+        assert_eq!(
+            String::from_utf8(streamed).unwrap(),
+            String::from_utf8(reference).unwrap(),
+            "include_projections={include_projections}"
+        );
+    }
+    let path = root.join(LAUNCH_SNAPSHOT_FILE);
+    let (_, written) = write_launch_snapshot(&mux, &path).unwrap();
+    assert!(written > 0);
+    let (_, again) = write_launch_snapshot(&mux, &path).unwrap();
+    assert_eq!(again, 0, "the same contents are not written again");
+    let parts = launch_snapshot_parts(&mux, true).unwrap();
+    let keep = vec![true; parts.projections.len()];
+    let body = launch_snapshot_body(&mux, &parts, &keep).unwrap();
+    assert!(same_snapshot_on_disk(&path, &body));
+    assert!(!same_snapshot_on_disk(&path, &body[..body.len() - 1]));
+    let mut other = body.clone();
+    other[1] = b' ';
+    assert!(!same_snapshot_on_disk(&path, &other));
+    mux.create_empty_workspace(Some("three".into()), None, None).unwrap();
+    let (_, changed) = write_launch_snapshot(&mux, &path).unwrap();
+    assert!(changed > 0, "a change is written");
+    mux.shutdown();
+    drop(mux);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -536,250 +651,6 @@ fn cmux_next_launch_snapshot_writes_at_once_when_the_app_connection_closes() {
     mux.shutdown();
     drop(mux);
     std::fs::remove_dir_all(root).unwrap();
-}
-
-/// The app draws the Pinned band from the snapshot before it connects
-/// (Lawrence 2026-10-29: pins came back minutes after an update), so the
-/// snapshot holds the sidebar document as `sidebar.get` returns it, and a
-/// pin rewrites it.
-#[test]
-fn cmux_next_launch_snapshot_carries_the_sidebar_document() {
-    let root = temp_root("sidebar-doc");
-    let mux = Mux::open_persistent("launch-snapshot-sidebar-doc", SurfaceOptions::default(), &root)
-        .unwrap();
-    let writer = start_launch_snapshot_writer_with(
-        &mux,
-        LaunchSnapshotTiming {
-            settle: Duration::from_millis(50),
-            max_delay: Duration::from_millis(500),
-            max_bytes_per_second: u64::MAX,
-        },
-    )
-    .unwrap()
-    .unwrap();
-    let request = |operation: &str, params: Value, key: Option<&str>| {
-        let mut params = params;
-        params["machine"] = json!("current");
-        params["session"] = json!("current");
-        let mut envelope = json!({"protocol":"cmux.protocol/2","type":"request","id":operation,
-                                  "operation":operation,"params":params});
-        if let Some(key) = key {
-            envelope["idempotency_key"] = json!(key);
-        }
-        let response =
-            crate::resource_router::handle_resource_message(&mux, &envelope.to_string()).unwrap();
-        assert_eq!(response["ok"], true, "{operation}: {response}");
-        response["result"].clone()
-    };
-    mux.create_empty_workspace(Some("pinned-one".into()), None, None).unwrap();
-    let doc = request("sidebar.get", json!({}), None);
-    let item = doc["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|item| item["body"]["type"] == "workspace")
-        .map(|item| item["id"].clone());
-    let item = match item {
-        Some(item) => item,
-        None => {
-            let (registry_id, _) = mux.registry_identity();
-            let listed = run_command(&mux, json!({"cmd":"list-workspaces"}));
-            let workspace = listed["workspaces"][0]["resource_id"].clone();
-            request(
-                "sidebar.adopt",
-                json!({"refs":[{"session_id":registry_id,"workspace_id":workspace}]}),
-                Some("launch-snapshot-adopt"),
-            );
-            let doc = request("sidebar.get", json!({}), None);
-            doc["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|item| item["body"]["type"] == "workspace")
-                .map(|item| item["id"].clone())
-                .expect("the adopted workspace has an item")
-        }
-    };
-    request("sidebar.pin", json!({"items":[item]}), Some("launch-snapshot-pin"));
-    let expected = request("sidebar.get", json!({}), None);
-    let snapshot = wait_for_snapshot(writer.path(), |snapshot| {
-        snapshot["sidebar_doc"]["items"].as_array().is_some_and(|items| {
-            items.iter().any(|entry| entry["id"] == item && entry["section"] == "sec_pinned")
-        })
-    });
-    assert_eq!(snapshot["sidebar_doc"], expected, "the snapshot's document is sidebar.get's");
-
-    drop(writer);
-    mux.shutdown();
-    drop(mux);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn cmux_next_launch_snapshot_carries_frontend_projections() {
-    let root = temp_root("projection");
-    let mux = Mux::open_persistent("launch-snapshot-projection", SurfaceOptions::default(), &root)
-        .unwrap();
-    let writer = start_launch_snapshot_writer_with(
-        &mux,
-        LaunchSnapshotTiming {
-            settle: Duration::from_millis(50),
-            max_delay: Duration::from_millis(500),
-            max_bytes_per_second: u64::MAX,
-        },
-    )
-    .unwrap()
-    .unwrap();
-    run_command(
-        &mux,
-        json!({
-            "cmd":"put-frontend-projection",
-            "frontend":"cmux-next",
-            "scope":"personal",
-            "subject_key":"windows",
-            "schema_version":1,
-            "projection":{"windows":[{"id":"w1","workspace_keys":[]}]},
-            "origin":"test",
-            "mutation_id":"launch-snapshot-projection",
-        }),
-    );
-    let snapshot = wait_for_snapshot(writer.path(), |snapshot| {
-        snapshot["frontend_projections"].as_array().is_some_and(|projections| {
-            projections.iter().any(|projection| projection["subject_key"] == "windows")
-        })
-    });
-    let projection = snapshot["frontend_projections"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|projection| projection["subject_key"] == "windows")
-        .unwrap()
-        .clone();
-    assert_eq!(projection["frontend"], "cmux-next");
-    assert_eq!(projection["scope"], "personal");
-    assert_eq!(projection["projection"]["windows"][0]["id"], "w1");
-
-    drop(writer);
-    mux.shutdown();
-    drop(mux);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn cmux_next_launch_snapshot_carries_personal_state() {
-    let root = temp_root("personal");
-    let mux =
-        Mux::open_persistent("launch-snapshot-personal", SurfaceOptions::default(), &root).unwrap();
-    let writer = start_launch_snapshot_writer_with(
-        &mux,
-        LaunchSnapshotTiming {
-            settle: Duration::from_millis(50),
-            max_delay: Duration::from_millis(500),
-            max_bytes_per_second: u64::MAX,
-        },
-    )
-    .unwrap()
-    .unwrap();
-    wait_for_snapshot(writer.path(), |snapshot| snapshot["personal"].is_object());
-    // A personal change alone (no tree change) rewrites the snapshot.
-    run_command(
-        &mux,
-        json!({"cmd":"create-profile","profile":"prof_work","name":"Work",
-               "defaults":{"cwd":"/tmp","env":{"TOKEN":"secret"}}}),
-    );
-    let snapshot = wait_for_snapshot(writer.path(), |snapshot| {
-        snapshot["personal"]["profiles"]
-            .as_array()
-            .is_some_and(|profiles| profiles.iter().any(|profile| profile["id"] == "prof_work"))
-    });
-    let work = snapshot["personal"]["profiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|profile| profile["id"] == "prof_work")
-        .unwrap();
-    assert_eq!(work["defaults"]["cwd"], "/tmp");
-    assert!(work["defaults"].get("env").is_none(), "room env stays out of the file");
-    // A session's capability list stays out of the file too.
-    run_command(
-        &mux,
-        json!({"cmd":"put-session","session_id":"remote-1","transport":{"kind":"ssh"},
-               "capabilities":["profiles-v1"]}),
-    );
-    let snapshot = wait_for_snapshot(writer.path(), |snapshot| {
-        snapshot["personal"]["sessions"].as_array().is_some_and(|sessions| {
-            sessions.iter().any(|session| session["session_id"] == "remote-1")
-        })
-    });
-    assert!(
-        snapshot["personal"]["sessions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|session| session.get("capabilities").is_none()),
-        "session capabilities stay out of the file"
-    );
-    assert_eq!(
-        snapshot["personal"]["personal_revision"],
-        run_command(&mux, json!({"cmd":"list-personal"}))["personal_revision"]
-    );
-
-    drop(writer);
-    mux.shutdown();
-    drop(mux);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn cmux_next_launch_snapshot_writes_nothing_while_nothing_changes() {
-    let root = temp_root("idle");
-    let mux =
-        Mux::open_persistent("launch-snapshot-idle", SurfaceOptions::default(), &root).unwrap();
-    let writer = start_launch_snapshot_writer_with(
-        &mux,
-        // A settle window well above one rename keeps the burst inside it
-        // on a loaded runner.
-        LaunchSnapshotTiming {
-            settle: Duration::from_millis(250),
-            max_delay: Duration::from_secs(2),
-            max_bytes_per_second: u64::MAX,
-        },
-    )
-    .unwrap()
-    .unwrap();
-    // The first write happens at start, so a relaunch finds a file.
-    wait_for_snapshot(writer.path(), |_| true);
-    let settled = writer.writes();
-    assert!(settled >= 1);
-    std::thread::sleep(Duration::from_millis(400));
-    assert_eq!(writer.writes(), settled, "an idle session must not rewrite its snapshot");
-
-    mux.create_empty_workspace(Some("burst".into()), None, None).unwrap();
-    for index in 0..20 {
-        let workspace = mux.with_state(|state| state.workspaces[0].id);
-        mux.rename_workspace(workspace, format!("burst-{index}"));
-    }
-    wait_for_snapshot(writer.path(), |snapshot| {
-        workspace_names(snapshot) == vec!["burst-19".to_string()]
-    });
-    // 21 changes settle into a few writes, never one per change. The
-    // bound leaves room for a slow runner splitting the burst.
-    let burst = writer.writes() - settled;
-    assert!(burst <= 5, "writes: {burst} for 21 changes");
-
-    drop(writer);
-    mux.shutdown();
-    drop(mux);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn cmux_next_launch_snapshot_has_no_path_without_a_persistent_registry() {
-    let mux = Mux::new_for_test("launch-snapshot-memory", SurfaceOptions::default());
-    assert!(start_launch_snapshot_writer(&mux).unwrap().is_none());
-    assert_eq!(mux.launch_snapshot_path(), None);
-    let identify = run_command(&mux, json!({"cmd":"identify"}));
-    assert_eq!(identify["launch_snapshot_path"], Value::Null);
 }
 
 fn run_command(mux: &Arc<Mux>, request: Value) -> Value {

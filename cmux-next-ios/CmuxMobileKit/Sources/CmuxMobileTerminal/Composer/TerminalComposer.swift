@@ -1,6 +1,8 @@
 #if os(iOS)
 import AVFoundation
+import CmuxMobileArtifacts
 import CmuxMobileDesign
+import CmuxMobileLinkFFI
 import CmuxMobileRealtime
 import CmuxMobileTransport
 import CmuxSpinner
@@ -9,27 +11,17 @@ import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The composer row: a + menu (Photo Library, Choose Files, Paste, Camera)
-/// in a 40 pt glass circle, then the growing field in a rounded glass
-/// container with the send circle inside it, riding the last line. Picked
-/// attachments sit inside the field, above the text and starting where it
-/// starts (Messages, ChatGPT, Claude). Voice mode has no button unless the
-/// user turns one on (Settings → Composer; Leo, 2026-11-22: "im hiding
-/// this by default"); then it is the send circle while the draft is empty, or
-/// a circle left of the field. Why each control is here, with sources:
-/// cmuxterm-hq docs/design/ios-composer-controls.md. Send delivers the draft as one
+/// The composer row (classic cmux iOS's terminal composer): a paperclip
+/// menu (Photo Library, Choose Files, Paste, Camera) and voice mode in 40 pt
+/// glass circles, then the growing field in a rounded glass container with the send
+/// circle inside it, riding the last line. Send delivers the draft as one
 /// paste plus Return (`ComposerSubmit`); Return in the field starts a new line.
 /// It sits below the key row, nearest the keyboard, and is open by default.
-/// Jump to bottom floats above the key row and takes no space (`TerminalJumpToBottomRow`).
+/// Jump to bottom is its own row above the key row (`TerminalJumpToBottomRow`).
 struct TerminalComposer: View {
     @Bindable var model: TerminalModel
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showCamera = false
-    private let voice = AgentVoiceLauncher.shared
-    /// The + menu's Autocorrect toggle, remembered across launches (off by
-    /// default; Settings → Terminal shows the same key).
-    @AppStorage(CmuxMobilePreferences.Key.terminalComposerAutocorrect)
-    private var autocorrect = CmuxMobilePreferences.defaultTerminalComposerAutocorrect
 
     var body: some View {
         #if DEBUG
@@ -37,18 +29,53 @@ struct TerminalComposer: View {
         // The before rows: the body read the draft (onChange, the send button), as on base.
         let _ = ComposerReturnTextView.measuresWholeDraft ? model.composerText.isEmpty : false
         #endif
-        // The notice, the held-keys row and the attachment error float over the terminal just above the row and take
-        // no height: a card that grew for them moved `bottomStack`, and with it the terminal's bottom inset, the
-        // prompt and the grid (Leo 2026-11-24: "this thing's shifting affects the composer at the bottom ... we need
-        // to have more things decoupled from possible shifts"; same rule as the connection chip, #49316).
-        // No connection line here: a reattach takes no row (Leo, 2026-11-17: "The reconnect takes an extra line").
-        // The state is the title pill's subtitle and Reconnect is in the page menu, both only past the quiet bound
-        // (`TerminalModel.connectionLine`).
         VStack(alignment: .leading, spacing: 6) {
-            card
+            if let notice = model.composerNotice {
+                Label(notice, systemImage: "exclamationmark.arrow.circlepath")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .padding(.leading, TerminalDockMetrics.control + 8)
+                    .accessibilityIdentifier("terminal.composer.notSent")
+            }
+            if let line = model.connectionLine {
+                // The connection's one quiet line, after 10 s of an outage; the
+                // page keeps its last frame meanwhile (no pill over it).
+                HStack(spacing: 6) {
+                    Text(verbatim: line)
+                    if let retry = model.reconnect {
+                        Text(verbatim: "·").accessibilityHidden(true)
+                        RetryButton(style: .inline, action: retry)
+                            .accessibilityIdentifier("terminal.retry")
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.leading, TerminalDockMetrics.control + 8)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("terminal.connectionLine")
+            }
+            if let error = model.attachmentError {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .padding(.leading, TerminalDockMetrics.control + 8)
+                    .accessibilityIdentifier("terminal.composer.attachmentError")
+            }
+            if !model.attachments.isEmpty {
+                AttachmentStrip(model: model)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            GlassEffectContainer(spacing: 0) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    if model.attachmentsAvailable { attachMenu }
+                    // Its own view: whether voice is offered reads the workspace (its agent), which every Mac
+                    // push changes; read here, each push re-rendered the composer and its field mid-typing.
+                    if let source = model.voiceSource { TerminalComposerVoiceSlot(source: source) }
+                    fieldContainer
+                }
+            }
         }
-        .overlay(alignment: .topLeading) { floatingNotes }
-        .padding(.horizontal, ComposerCardMetrics.horizontalInset)
+        .padding(.horizontal, TerminalDockMetrics.horizontalInset)
         // Always its own height, never the hosting view's current one (kept
         // from #41900): the hosting view takes a taller row's height a pass
         // after SwiftUI measures it, and a min-height frame offered less
@@ -77,7 +104,7 @@ struct TerminalComposer: View {
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
-            Task { await loadPhotos(items) }
+            loadPhotos(items)
         }
         .fullScreenCover(isPresented: $showCamera) {
             TerminalCameraPicker { image in
@@ -93,105 +120,62 @@ struct TerminalComposer: View {
         }
     }
 
-    /// The not-sent notice and the attachment error, drawn over the terminal above the card (its top edge is their
-    /// bottom edge), never in the card's stack: they take no height and move nothing.
-    @ViewBuilder private var floatingNotes: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let notice = model.composerNotice {
-                Label(notice, systemImage: "exclamationmark.arrow.circlepath")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier("terminal.composer.notSent")
-            } else if model.heldKeyBytes > 0 {
-                // Keys typed before the attach go into whatever the terminal shows after it: this row says they are
-                // pending, with Discard (the one tappable note). Gone at the attach, or when they are dropped.
-                HStack(spacing: 8) {
-                    Label(TerminalConnectionState.inputHeldNotice, systemImage: "clock.arrow.circlepath")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .allowsHitTesting(false)
-                    Button("Discard") { model.discardHeldKeys() }
-                        .font(.footnote.weight(.semibold))
-                        .accessibilityIdentifier("terminal.composer.heldKeys.discard")
-                }
-                .accessibilityIdentifier("terminal.composer.heldKeys")
-            }
-            if let error = model.attachmentError {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier("terminal.composer.attachmentError")
-            }
-        }
-        .padding(.leading, ComposerCardMetrics.rowInset + 8)
-        .padding(.bottom, 4)
-        .fixedSize(horizontal: false, vertical: true)
-        .alignmentGuide(.top) { $0[.bottom] }
-    }
-
-    /// The terminal's agent, when voice mode can run on it.
-    private var voiceSource: (any AgentVoiceSource)? {
-        guard let source = model.voiceSource, source.voiceAvailable else { return nil }
-        return source
-    }
-
-    /// + as in Messages, Slack, ChatGPT, Claude and Discord: the menu adds
-    /// photos, files, a paste and the camera, not only files (a paperclip
-    /// reads as "attach a file", Mail's meaning). Classic's order: Photo
-    /// Library, Choose Files, Paste; then Camera. Last, the Autocorrect
-    /// toggle (Leo, 2026-11-24: "an autocorect toggle in the terminal
-    /// composer would be good"), so the menu shows even with no Mac to take
-    /// attachments.
+    /// Classic's order: Photo Library, Choose Files, Paste; then Camera,
+    /// which cmux NEXT offers as well.
     private var attachMenu: some View {
         Menu {
-            if model.attachmentsAvailable {
-                Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
-                Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
-                Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
-                Section {
-                    if TerminalCameraPicker.isAvailable {
-                        Button("Camera", systemImage: "camera") { showCamera = true }
-                    } else {
-                        Button {} label: {
-                            Label("Camera", systemImage: "camera")
-                            Text("No camera on this device")
-                        }
-                        .disabled(true)
-                    }
-                }
-            }
+            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
+            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
+            Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
             Section {
-                Toggle(isOn: $autocorrect) {
-                    Label("Autocorrect", systemImage: "textformat.abc")
+                if TerminalCameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") { showCamera = true }
+                } else {
+                    Button {} label: {
+                        Label("Camera", systemImage: "camera")
+                        Text("No camera on this device")
+                    }
+                    .disabled(true)
                 }
-                .accessibilityIdentifier("terminal.composer.autocorrect")
             }
         } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 17))
-                .composerControlCircle(Color.cmuxMobileFill)
+            ComposerCircleLabel(systemImage: "paperclip")
         }
+        .buttonStyle(.cmuxPressGlass)
         .accessibilityLabel("Add Attachment")
         .accessibilityIdentifier("terminal.composer.attach")
     }
 
-    /// The agent chat's card (``ComposerCard``): `+` (and voice when it sits left), the draft,
-    /// Send, on one row while the draft fits; attachments over them inside the card. On the
-    /// terminal theme's colors over the same Liquid Glass, so it reads as part of the pane.
-    private var card: some View {
-        ComposerCard(look: look.card, lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight) {
-            if !model.attachments.isEmpty {
-                AttachmentStrip(model: model)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        } leading: {
-            HStack(spacing: 0) {
-                attachMenu
-                if voice.placement == .leading, let source = model.voiceSource { TerminalComposerVoiceSlot(source: source, ink: look.ink) }
-            }
-        } field: {
+    /// The field and its send circle share one rounded glass container; the
+    /// circle rides the last line as the field grows (classic, iMessage).
+    private var fieldContainer: some View {
+        fieldRow
+        .padding(.leading, 14)
+        .padding(.trailing, TerminalDockMetrics.fieldPadding)
+        // No vertical padding around the text: the text view runs from the
+        // field's top edge to its bottom edge (`textVerticalInset` keeps the
+        // text off them), so a scrolled draft is cut exactly at the edge. The
+        // rounded shape clips the cut lines at the corners too.
+        .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
+        .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        // Liquid Glass with a hairline border (Aziz, 2026-11-23: "someone also
+        // changed the composer bar input field and + button to not have a
+        // border and not look as glassy anymore, undo that"; the flat
+        // theme-colored fill came in #50740).
+        .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous)
+                .strokeBorder(ComposerChrome.border, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        // One container element with its own id, so a test can find the field's glass;
+        // on the bare content the id went to every element inside.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("terminal.composer.card")
+    }
+
+    private var fieldRow: some View {
+        HStack(alignment: .bottom, spacing: 8) {
             ComposerTextView(
                 text: $model.composerText,
                 placeholder: model.composerPlaceholder,
@@ -206,79 +190,52 @@ struct TerminalComposer: View {
                 },
                 onReturn: { send() },
                 shouldInsert: { model.composerShouldInsert($0) },
-                onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil,
-                autocorrect: autocorrect
+                onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil
             )
-        } trailing: {
-            primaryButton
-        }
-        .foregroundStyle(look.ink)
-    }
-
-    /// The pane's colors: the Mac's terminal theme, else the app default.
-    private var look: TerminalPillLook { TerminalPillLook(theme: model.hostTheme) }
-
-    /// Send, or with "In Send Button" and nothing to send, voice mode (the
-    /// ChatGPT composer): one circle, never a disabled send beside a mic.
-    @ViewBuilder private var primaryButton: some View {
-        let empty = !model.composerHasText && model.attachments.isEmpty
-        if voice.placement == .sendButton, let source = voiceSource,
-           (empty && !model.isUploading) || voice.isActive(source.voiceSourceID) {
-            sendCircleVoiceButton(source)
-        } else {
             sendButton
+                .padding(.vertical, TerminalDockMetrics.fieldPadding)
         }
-    }
-
-    private func sendCircleVoiceButton(_ source: any AgentVoiceSource) -> some View {
-        let active = voice.isActive(source.voiceSourceID)
-        return Button {
-            voice.toggle(source)
-        } label: {
-            Image(systemName: "waveform")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Color.cmuxMobileOnAccent)
-                .symbolEffect(.variableColor.iterative, isActive: active)
-                .composerControlCircle(Color.cmuxMobileAccent)
-        }
-        .buttonStyle(.cmuxPressFillInLabel)
-        .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
-        .accessibilityIdentifier("terminal.composer.voice")
     }
 
     private var sendButton: some View {
         let canSend = model.composerHasText || !model.attachments.isEmpty
         let failed = model.attachmentError != nil
         return Button {
-            send()
+            if model.isUploading { model.cancelSend() } else { send() }
         } label: {
             ZStack {
                 if model.isUploading {
-                    CmuxSpinner(tint: Color.cmuxMobileOnSend).controlSize(.small)
+                    // Stop, never a dead spinner: the send can always be called off.
+                    CmuxSpinner(tint: Color.cmuxMobileOnAccent).controlSize(.regular)
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color.cmuxMobileOnAccent)
                 } else {
                     Image(systemName: failed ? "exclamationmark" : "arrow.up")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(failed ? AnyShapeStyle(Color.white) : canSend ? AnyShapeStyle(Color.cmuxMobileOnSend) : AnyShapeStyle(Color(uiColor: .tertiaryLabel)))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(failed ? AnyShapeStyle(Color.white) : canSend ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.35)))
                         .contentTransition(.symbolEffect(.replace))
                 }
             }
-            // The agent chat's Send: a solid disc of the theme's Send color
-            // (`Color.cmuxMobileSend`, never a white disk). Tinted glass washed
-            // it out to a pale disc (Leo, 2026-11-22: "the send button is
-            // themed/coloured slightly oddly"). Empty (disabled): the faint fill.
-            .composerControlCircle(failed ? AnyShapeStyle(Color.red)
-                                   : canSend || model.isUploading ? AnyShapeStyle(Color.cmuxMobileSend)
-                                   : AnyShapeStyle(Color.cmuxMobileFill))
+            .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
+            // ↑ (send) is the primary action: glass tinted with the
+            // monochrome accent, never blue (design/ios.md); empty, plain glass.
+            // Empty (disabled): plain glass that does not react to a touch.
+            .glassEffect(failed ? .regular.tint(.red).interactive()
+                         : canSend || model.isUploading ? .regular.tint(Color.cmuxMobileAccent).interactive()
+                         : .regular, in: .circle)
             .animation(.smooth(duration: 0.2).unlessReduceMotion, value: canSend)
         }
-        .buttonStyle(.cmuxPressFillInLabel)
-        .disabled(model.isUploading || !canSend)
+        .buttonStyle(.cmuxPressGlass)
+        .disabled(!model.isUploading && !canSend)
         .contextMenu {
             Button("Send without Return", systemImage: "arrow.up.to.line") {
                 model.sendWithoutReturn()
             }
         }
-        .accessibilityLabel(model.isUploading ? "Sending" : failed ? "Send failed" : "Send")
+
+        .accessibilityLabel(model.isUploading ? CmuxMobileTerminalAccessibility.cancelSending : failed ? "Send failed" : "Send")
+
         .accessibilityIdentifier("terminal.composer.send")
     }
 
@@ -302,9 +259,15 @@ struct TerminalComposer: View {
                                              string: board.hasStrings ? board.string : nil)
         switch route {
         case .image:
-            guard let image = board.image, let data = image.pngData() else { return }
-            model.addAttachment(ComposerAttachment(kind: .image, name: "Pasted image \(Self.stamp()).png",
-                                                   thumbnail: image.preparingThumbnail(of: CGSize(width: 168, height: 168)), data: data))
+            let stamp = Self.stamp()
+            for (index, item) in board.composerImages().enumerated() {
+                let ext = UTType(mimeType: item.mimeType)?.preferredFilenameExtension ?? "png"
+                let suffix = index == 0 ? "" : " \(index + 1)"
+                let thumbnail = UIImage(data: item.data)?.preparingThumbnail(of: CGSize(width: 168, height: 168))
+                model.addAttachment(ComposerAttachment(
+                    kind: .image, name: "Pasted image \(stamp)\(suffix).\(ext)",
+                    thumbnail: thumbnail, data: item.data))
+            }
         case .file(let url):
             Task { await loadFiles([url]) }
         case .text(let text):
@@ -316,24 +279,127 @@ struct TerminalComposer: View {
 
     // MARK: Loading attachments
 
+    /// Photos can be backed by iCloud and may leave a provider request open
+    /// indefinitely. Each tile owns a cancellable, bounded request so removing
+    /// one item does not hold up the other picks.
+    private enum PhotoLoadError: LocalizedError {
+        case deadline
+        case unavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .deadline:
+                String(localized: "terminal.photos.deadline", defaultValue: "Photos took too long to provide this item.", bundle: .module)
+            case .unavailable:
+                String(localized: "terminal.photos.unavailable", defaultValue: "Photos could not provide this item.", bundle: .module)
+            }
+        }
+    }
+
+    /// Resolves the caller as soon as either the provider or the inactivity
+    /// deadline wins. A late Photos callback is ignored after the continuation
+    /// has been resumed.
+    private final class PhotoLoadRace<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Value, Error>?
+        private var result: Result<Value, Error>?
+
+        func install(_ continuation: CheckedContinuation<Value, Error>) {
+            lock.lock()
+            if let result {
+                lock.unlock()
+                continuation.resume(with: result)
+            } else {
+                self.continuation = continuation
+                lock.unlock()
+            }
+        }
+
+        @discardableResult
+        func finish(_ result: Result<Value, Error>) -> Bool {
+            lock.lock()
+            guard self.result == nil else {
+                lock.unlock()
+                return false
+            }
+            self.result = result
+            let continuation = self.continuation
+            self.continuation = nil
+            lock.unlock()
+            continuation?.resume(with: result)
+            return true
+        }
+    }
+
+    /// `clock` is the one the idle window is measured on; tests pass one they advance.
+    static func loadWithInactivityDeadline<T: Sendable, C: Clock<Duration>>(
+        _ operation: (@escaping @Sendable (Result<T?, Error>) -> Void) -> Progress,
+        inactivityDeadline: Duration = .seconds(30),
+        progressPoll: Duration = .milliseconds(250),
+        clock: C = ContinuousClock()
+    ) async throws -> T {
+        try Task.checkCancellation()
+        let race = PhotoLoadRace<T?>()
+        let progress = operation { [weak race] result in _ = race?.finish(result) }
+        let monitor = Task {
+            var lastFraction = progress.fractionCompleted
+            var lastAdvance = clock.now
+            while !Task.isCancelled {
+                do { try await clock.sleep(for: progressPoll) }
+                catch { return }
+                let fraction = progress.fractionCompleted
+                if fraction > lastFraction {
+                    lastFraction = fraction
+                    lastAdvance = clock.now
+                } else if lastAdvance.duration(to: clock.now) >= inactivityDeadline {
+                    if race.finish(.failure(PhotoLoadError.deadline)) { progress.cancel() }
+                    return
+                }
+            }
+        }
+        defer { monitor.cancel() }
+        let value = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                race.install(continuation)
+            }
+        } onCancel: {
+            monitor.cancel()
+            if race.finish(.failure(CancellationError())) { progress.cancel() }
+        }
+        guard let value else { throw PhotoLoadError.unavailable }
+        return value
+    }
+
     /// Picked photos and videos keep their bytes (a video its local copy).
     /// Photos has no file name for an item without library access, so the
     /// name says what it is and when it was attached.
-    private func loadPhotos(_ items: [PhotosPickerItem]) async {
+    private func loadPhotos(_ items: [PhotosPickerItem]) {
         let stamp = Self.stamp()
         for (index, item) in items.enumerated() {
             let suffix = items.count > 1 ? " \(index + 1)" : ""
             let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
-            if isVideo, let movie = try? await item.loadTransferable(type: MovieFile.self) {
-                let thumbnail = await Self.videoThumbnail(movie.url)
-                let size = (try? movie.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-                let ext = movie.url.pathExtension.isEmpty ? "mov" : movie.url.pathExtension
-                model.addAttachment(ComposerAttachment(kind: .video, name: "Video \(stamp)\(suffix).\(ext)", thumbnail: thumbnail,
-                                                       byteCount: size, fileURL: movie.url))
-            } else if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+            let ext = item.supportedContentTypes.first { type in
+                isVideo ? type.conforms(to: .movie) : type.conforms(to: .image)
+            }?.preferredFilenameExtension ?? (isVideo ? "mov" : "jpg")
+            let kind: ComposerAttachment.Kind = isVideo ? .video : .image
+            let placeholder = ComposerAttachment(kind: kind,
+                                                  name: "\(isVideo ? "Video" : "Photo") \(stamp)\(suffix).\(ext)",
+                                                  isLoading: true)
+            model.loadPickedAttachment(placeholder) { [item] in
+                if isVideo {
+                    let movie: MovieFile = try await Self.loadWithInactivityDeadline { completion in
+                        item.loadTransferable(type: MovieFile.self, completionHandler: completion)
+                    }
+                    let thumbnail = await Self.videoThumbnail(movie.url)
+                    let size = (try? movie.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+                    return .movie(movie.copy, thumbnail: thumbnail, byteCount: size)
+                }
+                let data: Data = try await Self.loadWithInactivityDeadline { completion in
+                    item.loadTransferable(type: Data.self, completionHandler: completion)
+                }
+                guard let image = UIImage(data: data) else { throw PhotoLoadError.unavailable }
                 let thumbnail = await image.byPreparingThumbnail(ofSize: CGSize(width: 168, height: 168))
-                let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
-                model.addAttachment(ComposerAttachment(kind: .image, name: "Photo \(stamp)\(suffix).\(ext)", thumbnail: thumbnail, data: data))
+                return .image(data, thumbnail: thumbnail)
             }
         }
     }
@@ -386,10 +452,30 @@ struct TerminalComposer: View {
     }
 }
 
-/// The composer's quiet chrome on the terminal theme's background.
+/// A 40 pt glass circle with an icon: the composer's paperclip and mic (classic).
+struct ComposerCircleLabel: View {
+    let systemImage: String
+    var foreground = AnyShapeStyle(Color.primary.opacity(0.78))
+    /// On (voice mode running): glass tinted like the send circle.
+    var tint: Color?
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(foreground)
+            .frame(width: TerminalDockMetrics.control, height: TerminalDockMetrics.control)
+            // A Liquid Glass circle ringed like the field (restored after
+            // #50740 made it a bare ring); on, the glass takes the accent.
+            .glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle)
+            .overlay { Circle().strokeBorder(tint == nil ? ComposerChrome.border : .clear, lineWidth: 1).allowsHitTesting(false) }
+            .contentShape(.circle)
+    }
+}
+
+/// The composer's chrome around its glass.
 enum ComposerChrome {
-    /// The field's and the + circle's hairline: it alone marks them.
-    static let border = Color.primary.opacity(0.16)
+    /// The field's and the paperclip circle's hairline, over their glass.
+    static let border = Color.primary.opacity(0.22)
 }
 
 extension View {
@@ -403,16 +489,14 @@ extension View {
 
 /// A picked movie, copied out of the Photos sandbox.
 struct MovieFile: Transferable {
-    let url: URL
+    let copy: PickedMovieCopy
+    var url: URL { copy.url }
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(contentType: .movie) { movie in
             SentTransferredFile(movie.url)
         } importing: { received in
-            let copy = FileManager.default.temporaryDirectory.appendingPathComponent(received.file.lastPathComponent)
-            try? FileManager.default.removeItem(at: copy)
-            try FileManager.default.copyItem(at: received.file, to: copy)
-            return MovieFile(url: copy)
+            MovieFile(copy: try PickedMovieCopy(copying: received.file))
         }
     }
 }
@@ -421,8 +505,6 @@ struct MovieFile: Transferable {
 /// chips for files, each with a 20 pt remove badge.
 struct AttachmentStrip: View {
     let model: TerminalModel
-    /// The strip's own inset around its tiles (room for the remove badges).
-    static let edgeInset: CGFloat = 8
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -455,8 +537,8 @@ struct AttachmentStrip: View {
                         }
                 }
             }
-            .padding(.top, Self.edgeInset + 4)
-            .padding(.horizontal, Self.edgeInset)
+            .padding(.top, 8)
+            .padding(.horizontal, 8)
         }
         .scrollIndicators(.hidden)
     }
@@ -480,6 +562,7 @@ struct AttachmentStrip: View {
                 }
             }
             .frame(width: 56, height: 56)
+            .overlay { AttachmentUploadBadge(attachment: attachment, progress: model.uploadProgress(attachment)) }
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
             .accessibilityLabel(attachment.name)
         case .file:
@@ -502,8 +585,75 @@ struct AttachmentStrip: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 56)
+            .overlay { AttachmentUploadBadge(attachment: attachment, progress: model.uploadProgress(attachment)) }
+            .clipShape(.rect(cornerRadius: 12, style: .continuous))
             .glassSurface(in: .rect(cornerRadius: 12, style: .continuous))
         }
+    }
+}
+
+/// A tile's upload state over its thumbnail: a spinner while Photos copies it
+/// or it is compressed or waits for the Mac, a ring of the bytes the Mac has,
+/// a check when it is there, a mark when it failed (Send tries again).
+struct AttachmentUploadBadge: View {
+    let attachment: ComposerAttachment
+    let progress: UploadProgress?
+    @State private var waitingGate = QuietStatusGate()
+
+    var body: some View {
+        badge
+            .onChange(of: isWaitingForMac, initial: true) { _, waiting in
+                waitingGate.update(down: waiting)
+            }
+            .onDisappear { waitingGate.update(down: false) }
+    }
+
+    private var isWaitingForMac: Bool {
+        !attachment.isLoading && progress?.stage == .waitingForMac
+    }
+
+    @ViewBuilder private var badge: some View {
+        if attachment.isLoading {
+            scrim { CmuxSpinner(tint: .white).controlSize(.small) }
+                .accessibilityLabel("Loading \(attachment.name)")
+        } else if let progress {
+            switch progress.stage {
+            case .compressing:
+                scrim { CmuxSpinner(tint: .white).controlSize(.small) }
+                    .accessibilityLabel("Compressing")
+            case .waitingForMac:
+                if waitingGate.isShown {
+                    scrim { CmuxSpinner(tint: .white).controlSize(.small) }
+                        .accessibilityLabel("Waiting for the Mac")
+                }
+            case .uploading, .finishing:
+                scrim {
+                    ZStack {
+                        Circle().stroke(Color.white.opacity(0.3), lineWidth: 3)
+                        Circle().trim(from: 0, to: max(0.02, progress.fraction))
+                            .stroke(Color.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(.linear(duration: 0.2), value: progress.fraction)
+                    }
+                    .frame(width: 26, height: 26)
+                }
+                .accessibilityLabel("Uploading")
+                .accessibilityValue("\(Int((progress.fraction * 100).rounded())) percent")
+            case .failed:
+                scrim { Image(systemName: "exclamationmark.arrow.circlepath").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white) }
+                    .accessibilityLabel(progress.errorMessage ?? "Upload failed")
+            case .done, .cancelled:
+                EmptyView()
+            }
+        }
+    }
+
+    private func scrim(@ViewBuilder _ content: () -> some View) -> some View {
+        ZStack {
+            Color.black.opacity(0.35)
+            content()
+        }
+        .allowsHitTesting(false)
     }
 }
 #endif
@@ -545,25 +695,20 @@ struct TerminalCameraPicker: UIViewControllerRepresentable {
 /// re-renders this circle alone, never the composer's field (ask-4a87599079).
 private struct TerminalComposerVoiceSlot: View {
     let source: any AgentVoiceSource
-    /// The terminal theme's ink, as on the card's other controls.
-    let ink: Color
     private let voice = AgentVoiceLauncher.shared
 
     var body: some View {
         if source.voiceAvailable, voice.isAvailable {
             let active = voice.isActive(source.voiceSourceID)
-            // The card's control circle (`composerControlCircle`), as the chat's composer draws it:
-            // filled and moving while voice runs here; a tap ends it.
             Button {
                 voice.toggle(source)
             } label: {
-                Image(systemName: "waveform")
-                    .font(.system(size: 17))
-                    .foregroundStyle(active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(ink))
+                ComposerCircleLabel(systemImage: "waveform",
+                                    foreground: active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.78)),
+                                    tint: active ? Color.cmuxMobileAccent : nil)
                     .symbolEffect(.variableColor.iterative, isActive: active)
-                    .composerControlCircle(active ? Color.cmuxMobileAccent : Color.clear)
             }
-            .buttonStyle(.cmuxPressFillInLabel)
+            .buttonStyle(.cmuxPressGlass)
             .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
             .accessibilityIdentifier("terminal.composer.voice")
         }

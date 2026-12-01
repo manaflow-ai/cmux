@@ -142,11 +142,13 @@ function fakeBox(node: HTMLElement) {
   node.parentElement!.getBoundingClientRect = () => ({ left: 100, top: 200 }) as DOMRect;
 }
 
+/// The move holds the primary button: a move with none held is a release the page never heard
+/// (pressRelease.ts, #47611), which ends the drag before it moves.
 async function drag(target: HTMLElement, dx: number, dy: number, end: "pointerup" | "pointercancel" = "pointerup") {
   const win = dom!.window;
   await act(async () => {
     target.dispatchEvent(new win.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 500, clientY: 500 }));
-    target.dispatchEvent(new win.MouseEvent("pointermove", { clientX: 500 + dx, clientY: 500 + dy }));
+    target.dispatchEvent(new win.MouseEvent("pointermove", { buttons: 1, clientX: 500 + dx, clientY: 500 + dy }));
     target.dispatchEvent(new win.MouseEvent(end, { clientX: 500 + dx, clientY: 500 + dy }));
   });
   await settle();

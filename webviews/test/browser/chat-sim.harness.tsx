@@ -17,7 +17,7 @@ import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
 import type { EventRecord } from "../../src/agent-session/acpmux/direct";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
 import { playbackAt, playbackWindow } from "../../src/agent-session/acpmux/sim/playback";
-import { createSimulation, runSimulationAsync, type SimResult } from "../../src/agent-session/acpmux/sim/run";
+import { runSimulationAsync, type SimResult, createSimulation } from "../../src/agent-session/acpmux/sim/run";
 import { runLayoutCase } from "./layoutCaseRunner";
 import { watchChurn, type ChurnReport } from "./chatChurnWatch";
 import { parseRecords } from "../../src/agent-session/acpmux/sim/sanitize";
@@ -25,6 +25,7 @@ import { replayScenario, type SimScenario } from "../../src/agent-session/acpmux
 import { SCENARIOS, longRun } from "../../src/agent-session/acpmux/sim/scenarios";
 import { seekPlan, type SeekOptions } from "../../src/agent-session/acpmux/sim/seek";
 import { TRANSCRIPT_ROW } from "../../src/agent-session/acpmux/transcriptSelectors";
+import { resetFlickerLogForTests, startFlickerLog, type FlickerEvent } from "../../src/agent-session/acpmux/flickerLog";
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
@@ -89,10 +90,19 @@ async function measure(rows: readonly AcpmuxRow[], working: boolean, sends: numb
   return rows.map((row) => boxes.get(row.id));
 }
 
+const FIXTURES = import.meta.glob<string>("../fixtures/chat-sim/*.ndjson", { query: "?raw", import: "default" });
+
 async function scenarioNamed(name: string): Promise<SimScenario> {
   if (name === "replay") {
     const text = (await import("../fixtures/chat-sim/replay-lane-session.ndjson?raw")).default as string;
     return replayScenario("replay-lane-session", parseRecords(text));
+  }
+  // `fixture/NAME` replays test/fixtures/chat-sim/NAME.ndjson (a sanitized chat, `--sanitize`).
+  const fixture = /^fixture\/([\w.-]+)$/.exec(name);
+  if (fixture) {
+    const load = FIXTURES[`../fixtures/chat-sim/${fixture[1]}.ndjson`];
+    if (!load) throw new Error(`no fixture ${fixture[1]}`);
+    return replayScenario(fixture[1]!, parseRecords(await load()));
   }
   // `file:PATH` (the churn lane): a recorded chat the dev server serves from under webviews/.
   if (name.startsWith("file:")) {
@@ -404,4 +414,23 @@ async function live(name: string, { maxWaitMs = 3_000 }: { maxWaitMs?: number } 
   return watch.stop();
 }
 
-Object.assign(window, { __chatSim: { run, at, dump, watch, live, seek, runCase } });
+/** The remount/reload detector (chat-sim-browser.test.ts, Leo 2026-11-29: "every now and then the entire chat
+ *  re-renders"): the flicker log on, `long:turns` played `passes` times into the one mounted transcript (each
+ *  pass after the first is a reconnect that reads the whole chat again), and what the log saw counted. Any
+ *  transcript mount after the page's own, any reload, any whole-transcript replace is a full re-render. */
+async function duress(turns: number, passes: number) {
+  const events: FlickerEvent[] = [];
+  resetFlickerLogForTests();
+  startFlickerLog(window, (batch) => void events.push(...batch));
+  for (let pass = 0; pass < passes; pass += 1) await run(`long:${turns}`);
+  resetFlickerLogForTests();
+  const of = (kind: string) => events.filter((event) => event.kind === kind);
+  return {
+    transcriptMounts: of("transcript-mount").length,
+    reloads: of("page-load").filter((event) => event.type === "reload").length,
+    replaces: of("transcript-replace").length,
+    rowRemounts: of("remount").length,
+  };
+}
+
+Object.assign(window, { __chatSim: { run, at, dump, watch, live, seek, runCase, duress } });

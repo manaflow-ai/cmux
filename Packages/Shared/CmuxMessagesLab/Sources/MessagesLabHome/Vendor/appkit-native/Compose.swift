@@ -29,6 +29,9 @@ final class FieldTextView: NSTextView {
     /// cmux: a draft attachment's file, named like it: Copy of a selection holding attachments
     /// writes the files (ComposeSelectionCopy.swift). Nil: none here.
     var draftAttachmentFile: (ID) -> URL? = { _ in nil }
+    /// cmux: a click on a picture in the field opens it large (issue 51939): its id, its box in the field and its
+    /// thumbnail; true when it opened. With no host nothing opens.
+    var onOpenDraftPicture: (ID, CGRect, CGImage?) -> Bool = { _, _, _ in false }
     /// cmux: the field became (true) or stopped being (false) the target of a drag the host's
     /// intake takes: the pane's drop highlight follows it.
     var onDropTargetChange: (Bool) -> Void = { _ in }
@@ -44,7 +47,10 @@ final class FieldTextView: NSTextView {
         pickerAnchor = nil  // cmux
         onPress(event)
         super.mouseDown(with: event)
-        if let up = NSApp.currentEvent, up.type == .leftMouseUp { onRelease(up) }
+        if let up = NSApp.currentEvent, up.type == .leftMouseUp {
+            onRelease(up)
+            openPictureClicked(down: event, up: up)  // cmux: issue 51939 (FieldTextView+PictureClick.swift)
+        }
     }
 
     /// The inset above the first line (UITextView's 6.24 pt). `textContainerInset.height` is half of
@@ -707,10 +713,13 @@ final class ComposeTextView {
 
     /// The field's frame whose width waits for the end of a live resize (nil: none waits).
     private(set) var widthWaiting: CGRect?
+    /// cmux: whether a live resize resizes the field now. Its host knows the window's and also a divider drag of the
+    /// pane it is in (HostView.isLiveResizing); without a host, the window's.
+    var liveResizing: () -> Bool = { false }
     /// Whether `place(frame)` may keep the field's width now (see `place`): it then moves the clip
     /// to the frame's origin and records the frame.
     private func deferWidth(to frame: CGRect) -> Bool {
-        guard !placingWaitingWidth, clip.window?.inLiveResize == true, clip.frame.height == frame.height, view.string.isEmpty, !view.hasMarkedText(),
+        guard !placingWaitingWidth, clip.window?.inLiveResize == true || liveResizing(), clip.frame.height == frame.height, view.string.isEmpty, !view.hasMarkedText(),
               view.userInterfaceLayoutDirection == .leftToRight else { return false }
         let style = view.typingAttributes[.paragraphStyle] as? NSParagraphStyle ?? view.defaultParagraphStyle
         if let style, style.baseWritingDirection == .rightToLeft || ![.left, .natural, .justified].contains(style.alignment) { return false }

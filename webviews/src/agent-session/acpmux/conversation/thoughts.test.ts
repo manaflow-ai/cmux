@@ -5,7 +5,14 @@
 // only such thoughts.
 import { expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { QUIET_THOUGHT_CHARS, isQuietThought, mergeThoughts, withoutQuietThoughts } from "./thoughts";
+import {
+  QUIET_THOUGHT_CHARS,
+  isQuietThought,
+  mergeThoughts,
+  shapeThoughts,
+  withoutQuietThoughts,
+  withoutThoughts,
+} from "./thoughts";
 
 const thought = (text: string, startedAt?: number, endedAt?: number): AcpmuxActivity => ({
   kind: "thought",
@@ -121,5 +128,47 @@ test("a snapshot after the last shapes as a fresh read of it would, live or not"
       ),
     );
     rows = next;
+  }
+});
+
+// https://github.com/manaflow-ai/cmux/issues/66574: the Normal level (the default) drew every
+// finished thought as a row between the tool rows ("I'm checking whether ..."), for every harness.
+test("Normal draws no finished thought, of any length, nor a step that held only thoughts", () => {
+  const between = step("b", [call, thought(LONG, 0, 5_000), { ...call, tool: { ...call.tool!, id: "t2" } }]);
+  const only = step("o", [thought(LONG, 0, 5_000)]);
+  const inline: AcpmuxRow = { ...reply, id: "inline", text: `<think>${LONG}</think>\nDone.` };
+  const rows = withoutThoughts([between, only, inline]);
+  expect(rows.map((row) => row.id)).not.toContain("o");
+  for (const row of rows) expect(row.items?.some((item) => item.kind === "thought") ?? false).toBe(false);
+  expect(rows.find((row) => row.id === "b")!.items).toHaveLength(2);
+  // The reasoning a model wrote into its reply goes too; its words stay.
+  expect(rows.some((row) => row.kind === "assistant" && row.text?.includes("Done."))).toBe(true);
+  expect(rows.some((row) => row.text?.includes(LONG))).toBe(false);
+  // Thinking and Verbose still draw them.
+  expect(shapeThoughts([between, only], false, true).map((row) => row.items!.length)).toEqual([3, 1]);
+  expect(shapeThoughts([between, only], false, false).map((row) => row.id)).toEqual(["b"]);
+});
+
+test("Normal keeps only the thought that may still stream, for the live line, and drops it after", () => {
+  const streaming = step("a", [call, thought(LONG, 0, 5_000), call, thought(LONG, 6_000, 9_000)]);
+  expect(withoutThoughts([streaming], true)[0]!.items).toEqual([call, call, streaming.items![3]!]);
+  expect(withoutThoughts([step("a", streaming.items!, { live: true }), reply])[0]!.items).toHaveLength(3);
+  expect(withoutThoughts([streaming], false)[0]!.items).toEqual([call, call]);
+});
+
+test("Normal's pass shapes a snapshot after the last as a fresh read would", () => {
+  let rows: AcpmuxRow[] = [step("x", [thought(LONG, 0, 5_000), call]), reply];
+  for (let at = 0; at < 40; at += 1) {
+    rows = [...rows, step(`s${at}`, [thought(LONG, 0, 5_000), call]), { ...reply, id: `r${at}` }];
+    const live = at % 2 === 0;
+    const fresh = withoutThoughts(
+      rows.map((row) => ({ ...row })),
+      live,
+    );
+    expect(withoutThoughts(rows, live).map((row) => row.items?.length ?? 0)).toEqual(
+      fresh.map((row) => row.items?.length ?? 0),
+    );
+    // The two levels' caches are their own: Thinking still draws what Normal left out.
+    expect(withoutQuietThoughts(rows, live).at(-2)!.items).toHaveLength(2);
   }
 });
