@@ -160,7 +160,7 @@ mod linux {
             expect_source: Some("old-volume".into()),
             allow_fstypes: vec!["tmpfs".into(), "overlay".into()],
             create_mountpoints: true,
-            refuse_pinned: false,
+            ..Default::default()
         };
         let pre = plan(&read_self().expect("mountinfo"), &req, &|p| p.is_dir());
         assert!(pre.ok(), "{:?}", pre.refusals);
