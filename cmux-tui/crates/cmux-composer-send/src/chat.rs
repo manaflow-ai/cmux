@@ -300,6 +300,10 @@ enum State {
     /// Cancelled after it may have reached the Mac: never sent again; the Mac's queue removal is
     /// awaited.
     Cancelling,
+    /// Posted to the Mac's server mailbox ([`PromptOutbox::to_mailbox`]): the Mac applies it once
+    /// when it is back, with this id. The link never writes it, nor any prompt behind it, until
+    /// the mailbox settles it ([`PromptOutbox::mailbox_settled`]).
+    InMailbox,
 }
 
 #[derive(Debug, Clone)]
@@ -333,6 +337,8 @@ struct Entry {
     not_before: Option<Instant>,
     /// When the write now under way began (to know what a failed one took).
     write_started: Option<Instant>,
+    /// It went to the mailbox once and came back unapplied: it never goes there again.
+    mailbox_tried: bool,
 }
 
 impl Entry {
@@ -346,7 +352,8 @@ impl Entry {
     }
 
     fn may_be_on_mac(&self) -> bool {
-        self.written_once || self.state == State::Writing || self.state == State::Written
+        self.written_once
+            || matches!(self.state, State::Writing | State::Written | State::InMailbox)
     }
 
     fn done(self, outcome: PromptOutcome) -> PromptDone {
@@ -399,6 +406,9 @@ pub struct PromptOutbox {
     link_up: bool,
     /// Prompts are held while the link is down instead of given back past the hold.
     wait_offline: bool,
+    /// Unwritten prompts go to the Mac's mailbox after this long without the link taking them
+    /// (at once while the link is down); `None`: never ([`set_mailbox`](Self::set_mailbox)).
+    mailbox_after: Option<Duration>,
     entries: VecDeque<Entry>,
     failed: VecDeque<String>,
     rng: u64,
@@ -411,6 +421,7 @@ impl PromptOutbox {
             hold,
             link_up: false,
             wait_offline: false,
+            mailbox_after: None,
             entries: VecDeque::new(),
             failed: VecDeque::new(),
             rng: seed,
@@ -439,6 +450,82 @@ impl PromptOutbox {
 
     pub fn waits_offline(&self) -> bool {
         self.wait_offline
+    }
+
+    /// Lets unwritten prompts go to the Mac's server mailbox ([`mailbox_due`](Self::mailbox_due)):
+    /// after `after` without the link taking one, or at once while the link is down. `None` turns
+    /// it off (no Mac mailbox, or the setting is off); prompts already there stay there.
+    pub fn set_mailbox(&mut self, after: Option<Duration>) {
+        self.mailbox_after = after;
+    }
+
+    /// The unwritten prompts to post to the mailbox now, in tap order: from the first unwritten
+    /// one, each text-only prompt the link has not taken for the bound (or any while the link is
+    /// down), each one behind a prompt already there at once (they stay in order). It stops at
+    /// one that cannot go (attachments, being written, tried there before, not due yet), so
+    /// nothing goes before an earlier prompt. Each one posted is [`to_mailbox`](Self::to_mailbox).
+    pub fn mailbox_due(&self, now: Instant) -> Vec<String> {
+        let Some(after) = self.mailbox_after else { return Vec::new() };
+        let mut due = Vec::new();
+        let mut follow = false;
+        for entry in &self.entries {
+            match entry.state {
+                State::Written | State::Cancelling => continue,
+                State::InMailbox => {
+                    follow = true;
+                    continue;
+                }
+                State::Writing => break,
+                State::Queued => {}
+            }
+            let waited = now.saturating_duration_since(entry.waiting_since) >= after;
+            if !entry.slots.is_empty()
+                || entry.mailbox_tried
+                || !(follow || !self.link_up || waited)
+            {
+                break;
+            }
+            due.push(entry.id.clone());
+            follow = true;
+        }
+        due
+    }
+
+    /// The prompt `id` was handed to the mailbox (its post is under way or held there): the link
+    /// does not write it, nor any prompt behind it. False when it is not an unwritten prompt here.
+    pub fn to_mailbox(&mut self, id: &str) -> bool {
+        let Some(entry) = self.entry_mut(id) else { return false };
+        if entry.state != State::Queued {
+            return false;
+        }
+        entry.state = State::InMailbox;
+        entry.not_before = None;
+        true
+    }
+
+    /// The mailbox settled the prompt `id`. `applied`: the Mac ran it (as [`answered`](Self::answered)).
+    /// Otherwise (expired, refused, full, not confirmed) it is back for the link, as a resend
+    /// (the Mac may have it: acpmux runs a `promptId` once), waiting from `now`, never posted to
+    /// the mailbox again. `None` when it is not here or was not in the mailbox.
+    pub fn mailbox_settled(&mut self, id: &str, applied: bool, now: Instant) -> Option<PromptDone> {
+        let entry = self.entry_mut(id)?;
+        if applied {
+            return self.answered(id);
+        }
+        if entry.state == State::InMailbox {
+            entry.state = State::Queued;
+            entry.resend = true;
+            entry.written_once = true;
+            entry.mailbox_tried = true;
+            entry.waiting_since = now;
+            entry.progress_at = None;
+        }
+        None
+    }
+
+    /// The prompts in the mailbox now, in tap order.
+    pub fn in_mailbox(&self) -> Vec<String> {
+        self.entries.iter().filter(|e| e.state == State::InMailbox).map(|e| e.id.clone()).collect()
     }
 
     /// While the link is down, no hold runs out (``set_wait_offline``).
@@ -542,6 +629,7 @@ impl PromptOutbox {
             mac_retry_at: None,
             not_before: None,
             write_started: None,
+            mailbox_tried: false,
         };
         let index =
             self.entries.iter().position(|e| e.tapped > tapped).unwrap_or(self.entries.len());
@@ -628,8 +716,13 @@ impl PromptOutbox {
         // A prompt still waiting on its uploads does not hold back the ones behind it: text
         // sent after a picked video goes now, and the video's prompt follows once its uploads
         // are on the Mac (Leo, 2026-11-24: a send must never sit blocked behind a load).
-        let entry = self.entries.iter_mut().find(|e| e.state == State::Queued && e.uploaded())?;
-        if entry.not_before.is_some_and(|at| now < at)
+        // Nothing goes over the link past a prompt in the mailbox: the Mac runs that one first.
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|e| e.state == State::InMailbox || (e.state == State::Queued && e.uploaded()))?;
+        if entry.state == State::InMailbox
+            || entry.not_before.is_some_and(|at| now < at)
             || now.saturating_duration_since(entry.stalled_since()) >= hold
         {
             return None;
@@ -884,6 +977,7 @@ impl PromptOutbox {
             mac_retry_at: None,
             not_before: None,
             write_started: None,
+            mailbox_tried: false,
         };
         self.entries.insert(index + 1, replacement);
         Some(EditStep::Replaced { remove: id.to_owned(), cancel_uploads })
@@ -1018,6 +1112,13 @@ impl PromptOutbox {
                 break;
             }
             earlier(entry.stalled_since() + self.hold);
+            if first_queued
+                && let Some(after) = self.mailbox_after
+                && entry.slots.is_empty()
+                && !entry.mailbox_tried
+            {
+                earlier(entry.waiting_since + after);
+            }
             if self.link_up
                 && first_queued
                 && let Some(retry) = entry.not_before

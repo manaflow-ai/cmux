@@ -1503,3 +1503,89 @@ fn durable_prompts_survive_a_relaunch_and_a_written_one_goes_again_as_a_resend()
     let b = next.next_request(t1 + ms(10)).expect("then b");
     assert_eq!((b.id.as_str(), b.resend), ("b", false));
 }
+
+// Leo, 2026-12-01: "you can just type and you can just send, and that can eventually just be like
+// caught and, you know, queued up by our servers". Offline, a held send goes to the Mac's mailbox
+// at once, in order, with its own id; the Mac applying it ends it as sent, and the link never
+// writes it (nor anything behind it) meanwhile.
+#[test]
+fn mailbox_takes_offline_sends_in_order_and_applied_ends_them_once() {
+    let t0 = Instant::now();
+    let mut outbox = PromptOutbox::new(DEFAULT_HOLD, 7);
+    outbox.set_wait_offline(true);
+    outbox.set_link(false, t0);
+    outbox.push("a", "first", vec![], false, t0, t0);
+    outbox.push("b", "second", vec![], false, t0 + ms(5), t0 + ms(5));
+    assert!(outbox.mailbox_due(t0).is_empty(), "off until set_mailbox");
+    outbox.set_mailbox(Some(Duration::from_secs(5)));
+    assert_eq!(outbox.mailbox_due(t0 + ms(5)), vec!["a".to_owned(), "b".to_owned()]);
+    assert!(outbox.to_mailbox("a"));
+    assert!(outbox.to_mailbox("b"));
+    assert!(!outbox.to_mailbox("a"), "once");
+    assert!(outbox.mailbox_due(t0 + ms(10)).is_empty(), "posted once");
+    // The link comes back before the Mac applied them: it writes neither.
+    outbox.set_link(true, t0 + ms(20));
+    assert!(outbox.next_request(t0 + ms(20)).is_none());
+    // A send typed now waits behind them, and follows them into the mailbox to keep order.
+    outbox.push("c", "third", vec![], false, t0 + ms(30), t0 + ms(30));
+    assert!(outbox.next_request(t0 + ms(30)).is_none());
+    assert_eq!(outbox.mailbox_due(t0 + ms(30)), vec!["c".to_owned()]);
+    assert_eq!(outbox.in_mailbox(), vec!["a".to_owned(), "b".to_owned()]);
+    let a = outbox.mailbox_settled("a", true, t0 + ms(40)).expect("applied");
+    assert_eq!(a.outcome, PromptOutcome::Sent);
+    assert!(outbox.mailbox_settled("a", true, t0 + ms(41)).is_none(), "ends once");
+    outbox.mailbox_settled("b", true, t0 + ms(42));
+    let c =
+        outbox.next_request(t0 + ms(43)).expect("c goes over the link once the mailbox is clear");
+    assert_eq!(c.id, "c");
+    // Kept across a kill, a prompt in the mailbox comes back as a resend (same id, run once).
+    let mut kept = PromptOutbox::new(DEFAULT_HOLD, 7);
+    kept.set_link(false, t0);
+    kept.push("d", "x", vec![], false, t0, t0);
+    kept.set_mailbox(Some(Duration::from_secs(5)));
+    kept.to_mailbox("d");
+    assert!(kept.durable()[0].resend);
+}
+
+#[test]
+fn mailbox_on_a_live_link_waits_the_bound_and_skips_attachments_and_writes() {
+    let t0 = Instant::now();
+    let mut outbox = outbox_30s();
+    outbox.set_mailbox(Some(Duration::from_secs(5)));
+    outbox.push("a", "hi", vec![], false, t0, t0);
+    let req = outbox.next_request(t0).expect("goes over the link");
+    assert!(outbox.mailbox_due(t0 + Duration::from_secs(9)).is_empty(), "being written");
+    outbox.write_failed(&req.id, t0 + ms(10));
+    assert!(outbox.mailbox_due(t0 + Duration::from_secs(4)).is_empty(), "within the bound");
+    assert_eq!(outbox.next_wake(t0 + ms(20)).map(|d| d <= Duration::from_secs(5)), Some(true));
+    assert_eq!(outbox.mailbox_due(t0 + Duration::from_secs(6)), vec!["a".to_owned()]);
+    // One with attachments never goes (the mailbox carries text), and holds back those behind.
+    let mut pics = outbox_30s();
+    pics.set_mailbox(Some(Duration::ZERO));
+    pics.set_link(false, t0);
+    pics.push("p", "look", vec!["u1".into()], false, t0, t0);
+    pics.push("q", "after", vec![], false, t0 + ms(1), t0 + ms(1));
+    assert!(pics.mailbox_due(t0 + ms(2)).is_empty());
+}
+
+#[test]
+fn mailbox_unapplied_comes_back_for_the_link_as_a_resend_and_never_reposts() {
+    let t0 = Instant::now();
+    let mut outbox = PromptOutbox::new(DEFAULT_HOLD, 7);
+    outbox.set_wait_offline(true);
+    outbox.set_link(false, t0);
+    outbox.set_mailbox(Some(Duration::from_secs(5)));
+    outbox.push("a", "hi", vec![], false, t0, t0);
+    outbox.to_mailbox("a");
+    assert!(outbox.mailbox_settled("a", false, t0 + ms(10)).is_none());
+    assert!(outbox.mailbox_due(t0 + ms(20)).is_empty(), "tried there once");
+    outbox.set_link(true, t0 + ms(30));
+    let again = outbox.next_request(t0 + ms(30)).expect("the link takes it");
+    assert_eq!((again.id.as_str(), again.resend), ("a", true));
+    // Cancelled while in the mailbox: it may be on the Mac, so it is taken off its queue.
+    let mut c = PromptOutbox::new(DEFAULT_HOLD, 7);
+    c.set_mailbox(Some(Duration::ZERO));
+    c.push("x", "y", vec![], false, t0, t0);
+    c.to_mailbox("x");
+    assert_eq!(c.cancel("x"), Some(CancelStep::RemoveOnMac { id: "x".into() }));
+}

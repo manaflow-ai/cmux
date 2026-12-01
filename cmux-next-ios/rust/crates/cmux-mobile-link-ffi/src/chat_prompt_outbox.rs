@@ -712,6 +712,54 @@ impl ChatPromptOutbox {
     pub fn pending(&self) -> u32 {
         u32::try_from(self.inner().outbox.len()).unwrap_or(u32::MAX)
     }
+
+    /// Lets held prompts go to the Mac's server mailbox (a `send` item, its id the `promptId`):
+    /// after `after_ms` without the link taking one, at once while the link is down. `None`: off
+    /// (the setting is off, or the Mac has no mailbox: see `mailbox_available`).
+    pub fn set_mailbox_after_ms(&self, after_ms: Option<u64>) {
+        self.inner().outbox.set_mailbox(after_ms.map(Duration::from_millis));
+    }
+
+    /// The prompts to post to the mailbox now, in tap order (none goes before an earlier one).
+    /// Call `to_mailbox` for each as its post starts.
+    pub fn mailbox_due(&self, now_ms: u64) -> Vec<String> {
+        let inner = self.inner();
+        let now = inner.at(now_ms);
+        inner.outbox.mailbox_due(now)
+    }
+
+    /// The prompt's mailbox post started: the link writes neither it nor one behind it until
+    /// `mailbox_settled`. False when it is not an unwritten prompt here.
+    pub fn to_mailbox(&self, prompt_id: String) -> bool {
+        self.changing().outbox.to_mailbox(&prompt_id)
+    }
+
+    /// The mailbox's last word on the prompt: `applied` (the Mac ran it: done as sent, once), or
+    /// not (expired, refused, full, not confirmed: back for the link as a resend, never posted
+    /// again). See `mailbox_send_settled` for which tracker states settle.
+    pub fn mailbox_settled(&self, prompt_id: String, applied: bool, now_ms: u64) -> Option<ChatPromptDone> {
+        let mut inner = self.changing();
+        let now = inner.at(now_ms);
+        inner.outbox.mailbox_settled(&prompt_id, applied, now).map(done)
+    }
+
+    /// The prompts in the mailbox now (their trackers to keep polling), in tap order.
+    pub fn in_mailbox(&self) -> Vec<String> {
+        self.inner().outbox.in_mailbox()
+    }
+}
+
+/// How a chat send's mailbox tracker state settles it in the outbox: `Some(true)` the Mac applied
+/// it, `Some(false)` it ended unapplied (the link takes it back as a resend), `None` still under
+/// way (posting or queued for the Mac).
+#[uniffi::export]
+pub fn mailbox_send_settled(state: crate::mailbox_client::MailboxState) -> Option<bool> {
+    use crate::mailbox_client::MailboxState as S;
+    match state {
+        S::Posting | S::Queued => None,
+        S::Applied => Some(true),
+        S::Rejected { .. } | S::Expired | S::NotConfirmed | S::Full | S::Failed { .. } => Some(false),
+    }
 }
 
 #[cfg(test)]
@@ -752,6 +800,28 @@ mod tests {
                 cancel_upload_ids: vec![]
             })
         );
+    }
+
+    #[test]
+    fn an_offline_send_goes_to_the_mailbox_once_and_applied_ends_it_as_sent() {
+        use crate::mailbox_client::MailboxState as S;
+        let outbox = ChatPromptOutbox::new(30_000, 1);
+        outbox.set_wait_offline(true);
+        assert!(outbox.push("a".into(), "hi".into(), vec![], false, 1_000, 1_000));
+        assert!(outbox.mailbox_due(1_001).is_empty(), "off by default");
+        outbox.set_mailbox_after_ms(Some(5_000));
+        assert_eq!(outbox.mailbox_due(1_001), vec!["a"]);
+        assert!(outbox.to_mailbox("a".into()));
+        assert_eq!(outbox.in_mailbox(), vec!["a"]);
+        outbox.set_link(true, 2_000);
+        assert_eq!(outbox.next_request(2_000), None, "the link never writes it too");
+        assert_eq!(mailbox_send_settled(S::Queued), None);
+        assert_eq!(mailbox_send_settled(S::Expired), Some(false));
+        assert_eq!(mailbox_send_settled(S::Applied), Some(true));
+        let sent = outbox.mailbox_settled("a".into(), true, 3_000).unwrap();
+        assert_eq!(sent.outcome, ChatPromptOutcome::Sent);
+        assert_eq!(outbox.mailbox_settled("a".into(), true, 3_001), None, "once");
+        assert_eq!(outbox.pending(), 0);
     }
 
     #[test]
