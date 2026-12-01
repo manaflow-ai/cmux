@@ -34,6 +34,8 @@ use std::time::Instant;
 use super::admission::LineAdmission;
 use super::*;
 
+use crate::server::remote_relay::MuxRemoteRelayExt;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 pub use cmux_link::stamp::LinkPeer as RemotePeer;
 
 /// How long the link has to send the whole stamp after it connects.
