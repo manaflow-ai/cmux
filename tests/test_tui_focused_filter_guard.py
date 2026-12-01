@@ -665,10 +665,6 @@ def test_the_windows_filter_runs_the_windows_job_alone() -> None:
     assert code == 1 and "Windows Rust tests" in output, output
 
 
-if __name__ == "__main__":
-    sys.exit(main())
-
-
 def test_hosted_verify_help_names_every_reserved_filter() -> None:
     # The dispatch wrapper's help is how an agent learns the reserved filters;
     # one the workflow gates on but the help leaves out goes unused (cmux#59347).
@@ -678,3 +674,7 @@ def test_hosted_verify_help_names_every_reserved_filter() -> None:
     for reserved in ("chatmux_relay", "windows"):
         assert f"--filter {reserved}" in result.stdout
         assert f"`{reserved}` filter" in result.stdout
+
+
+if __name__ == "__main__":
+    sys.exit(main())

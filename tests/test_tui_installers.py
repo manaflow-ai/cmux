@@ -280,20 +280,6 @@ def test_unix_installer_fails_when_the_join_fails() -> None:
         assert "did not join" in result.stderr
 
 
-if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as directory:
-        test_unix_installer_selects_verifies_and_installs_native_binary(Path(directory))
-    test_install_scripts_are_public_and_checksum_verified()
-    test_unix_installer_has_valid_shell_syntax()
-    test_unix_installer_preserves_overrides_and_trims_trailing_slashes()
-    test_unix_installer_rejects_missing_or_invalid_commit_before_binary_download()
-    test_unix_installer_rejects_wrong_commit_binary_checksum()
-    test_unix_installer_joins_with_a_pasted_ticket()
-    test_unix_installer_refuses_an_unknown_argument_before_downloading()
-    test_unix_installer_fails_when_the_join_fails()
-    print("cmux-tui installer tests passed")
-
-
 # cmux server (`--server`): the service step after the verified install.
 NIGHTLY = "c" * 40
 FEED = f"""<?xml version="1.0"?><rss xmlns:cmux="https://cmux.com/xml-namespaces/cmux"><channel>
@@ -469,3 +455,17 @@ def test_unix_installer_downloads_stay_on_https_through_redirects() -> None:
     assert len(calls) >= 4, calls
     for line in calls:
         assert "--proto '=https'" in line and "--proto-redir '=https'" in line, line
+
+
+if __name__ == "__main__":
+    # Every test_ function, not a hand list: 10 tests defined after a hand list
+    # here never ran (tests/test_tests_define_nothing_after_main.py).
+    import inspect
+
+    for name, test in [(n, v) for n, v in globals().items() if n.startswith("test_") and callable(v)]:
+        if inspect.signature(test).parameters:
+            with tempfile.TemporaryDirectory() as directory:
+                test(Path(directory))
+        else:
+            test()
+    print("cmux-tui installer tests passed")

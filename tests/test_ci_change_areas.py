@@ -6426,13 +6426,6 @@ def _main() -> int:
     return 0
 
 
-if __name__ == "__main__":
-    if _main() == 0:
-        print("PASS: CI change area filter")
-    else:
-        sys.exit(1)
-
-
 def test_helper_walk_dead_ends_on_fixtures_docs_tables_comments_and_step_table() -> None:
     # Each of these failed every helper it names open (all areas) before the
     # walk placed it: #64464's fixture, #61514's docs table, #48644's comment.
@@ -6449,3 +6442,10 @@ def test_helper_walk_dead_ends_on_fixtures_docs_tables_comments_and_step_table()
         (root / "real.sh").write_text("#!/bin/sh\npython3 helper.py\n")
         assert module._shell_runner_names(root, "run.sh", "helper.py") is False
         assert module._shell_runner_names(root, "real.sh", "helper.py") is True
+
+
+if __name__ == "__main__":
+    if _main() == 0:
+        print("PASS: CI change area filter")
+    else:
+        sys.exit(1)

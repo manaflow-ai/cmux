@@ -1,0 +1,12 @@
+# A test file CI runs with plain `python3 FILE` runs nothing it defines after its `if __name__ == "__main__":`
+# block: 13 tests in 4 files passed that way without running (tests/test_tests_define_nothing_after_main.py).
+[step.tests-define-nothing-after-main]
+job = "linux"
+timeout = 120
+title = "No test after a main guard"
+about = "no test file defines a test after its `if __name__ == \"__main__\":` block, where `python3 FILE` never runs it"
+inputs = [
+  "**/test_*.py",
+  "**/*_test.py",
+]
+run = "python3 tests/test_tests_define_nothing_after_main.py"
