@@ -391,12 +391,20 @@ export function fieldGrowth(external: () => boolean): Plugin {
       };
       attach();
       // A tile's new shape, told in its render's commit: the move starts before this frame's layout.
-      // The tiles' observer above is the fallback for a change no render tells (a picture decoding).
+      // The tiles' observer above is the fallback for a change no render or load tells.
       const shaped = () => {
         observeTiles();
         follow();
       };
       view.dom.addEventListener(TILE_SHAPE_EVENT, shaped);
+      // A tile's picture arriving takes its size in the load's own task, before the frame's layout: the
+      // move starts there. Left to the tiles' observer, it started after layout and the frame drew the
+      // end height (WebKit: 70.8 -> 100 px in one frame on a pasted screenshot, composer-geometry-stable).
+      const pictured = (event: Event) => {
+        const target = event.target as Element | null;
+        if (target?.tagName === "IMG" && target.closest("[data-inline-attachment]")) shaped();
+      };
+      view.dom.addEventListener("load", pictured, true);
       return {
         update(next, previous) {
           if (!scroller) attach();
@@ -437,6 +445,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         },
         destroy() {
           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
+          view.dom.removeEventListener("load", pictured, true);
           tileObserver?.disconnect();
           endEditWait();
           restObserver?.disconnect();
