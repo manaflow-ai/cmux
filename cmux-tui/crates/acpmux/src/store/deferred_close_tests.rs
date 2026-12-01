@@ -2,6 +2,7 @@
 //! (`store/segment_writer.rs`, `Closing`): another chat's append never waits on that sync.
 
 use super::*;
+use std::sync::Arc;
 
 /// How long a test waits for a thread before it fails instead of hanging.
 const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
