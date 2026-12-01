@@ -63,10 +63,9 @@ use reaper::signal_harness;
 pub use reaper::tree_rss_bytes;
 pub use reserved::parse_shapes as parse_home_shapes;
 pub use spare::person_spare_shapes;
-pub(super) use start::end_pooled;
-use start::end_pooled_host;
 #[cfg(test)]
 pub(super) use start::held_reports_full_access;
+pub(super) use start::{end_pooled, end_pooled_host};
 
 /// How often a pooled start reports that it is still waiting. This is a
 /// progress signal, not a deadline for a live harness.
