@@ -35,6 +35,9 @@ import Testing
 
     @Test func programsAreIndependent() {
         let defaults = Self.fresh()
+        // The global setting is off here: Fit to Phone defaults on (#69185), and an untoggled
+        // program follows the global setting, so only an explicit off shows independence.
+        defaults.set(false, forKey: CmuxMobilePreferences.Key.terminalFitToPhone)
         let memory = TerminalFitToPhoneMemory(defaults: defaults)
         memory.set(true, for: "claude")
         #expect(memory.fitToPhone(for: "claude"))
