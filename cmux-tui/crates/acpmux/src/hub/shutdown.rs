@@ -185,8 +185,18 @@ impl Hub {
     /// The session part of a daemon handoff. Persistence is a separate, unconditional step:
     /// timing out this work must never skip closing the store, cost ledger or audit writer.
     pub(crate) async fn shutdown_for_handoff(&self, preserve_auto_resume: bool) -> usize {
-        let ((), kept) =
-            tokio::join!(self.stop_pool(), self.shutdown_sessions(preserve_auto_resume, false),);
+        let began = std::time::Instant::now();
+        let ((), kept) = tokio::join!(
+            async {
+                self.stop_pool().await;
+                tracing::debug!(target: crate::daemon::HANDOFF_TIMING, ms = began.elapsed().as_millis() as u64, "handoff timing: pool stopped");
+            },
+            async {
+                let kept = self.shutdown_sessions(preserve_auto_resume, false).await;
+                tracing::debug!(target: crate::daemon::HANDOFF_TIMING, ms = began.elapsed().as_millis() as u64, "handoff timing: sessions stopped");
+                kept
+            },
+        );
         kept
     }
 
