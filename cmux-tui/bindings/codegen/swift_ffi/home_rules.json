@@ -287,6 +287,36 @@
     "chief_settings::picture::Rect": {
       "swift": "HomeRules.ChiefPictureRect",
       "access": "internal"
+    },
+    "chief_settings::engine::OfferingRequest": {
+      "swift": "HomeRules.ChiefSnapshotOfferingRequest",
+      "access": "internal",
+      "fields": {
+        "snapshot": {
+          "type": "HomeChiefSnapshotWire"
+        }
+      }
+    },
+    "chief_settings::engine::Report": {
+      "swift": "HomeRules.ChiefEngineOfferingReport",
+      "access": "internal",
+      "fields": {
+        "engine": {
+          "type": "ChiefEngineReport.Engine"
+        },
+        "choice": {
+          "type": "ChiefEngineReport.Engine"
+        }
+      }
+    },
+    "chief_settings::engine::Offered": {
+      "swift": "HomeRules.ChiefEngineOffered",
+      "access": "internal",
+      "fields": {
+        "models": {
+          "type": "[ChiefEngineReport.Model]"
+        }
+      }
     }
   },
   "names": {

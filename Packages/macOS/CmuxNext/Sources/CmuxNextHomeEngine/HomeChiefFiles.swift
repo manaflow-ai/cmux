@@ -41,29 +41,12 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
     /// This snapshot with `report`'s offered models and efforts and its effective engine, and the
     /// brain's own classifier fields and computer when it answered. Rust's `chief_settings.snapshotOffering`.
     func offering(_ report: ChiefEngineReport) -> HomeChiefSnapshot {
-        let request = OfferingRequest(snapshot: HomeChiefSnapshotWire(self),
-                                      report: .init(engine: report.engine, choice: report.choice,
-                                                    offered: .init(models: report.offered.models, efforts: report.offered.efforts,
-                                                                   speeds: report.offered.speeds)))
+        let offered = HomeRules.ChiefEngineOffered(models: report.offered.models, efforts: report.offered.efforts,
+                                                   speeds: report.offered.speeds)
+        let request = HomeRules.ChiefSnapshotOfferingRequest(
+            snapshot: HomeChiefSnapshotWire(self), report: .init(engine: report.engine, choice: report.choice, offered: offered))
         let wire: HomeChiefSnapshotWire? = try? HomeRules.call("chief_settings.snapshotOffering", request)
         return wire?.snapshot(turns: turns) ?? self
-    }
-
-    private nonisolated struct OfferingRequest: Encodable {
-        var snapshot: HomeChiefSnapshotWire
-        var report: Report
-
-        nonisolated struct Report: Encodable {
-            var engine: ChiefEngineReport.Engine
-            var choice: ChiefEngineReport.Engine
-            var offered: Offered
-        }
-
-        nonisolated struct Offered: Encodable {
-            var models: [ChiefEngineReport.Model]
-            var efforts: [String]
-            var speeds: [String]
-        }
     }
 }
 
