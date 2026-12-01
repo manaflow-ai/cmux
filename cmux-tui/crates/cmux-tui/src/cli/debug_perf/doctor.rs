@@ -7,7 +7,9 @@
 //! ([`report`]): the passes by main-thread ms (`perf.counters`), the worst stalls with their
 //! symbol names (`app.hangs`: the build's own names, no dSYM), frames by source (the main
 //! thread's missed frames and acpmux's visible-chat frame tally), CPU and RAM of each of the app's
-//! processes (`perf.counters`), cache hit rates, counts, and the build (`app.doctor`). A read the app
+//! processes (`perf.counters`), cache hit rates, counts, the build (`app.doctor`), and the lag-source
+//! slots of the app's transport (`perf.counters` `named`) and of its daemon with the daemon's CPU by
+//! thread (acpmux `_acpmux/status` `gauges.perfSlots`). A read the app
 //! does not answer (an older build) leaves its section empty and is named under `sources`.
 //!
 //! `--json` prints the `cmux.doctor/1` object (the app's Diagnostics pane reads it). `--bundle
@@ -32,7 +34,7 @@ use super::super::{GlobalArgs, OutputMode};
 /// `app.doctor` (AppDoctorControl.swift): the build, counts and caches.
 pub(super) const APP_DOCTOR_METHOD: &str = "app.doctor";
 
-const HELP: &str = "Usage: cmux doctor [--window [SECONDS]] [--json] [--bundle [PATH]]\n\nThe running app's health in one report: the passes that take the main thread's time, the worst\nstalls with their stacks, frames by source, CPU and RAM by process, cache hit rates, counts and\nthe build. Reads the app's always-on counters; changes nothing.\n\n  cmux doctor                 The report as a table\n  cmux doctor --json          The report as JSON (schema cmux.doctor/1)\n  cmux doctor --bundle [PATH] Write a redacted copy for a bug report (no tokens, chats or terminal text)\n  cmux doctor --window [S]    Also measure S seconds (default 10, at most 120) with `cmux app perf doctor`:\n                              frames, input latency, layout callers, every process's CPU and RAM\n";
+const HELP: &str = "Usage: cmux doctor [--window [SECONDS]] [--json] [--bundle [PATH]]\n\nThe running app's health in one report: the passes that take the main thread's time, the worst\nstalls with their stacks, frames by source, CPU and RAM by process, cache hit rates, counts and\nthe build. Reads the app's always-on counters; changes nothing.\n\n  cmux doctor                 The report as a table\n  cmux doctor --json          The report as JSON (schema cmux.doctor/1)\n  cmux doctor --bundle [PATH] Write a redacted copy for a bug report (no tokens, chats or terminal text);\n                              PATH - prints it\n  cmux doctor --window [S]    Also measure S seconds (default 10, at most 120) with `cmux app perf doctor`:\n                              frames, input latency, layout callers, every process's CPU and RAM\n";
 
 /// Each read's deadline; `app.doctor` runs on the main actor, so a stalled app times out to "missing".
 const READ_DEADLINE: Duration = Duration::from_secs(4);
@@ -53,7 +55,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Option<Command>, String> {
         match word.as_str() {
             "--json" => command.json = true,
             "--bundle" => {
-                let path = words.next_if(|next| !next.starts_with("--")).map(PathBuf::from);
+                let path = words
+                    .next_if(|next| next.as_str() == "-" || !next.starts_with('-'))
+                    .map(PathBuf::from);
                 command.bundle = Some(path);
             }
             "--window" => {
@@ -106,9 +110,14 @@ pub(super) fn run(global: &GlobalArgs, rest: &[String]) -> i32 {
     };
     let built = report::build(&inputs);
     if let Some(path) = command.bundle {
-        let path = path.unwrap_or_else(|| default_bundle_path(&inputs.generated_at));
         let redacted = report::redact(&built);
         let text = serde_json::to_string_pretty(&redacted).unwrap_or_default();
+        // `--bundle -`: the redacted report on stdout (the Diagnostics pane's "Copy report").
+        if path.as_deref() == Some(std::path::Path::new("-")) {
+            println!("{text}");
+            return 0;
+        }
+        let path = path.unwrap_or_else(|| default_bundle_path(&inputs.generated_at));
         if let Err(error) = std::fs::write(&path, text + "\n") {
             eprintln!("cmux doctor: could not write {}: {error}", path.display());
             return 1;
@@ -158,6 +167,7 @@ fn gather(global: &GlobalArgs, window: Option<u64>) -> Result<report::Inputs, St
     let hangs = read(APP_HANGS_METHOD, json!({"limit": 50}));
     let perf = read("perf.counters", json!({}));
     let chat_frames = super::frames(global);
+    let daemon = super::daemon_status(global);
     // The always-on reads come first, so the window cannot change what they say.
     let window = window.map(|seconds| {
         let command = perf_doctor::Command { seconds, top: perf_doctor::DEFAULT_TOP, log: None };
@@ -172,6 +182,7 @@ fn gather(global: &GlobalArgs, window: Option<u64>) -> Result<report::Inputs, St
         hangs: Some(hangs),
         perf: Some(perf),
         chat_frames: Some(chat_frames),
+        daemon: Some(daemon),
         window,
     })
 }

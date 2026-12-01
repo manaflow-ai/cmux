@@ -14,13 +14,33 @@ fn perf() -> Value {
          "main_gaps_over_8_3ms": 30, "main_gaps_over_16_7ms": 6, "main_wakes": 900,
          "passes": {"stall.sidebar_rows": {"count": 40, "total_ms": 480.0, "max_ms": 31.0},
                     "stall.chat_layout": {"count": 10, "total_ms": 60.0, "max_ms": 9.0}},
+         "named": {"app.line_transport.readers_max": {"unit": "threads", "kind": "max", "value": 3},
+                   "app.line_transport.decode_us": {"unit": "us", "kind": "sum", "value": 1500},
+                   "app.sidebar_reply.reloads": {"unit": "count", "kind": "count", "value": 30},
+                   "app.sidebar_reply.hash_hits": {"unit": "count", "kind": "count", "value": 20},
+                   "app.sidebar_reply.version_hits": {"unit": "count", "kind": "count", "value": 4}},
          "processes": []},
         {"seq": 2, "wall_ms": 10000.0, "main_cpu_ms": 800.0, "main_longest_gap_ms": 75.0,
          "main_gaps_over_8_3ms": 10, "main_gaps_over_16_7ms": 2, "main_wakes": 600,
          "passes": {"stall.sidebar_rows": {"count": 20, "total_ms": 320.0, "max_ms": 44.0}},
+         "named": {"app.line_transport.readers_max": {"unit": "threads", "kind": "max", "value": 2},
+                   "app.line_transport.decode_us": {"unit": "us", "kind": "sum", "value": 700},
+                   "app.sidebar_reply.reloads": {"unit": "count", "kind": "count", "value": 10},
+                   "app.sidebar_reply.hash_hits": {"unit": "count", "kind": "count", "value": 6},
+                   "app.sidebar_reply.version_hits": {"unit": "count", "kind": "count", "value": 0}},
          "processes": [{"pid": 101, "kind": "cef-renderer", "name": "cmux Helper (Renderer)", "cpu_ms": 200.0, "wakeups": 50, "footprint_mb": 300.0},
                        {"pid": 100, "kind": "app", "name": "cmux NEXT", "cpu_ms": 600.0, "wakeups": 1234, "footprint_mb": 101.0}]}
     ]})
+}
+
+/// acpmux `_acpmux/status`, trimmed to what the report reads (`gauges.perfSlots`).
+fn daemon_status() -> Value {
+    json!({"version": "x", "peers": [], "gauges": {"perfSlots": {
+        "slots": {"daemon.transfer_history.pack_bytes": {"unit": "bytes", "kind": "sum", "value": 5_242_880},
+                  "daemon.log.lines": {"unit": "lines", "kind": "count", "value": 1200},
+                  "daemon.app_sockets.open_max": {"unit": "sockets", "kind": "max", "value": 4}},
+        "threads": [{"name": "tokio-runtime-worker", "cpu_ms": 9000, "threads": 8},
+                    {"name": "transfer-pack", "cpu_ms": 12000, "threads": 1}]}}})
 }
 
 fn hangs() -> Value {
@@ -46,6 +66,7 @@ fn inputs() -> Inputs {
         chat_frames: Some(Ok(
             json!({"visible_chat": {"frames": 1200, "window_s": 300, "p50_ms": 8.3, "p95_ms": 16.6, "over_budget": 12}}),
         )),
+        daemon: Some(Ok(daemon_status())),
         window: None,
     }
 }
@@ -101,6 +122,10 @@ fn parses_flags() {
     assert!(parse(&words("--window 121")).is_err());
     assert_eq!(parse(&words("--help")).unwrap(), None);
     assert!(parse(&words("--nope")).is_err());
+    assert_eq!(
+        parse(&words("--bundle -")).unwrap(),
+        Some(Command { json: false, bundle: Some(Some("-".into())), window: None })
+    );
 }
 
 /// The point of the command: the sidebar rows pass's share of the main thread, read from the
@@ -208,4 +233,52 @@ fn method_name_matches_the_app() {
         "../../../../../../../Packages/macOS/CmuxNext/Sources/CmuxNextControl/Diagnostics/AppDoctorControl.swift"
     );
     assert!(swift.contains("\"app.doctor\""));
+}
+
+/// The lag-source slots: the app's summed over its windows (a max is the largest), the daemon's as
+/// it counts them, and the daemon's CPU by thread, largest first.
+#[test]
+fn daemon_and_transport_slots() {
+    let built = report::build(&inputs());
+    let section = &built["daemon_transport"];
+    let app = section["app_slots"].as_array().unwrap();
+    let find = |list: &[Value], id: &str| list.iter().find(|s| s["id"] == id).cloned().unwrap();
+    assert_eq!(find(app, "app.line_transport.decode_us")["value"], 2200);
+    assert_eq!(find(app, "app.line_transport.readers_max")["value"], 3);
+    let daemon = section["daemon_slots"].as_array().unwrap();
+    assert_eq!(find(daemon, "daemon.log.lines")["value"], 1200);
+    assert_eq!(section["daemon_threads"][0]["name"], "transfer-pack");
+    assert_eq!(built["sources"]["acpmux.status"], "ok");
+    let table = report::table(&built);
+    assert!(table.contains("Daemon and transport"), "{table}");
+    assert!(table.contains("5.0 MB"), "{table}");
+    assert!(table.contains("2.2 ms"), "{table}");
+    assert!(table.contains("transfer-pack 12000 ms (x1)"), "{table}");
+}
+
+/// The sidebar's reply cache, from the app's slots: hash and version answers are hits.
+#[test]
+fn sidebar_reply_cache_from_slots() {
+    let built = report::build(&inputs());
+    let row =
+        built["caches"].as_array().unwrap().iter().find(|c| c["name"] == "sidebar.reply").cloned();
+    let row = row.unwrap();
+    assert_eq!(row["hits"], 30);
+    assert_eq!(row["misses"], 10);
+    assert_eq!(row["hit_rate"], 0.75);
+}
+
+/// A daemon or app without perf slots (before #70585) leaves the section empty and says so.
+#[test]
+fn daemon_without_perf_slots() {
+    let mut inputs = inputs();
+    inputs.daemon = Some(Ok(json!({"gauges": {}})));
+    inputs.perf = Some(Err("missing".into()));
+    let built = report::build(&inputs);
+    assert_eq!(built["daemon_transport"]["daemon_slots"], json!([]));
+    assert_eq!(built["daemon_transport"]["app_slots"], json!([]));
+    assert!(report::table(&built).contains("predates perf slots"));
+    inputs.daemon = Some(Err("no answer in 4 s".into()));
+    let built = report::build(&inputs);
+    assert_eq!(built["sources"]["acpmux.status"], "error: no answer in 4 s");
 }

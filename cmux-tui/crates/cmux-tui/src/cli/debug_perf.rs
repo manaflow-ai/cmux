@@ -98,10 +98,32 @@ async fn client(socket: Option<&Path>) -> anyhow::Result<Arc<acpmux::client::Cli
     }
 }
 
+/// How long a `cmux doctor` read waits on the app's acpmux: a stalled daemon is a "not read"
+/// source in the report, not a hung command.
+const DOCTOR_READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// The visible chat's frame tally (`frames`), for `cmux doctor`: read only, always on.
 pub(super) fn frames(global: &GlobalArgs) -> Result<Value, String> {
     let socket = super::agents::chat::app_acpmux(global);
-    call(socket.as_deref(), json!({"op": "frames"}))
+    bounded(socket.as_deref(), acpmux::rpc::method::MUX_PERF, json!({"op": "frames"}))
+}
+
+/// The app's acpmux `_acpmux/status`, for `cmux doctor`'s daemon and transport section: its
+/// `gauges.perfSlots` (`acpmux/src/perf_slots.rs`) are the daemon's lag-source slots and its CPU
+/// by thread name. Read only.
+pub(super) fn daemon_status(global: &GlobalArgs) -> Result<Value, String> {
+    let socket = super::agents::chat::app_acpmux(global);
+    bounded(socket.as_deref(), acpmux::rpc::method::MUX_STATUS, json!({}))
+}
+
+fn bounded(socket: Option<&Path>, method: &str, params: Value) -> Result<Value, String> {
+    runtime()?.block_on(async {
+        let request = async { client(socket).await?.request(method, params).await };
+        match tokio::time::timeout(DOCTOR_READ_DEADLINE, request).await {
+            Ok(answer) => answer.map_err(|error| format!("{error:#}")),
+            Err(_) => Err(format!("no answer in {} s", DOCTOR_READ_DEADLINE.as_secs())),
+        }
+    })
 }
 
 fn call(socket: Option<&Path>, params: Value) -> Result<Value, String> {

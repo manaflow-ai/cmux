@@ -30,6 +30,8 @@ pub(crate) struct Inputs {
     pub perf: Option<Result<Value, String>>,
     /// acpmux `frames`: the visible chat's frame times.
     pub chat_frames: Option<Result<Value, String>>,
+    /// acpmux `_acpmux/status`: its `gauges.perfSlots` (lag-source slots, CPU by thread name).
+    pub daemon: Option<Result<Value, String>>,
     /// `--window`: the measured window of `cmux app perf doctor` (app/perf_doctor.rs): frames,
     /// input latency, stalls, layout work and its top callers, CPU and RAM of every process under
     /// the app and its daemons. `None`: not asked for.
@@ -86,12 +88,16 @@ pub(crate) fn build(inputs: &Inputs) -> Value {
     report.insert("stalls".into(), stalls(ok(&inputs.hangs)));
     report.insert("frames".into(), Value::Array(frames(&samples, ok(&inputs.chat_frames))));
     report.insert("processes".into(), Value::Array(processes(&samples)));
-    report.insert("caches".into(), Value::Array(caches(doctor)));
+    let mut cache_rows = caches(doctor);
+    cache_rows.extend(sidebar_reply_cache(&samples));
+    report.insert("caches".into(), Value::Array(cache_rows));
+    report.insert("daemon_transport".into(), daemon_transport(&samples, ok(&inputs.daemon)));
     let mut sources = Map::new();
     source(&mut sources, "app.doctor", &inputs.doctor);
     source(&mut sources, "app.hangs", &inputs.hangs);
     source(&mut sources, "perf.counters", &inputs.perf);
     source(&mut sources, "acpmux.frames", &inputs.chat_frames);
+    source(&mut sources, "acpmux.status", &inputs.daemon);
     if inputs.window.is_some() {
         source(&mut sources, "perf_doctor.window", &inputs.window);
     }
@@ -331,6 +337,108 @@ fn caches(doctor: Option<&Value>) -> Vec<Value> {
         .collect()
 }
 
+/// Daemon threads a report lists, by CPU.
+pub(crate) const TOP_THREADS: usize = 8;
+
+/// The lag-source slots (each one a lag lane chases, ids fixed by `PerfSlots.swift` and
+/// `acpmux/src/perf_slots.rs`), so a lane's before and after reads off one report:
+/// - `app_slots`: the app's side of the transport, summed over `perf.counters`' windows (a count or
+///   a sum adds up; a max is the largest any window saw);
+/// - `daemon_slots`: the app's acpmux since it started, as it counts them;
+/// - `daemon_threads`: that daemon's CPU since start by thread name, largest first.
+///
+/// A slot absent from a build is absent here; an older app or daemon leaves the list empty and
+/// says so under `sources`. Only `app.*` and `daemon.*` slot ids are kept: these are code names.
+fn daemon_transport(samples: &[&Value], status: Option<&Value>) -> Value {
+    let mut app: std::collections::BTreeMap<String, (String, String, f64)> = Default::default();
+    for sample in samples {
+        let Some(named) = sample.get("named").and_then(Value::as_object) else { continue };
+        for (id, slot) in named {
+            let kind = slot.get("kind").and_then(Value::as_str).unwrap_or("count");
+            let unit = slot.get("unit").and_then(Value::as_str).unwrap_or("");
+            let entry =
+                app.entry(id.clone()).or_insert_with(|| (kind.to_owned(), unit.to_owned(), 0.0));
+            let value = num(slot, "value");
+            entry.2 = if kind == "max" { entry.2.max(value) } else { entry.2 + value };
+        }
+    }
+    let app_slots: Vec<Value> = app
+        .into_iter()
+        .filter(|(id, _)| id.starts_with("app."))
+        .map(|(id, (kind, unit, value))| {
+            json!({"id": id, "unit": unit, "kind": kind, "value": value as u64})
+        })
+        .collect();
+    let perf_slots = status.and_then(|s| s.get("gauges")).and_then(|g| g.get("perfSlots"));
+    let daemon_slots: Vec<Value> = perf_slots
+        .and_then(|p| p.get("slots"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(id, _)| id.starts_with("daemon."))
+        .map(|(id, slot)| {
+            json!({
+                "id": id,
+                "unit": slot.get("unit").cloned().unwrap_or(json!("")),
+                "kind": slot.get("kind").cloned().unwrap_or(json!("count")),
+                "value": num(slot, "value") as u64,
+            })
+        })
+        .collect();
+    let mut threads: Vec<Value> = perf_slots
+        .and_then(|p| p.get("threads"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|thread| {
+            json!({
+                "name": thread.get("name").cloned().unwrap_or(json!("?")),
+                "cpu_ms": num(thread, "cpu_ms") as u64,
+                "threads": thread.get("threads").cloned().unwrap_or(json!(1)),
+            })
+        })
+        .collect();
+    threads.sort_by(|a, b| num(b, "cpu_ms").total_cmp(&num(a, "cpu_ms")));
+    threads.truncate(TOP_THREADS);
+    json!({"app_slots": app_slots, "daemon_slots": daemon_slots, "daemon_threads": threads})
+}
+
+/// A slot's value with its unit, for the table.
+fn slot_text(slot: &Value) -> String {
+    let value = num(slot, "value");
+    match slot.get("unit").and_then(Value::as_str).unwrap_or("") {
+        "bytes" if value >= 1_048_576.0 => format!("{:.1} MB", value / 1_048_576.0),
+        "bytes" if value >= 1024.0 => format!("{:.1} KB", value / 1024.0),
+        "us" if value >= 1000.0 => format!("{:.1} ms", value / 1000.0),
+        "" | "count" => format!("{value}"),
+        unit => format!("{value} {unit}"),
+    }
+}
+
+/// `SidebarLayout`'s reply cache from the app's slots (`app.sidebar_reply.*`): a reload answered by
+/// the hash or the version is a hit, any other reload a miss.
+fn sidebar_reply_cache(samples: &[&Value]) -> Option<Value> {
+    let sum = |id: &str| -> f64 {
+        samples
+            .iter()
+            .filter_map(|s| s.get("named").and_then(|n| n.get(id)))
+            .map(|v| num(v, "value"))
+            .sum()
+    };
+    let reloads = sum("app.sidebar_reply.reloads");
+    if reloads <= 0.0 {
+        return None;
+    }
+    let hits =
+        (sum("app.sidebar_reply.hash_hits") + sum("app.sidebar_reply.version_hits")).min(reloads);
+    Some(json!({
+        "name": "sidebar.reply",
+        "hits": hits as u64,
+        "misses": (reloads - hits) as u64,
+        "hit_rate": round3(hits / reloads),
+    }))
+}
+
 /// A copy safe to attach to a bug report: only the keys a report has (numbers and code names),
 /// any string that looks like a secret or a home path masked, and no pids' command lines.
 pub(crate) fn redact(report: &Value) -> Value {
@@ -491,6 +599,31 @@ pub(crate) fn table(report: &Value) -> String {
                 pct(cache["hit_rate"].as_f64()),
             ));
         }
+    }
+    let transport = &report["daemon_transport"];
+    let lists = ["app_slots", "daemon_slots", "daemon_threads"]
+        .map(|key| transport[key].as_array().cloned().unwrap_or_default());
+    out.push_str("\nDaemon and transport\n");
+    if lists.iter().all(Vec::is_empty) {
+        out.push_str("  (no slots: this app or its daemon predates perf slots)\n");
+    }
+    for (title, slots) in [("app", &lists[0]), ("daemon", &lists[1])] {
+        for slot in slots.iter() {
+            out.push_str(&format!(
+                "  {:<6} {:<40} {:>12}  ({})\n",
+                title,
+                text(&slot["id"]),
+                slot_text(slot),
+                text(&slot["kind"]),
+            ));
+        }
+    }
+    if !lists[2].is_empty() {
+        let parts: Vec<String> = lists[2]
+            .iter()
+            .map(|t| format!("{} {} ms (x{})", text(&t["name"]), t["cpu_ms"], t["threads"]))
+            .collect();
+        out.push_str(&format!("  daemon CPU by thread since start: {}\n", parts.join(", ")));
     }
     if report.get("window").is_some_and(Value::is_object) {
         out.push_str("\nMeasured window (cmux app perf doctor)\n");
