@@ -22,6 +22,7 @@ const SHARED: Readonly<Record<string, string>> = {
   disconnected: "error.disconnected",
   unreachable: "error.disconnected",
   timeout: "error.disconnected",
+  // retry-prompt-ok: "update cmux" sentences: the person must update the app first
   "cmux.protocol.unknown_op": "error.unsupported",
   "cmux.agents.unavailable": "error.disconnected",
   "cmux.agents.unsupported": "error.unsupported",
@@ -30,6 +31,7 @@ const SHARED: Readonly<Record<string, string>> = {
   "cmux.agents.cmux_models_signed_out": "error.cmuxModelsSignedOut",
   "cmux.agents.cmux_models_off": "error.cmuxModelsOff",
   "cmux.agents.cmux_models_empty": "error.cmuxModelsEmpty",
+  // retry-prompt-ok: an agent change the person made; redoing it is theirs to choose
   "cmux.agents.cmux_models_busy": "error.cmuxModelsBusy",
   "cmux.agents.cmux_models_down": "error.cmuxModelsDown",
 };
@@ -56,5 +58,6 @@ export function userMessage(error: unknown, sentences: ErrorSentences = {}): str
   if (typeof own === "string") return own;
   const said = (error as { message?: unknown } | null)?.message;
   if (own === OWNER_SENTENCE && typeof said === "string" && said) return said;
+  // retry-prompt-ok: the generic sentence answers the person's own action (a save, a run, a change), which only they redo
   return text(SHARED[code] ?? "error.generic");
 }

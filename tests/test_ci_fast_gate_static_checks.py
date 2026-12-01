@@ -29,6 +29,9 @@ class Test(unittest.TestCase):
                                                if n not in ("XCStrings structure", "Localization parity")))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
+        # The retry-prompts check reads Rust and Shared sources too; their prompts landed unjudged on 11-30.
+        for path in ("cmux-tui/crates/acpmux/src/a.rs", "Packages/Shared/A.swift", "scripts/cmux-next/retry-prompts-baseline.tsv"):
+            self.assertIn("Retry prompts", names([path]))
 
     def test_catalog_checks_route_on_any_catalog(self):
         # cmux#55708 (2026-11-27) dropped a catalog's "version" key under webviews/ and no pull request check saw it.

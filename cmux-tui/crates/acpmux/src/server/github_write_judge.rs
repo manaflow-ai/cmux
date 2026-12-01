@@ -156,6 +156,7 @@ pub(super) async fn check(
     let failed = |why: String| {
         refused(
             "github.write.judge_failed",
+            // retry-prompt-ok: a GitHub write (merge, close, cancel) the caller chose; re-running it has its side effects
             format!("this {} was not judged ({why}); nothing ran. Try again", kind.word()),
         )
     };

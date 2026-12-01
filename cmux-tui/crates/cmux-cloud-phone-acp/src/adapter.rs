@@ -190,6 +190,7 @@ impl Adapter {
             return Ok(error(
                 id,
                 -32000,
+                // retry-prompt-ok: the client owns the reconnect; this RPC error tells it its directory is stale
                 "Cloud chat is not in this machine's directory; reconnect to refresh",
             ));
         };
