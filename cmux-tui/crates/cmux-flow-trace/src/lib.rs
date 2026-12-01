@@ -529,3 +529,6 @@ fn thread_id() -> u64 {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+pub fn tip_compile_drill() -> u32 {
+    "not a number"
+}
