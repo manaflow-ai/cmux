@@ -10,7 +10,7 @@ extension PaneController {
     func presentSelection() {
         guard !isSuspended else { return } // its workspace draws nothing: `resume` shows the selection
         guard !selectedContentIsAlive else { services.presentation.showNow(self); return }
-        DebugTabSwitch.cold(self)
+        DebugTabSwitch.kind(self, "cold")
         if currentTabKey != nil { view.contentHost.handKeyboardToWindow() } // keys go to the new tab; the old stays drawn
         if view.stripView.window != nil { view.stripView.syncFromModel() }
         if isFocusedInWorkspace, showsLiveTerminal { services.keyRouter.creationInputCoordinator.holdUntilShown(in: view.window) } // keys wait for its surface
