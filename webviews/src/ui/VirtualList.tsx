@@ -3,13 +3,13 @@
 // list scrolls to the active row (only if it is out of view) when it changes. Each row gets
 // `aria-posinset`/`aria-setsize` from the caller's renderRow (it receives the index and the count).
 import {
-  isValidElement,
   useCallback,
   useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
+  isValidElement,
   type KeyboardEventHandler,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
@@ -36,8 +36,9 @@ export interface VirtualListProps {
   itemKey?(index: number): string | number;
   className?: string;
   id?: string;
-  /** The list's ARIA role and name (listbox, grid, ...); rows set theirs in renderRow. */
-  role?: "listbox" | "grid" | "list";
+  /** The list's ARIA role and name (listbox, grid, ...); rows set theirs in renderRow. `presentation`: rows
+   * of a list its caller already draws (a listbox holding other rows too). */
+  role?: "listbox" | "grid" | "list" | "presentation";
   label?: string;
   /** With `role="grid"`: the whole list's row count (aria-rowcount), since only some rows are
    * mounted; rows then carry their own aria-rowindex. */
