@@ -1,46 +1,47 @@
-/// The agent's slash commands (ACP `available_commands_update`) and the
-/// composer's `/` menu over them: the menu opens while the caret ends a `/word`
-/// at the prompt's start or after a space or line break, filters by that word,
-/// and picking a command writes `/name ` over it so its arguments can follow.
-/// Mid-prompt (text before the `/`) it lists only the commands that go to the
-/// agent as text, as Codex and Claude Code desktop let a skill be named anywhere.
+/// The agent's slash commands (ACP `available_commands_update`) and the composer's `/` menu over them.
+/// It opens while the caret ends a `/word` at the prompt's start or after a space or line break, filters by
+/// that word, and a pick writes `/name ` over it. Mid-prompt it lists only commands that go as text,
+/// so a skill can be named anywhere, as in Codex and Claude Code desktop.
 
 import { useRef } from "react";
 import type { StringKey } from "./i18n";
+import { intl } from "../../ui/intl";
 
 export type SlashCommand = {
   name: string;
   description: string;
-  /** A pane string that replaces `description`, for commands cmux owns. */
+  /** A pane string replacing `description`, for commands cmux owns. */
   descriptionKey?: StringKey;
   hint?: string;
-  /** Where the command came from. Harness commands are the default for old snapshots. */
-  source?: "agent" | "cmux" | "skill" | "prompt" | "extension";
-  /** An extension's command (`cmux.composer.command/1`): the text its pick writes over the `/word`. */
+  /** Where the command came from; harness commands are the default for old snapshots. `saved`: a saved prompt (savedPrompts.ts), which a pick writes out as `body`. */
+  source?: "agent" | "cmux" | "skill" | "prompt" | "saved" | "extension";
+  /** A saved prompt's text. */
+  body?: string;
+  /** An extension's command (`cmux.composer.command/1`): the text a pick writes over the `/word`. */
   insert?: string;
-  /** An extension's command: the extension's name, which the menu row shows as its source. */
+  /** An extension's command: its extension's name, shown as the row's source. */
   extension?: string;
+  /** A row's icon (cmux pack name) for cmux's built-in tools (toolMentions.ts). */
+  icon?: string;
+  /** A full-color picture drawn instead of `icon` (toolMentions.ts `image`). */
+  image?: string;
+  /** The row's name in place of `/name` and its source: cmux's built-in tools ("Computer Use"). */
+  label?: string;
 };
 
-/// An extension's command: picking it writes its text, so it never runs or goes as `/name`.
+/// An extension's command: a pick writes its text, so it never runs or goes as `/name`.
 export const insertsText = (command: SlashCommand): command is SlashCommand & { insert: string } =>
   command.source === "extension" && typeof command.insert === "string" && command.insert.length > 0;
 
-/// One menu row: the command and the ranges of its name the query matched.
 export type SlashMatch = { command: SlashCommand; ranges: [number, number][] };
 
-/// The commands in an ACP `available_commands_update`, or undefined when the
-/// update is something else. Names are taken without a leading `/`.
+/// The commands in an ACP `available_commands_update`, or undefined for any other update. Names drop a leading `/`.
 export function commandsFromUpdate(update: any): SlashCommand[] | undefined {
   if (update?.sessionUpdate !== "available_commands_update" || !Array.isArray(update.availableCommands))
     return undefined;
   const commands: SlashCommand[] = [];
   for (const entry of update.availableCommands) {
-    // Harness commands, skills and prompts share this update, one picker and one
-    // insertion path. A skill or prompt may carry `_meta.kind`, ACP's extension slot
-    // (acpmux tags Claude's skills so, from its system/init `skills`). codex-acp names a
-    // skill `$name` and passes `/$name` through to Codex as a skill mention, so only a
-    // leading `/` is dropped.
+    // Harness commands, skills and prompts share one update, picker and insertion path. A skill or prompt may carry `_meta.kind` (ACP's extension slot; acpmux tags Claude's skills from system/init `skills`). codex-acp names a skill `$name` and passes `/$name` to Codex as a skill mention, so only a leading `/` is dropped.
     const name = typeof entry?.name === "string" ? entry.name.replace(/^\//, "").trim() : "";
     if (!name) continue;
     const hint = typeof entry.input?.hint === "string" && entry.input.hint.trim() ? entry.input.hint.trim() : undefined;
@@ -59,14 +60,10 @@ export function commandsFromUpdate(update: any): SlashCommand[] | undefined {
   return commands;
 }
 
-/// The name the prompt and the menu use: a Codex skill's without its `$` (codex-acp lists one as
-/// `$name`). The person reads and types `/emil-color`; send writes `/$emil-color` back
-/// (`withSkillDollars`), which Codex needs to take it as a skill.
+/// The name the prompt and menu use: a Codex skill without its `$` (codex-acp lists `$name`). The person types `/emil-color`; send writes `/$emil-color` (`withSkillDollars`), which Codex needs to take it as a skill.
 export const shownName = (command: SlashCommand) => command.name.replace(/^\$(?=.)/, "");
 
-/// The Codex skills of a command list by the name the prompt shows (`dollar`: `$emil-color` is
-/// `emil-color`), and the names other commands have (`plain`), for the `$` the prompt adds and takes
-/// away. Only names in the list count: a `/$source` or `/$5` someone typed is never taken for one.
+/// Codex skills by the name the prompt shows (`dollar`: `emil-color` for `$emil-color`) and other commands' names (`plain`), for adding and removing the `$`. Only listed names count: a typed `/$source` or `/$5` is never one.
 export type SkillCatalog = { dollar: ReadonlySet<string>; plain: ReadonlySet<string> };
 
 export function skillCatalog(commands: readonly SlashCommand[] | undefined): SkillCatalog {
@@ -81,34 +78,27 @@ export function skillCatalog(commands: readonly SlashCommand[] | undefined): Ski
 const catalogOf = (commands: readonly SlashCommand[] | SkillCatalog | undefined): SkillCatalog =>
   commands && !Array.isArray(commands) ? (commands as SkillCatalog) : skillCatalog(commands as SlashCommand[]);
 
-// The reading of Markdown code that a prompt's send mapping, its display mapping and its skill
-// highlights share, CommonMark's: the transcript's renderer reads a sent prompt's code with these
-// same functions (Markdown.tsx `commonmark`), so a word is code in all of them or in none.
+// The CommonMark reading of code shared by a prompt's send mapping, display mapping and skill highlights. The transcript renderer uses these same functions (Markdown.tsx `commonmark`), so a word is code in all or none.
 
-/// A fenced code block's opening line: up to three spaces, then three or more backticks with an info
-/// string that holds no backtick, or three or more tildes with any. Undefined for any other line.
+/// A fenced code block's opening line: up to three spaces, then three or more backticks (info string without backtick) or tildes (any info). Undefined otherwise.
 export function fenceOpening(line: string): { mark: string; info: string } | undefined {
   const found = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
   if (!found || (found[1]![0] === "`" && found[2]!.includes("`"))) return undefined;
   return { mark: found[1]!, info: found[2]! };
 }
 
-/// Whether `line` closes a fence opened by `mark`: up to three spaces, then at least as many of the
-/// same character, then only spaces or tabs.
+/// Whether `line` closes a fence opened by `mark`: up to three spaces, at least as many of the same character, then only spaces or tabs.
 export function closesFence(line: string, mark: string): boolean {
   return new RegExp(`^ {0,3}${mark[0] === "`" ? "`" : "~"}{${mark.length},}[ \\t]*$`).test(line);
 }
 
-/// An inline code span (CommonMark): a backtick run, its content, and the next run of exactly as
-/// many backticks. `inner` is the content's start and end.
+/// An inline code span (CommonMark): a backtick run, its content, and the next run of exactly as many backticks. `inner` is the content's start and end.
 export type CodeSpan = { start: number; end: number; inner: [number, number]; run: number };
 
-/// A line that starts a block of its own, which no inline code span crosses (its paragraph ends
-/// there): a blank line, a fence's opening line, a heading, a quote or a list item.
+/// A line that starts its own block, which no inline code span crosses: a blank line, fence opening, heading, quote or list item.
 const BLOCK_START = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|[-*+][ \t]|\d+[.)][ \t])/;
 
-/// Where each line of `text` that ends a paragraph starts (`BLOCK_START`, a blank line, a fence's
-/// opening line), in order: an inline code span never runs over one. One pass.
+/// Starts of lines that end a paragraph (`BLOCK_START`, blank line, fence opening), in order; no inline code span crosses one. One pass.
 export function blockBreaks(text: string): number[] {
   const breaks: number[] = [];
   for (let at = 0; at <= text.length;) {
@@ -121,8 +111,7 @@ export function blockBreaks(text: string): number[] {
   return breaks;
 }
 
-/// Whether a paragraph break (`blockBreaks`) starts a line in `from...to` (`to` included: a closing
-/// run that opens such a line starts a block, not the span's end).
+/// Whether a paragraph break (`blockBreaks`) starts a line in `from...to`, `to` included: a closing run opening such a line starts a block, not the span's end.
 function breaksBetween(breaks: readonly number[], from: number, to: number): boolean {
   let low = 0;
   let high = breaks.length;
@@ -134,10 +123,7 @@ function breaksBetween(breaks: readonly number[], from: number, to: number): boo
   return low < breaks.length && breaks[low]! <= to;
 }
 
-/// The code span that opens at `at` (a backtick run's first backtick), or undefined when the run is
-/// literal: no closing run of its length before its paragraph ends (`breaks`, `blockBreaks`).
-/// `unclosed` remembers run lengths with no closer after `at` at all, so a text is never searched
-/// twice for one.
+/// The code span opening at `at` (a backtick run's first backtick), or undefined when the run is literal: no closing run of its length before the paragraph ends (`breaks`, `blockBreaks`). `unclosed` remembers run lengths with no closer after `at`, so no text is searched twice.
 export function codeSpanAt(
   text: string,
   at: number,
@@ -162,12 +148,12 @@ export function codeSpanAt(
   }
 }
 
-/// The inline code spans of `text`, in order.
-export function codeSpans(text: string): CodeSpan[] {
+/// The inline code spans of `text`, in order. `breaks` (starts of paragraph-ending lines) defaults to `blockBreaks`; a caller reading containers passes its own (toolMentions.ts).
+export function codeSpans(text: string, breaks?: readonly number[]): CodeSpan[] {
   const spans: CodeSpan[] = [];
   if (!text.includes("`")) return spans;
   const unclosed = new Set<number>();
-  const breaks = blockBreaks(text);
+  breaks ??= blockBreaks(text);
   for (let at = 0; at < text.length;) {
     if (text[at] !== "`") {
       at++;
@@ -182,14 +168,13 @@ export function codeSpans(text: string): CodeSpan[] {
   return spans;
 }
 
-/// A `/word` of a prompt in a command position: where it starts and ends in the text, the word
-/// without its `/`, and whether it sits in Markdown code.
+/// A `/word` in a command position: its start and end in the text, the word without `/`, and whether it sits in Markdown code.
 export type CommandWord = { start: number; end: number; word: string; code: boolean };
 
-/// A `/word` inside a stretch of code, for `commandWords`' `inCode`.
+/// A `/word` inside code, for `commandWords`' `inCode`.
 const CODE_WORD = /(^|[\s\uFFFC`])\/([^\s\uFFFC`]+)(?=[\s\uFFFC`]|$)/g;
 
-/// Where the line starting at `at` ends (before its `\n`, `\r\n` or `\r`), and where the next starts.
+/// Where the line at `at` ends (before `\n`, `\r\n` or `\r`) and where the next starts.
 function lineAt(text: string, at: number): { end: number; next: number } {
   let end = at;
   while (end < text.length && text[end] !== "\n" && text[end] !== "\r") end++;
@@ -197,10 +182,7 @@ function lineAt(text: string, at: number): { end: number; next: number } {
   return { end, next };
 }
 
-/// The `/word`s of `text` in a command position (the text's start, or after a space, a line break
-/// or an attachment, running to the next), in order. Code (`fenceOpening` to `closesFence` or the
-/// end, lines broken by `\n`, `\r\n` or `\r`; `codeSpanAt` spans) is never read; its words come only
-/// with `inCode` (`code` true).
+/// The `/word`s of `text` in a command position (text start, or after a space, line break or attachment), in order. Code (`fenceOpening` to `closesFence` or the end; `codeSpanAt` spans; lines split by `\n`, `\r\n`, `\r`) is skipped unless `inCode` (`code` true).
 export function commandWords(text: string, inCode = false): CommandWord[] {
   const words: CommandWord[] = [];
   if (!text.includes("/")) return words;
@@ -255,8 +237,7 @@ export function commandWords(text: string, inCode = false): CommandWord[] {
   return words;
 }
 
-/// `text` with each `/word` outside code (`commandWords`) that `visit` rewrites replaced, the rest
-/// as it is.
+/// `text` with each `/word` outside code (`commandWords`) replaced where `visit` rewrites it.
 function mapCommandWords(text: string, visit: (word: string, start: number) => string | undefined): string {
   let out = "";
   let copied = 0;
@@ -269,8 +250,7 @@ function mapCommandWords(text: string, visit: (word: string, start: number) => s
   return copied ? out + text.slice(copied) : text;
 }
 
-/// Where `text`'s first word starts, as send reads the prompt: past spaces, line breaks and the
-/// attachments placed in it (U+FFFC, an id, U+FFFC), which send takes out.
+/// Where `text`'s first word starts as send reads it: past spaces, line breaks and attachments (U+FFFC, an id, U+FFFC), which send removes.
 export function promptStart(text: string): number {
   let at = 0;
   while (at < text.length) {
@@ -281,11 +261,7 @@ export function promptStart(text: string): number {
   return at;
 }
 
-/// The prompt as sent: each `/name` in a command position outside code that names a Codex skill
-/// without its `$` is written `/$name`, as codex-acp needs. Only the prompt's first word can be
-/// another command's: where a command also has the name without `$`, that word is the command's
-/// unless the person picked the skill in this draft (`picked`, by shown name). Further on, only a
-/// skill is read, so it always gets its `$`. Every other character stays.
+/// The prompt as sent: each `/name` in a command position outside code that names a Codex skill without its `$` becomes `/$name`, as codex-acp needs. Only the first word can be another command's: if a command shares the name, that word is the command's unless the skill was picked in this draft (`picked`, by shown name). Later words only read skills, so they always get `$`.
 export function withSkillDollars(
   text: string,
   commands: readonly SlashCommand[] | SkillCatalog | undefined,
@@ -301,9 +277,7 @@ export function withSkillDollars(
   );
 }
 
-/// A sent prompt as the person reads it: each `/$name` outside code that names a Codex skill of the
-/// list reads `/name`, as it was typed (`withSkillDollars` wrote the `$`). For display, copy and
-/// putting the prompt back in a field only; the stored and sent text keep the `$`.
+/// A sent prompt as the person reads it: each `/$name` outside code naming a listed Codex skill becomes `/name` (`withSkillDollars` added the `$`). For display, copy and refilling a field only; stored and sent text keep the `$`.
 export function withoutSkillDollars(
   text: string,
   commands: readonly SlashCommand[] | SkillCatalog | undefined,
@@ -316,9 +290,7 @@ export function withoutSkillDollars(
   );
 }
 
-/// The Codex skills a sent prompt names as `/$name` (outside code, in the list), by shown name: put
-/// back in an editor without its `$`, the prompt goes out with them again even where a command
-/// shares the name (`withSkillDollars` `picked`).
+/// The Codex skills a sent prompt names as `/$name` (outside code, listed), by shown name: refilled into an editor without `$`, the prompt still goes out with them even where a command shares the name (`withSkillDollars` `picked`).
 export function pickedSkillsOf(
   text: string,
   commands: readonly SlashCommand[] | SkillCatalog | undefined,
@@ -333,18 +305,14 @@ export function pickedSkillsOf(
   return picked;
 }
 
-/// Whether `command` is the harness's own `/fast` (Claude Code lists it as "Toggle fast mode"). The
-/// `/` menu draws it as ChatGPT does (Leo 2026-10-22): the bolt, the plain name Fast, and what
-/// picking it does in the chat's current state (fastModeState).
+/// Whether `command` is the harness's own `/fast` (Claude Code: "Toggle fast mode"). The menu draws it as ChatGPT does (Leo 2026-10-22): the bolt, the name Fast, and what a pick does in the chat's current state (fastModeState).
 export function isFastCommand(command: SlashCommand): boolean {
   return (command.source ?? "agent") === "agent" && command.name.toLowerCase() === "fast";
 }
 
 type FastOption = { id: string; name?: string; currentValue?: string; options: { value: string }[] };
 
-/// The chat's fast mode, from its config options as the model menu reads them (ComposerPickers.tsx):
-/// Claude Code's `fast-mode`, or an option named for it. Undefined when the session reports none or
-/// no current value.
+/// The chat's fast mode from its config options, as the model menu reads them (ComposerPickers.tsx): Claude Code's `fast-mode` or an option named for it. Undefined when absent or without a current value.
 export function fastModeState(options: readonly FastOption[] | undefined): "on" | "off" | undefined {
   const option = options?.find((entry) => entry.id === "fast-mode" || /fast[ _-]?mode/i.test(entry.name ?? ""));
   if (!option || option.currentValue === undefined) return undefined;
@@ -353,72 +321,73 @@ export function fastModeState(options: readonly FastOption[] | undefined): "on" 
   return option.currentValue === off ? "off" : "on";
 }
 
-/// The `/word` the caret ends: `query` is what follows the `/`, `length` counts from the `/` to the
-/// caret, and `leading` says the word starts the prompt as send reads it (attachments placed
-/// before it and blank lines or spaces do not count: send takes them out and trims).
-export type SlashTrigger = { query: string; length: number; leading: boolean };
+/// The `/word` the caret ends: `query` follows the `/`, `length` counts from the `/` to the caret, `leading` says the word starts the prompt as send reads it (leading attachments, blank lines and spaces are removed or trimmed).
+export type SlashTrigger = { query: string; length: number; leading: boolean; mark?: "$" };
 
-/// Longer words are never commands; the trigger and the token colour read no further back.
+/// Longer words are never commands; the trigger and token colour read no further back.
 export const SLASH_WORD_MAX = 256;
 
-/// What ends a command word: whitespace (a line break too) or an attachment placed in the text,
-/// which the editor reads as U+FFFC.
+/// What ends a command word: whitespace (line break too) or an attachment, which the editor reads as U+FFFC.
 export const isSlashBoundary = (char: string | undefined) => char === "\uFFFC" || (!!char && /\s/.test(char));
 
-/// The `/word` ending at the caret, from `before`, the text before the caret in its block (only its
-/// last SLASH_WORD_MAX + 1 characters are read), or undefined. The `/` starts the block or follows
-/// whitespace: one inside a word or a path (`src/app`, `http://x/y`) opens nothing. `lead`: where in
-/// `before` the prompt's first word starts (composer/slashTokens.ts promptLead), undefined when not
-/// in it. Mid-prompt a second `/` makes the word a path (`/usr/local`), not a command.
+/// The `/word` ending at the caret, from `before` (text before the caret in its block; only the last SLASH_WORD_MAX + 1 characters are read), or undefined. The `/` must start the block or follow whitespace: `src/app`, `http://x/y` open nothing. `lead`: where the prompt's first word starts in `before` (composer/slashTokens.ts promptLead), undefined if not in it. Mid-prompt a second `/` makes a path (`/usr/local`).
+/// A `$word` (Codex's skill mark, Lucas 2026-11-21: "a lot of codex people are used to that") opens the same menu anywhere, with only text rows; never leading, so `$5` offers nothing.
 export function slashTrigger(before: string, lead: number | undefined): SlashTrigger | undefined {
   let start = before.length;
   const floor = Math.max(0, before.length - SLASH_WORD_MAX - 1);
   while (start > floor && !isSlashBoundary(before[start - 1])) start--;
-  // A word that fills the whole window is longer than any command.
-  if (before[start] !== "/" || before.length - start > SLASH_WORD_MAX) return undefined;
+  // A word filling the whole window is longer than any command.
+  const mark = before[start];
+  if ((mark !== "/" && mark !== "$") || before.length - start > SLASH_WORD_MAX) return undefined;
   const query = before.slice(start + 1);
+  if (mark === "$")
+    return query.includes("$") ? undefined : { query, length: query.length + 1, leading: false, mark: "$" };
   const leading = start === lead;
   if (!leading && query.includes("/")) return undefined;
   return { query, length: query.length + 1, leading };
 }
 
-/// Whether the agent reads `command` wherever it sits in the prompt: a skill or a prompt. Claude
-/// Code and Codex run their built-in commands (`/compact`, `/init`, `/review`) only from the prompt's
-/// start, and cmux runs its own only there (Composer `send`). acpmux tags Claude's skills and
-/// codex-acp names Codex's `$name` (commandsFromUpdate), so an untagged command of the agent's is a
-/// built-in or a command that runs only at the start; for another harness the list cannot tell a
-/// skill from a built-in. So every untagged command stays start-of-prompt only.
+/// Whether the agent reads `command` anywhere in the prompt: a skill or prompt. Claude Code and Codex run built-ins (`/compact`, `/init`, `/review`) only at the prompt's start, and cmux runs its own only there (Composer `send`). acpmux tags Claude's skills and codex-acp names Codex's `$name` (commandsFromUpdate); for other harnesses the list can't tell a skill from a built-in, so every untagged command stays start-only.
 export const goesAsText = (command: SlashCommand) => command.source === "skill" || command.source === "prompt";
 
-/// The menu's rows for `trigger`: every command at the prompt's start, the ones that go as text
-/// (and an extension's, which write their text) mid-prompt.
+/// The menu's order (Lucas 2026-11-25): skills and prompts first, A to Z by shown name, then other commands in their own order.
+export function skillsFirst(commands: readonly SlashCommand[]): SlashCommand[] {
+  const skills = commands.filter((command) => command.source === "skill" || command.source === "prompt");
+  if (skills.length === 0) return [...commands];
+  const byName = intl.Collator(undefined, { sensitivity: "base", numeric: true });
+  skills.sort((a, b) => byName.compare(shownName(a), shownName(b)));
+  return [...skills, ...commands.filter((command) => command.source !== "skill" && command.source !== "prompt")];
+}
+
+/// The menu's rows for `trigger`: every command at the prompt's start; mid-prompt, those that go as text (and extension commands, which write text).
 export function slashMatches(commands: readonly SlashCommand[], trigger: SlashTrigger): SlashMatch[] {
   return trigger.leading
     ? matchCommands([...commands], trigger.query)
     : matchCommands(
-        commands.filter((command) => goesAsText(command) || insertsText(command)),
+        commands.filter((command) => goesAsText(command) || insertsText(command) || command.source === "saved"),
         trigger.query,
         false,
       );
 }
 
-/// Whether Return picks `match`, the menu's highlighted row, for `query` (the typed word without its
-/// `/`): when the row was chosen with the arrows (`arrowed`), or when the typed word begins the row's
-/// name, unless it is that name in full and the command takes no arguments (Return then sends it).
-/// Otherwise Return does what it does with no menu: a path or a word that only resembles a command
-/// (`look in /dev`) is never rewritten. The chat and New Tab both decide by this.
-export function returnPicks(match: SlashMatch | undefined, query: string, arrowed: boolean): boolean {
+/// Whether Return picks `match`, the highlighted row, for `query` (typed word without `/`). A listed row is always highlighted and Return takes it as Tab does (Leo, 2026-11-20: "i click enter and it should do it"); Esc closes the list leaving the word. Only the full name of a command taking no arguments is sent as typed: Return runs it. A `$word` (`mark` "$") is picked only once the arrows chose it (`arrowed`). Chat and New Tab both use this.
+export function returnPicks(
+  match: SlashMatch | undefined,
+  query: string,
+  arrowed = false,
+  mark?: SlashTrigger["mark"],
+): boolean {
   if (!match) return false;
+  // A `$word` is often a price or shell variable (`$5`, `echo $BROWSER`): Return picks only after the arrows chose a row (Tab still picks); else it's text.
+  if (mark === "$") return arrowed;
   const name = shownName(match.command);
   const typed = query.replace(/^\$/, "");
-  // An extension's command is only its text: Return on its whole name writes the text, never sends it.
-  if (insertsText(match.command) && name === typed) return true;
-  if (name === typed && (!match.command.hint || match.command.source === "cmux")) return false;
-  return arrowed || name.toLowerCase().startsWith(typed.toLowerCase());
+  // An extension's command is only text: Return on its full name writes the text, never sends. A saved prompt typed in full is picked too.
+  if ((insertsText(match.command) || match.command.source === "saved") && name === typed) return true;
+  return !(name === typed && (!match.command.hint || match.command.source === "cmux"));
 }
 
-/// The names a `/name` word is a command by: `anywhere` mid-prompt, `leading` at the prompt's start.
-/// `descriptions`: each skill's and prompt's description by name, which its word shows on hover.
+/// The names a `/name` word is a command by: `anywhere` mid-prompt, `leading` at the prompt's start. `descriptions`: each skill's and prompt's description by name, shown on hover.
 export type SlashNames = {
   leading: ReadonlySet<string>;
   anywhere: ReadonlySet<string>;
@@ -426,9 +395,9 @@ export type SlashNames = {
 };
 
 export function slashNames(commands: readonly SlashCommand[] | undefined): SlashNames {
-  // An extension's command never stays in the prompt as `/name` (its pick writes its text): no blue.
+  // An extension's command never stays as `/name` (its pick writes text): no blue.
   const list = (commands ?? []).filter((command) => !insertsText(command));
-  // A `$` skill by the name the prompt shows (`/emil-color`) and by its own (`/$emil-color`).
+  // A `$` skill by its shown name (`/emil-color`) and its own (`/$emil-color`).
   const names = (each: readonly SlashCommand[]) => each.flatMap((command) => [command.name, shownName(command)]);
   const descriptions = new Map<string, string>();
   for (const command of list.filter(goesAsText)) {
@@ -440,8 +409,7 @@ export function slashNames(commands: readonly SlashCommand[] | undefined): Slash
   return { leading: new Set(names(list)), anywhere: new Set(names(list.filter(goesAsText))), descriptions };
 }
 
-/// `slashNames` kept while the list's names and kinds are the same: a chat's snapshot rebuilds its
-/// list on every update, and the prompt recolours only when the names change.
+/// `slashNames` kept while the list's names and kinds are unchanged: a chat snapshot rebuilds the list on every update, and the prompt recolours only when names change.
 export function useSlashNames(commands: readonly SlashCommand[] | undefined): SlashNames {
   const key = (commands ?? [])
     .map(
@@ -454,10 +422,16 @@ export function useSlashNames(commands: readonly SlashCommand[] | undefined): Sl
   return kept.current.names;
 }
 
-/// The command words in `text`, one text block: each `/name` that starts the block or follows a
-/// boundary and runs to the next, whose name `names` allows there. `lead`: where the prompt's first
-/// word starts in `text`, where every command counts. `from`/`to` limit the scan to the words
-/// touching that span; a word cut by the text's start or end (`cutStart`/`cutEnd`) is not read.
+/// Whether `text` uses a command the field draws blue (`slashTokens`): its first word by any command's name, a skill or saved prompt anywhere outside code.
+export function usesCommand(text: string, names: SlashNames): boolean {
+  if (!names.leading.size) return false;
+  const lead = promptStart(text);
+  return commandWords(text).some(
+    ({ start, word }) => names.anywhere.has(word) || (start === lead && names.leading.has(word)),
+  );
+}
+
+/// The command words in one text block: each `/name` starting the block or following a boundary, whose name `names` allows there. `lead`: where the prompt's first word starts in `text`, where every command counts. `from`/`to` limit the scan to words touching that span; a word cut by the text's start or end (`cutStart`/`cutEnd`) is skipped.
 export function slashTokens(
   text: string,
   names: SlashNames,
@@ -491,13 +465,7 @@ export function slashTokens(
   return { from: left, to: right, tokens };
 }
 
-/// Commands matching `query`, best first: a name prefix, then a word start
-/// inside the name, then any in-order subsequence; ties keep the agent's order. Names are read as
-/// the menu shows them (`shownName`, a Codex skill without its `$`), and the ranges index that name;
-/// a `$` typed first is skipped too.
-/// The name typed in full ranks first (`/emil` lists `emil` above `emil-color`). `scattered` false
-/// leaves out the in-order subsequences: mid-prompt, `/dev` or `/s` is far more often a path or a
-/// word than a command spelled in scattered letters.
+/// Commands matching `query`, best first: name prefix, then word start inside the name, then in-order subsequence; ties keep the agent's order. Names are as shown (`shownName`), ranges index that name, and a leading `$` is skipped. The full name typed ranks first (`/emil` lists `emil` above `emil-color`). `scattered` false drops subsequences: mid-prompt, `/dev` or `/s` is usually a path or word.
 export function matchCommands(commands: SlashCommand[], query: string, scattered = true): SlashMatch[] {
   const needle = query.replace(/^\$/, "").toLowerCase();
   const scored: { match: SlashMatch; score: number; index: number }[] = [];
@@ -514,8 +482,7 @@ export function matchCommands(commands: SlashCommand[], query: string, scattered
   return scored.sort((a, b) => a.score - b.score || a.index - b.index).map((entry) => entry.match);
 }
 
-/// Where `needle` starts a word of `name` after a `-`, `_`, `:`, `.` or `$`
-/// (some agents list skills as `$name`), or -1.
+/// Where `needle` starts a word of `name` after `-`, `_`, `:`, `.` or `$` (some agents list `$name`), or -1.
 function wordStart(name: string, needle: string): number {
   for (let at = name.indexOf(needle, 1); at > 0; at = name.indexOf(needle, at + 1)) {
     if ("-_:.$".includes(name[at - 1])) return at;
@@ -538,12 +505,7 @@ function subsequence(name: string, needle: string): [number, number][] | undefin
   return ranges;
 }
 
-/// What picking `name` writes over `trigger`'s `/word`: `back` characters before the caret and
-/// `forward` after it (the rest of the word and one space or tab) become `text`, `/name `. What
-/// came before and after stays; a line break or attachment after the word is kept. `cut`: `after`
-/// stops short of the block's end. A rest of the word that runs past it is left whole, never cut
-/// (nor split between the halves of a surrogate pair). With `insert` (an extension's command) the
-/// word becomes that text as it is, and the space after the word stays.
+/// What picking `name` writes over `trigger`'s `/word`: `back` characters before the caret and `forward` after it (rest of the word plus one space or tab) become `text`, `/name `. Surroundings stay; a line break or attachment after the word is kept. `cut`: `after` stops short of the block's end; a word rest running past it is left whole (never split a surrogate pair). With `insert` (an extension's command) the word becomes that text and the following space stays.
 export function commandSplice(
   after: string,
   trigger: SlashTrigger,
@@ -553,13 +515,14 @@ export function commandSplice(
 ): { back: number; forward: number; text: string } {
   const word = /^[^\s\uFFFC]*/.exec(after)?.[0] ?? "";
   if (word.length === after.length && cut) return { back: trigger.length, forward: 0, text: insert ?? `/${name} ` };
-  if (insert !== undefined) return { back: trigger.length, forward: word.length, text: insert };
+  // A row with its own `insert` text (e.g. `@browser-use `) keeps trailing punctuation (`/brow|.` keeps the period).
+  if (insert !== undefined)
+    return { back: trigger.length, forward: word.replace(/[.,;:!?)\]"'\u201D\u2019]+$/, "").length, text: insert };
   const forward = word.length + (/^[ \t]/.test(after.slice(word.length)) ? 1 : 0);
   return { back: trigger.length, forward, text: `/${name} ` };
 }
 
-/// The prompt after picking `command` with no editor to edit in place: `/name ` replacing a
-/// leading `/word`, or an extension's text.
+/// Prompt after picking `command` with no editor: `/name ` replacing a leading `/word`, or its insert text.
 export function applyCommand(text: string, caret: number, command: SlashCommand): { text: string; caret: number } {
   if (insertsText(command)) {
     const rest = text.slice(caret).replace(/^\S*/, "");

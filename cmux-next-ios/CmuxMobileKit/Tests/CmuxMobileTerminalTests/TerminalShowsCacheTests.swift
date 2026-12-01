@@ -36,6 +36,75 @@ import UIKit
         #expect(TerminalConnectingView.content(hasLastFrame: true, showsPlaceholder: false) == .lastFrame)
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: true) == .skeleton)
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false) == .nothing)
+        // The Mac's pushed screen text stands in for the skeleton, never over a frame or live rows.
+        #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: true, hasScreenText: true) == .screenText)
+        #expect(TerminalConnectingView.content(hasLastFrame: true, showsPlaceholder: true, hasScreenText: true) == .lastFrame)
+        #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false, hasScreenText: true) == .nothing)
+    }
+
+    /// A page waiting on its Mac draws its own last frame (a Ghostty render in the Mac's theme, font
+    /// and grid), never the Mac's plain screen text over it. #56636 handed the cover no frame whenever
+    /// that text existed, and Leo's TestFlight showed it (2026-11-30: "this is still the fucked up
+    /// version of the terminal though"): uncolored rows in the system monospaced face.
+    @Test func thePageDrawsItsOwnFrameNotTheMacsPlainText() {
+        let frame = Self.frame()
+        let given = TerminalTabPage.coverFrame(coldFrame: frame, screenText: "$ ls\nREADME.md")
+        #expect(given === frame)
+        #expect(TerminalConnectingView.content(hasLastFrame: given != nil, showsPlaceholder: true, hasScreenText: true) == .lastFrame)
+        // With no frame of its own, the text stands in.
+        #expect(TerminalTabPage.coverFrame(coldFrame: nil, screenText: "$ ls") == nil)
+    }
+
+    /// The text that stands in for a page with no frame draws in the Mac's terminal foreground and
+    /// font, as the Ghostty surface does, not in fixed white system monospace.
+    @Test func theStandInTextTakesTheMacsThemeAndFont() throws {
+        var theme = try #require(CmuxMobileTerminalTheme(lines: ["background = #1a1b26", "foreground = #c0caf5"]))
+        theme.fontFamily = "Menlo"
+        let style = TerminalCardScreenText.style(theme)
+        #expect(style.foreground == theme.foregroundColor)
+        #expect(style.fontFamily == "Menlo")
+        theme.fontFamily = "No Such Font Family"
+        #expect(TerminalCardScreenText.style(theme).fontFamily == nil)
+        #expect(TerminalCardScreenText.style(nil).fontFamily == nil)
+    }
+
+    /// The link's own line (a network that blocks it) is the stalled panel's reason, over the
+    /// generic words; "Offline" alone adds nothing to the title.
+    @Test func theStalledPanelPrefersTheLinksOwnLine() {
+        #expect(TerminalLoadStalledPanel.notice(.offline(mac: "Mac Studio"), linkStatus: "This network blocks the connection")?.detail
+            == "This network blocks the connection")
+        #expect(TerminalLoadStalledPanel.notice(.offline(mac: "Mac Studio"), linkStatus: "Offline")?.detail
+            == "The terminal opens when it is back.")
+        #expect(TerminalLoadStalledPanel.notice(.failed(message: "x"), linkStatus: "Blocked")?.detail == "Blocked")
+        #expect(TerminalLoadStalledPanel.notice(.reattaching(mac: "Mac Studio"), linkStatus: "Blocked")?.detail == "Trying again.")
+    }
+
+    /// The offline subtitle says how old the saved copy is, and only when the page shows one.
+    @Test func theOfflineLineSaysHowOldTheSavedCopyIs() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let model = makeModel()
+        #expect(model.savedCopyAgePhrase(since: now.addingTimeInterval(-20), now: now) == "updated just now")
+        #expect(model.savedCopyAgePhrase(since: now.addingTimeInterval(-185), now: now) == "updated 3 min ago")
+        #expect(model.savedCopyAgePhrase(since: now.addingTimeInterval(-7300), now: now) == "updated 2 h ago")
+        #expect(model.offlineSubtitle(nil) == nil)
+        // Nothing of the Mac's on the page: no age to tell.
+        model.restoreSavedAt(now.addingTimeInterval(-185))
+        #expect(model.offlineSubtitle("Mac offline", now: now) == "Mac offline")
+        model.restoreLastFrame(Self.frame())
+        #expect(model.offlineSubtitle("Mac offline", now: now) == "Mac offline · updated 3 min ago")
+        // An older date never replaces a newer one.
+        model.restoreSavedAt(now.addingTimeInterval(-9000))
+        #expect(model.offlineSubtitle("Mac offline", now: now) == "Mac offline · updated 3 min ago")
+    }
+
+    /// A cover with no kept frame ends at the composer's top, never under the composer bar
+    /// (iOS regression row 20, Aziz 2026-11-26: "the loading terminal placeholder shouldnt leak
+    /// under the composer bar").
+    @Test func theCoverEndsAtTheComposersTop() {
+        #expect(TerminalConnectingView.coverBottom(height: 800, rowsLift: 120) == 680)
+        #expect(TerminalConnectingView.coverBottom(height: 800, rowsLift: nil) == 800)
+        #expect(TerminalConnectingView.coverBottom(height: 800, rowsLift: -5) == 800)
+        #expect(TerminalConnectingView.coverBottom(height: 100, rowsLift: 300) == 0)
     }
 
     /// Connection changes keep the cached frame (only drawn live rows replace it).
@@ -55,11 +124,12 @@ import UIKit
         quiet.ingest(.connection(.reattaching(mac: "Mac Studio")))
         #expect(quiet.connectionLine == nil, "nothing for the first 10 s")
 
-        let model = makeModel(delay: .milliseconds(60))
+        // A gate already past its bound shows at once, on this actor: no timer to race a loaded
+        // main actor (CI ran a 60 ms gate past a 5 s wait while other suites drew frames).
+        let model = makeModel(delay: .zero)
         model.ingest(.connection(.attached))
         model.ingest(.connection(.reattaching(mac: "Mac Studio")))
-        #expect(model.connectionLine == nil)
-        for _ in 0..<200 where model.connectionLine == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.quietStatus.isShown)
         #expect(model.connectionLine == "Reconnecting to Mac Studio…")
         // Retries keep the first instant; a failure after them reads plainly.
         model.ingest(.connection(.failed(message: "daemon channel closed")))
