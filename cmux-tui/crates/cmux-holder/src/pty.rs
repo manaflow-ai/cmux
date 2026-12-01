@@ -99,6 +99,30 @@ pub fn spawn(request: &SpawnRequest, open_file_limit: Option<u64>) -> io::Result
 }
 
 /// The child could not enter its directory.
+/// The errnos of a PTY open that mean the machine has no PTY (or descriptor) to give until one
+/// is released, as cmux-pty's `is_capacity_exhaustion` classes them.
+pub(crate) const NO_FREE_PTY: [i32; 5] = [libc::ENXIO, libc::ENOSPC, libc::EMFILE, libc::ENFILE, libc::EAGAIN];
+
+/// A spawn that found no free PTY ([`NO_FREE_PTY`]): the holder answers it with
+/// `error_code::NO_PTY`, so the daemon frees PTYs (its reclaim) instead of reading one more
+/// launch failure. A bare string lost the class, and the daemon never reclaimed: the
+/// infinite-tabs bench was refused every workspace past 255 for 11 minutes.
+#[derive(Debug)]
+pub struct NoFreePty(pub String);
+
+impl std::fmt::Display for NoFreePty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoFreePty {}
+
+/// Whether `error` is a spawn that found no free PTY ([`NoFreePty`]).
+pub fn is_no_free_pty(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<NoFreePty>())
+}
+
 /// The errnos a PTY open gets back for a moment when many opens land at once
 /// (a restore of every kept terminal, a seed of 120 workspaces): ENXIO and
 /// EAGAIN, and -6, XNU's `EREDRIVEOPEN` ("drive this open again"), which
@@ -145,10 +169,11 @@ fn open_pty(
             second_tries += 1;
             continue;
         }
-        return Err(io::Error::new(
-            error.kind(),
-            format!("open a PTY: {error}, {} tries ({})", second_tries + 1, pty_table()),
-        ));
+        let message = format!("open a PTY: {error}, {} tries ({})", second_tries + 1, pty_table());
+        if NO_FREE_PTY.contains(&code) {
+            return Err(io::Error::new(error.kind(), NoFreePty(message)));
+        }
+        return Err(io::Error::new(error.kind(), message));
     }
 }
 

@@ -83,14 +83,42 @@ struct State {
 }
 
 /// A SPAWN that started no terminal: the holder refused it (its ERROR
-/// answer), or the link was already lost before it went out.
+/// answer, with its code; 0 when none came), or the link was already lost
+/// before it went out.
 #[derive(Debug)]
-struct NotStarted(String);
+struct NotStarted(String, u16);
 
 impl std::fmt::Display for NotStarted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// Whether a [`HolderLink::spawn`] failed because the machine had no free PTY: the holder's
+/// `NO_PTY` refusal, or an older holder's `SPAWN_FAILED` whose message is its PTY open failing
+/// with a capacity errno ("open a PTY: Device not configured (os error 6), 11 tries (527 PTYs
+/// open of 511)"). The daemon's PTY reclaim runs at once on it.
+pub fn spawn_refused_for_no_pty(error: &io::Error) -> bool {
+    let Some(NotStarted(message, code)) =
+        error.get_ref().and_then(|inner| inner.downcast_ref::<NotStarted>())
+    else {
+        return false;
+    };
+    *code == crate::holder::error_code::NO_PTY
+        || (*code == crate::holder::error_code::SPAWN_FAILED && legacy_no_pty_message(message))
+}
+
+/// An older holder's PTY open failure with a capacity errno ([`crate::pty::NO_FREE_PTY`]).
+fn legacy_no_pty_message(message: &str) -> bool {
+    let Some(rest) = message.strip_prefix("open a PTY: ") else { return false };
+    let Some(errno) = rest
+        .split_once("(os error ")
+        .and_then(|(_, tail)| tail.split_once(')'))
+        .and_then(|(digits, _)| digits.parse::<i32>().ok())
+    else {
+        return false;
+    };
+    crate::pty::NO_FREE_PTY.contains(&errno)
 }
 
 impl std::error::Error for NotStarted {}
@@ -254,7 +282,7 @@ impl HolderLink {
             if !state.open {
                 return Err(io::Error::new(
                     io::ErrorKind::BrokenPipe,
-                    NotStarted("holder link lost".to_string()),
+                    NotStarted("holder link lost".to_string(), 0),
                 ));
             }
             state.sinks.insert(chan, sink);
@@ -565,7 +593,7 @@ fn read_loop(
                             acked.remove(&chan);
                         }
                         if let Some(waiter) = waiter {
-                            let _ = waiter.try_send(Err(io::Error::other(NotStarted(message))));
+                            let _ = waiter.try_send(Err(io::Error::other(NotStarted(message, code))));
                         } else {
                             if let Some(adoption) = adoption {
                                 let _ = adoption.try_send(Err(io::Error::other(message.clone())));

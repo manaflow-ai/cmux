@@ -1207,8 +1207,12 @@ pub fn start_terminal_reaper(mux: &Arc<Mux>) -> std::io::Result<TerminalReaper> 
             // Never hold the mux across the wait: the thread must not keep
             // the mux alive after its other owners are gone.
             drop(mux);
-            let wait =
-                schedule.next_deadline().map(|at| at.saturating_duration_since(Instant::now()));
+            // PTYs still low: the reclaim looks again on its own (`ReclaimClock::retry_at`).
+            let wait = [schedule.next_deadline(), reclaim.retry_at()]
+                .into_iter()
+                .flatten()
+                .min()
+                .map(|at| at.saturating_duration_since(Instant::now()));
             let event = match wait {
                 Some(wait) => thread_events.recv_timeout(wait),
                 None => thread_events.recv().map_err(|_| RecvTimeoutError::Disconnected),

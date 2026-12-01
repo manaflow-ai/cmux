@@ -53,6 +53,9 @@ pub(crate) const PTY_FLOOR: usize = 16;
 pub(crate) const RECLAIM_MIN_IDLE_AT_LIMIT: Duration = Duration::from_secs(60);
 /// The most often the headroom is read when nothing failed.
 pub(crate) const RECLAIM_CHECK_EVERY: Duration = Duration::from_secs(2);
+/// While PTYs stay low after a pass that could not free enough, the reaper reads them again
+/// this often even when no terminal event wakes it: a shell may pass its idle floor meanwhile.
+pub(crate) const RECLAIM_RETRY_WHILE_LOW: Duration = Duration::from_secs(5);
 
 /// One terminal as a reclaim pass, `park-tabs` and the freeing timer see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,6 +230,12 @@ pub(crate) fn is_pty_exhaustion(error: &anyhow::Error) -> bool {
             || cause
                 .downcast_ref::<cmux_pty::PtyOpenError>()
                 .is_some_and(cmux_pty::PtyOpenError::is_capacity_exhausted)
+            // The holder's refusal of a SPAWN that found no free PTY: a terminal the holder
+            // runs (every new shell on the Mac) failed this way, and read as any other launch
+            // failure the reclaim never ran.
+            || cause
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(cmux_holder::link::spawn_refused_for_no_pty)
     })
 }
 
@@ -235,9 +244,34 @@ pub(crate) fn is_pty_exhaustion(error: &anyhow::Error) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct ReclaimClock {
     last_check: Option<Instant>,
+    /// Set while PTYs stay low after a pass that freed too few: when the reaper looks again
+    /// with no event ([`RECLAIM_RETRY_WHILE_LOW`]).
+    retry_at: Option<Instant>,
 }
 
 impl ReclaimClock {
+    /// When the reaper thread must run the next pass on its own (PTYs still low); `None`:
+    /// only an event wakes it.
+    pub(crate) fn retry_at(&self) -> Option<Instant> {
+        self.retry_at
+    }
+
+    /// Whether the last pass already found PTYs low and too few shells to park (its
+    /// diagnostic is said once per low spell).
+    fn still_low(&self) -> bool {
+        self.retry_at.is_some()
+    }
+
+    /// The pass found PTYs low and could not free enough at `now`: look again soon.
+    fn low(&mut self, now: Instant) {
+        self.retry_at = Some(now + RECLAIM_RETRY_WHILE_LOW);
+    }
+
+    /// The pass found enough PTYs free (or freed them).
+    fn settled(&mut self) {
+        self.retry_at = None;
+    }
+
     /// Whether a pass is due at `now`.
     pub(crate) fn due(&mut self, now: Instant, forced: bool) -> bool {
         let due = forced
@@ -272,12 +306,17 @@ impl Mux {
         held: &HashSet<String>,
     ) -> Vec<SurfaceId> {
         let forced = self.pty_reclaim_forced.swap(false, Ordering::AcqRel);
-        if !clock.due(Instant::now(), forced) {
+        let started = Instant::now();
+        if !clock.due(started, forced) {
             return Vec::new();
         }
-        let Some((used, max)) = current_pty_usage() else { return Vec::new() };
+        let Some((used, max)) = current_pty_usage() else {
+            clock.settled();
+            return Vec::new();
+        };
         let want = reclaim_need(used, max);
         if want == 0 {
+            clock.settled();
             return Vec::new();
         }
         // Closed tabs' terminals waiting out the reap grace go first: no tab shows them, and a
@@ -286,6 +325,7 @@ impl Mux {
         let ended = self.end_unplaced_terminals_for_ptys(want, held);
         let want = want.saturating_sub(ended);
         if want == 0 {
+            clock.settled();
             eprintln!(
                 "cmux-tui: PTYs low ({used} of {max} in use): ended {ended} closed tabs' terminals"
             );
@@ -299,11 +339,24 @@ impl Mux {
         read_children(&mut candidates);
         let at_limit = forced || max.saturating_sub(used) < PTY_FLOOR;
         let surfaces = pick_reclaim(&candidates, now_ms, want, at_limit);
+        // Fewer than wanted: PTYs stay low, so the reaper looks again on its own. A burst of new
+        // workspaces ran out with every shell under the minute floor; no event came after it,
+        // and the reaper slept while each new workspace was refused (the infinite-tabs bench,
+        // 527 PTYs open of 511 for 11 minutes).
+        let short = surfaces.len() < want;
         if surfaces.is_empty() {
-            self.report_internal_diagnostic(format!(
-                "PTYs low ({used} of {max} in use) and no idle shell can be parked"
-            ));
+            if !clock.still_low() {
+                self.report_internal_diagnostic(format!(
+                    "PTYs low ({used} of {max} in use) and no idle shell can be parked"
+                ));
+            }
+            clock.low(started);
             return Vec::new();
+        }
+        if short {
+            clock.low(started);
+        } else {
+            clock.settled();
         }
         match self.park_terminal_tabs(&surfaces) {
             Ok(parked) => {
