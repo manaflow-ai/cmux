@@ -73,7 +73,8 @@ nonisolated struct AgentPaneCloudStartOptions: Equatable {
     var size: CloudChatSize?
     var snapshot: String?
     var envVars: [AgentPaneCloudStartEnvVar] = []
-    var mcpServers: [String] = []
+    /// Nil: not chosen (every server, as before). Empty: none (the chat gets no hosted MCP server).
+    var mcpServers: [String]?
 
     static let mcpServerLimit = 64
 

@@ -370,9 +370,10 @@ struct PlanRequest {
     #[serde(default)]
     env_vars: Vec<PlanEnvVar>,
     /// The composer's Cloud options: hosted MCP server ids (`/v1/mcp-servers`) for the chat. Accepted and checked
-    /// here; wiring them into the chat's agent is the MCP work's hook ([`PlanRequest::cloud_options`]).
+    /// here; wiring them into the chat's agent is the MCP work's hook ([`PlanRequest::cloud_options`]). Absent: not
+    /// chosen (every server); `[]`: none, kept distinct.
     #[serde(default)]
-    mcp_servers: Vec<String>,
+    mcp_servers: Option<Vec<String>>,
 }
 
 /// One `env_vars` entry of a plan request: a `value` or a `secret_ref` (a vault item name), never both.
@@ -398,7 +399,7 @@ pub(super) enum PlanEnvScope {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct CloudOptions {
     pub(super) env_vars: Vec<PlanEnvVar>,
-    pub(super) mcp_servers: Vec<String>,
+    pub(super) mcp_servers: Option<Vec<String>>,
 }
 
 /// A POSIX environment variable name, at most 128 bytes.
@@ -444,7 +445,8 @@ impl PlanRequest {
                 return Err(format!("{} is set twice", var.name));
             }
         }
-        if self.mcp_servers.len() > 64 || !self.mcp_servers.iter().all(|id| valid_option_id(id)) {
+        let servers = self.mcp_servers.as_deref().unwrap_or_default();
+        if servers.len() > 64 || !servers.iter().all(|id| valid_option_id(id)) {
             return Err("MCP server ids are not valid".to_owned());
         }
         Ok(CloudOptions { env_vars: self.env_vars.clone(), mcp_servers: self.mcp_servers.clone() })

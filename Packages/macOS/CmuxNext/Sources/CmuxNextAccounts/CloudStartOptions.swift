@@ -56,13 +56,13 @@ public enum CloudStartOptions {
     }
 
     /// What cmux-tui's start plan reads of the Cloud options (`PlanRequest` `env_vars`, `mcp_servers`); opaque here.
-    public static func planFields(envVars: [AgentPaneCloudStartEnvVar], mcpServers: [String]) -> [String: Any] {
+    public static func planFields(envVars: [AgentPaneCloudStartEnvVar], mcpServers: [String]?) -> [String: Any] {
         var fields: [String: Any] = [:]
         if !envVars.isEmpty { fields["env_vars"] = envVars.map(\.planEntry) }
-        if !mcpServers.isEmpty { fields["mcp_servers"] = mcpServers }
+        if let mcpServers { fields["mcp_servers"] = mcpServers } // [] is "none", never dropped as "not chosen"
         return fields
     }
 
     static let noMachine = String(localized: "cloudStart.snapshot.noMachine",
-                                  defaultValue: "Cloud didn't make a machine from that snapshot. Try again, or pick another snapshot.", bundle: .localizedModule)
+                                  defaultValue: "Cloud didn't make a machine from that snapshot. Pick another snapshot, or start on a fresh machine.", bundle: .localizedModule)
 }

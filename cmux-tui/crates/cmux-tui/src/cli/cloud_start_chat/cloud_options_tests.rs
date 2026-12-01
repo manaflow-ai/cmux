@@ -77,6 +77,19 @@ fn snapshot_restores_a_new_machine_and_starts_the_chat_there() {
 }
 
 #[test]
+fn snapshot_with_no_machine_listed_refuses_before_any_restore() {
+    let asked = request(&["--snapshot", "snap_1", "--no-focus"]);
+    let listed = ok(json!({"account": {"signed_in": true}, "loaded": true, "machines": []}));
+    let mut fake = Fake::new(vec![listed]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else {
+        panic!("expected a refusal")
+    };
+    assert_eq!(exit, 1);
+    assert_eq!(error["code"], "cloud.snapshot.no_machine");
+    assert_eq!(fake.ran.len(), 1, "no restore-machine without a context machine");
+}
+
+#[test]
 fn snapshot_never_with_another_machine_choice() {
     for other in [
         &["--target", "vm:vm-1"][..],

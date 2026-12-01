@@ -7,7 +7,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud didn't make a machine from that snapshot. Try again, or pick another snapshot."
+            "value": "Cloud didn't make a machine from that snapshot. Pick another snapshot, or start on a fresh machine."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "そのスナップショットからマシンを作成できませんでした。別のスナップショットを選ぶか、新しいマシンで開始してください。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم تُنشئ Cloud جهازًا من هذه اللقطة. اختر لقطة أخرى، أو ابدأ على جهاز جديد."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud nije napravio mašinu iz tog snimka. Odaberite drugi snimak ili počnite na novoj mašini."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud lavede ikke en maskine ud fra det snapshot. Vælg et andet snapshot, eller start på en ny maskine."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud konnte aus diesem Snapshot keine Maschine erstellen. Wähle einen anderen Snapshot oder starte auf einer neuen Maschine."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud no creó una máquina a partir de esa instantánea. Elige otra instantánea o empieza en una máquina nueva."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud n'a pas créé de machine à partir de cet instantané. Choisissez un autre instantané ou démarrez sur une nouvelle machine."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud non ha creato una macchina da quello snapshot. Scegli un altro snapshot o inizia su una macchina nuova."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud មិនបានបង្កើតម៉ាស៊ីនពីរូបថតនោះទេ។ ជ្រើសរូបថតផ្សេង ឬចាប់ផ្តើមលើម៉ាស៊ីនថ្មី។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud가 해당 스냅샷으로 머신을 만들지 못했습니다. 다른 스냅샷을 선택하거나 새 머신에서 시작하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud laget ingen maskin fra det øyeblikksbildet. Velg et annet øyeblikksbilde, eller start på en ny maskin."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud nie utworzył maszyny z tej migawki. Wybierz inną migawkę lub zacznij na nowej maszynie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O Cloud não criou uma máquina a partir desse snapshot. Escolha outro snapshot ou comece em uma máquina nova."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud не создал машину из этого снимка. Выберите другой снимок или начните на новой машине."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud ไม่ได้สร้างเครื่องจากสแนปช็อตนั้น เลือกสแนปช็อตอื่น หรือเริ่มบนเครื่องใหม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud bu anlık görüntüden bir makine oluşturmadı. Başka bir anlık görüntü seçin veya yeni bir makinede başlayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud не створив машину з цього знімка. Виберіть інший знімок або почніть на новій машині."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud không tạo được máy từ bản chụp đó. Hãy chọn bản chụp khác hoặc bắt đầu trên một máy mới."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud 未能从该快照创建机器。请选择其他快照，或在新机器上开始。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud 未能從該快照建立機器。請選擇其他快照，或在新機器上開始。"
           }
         }
       }

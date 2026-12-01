@@ -181,7 +181,8 @@ pub(in crate::cli) fn option_id(flag: &str, word: &str) -> Result<String, UsageE
 
 /// `--snapshot`: the chat's machine, a new one restored from the snapshot (`cloud restore-machine`, which asks the
 /// person first when an agent runs it); its id. The restore names any listed machine as its context, as the
-/// command asks with no Cloud workspace focused; the new machine does not depend on it.
+/// command asks with no Cloud workspace focused; the new machine does not depend on it. With no machine listed,
+/// nothing runs: `cloud.snapshot.no_machine`.
 pub(super) fn restored(
     runner: &mut dyn Runner,
     request: &Request,
@@ -198,9 +199,19 @@ pub(super) fn restored(
         .into_iter()
         .flatten()
         .find_map(|row| at(row, "machine_id").as_str().map(str::to_owned));
-    if let Some(context) = context {
-        args.extend(["--target".to_owned(), format!("machine:{context}")]);
-    }
+    // `cloud restore-machine` needs a machine as its context; with none listed, it would fail with a usage error
+    // that names no snapshot, so say what to do instead.
+    let Some(context) = context else {
+        return Err(failed(
+            "cloud.snapshot.no_machine",
+            format!(
+                "snapshot {snapshot} needs one Cloud machine on the account to restore from: start a Cloud chat or machine first, then run this again"
+            ),
+            json!({"snapshot_id": snapshot}),
+            1,
+        ));
+    };
+    args.extend(["--target".to_owned(), format!("machine:{context}")]);
     if request.no_focus {
         args.push("--no-focus".to_owned());
     }

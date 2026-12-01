@@ -35,6 +35,17 @@ struct CloudStartChatOptionsTests {
         #expect(none["mcp_servers"] == nil)
     }
 
+    /// "No MCP servers" (`[]`) reaches the plan as `[]`, never dropped into "not chosen" (every server).
+    @Test func emptyServerListIsNoneNotUnset() throws {
+        let none = try #require(AgentPaneCloudStart(params: ["task": "go", "key": UUID().uuidString, "mcpServers": [String]()]))
+        #expect(none.mcpServers == [])
+        #expect(none.hasCloudOptions)
+        let unset = try #require(AgentPaneCloudStart(params: ["task": "go", "key": UUID().uuidString]))
+        #expect(unset.mcpServers == nil)
+        #expect(CloudStartOptions.planFields(envVars: [], mcpServers: [])["mcp_servers"] as? [String] == [])
+        #expect(CloudStartOptions.planFields(envVars: [], mcpServers: nil)["mcp_servers"] == nil)
+    }
+
     @Test func snapshotRestoreIsKeyedBySend() {
         let key = UUID().uuidString
         #expect(CloudStartOptions.snapshotRestoreKey(key) == CloudStartOptions.snapshotRestoreKey(key))

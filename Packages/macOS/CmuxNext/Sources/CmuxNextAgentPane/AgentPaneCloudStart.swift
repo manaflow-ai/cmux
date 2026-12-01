@@ -29,7 +29,7 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     /// A start with Cloud options picked (size, snapshot, variables, MCP servers) never starts here first.
     public var allowsHybridStart: Bool { !cloudOnly && account == nil && !hasCloudOptions }
     /// Whether the composer's Cloud options picked anything for this start.
-    public var hasCloudOptions: Bool { requestedSize != nil || snapshot != nil || !envVars.isEmpty || !mcpServers.isEmpty }
+    public var hasCloudOptions: Bool { requestedSize != nil || snapshot != nil || !envVars.isEmpty || mcpServers != nil }
     /// The permission mode the person picked for the chat before its first send; nil: the machine's
     /// own start mode. The chat's machine applies it only when it is the caller's own (``seed(cwd:draft:)``).
     public var mode: String?
@@ -71,8 +71,8 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     /// (`env_vars`); what each scope means on the machine is cmux-tui's (`link/start_chat_cli.rs` `PlanRequest`).
     public var envVars: [AgentPaneCloudStartEnvVar] = []
     /// Hosted MCP server ids (`/v1/mcp-servers`) the Cloud options picked for this chat, carried to the start
-    /// plan as is (`mcp_servers`). Empty: the account's defaults.
-    public var mcpServers: [String] = []
+    /// plan as is (`mcp_servers`). Nil: not chosen, every server; empty: none.
+    public var mcpServers: [String]?
     /// The page's empty chat this start replaces (a new chat whose local session opened before its
     /// first send, webviews App.tsx `emptyLocalChat`): the start is taken from a pane that shows that
     /// chat, and the App closes the tab with it once the Cloud chat opens. Nil: a pane with no chat.

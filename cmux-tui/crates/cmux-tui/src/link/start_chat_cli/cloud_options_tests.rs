@@ -54,3 +54,17 @@ fn malformed_cloud_options_refuse_the_plan() {
         assert!(answer["machine"].is_null(), "{options}: {answer}");
     }
 }
+
+/// `mcp_servers: []` is "none", kept apart from an absent list ("not chosen"): it is a Cloud option of its own.
+#[test]
+fn an_empty_mcp_server_list_is_none_not_unset() {
+    let none: PlanRequest =
+        serde_json::from_value(json!({"key": key(), "account": "user-leo/", "mcp_servers": []}))
+            .unwrap();
+    let options = none.cloud_options().unwrap();
+    assert_eq!(options.mcp_servers, Some(vec![]));
+    assert_ne!(options, CloudOptions::default());
+    let unset: PlanRequest =
+        serde_json::from_value(json!({"key": key(), "account": "user-leo/"})).unwrap();
+    assert_eq!(unset.cloud_options().unwrap(), CloudOptions::default());
+}
