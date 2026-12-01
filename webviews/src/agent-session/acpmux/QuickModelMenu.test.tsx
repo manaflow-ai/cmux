@@ -484,14 +484,14 @@ test("inline effort picks a different model and its level together; model names 
     name!.click();
   });
   expect(picks.at(-1)?.id).toBe("b");
-  expect(picks.at(-1)?.effort).toBeUndefined();
+  expect(picks.at(-1)?.effort).toBe("low");
   await settle();
   await open();
   await act(async () => (await effortLevel(document, "Model A · Low"))!.click());
   expect(effortPicks).toEqual(["ultracode", "low"]);
   expect(picks.at(-1)?.id).toBe("b");
   expect(picks).toHaveLength(2);
-  expect(picks.at(-1)?.effort).toBeUndefined();
+  expect(picks.at(-1)?.effort).toBe("low");
   await settle();
   await act(async () => root!.render(<InlineHarness combined={false} />));
   await open();
@@ -1365,3 +1365,86 @@ for (const [why, routes, signIn, shown] of [
     if (shown !== "CLI login") expect(account.textContent).not.toContain("CLI login");
   });
 }
+
+test("picking a new model in the compact menu clamps thinking to the new model's nearest supported level", async () => {
+  await loadQuickModelMenu();
+  const container = installDom();
+  const picked: QuickModel[] = [];
+  function App() {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement | null>(null);
+    return (
+      <QuickModelMenu
+        open={open}
+        onOpenChange={setOpen}
+        trigger={trigger}
+        chip={{ "data-menu": "model", label: "Model", title: "Model" }}
+        onMore={() => {}}
+        menu={{
+          models: [],
+          current: "gemini-4-neon",
+          onModel: () => {},
+          effort: {
+            levels: [
+              { id: "low", name: "Low" },
+              { id: "medium", name: "Medium" },
+              { id: "high", name: "High" },
+              { id: "xhigh", name: "Extra" },
+            ],
+            current: "xhigh",
+            onPick: () => {},
+          },
+          families: {
+            list: [
+              {
+                id: "antigravity",
+                name: "Antigravity",
+                models: [
+                  {
+                    id: "gemini-4-neon",
+                    name: "Gemini 4 Neon",
+                    family: "antigravity",
+                    efforts: ["low", "medium", "high", "xhigh"],
+                    defaultEffort: "medium",
+                  },
+                  {
+                    id: "gemini-4-carbon",
+                    name: "Gemini 4 Carbon",
+                    family: "antigravity",
+                    efforts: ["low", "medium", "high"],
+                    defaultEffort: "medium",
+                  },
+                ],
+                more: [],
+              },
+            ],
+            current: "antigravity",
+            onPick: (row) => {
+              picked.push(row);
+            },
+          },
+        }}
+      >
+        Model
+      </QuickModelMenu>
+    );
+  }
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<App />);
+  });
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click();
+  });
+  await settle();
+  const rows = Array.from(document.querySelectorAll<HTMLElement>(".acpmux-quick-item"));
+  const carbon = rows.find((el) => el.textContent?.includes("Gemini 4 Carbon"));
+  expect(carbon).toBeTruthy();
+  await act(async () => {
+    carbon!.click();
+  });
+  await settle();
+  expect(picked).toHaveLength(1);
+  expect(picked[0]?.id).toBe("gemini-4-carbon");
+  expect(picked[0]?.effort).toBe("high");
+});
