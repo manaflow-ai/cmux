@@ -311,6 +311,7 @@ async fn steps(
     };
     let ((checkout, checkout_ms), staged) =
         read_while_staging(read, precopy(src, &id, daemon), args.dry_run).await;
+    let (staged, stage_steps) = staged.map_or((None, Value::Null), |(s, v)| (Some(s), v));
     let checkout = checkout?;
     // Planned with this machine's home standing for the target's: a plain folder goes as its
     // path under the home folder, which the target joins to its own.
@@ -399,6 +400,13 @@ async fn steps(
         }
     }
     prep.finish(&mut timings, [resolve_ms, checkout_ms, precopy_ms], staged.is_some());
+    // Where the pre-copy's time went (`hub/transfer_hub_precopy.rs` `stage_steps`): the hub's
+    // control legs, the target's dial back to this machine, its pages.
+    if !stage_steps.is_null()
+        && let Some(out) = timings.as_object_mut()
+    {
+        out.insert("precopySteps".into(), stage_steps);
+    }
     o.timings = Some(timings);
     o.moved = true;
     o.cwd = moved["cwd"].as_str().map(str::to_owned);
@@ -543,19 +551,20 @@ impl Timing {
 
 /// The chat's history staged on the hub target `daemon` before the freeze, when it can be; None
 /// (a whole move) on any failure, an old target included (it refuses the stage).
-async fn precopy(src: &Client, id: &str, daemon: &str) -> Option<Staged> {
+async fn precopy(src: &Client, id: &str, daemon: &str) -> Option<(Staged, Value)> {
     let status = src.request(method::MUX_STATUS, json!({})).await.ok()?;
     if !super::super::transfer::lists_precopy(&status, "/capabilities") {
         return None;
     }
     let ask = json!({"sessionId": id, "stage": {"daemon": daemon}});
     let staged = src.request("_acpmux/transfer_hub", ask).await.ok()?;
-    Some(Staged {
+    let made = Staged {
         prepare_id: field(&staged, "prepareId").as_str()?.to_owned(),
         after_seq: field(&staged, "afterSeq").as_u64()?,
         stage_id: field(&staged, "stageId").as_str()?.to_owned(),
         history_later: false,
-    })
+    };
+    Some((made, field(&staged, "stageSteps").clone()))
 }
 
 impl Moving<'_> {
