@@ -1731,7 +1731,7 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
 - `link-events` (2026-12-01, `link-events-v1`): the phone's journal of why its links ended
   (`cmux_mobile_link::link_journal`, host `link_events.rs`). The phone keeps its last 300
   link moments, each `{"seq","at_ms","kind","detail"?}`: `kind` is `launch`, `background`,
-  `foreground`, `paused` (the process did not run; `detail` says how long), `path` (a network
+  `foreground`, `screen_locked`, `screen_unlocked`, `paused` (the process did not run; `detail` says how long), `path` (a network
   path update), `dial`, `dial_failed`, `link_up` or `link_closed` (the session's first 8
   characters, how long the Mac had been quiet and the close reason, which carries an I/O
   error's errno). On each new link it sends the lines the Mac has not had, one data frame each,

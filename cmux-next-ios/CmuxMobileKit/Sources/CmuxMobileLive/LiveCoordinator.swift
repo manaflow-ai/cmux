@@ -149,6 +149,8 @@ public final class LiveCoordinator {
     @ObservationIgnored private var foregroundObserver: NSObjectProtocol?
     /// Pre-wakes the focused Mac's link as the keyboard comes up (``followKeyboard()``).
     @ObservationIgnored private var keyboardObserver: NSObjectProtocol?
+    /// Screen lock and unlock into the link journal (``followScreenLock()``).
+    @ObservationIgnored private var screenLockObservers: [NSObjectProtocol] = []
     /// The Mac whose link a call (a Chief call, voice mode) uses (`setCallMac`).
     @ObservationIgnored var callMacID: String?
     /// The hold that keeps that link out of the park, and the link it is on.
@@ -1481,6 +1483,26 @@ public final class LiveCoordinator {
         LinkController.useApplicationBackgroundTasks()
         followForegroundNotification()
         followKeyboard()
+        followScreenLock()
+    }
+
+    /// The screen locking or unlocking goes into the phone's link journal (Rust
+    /// `link_journal`, handed to the Mac on the next link), so a link that ended while the
+    /// phone was locked reads as a lock, not as leaving the app. Protected data goes away a few
+    /// seconds after a lock on a phone with a passcode.
+    func followScreenLock() {
+        #if canImport(UIKit) && canImport(CmuxMobileLinkFFI)
+        guard screenLockObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        screenLockObservers = [
+            center.addObserver(
+                forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main
+            ) { _ in recordScreenLocked(locked: true) },
+            center.addObserver(
+                forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
+            ) { _ in recordScreenLocked(locked: false) },
+        ]
+        #endif
     }
 
     /// The keyboard coming up means a key follows in a few hundred ms: wake the one link it

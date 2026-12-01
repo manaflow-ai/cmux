@@ -166,6 +166,8 @@ mod tests {
             Kind::Launch,
             Kind::Background,
             Kind::Foreground,
+            Kind::ScreenLocked,
+            Kind::ScreenUnlocked,
             Kind::Paused,
             Kind::Path,
             Kind::Dial,

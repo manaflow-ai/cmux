@@ -2191,6 +2191,15 @@ pub fn set_app_backgrounded(backgrounded: bool) {
     }
 }
 
+/// The screen locked (`true`, iOS `protectedDataWillBecomeUnavailable`) or unlocked (`false`,
+/// `protectedDataDidBecomeAvailable`): a line of the phone's link journal
+/// (`cmux_mobile_link::link_journal`), so a drop reads as a lock or as leaving the app.
+#[uniffi::export]
+pub fn record_screen_locked(locked: bool) {
+    use cmux_mobile_link::link_journal::{Kind, record};
+    record(if locked { Kind::ScreenLocked } else { Kind::ScreenUnlocked }, "");
+}
+
 /// Keep the IP literals every dialed host (TURN, STUN, signaling, API) last resolved to in the
 /// file at `path` (an Application Support file of this build's own), so a dial after a relaunch
 /// with DNS down still reaches them (`cmux_mobile_link::route_literals`). Without a call they

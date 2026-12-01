@@ -48,6 +48,10 @@ pub enum Kind {
     Background,
     /// The app came back to the foreground.
     Foreground,
+    /// The screen locked (iOS made protected data unavailable): tells a lock from leaving the app.
+    ScreenLocked,
+    /// The screen unlocked (protected data available again).
+    ScreenUnlocked,
     /// The process did not run for a while (iOS suspended it, or the phone slept): the detail
     /// says how long.
     Paused,
