@@ -160,7 +160,7 @@ fn the_tree_follows_paths_into_other_files() {
     let files: &[(&str, &str)] = &[
         (
             "lib.rs",
-            "mod a;\nmod b;\nmod c;\nmod e;\nmod g;\nuse std::sync::{LazyLock, Mutex, OnceLock};\n\
+            "mod a;\nmod b;\nmod c;\nmod e;\nuse std::sync::{LazyLock, Mutex, OnceLock};\n\
              use crate::a::Plain;\n\
              static OK_USE: Mutex<Option<Plain>> = Mutex::new(None);\n\
              static OK_PATH: LazyLock<crate::a::Plain> = LazyLock::new(Default::default);\n\
@@ -194,23 +194,6 @@ fn the_tree_follows_paths_into_other_files() {
             "mod f;\nuse f::Calm;\npub struct Holder { c: Calm }\nmod tests {\n    use super::Calm;\n}\n",
         ),
         ("e/f.rs", "pub struct Calm(u8);\n"),
-        // A hook serialized by a lock its tests module (a `#[path]` file) defines passes; one
-        // naming a lock no file of its own holds does not.
-        (
-            "g.rs",
-            "use std::sync::Mutex;\n\
-             // test-hook-allow: serialized by G_LOCK, which every test that sets it holds\n\
-             #[cfg(test)]\n\
-             static OK_TESTS_LOCK: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);\n\
-             // test-hook-allow: serialized by NO_LOCK, which every test that sets it holds\n\
-             #[cfg(test)]\n\
-             static BAD_NO_LOCK: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);\n\
-             #[cfg(test)]\n#[path = \"g_tests.rs\"]\nmod tests;\n",
-        ),
-        (
-            "g_tests.rs",
-            "static G_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());\n",
-        ),
         (
             "c/d.rs",
             "pub struct Inner(super::super::a::Hooky);\npub struct Calm(crate::a::Plain);\n",
@@ -238,7 +221,6 @@ fn the_tree_follows_paths_into_other_files() {
         ("BAD_INLINE", closure),
         ("BAD_CHILD", closure),
         ("BAD_NO_FILE", "unresolved: its type names crate::nope::X"),
-        ("BAD_NO_LOCK", "names NO_LOCK, which is no"),
     ];
     let left = unmatched(named, &found, |(name, why), f| f.name == *name && f.why.contains(why));
     assert!(left.is_empty(), "{left:#?}\nof {found:#?}");
@@ -246,8 +228,4 @@ fn the_tree_follows_paths_into_other_files() {
     let alone = judge_source(&format!("{SRC}lib.rs"), files[0].1);
     let ok_use: Vec<&Finding> = alone.iter().filter(|f| f.name == "OK_USE").collect();
     assert!(ok_use.len() == 1 && ok_use[0].why.starts_with("unresolved"), "{alone:#?}");
-    // One file alone does not see its tests module's lock.
-    let g = files.iter().find(|(rel, _)| *rel == "g.rs").expect("g.rs").1;
-    let alone = judge_source(&format!("{SRC}g.rs"), g);
-    assert!(alone.iter().any(|f| f.name == "OK_TESTS_LOCK"), "{alone:#?}");
 }

@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextCompat
 public import Foundation
 public import WebKit
 public import CmuxNextDesign
@@ -115,20 +114,13 @@ public final class WebKitEngine: BrowserEngine {
     /// A tab that cannot carry a machine store. `webViewConfiguration` is set
     /// only for page-opened windows, where WebKit hands over the
     /// configuration that links the new page to its opener.
-    ///
-    /// - Parameter loadsAfter: Runs the first load of `initialURL` later. The app passes its after-frame commit for
-    ///   a tab a key just made: the first `load` of a new `WKWebView` holds the main thread 15-23 ms, and it came
-    ///   before the tab's chrome and its omnibar's focus (`webkit_new`, fleet). nil loads at once. A navigation that
-    ///   started first (the person's own address) wins: the later load is skipped.
     public func makeWebKitTab(id: BrowserTabID = .random(), profile: BrowserProfileID = .default, initialURL: URL? = nil,
-                              zoom: Double = 1, webViewConfiguration: WKWebViewConfiguration? = nil,
-                              loadsAfter: ((@escaping @MainActor () -> Void) -> Void)? = nil) -> WebKitTab {
+                              zoom: Double = 1, webViewConfiguration: WKWebViewConfiguration? = nil) -> WebKitTab {
         makeTab(unproxied: BrowserTabConfiguration(id: id, profile: profile, initialURL: initialURL, zoom: zoom),
-                webViewConfiguration: webViewConfiguration, loadsAfter: loadsAfter)
+                webViewConfiguration: webViewConfiguration)
     }
 
-    private func makeTab(unproxied configuration: BrowserTabConfiguration, webViewConfiguration: WKWebViewConfiguration?,
-                         loadsAfter: ((@escaping @MainActor () -> Void) -> Void)? = nil) -> WebKitTab {
+    private func makeTab(unproxied configuration: BrowserTabConfiguration, webViewConfiguration: WKWebViewConfiguration?) -> WebKitTab {
         let tab: WebKitTab
         // A page-opened window's view must be made from WebKit's configuration, which links it to its opener.
         if webViewConfiguration == nil, configuration.profile == .default, let spare = spareTab.take() {
@@ -145,14 +137,7 @@ public final class WebKitEngine: BrowserEngine {
         }
         openTabs.add(tab)
         if let url = configuration.initialURL {
-            if let loadsAfter {
-                loadsAfter { [weak tab] in
-                    guard let tab, tab.webView.url == nil, !tab.webView.isLoading else { return } // the person's navigation started first
-                    tab.load(url)
-                }
-            } else {
-                tab.load(url)
-            }
+            tab.load(url)
         }
         return tab
     }
@@ -213,11 +198,14 @@ public final class WebKitEngine: BrowserEngine {
         // replaces it (PaneFullscreenScript).
         configuration.preferences.isElementFullscreenEnabled = false
         // Private preference: enables "Inspect Element" in the context menu.
-        CheckedKVC.set("developerExtrasEnabled", to: true, on: configuration.preferences)
+        configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
         // Private preference: a page's video may enter picture-in-picture
         // (`requestPictureInPicture`, the controls' button); off, WebKit
-        // refuses it with NotSupportedError. Absent on older WebKit: skipped.
-        CheckedKVC.set("allowsPictureInPictureMediaPlayback", to: true, on: configuration.preferences)
+        // refuses it with NotSupportedError.
+        // crash-allow: guarded by responds(to:) on the private setter the KVC key resolves to; absent on older WebKit, skipped.
+        if configuration.preferences.responds(to: NSSelectorFromString("_setAllowsPictureInPictureMediaPlayback:")) { // crash-allow: same guard
+            configuration.preferences.setValue(true, forKey: "allowsPictureInPictureMediaPlayback")
+        }
         // Every tab gets its own controller. A page-opened configuration is a
         // copy of the opener's and would otherwise share its message handlers.
         configuration.userContentController = WKUserContentController()

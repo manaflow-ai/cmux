@@ -11,8 +11,7 @@
 //! thread looks at the boot clock every [`PAUSE_TICK`] and reports a sleep
 //! that ended more than [`crate::agent::PAUSE_GAP`] late
 //! ([`crate::agent::paused_for`]). [`ResumeOnce`] keeps a resume both see
-//! to one `Resumed`. A shorter stop ([`crate::agent::stopped_for`]) is only
-//! counted for the updater's resume hold.
+//! to one `Resumed`.
 
 pub mod fds;
 pub mod identity;
@@ -30,9 +29,7 @@ use std::process::Child;
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
-use crate::agent::{
-    Exit, PAUSE_TICK, Platform, ResumeOnce, ResumeSource, Wake, paused_for, stopped_for,
-};
+use crate::agent::{Exit, PAUSE_TICK, Platform, ResumeOnce, ResumeSource, Wake, paused_for};
 use crate::announce::{arping_args, is_announce_target, is_global_address};
 use crate::config::{
     AGENT_DIR, BAKE_FILE_NAME, BAKE_INSTANCE_FILE, BOUND_INSTANCE_FILE, Config, DAEMON_PID_FILE,
@@ -317,20 +314,10 @@ impl LinuxPlatform {
         spec.args.extend(carrier.iter().cloned());
         spec.set_env.extend(crate::turn_scope::environment(&paths)?);
         ensure_run_dir(&paths, &layout);
-        // The compiler cache settings for acpmux: `/run` is empty after a boot (`sccache_env.rs`).
-        crate::sccache_env::publish(&paths);
         // Every spawn runs the installed build: nothing waits any more.
         self.clear_host_deferred();
         let child = spawn::spawn_daemon_supervised(&spec, self.bootstrap.as_deref())?;
         let pid = child.id();
-        // Same process is decided from this record (pid, start time, boot), not the pid file.
-        record_session_host(
-            &paths,
-            pid,
-            std::iter::once(spec.program.display().to_string())
-                .chain(spec.args.iter().cloned())
-                .collect(),
-        );
         // Track the child before anything else can fail, so a later error
         // never leaves an untracked session host (a second one would start
         // and park could not stop the first).
@@ -429,12 +416,6 @@ impl LinuxPlatform {
             let _ = std::process::Command::new("systemd-analyze")
                 .args(["service-watchdogs", "no"])
                 .status();
-            // The system switch does not reach the user managers (the acpmux
-            // daemon's unit has its own WatchdogSec under one); they ride
-            // into the template snapshot too.
-            let _ = std::process::Command::new("/bin/sh")
-                .args(["-c", &user_watchdogs_script("no")])
-                .status();
         }
         Ok(None)
     }
@@ -444,8 +425,7 @@ impl LinuxPlatform {
             return Ok(None);
         }
         let script = format!(
-            "systemd-analyze service-watchdogs yes; {}systemctl start {}",
-            user_watchdogs_script("yes"),
+            "systemd-analyze service-watchdogs yes; systemctl start {}",
             HOUSEKEEPING_TIMERS.join(" ")
         );
         self.job("/bin/sh", &["-c".to_owned(), script], JobKind::Other, true)?;
@@ -597,8 +577,7 @@ pub(crate) fn realtime_minus_boottime_ns() -> i128 {
 
 /// The pause watch: a thread that sleeps [`PAUSE_TICK`] at a time and sends
 /// `tx` the stopped milliseconds of every sleep the boot clock says ended
-/// far past its tick ([`paused_for`]), and counts every shorter stop
-/// ([`stopped_for`]) in [`crate::agent::PAUSES`]. It never wakes the agent otherwise, and ends within a
+/// far past its tick. It never wakes the agent otherwise, and ends within a
 /// tick of `alive`'s platform being dropped, or when `tx`'s peer is gone. It
 /// sleeps on its own thread so a busy agent thread (a metadata read, a
 /// role's stop) never looks like a pause.
@@ -612,9 +591,8 @@ fn spawn_pause_watch(alive: Weak<()>, tx: UnixDatagram) -> io::Result<()> {
             }
             let after = clock_ns(libc::CLOCK_BOOTTIME);
             let found = paused_for(before, after);
-            // Before the report: a flip that looks now already sees it. A
-            // stop too short to be a resume still holds the updater's flip.
-            crate::agent::PAUSES.looked(after, stopped_for(before, after).is_some());
+            // Before the report: a flip that looks now already sees it.
+            crate::agent::PAUSES.looked(after, found.is_some());
             if let Some(stopped) = found {
                 let ms = u64::try_from(stopped.as_millis()).unwrap_or(u64::MAX);
                 if tx.send(&ms.to_le_bytes()).is_err() {
@@ -631,21 +609,6 @@ impl Platform for LinuxPlatform {
         if let Some(bootstrap) = &self.bootstrap {
             bootstrap.invalidate();
         }
-    }
-
-    fn page_in_harnesses(&self) {
-        // Outside the real root (tests on a shared machine) nothing here paused.
-        if !self.cfg.paths.is_system_root() {
-            return;
-        }
-        let homes = match &self.layout {
-            Some(layout) => vec![layout.home.clone()],
-            None => vec![
-                PathBuf::from(crate::daemon_spec::WORK_HOME),
-                PathBuf::from(crate::daemon_spec::ROOT_HOME),
-            ],
-        };
-        crate::cloud::page_in::spawn(homes);
     }
 
     fn wait(&mut self) -> io::Result<Vec<Wake>> {
@@ -817,18 +780,6 @@ impl Platform for LinuxPlatform {
         let layout = self.layout().ok()?.clone();
         let (pid, pidfd) =
             procs::find_session_host(&self.cfg.paths.at(DAEMON_PID_FILE), &layout.bin, layout.uid)?;
-        // The owner record names the host by pid, start time and boot: a pid the record names
-        // that now runs with another start time is another process, whatever its argv says.
-        if let cmux_supervise_core::record::Loaded::Record(owner) =
-            cmux_supervise_core::record::load(&supervise_files(&self.cfg.paths).owner)
-            && owner.pid == pid
-            && owner.liveness() == cmux_supervise_core::Liveness::Dead
-        {
-            eprintln!(
-                "cmux-host: pid {pid} is not the recorded session host (reused); not adopted"
-            );
-            return None;
-        }
         self.epoll.add(pidfd.raw(), T_DAEMON).ok()?;
         let carrier = crate::carrier_entry::args_in(&procs::cmdline(pid).unwrap_or_default());
         self.daemon =
@@ -934,73 +885,6 @@ impl Platform for LinuxPlatform {
         let path = self.cfg.paths.at(STATUS_FILE);
         ensure_agent_dir(&self.cfg.paths)?;
         identity::write_atomic(&path, status.to_json().as_bytes(), 0o644)
-    }
-
-    fn record_stop(
-        &mut self,
-        cause: cmux_supervise_core::StopCause,
-    ) -> Option<cmux_supervise_core::BudgetState> {
-        let files = supervise_files(&self.cfg.paths);
-        // A fault is a death: one event naming what the dead host owned.
-        if cause.counts()
-            && let cmux_supervise_core::record::Loaded::Record(owner) =
-                cmux_supervise_core::record::load(&files.owner)
-        {
-            let death = cmux_supervise_core::death::Death {
-                name: files.name.clone(),
-                owner,
-                cause: cause.clone(),
-                owned: vec![
-                    "the session host's sessions and their carrier circuits".to_owned(),
-                    self.cfg.paths.at(DAEMON_PID_FILE).display().to_string(),
-                ],
-                at_ms: cmux_supervise_core::budget::now_ms(),
-            };
-            let _ = cmux_supervise_core::death::append(&files.deaths, &death);
-        }
-        match files.budget.record_with(cause, cmux_supervise_core::budget::now_ms(), &write_private)
-        {
-            Ok(state) => Some(state),
-            Err(e) => {
-                eprintln!("cmux-host: restart budget: {e}");
-                Some(files.budget.state())
-            }
-        }
-    }
-
-    fn restart_budget(&self) -> Option<cmux_supervise_core::BudgetState> {
-        Some(supervise_files(&self.cfg.paths).budget.state())
-    }
-}
-
-/// The session host's files on the supervisor contract.
-fn supervise_files(paths: &crate::config::Paths) -> cmux_supervise_core::Files {
-    cmux_supervise_core::Files::new(
-        &paths.at(crate::config::SUPERVISE_DIR),
-        crate::config::SESSION_HOST_NAME,
-        crate::config::SESSION_HOST_BUDGET,
-    )
-}
-
-/// The contract's writer here: the folder made root-only, the file by tmp-then-rename.
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    identity::write_atomic(path, bytes, 0o600)
-}
-
-/// The owner record of the session host just spawned (`pid`), before anything waits on it.
-fn record_session_host(paths: &crate::config::Paths, pid: u32, argv: Vec<String>) {
-    let files = supervise_files(paths);
-    let Some(who) = cmux_supervise_core::identity::of(pid) else {
-        eprintln!("cmux-host: owner record: session host {pid} cannot be read");
-        return;
-    };
-    let previous = cmux_supervise_core::record::load(&files.owner);
-    let record = cmux_supervise_core::OwnerRecord::new(who, previous.record(), argv);
-    if let Err(e) = cmux_supervise_core::record::store_with(&files.owner, &record, &write_private) {
-        eprintln!("cmux-host: owner record: {e}");
     }
 }
 
@@ -1121,15 +1005,3 @@ pub(crate) fn trusted_text(
 #[cfg(test)]
 #[path = "carrier_file_tests.rs"]
 mod carrier_file_tests;
-
-/// Sets every live user manager's `service-watchdogs` switch (same loop as
-/// cmux-devbox-boot `user_watchdogs_script`).
-fn user_watchdogs_script(state: &str) -> String {
-    format!(
-        "for d in /run/user/[0-9]*; do [ -S \"$d/systemd/private\" ] && timeout 2 systemctl --user -M \"$(id -nu \"${{d##*/}}\")@\" service-watchdogs {state}; done; "
-    )
-}
-
-#[cfg(test)]
-#[path = "user_watchdogs_tests.rs"]
-mod user_watchdogs_tests;

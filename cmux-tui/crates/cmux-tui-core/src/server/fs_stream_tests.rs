@@ -61,7 +61,7 @@ fn start_write(entry: &Entry) -> (UnixStream, BufReader<UnixStream>) {
 }
 
 fn remote_clients(mux: &Mux) -> Vec<u64> {
-    let state = mux.control_clients().state.lock().unwrap();
+    let state = mux.control_clients.state.lock().unwrap();
     state
         .clients
         .iter()

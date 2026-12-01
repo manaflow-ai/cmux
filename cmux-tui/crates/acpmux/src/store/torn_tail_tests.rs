@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! A log line cut off before its newline (a crash mid-write, a full disk) never swallows the next
 //! record. The writer appended the next record straight after the torn bytes, so both made one
 //! line no reader parses, and the record was lost: an agent host's entry acked after it was

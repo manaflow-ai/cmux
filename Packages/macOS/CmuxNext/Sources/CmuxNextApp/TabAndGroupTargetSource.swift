@@ -24,7 +24,7 @@ final class TabAndGroupTargetSource: PaletteTargetSource {
         case .tabGroup:
             services.machines.allWorkspaces.map(\.0).flatMap { workspace in
                 workspace.screens.flatMap(\.panes).flatMap(\.tabGroups).map { group in
-                    PaletteTargetOption(id: group.id.rawValue, title: ScreenStrings.groupName(group.name), subtitle: workspace.displayName, symbol: "circle.fill")
+                    PaletteTargetOption(id: group.id.rawValue, title: Self.named(group.name), subtitle: workspace.displayName, symbol: "circle.fill")
                 }
             }
         case .workspaceGroup:
@@ -36,17 +36,16 @@ final class TabAndGroupTargetSource: PaletteTargetSource {
 
     /// Reopen and Delete Saved Tab Group… pick a saved group of the machine
     /// they act on (Reopen only one that is not open); any other action
-    /// gets the kind's whole list (Move Pane to Workspace…: but the focused pane's workspace).
+    /// gets the kind's whole list.
     func targets(of kind: ActionTargetKind, for action: ActionID) -> [PaletteTargetOption] {
-        if kind == .workspace, action == "pane.moveToWorkspace", let window = services.windows.active {
-            let own = TabMoves.paneWorkspace(window.focusedPane?.pane, services: services) ?? window.state.workspaceID
-            return targets(of: kind).filter { $0.id != own }
-        }
         guard kind == .tabGroup, action == "tabGroup.reopenSaved" || action == "tabGroup.deleteSaved" else { return targets(of: kind) }
         return services.activeDaemon.store.savedTabGroups.filter { action != "tabGroup.reopenSaved" || $0.openGroup == nil }.map { saved in
-            PaletteTargetOption(id: saved.id.rawValue, title: ScreenStrings.groupName(saved.name), symbol: "bookmark")
+            PaletteTargetOption(id: saved.id.rawValue, title: Self.named(saved.name), symbol: "bookmark")
         }
     }
+
+    /// A tab group's name, or the strip's label for an unnamed one.
+    private static func named(_ name: String) -> String { name.isEmpty ? ScreenStrings.untitledGroup : name }
 
     /// The name the strip or sidebar shows; nil for an untitled tab, whose
     /// "Terminal" label is not a name.

@@ -46,7 +46,10 @@ public nonisolated struct TerminalLinkOpener: Sendable, Hashable {
 
     /// The target for `url` opened by the process chain `callers` (the opener's parent first).
     public func decide(_ url: URL, callers: [String]) -> Decision {
-        decide(["url": .string(url.absoluteString), "callers": .array(callers.map(JSONValue.string))])
+        if let index = rules.firstIndex(where: { $0.matches(url, callers: callers) }) {
+            return Decision(target: rules[index].target, rule: index)
+        }
+        return Decision(target: defaultTarget, rule: nil)
     }
 
     /// ``decide(_:callers:)``, then a sign-in or device-code page that no rule matched opens in
@@ -54,28 +57,36 @@ public nonisolated struct TerminalLinkOpener: Sendable, Hashable {
     /// (``LinkRouting/keepsSignInPageInCmux(_:)``, `browser.openSignInPagesInCmux`). A rule is the
     /// person's explicit choice and still wins; any other link keeps the default.
     public func decide(_ url: URL, callers: [String], routing: LinkRouting) -> Decision {
-        decide(["url": .string(url.absoluteString), "callers": .array(callers.map(JSONValue.string)),
-                "routing": routing.jsonValue, "signInPage": .bool(SignInPage(url: url) != nil)])
+        let decision = decide(url, callers: callers)
+        guard decision.rule == nil, routing.keepsSignInPageInCmux(url) else { return decision }
+        return Decision(target: .cmux, rule: nil)
     }
 
-    /// Rust's `link_rules.decide` on this opener and `request`.
-    private func decide(_ request: [String: JSONValue]) -> Decision {
-        var request = request
-        request["opener"] = ["default": defaultTarget.jsonValue, "rules": .array(rules.map { .string($0.text) })]
-        let reply = SettingsRust.answer("link_rules.decide", .object(request))
-        let target = TerminalLinkOpenerTarget(json: reply["target"]) ?? defaultTarget
-        return Decision(target: target, rule: reply["rule"]?.intValue)
-    }
-
-    /// Reads `terminal.linkOpener` (Rust `link_rules.opener`).
     static func parse(_ root: JSONValue) -> (TerminalLinkOpener, [SettingsDiagnostic]) {
-        let reply = SettingsRust.answer("link_rules.opener", ["root": root.keeping([defaultPath, rulesPath])])
-        let diagnostics = (reply["problems"]?.arrayValue ?? []).compactMap { item -> SettingsDiagnostic? in
-            guard let path = item["path"]?.stringValue, let message = item["message"]?.stringValue else { return nil }
-            return SettingsDiagnostic(kind: .invalidValue, path: path, message: message)
+        var setting = fallback
+        var diagnostics: [SettingsDiagnostic] = []
+        if let value = root.value(at: defaultPath) {
+            if let text = value.stringValue, let target = TerminalLinkOpenerTarget(text) {
+                setting.defaultTarget = target
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: defaultPath.joined(separator: "."),
+                                                      message: "expected cmux, system, a browser (chrome, safari, arc, firefox, edge, brave), app:<name> or command:<command>"))
+            }
         }
-        let opener = reply["opener"]
-        let rules = (opener?["rules"]?.arrayValue ?? []).compactMap { TerminalLinkOpenerRule(json: $0) }
-        return (TerminalLinkOpener(defaultTarget: TerminalLinkOpenerTarget(json: opener?["default"]) ?? fallback.defaultTarget, rules: rules), diagnostics)
+        if let value = root.value(at: rulesPath) {
+            if case .array = value, let lines = LinkRouting.lines(value) {
+                for line in lines {
+                    if let rule = TerminalLinkOpenerRule(line) {
+                        setting.rules.append(rule)
+                    } else {
+                        diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: rulesPath.joined(separator: "."),
+                                                              message: "expected <match> -> <target>, such as caller:aws -> chrome"))
+                    }
+                }
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: rulesPath.joined(separator: "."), message: "expected an array of strings"))
+            }
+        }
+        return (setting, diagnostics)
     }
 }

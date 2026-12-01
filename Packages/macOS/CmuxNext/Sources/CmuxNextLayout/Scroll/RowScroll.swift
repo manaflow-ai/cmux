@@ -5,8 +5,8 @@ public import CoreGraphics
 /// column ids, so each live row gets an opaque strip slot id (never derived
 /// from the row id) that stays stable while the row lives, which keeps the
 /// reducer's camera anchor and remembered focus per row.
-public nonisolated struct RowScroll {
-    public let state = ColumnScrollState()
+public nonisolated struct RowScroll: Hashable, Sendable {
+    public var state = ColumnScrollState()
     private var slots: [RowID: ColumnID] = [:]
     private var nextSlot = 0
 
@@ -34,7 +34,9 @@ public nonisolated struct RowScroll {
             for pane in rowPanes { frames[pane] = panes[pane].map(transposed) }
             columns.append(ColumnStrip.Column(id: slot(for: row.id), frame: transposed(placed.frame), panes: rowPanes, paneFrames: frames))
         }
-        return ColumnStrip(columns: columns, viewportWidth: stack.frame.height, contentWidth: stack.contentHeight, gap: stack.gap)
+        var strip = ColumnStrip(columns: columns, viewportWidth: stack.frame.height, contentWidth: stack.contentHeight, gap: stack.gap)
+        strip.axis = .vertical
+        return strip
     }
 
     private mutating func slot(for row: RowID) -> ColumnID {

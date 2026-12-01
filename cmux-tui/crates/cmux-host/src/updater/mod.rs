@@ -46,7 +46,6 @@
 
 pub mod carrier;
 pub mod channel;
-pub mod credential_wake;
 #[cfg(target_os = "linux")]
 pub mod first_ready;
 #[cfg(unix)]
@@ -61,7 +60,6 @@ pub mod role;
 pub mod store;
 #[cfg(all(test, unix))]
 mod tests;
-pub mod unread;
 
 use std::fs;
 use std::io;
@@ -70,7 +68,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Paths;
-use channel::{Binary, CMUX_TUI, CMUX_TUI_HOOK, Payload, lower_hex};
+use channel::{Binary, CMUX_TUI, CMUX_TUI_HOOK, Payload};
 
 /// While this file exists the machine does not update itself.
 pub const OFF_FILE: &str = "/etc/cmux/no-self-update";
@@ -126,14 +124,6 @@ pub struct Pending {
     /// The store entry of the cmux-tui being replaced.
     pub old_cmux_tui: String,
     pub started_at: u64,
-    /// The acpmux sessions mid-turn, waiting on a permission or starting when the
-    /// flip queued its restarts ([`busy_sessions_in`], read right before them; empty
-    /// is the expected case: the flip waited for idle). The new build counts the ones
-    /// its acpmux did not keep ([`turns_lost_in`]) into the swap's `turns_lost`.
-    /// None: not read (a pending file from an older build, or acpmux did not answer).
-    /// The names stay on the machine; only the count is reported.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turns_at_restart: Option<Vec<String>>,
 }
 
 /// What a check found, before anything changed.
@@ -145,8 +135,6 @@ pub enum Decision {
     Older,
     /// The channel's build was rolled back here before.
     RolledBack,
-    /// The channel's staged rollout does not cover this machine yet (why).
-    Staged(String),
     Update(Box<Plan>),
 }
 
@@ -173,7 +161,6 @@ impl Plan {
             cmux_tui_hook: self.cmux_tui_hook.sha256.clone(),
             old_cmux_tui: self.old_cmux_tui.clone(),
             started_at: now,
-            turns_at_restart: None,
         }
     }
 
@@ -206,25 +193,11 @@ pub fn decide(
     if old_tui == tui.sha256 && old_hook == hook.sha256 {
         return Ok(Decision::Current);
     }
-    // A machine on a revoked build leaves it for the channel's, older or not, staged or not.
-    let revoked =
-        [Some(old_tui.as_str()), Some(old_hook.as_str()), state.applied_commit.as_deref()]
-            .into_iter()
-            .flatten()
-            .any(|have| !have.is_empty() && payload.revoked.iter().any(|r| r == have));
-    if !revoked && payload.committed_at < state.applied_committed_at {
+    if payload.committed_at < state.applied_committed_at {
         return Ok(Decision::Older);
     }
     if state.rolled_back.contains(&tui.sha256) {
         return Ok(Decision::RolledBack);
-    }
-    if !revoked
-        && let Some(why) = payload
-            .rollout
-            .for_ring(rollout_ring(paths))
-            .held_back(host_id(paths).as_deref(), &payload.commit)
-    {
-        return Ok(Decision::Staged(why));
     }
     let to = store::generations(paths).last().copied().unwrap_or(from).max(from) + 1;
     Ok(Decision::Update(Box::new(Plan {
@@ -232,79 +205,6 @@ pub fn decide(
         committed_at: payload.committed_at,
         cmux_tui: tui.clone(),
         cmux_tui_hook: hook.clone(),
-        old_cmux_tui: old_tui,
-        old_cmux_tui_hook: old_hook,
-        from,
-        to,
-    })))
-}
-
-/// The rollout ring the platform wrote for this machine ([`cmux_rollout::RING_FILE`]):
-/// internal machines read the channel's internal-first share; no file reads as customer.
-pub fn rollout_ring(paths: &Paths) -> cmux_rollout::Ring {
-    cmux_rollout::Ring::read(&paths.at(cmux_rollout::RING_FILE))
-}
-
-/// The id a staged rollout buckets this machine by: its bound instance id, else its
-/// machine id; `None` when neither file names one (the machine waits for 100%).
-pub fn host_id(paths: &Paths) -> Option<String> {
-    [crate::config::BOUND_INSTANCE_FILE, crate::config::MACHINE_ID_FILE].iter().find_map(|file| {
-        let text = fs::read_to_string(paths.at(file)).ok()?;
-        let id = text.trim();
-        (!id.is_empty()).then(|| id.to_owned())
-    })
-}
-
-/// A build a client hands the machine itself (`cmux host update install`, the cmux NEXT
-/// app's own pinned build): its cmux-tui SHA-256 and size, the commit that built it and
-/// that commit's time (the order the channel keeps too).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pinned {
-    pub sha256: String,
-    pub size: u64,
-    pub commit: String,
-    pub committed_at: u64,
-}
-
-/// What `cmux host update install` does with `pinned`, the profile's cmux-tui being
-/// `old_tui`: nothing when the profile already links it, nothing when it is older than
-/// the last build applied here (an app never moves a machine back), nothing for a
-/// build rolled back here; otherwise an update. Reads no file.
-pub fn pinned_decision(old_tui: &str, state: &State, pinned: &Pinned) -> Option<Decision> {
-    if old_tui == pinned.sha256 {
-        return Some(Decision::Current);
-    }
-    if pinned.committed_at < state.applied_committed_at {
-        return Some(Decision::Older);
-    }
-    if state.rolled_back.contains(&pinned.sha256) {
-        return Some(Decision::RolledBack);
-    }
-    None
-}
-
-/// [`decide`] for a pinned build instead of the channel's: only cmux-tui changes, the
-/// profile keeps its cmux-tui-hook (the app pins no hook build).
-pub fn decide_pinned(paths: &Paths, state: &State, pinned: &Pinned) -> Result<Decision, String> {
-    if !lower_hex(&pinned.sha256, 64) || !lower_hex(&pinned.commit, 40) {
-        return Err("the pinned build names no sha256 or commit".to_owned());
-    }
-    let from = store::current_generation(paths).map_err(|e| e.to_string())?;
-    let old_tui = store::linked_package(paths, from, CMUX_TUI)
-        .map_err(|e| format!("current profile: {e}"))?;
-    let old_hook = store::linked_package(paths, from, CMUX_TUI_HOOK)
-        .map_err(|e| format!("current profile: {e}"))?;
-    if let Some(decision) = pinned_decision(&old_tui, state, pinned) {
-        return Ok(decision);
-    }
-    let to = store::generations(paths).last().copied().unwrap_or(from).max(from) + 1;
-    let binary =
-        |sha256: &str, size: u64| Binary { url: String::new(), sha256: sha256.to_owned(), size };
-    Ok(Decision::Update(Box::new(Plan {
-        commit: pinned.commit.clone(),
-        committed_at: pinned.committed_at,
-        cmux_tui: binary(&pinned.sha256, pinned.size),
-        cmux_tui_hook: binary(&old_hook, 0),
         old_cmux_tui: old_tui,
         old_cmux_tui_hook: old_hook,
         from,
@@ -499,36 +399,6 @@ pub fn busy_sessions_at(ls: &str, now_ms: u64) -> Option<Vec<String>> {
         .map(|s| s.get("name").and_then(Value::as_str).unwrap_or("?").to_owned())
         .collect();
     Some(busy)
-}
-
-/// Of the sessions mid-turn at an update's restart (`at_restart`, by name), how many the new
-/// acpmux's `acpmux --json ls` shows it did not keep: gone from the list, or with no live
-/// agent (`idle`: none was adopted; `disconnected`: it died). A session still running, waiting,
-/// or `ready` (its turn ended under the new daemon), or closed by its user, was kept. A name
-/// listed twice counts once. None when `ls` is not a session list.
-pub fn turns_lost_in(ls: &str, at_restart: &[String]) -> Option<u32> {
-    use serde_json::Value;
-    let v: Value = serde_json::from_str(ls.trim()).ok()?;
-    let rows = v.get("sessions")?.as_array()?;
-    let mut names: Vec<&String> = at_restart.iter().collect();
-    names.sort_unstable();
-    names.dedup();
-    let lost = names
-        .into_iter()
-        .filter(|name| {
-            let row = rows
-                .iter()
-                .filter(|s| s.get("peer").is_none())
-                .find(|s| s.get("name").and_then(Value::as_str) == Some(name.as_str()));
-            match row {
-                None => true,
-                Some(s) => {
-                    matches!(s.get("status").and_then(Value::as_str), Some("idle" | "disconnected"))
-                }
-            }
-        })
-        .count();
-    Some(u32::try_from(lost).unwrap_or(u32::MAX))
 }
 
 pub fn record_installed(state: &mut State, plan: &Plan) {

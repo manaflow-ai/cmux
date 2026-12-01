@@ -1,9 +1,7 @@
 public import AppKit
 public import CmuxNextDesignTokens
-public import CmuxTheme
 
-/// The flush corner (`appearance.cornerFlush`, overridden by the Debug Settings tunable `chrome.cornerFlush`;
-/// Thunderdome round 2, direction A).
+/// The flush corner (Debug Settings, `chrome.cornerFlush`; Thunderdome round 2, direction A).
 ///
 /// Leo, 2026-11-05: the top area is the implicit top bar of everything, and the sidebar and the
 /// tabs must look like they come from one place. Under a flush value the sidebar, the titlebar
@@ -19,9 +17,9 @@ public import CmuxTheme
 /// The default is `flush`, no goo, over the stock chrome (``defaultFits``): the selected tab runs into
 /// the card with no fillets (Leo, 2026-11-13: "lawrence wanted no goo by default"). `flush-goo`, the
 /// folder tab with fillets (Leo, 2026-11-10: "morph it in as like, you know how folder tabs look"),
-/// is one `appearance.cornerFlush` choice away, which a theme file or a setup may set too. Compact density
-/// keeps the pill under every value. `off` keeps the older pill look.
-public nonisolated enum CornerFlush: String, Sendable, CaseIterable, Codable, TunableChoice {
+/// stays one Debug Settings choice away. Compact density keeps the pill under every value. `off`
+/// keeps the older pill look.
+public nonisolated enum CornerFlush: String, Sendable, CaseIterable, TunableChoice {
     /// The older corner: the selected tab is a gray pill on the frame.
     case off
     /// The card sits one grid step (4 pt) inside the frame on every side.
@@ -33,29 +31,26 @@ public nonisolated enum CornerFlush: String, Sendable, CaseIterable, Codable, Tu
     case goo = "flush-goo"
 
     public var tunableTitle: String {
-        // Read by the Debug Settings menu only, so no cache.
-        DesignCore.value("tokens.corner_flush_values", as: [CornerFlushValueInfo].self, else: [])
-            .first { $0.value == self }?.title ?? rawValue
+        switch self {
+        case .off: "Off: a gray pill on the frame"
+        case .flush: "Flush: the first tab rises from the card's edge"
+        case .tight: "Flush, tight: the card meets the sidebar"
+        case .goo: "Flush, goo: the selected tab flows into the card"
+        }
     }
 
     public static let tunable = Tunable<CornerFlush>.choice(
         "chrome.cornerFlush", .sidebar, "Corner flush",
-        help: "Thunderdome r2 A: the sidebar, the titlebar and the tab strips are one frame around a rounded content card; the selected tab is the card's color and runs into it, and each strip's first tab starts on its pane's edge, so the sidebar's edge rises straight into the first tab. Compact density keeps the pill. The default is flush, no goo, over the stock chrome; goo adds the folder tab's fillets. Off: the gray pill. A pick here overrides the appearance.cornerFlush setting.",
+        help: "Thunderdome r2 A: the sidebar, the titlebar and the tab strips are one frame around a rounded content card; the selected tab is the card's color and runs into it, and each strip's first tab starts on its pane's edge, so the sidebar's edge rises straight into the first tab. Compact density keeps the pill. The default is flush, no goo, over the stock chrome; goo adds the folder tab's fillets. Off: the gray pill.",
         default: .flush, code: "CornerFlush.tunable")
 
     /// The value in effect: `off` at compact density, which keeps the pill; else a Debug Settings
-    /// value, else `appearance.cornerFlush` when set (``chosen``), else the default where the default
-    /// chrome fits it (``defaultFits``), else `off`.
-    @MainActor public static var current: CornerFlush { Metrics.memo.cornerFlush.value { uncachedCurrent } }
-    @MainActor private static var uncachedCurrent: CornerFlush { currentReply.current }
-
-    /// The value picked rather than defaulted: a Debug Settings pick of `chrome.cornerFlush` (DEV and NIGHTLY
-    /// only; it overrides the setting there), else `appearance.cornerFlush` (cmux-next.json, a theme file or a
-    /// setup; Leo, 2026-11-18: the gooey look "we have as a toggle maybe, and we can like do more stuff with
-    /// that"). Either draws over any chrome; nil leaves the default to ``defaultFits``.
-    /// Gooey tabs (`appearance.gooeyTabs` subtle or full) pick flush-goo ahead of both, as an effective value that
-    /// never writes the corner setting.
-    @MainActor static var chosen: CornerFlush? { currentReply.chosen }
+    /// value, else the default where the default chrome fits it (``defaultFits``), else `off`.
+    @MainActor public static var current: CornerFlush {
+        if Metrics.density == .compact { return .off }
+        if let chosen = tunable.override { return chosen }
+        return defaultFits ? tunable.defaultValue : .off
+    }
 
     /// The default draws only over the stock chrome: the shipped chrome style (`flat`, the
     /// `appearance.chromeStyle` fallback, or `default`), tabs on top and above a page's toolbar (a strip
@@ -63,45 +58,43 @@ public nonisolated enum CornerFlush: String, Sendable, CaseIterable, Codable, Tu
     /// `layout.*` pane padding, corner or border the user set, and no Debug Settings main pane
     /// override. Any of those keeps its own look (floating and blocks panes keep their cards, a set
     /// padding or radius still applies, bottom and vertical tabs have no top strip to run into the card).
-    @MainActor static var defaultFits: Bool { Metrics.memo.core.value("tokens.corner_flush_default_fits", defaultFitsRequest, as: Bool.self, else: false) }
+    @MainActor static var defaultFits: Bool {
+        let design = DesignSettings.shared
+        let chrome = design.paneChrome
+        guard [.flat, .default].contains(design.chromeStyle), design.tabBarPosition == .top, design.tabBarOrder == .aboveToolbar,
+              !design.verticalTabs else { return false }
+        guard chrome.padding == nil, chrome.cornerRadius == nil, chrome.cornerPadding == nil, chrome.border == nil,
+              chrome.borderColor == nil, chrome.borderWidth == nil, chrome.separation == nil else { return false }
+        return ChromeTunables.mainPaneCurved.override == nil && ChromeTunables.mainPaneGutter.override == nil
+            && ChromeTunables.mainPaneCornerRadius.override == nil
+    }
 
-    /// The flush corner was picked (Debug Settings or `appearance.cornerFlush`), not taken by default, and
-    /// draws (compact keeps the pill): only then does it replace the sidebar's edge line, which
-    /// `sidebar.border` sets otherwise.
-    @MainActor public static var isChosen: Bool { currentReply.isChosen }
+    /// The flush corner was picked in Debug Settings, not taken by default, and draws (compact keeps
+    /// the pill): only then does it replace the sidebar's edge line, which `sidebar.border` sets otherwise.
+    @MainActor public static var isChosen: Bool { tunable.override != nil && current.isOn }
 
     public var isOn: Bool { self != .off }
 
-    /// Whether the sidebar's selected row flares into the card as the selected tab does: under `flush-goo` on a block
-    /// `appearance.tabShape` (rounded keeps every row a capsule). Leo, 2026-11-18: "the "gooey" is each tab looking
-    /// like it's morphing into the visible pane", the vertical ones in the sidebar too.
-    @MainActor public static var sidebarRowFlows: Bool {
-        Metrics.memo.core.value("tokens.corner_flush_sidebar_row_flows", CornerFlushRowFlowsRequest(
-            current: current, tabShapeRunsIntoCard: DesignSettings.shared.tabShape.runsIntoCard), as: Bool.self, else: false)
-    }
-
     /// The radius of the concave fillets where the selected tab meets the card (`flush-goo`); 0 for
     /// every other value.
-    @MainActor public var feetRadius: CGFloat { metrics.feetRadius }
+    @MainActor public var feetRadius: CGFloat { self == .goo ? Metrics.scale(8) : 0 }
 
     /// The card's radius in a window with square corners (fullscreen, borderless): the titled window's
     /// radius less the frame's gap, as windowed (12 pt in macOS 26's 16 pt corner, 6 pt in macOS 15's 10 pt),
     /// so a fullscreen toggle reshapes no corner. A fixed 12 pt, scaled, read 12 against a windowed 6 on
     /// macOS 15 and 15 against 11 at a 1.25 interface scale.
-    @MainActor public var cardRadius: CGFloat { metrics.cardRadius }
+    @MainActor public var cardRadius: CGFloat { max(0, Metrics.standardWindowCornerRadius - gap) }
 
     /// The frame's gap around the card (window edges, sidebar side under `flush`).
-    @MainActor public var gap: CGFloat { metrics.gap }
+    @MainActor public var gap: CGFloat { Metrics.scale(LayoutGrid.base) }
 
     /// The gap on the sidebar's side of the card: none under `flush-tight`; nil when off (the main pane's gutter).
-    @MainActor public var sidebarGap: CGFloat? { metrics.sidebarGap }
+    @MainActor public var sidebarGap: CGFloat? { isOn ? (self == .tight ? 0 : gap) : nil }
 
     /// The frame's shade over the card's surface: the main pane's separate-surface shade, so the
     /// card reads on any theme.
     @MainActor public func shade(isDark: Bool) -> CGFloat {
-        let request = CornerFlushShadeRequest(
-            isDark: isDark, shadeDark: ChromeTunables.mainPaneShadeDark.value, shadeLight: ChromeTunables.mainPaneShadeLight.value)
-        return Metrics.memo.core.value("tokens.corner_flush_shade", request, as: CGFloat.self, else: CGFloat(isDark ? request.shadeDark : request.shadeLight))
+        CGFloat((isDark ? ChromeTunables.mainPaneShadeDark : ChromeTunables.mainPaneShadeLight).value)
     }
 }
 
@@ -130,26 +123,13 @@ public protocol TabStripCorner: AnyObject {
     func selectedFolderPath(in target: CALayer) -> CGPath?
 }
 
-/// What the sidebar tells the window root about its selected row under `flush-goo` (``CornerFlush/sidebarRowFlows``)
-/// (``CornerFlushChrome/sidebarDidChange(_:)``), as a strip does about its selected tab (``TabStripCorner``).
-@MainActor
-public protocol SidebarSelectionCorner: AnyObject {
-    /// The selected row's fill in window coordinates while it shows whole in the sidebar's viewport, else nil.
-    var selectedRowFrameInWindow: CGRect? { get }
-    /// Whether the selected row runs into the card: the chrome cut its shape out of the shade, so the row paints the
-    /// content's fill (``Palette/folderTabFill``) with no corner on the card's side. Called on every redraw.
-    func setSelectionRunsIntoCard(_ runs: Bool)
-}
-
 extension Metrics {
     /// What reshapes the main pane's chrome beside its numbers (`WindowRootView.observeMainPane`):
     /// floating panes, the flush corner and the card's radius in a titled window, which rounds from the
     /// tabs (``mainPaneRoundsFromTabs``), so a density change reshapes it too.
     public static var chromeShapeKey: CGFloat {
         let shape = CGFloat((floatingPanes ? 1 : 0) + 2 * (CornerFlush.allCases.firstIndex(of: CornerFlush.current) ?? 0))
-        // `appearance.tabShape` (rounded keeps the selected tab a pill on a toned row): 0 or 1/4, under the corner's 16.
-        let tabShape = CGFloat(TabShape.allCases.firstIndex(of: DesignSettings.shared.tabShape) ?? 0) / 4
-        return shape + tabShape + 16 * mainPaneCornerRadius(windowCornerRadius: standardWindowCornerRadius)
+        return shape + 16 * mainPaneCornerRadius(windowCornerRadius: standardWindowCornerRadius)
     }
 }
 
@@ -163,14 +143,9 @@ public final class CornerFlushChrome: NSView {
     /// Every tab strip of this window that reported (``stripDidChange(_:)``), weakly; a workspace's strips
     /// report while hidden too.
     private let strips = NSHashTable<AnyObject>.weakObjects()
-    /// The window's sidebar list, once it reported (``sidebarDidChange(_:)``): under `flush-goo` its
-    /// selected row runs into the card as the selected tab does (``sidebarHole(card:radius:in:)``).
-    private weak var sidebar: (any SidebarSelectionCorner & NSView)?
     /// What the wedges were last drawn for (``apply``), so a strip's report redraws them alone.
     /// `card` is the content's whole frame; the card below the tab row is its top less a strip.
     private var drawn: (card: CGRect, radius: CGFloat, alpha: CGFloat)?
-    /// The wedges' color: the shade's (`Metrics.chromeFrameInk`), so the corners are the same frame as the shade.
-    private var ink: NSColor = .black
     /// The shade under the content, whose hole goes square with the leading wedge.
     private weak var shade: MainPaneChromeShadeView?
     /// The content the card holds, whose top corners round again while no strip shows.
@@ -212,38 +187,13 @@ public final class CornerFlushChrome: NSView {
         return false
     }
 
-    /// The sidebar's selected row moved, changed or scrolled (``CornerFlush/sidebarRowFlows``): its window's shade cuts the
-    /// row's shape out in this same pass, so the flare moves with the selection, as a strip's folder tab does
-    /// (``stripDidChange(_:)``). False when no window root holds the chrome yet; the sidebar reports again on its
-    /// next layout.
-    @discardableResult
-    public static func sidebarDidChange(_ sidebar: any SidebarSelectionCorner & NSView) -> Bool {
-        var view = sidebar.superview
-        while let ancestor = view {
-            if let chrome = ancestor.subviews.lazy.compactMap({ $0 as? CornerFlushChrome }).first {
-                chrome.sidebar = sidebar
-                if chrome.isHidden {
-                    sidebar.setSelectionRunsIntoCard(false)
-                } else {
-                    chrome.redraw()
-                }
-                return true
-            }
-            view = ancestor.superview
-        }
-        return false
-    }
-
     /// The card top inset in `root` that centers the top row's pills on the traffic lights' line, where
     /// the sidebar's `+` sits too; nil when the flush corner is off or the tabs are at the bottom. It
     /// may be negative: the strip's own top padding then sits above the window.
     static func topInset(of root: NSView) -> CGFloat? {
         guard CornerFlush.current.isOn, DesignSettings.shared.tabBarPosition != .bottom, let window = root.window,
               let lights = WindowTitlebar.trafficLightsFrame(in: window) else { return nil }
-        // The top row's one line (``WindowTitlebar/topRowLine(in:look:)``, from the density's tokens) where the window has one,
-        // never the lights' frame of the moment: AppKit puts them back at its own place when it lays its titlebar out again,
-        // and a card read from there moved the tabs with them. A standard titlebar keeps the lights' own line.
-        let centerFromTop = WindowTitlebar.topRowLine(in: window)?.centerY ?? root.bounds.maxY - root.convert(lights, from: nil).midY
+        let centerFromTop = root.bounds.maxY - root.convert(lights, from: nil).midY
         let scale = window.backingScaleFactor
         let chrome = PaneChromeMetrics.current
         let pillCenter = chrome.panePadding + chrome.pillTop(scale: scale) + Metrics.tabHeight / 2
@@ -254,10 +204,9 @@ public final class CornerFlushChrome: NSView {
     /// corner around its part below the top tab row, whose top corners the wedges drawn here round, with
     /// only the content's bottom corners clipped; else around the content's frame, with no wedges. Joins
     /// `root` above `content` either way, so the strips find it (``stripDidChange(_:)``).
-    public func apply(content: NSView, radius: CGFloat, isDark: Bool, tokens: ThemeTokens? = nil, page: Bool,
+    public func apply(content: NSView, radius: CGFloat, isDark: Bool, page: Bool,
                       shade: MainPaneChromeShadeView, in root: NSView) {
-        let alpha = Metrics.mainPaneChromeShade(isDark: isDark, tokens: tokens)
-        ink = Metrics.chromeFrameInk(tokens)
+        let alpha = Metrics.mainPaneChromeShade(isDark: isDark)
         let card = content.frame
         let on = CornerFlush.current.isOn && !page && DesignSettings.shared.tabBarPosition != .bottom
         Self.roundBottomOnly(content, on)
@@ -269,7 +218,6 @@ public final class CornerFlushChrome: NSView {
         guard on, Metrics.mainPaneChromeShadeBase(isDark: isDark) > 0, radius > 0, superview === root else {
             isHidden = true
             markTopRow(card: nil, in: root)
-            sidebar?.setSelectionRunsIntoCard(false)
             shade.update(card: card, radius: radius, alpha: alpha)
             return
         }
@@ -288,7 +236,7 @@ public final class CornerFlushChrome: NSView {
         defer { CATransaction.commit() }
         wedges.frame = bounds
         var card = drawn.card
-        let stripHeight = PaneChromeMetrics.currentResolved(scale: window?.backingScaleFactor ?? 2).resolvedStripHeight
+        let stripHeight = PaneChromeMetrics.current.resolvedStripHeight(scale: window?.backingScaleFactor ?? 2)
         card.size.height = max(0, card.height - stripHeight) // the top is maxY
         // A top pane hid its strip or its strip left the top (vertical tabs, a hidden tab bar, a canvas
         // pan): no whole tab row, so the card is the whole content, rounded on every corner, with no
@@ -297,9 +245,7 @@ public final class CornerFlushChrome: NSView {
             wedges.path = nil
             markTopRow(card: nil, in: root)
             if let content { Self.roundBottomOnly(content, false) }
-            // The sidebar's gooey row still runs into the card, the whole content, rounded on every corner.
-            let row = drawn.alpha >= Metrics.folderTabMinimumShade ? sidebarHole(card: drawn.card, radius: drawn.radius, in: root) : nil
-            shade?.update(card: drawn.card, radius: drawn.radius, alpha: drawn.alpha, folders: row.map { [$0] } ?? [])
+            shade?.update(card: drawn.card, radius: drawn.radius, alpha: drawn.alpha)
             return
         }
         // Under the least shade that sets the content apart (a title area contrast near 0: the tab row in the
@@ -309,7 +255,6 @@ public final class CornerFlushChrome: NSView {
         guard drawn.alpha >= Metrics.folderTabMinimumShade else {
             wedges.path = nil
             markTopRow(card: nil, in: root)
-            sidebar?.setSelectionRunsIntoCard(false)
             if let content { Self.roundBottomOnly(content, false) }
             let edge = tabRowEdge(card: card, in: root)
             shade?.update(card: drawn.card, radius: drawn.radius, alpha: drawn.alpha,
@@ -321,14 +266,11 @@ public final class CornerFlushChrome: NSView {
         let square = leadingTabSelected(card: card, in: root)
         markTopRow(card: card, radius: drawn.radius, squareLeading: square, in: root)
         wedges.path = Self.wedgePath(card: card, radius: drawn.radius, squareLeading: square)
-        wedges.fillColor = ink.withAlphaComponent(drawn.alpha).cgColor
+        wedges.fillColor = NSColor.black.withAlphaComponent(drawn.alpha).cgColor
         // Each wedge shades its corner once, including over transparent content.
         let edge = tabRowEdge(card: card, in: root)
-        // `appearance.tabShape` rounded: the selected tabs stay capsules on the toned row, so no folder is cut out.
-        let tabFolders = DesignSettings.shared.tabShape.runsIntoCard ? folderHoles(card: card, in: root) : []
-        let row = sidebarHole(card: card, radius: drawn.radius, in: root)
         shade?.update(card: card, radius: drawn.radius, alpha: drawn.alpha, squareTopCorners: true,
-                      folders: tabFolders + (row.map { [$0] } ?? []),
+                      folders: folderHoles(card: card, in: root),
                       dividers: Self.dividerSegments(Self.dividerLine(card: edge, radius: drawn.radius, squareLeading: square),
                                                      leaving: toolbarPanes(card: edge, in: root)))
     }
@@ -405,57 +347,6 @@ public final class CornerFlushChrome: NSView {
         return holes
     }
 
-    /// The sidebar's selected row under ``CornerFlush/sidebarRowFlows``, in the shade's coordinates: its fill out to the
-    /// card's edge and the fillets that meet the card (``sidebarFolderPath(row:card:cardRadius:rowRadius:feet:)``), and
-    /// tells the sidebar whether its row runs into the card. Only over a sidebar on the content's surface
-    /// (`appearance.sidebarSurface` same), where the shade under it shows; nil otherwise. O(1).
-    private func sidebarHole(card: CGRect, radius: CGFloat, in root: NSView) -> CGPath? {
-        guard let sidebar else { return nil }
-        guard CornerFlush.sidebarRowFlows, DesignSettings.shared.sidebarSurface == .same,
-              sidebar.window === root.window, !sidebar.isHiddenOrHasHiddenAncestor, let target = shade,
-              let frame = sidebar.selectedRowFrameInWindow,
-              let path = Self.sidebarFolderPath(row: root.convert(frame, from: nil), card: card, cardRadius: radius,
-                                                rowRadius: Metrics.tabCornerRadius, feet: CornerFlush.goo.feetRadius) else {
-            sidebar.setSelectionRunsIntoCard(false)
-            return nil
-        }
-        sidebar.setSelectionRunsIntoCard(true)
-        let o = target.convert(CGPoint.zero, from: root)
-        let x = target.convert(CGPoint(x: 1, y: 0), from: root), y = target.convert(CGPoint(x: 0, y: 1), from: root)
-        var map = CGAffineTransform(a: x.x - o.x, b: x.y - o.y, c: y.x - o.x, d: y.y - o.y, tx: o.x, ty: o.y)
-        return path.copy(using: &map) ?? path
-    }
-
-    /// The gooey sidebar row's shape in the window root's unflipped coordinates (maxY is the top): the row, rounded on
-    /// the side away from the card, out to the card's edge on the side it faces (a point past it, so no seam shows),
-    /// and at that edge a concave fillet above and below, tangent to the row and to the card, as the folder tab's feet
-    /// meet the card's top (``feetRadius``). nil when the row does not sit beside the card, or when it or its fillets
-    /// would reach the card's rounded corners (a row under the tab row or at the bottom keeps its own fill).
-    public static func sidebarFolderPath(row: CGRect, card: CGRect, cardRadius: CGFloat, rowRadius: CGFloat,
-                                         feet r: CGFloat) -> CGPath? {
-        guard !row.isEmpty, !card.isEmpty, row.minY - r >= card.minY + cardRadius, row.maxY + r <= card.maxY - cardRadius
-        else { return nil }
-        let left: Bool
-        if row.maxX <= card.minX + 0.5 { left = true } else if row.minX >= card.maxX - 0.5 { left = false } else { return nil }
-        let edge = left ? card.minX : card.maxX
-        let body = left ? CGRect(x: row.minX, y: row.minY, width: edge + 1 - row.minX, height: row.height)
-            : CGRect(x: edge - 1, y: row.minY, width: row.maxX - edge + 1, height: row.height)
-        let corner = min(rowRadius, body.height / 2, body.width / 2)
-        // Rounded on the far side only: the rounded rect, and a square half on the card's side.
-        let square = left ? CGRect(x: body.midX, y: body.minY, width: body.width / 2, height: body.height)
-            : CGRect(x: body.minX, y: body.minY, width: body.width / 2, height: body.height)
-        var path = CGPath(roundedRect: body, cornerWidth: corner, cornerHeight: corner, transform: nil)
-            .union(CGPath(rect: square, transform: nil))
-        guard r > 0 else { return path }
-        let x = left ? edge - r : edge, center = left ? edge - r : edge + r
-        for (y, centerY) in [(row.maxY, row.maxY + r), (row.minY - r, row.minY - r)] {
-            let foot = CGPath(rect: CGRect(x: x, y: y, width: r, height: r), transform: nil)
-                .subtracting(CGPath(ellipseIn: CGRect(x: center - r, y: centerY - r, width: 2 * r, height: 2 * r), transform: nil))
-            path = path.union(foot)
-        }
-        return path
-    }
-
     /// Whether the window's tab row is whole: some shown pane's strip sits on the card's top, and every
     /// shown pane that reaches above it (a pane in the top row, a canvas pane panned up) shows its strip
     /// right there. A pane that hid its strip (vertical tabs, a hidden tab bar) or whose strip left the
@@ -484,8 +375,7 @@ public final class CornerFlushChrome: NSView {
         }
         for case let strip as (any TabStripCorner & NSView) in strips.allObjects where strip.window === root.window {
             let onTop = card.map { !strip.isHidden && abs(root.convert(strip.cornerFrameInWindow, from: nil).minY - $0.maxY) < 2 } ?? false
-            // `appearance.tabShape` rounded keeps the top row's selected tab a capsule on its toned row.
-            strip.setRunsIntoCard(onTop && DesignSettings.shared.tabShape.runsIntoCard)
+            strip.setRunsIntoCard(onTop)
             strip.setTonedInCard(card != nil && !onTop && !strip.isHidden)
             for case let area as PaneContentAreaView in strip.superview?.subviews ?? [] {
                 area.setChromeClip(card: onTop ? clip : nil, radius: radius, in: root)

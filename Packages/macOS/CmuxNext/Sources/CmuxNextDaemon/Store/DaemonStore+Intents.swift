@@ -35,7 +35,7 @@ extension DaemonStore {
         }
         verifyMirrorUnchanged(before: "intent")
         guard intentLog.append(intent, transaction: transaction, shownAt: shownAt) else { return }
-        if !intentLog.setShown(IntentOverlay.show(intent, in: self), at: intentLog.entries.count - 1) { reportMirrorViolation("intent log is empty after an append") }
+        if !intentLog.setUndo(IntentOverlay.apply(intent, to: self), at: intentLog.entries.count - 1) { reportMirrorViolation("intent log is empty after an append") }
         recomputeSidebarIfNeeded()
         publishTabListChange()
         recordMirror()
@@ -141,7 +141,9 @@ extension DaemonStore {
         recordMirror()
         workspaceListMayHaveChanged()
         // Observers see the visible state with the other intents on it.
-        OverlayReports.send(from: self)
+        let settled = intentSettlements
+        intentSettlements.removeAll()
+        for (transaction, settlement) in settled { onIntentSettled?(transaction, settlement) }
         CancelledCreation.requestCloses(in: self)
         // A create waiting for a stand-in's daemon pane goes on once this apply made or refused it.
         resolveStandInWaits()
@@ -245,7 +247,7 @@ extension DaemonStore {
     /// Applies every pending intent in order, recording each inverse.
     private func restoreOverlay() {
         for (index, entry) in intentLog.entries.enumerated() where !entry.held { // IntentOverlay never writes the log
-            if !intentLog.setShown(IntentOverlay.showAgain(entry, in: self), at: index) { reportMirrorViolation("intent log has no entry \(index)") }
+            if !intentLog.setUndo(IntentOverlay.restore(entry, to: self), at: index) { reportMirrorViolation("intent log has no entry \(index)") }
         }
     }
 }

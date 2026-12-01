@@ -54,7 +54,7 @@ pub(super) fn try_handle(
         return None;
     }
     let id = fields.remove("id");
-    if !mux.control_clients().is_unix(client)
+    if !mux.control_clients.is_unix(client)
         || mux.is_remote_client(client)
         || !origin_gate::is_user(mux, client)
         || !apps::user_origin_allowed(mux, client)

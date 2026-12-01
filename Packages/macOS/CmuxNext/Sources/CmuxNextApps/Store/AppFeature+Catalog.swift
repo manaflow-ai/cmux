@@ -1,7 +1,7 @@
 import CmuxNextIcons
 import Foundation
 
-nonisolated extension AppFeature {
+extension AppFeature {
     /// Every feature the Features tab can list, in store order. A feature whose key the
     /// schema does not know yet (its PR has not landed) is hidden by
     /// ``AppFeatureSettings/isAvailable(_:)``, so an entry can be added with its key.
@@ -222,8 +222,8 @@ nonisolated extension AppFeature {
             AppFeature(id: "sidebar.minimal", setting: "sidebar.minimal", on: .toggle,
                        category: .sidebar, preview: .window(.sidebar, .tunableSidebar),
                        name: t("store.feature.minimalSidebar.name", "Minimal Sidebar"),
-                       summary: t("store.feature.minimalSidebar.summary", "Buttons show only while the pointer is over the sidebar or a tab bar."),
-                       keywords: ["minimal", "hover", "buttons", "simple"]),
+                       summary: t("store.feature.minimalSidebar.summary", "Workspace rows show only their icon, name and unread mark."),
+                       keywords: ["compact", "dense", "simple", "rows"]),
             AppFeature(id: "sidebar.sessionTree", setting: "sidebar.sessionTree", on: .toggle,
                        category: .sidebar, preview: .window(.sidebar, .agentFork),
                        name: t("store.feature.sessionTree.name", "Session Tree"),
@@ -268,6 +268,6 @@ nonisolated extension AppFeature {
     }
 
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, bundle: .localizedModule)
+        String(localized: key, defaultValue: value, bundle: .module)
     }
 }

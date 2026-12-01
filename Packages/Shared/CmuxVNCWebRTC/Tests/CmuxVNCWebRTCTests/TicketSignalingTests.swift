@@ -216,28 +216,10 @@ struct TicketSignalingTests {
         #expect(try await messages.next() == nil)
     }
 
-    /// The share host of a Mac whose app is closed (or a Linux desktop) serves cmux.rd/1 only: it
-    /// answers a WebRTC offer with a `transport` frame, which the owner hears and no signal carries.
-    @Test(.timeLimit(.minutes(1))) func aTransportFrameIsHeardByTheOwnerNotTheStream() async throws {
-        let socket = FakeSignalSocket()
-        let signaling = try TicketSignaling(ticket: Self.jws(role: "viewer", peerKey: SoftwareTicketSigner().publicKey),
-                                            signalURL: URL(string: "wss://hub.example/v1/sessions/s1/ws")!,
-                                            signer: SoftwareTicketSigner(), iceServers: []) { _ in socket }
-        let (transports, continuation) = AsyncStream<String>.makeStream()
-        signaling.onHostTransport { continuation.yield($0) }
-        var messages = signaling.messages().makeAsyncIterator()
-        #expect(try await messages.next() == .hello(peerPresent: true))
-        socket.deliver(#"{"type":"transport","transport":"cmux.rd/1"}"#)
-        socket.deliver(#"{"type":"bye"}"#)
-        #expect(try await messages.next() == .bye, "the transport frame is no signal")
-        var heardTransports = transports.makeAsyncIterator()
-        #expect(await heardTransports.next() == TicketSignaling.rdTransport)
-    }
-
     /// A viewer that leaves says bye on the data channel: the host ends at once (view-only too).
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func aByeEndsTheHostsSession() {
-        #expect(StreamRules.reading(ScreenInput(t: "bye"))?.endsSession == true)
-        #expect(StreamRules.reading(ScreenInput(t: "move", x: 0, y: 0))?.endsSession == false)
+    @Test func aByeEndsTheHostsSession() {
+        #expect(ScreenStreamHost.endsSession(ScreenInput(t: "bye")))
+        #expect(!ScreenStreamHost.endsSession(ScreenInput(t: "move", x: 0, y: 0)))
         #expect(ScreenStreamViewer.byeMessage == #"{"t":"bye"}"#)
     }
 
@@ -275,17 +257,19 @@ struct ViewOnlyHostTests {
         ScreenInput(t: "display", i: 1),
     ]
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func aViewOnlyHostIgnoresAllInput() {
+    @Test func aViewOnlyHostIgnoresAllInput() {
         let backend = RecordingBackend()
-        for input in Self.inputs { StreamRules.deliver(input, to: backend, viewOnly: true) }
+        let host = ScreenStreamHost(name: "Studio", viewOnly: true, backend: { backend }, log: { _ in })
+        for input in Self.inputs { host.deliver(input, to: backend) }
         #expect(backend.handled == ["refresh"])
         // Choosing which display to watch is not input to the Mac.
         #expect(backend.selected == [1])
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func aFullHostPassesInputThrough() {
+    @Test func aFullHostPassesInputThrough() {
         let backend = RecordingBackend()
-        for input in Self.inputs { StreamRules.deliver(input, to: backend, viewOnly: false) }
+        let host = ScreenStreamHost(name: "Studio", backend: { backend }, log: { _ in })
+        for input in Self.inputs { host.deliver(input, to: backend) }
         #expect(backend.handled == ["move", "scroll", "key", "chord", "text", "refresh"])
         #expect(backend.selected == [1])
     }

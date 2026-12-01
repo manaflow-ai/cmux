@@ -27,7 +27,7 @@ enum PersonalSidebar {
                                  newRows: newRows(daemon, machines, doc, session))
         }
         let rows = rows(of: session, personal)
-        let ordered = personal.ordered(workspaces, session: session)
+        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder)
         let known = Set(groups.map(\.id))
         let group = { (workspace: WorkspaceModel) in rows[workspace.key?.rawValue ?? workspace.id]?.group }
         var sections = [SidebarSection(group: nil, workspaces: ordered.filter { group($0).map { !known.contains($0) } ?? true })]
@@ -54,7 +54,8 @@ enum PersonalSidebar {
                                  newRows: newRows(daemon, machines, doc, session))
                 .flatMap(\.workspaces).map(\.id)
         }
-        return personal.ordered(daemon.store.workspaces, session: session).map(\.id)
+        return order(daemon.store.workspaces, rows: rows(of: session, personal),
+                     orderedRows: personal.workspacesInOrder).map(\.id)
     }
 
     /// The daemon's mixed order (`sidebar_workspace_ids` in cmux-tui
@@ -68,13 +69,14 @@ enum PersonalSidebar {
     /// writes one in every create): newest first, where the row will put them (sidebar-ordering-DESIGN.md).
     static func mixedSections(_ workspaces: [WorkspaceModel], groups: [WorkspaceGroupModel], session: String,
                               personal: PersonalStore, keepsEmptyGroups: Bool, newRows: NewRows = { _, _ in (.last, true) }) -> [SidebarSection] {
-        let rowCount = personal.workspacesInOrder.count // sorted once per change of the list, not on every pass
+        let all = personal.workspacesInOrder // sorted once per change of the list, not on every pass
         let rows = rows(of: session, personal)
-        let ordered = personal.ordered(workspaces, session: session)
+        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder)
         let known = Set(groups.map(\.id))
         let byKey = Dictionary(ordered.map { (rowKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         // One pass each (O(n + groups)), not a scan of every workspace per group or of every group per row.
         let membersByGroup = Dictionary(grouping: ordered.filter { rows[rowKey($0)]?.group != nil }) { rows[rowKey($0)]?.group }
+        let groupsAt = Dictionary(grouping: groups.filter { $0.topIndex != nil }) { $0.topIndex }
         var sections: [SidebarSection] = []
         var loose: [WorkspaceModel] = []
         func emit(_ group: WorkspaceGroupModel) {
@@ -85,15 +87,16 @@ enum PersonalSidebar {
             loose = []
             sections.append(SidebarSection(group: group, workspaces: members))
         }
-        // This session's rows only, groups placed among them: not every machine's rows once per machine.
-        personal.walkRows(session: session, anchors: groups.map(\.topIndex), group: { index in groups.dropFirst(index).first.map(emit) }) { row in
-            if let workspace = byKey[row.workspaceKey.rawValue], rows[rowKey(workspace)]?.group.map({ !known.contains($0) }) ?? true {
+        for (index, row) in all.enumerated() {
+            for group in groupsAt[index] ?? [] { emit(group) }
+            if row.sessionID == session, let workspace = byKey[row.workspaceKey.rawValue],
+               rows[rowKey(workspace)]?.group.map({ !known.contains($0) }) ?? true {
                 loose.append(workspace)
             }
         }
         let fresh = ordered.filter { rows[rowKey($0)] == nil }, (place, newestFirst) = newRows(ordered, fresh)
         if place == .last { loose += fresh }
-        for group in groups where group.topIndex.map({ $0 >= rowCount }) ?? true { emit(group) }
+        for group in groups where group.topIndex.map({ $0 >= all.count }) ?? true { emit(group) }
         if !loose.isEmpty || sections.isEmpty { sections.append(SidebarSection(group: nil, workspaces: loose)) }
         if place != .last, !fresh.isEmpty {
             if sections.count == 1, sections[0].group == nil, sections[0].workspaces.isEmpty { sections = [] }
@@ -133,14 +136,30 @@ enum PersonalSidebar {
         let personal = machines.local.store.personal
         guard personal.isLoaded, let session = daemon.store.registryID else { return workspaces }
         let rows = rows(of: session, personal)
-        let ordered = personal.ordered(workspaces, session: session)
+        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder)
         let fresh = ordered.filter { rows[rowKey($0)] == nil }, place = newRows(daemon, machines, doc, session)(ordered, fresh).place
         guard place != .last, !fresh.isEmpty else { return ordered }
         return SidebarDocSections.insertNew(fresh, place, into: ordered.filter { rows[rowKey($0)] != nil })
     }
 
-    /// Rowed workspaces by personal position, then the rest in daemon order (``PersonalStore/order(_:rows:orderedRows:)``).
-    static func order(_ workspaces: [WorkspaceModel], rows: [String: PersonalWorkspace], orderedRows: [PersonalWorkspace]) -> [WorkspaceModel] {
-        PersonalStore.order(workspaces, rows: rows, orderedRows: orderedRows)
+    /// Rowed workspaces by personal position, then the rest in daemon order.
+    /// `PersonalStore.workspacesInOrder` is sorted once when personal state changes. Walking that
+    /// projection makes each sidebar pass O(n), instead of reading each tracked workspace key in
+    /// an O(n log n) comparator (260-280 ms per reconcile at 1,000 workspaces).
+    static func order(_ workspaces: [WorkspaceModel], rows: [String: PersonalWorkspace],
+                      orderedRows: [PersonalWorkspace]) -> [WorkspaceModel] {
+        guard !workspaces.isEmpty else { return [] }
+        var byKey = Dictionary(workspaces.map { (rowKey($0), $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        var ordered: [WorkspaceModel] = []
+        ordered.reserveCapacity(workspaces.count)
+        for personal in orderedRows {
+            let key = personal.workspaceKey.rawValue
+            guard let row = rows[key], row == personal, seen.insert(key).inserted, let workspace = byKey.removeValue(forKey: key) else { continue }
+            ordered.append(workspace)
+        }
+        // Rows with no personal position retain the daemon's order.
+        ordered.append(contentsOf: workspaces.filter { byKey[rowKey($0)] != nil })
+        return ordered
     }
 }

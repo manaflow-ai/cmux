@@ -353,6 +353,6 @@ pub(super) async fn signed_in(
     }))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "sign_in_follow_tests.rs"]
 mod tests;

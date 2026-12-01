@@ -1,5 +1,3 @@
-import CmuxEgress
-import CmuxNextDesignTokens
 import CryptoKit
 public import Foundation
 
@@ -9,10 +7,13 @@ public import Foundation
 public actor BackdropArtDownloads {
     /// The app's downloads, in its Application Support folder.
     public static let shared = BackdropArtDownloads(folder: defaultFolder) { url in
-        let (data, response) = try await CmuxEgress.shared(site: "CmuxNextDesign.BackdropArtDownloads").data(from: url)
+        let (data, response) = try await URLSession.shared.data(from: url)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return data
     }
+
+    /// Where the published images live, each named by its SHA-256.
+    nonisolated static let remoteBase = URL(string: "https://files.cmux.com/cmux-art/")
 
     /// The backgrounds folder: `~/Library/Application Support/<bundle id>/Backgrounds`.
     public nonisolated static var defaultFolder: URL? {
@@ -49,9 +50,9 @@ public actor BackdropArtDownloads {
     public func file(id: String, sha256: String) async -> URL? {
         if let cached = cachedFile(id: id) { return cached }
         if let load = running[id] { return await load.value }
-        // The cache name and link (files.cmux.com by SHA-256): `wallpaper.downloadPlan` in cmux-design-core.
-        guard let plan = Self.plan(id: id, sha256: sha256), let target = plan["file"].flatMap({ folder?.appendingPathComponent($0) }),
-              let remote = plan["remote"].flatMap(URL.init(string:)) else { return nil }
+        guard let target = file(named: id), let remote = Self.remoteBase?.appendingPathComponent("\(sha256).avif") else {
+            return nil
+        }
         let fetch = fetch
         // task-owner: one download per id, shared by concurrent callers and cleared when done
         let load = Task<URL?, Never> {
@@ -67,11 +68,8 @@ public actor BackdropArtDownloads {
     }
 
     private nonisolated func file(named id: String) -> URL? {
-        Self.plan(id: id, sha256: "")?["file"].flatMap { folder?.appendingPathComponent($0) }
-    }
-
-    private nonisolated static func plan(id: String, sha256: String) -> [String: String]? {
-        DesignCore.value("wallpaper.downloadPlan", ["id": id, "sha256": sha256], as: [String: String]?.self, else: nil)
+        guard !id.isEmpty, !id.contains("/"), !id.hasPrefix(".") else { return nil }
+        return folder?.appendingPathComponent("\(id).avif")
     }
 
     private nonisolated static func hex(_ digest: SHA256.Digest) -> String {

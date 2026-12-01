@@ -1,6 +1,6 @@
 import type { Env } from "./env.ts"
 import { handStub } from "./hand-api.ts"
-import { handProviders } from "./hand-providers.ts"
+import { PROVIDERS } from "./hand-providers.ts"
 import { SANDBOX_PREFIX } from "./hand-sandbox.ts"
 import { HAND_ID } from "./hand-wire.ts"
 
@@ -20,7 +20,7 @@ export const sweepSandboxVms = async (env: Env): Promise<{ seen: number; deleted
   let deleted = 0
   let kept = 0
   if (!SANDBOX_PREFIX.test(prefix) || !origin) return { seen, deleted, kept }
-  for (const provider of Object.values(await handProviders(env)).filter((p) => p.canManage(env))) {
+  for (const provider of Object.values(PROVIDERS).filter((p) => p.canManage(env))) {
     for (const m of await provider.list(env, prefix)) {
       if (!m.hand || !HAND_ID.test(m.hand) || m.deployment !== origin) continue
       seen++

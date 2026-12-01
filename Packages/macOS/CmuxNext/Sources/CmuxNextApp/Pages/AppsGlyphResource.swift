@@ -21,7 +21,7 @@ final class AppsGlyphResource: PageDynamicResourceSource {
         guard request.path.count == 1, let name = request.path[0].removingPercentEncoding else { return nil }
         guard request.prefix == Self.prefix else { return nil }
         if let data = cache[name] { return PageResource(data: data, mimeType: "image/png") }
-        guard let data = await Task.detached(priority: .utility, operation: { Self.png(name) }).value else { return nil }
+        guard let data = Self.png(name) else { return nil }
         cache[name] = data
         return PageResource(data: data, mimeType: "image/png")
     }

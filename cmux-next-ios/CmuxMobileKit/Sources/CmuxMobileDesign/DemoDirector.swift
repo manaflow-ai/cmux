@@ -16,8 +16,6 @@ public final class DemoDirector {
         case feedScroll(toEvent: String)
         case feedScrollTop
         case feedExpand(event: String)
-        /// Opens or folds the stack of one chat's events that `event` leads.
-        case feedStack(event: String, expanded: Bool)
         /// Picks option ids per item (in item order), then submits.
         case answerQuestion(id: String, picks: [[String]])
         case feedReply(event: String, text: String)
@@ -42,8 +40,6 @@ public final class DemoDirector {
         /// "subagents", "checkpoints", "handoff", or a subagent's name.
         case chatOpenParity(String)
         case parityClose
-        /// The Event Inspector's filter text (the list rig types it).
-        case inspectorFilter(String)
         case checkpointRestore(id: String)
         case checkpointConfirm
         case handoffPick(id: String)

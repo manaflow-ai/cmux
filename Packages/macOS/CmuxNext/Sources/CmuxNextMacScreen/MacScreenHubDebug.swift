@@ -12,8 +12,7 @@ import Foundation
 /// - `state` (default): status, connection, plan, this device, devices
 ///   (id, name, platform, online, shared, fingerprint), permissions of this
 ///   Mac and of the hosts read so far, pending requests (id, viewer, scope),
-///   session tickets (id, role, scope, peer), this Mac's sharing state
-///   (on, off, turned_off, needs_grant), this Mac's hub session and
+///   session tickets (id, role, scope, peer), this Mac's hub session and
 ///   menu bar title, the prompt's request, relays (id, name, enabled,
 ///   priority, has_secret), audit count, last error, and each device tab's
 ///   phase and View Only.
@@ -36,9 +35,6 @@ import Foundation
 /// - `relay_delete` {id}; `relay_check` {id}.
 /// - `refresh`: devices, permissions, relays and the audit log again.
 /// - `audit` {limit?}: the newest entries as History shows them.
-/// - `preview_approval` {name?, scope?}: shows the approval prompt for a
-///   fixture request (no hub needed), for screenshots; its answers reach
-///   no device. `preview_approval_clear` takes it away.
 extension MacScreenPages {
     public func registerDeviceHubDebug(on router: ControlRouter?, settings: MacScreenDevicesSettings?,
                                 openTab: @escaping @MainActor (MacScreenRecord, String?) -> String?) {
@@ -74,21 +70,6 @@ extension MacScreenPages {
                     "verified_absent": .bool(result.verifiedAbsent),
                     "hub_quiescent": .bool(result.hubQuiescent)]
         }
-        if action == "fixture" { return showFixture(params) }
-        #if DEBUG
-        // Captures of the device-control prompt with no device hub: a fixture request, and none again.
-        if action == "preview_approval" {
-            approval.update([SessionRequest(
-                id: "debug-preview", viewerId: "debug-preview", viewerName: params["name"]?.stringValue ?? "iPhone",
-                viewerKeyFingerprint: "78be18e0c08c9c4d7443d95e2db68074a1b2c3d4e5f60718293a4b5c6d7e8f90",
-                scope: params["scope"]?.stringValue.flatMap(SessionScope.init(rawValue:)) ?? .full)])
-            return ["previewing": true]
-        }
-        if action == "preview_approval_clear" {
-            approval.update([])
-            return ["previewing": false]
-        }
-        #endif
         guard let hub else { return ["error": "not signed in to a device hub"] }
         func scope(_ key: String) -> SessionScope? { params[key]?.stringValue.flatMap(SessionScope.init(rawValue:)) }
         func fail(_ error: any Error) -> JSONValue { ["error": .string((error as? DeviceHubError)?.description ?? "\(error)")] }
@@ -166,7 +147,7 @@ extension MacScreenPages {
             case "audit":
                 await hub.refreshAudit(limit: params["limit"]?.intValue ?? 50)
                 let names = store.deviceNames.merging(hub.devices.map { ($0.id, $0.name) }) { _, listed in listed }
-                let rows = MacScreenDevicesSettings.historyRows(hub.audit, names: names)
+                let rows = hub.audit.map { MacScreenDevicesSettings.historyRow($0, names: names, me: hub.identity.id) }
                 return ["entries": Self.json(rows)]
             default:
                 return ["error": "unknown action"]
@@ -174,25 +155,6 @@ extension MacScreenPages {
         } catch {
             return fail(error)
         }
-    }
-
-    /// `fixture` {devices: [{name, kind?, platform?, online?, shared?}]}: Screen Sharing and Settings >
-    /// Devices show these devices from a hub that talks to no server (``DeviceHub/fixture(devices:)``),
-    /// for captures with devices no capture machine has. `platform` is `macos` (default) or `ios`;
-    /// `online` and `shared` default to true.
-    private func showFixture(_ params: [String: JSONValue]) -> JSONValue {
-        // A signed-in hub serves real sessions: a fixture would end them. Only a signed-out app takes one.
-        if let hub, !hub.isFixture { return ["error": "signed in to a device hub; sign out first"] }
-        let rows = params["devices"]?.arrayValue ?? []
-        let devices = rows.enumerated().compactMap { index, row -> HubDevice? in
-            guard let object = row.objectValue, let name = object["name"]?.stringValue else { return nil }
-            return HubDevice(id: "fixture-\(index)", name: name,
-                             platform: object["platform"]?.stringValue.flatMap(DevicePlatform.init(rawValue:)) ?? .macos,
-                             macScreenShared: object["shared"]?.boolValue ?? true, kind: object["kind"]?.stringValue,
-                             online: object["online"]?.boolValue ?? true)
-        }
-        hub = DeviceHub.fixture(devices: devices)
-        return ["ok": .bool(true), "devices": .number(Double(devices.count))]
     }
 
     private func settingsRun(_ settings: MacScreenDevicesSettings?, _ params: [String: JSONValue]) async -> JSONValue {
@@ -217,7 +179,7 @@ extension MacScreenPages {
                     "view_only": .bool(pane.model.viewOnly), "card": pane.model.card.map { .string("\($0)") } ?? .null]
         }
         guard let hub else {
-            return ["configured": .bool(hubConfigured), "restoring": .bool(hubRestoring), "signed_in": .bool(false), "tabs": .array(tabsRows),
+            return ["configured": .bool(hubConfigured), "signed_in": .bool(false), "tabs": .array(tabsRows),
                     "last_error": hubStartupError.map(JSONValue.string) ?? .null]
         }
         let me = hub.identity.id
@@ -246,7 +208,7 @@ extension MacScreenPages {
                 ["session": .string($0.sessionId), "role": .string($0.role.rawValue), "scope": .string($0.scope.rawValue),
                  "peer": .string($0.peer.id), "ice_servers": .number(Double($0.ice.count))]
             }),
-            "sharing": .bool(hubHost.isSharing), "sharing_state": .string(hubHost.sharingState.rawValue), "host_session": session,
+            "sharing": .bool(hubHost.isSharing), "host_session": session,
             "indicator": hubHost.indicatorTitle.map(JSONValue.string) ?? .null,
             "prompt": approval.current.map { .string($0.id) } ?? .null,
             "relays": .array(hub.relays.map { ["id": .string($0.id), "name": .string($0.name), "enabled": .bool($0.enabled),

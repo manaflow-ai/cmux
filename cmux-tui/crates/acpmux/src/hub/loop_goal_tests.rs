@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A Claude Code /loop's goal ends with the agent process that runs the loop (`loop_goal.rs`),
 //! also when a forced Stop restart drops the stopped agent's own clear (`cancel.rs`).
 
@@ -23,9 +22,9 @@ async fn chat() -> (Arc<Hub>, Arc<Session>) {
 }
 
 async fn send(session: &Session, item: Inbound) {
-    session.inbound_tx().send(item).await.unwrap();
+    session.inbound_tx.send(item).await.unwrap();
     let (done, applied) = tokio::sync::oneshot::channel();
-    session.inbound_tx().send(Inbound::Barrier(done)).await.unwrap();
+    session.inbound_tx.send(Inbound::Barrier(done)).await.unwrap();
     applied.await.unwrap();
 }
 

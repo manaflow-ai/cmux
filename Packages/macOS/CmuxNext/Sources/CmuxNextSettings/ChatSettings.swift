@@ -12,10 +12,6 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
     /// `agents.chats.sessionRecap`: a Claude chat the person comes back to after 5+ minutes away
     /// shows a recap (`cmux-tui/crates/acpmux/src/hub/away_recap.rs`).
     public let sessionRecap: Bool
-    /// `agents.chats.terminalChatWritable`: a chat Toggle Terminal and Chat hands to a cmux terminal keeps its
-    /// composer, and what it sends goes into that terminal's harness (`cmux-tui/crates/acpmux/src/hub/bridge.rs`).
-    /// Off (the default), the chat is a View Only watch. acpmux decides; the pane only reads its tags.
-    public let terminalChatWritable: Bool
     /// The effective permission mode for new chats, or nil when no layer sets one (`""` when a
     /// forced value is not a string).
     public let permissionMode: String?
@@ -29,16 +25,9 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
     /// not a boolean), nil when nothing forces it. acpmux takes a forced value over the settings file at
     /// each Claude or Codex start (`cmux-tui/crates/acpmux/src/claude_stdio/prompt_suggestions.rs`).
     public let promptSuggestionsManaged: Bool?
-    /// `sessions.lockdown` with its allowlists `sessions.lockdownHarnesses` and `sessions.lockdownModels`
-    /// (the Settings text, comma separated), effective across the file, the team policy and MDM. acpmux
-    /// parses the lists and refuses any other agent or model (`cmux-tui/crates/acpmux/src/lockdown.rs`);
-    /// the app turns Cloud and computer use off itself (``ManagedPreferences/lockdownFeatures``).
-    public let lockdown: Bool
-    public let lockdownHarnesses: String
-    public let lockdownModels: String
 
     // Paths and defaults: schemas/settings/source/chats.json (SettingsSchema+Chats.generated.swift).
-    public static let booleanKeys = [enabledPath, discoveryPath, sessionRecapPath, terminalChatWritablePath].map { $0.joined(separator: ".") }
+    public static let booleanKeys = [enabledPath, discoveryPath, sessionRecapPath].map { $0.joined(separator: ".") }
     public static let keys = Set(booleanKeys + [rootsPath.joined(separator: ".")])
 
     /// Builds the daemon payload from the effective switches and each roots layer. Refused roots
@@ -48,8 +37,6 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
         enabled = effective.value(at: Self.enabledPath)?.boolValue ?? Self.enabledDefault
         discovery = effective.value(at: Self.discoveryPath)?.boolValue ?? Self.discoveryDefault
         sessionRecap = effective.value(at: Self.sessionRecapPath)?.boolValue ?? Self.sessionRecapDefault
-        terminalChatWritable = effective.value(at: Self.terminalChatWritablePath)?.boolValue
-            ?? Self.terminalChatWritableDefault
         roots = Self.strings(file.value(at: Self.rootsPath)).filter { validator.refusal($0) == nil }
         self.managedRoots = Self.unique(managedRoots).filter { validator.refusal($0) == nil }
         let modePath = AgentDefaultsSettingsSchema.permissionModePath
@@ -64,11 +51,6 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
         let suggestionsPath = SessionSettings.claudePromptSuggestionsPath
         promptSuggestionsManaged = managedKeys[suggestionsPath.joined(separator: ".")] == nil
             ? nil : effective.value(at: suggestionsPath)?.boolValue ?? false
-        lockdown = ManagedPreferences.lockdownOn(effective)
-        lockdownHarnesses = effective.value(at: SessionSettings.lockdownHarnessesPath)?.stringValue
-            ?? SessionSettings.lockdownHarnessesDefault
-        lockdownModels = effective.value(at: SessionSettings.lockdownModelsPath)?.stringValue
-            ?? SessionSettings.lockdownModelsDefault
     }
 
     /// `_acpmux/chat_settings` params. The daemon persists this device-local projection.
@@ -78,10 +60,8 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
          "permissionMode": permissionMode.map(JSONValue.string) ?? .null, "permissionModeManaged": .bool(permissionModeManaged),
          "allowFullAccess": fullAccessManaged.map(JSONValue.bool) ?? .null, "allowFullAccessManaged": .bool(fullAccessManaged != nil),
          "sessionRecap": .bool(sessionRecap),
-         "terminalChatWritable": .bool(terminalChatWritable),
          "promptSuggestions": promptSuggestionsManaged.map(JSONValue.bool) ?? .null,
-         "promptSuggestionsManaged": .bool(promptSuggestionsManaged != nil),
-         "lockdown": lockdown ? ["harnesses": .string(lockdownHarnesses), "models": .string(lockdownModels)] : .null]
+         "promptSuggestionsManaged": .bool(promptSuggestionsManaged != nil)]
     }
 
     /// Initialize followed by one request, each terminated by a newline.

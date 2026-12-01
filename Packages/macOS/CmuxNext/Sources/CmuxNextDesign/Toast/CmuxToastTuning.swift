@@ -14,33 +14,31 @@ public nonisolated struct CmuxToastTuning: Equatable, Sendable {
     public var durationScale: Double
     public var minimumSeconds: Double
     public var glass: CmuxToastGlass
-    /// The toast's one padding, edge to buttons (``CmuxToastTunables/padding``).
-    public var padding: CGFloat
+    public var horizontalPadding: CGFloat
+    public var trailingPadding: CGFloat
+    public var verticalPadding: CGFloat
     public var buttonSpacing: CGFloat
-    /// How the buttons stand apart from the message (``CmuxToastTunables/buttonRow``).
-    public var buttonRow: CmuxToastButtonRow
     public var messageWidth: CGFloat
     public var rise: CGFloat
 
     /// The code defaults (no override).
     public init() {
-        self.init(read: { $0.defaultValue }, glass: CmuxToastTunables.glass.defaultValue,
-                  buttonRow: CmuxToastTunables.buttonRow.defaultValue)
+        self.init(read: { $0.defaultValue }, glass: CmuxToastTunables.glass.defaultValue)
     }
 
     /// The tunables' values in `store`: its overrides, else the defaults. Reading registers an
     /// Observation dependency on each knob.
     public init(store: TunableStore) {
-        self.init(read: { $0.value(in: store) }, glass: CmuxToastTunables.glass.value(in: store),
-                  buttonRow: CmuxToastTunables.buttonRow.value(in: store))
+        self.init(read: { $0.value(in: store) }, glass: CmuxToastTunables.glass.value(in: store))
     }
 
-    private init(read: (Tunable<Double>) -> Double, glass: CmuxToastGlass, buttonRow: CmuxToastButtonRow) {
+    private init(read: (Tunable<Double>) -> Double, glass: CmuxToastGlass) {
         durationScale = read(CmuxToastTunables.durationScale)
         minimumSeconds = read(CmuxToastTunables.minimumSeconds)
         self.glass = glass
-        self.buttonRow = buttonRow
-        padding = CGFloat(read(CmuxToastTunables.padding))
+        horizontalPadding = CGFloat(read(CmuxToastTunables.horizontalPadding))
+        trailingPadding = CGFloat(read(CmuxToastTunables.trailingPadding))
+        verticalPadding = CGFloat(read(CmuxToastTunables.verticalPadding))
         buttonSpacing = CGFloat(read(CmuxToastTunables.buttonSpacing))
         messageWidth = CGFloat(read(CmuxToastTunables.messageWidth))
         rise = CGFloat(read(CmuxToastTunables.rise))

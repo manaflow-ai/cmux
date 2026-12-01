@@ -72,53 +72,6 @@ fn only_a_closed_connection_or_a_gone_or_refused_socket_is_a_dropped_link() {
 }
 
 #[test]
-fn a_start_its_machines_acpmux_refused_as_restarting_is_a_dropped_link() {
-    let refused =
-        |reason: Option<&str>| StartFailure::Refused { reason: reason.map(str::to_owned) };
-    assert!(link_dropped(&refused(Some(DAEMON_RESTARTING))));
-    assert!(!link_dropped(&refused(Some("permission.denied"))), "a refusal with a cause stays one");
-    assert!(!link_dropped(&refused(None)));
-    let read: StartFailure =
-        serde_json::from_value(json!({"kind": "refused", "reason": "daemon.restarting"})).unwrap();
-    assert!(link_dropped(&read));
-    let bare: StartFailure = serde_json::from_value(json!({"kind": "refused"})).unwrap();
-    assert!(!link_dropped(&bare));
-    assert!(!link_stale(&read), "the held link to the machine's daemon is fine");
-}
-
-#[test]
-fn a_timeout_on_a_fresh_connections_first_request_is_a_dropped_link() {
-    let timed_out = |what: &str| StartFailure::TimedOut { what: what.to_owned() };
-    assert!(link_dropped(&timed_out("identify (no reply within 10.0 seconds)")));
-    assert!(link_dropped(&timed_out("set-client-info (no reply within 10.0 seconds)")));
-    assert!(
-        !link_dropped(&timed_out("agent-session-start (no reply within 10.0 seconds)")),
-        "the start itself may have run on the machine"
-    );
-    assert!(!link_dropped(&timed_out("identify-extra (no reply within 10.0 seconds)")));
-    assert!(!link_dropped(&timed_out("")));
-    let read: StartFailure = serde_json::from_value(
-        json!({"kind": "timedOut", "what": "identify (no reply within 10.0 seconds)"}),
-    )
-    .unwrap();
-    assert!(link_dropped(&read));
-}
-
-#[test]
-fn only_a_first_request_timeout_says_the_held_link_is_stale() {
-    let timed_out = |what: &str| StartFailure::TimedOut { what: what.to_owned() };
-    assert!(link_stale(&timed_out("identify (no progress for 10.0 s)")));
-    assert!(link_stale(&timed_out("set-client-info (no progress for 10.0 s)")));
-    assert!(!link_stale(&timed_out("agent-session-start (no progress for 10.0 s)")));
-    assert!(
-        !link_stale(&StartFailure::ConnectionClosed),
-        "a closed link ends and redials by itself"
-    );
-    assert!(!link_stale(&StartFailure::ConnectFailed { code: ENOENT }));
-    assert!(!link_stale(&StartFailure::Other));
-}
-
-#[test]
 fn only_the_machines_older_daemon_refusing_updates_it_first() {
     assert!(updates_before_copying_again(false, Some("machine_outdated"), Some("target")));
     assert!(updates_before_copying_again(false, Some("machine_outdated"), None));
@@ -232,47 +185,4 @@ fn the_plan_request_carries_the_send_its_account_workspace_and_the_listed_machin
         (Some("R"), Some("https://p"), Some("team_1"), Some(false))
     );
     assert_eq!(warm["machines"], json!([{"id": "vm-a"}]));
-}
-
-#[test]
-fn an_attach_reads_again_only_a_record_no_fresh_answer_gave() {
-    // A claimed spare: the claim's answer says running a few ms ago, so no list read.
-    let claimed = RecordLook { running: true, answered_ago_ms: Some(5), ..RecordLook::default() };
-    assert!(!rereads_record(claimed));
-    assert!(!rereads_record(RecordLook { answered_ago_ms: Some(ANSWER_FRESH_MS - 1), ..claimed }));
-    // Older than that, a list's record, or a record that does not read running: read again.
-    assert!(rereads_record(RecordLook { answered_ago_ms: Some(ANSWER_FRESH_MS), ..claimed }));
-    assert!(rereads_record(RecordLook { answered_ago_ms: None, ..claimed }));
-    assert!(rereads_record(RecordLook { running: false, ..claimed }));
-    // Connected, or paused (the attach resumes it): nothing to read.
-    assert!(!rereads_record(RecordLook { connected: true, answered_ago_ms: None, ..claimed }));
-    assert!(!rereads_record(RecordLook {
-        paused: true,
-        running: false,
-        answered_ago_ms: None,
-        ..claimed
-    }));
-    let read: RecordLook =
-        serde_json::from_value(json!({"running": true, "answeredAgoMs": 40})).unwrap();
-    assert!(!rereads_record(read));
-    assert!(rereads_record(RecordLook::default()), "an empty look reads again, as before");
-}
-
-/// Cloud chat proof run 46245954782 (prod, 2026-11-29): a start sent 6 ms after the app's keyed
-/// acpmux restart answered was refused `daemon.restarting`, and so was the one more try sent at
-/// once. A restarting refusal now pauses, growing, before each try, and stops once spent.
-#[test]
-fn a_start_refused_as_restarting_pauses_growing_before_each_try_then_stops() {
-    let restarting = StartFailure::Refused { reason: Some(DAEMON_RESTARTING.to_owned()) };
-    let pauses = restart_pauses_ms(&restarting);
-    assert_eq!(pauses, RESTART_PAUSES_MS);
-    assert!(pauses.windows(2).all(|pair| pair[0] < pair[1]), "each pause is longer than the last");
-    assert!(pauses[0] > 0, "the first try again is not sent at once");
-    assert!(pauses.iter().sum::<u64>() < DEADLINES.relink_ms, "bounded inside the relink wait");
-    let other = StartFailure::Refused { reason: Some("permission.denied".to_owned()) };
-    assert!(restart_pauses_ms(&other).is_empty(), "a refusal with a cause is not waited out");
-    assert!(
-        restart_pauses_ms(&StartFailure::ConnectionClosed).is_empty(),
-        "an EOF keeps its relink"
-    );
 }

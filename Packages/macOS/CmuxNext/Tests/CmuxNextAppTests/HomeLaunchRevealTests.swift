@@ -2,7 +2,6 @@ import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextDesign
-import CmuxNextHomeEngine
 import CmuxNextTestSupport
 import CmuxNextWakeupsTestSupport
 import Foundation
@@ -12,46 +11,14 @@ import Testing
 /// launch showed the home workspace's "Start something new" at 3049 ms, then the second column and
 /// import cards, then the header, actions and message box at about 4978 ms: Home is made over
 /// several daemon replies (the dock's page tab, then the Chief conversation) and no launch region
-/// held it. Leo, 2026-11-27, replaced the hold: "stop putting the opaque thing from the start like
-/// it should just load fast look like as it was asap ... all as soon as it comes". Home draws what it
-/// has from the first frame; its readiness (its own deadline, `reveal.home`) is still tracked.
+/// held it. A Home with no pane yet stays clear until its conversation's first page is in.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct HomeLaunchRevealTests {
-    @Test func aHomeStillBeingMadeDrawsAsItComes() throws {
+    @Test func aHomeStillBeingMadeStaysClearUntilItsConversationIsIn() throws {
         let (services, reveal, window, content) = try Self.shown(kind: "home")
         defer { withExtendedLifetime(services) { content.teardown(); window.close() } }
-        #expect(!reveal.isReady(.home), "the test needs Home still being made")
-        #expect(content.contentView.alphaValue == 1, "a Home still being made was hidden behind a clear cover")
+        #expect(content.contentView.alphaValue == 0, "a Home with no pane yet drew its pieces as they came")
         reveal.markReady(.home)
-        #expect(content.contentView.alphaValue == 1)
-    }
-
-    /// Launch shell first, piece 3: Home paints from its saved state. Its page in its dock draws its
-    /// list and last Chief from the Home cache, so Home is ready in the turn it mounts, with no
-    /// Chief owner connected. The fresh launch rows showed Home only by its 1.5 s deadline
-    /// (`reveal.home.by_deadline` in every run) while the owner came at 5.3 to 6.5 s.
-    @Test func aHomeWhosePageIsInItsDockIsReadyWithoutTheChiefOwner() throws {
-        let (services, reveal, window, content) = try Self.shown(kind: "home", screens: [Self.dockedPage()])
-        defer { withExtendedLifetime(services) { content.teardown(); window.close() } }
-        #expect(services.home.chief.connection == nil, "the test needs no Chief owner")
-        #expect(reveal.isReady(.home), "Home's reveal waited for the Chief owner instead of its saved page")
-        #expect(!reveal.shownByDeadline.contains(.home))
-        #expect(content.contentView.alphaValue == 1)
-    }
-
-    /// A first launch: Home has no pane yet, then the dock step puts its page in the dock. Home shows
-    /// in that turn, never by the deadline and never after the owner's first page.
-    @Test func aHomeBeingMadeShowsOnceItsPageIsDocked() async throws {
-        let (services, reveal, window, content) = try Self.shown(kind: "home")
-        defer { withExtendedLifetime(services) { content.teardown(); window.close() } }
-        #expect(!reveal.isReady(.home))
-        #expect(content.contentView.alphaValue == 1, "Home was hidden while it was being made")
-        var workspace = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: nil, name: "Home", screens: [Self.dockedPage()])
-        workspace.kind = "home"
-        services.daemon.store.apply(snapshot: DaemonTree(workspaces: [workspace]))
-        content.applyCurrent()
-        #expect(reveal.isReady(.home), "Home's page was docked and Home still waited")
-        #expect(!reveal.shownByDeadline.contains(.home))
         #expect(content.contentView.alphaValue == 1)
     }
 
@@ -85,12 +52,11 @@ struct HomeLaunchRevealTests {
         await Self.yield(until: { reveal.isReady(.sidebar) })
         #expect(reveal.isReady(.sidebar) && reveal.isReady(.pane), "the launch deadline still shows the window's regions")
         reveal.hold(home, until: .home)
-        #expect(!reveal.isReady(.home), "the launch deadline marked Home ready before it was made")
-        #expect(home.alphaValue == 1, "a held Home was hidden")
+        #expect(home.alphaValue == 0, "the launch deadline released Home before it was made: it came in pieces")
         try await clock.waitForSleeper()
         clock.advance(by: .milliseconds(1500))
         await Self.yield(until: { reveal.isReady(.home) })
-        #expect(reveal.isReady(.home), "a Home whose conversation never came stayed unready past its own deadline")
+        #expect(home.alphaValue == 1, "a Home whose conversation never came stayed clear past its own deadline")
     }
 
     /// The launch marks say whether Home showed by its data or by its deadline (goal next-launch-instant):
@@ -125,70 +91,10 @@ struct HomeLaunchRevealTests {
         try await clock.waitForSleeper()
         clock.advance(by: .milliseconds(600))
         await Self.yield(until: { reveal.isReady(.home) })
-        #expect(!reveal.isReady(.home), "the replacing Home was ready at the closed Home's deadline, before its page")
-        #expect(second.alphaValue == 1, "a held Home was hidden")
+        #expect(second.alphaValue == 0, "the replacing Home showed at the closed Home's deadline, before its page")
         clock.advance(by: .milliseconds(900))
         await Self.yield(until: { reveal.isReady(.home) })
-        #expect(reveal.isReady(.home), "the replacing Home stayed unready past its own deadline")
-    }
-
-    /// NIGHTLY launch-tti: stage 0 waited out its 400 ms bound and swapped as a mismatch every round,
-    /// because the panes counted as shown only at the first live terminal frame (~350 ms after each had
-    /// drawn its saved frame). Panes that drew their saved frames let the shell swap; they stay unready,
-    /// so the work that waits for a live pane (LaunchSettle's warm-ups) does not move earlier.
-    @Test func panesShowingSavedFramesLetTheShellSwap() {
-        let reveal = LaunchReveal(clock: ManualClock(), deadline: .milliseconds(1500))
-        let left = NSView(), right = NSView()
-        reveal.hold(left, until: .pane)
-        reveal.hold(right, until: .pane)
-        var swapped = 0
-        reveal.whenContentReady { swapped += 1 }
-        reveal.markReady(.sidebar)
-        reveal.markReady(.tabs)
-        reveal.release(left)
-        #expect(swapped == 0, "the shell swapped before every pane drew its saved frame")
-        reveal.release(right)
-        #expect(swapped == 1, "panes showing their saved frames kept the shell up")
-        #expect(!reveal.isReady(.pane), "a saved frame marked the pane live")
-        reveal.markReady(.pane)
-        #expect(swapped == 1)
-    }
-
-    /// Leo's NIGHTLY wrote no `launch-times.jsonl` line across six quit/relaunch rounds: his windows
-    /// restore other workspaces, so Home is never held, its reveal never comes, and the record waited
-    /// for it alone. A launch that never shows Home still records its times, once, after the wait.
-    @Test func aLaunchThatNeverShowsHomeStillRecordsItsTimes() async throws {
-        let clock = ManualClock()
-        let reveal = LaunchReveal(clock: clock, deadline: .milliseconds(1500))
-        let firstFrame = FirstFrameGate()
-        var writes = 0
-        // As AppDelegate wires the launch-times record.
-        firstFrame.whenOpen { reveal.whenReady(.home, orAfter: .seconds(10)) { writes += 1 } }
-        firstFrame.open()
-        try await clock.waitForSleeper()
-        clock.advance(by: .seconds(10))
-        await Self.yield(until: { writes > 0 })
-        #expect(writes == 1, "a relaunch into another workspace wrote no launch-times record")
-        reveal.markReady(.home)
-        #expect(writes == 1, "Home showing later wrote the launch a second time")
-    }
-
-    /// A launch that shows Home records at its reveal, after the first frame, and the wait adds no second line.
-    @Test func aLaunchThatShowsHomeRecordsOnceAtItsReveal() async throws {
-        let clock = ManualClock()
-        let reveal = LaunchReveal(clock: clock, deadline: .milliseconds(1500))
-        let firstFrame = FirstFrameGate()
-        var writes = 0
-        // As AppDelegate wires the launch-times record.
-        firstFrame.whenOpen { reveal.whenReady(.home, orAfter: .seconds(10)) { writes += 1 } }
-        firstFrame.open()
-        try await clock.waitForSleeper()
-        #expect(writes == 0, "the record was written before Home's reveal or the wait")
-        reveal.markReady(.home)
-        #expect(writes == 1, "Home showed after the first frame and nothing was recorded")
-        clock.advance(by: .seconds(10))
-        await Self.yield(until: { false })
-        #expect(writes == 1)
+        #expect(second.alphaValue == 1, "the replacing Home stayed clear past its own deadline")
     }
 
     // MARK: Fixtures
@@ -210,21 +116,12 @@ struct HomeLaunchRevealTests {
         return try JSONDecoder().decode(DaemonIdentity.self, from: Data(json.utf8))
     }
 
-    /// Home's page tab alone in its pinned left dock (as `HomeDock.ensure` leaves it).
-    static func dockedPage() -> ScreenSnapshot {
-        var page = TabSnapshot(surface: 1, kind: .conversation, title: "Home")
-        page.conversation = ConversationTabRef(page: HomeDock.page)
-        let dock = DockSnapshot(edge: .left, mode: .docked, role: .agentChat, isPinned: true, allowsTabs: true)
-        return ScreenSnapshot(id: 1, layout: .leaf(1), columns: [ColumnSnapshot(id: 10, width: 0.5, layout: .leaf(1), dock: dock)],
-                              panes: [PaneSnapshot(id: 1, tabs: [page])])
-    }
-
-    /// A workspace of `kind` with `screens` (none: no pane yet, Home as `ensure_home` returns it), shown in a window.
-    static func shown(kind: String, screens: [ScreenSnapshot] = []) throws -> (AppServices, LaunchReveal, NSWindow, WorkspaceContentController) {
+    /// A workspace of `kind` with no pane yet (Home as `ensure_home` returns it), shown in a window.
+    static func shown(kind: String) throws -> (AppServices, LaunchReveal, NSWindow, WorkspaceContentController) {
         let (services, reveal) = Self.services()
         let store = services.daemon.store
         store.connectionState = .connected(try Self.connected())
-        var workspace = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: nil, name: "Home", screens: screens)
+        var workspace = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: nil, name: "Home")
         workspace.kind = kind
         store.apply(snapshot: DaemonTree(workspaces: [workspace]))
         let model = try #require(store.workspaces.first)

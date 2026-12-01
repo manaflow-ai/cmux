@@ -153,7 +153,6 @@ impl Mux {
         runtime: SurfaceId,
     ) -> Vec<(String, String, bool, Option<String>)> {
         let Some(entry) = sizing.terminal_sizing.get(&runtime) else { return Vec::new() };
-        let is_this_mac = crate::server_hooks::server_hooks().is_this_mac_connection;
         entry
             .engine
             .state()
@@ -163,13 +162,13 @@ impl Mux {
                 let member = entry.members.get(&row.participant.id);
                 let mac = row.participant.device_kind.is_desktop()
                     && member.is_some_and(|member| {
-                        member.view.is_none() && (is_this_mac)(self, member.client)
+                        member.view.is_none() && self.is_this_mac_connection(member.client)
                     });
                 // A relay sub-view names a device only when this Mac relays
                 // it; a sub-view from any other connection is never ranked
                 // by a `device:` token.
                 let trusted_device = member.is_none_or(|member| {
-                    member.view.is_none() || (is_this_mac)(self, member.client)
+                    member.view.is_none() || self.is_this_mac_connection(member.client)
                 });
                 (
                     row.participant.id.clone(),
@@ -383,5 +382,31 @@ pub(crate) fn touches_host_policy(keys: &[String]) -> bool {
 }
 
 #[cfg(test)]
-#[path = "host_policy_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn host_policy_tokens_expand_to_the_terminals_participants() {
+        let participants = vec![
+            ("anon:c1/mac".to_string(), true, None),
+            ("anon:c2/iphone/p1".to_string(), false, Some("p1".to_string())),
+            ("anon:c3/iphone/p2".to_string(), false, Some("p2".to_string())),
+        ];
+        let policy = HostSizePolicy::from_settings(
+            Some(&json!("priority")),
+            Some(&json!(["device:p2", "bad token", "mac", "device:p2", 7])),
+        );
+        assert_eq!(policy.order, vec!["device:p2".to_string(), "mac".to_string()]);
+        let expanded = policy.expand(&participants);
+        assert_eq!(expanded.mode, TerminalSizingMode::Priority);
+        assert_eq!(expanded.priority, vec!["anon:c3/iphone/p2", "anon:c1/mac"]);
+        let mac =
+            HostSizePolicy { mode: HostSizeMode::Mac, order: Vec::new() }.expand(&participants);
+        assert_eq!(mac.priority, vec!["anon:c1/mac"]);
+        assert_eq!(
+            HostSizePolicy::from_settings(Some(&json!("nope")), None).mode,
+            HostSizeMode::Smallest
+        );
+    }
+}

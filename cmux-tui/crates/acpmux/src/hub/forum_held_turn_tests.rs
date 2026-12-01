@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! The moment between a turn showing (`start_turn`) and its prompt being built: the forum's rules
 //! block (`forum_context`) is not written yet, so a rule posted then goes in with that prompt.
 //! The forum tests hold a turn and post rules "behind" it (`tests/forum.rs` `Gate::hold`); they

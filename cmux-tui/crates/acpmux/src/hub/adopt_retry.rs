@@ -68,7 +68,7 @@ pub(super) fn start_hello_budget() -> std::time::Duration {
 }
 
 // The wedged host is a Unix socket listener (agent hosts on Windows use another transport).
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use crate::agent_host::{self, HostRecord};
 
@@ -101,11 +101,6 @@ mod tests {
             protocol_max: agent_host::PROTOCOL_MAX,
             host_build: "test".into(),
             socket,
-            claude_translator: false,
-            host_level: 0,
-            holder: None,
-            local_chatgpt_expiry: None,
-            local_kimi_expiry: None,
         };
         let started = tokio::time::Instant::now();
         let result = super::adoption_hello_scope(agent_host::link::connect(record, 0)).await;

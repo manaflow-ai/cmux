@@ -22,7 +22,7 @@ fn mux(label: &str) -> Arc<Mux> {
 fn accept(mux: &Arc<Mux>, session: u32, parent: u32) -> u64 {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound, control: None });
-    let client = mux.control_clients().register(ClientTransport::Unix, writer);
+    let client = mux.control_clients.register(ClientTransport::Unix, writer);
     let peer_key = Some("token:4242.1".to_string());
     let session_of = |_: u32| Some(session);
     let parent_of = |_: u32| Some(parent);
@@ -32,7 +32,7 @@ fn accept(mux: &Arc<Mux>, session: u32, parent: u32) -> u64 {
 
 /// The class in the record of `client`.
 fn class(mux: &Arc<Mux>, client: u64) -> LocalPeer {
-    let state = mux.control_clients().state.lock().unwrap();
+    let state = mux.control_clients.state.lock().unwrap();
     state.clients.get(&client).expect("a registered client").origin.local_peer.clone()
 }
 

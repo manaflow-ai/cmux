@@ -1,9 +1,0 @@
-{
-  "cmuxProfile": 1,
-  "name": "gilded",
-  "description": "Klimt's The Kiss with gold accents.",
-  "settings": {
-    "appearance.themeFile": "gilded",
-    "markdown.font.preset": "serif"
-  }
-}

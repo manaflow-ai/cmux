@@ -2,20 +2,19 @@ import AppKit
 import CmuxNextBookmarks
 import CmuxNextBridge
 import CmuxNextBrowser
-import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextTabs
 import Foundation
 
 /// Favicons of pages that are not open tabs (a bookmark, a recent page) and favicons as a
 /// cmux page draws them (cx-d0d.8).
-extension AppServices: OpenTabFaviconSource {
-    /// The favicon URL of the site at `origin` (`https://host[:port]`): the icon an open, not incognito, browser tab on
-    /// that origin shows, else the origin's `/favicon.ico`. One read of the kept table, no walk: after a change of an open
-    /// tab it has the new answer some main actor turns later. Its one workspace for the site is asked if it is incognito now.
-    func siteFaviconAddress(origin: String) -> String { openTabFaviconTable.address(origin: origin) { windows.isIncognito(workspace: $0) } }
-    /// The app's one table of open tab favicons (the sidebar document holds it), started at its first ask over this Mac's store.
-    var openTabFaviconTable: OpenTabFavicons { sidebarDoc.openTabFavicons.started(over: machines.local.store, from: self) }
+extension AppServices {
+    /// The favicon URL of the site at `origin` (`https://host[:port]`): the icon an open,
+    /// not incognito, browser tab on that origin shows, else the origin's `/favicon.ico`.
+    func siteFaviconAddress(origin: String) -> String {
+        let open = machines.local.store.workspaces.lazy.flatMap { self.openTabFavicons(of: $0) }
+        return open.first { $0.origin == origin }?.address ?? origin + "/favicon.ico"
+    }
 
     /// The favicon address an open (not incognito) browser tab shows, by the tab's site origin (`BookmarkURL.faviconKey`),
     /// the first tab per origin as `siteFaviconAddress` picks it; the site's own `/favicon.ico` is left out (a link
@@ -33,7 +32,7 @@ extension AppServices: OpenTabFaviconSource {
     /// The favicon of the page at `url` for `profile`, nil while it loads or without one.
     func siteFavicon(_ url: URL, profile: BrowserProfileID) -> TabImage? {
         guard let origin = BookmarkURL.faviconKey(for: url) else { return nil }
-        return favicons.face(for: siteFaviconAddress(origin: origin), profile: profile, origin: origin)
+        return favicons.image(for: siteFaviconAddress(origin: origin), profile: profile)
     }
 
     /// Browser tab `tab`'s favicon as it is drawn in the strip (never an incognito tab's record).
@@ -42,8 +41,9 @@ extension AppServices: OpenTabFaviconSource {
     }
 
     /// `image` as the inline image a cmux page may draw (its CSP allows `img-src data:` only).
-    /// A miss answers nil and encodes off the main thread; `faviconURLs.revision` then rebuilds (hang-watch 3cbda935f7).
-    func faviconURL(_ image: TabImage?) -> String? {
-        image.flatMap { faviconURLs.dataURL($0.cgImage) }
+    static func dataURL(_ image: TabImage?) -> String? {
+        guard let image, let png = NSBitmapImageRep(cgImage: image.cgImage).representation(using: .png, properties: [:])
+        else { return nil }
+        return "data:image/png;base64," + png.base64EncodedString()
     }
 }

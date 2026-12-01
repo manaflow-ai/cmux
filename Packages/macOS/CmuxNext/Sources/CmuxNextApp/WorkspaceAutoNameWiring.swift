@@ -1,7 +1,6 @@
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextSettings
-import CmuxNextTabs
 import CmuxNextWorkspaceNaming
 
 /// The app's sources for workspace auto-naming (hq#1957, CmuxNextWorkspaceNaming).
@@ -25,7 +24,7 @@ struct WorkspaceAutoNameWiring {
             allowsLegacyDefaults: { [weak services] workspace in
                 services?.machines.daemon(holding: workspace).map { !$0.supports(DaemonCapability.workspaceNameSource.rawValue) } ?? true
             },
-            homeShellTitle: { [weak services] in services?.machines.daemon(holding: $0).flatMap { MachineRegistry.homeNamesAccount($0.machineID) ? Strings.untitledTerminal : nil } }, onThisMac: { [weak services] in services?.machines.daemon(holding: $0)?.machineID == MachineRegistry.localID }, cloudStarts: services.cloudStartTitles, shown: { [weak services] tab in services.flatMap { CloudFrontedChats.shown(by: tab, services: $0) } })
+            homeShellTitle: { [weak services] in services?.machines.daemon(holding: $0).flatMap { MachineRegistry.isCloudMachineID($0.machineID) ? Strings.untitledTerminal : nil } })
     }
 
     /// Variant B's focused-chat naming (`WorkspaceAutoNamer`) on every daemon that

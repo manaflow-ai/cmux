@@ -78,9 +78,6 @@ public struct CloudCarrierDial: Equatable, Sendable {
         switch error as? CloudLinkError {
         case .failed(let code, let message)?:
             return .init(code: code, message: message.isEmpty ? text : message, retryable: code != "bad_request")
-        case .helperRefused(let code, let message)?:
-            // Asking again starts a helper that refuses the same way: only the person's Retry, after a fix, helps.
-            return .init(code: code, message: message.isEmpty ? text : message, retryable: false)
         case .disconnected(let reason)? where reason == "relay":
             return .init(code: "relay", message: text, retryable: true)
         case .notUp(let state)? where state == "parked_timeout":
@@ -104,9 +101,6 @@ public struct CloudCarrierDial: Equatable, Sendable {
         /// Where ``open()`` holds its dial child and stream, and the end it was made after.
         let streams: CloudCarrierStreams?
         let generation: Int
-        /// The `carrier supervise-hub` a serve opens its supervisor's session on (``CloudCarrierStreams``
-        /// owns it); nil: the serve starts its own `carrier supervise`.
-        let hub: CloudCarrierHub?
 
         /// Nil without the bundled CLI or for an id that is not a machine's.
         /// `stateDirectory`: the build's daemon state directory (nil: cmux-tui's default).
@@ -119,7 +113,6 @@ public struct CloudCarrierDial: Equatable, Sendable {
             guard let cli, let dial = CloudCarrierDial(machine: machine, service: service) else { return nil }
             let (generation, account) = (streams?.generation ?? 0, auth.accountKey)
             (self.cli, self.dial, self.streams, self.generation) = (cli, dial, streams, generation)
-            hub = streams?.hub(cli: cli)
             environment = {
                 let current: @Sendable () async -> Bool = { await auth.accountKey == account && (streams?.generation ?? 0) == generation }
                 guard await current() else { throw Self.fenced }
@@ -131,9 +124,8 @@ public struct CloudCarrierDial: Equatable, Sendable {
             }
         }
 
-        init(cli: URL, dial: CloudCarrierDial, streams: CloudCarrierStreams? = nil, hub: CloudCarrierHub? = nil,
-             environment: @escaping @Sendable () async throws -> [String: String]) {
-            (self.cli, self.dial, self.streams, self.hub, self.environment) = (cli, dial, streams, hub, environment)
+        init(cli: URL, dial: CloudCarrierDial, streams: CloudCarrierStreams? = nil, environment: @escaping @Sendable () async throws -> [String: String]) {
+            (self.cli, self.dial, self.streams, self.environment) = (cli, dial, streams, environment)
             generation = streams?.generation ?? 0
         }
 

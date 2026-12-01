@@ -15,8 +15,8 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
     let field = NSSearchField() // text-focus-allow: no rounded control owns this sidebar field; its ring is the only focus cue (accessibility).
     private let status = NSTextField(labelWithString: "")
     let table = FindResultsTableView()
-    private let scroll = OverlayScrollView()
-    let results = TableRows<RipgrepMatch, RipgrepMatch.ID>(id: \.id)
+    private let scroll = NSScrollView()
+    private var results: [RipgrepMatch] = []
     private var observation: Task<Void, Never>?
 
     /// - Parameters:
@@ -110,8 +110,9 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
         Task { await model.search(text) }
     }
 
-    func render() {
-        results.show(model.results, in: table)
+    private func render() {
+        results = model.results
+        table.reloadData()
         let root = model.root.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? FileExplorerStrings.noFolder
         switch model.state {
         case .idle: status.stringValue = root
@@ -160,6 +161,9 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
     func numberOfRows(in tableView: NSTableView) -> Int { results.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        results.cell(row, in: tableView, id: "find.row", as: FindResultCell.self)
+        let id = NSUserInterfaceItemIdentifier("find.row")
+        let cell = tableView.makeView(withIdentifier: id, owner: nil) as? FindResultCell ?? FindResultCell(identifier: id)
+        cell.show(results[row])
+        return cell
     }
 }

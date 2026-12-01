@@ -192,21 +192,6 @@ async fn queue_ops_send_now_puts_next_and_never_stops_a_turn_its_agent_cannot_st
     assert_eq!(echoes_until(&mut c, "echo: a").await, ["echo: b", "echo: a"]);
 }
 
-/// The person's Steer on a queue row (`steer`) reaches the model now: to an agent that cannot
-/// steer, the turn stops and the prompt runs next. As `send_now` it only went next and ran once
-/// the turn ended (Antigravity, Lucas 2026-11-28).
-#[tokio::test]
-async fn queue_ops_steer_stops_a_turn_its_agent_cannot_steer() {
-    let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
-    let id = busy_with_queue(&mut c, &[("p-a", "a"), ("p-b", "b")]).await;
-    let sent = c
-        .request("_acpmux/queue_edit", json!({"sessionId": id, "promptId": "p-b", "op": "steer"}))
-        .await
-        .unwrap();
-    assert_eq!(sent["sent"], "interrupt", "{sent}");
-    assert_eq!(echoes_until(&mut c, "echo: a").await, ["echo: b", "echo: a"]);
-}
-
 #[tokio::test]
 async fn queue_ops_steer_with_interrupt_stops_a_turn_its_agent_cannot_steer() {
     let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
@@ -257,9 +242,11 @@ async fn queue_ops_send_now_steers_into_a_turn_its_agent_can_steer() {
         c.request(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})).await.unwrap();
     assert_eq!(attached["session"]["steering"], true, "{attached}");
 
-    // `steer` stops only a turn its agent cannot steer: this one takes the steer.
     let sent = c
-        .request("_acpmux/queue_edit", json!({"sessionId": id, "promptId": "p-a", "op": "steer"}))
+        .request(
+            "_acpmux/queue_edit",
+            json!({"sessionId": id, "promptId": "p-a", "op": "send_now"}),
+        )
         .await
         .unwrap();
     assert_eq!(sent["sent"], "steer", "{sent}");

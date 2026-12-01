@@ -2,12 +2,11 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextDesign
-import CmuxNextTestSupport
 import Testing
 
 /// The workspace and group menus open as Chrome's tab-group menu does (Leo 2026-10-20): the name
 /// in an editable field and the colors as swatches, in place of Rename… and the color submenu.
-@MainActor @Suite(.closesItsWindows)
+@MainActor
 struct MenuIdentityHeaderTests {
     private let target = ActionTargetRef(kind: .workspace, id: "ws")
 
@@ -77,21 +76,6 @@ struct MenuIdentityHeaderTests {
         #expect(renamed.names == ["de"], "a click outside keeps what was typed")
     }
 
-    /// The field takes the keyboard as the menu opens, with the caret after the name, not the whole name
-    /// selected (Lucas 2026-11-27): a keystroke adds to the name.
-    @Test func theFieldOpensFocusedWithTheCaretAfterTheName() throws {
-        let (registry, menu, _) = workspaceMenu()
-        MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace")
-        let header = try #require(menu.items.first?.view as? MenuIdentityHeaderView)
-        let field = try #require(header.field)
-        let window = NSWindow(contentRect: header.frame, styleMask: .borderless, backing: .buffered, defer: true)
-        defer { window.closeAfterTest() }
-        window.contentView = header
-        let editor = try #require(field.currentEditor(), "the field has the keyboard on open")
-        #expect(window.firstResponder === editor)
-        #expect(editor.selectedRange == NSRange(location: 3, length: 0), "the caret is after \"api\", nothing selected")
-    }
-
     /// A multi-row selection renames no one row: the header is the swatches alone.
     @Test func aSelectionGetsSwatchesWithoutAField() throws {
         let (registry, menu, _) = workspaceMenu()
@@ -125,7 +109,6 @@ struct MenuIdentityHeaderTests {
         let header = try #require(menu.items.first?.view as? MenuIdentityHeaderView)
         let strip = try #require(header.strip)
         let window = NSWindow(contentRect: header.frame, styleMask: .borderless, backing: .buffered, defer: true)
-        defer { window.closeAfterTest() }
         window.contentView = header
         let menuTracking = PressRecorder()
         strip.nextResponder = menuTracking

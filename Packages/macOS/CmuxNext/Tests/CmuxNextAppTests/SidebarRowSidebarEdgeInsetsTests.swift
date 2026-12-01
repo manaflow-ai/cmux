@@ -25,7 +25,7 @@ import Testing
         ], activeWorkspaceID: nil)
         model.layout = SidebarLayoutDocument(sections: [
             LayoutSection(id: SidebarLayoutDocument.pinnedSectionID, showsTitle: false, region: .top, look: .builtIn,
-                          items: [LayoutItem(id: pin, ref: .workspace("pinned-missing"), label: "Pinned missing")]),
+                          items: [LayoutItem(id: pin, ref: .workspace("pinned-missing"))]),
         ])
         model.docDrag = SidebarDocDrag(item: { _ in nil }, section: { _ in nil }, begin: { _ in [:] }, drop: { _, _ in },
                                        adoptRef: { _ in nil })
@@ -82,10 +82,7 @@ import Testing
         // The pin centers in the row glyph's optical square (`SidebarStyle.rowGlyphOptics`), as every leading glyph:
         // that square's leading edge is the inset, not the narrower pin ink's.
         let pinSquareX = pinInk.midX - SidebarStyle.rowGlyphOpticalSide / 2
-        // The pin's square starts where a text-only title starts (the row inset, `SidebarItemRowView.layout`), #63247.
-        #expect(abs((pinSquareX - pinnedFill.minX) - (titleX - rowFill.minX)) <= Self.tolerance,
-                "\(density): the pin's glyph square starts \(pinSquareX - pinnedFill.minX) pt inside its highlight, a text-only title \(titleX - rowFill.minX) pt")
-        for (name, leading) in [("a text-only title", titleX - rowFill.minX)] {
+        for (name, leading) in [("the pin's glyph square", pinSquareX - pinnedFill.minX), ("a text-only title", titleX - rowFill.minX)] {
             #expect(abs(leading - trailing) <= Self.tolerance,
                     "\(density): \(name) starts \(leading) pt inside its highlight, a status-glyph box on the trailing column ends \(trailing) pt before the highlight's end")
         }

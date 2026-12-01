@@ -279,7 +279,3 @@ impl Digests {
         id.and_then(|id| self.owner.get(id)).map_or(0, |&(_, rank, _)| rank)
     }
 }
-
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "queue_waiting_replay_tests.rs"]
-mod replay_tests;

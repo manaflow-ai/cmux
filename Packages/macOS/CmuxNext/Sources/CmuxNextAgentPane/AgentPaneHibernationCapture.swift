@@ -13,14 +13,6 @@ public struct AgentPaneHibernationCapture {
     /// Whether the page is still mounted where the user can see it.
     public var isOnScreen: Bool { view.window != nil && !view.isHiddenOrHasHiddenAncestor }
 
-    /// Whether the person can see the page now: mounted on screen in a window that is visible, not
-    /// miniaturized and not fully covered (the same sight app health times pages by,
-    /// ``PageWebView/isShownForHealth``). Not input idleness: a chat someone only reads is in sight.
-    public var isInSight: Bool {
-        guard isOnScreen, let window = view.window else { return false }
-        return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
-    }
-
     /// A bounded, appearance-tagged frame for hidden-page hibernation. The caller retains the
     /// page if this cannot produce the snapshot that covers its next first frame.
     public func frame() async -> (image: CGImage, size: NSSize, appearance: NSAppearance.Name?)? {

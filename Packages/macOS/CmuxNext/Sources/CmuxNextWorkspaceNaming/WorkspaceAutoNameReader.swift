@@ -1,7 +1,6 @@
 public import CmuxNextBridge
 public import CmuxNextDaemon
 public import Foundation
-import CmuxNextBrowserCore
 
 /// Reads what `WorkspaceAutoName` needs from the app's live sources: the
 /// setting, the Debug Settings variant and a front tab's names. Reading in an
@@ -31,13 +30,6 @@ public struct WorkspaceAutoNameReader {
     /// The title an unnamed workspace whose shell idles at its home reads (a Cloud machine's "Terminal",
     /// `SidebarMapping.homeShellName`); nil for a machine whose home folder names its rows.
     let homeShellTitle: @MainActor (WorkspaceModel) -> String?
-    /// Whether a workspace is on this Mac, where only this account's home is a home (`SidebarMapping.namesHome`).
-    let onThisMac: @MainActor (WorkspaceModel) -> Bool
-    /// The title a Cloud chat start lends the New Tab page that sent it, and the chat it opened (`AgentCloudStartTitles`).
-    let cloudStarts: AgentCloudStartTitles
-    /// The Cloud tab a Mac tab shows in place (the app's `CloudFrontedChats`), nil for any other tab: the row of a
-    /// Mac tab that turned into a Cloud chat reads as that chat (cmux#55540), never as its own New Tab page.
-    let shown: @MainActor (TabModel) -> TabModel?
 
     /// - Parameters:
     ///   - enabled: `workspaces.autoName`.
@@ -49,17 +41,11 @@ public struct WorkspaceAutoNameReader {
     ///   - hold: the names rows keep while their front tab's is unknown; the
     ///     app's one (`AppServices.autoNameHold`), since it builds a reader per row it maps.
     ///   - homeShellTitle: what an unnamed workspace whose shell idles at its home reads, by its machine.
-    ///   - onThisMac: whether a workspace is on this Mac (its home is this account's, not any `/Users/<name>`).
-    ///   - cloudStarts: the titles of Cloud chat starts (the app's `AppServices.cloudStartTitles`).
-    ///   - shown: the Cloud tab a Mac tab shows in place, if it shows one.
     public init(enabled: @escaping @MainActor () -> Bool, isNewTabPage: @escaping @MainActor (TabModel) -> Bool,
                 livePage: @escaping @MainActor (TabModel) -> LivePage?, incognitoTitle: @escaping @MainActor (TabModel) -> String??,
                 terminal: @escaping @MainActor (TabModel) -> NewWorkspaceName.Tab, turns: AgentTurnStateStore = .shared,
                 hold: WorkspaceAutoNameHold, allowsLegacyDefaults: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in true },
-                homeShellTitle: @escaping @MainActor (WorkspaceModel) -> String? = { _ in nil },
-                onThisMac: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in false },
-                cloudStarts: AgentCloudStartTitles = AgentCloudStartTitles(),
-                shown: @escaping @MainActor (TabModel) -> TabModel? = { _ in nil }) {
+                homeShellTitle: @escaping @MainActor (WorkspaceModel) -> String? = { _ in nil }) {
         self.enabled = enabled
         self.isNewTabPage = isNewTabPage
         self.livePage = livePage
@@ -69,9 +55,6 @@ public struct WorkspaceAutoNameReader {
         self.hold = hold
         self.allowsLegacyDefaults = allowsLegacyDefaults
         self.homeShellTitle = homeShellTitle
-        self.onThisMac = onThisMac
-        self.cloudStarts = cloudStarts
-        self.shown = shown
     }
 
     /// The rule as `workspaces.autoName` and `workspaces.autoName.variant` set it now.
@@ -91,10 +74,7 @@ public struct WorkspaceAutoNameReader {
         let rule = self.rule
         // The sidebar page face, titlebar and palette all read this label. Only the face
         // chat supplies naming facts; never promote a background chat or a raw prompt.
-        let sent = tab.kind == .browser ? (work ?? tab) : tab
-        // A Mac tab showing a Cloud chat in place names the row as that chat; until the chat has a title of its
-        // own, as the start's prompt, which stays with the Mac tab (cmux#55540).
-        let face = shown(sent) ?? sent
+        let face = tab.kind == .browser ? (work ?? tab) : tab
         if let session = face.agentSession, !isNewTabPage(face) {
             let allowsLegacyDefaults = self.allowsLegacyDefaults(workspace)
             let protectedName = WorkspaceAutoName.isUserNamed(name: workspace.name, title: workspace.title,
@@ -102,23 +82,8 @@ public struct WorkspaceAutoNameReader {
                                                                nameRevision: workspace.nameRevision,
                                                                allowsLegacyDefaults: allowsLegacyDefaults)
             let sessionName = turns.sessionName(for: session)
-            let givenName = NewWorkspaceName.clean(turns.displayName(for: session))
-            // A rename moves the session's old name into `formerNames`: a workspace its launcher named after the
-            // agent still reads as the agent's name now, never frozen on the name it had at launch.
-            // acpmux keeps only a few former names, so the hold remembers a match once seen (`WorkspaceAutoNameHold`).
-            var formerNames = turns.formerNames(for: session)
-            // Another machine's names never unlock a name the person gave the workspace (cmux#55668).
-            // A workspace pinned to the chat's name (revision 1, `agents chat new --name`) follows once the chat
-            // is renamed off that name; while the chat still has it, it stays pinned (`isFormerSessionName`).
-            let matches = workspace.nameRevision == 0
-                ? SidebarMapping.isSessionNamed(workspace.name, sessionName: sessionName, displayName: givenName,
-                                                formerSessionNames: formerNames)
-                : SidebarMapping.isFormerSessionName(workspace.name, sessionName: sessionName, displayName: givenName,
-                                                     formerSessionNames: formerNames)
-            let launcherNamed = sessionName != nil && !turns.namesAreRemote(session)
-                && hold.launcherNamed(workspace: workspace.id, name: workspace.name, session: session.session ?? "",
-                                      matches: matches)
-            if launcherNamed, !formerNames.contains(workspace.name) { formerNames.append(workspace.name) }
+            let launcherNamed = workspace.nameRevision == 0 && sessionName != nil
+                && (workspace.name == sessionName || workspace.name == SidebarMapping.shortSessionName(sessionName))
             let mayName = (workspace.title ?? "").isEmpty && (!protectedName || launcherNamed)
             guard rule.enabled, mayName else { hold.forget(workspace: workspace.id); return nil }
             let task = (turns.detail(for: session)?.prompt ?? face.agent?.lastPrompt)
@@ -129,8 +94,6 @@ public struct WorkspaceAutoNameReader {
                 workspaceTitle: "", workspaceName: workspace.name,
                 workspaceNameSource: workspace.nameSource, workspaceNameRevision: workspace.nameRevision,
                 explicitWorkspaceTitle: workspace.title, sessionName: sessionName,
-                displayName: NewWorkspaceName.clean(turns.displayName(for: session)),
-                formerSessionNames: formerNames,
                 chatTitle: NewWorkspaceName.clean(turns.generatedTitle(for: session)),
                 explicitChatTitle: NewWorkspaceName.clean(face.name), taskSummary: task)
             // A chat with none of those (an unnamed session whose title was never generated) reads
@@ -140,8 +103,6 @@ public struct WorkspaceAutoNameReader {
                                label: candidate.isEmpty ? nil : candidate)
                 ?? NewWorkspaceName.clean(SidebarMapping.shortSessionName(sessionName))
                 ?? turns.title(for: session).flatMap { AgentTurnStates.promptGist($0) }.flatMap(NewWorkspaceName.clean)
-                // A Cloud chat this Mac started reads as its first prompt until its chat has a title here (`AgentCloudStartTitles`).
-                ?? (cloudStarts.title(of: face) ?? cloudStarts.inPlaceTitle(of: sent)).flatMap(NewWorkspaceName.clean)
         }
         let legacyDefaults = self.allowsLegacyDefaults(workspace)
         let label = rule.label(name: workspace.name, title: workspace.title, front: front(tab), anchor: work.flatMap { front($0) },
@@ -153,9 +114,7 @@ public struct WorkspaceAutoNameReader {
             hold.forget(workspace: workspace.id)
             return label
         }
-        // A Cloud start's title is held apart from the page's own (none): a failed start's page never keeps it.
-        let namer = Self.namer(tab, work: work) + (cloudStarts.startsInCloud(face) ? "|cloud-start" : "")
-        return hold.settle(workspace: workspace.id, namer: namer, label: label)
+        return hold.settle(workspace: workspace.id, namer: Self.namer(tab, work: work), label: label)
     }
 
     /// What names a row: the tab (with the chat it shows, so a new chat in the same tab starts
@@ -169,11 +128,8 @@ public struct WorkspaceAutoNameReader {
     /// what a workspace made from it would take. A page, app or Home
     /// conversation tab gives nothing (nil): its record is titled `about:blank`.
     public func front(_ tab: TabModel) -> WorkspaceAutoName.Front? {
-        // The persisted name (`WorkspaceAutoNamer`) reads a Mac tab showing a Cloud chat as that chat too (cmux#55668).
-        if let chat = shown(tab) { return front(chat) }
         if let session = tab.agentSession {
-            // A page whose Send starts a Cloud chat reads as that chat from the Send (`AgentCloudStartTitles`).
-            if isNewTabPage(tab) { return .chat(userName: nil, title: cloudStarts.title(of: tab)) }
+            if isNewTabPage(tab) { return .chat(userName: nil, title: nil) }
             return .chat(userName: tab.name, title: turns.title(for: session), generatedTitle: turns.generatedTitle(for: session))
         }
         if tab.kind == .conversation || tab.page != nil || tab.appTab != nil { return nil }
@@ -212,8 +168,7 @@ public struct WorkspaceAutoNameReader {
         let newTabPages = Set(tabs.filter { isNewTabPage($0) }.map(\.id))
         let face = SidebarMapping.shared.faceTabs(workspace, selectedTab: selectedTab, newTabPages: newTabPages).face
         let name = displayName(workspace, front: face)
-        return SidebarMapping.homeShellName(homeShellTitle(workspace), workspace: workspace, label: name, face: face,
-                                            home: onThisMac(workspace) ? SidebarMapping.shared.home : nil) ?? name
+        return SidebarMapping.homeShellName(homeShellTitle(workspace), workspace: workspace, label: name, face: face) ?? name
     }
 
     /// A browser tab's title as a workspace name: the tab's user name, else
@@ -227,11 +182,6 @@ public struct WorkspaceAutoNameReader {
         if let name = clean(tab.name) { return name }
         let page = livePage(tab)
         let url = page?.url ?? tab.url.flatMap(URL.init(string:))
-        // The New Tab page is "New Tab", as its tab reads, never its address's host ("newtab"; Lucas 2026-11-14). The live
-        // page's address only when there is one: the saved address lags a navigation by up to 500 ms.
-        if BrowserNewTabPage.isNewTabPage(url) {
-            return NewWorkspaceName.newTabName
-        }
         for candidate in [page?.title, tab.titleText] {
             guard let title = clean(candidate), title != clean(url?.absoluteString), title != clean(tab.url) else { continue }
             return title

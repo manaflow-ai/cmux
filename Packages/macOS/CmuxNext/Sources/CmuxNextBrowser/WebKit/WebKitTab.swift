@@ -30,14 +30,14 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     /// attached Web Inspector beside the web view inside it.
     public var contentView: NSView { container }
     @ObservationIgnored let container: WebKitPageContainer
+    /// A woken tab's last frame over the page until it paints (`WebKitTab+WakeStandIn`).
+    @ObservationIgnored var standIn: NSView?
+    /// The stand-in's cap (`showStandIn`).
+    @ObservationIgnored var standInCap: DemandTimer?
     /// Web Inspector's visibility, for the toolbar's DevTools button.
     @ObservationIgnored public let inspectorWatch = WebKitInspectorWatch()
     /// Files an agent offered this page's next file chooser (`runOpenPanelWith` takes them first).
     @ObservationIgnored public let agentFiles = BrowserAgentFiles()
-    /// An agent drove or read this page (``markAgentDriven()``, WebKitTab+AgentMarks); never cleared.
-    @ObservationIgnored public internal(set) var isAgentDriven = false
-    /// The agent session that last drove this page (``noteAgentSession(_:)``).
-    @ObservationIgnored public internal(set) var agentSessionID: String?
 
     private var machine = BrowserTabStateMachine()
     @ObservationIgnored private(set) weak var engine: WebKitEngine?
@@ -48,11 +48,6 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     /// a ticking title re-rendered the toolbar and rows and wrote history every frame.
     @ObservationIgnored var titleCoalescer = TitleCoalescer()
     @ObservationIgnored let titleTimer = DemandTimer(owner: "WebKitTab.title")
-    /// After Wait on a hung page, looks again whether WebKit still counts it unresponsive (`WebKitTab+Unresponsive`).
-    @ObservationIgnored let hangRecheck = DemandTimer(owner: "WebKitTab.hang")
-    /// The person chose Exit page on a hung page: the process end that follows waits for their Reload, even under
-    /// memory pressure (`BrowserExitRecovery` would otherwise reload it by itself).
-    @ObservationIgnored var endedByPerson = false
     @ObservationIgnored private var navigationIDs: [ObjectIdentifier: BrowserNavigationID] = [:]
     @ObservationIgnored private var nextNavigation: UInt64 = 0
     /// `observeNavigationEvents` handlers (WebKitTab+Navigations.swift).
@@ -100,8 +95,6 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     @ObservationIgnored var memoryPressure: () -> MemoryPressureLevel = { KernelMemoryPressureLevel().read() }
     /// The one automatic reload a memory end of the web content process owes (`WebKitTab+Delegates`).
     @ObservationIgnored var exitRecovery = BrowserExitRecovery()
-    /// Set by the hibernation planner while it holds the page frozen (`BrowserFreezeReporting`).
-    @ObservationIgnored public var onFrozenPageChange: (@MainActor (BrowserFrozenPageChange) -> Void)?
 
     init(configuration: BrowserTabConfiguration, webViewConfiguration: WKWebViewConfiguration, engine: WebKitEngine,
          openedByPage: Bool = false) {
@@ -137,6 +130,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
         WebKitDesignModeHandler.install(on: self, into: controller)
         WebKitPasskeyInstaller.install(self, into: controller)
         WebKitNotificationBridge.install(on: self, into: controller)
+        WebKitFirstPaintHandler.install(on: self, into: controller)
         WebKitScrollReportHandler.install(on: self, into: controller)
         WebKitPageKeyHandler.install(on: self, into: controller)
         observeWebView()
@@ -176,10 +170,11 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     public func reload() { startReload() }
 
     public func stop() {
-        if resumeIfSuspended() { webView.stopLoading() }
+        webView.stopLoading()
         // Whatever committed keeps the page area from now on, so WebKit draws
         // its background again even if no `didFail` follows the stop.
         pageDidFinish()
+        removeStandIn()
         apply(.stopped)
     }
 
@@ -188,21 +183,10 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     public func setFocused(_ focused: Bool) {
         guard let window = webView.window else { return }
         if focused {
-            FocusRoute(.system, "focus model: WebKit tab").moveKeyboard(in: window, to: webView)
+            window.makeFirstResponder(webView)
         } else if (webView as? WebKitWebView)?.hasKeyboardFocus == true {
-            FocusRoute(.system, "focus model: WebKit tab resigns").moveKeyboard(in: window, to: nil)
+            window.makeFirstResponder(nil)
         }
-    }
-
-    /// Whether this page has the keyboard in `window`, the key window, and answers for every key:
-    /// the web view itself is the first responder (WebKit hands a key equivalent to the page only
-    /// then) and its WebContent process runs. WebKit sends a key the page left unhandled back to
-    /// `NSApp.sendEvent` (`WebViewImpl::doneWithKeyEvent`); with no process (before the first load,
-    /// after a crash) it drops the key and sends nothing back, so cmux must run its action first.
-    public func pageHasKeyboard(in window: NSWindow) -> Bool {
-        guard !isClosed, webView.window === window, window.firstResponder === webView,
-              case .pids = contentProcesses else { return false }
-        return true
     }
 
     /// WebKit draws in-view and throttles hidden views itself; a page shown after a memory end
@@ -215,7 +199,6 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
 
     public func snapshot() async throws -> CGImage {
         guard !isClosed else { throw BrowserTabError.closed }
-        guard !webView.cmuxIsSuspended else { throw BrowserTabError.frozen }
         let image = try await webView.takeSnapshot(configuration: nil)
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw BrowserTabError.snapshotUnavailable
@@ -229,10 +212,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
             // Every public WKWebView evaluation forces a user gesture; cmux's own scripts use the
             // gesture-free one (`WebKitGestureFreeEvaluation`).
             switch gesture {
-            case .agent:
-                // WebKit raises on a suspended page (`WKWebView.cmuxIsSuspended`); an agent's call thaws it first.
-                guard !webView.cmuxIsSuspended else { throw BrowserTabError.frozen }
-                return BrowserJSValue(foundation: try await webView.evaluateJavaScript(script, in: nil, contentWorld: world.contentWorld))
+            case .agent: return BrowserJSValue(foundation: try await webView.evaluateJavaScript(script, in: nil, contentWorld: world.contentWorld))
             case .cmux: return try await WebKitGestureFreeEvaluation(webView: webView).evaluate(script, in: world.contentWorld)
             }
         } catch let error as WKError where error.code == .javaScriptResultTypeIsUnsupported {
@@ -257,7 +237,6 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
             return try await WebKitGestureFreeEvaluation(webView: webView)
                 .callAsync(body, arguments: arguments.mapValues(\.foundationValue), in: world.contentWorld)
         }
-        guard !webView.cmuxIsSuspended else { throw BrowserTabError.frozen }
         let result = try await webView.callAsyncJavaScript(
             body,
             arguments: arguments.mapValues(\.foundationValue),
@@ -268,7 +247,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     }
 
     public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult {
-        guard !isClosed, !text.isEmpty, !webView.cmuxIsSuspended else {
+        guard !isClosed, !text.isEmpty else {
             clearFind()
             return .none
         }
@@ -295,7 +274,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
 
     public func setZoom(_ zoom: Double) {
         let clamped = BrowserZoom.clamp(zoom)
-        if resumeIfSuspended() { webView.pageZoom = clamped } // a hidden tab of the site follows (`SiteZoomFollower`)
+        webView.pageZoom = clamped
         apply(.zoomChanged(clamped))
     }
 
@@ -327,17 +306,15 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
         guard !isClosed else { return }
         isClosed = true
         agentFiles.withdraw()
+        removeStandIn()
         faviconTask?.cancel()
         titleTimer.cancel()
-        hangRecheck.cancel()
         rateReshow?.cancel()
         pageBaseHold.cancel()
         for prompt in pendingPrompts { prompt.respond(prompt.dismissalResponse) }
         pendingPrompts.removeAll()
         observations.removeAll()
-        // A hidden tab closed while frozen: WebKit raises on a suspended page's stop. One whose process
-        // ended has nothing loading.
-        if resumeIfSuspended() { webView.stopLoading() }
+        webView.stopLoading()
         webView.configuration.userContentController.removeAllScriptMessageHandlers()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil

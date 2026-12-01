@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! One chat folder that the store refuses or cannot read (a link, a folder another user can
 //! write, metadata that is not UTF-8, a read error) is left out of the list, and only it: before,
 //! its error failed the whole list, so the daemon showed no chat at all.
@@ -161,7 +160,7 @@ fn a_held_store_reads_the_checked_folders_after_their_names_are_swapped() {
     let root = home.path().join("sessions");
     let store = LocalStore::new(root.clone(), 64 * 1024).unwrap();
     let mut original = meta("chat");
-    original.available_commands = Some(json!([{"name": "original"}]).into());
+    original.available_commands = Some(json!([{"name": "original"}]));
     store.save(&original).unwrap();
     let held = crate::home_fs::PrivateDir::open(&root).unwrap();
     let entries = held.names().unwrap();
@@ -170,7 +169,7 @@ fn a_held_store_reads_the_checked_folders_after_their_names_are_swapped() {
     let replacement = LocalStore::new(root.clone(), 64 * 1024).unwrap();
     let mut other = meta("chat");
     other.name = "replacement".into();
-    other.available_commands = Some(json!([{"name": "replacement"}]).into());
+    other.available_commands = Some(json!([{"name": "replacement"}]));
     replacement.save(&other).unwrap();
     let entry = entries.iter().find(|name| name.as_os_str() == OsStr::new("chat")).unwrap();
     assert_eq!(store.list_entry(&held, entry).unwrap(), Some(original.clone()));

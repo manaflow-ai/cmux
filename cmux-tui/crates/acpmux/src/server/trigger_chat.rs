@@ -14,7 +14,7 @@ use sha2::Digest;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "trigger_chat_tests.rs"]
 mod trigger_chat_tests;
 
@@ -204,10 +204,7 @@ async fn authorize(
         op.insert("quiet".into(), json!(true));
     }
     let url = format!("{}/v1/triggers/{trigger}/authorize", environment.platform_origin());
-    let space = cmux_build_space::headers()
-        .map_err(|e| RpcError::new(-32001, format!("trigger authorization unavailable: {e}")))?;
-    let client = crate::happy_dial::http_client()
-        .default_headers(space)
+    let client = reqwest::Client::builder()
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

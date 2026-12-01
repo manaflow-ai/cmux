@@ -141,6 +141,16 @@ public final class ControlRouter: Sendable {
         }
     }
 
+    /// Installs the v1 plain-text handler; it returns nil for lines it does not know.
+    public func registerV1(_ handler: @escaping @Sendable (String) async -> String?) {
+        state.withLock { $0.v1Handler = handler }
+    }
+
+    /// Installs the error for unregistered methods; nil keeps `method_not_found`.
+    public func registerUnknownMethod(_ handler: @escaping @Sendable (String) -> ControlError?) {
+        state.withLock { $0.unknownMethod = handler }
+    }
+
     var targetResolver: TargetResolver? { state.withLock { $0.targetResolver } }
 
     /// Installs the `after: "sync"` barrier: a round trip to the local
@@ -274,8 +284,8 @@ public final class ControlRouter: Sendable {
             return .success(try await Self.run(method, call, queue: workQueue))
         } catch let error as ControlError {
             return .failure(error.annotated(progress: progress))
-        } catch is SettingsWriterDisconnected {
-            return .failure(.settingsDisconnected())
+        } catch is SettingsFileBusy {
+            return .failure(.settingsBusy())
         } catch {
             return .failure(ControlError(code: "internal_error", message: String(describing: error)))
         }
@@ -295,7 +305,7 @@ public final class ControlRouter: Sendable {
         return ControlError(
             code: "method_not_found",
             message: ControlStrings.format("control.error.unknownMethodOlderCLI",
-                                           "Unknown method %1$@: this cmux CLI is older than this app. Use %2$@",
+                                           "Unknown method %1$@. A cmux CLI that is older than this app (or from another cmux app) sends methods this app does not have; this app's CLI is %2$@",
                                            method, cli),
             data: ["method": .string(method), "app_cli_path": .string(cli)])
     }

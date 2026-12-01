@@ -39,7 +39,6 @@ extension CEFTab {
                 // A load that ends without OnLoadEnd (stopped, aborted) also leaves the page area to its document,
                 // through its background read like a load end (`documentDidPaint`; bounded wait).
                 documentDidPaint()
-                readDocumentFaviconIfUnreported() // a document restored or prerendered gets no favicon report (#42435)
             }
         case .loadStart(_, let url, let fromPost):
             // A new document: the link the pointer was over is gone (Chrome clears its bubble too).
@@ -50,19 +49,14 @@ extension CEFTab {
                 machine.apply(.started(id, url: URL(string: url)))
             }
             if let navigation { machine.apply(.committed(navigation, url: URL(string: url))) }
-            documentFaviconCommitted()
             restored.navigationCommitted(url: URL(string: url))
             restored.documentCommitted(url: URL(string: url), formPost: fromPost)
             if let title = titleBeforeCommit { machine.apply(.titleChanged(title)) }
             clearTitleBeforeCommit()
             committedURL = URL(string: url)
-            adoptedCommitCheck?.cancel()
-            adoptedCommitCheck = nil
-            if firstCommittedURL == nil { firstCommittedURL = committedURL } // the tab's first page: was it opened for a sign-in (BrowserExternalApps.openOwn)
             // A new document: the one before is gone. Its own first paint may have come first, if this is the load's first commit.
             (documentLoaded, documentPainted, committedIsErrorPage) = (false, paintBeforeCommit && !committedThisLoad, false)
             (paintBeforeCommit, committedThisLoad) = (false, true)
-            refusesDownloadsUntilGesture = false // a document committed: its own downloads ask its gate
             paintAsk?.cancel() // an answer about the document before is not this one's
             paintAsk = nil
             if !hasDocument { host.lifecycleTrace.record(id, "cef-commit real=\(PageBackground.isRealPage(committedURL)) painted=\(documentPainted)") }
@@ -118,15 +112,8 @@ extension CEFTab {
             if capturesTitleBeforeCommit, state.phase == .provisional { titleBeforeCommit = title.isEmpty ? nil : title }
         case .favicon(_, let url):
             let faviconURL = URL(string: url)
-            // An empty report (a single-page app swapping its <head>, Chromium's list for a document without icon
-            // links) keeps the icon the tab has: the state machine clears it when the host changes, and the
-            // document read below answers a document that has none (the tab went back to the globe after a
-            // GitHub Turbo navigation).
-            if faviconURL != nil || state.faviconURL == nil {
-                documentFaviconReported()
-                machine.apply(.faviconChanged(faviconURL))
-                loadFavicon(faviconURL)
-            }
+            machine.apply(.faviconChanged(faviconURL))
+            loadFavicon(faviconURL)
         case .progress(_, let value):
             machine.apply(.progress(value))
         case .fullscreen(_, let entering):
@@ -137,7 +124,7 @@ extension CEFTab {
             emit(.close)
         case .navigationReroute(_, let url, _): if let url = URL(string: url) { emit(.rerouteStore(url)) }
         case .localFileHandoff(_, let url): if let url = URL(string: url) { emit(.openLocalFile(url)) }
-        case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, engine: engineKind, userGesture: userGesture, firstPage: firstCommittedURL ?? committedURL, requestedPage: firstRequestedURL, tab: ObjectIdentifier(self), close: { [weak self] in self?.closeAfterHandoff() }, ask: enqueuePrompt) }
+        case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, userGesture: userGesture, ask: enqueuePrompt) }
         case .keyUnhandled(_, let keyCode, let shift):
             if keyCode == 0x1B {
                 emit(.unhandledEscape)
@@ -148,10 +135,9 @@ extension CEFTab {
             emit(.takeFocus(forward: forward))
         case .renderTerminated(_, let status, let code, _):
             rendererTerminated(.cef(status: status, code: code))
-        case .renderUnresponsive: machine.apply(.unresponsiveChanged(true)); hiddenHangChanged()
-        case .renderResponsive: machine.apply(.unresponsiveChanged(false)); hiddenHangChanged()
+        case .renderUnresponsive: machine.apply(.unresponsiveChanged(true))
+        case .renderResponsive: machine.apply(.unresponsiveChanged(false))
         case .permissionPrompt, .permissionDismissed, .passwordPrompt: CEFPermissionPrompts(tab: self).handle(event)
-        case .authPrompt(_, let token, let host, let realm, let isSecure): CEFHTTPAuthPrompts(tab: self).ask(token: token, host: host, realm: realm, isSecure: isSecure)
         case .beforeUnloadDismissed: beforeUnloadDismissed()
         case .devToolsMessage(_, let json):
             agentRelay.deliver(json)
@@ -193,7 +179,7 @@ extension CEFTab {
         -338, // ERR_INVALID_AUTH_CREDENTIALS
     ]
 
-    func loadFavicon(_ url: URL?) {
+    private func loadFavicon(_ url: URL?) {
         faviconTask?.cancel()
         // A machine store's loopback icon is the machine's: never fetched from this Mac.
         guard let url, url.isAppFetchableFavicon(remoteStore: machineStore != nil) else {
@@ -277,14 +263,6 @@ extension CEFTab {
     public func devTools(method: String, params: [String: any Sendable], timeout: Duration = .seconds(5)) async throws -> String {
         guard let browserID, !isClosed else { throw BrowserTabError.closed }
         return try await runtime.devTools(browserID, method: method, payload: params, timeout: timeout)
-    }
-
-    /// ``devTools(method:params:timeout:)`` sent now, in this tab's call order, with its answer awaited later: calls
-    /// started one after another in one turn reach Chromium in that order, and their answers come in about one round
-    /// trip instead of one each.
-    public func startDevTools(method: String, params: [String: any Sendable]) -> @MainActor @Sendable () async throws -> String {
-        guard let browserID, !isClosed else { return { throw BrowserTabError.closed } }
-        return runtime.startDevTools(browserID, method: method, payload: params)
     }
 
     // MARK: Find

@@ -93,13 +93,11 @@ pub async fn deliver_attached(
         subagent: None,
         sender_token: None,
         wake_or_fail: false,
-        gather: false,
-        within: None,
     };
     queue_prompt(client, session, text, steer, provenance, &prompt).await
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod sessions_tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
