@@ -459,6 +459,13 @@ jobs:
           }
           info="$(past_limit gh api "repos/$REPO/pulls/$PR" --jq '[.state, .head.ref, .head.sha, (.head.repo.full_name // "")] | @tsv')"
           IFS=$'\t' read -r state branch sha head_repo <<< "$info"
+          if [[ "$state" == closed || "$state" == merged ]]; then
+            # A request queued behind its PR's merge or close has no head branch left to build: nothing to build, not a
+            # red (the same rule as cmux-next-fast-gates.yml's resolve, 2026-11-30: 10 of 10 resolve jobs failed on it).
+            echo "::notice title=nothing to build::#$PR is $state; a tree request builds only open pull requests"
+            echo "#$PR is $state: nothing is built" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [[ "$state" != open || "$head_repo" != "$REPO" || ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::#$PR is not an open pull request from a branch of $REPO ($state, ${head_repo:-no repo}); nothing is built"
             exit 1
