@@ -2836,7 +2836,9 @@ dependencies = [
  "base64",
  "chrono",
  "clap",
+ "cmux-cloud-client",
  "cmux-config",
+ "cmux-egress",
  "cmux-hub-host",
  "cmux-link",
  "cmux-node-key",
@@ -2847,6 +2849,7 @@ dependencies = [
  "cmux-tui-platform",
  "dirs",
  "futures",
+ "getrandom 0.3.4",
  "libc",
  "ring",
  "serde",
@@ -2856,6 +2859,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "url",
+ "zeroize",
 ]
 
 [[package]]
