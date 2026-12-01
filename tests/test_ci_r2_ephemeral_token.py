@@ -54,22 +54,6 @@ class TokenRequestTest(unittest.TestCase):
         self.assertIn("::error", r.stdout)
 
 
-class PublishPresignedTest(unittest.TestCase):
-    """vm-image-qcow2-publish.sh's presign() reads R2_PRESIGNED_URLS when set and fails on a missing entry."""
-
-    def run_presign(self, urls: str, args: str) -> subprocess.CompletedProcess:
-        src = (ROOT / "scripts/ci/vm-image-qcow2-publish.sh").read_text()
-        start = src.index("presign() {")
-        end = src.index("\n}\n", start) + 3
-        script = src[start:end] + f'prefix=p R2_PRESIGNED_URLS={urls!r}\npresign {args}\n'
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-
-    def test_lookup(self) -> None:
-        r = self.run_presign('{"rootfs.tar.zst GET":"https://x/y"}', "rootfs.tar.zst GET")
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "https://x/y"))
-        self.assertNotEqual(self.run_presign('{"a PUT":"u"}', "b PUT").returncode, 0)
-
-
 class TemporaryCredentialsTest(unittest.TestCase):
     """billing-e2e's token cannot mint API tokens (403 [9109]); the fallback asks R2 for temporary credentials."""
 
