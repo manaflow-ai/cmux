@@ -51,6 +51,7 @@ pub mod autocloud_enroll;
 /// One budget and background priority for the agent CLIs the daemon starts unasked.
 pub mod background_cli;
 pub mod beads;
+pub mod bg_exit_masking;
 pub mod bg_hook;
 pub mod bg_run;
 #[cfg(unix)]
@@ -248,6 +249,8 @@ pub mod working_set;
 pub use joined_model_plane::install_github_source;
 pub mod chat_secrets;
 pub mod exit_record;
+/// When git on a Cloud machine cannot reach GitHub, told to the agent that starts or arrives there.
+pub mod github_arrival;
 /// Hot paths for the instruction-count bench (`benches/icount.rs`); not an API.
 #[doc(hidden)]
 pub mod icount;
