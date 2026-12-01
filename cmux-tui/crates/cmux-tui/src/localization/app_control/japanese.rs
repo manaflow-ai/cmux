@@ -79,7 +79,7 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
         unhealthy: "異常: 失敗した確認があります",
     },
     perf_doctor: PerfDoctorMessages {
-        usage: "使い方: cmux app perf doctor [--seconds <1-120>] [--top <1-50>] [--log | --log-file <パス>] [--json]\n動作中のアプリのフレーム、CPU、メモリが --seconds (既定 10) の間にどこへ使われたかを表示します: フレーム時間と\nフレームごとのメインスレッドの処理、その間に入力されたキーのフレームまでの遅延、メインスレッドの停止、レイアウト処理\n(レイアウトパス、ペインのスナップショット、ターミナルのグリッド報告、それぞれフレームあたり) と最も多く呼び出した箇所\n(--top、既定 10)、行き来したペイン数、アプリ・デーモン・各チャットページのプロセスの CPU とメモリ。\n計測の間だけアプリの perf プローブをオンにし、後でオフにします (元からオンなら残します)。--log はレポートを\n~/Library/Logs/cmux/perf-doctor.jsonl に JSON 1 行で追記します。--log-file は別のファイルに追記します。",
+        usage: "使い方: cmux app perf doctor [--seconds <1-120>] [--top <1-50>] [--log | --log-file <パス>] [--json]\n動作中のアプリのフレーム、CPU、メモリが --seconds (既定 10) の間にどこへ使われたかを表示します: フレーム時間と\nフレームごとのメインスレッドの処理、その間に入力されたキーのフレームまでの遅延、メインスレッドの停止、レイアウト処理\n(レイアウトパス、ペインのスナップショット、ターミナルのグリッド報告、それぞれフレームあたり) と最も多く呼び出した箇所\n(--top、既定 10)、行き来したペイン数、アプリ・デーモン・各チャットページのプロセスの CPU とメモリ。\n計測の間だけアプリの perf プローブをオンにし、後でオフにします (元からオンなら残します)。--log はレポートを\n~/Library/Logs/cmux-next/perf-doctor.jsonl に JSON 1 行で追記します。--log-file は別のファイルに追記します。",
         title: "perf doctor",
         frames: "フレーム",
         input: "入力",

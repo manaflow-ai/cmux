@@ -222,62 +222,6 @@ pub fn process_activity(pid: u32) -> Option<ProcessActivity> {
     }
 }
 
-/// Name, CPU time and resident memory of a process another user runs (fseventsd runs as root), which
-/// `proc_pid_rusage` refuses to read: one `/bin/ps` (setuid root on macOS), so for a report, not a hot path.
-/// `memory_bytes` is the resident size here, not the footprint. `None` when the process is gone, or off macOS.
-pub fn sample_other_user(pid: u32) -> Option<ProcessSample> {
-    #[cfg(target_os = "macos")]
-    {
-        let out = std::process::Command::new("/bin/ps")
-            .args(["-o", "time=,rss=,comm=", "-p", &pid.to_string()])
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        parse_ps_line(std::str::from_utf8(&out.stdout).ok()?)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = pid;
-        None
-    }
-}
-
-/// One `ps -o time=,rss=,comm=` line: CPU time (`[[dd-]hh:]mm:ss[.ss]`), resident KiB, command path.
-pub fn parse_ps_line(line: &str) -> Option<ProcessSample> {
-    let mut fields = line.split_whitespace();
-    let time = fields.next()?;
-    let rss_kib: u64 = fields.next()?.parse().ok()?;
-    let command = fields.collect::<Vec<_>>().join(" ");
-    let (days, clock) = match time.split_once('-') {
-        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
-        None => (0, time),
-    };
-    let mut seconds = 0.0f64;
-    for part in clock.split(':') {
-        seconds = seconds * 60.0 + part.parse::<f64>().ok()?;
-    }
-    seconds += days as f64 * 86_400.0;
-    Some(ProcessSample {
-        name: executable_basename(&command).to_string(),
-        cpu_ns: (seconds * 1e9).round() as u64,
-        memory_bytes: rss_kib.saturating_mul(1024),
-    })
-}
-
-/// The pids of every process whose short name (`proc_name`) is one of `names`, ascending; empty on a platform
-/// that does not list processes here. One `proc_listallpids` and one name read per process.
-pub fn pids_named(names: &[&str]) -> Vec<(u32, String)> {
-    #[cfg(target_os = "macos")]
-    {
-        imp::pids_named(names)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = names;
-        Vec::new()
-    }
-}
-
 /// The parent of one process, reading only that process: `None` when the
 /// process is gone, or on a platform where this reads no process. The
 /// daemon's accept loop asks it for the leader of a client's process
@@ -659,37 +603,6 @@ mod imp {
             disk_written_bytes: usage.rest[DISKIO_BYTES_WRITTEN],
         })
     }
-
-    pub(super) fn pids_named(names: &[&str]) -> Vec<(u32, String)> {
-        // SAFETY: a null buffer asks libproc for the process count only.
-        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-        let Ok(count) = usize::try_from(count) else { return Vec::new() };
-        // Room for processes started between the two calls.
-        let mut pids = vec![0 as libc::pid_t; count + 64];
-        let Ok(bytes) = c_int::try_from(pids.len().saturating_mul(size_of::<libc::pid_t>())) else {
-            return Vec::new();
-        };
-        // SAFETY: `pids` owns a writable buffer of exactly `bytes` bytes.
-        let written = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
-        let Ok(written) = usize::try_from(written) else { return Vec::new() };
-        pids.truncate(written.min(pids.len()));
-        let mut out: Vec<(u32, String)> = pids
-            .into_iter()
-            .filter_map(|pid| {
-                let id = u32::try_from(pid).ok().filter(|id| *id > 0)?;
-                // The process table answers for every user's process (fseventsd runs as root;
-                // proc_name refuses it).
-                let entry = crate::kinfo_proc::KinfoProc::read(id)?;
-                let name = std::str::from_utf8(entry.command()).ok()?.to_string();
-                if !names.contains(&name.as_str()) {
-                    return None;
-                }
-                Some((id, name))
-            })
-            .collect();
-        out.sort_unstable();
-        out
-    }
 }
 
 /// Windows: ToolHelp for the tree, and usage only of processes this daemon
@@ -816,47 +729,14 @@ pub const fn reads_process_trees() -> bool {
 #[cfg(test)]
 mod stat_line_tests;
 
-#[cfg(test)]
-mod ps_line_tests {
-    use super::parse_ps_line;
-
-    #[test]
-    fn ps_lines_give_cpu_time_and_resident_bytes() {
-        let sample =
-            parse_ps_line("1174:56.72 1357104 /System/Library/Frameworks/x/fseventsd\n").unwrap();
-        assert_eq!(sample.name, "fseventsd");
-        assert_eq!(sample.cpu_ns, 70_496_720_000_000);
-        assert_eq!(sample.memory_bytes, 1_357_104 * 1024);
-        assert_eq!(parse_ps_line("1-02:00:00 4 /a b").unwrap().cpu_ns, 93_600 * 1_000_000_000);
-        assert!(parse_ps_line("").is_none());
-    }
-}
-
 #[cfg(all(test, target_os = "macos"))]
 mod activity_tests {
-    use super::{pids_named, process_activity, sample_other_user};
+    use super::process_activity;
 
     #[test]
-    fn a_child_is_found_by_name_and_has_activity() {
-        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
-        let found = pids_named(&["sleep"]);
-        let activity = process_activity(child.id());
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert!(found.iter().any(|(pid, name)| *pid == child.id() && name == "sleep"), "{found:?}");
-        assert!(activity.is_some());
+    fn this_process_has_activity_and_a_gone_pid_has_none() {
         // A fresh process may have no wakeups yet; it has a reading.
         assert!(process_activity(std::process::id()).is_some());
-        assert!(pids_named(&["no-such-process-name"]).is_empty());
-    }
-
-    #[test]
-    fn a_root_process_is_found_and_sampled_through_ps() {
-        // launchd (pid 1) runs as root: proc_name and proc_pid_rusage refuse it, the process table and ps do not.
-        assert!(pids_named(&["launchd"]).iter().any(|(pid, _)| *pid == 1));
-        assert!(
-            sample_other_user(1)
-                .is_some_and(|sample| sample.name == "launchd" && sample.cpu_ns > 0)
-        );
+        assert!(process_activity(u32::MAX).is_none());
     }
 }
