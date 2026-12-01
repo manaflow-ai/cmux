@@ -3,16 +3,35 @@ public import CmuxNextWakeups
 import Darwin
 public import Foundation
 
+/// The settings a create no person started reads: whether it asks first
+/// (`cloud.agentsStartWithoutAsking` off) and whether the new machine idle-pauses
+/// (`labs.pauseAgentMachines`, the Mac pause/resume experiment).
+public struct CloudMachineCreatePolicy: Sendable {
+    public var asksFirst: Bool
+    public var pauseAgentMachines: Bool
+
+    public init(asksFirst: Bool = false, pauseAgentMachines: Bool = false) {
+        self.asksFirst = asksFirst
+        self.pauseAgentMachines = pauseAgentMachines
+    }
+}
+
 /// What `cloud new-machine` asked for beyond the plan's default machine, in one call:
 /// `cmux cloud new-machine --persistent --size medium --name lane-vm-1 --bootstrap lane
 /// --bootstrap-script tools/lane-vm-bootstrap` (leo-workspace machines/lane-vms.md). A bare
 /// New Cloud Machine (palette, menu, a plain CLI run) is ``isDefault`` and takes the old path.
 public struct CloudMachineRequest: Equatable, Sendable {
+    /// The first supported idle-pause interval for the Mac pause/resume experiment.
+    /// The server accepts only the values in ``CloudMachine/idlePauseChoices``.
+    public static let experimentIdlePauseMinutes = 15
     public var name: String?
     /// The size's name (`medium`) and its memory, which the create sends (`memoryMb`); the
     /// server's size ladder picks the vCPUs from it.
     public var size: String?
     public var memoryMb: Int?
+    /// The vCPUs the size names (`6` for `--size 6x12`, `4` for `medium`), sent with ``memoryMb`` so the server
+    /// makes that exact shape (cmux-platform#2729). Nil: the default machine's.
+    public var cpu: Int?
     /// The machine's idle auto-pause is Off from its create (`idlePauseMinutes` 0).
     public var persistent = false
     /// `--bootstrap-script FILE` (absolute: the CLI resolved it against its working directory).
@@ -45,6 +64,12 @@ public struct CloudMachineRequest: Equatable, Sendable {
     /// a Retry after that attempt was cancelled mid-answer may find the request running, its feed item
     /// closed, and waits for it like an answered one.
     public var answeringRequest: String?
+    /// The same create as a new one: a new key, with no team, route or approval (Rust `create_flow::change_key`'s `renew`), for a
+    /// create the server refused outright whose contract asks again with a new key (``CloudStartCore/createMachineGoneRetries(_:attempt:)``).
+    public var renewed: CloudMachineRequest {
+        var next = self; next.idempotencyKey = UUID().uuidString
+        (next.wasSent, next.team, next.approvedRequest, next.answeringRequest) = (false, nil, nil, nil); return next
+    }
     /// The loaded bootstrap (``loadScript(work:)``), started by the create itself once the machine
     /// exists, so the creation's Retry starts it too.
     public var script: CloudMachineBootstrap?
@@ -79,19 +104,12 @@ public struct CloudMachineRequest: Equatable, Sendable {
         return (max(cpu, min(chatSize.cpu, chatPlanMax?.cpu ?? cpu)), max(memoryMb, min(chatSize.memoryMb, chatPlanMax?.memoryMb ?? memoryMb)), disk)
     }
 
-    /// A machine name `cloud new-machine` takes: 1-64 of letters, digits, `.`, `_` and `-`, not
-    /// starting with `-`, so it is also a host name and a shell word in the commands it prints.
-    /// `true` is what a bare `--name` with no value becomes on its way to the app.
-    public static func isPlainName(_ name: String) -> Bool {
-        name != "true" && (1...64).contains(name.count) && !name.hasPrefix("-")
-            && name.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
-    }
-
-    public init(name: String? = nil, size: String? = nil, memoryMb: Int? = nil, persistent: Bool = false,
+    public init(name: String? = nil, size: String? = nil, memoryMb: Int? = nil, cpu: Int? = nil, persistent: Bool = false,
                 bootstrapPath: String? = nil, bootstrapKind: CloudMachineBootstrap.Kind = .plain, repo: CloudMachineRepo? = nil) {
         self.name = name
         self.size = size
         self.memoryMb = memoryMb
+        self.cpu = cpu
         self.persistent = persistent
         self.bootstrapPath = bootstrapPath
         self.bootstrapKind = bootstrapKind
@@ -99,6 +117,15 @@ public struct CloudMachineRequest: Equatable, Sendable {
     }
 
     public var isDefault: Bool { name == nil && size == nil && !persistent && bootstrapPath == nil && machineConfigPath == nil && repo == nil }
+
+    /// The idle pause a new machine is given, nil to leave the server's. A persistent machine is
+    /// never idle-paused (0). The Mac pause/resume experiment (`labs.pauseAgentMachines`, opt-in)
+    /// gives a nonpersistent machine an agent started the 15-minute pause; a person's create keeps
+    /// the server's default.
+    public func idlePauseMinutes(startedByPerson: Bool, pauseAgentMachines: Bool) -> Int? {
+        if persistent { return 0 }
+        return pauseAgentMachines && !startedByPerson ? Self.experimentIdlePauseMinutes : nil
+    }
 
     /// The create takes the plain path (the New Cloud Workspace dialog, or the bare create). One with an
     /// ``environment`` never does: that path would make the machine without it.
@@ -131,11 +158,6 @@ public struct CloudMachineRequest: Equatable, Sendable {
         guard environment != nil, let name else { return .free }
         if !listCurrent() { await refresh() }
         return Self.namedCreate(name, listCurrent: listCurrent(), machines: machines(), creating: creating(name))
-    }
-
-    /// A quoted `~/boot.sh` reaches the app unexpanded (`--bootstrap-script`, `--machine-config`).
-    public static func expandingHome(_ path: String) -> String {
-        path == "~" || path.hasPrefix("~/") ? NSHomeDirectory() + String(path.dropFirst()) : path
     }
 
     /// A file this request names (``bootstrapPath``, ``machineConfigPath``) could not be read, is
