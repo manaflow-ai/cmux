@@ -254,7 +254,7 @@ struct AgentPageHibernationTests {
         rig.hibernation.pages.busyCap = 2
         var pages: [String: AgentPaneView] = [:]
         for index in 0..<4 {
-            rig.turns.setState(.working, session: "s-work\(index)")
+            rig.turns.apply(session: "s-work\(index)", state: .working, lastMessage: nil, muted: false, title: nil, detail: AgentChatDetail())
             pages["tab_work\(index)"] = try rig.hiddenChat("tab_work\(index)", session: "s-work\(index)")
             rig.elapsed += .seconds(1)
         }
