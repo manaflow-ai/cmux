@@ -376,6 +376,11 @@ public final class AgentPaneModel {
     /// of the tab gets it (`subagentPane`), so a page built again while it shows (a crash, a reload)
     /// never comes back as the chat. ``pendingRevealTurn`` is one page's.
     @ObservationIgnored public var shownSubagent: AgentPaneShownSubagent?
+    /// Whether this tab's next page opens on a subagent: the tab was opened on one (``pendingRevealTurn``),
+    /// or its last page showed one (``shownSubagent``).
+    public var opensOnSubagent: Bool {
+        AgentPaneShownSubagent(reveal: pendingRevealTurn, session: sessionId) != nil || shownSubagent?.subagent(of: sessionId) != nil
+    }
     /// What this chat's last page held when it let go (hibernation); the next handshake
     /// carries it (`wake`) and clears it.
     @ObservationIgnored public var pendingWake: AgentPaneWakeState?
