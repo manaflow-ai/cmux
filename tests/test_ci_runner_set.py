@@ -89,8 +89,6 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'start'}),
     'nightly-next-launch-smoke.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'crashed'}),
-    'real-login-canaries.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
-     {'dispatch'}),
     'stable-next.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'tick'}),
     'fast-checks.yml': ('the admission picker is a light read-only job on Blacksmith 2 vCPU; checks use its live fleet output',
@@ -399,7 +397,7 @@ class WorkflowTests(unittest.TestCase):
         runs_on = {(path, name): value for path, name, value in jobs()}[("fast-checks.yml", "checks")]
         self.assertIn("needs.admit.outputs.runner", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
-        self.assertIn("blacksmith-8vcpu-ubuntu-2404", runs_on)
+        self.assertIn("cmux-linux", runs_on)
 
     def test_no_job_names_only_literal_labels(self) -> None:
         pinned = {(path, job) for path, (_, names) in PINNED.items() for job in names}

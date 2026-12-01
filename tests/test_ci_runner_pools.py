@@ -1450,7 +1450,8 @@ class RawLabelVars(unittest.TestCase):
         # CI_OVERFLOW_LINUX is the overflow switch (tests/test_ci_overflow_switch_routes.py): the watchdog sets it to
         # an overflow label or deletes it, and runner_pools never moves it.
         pattern = re.compile(r"vars\.([A-Z0-9_]+) \|\|")
-        linux = re.compile(r"blacksmith-\d+vcpu-ubuntu|RUNNER_POOLS\)\.(?:linux|promotion)")
+        # 'cmux-linux' too: Blacksmith Linux literals are retired (Leo, 2026-11-29), so the owned label is the fallback.
+        linux = re.compile(r"blacksmith-\d+vcpu-ubuntu|RUNNER_POOLS\)\.(?:linux|promotion)|'cmux-linux'")
         exempt = {*runner_pools.MIRRORS, runner_pools.VARIABLE, runner_pools.OVERFLOW_RECORD, "CI_OVERFLOW_LINUX"}
         found = set()
         for path in sorted((ROOT / ".github").rglob("*.y*ml")):

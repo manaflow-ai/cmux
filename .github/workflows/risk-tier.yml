@@ -5,9 +5,10 @@ name: risk tier
 # as soon as it has graded them. A high head with no sign-off, or with a BLOCK, gets a warning only:
 # the lander lands nothing with a BLOCK at its head, and a self or helper review receipt
 # (`Review (<reviewer>): SHIP at <full head sha>`) clears it. No person is needed (Leo, 2026-11-06:
-# "this does not need a human."). The check is red for one thing, in any tier: the pull request takes
-# back another pull request's change from the last week, until a `Takes back #N: <why>` line owns it.
-# gh-merge-green and next-autoland refuse a red `risk evidence` check.
+# "this does not need a human."). It warns for one thing, in any tier: the pull request takes back
+# another pull request's change from the last week, until a `Takes back #N: <why>` line owns it.
+# This check never goes red (Leo, 2026-11-30: "dude stop having the risk evidence gate"): the grade and the
+# takeback steps are continue-on-error, so their findings are warnings and the job passes.
 #
 # This copy is the one that runs. GitHub runs pull_request_target workflows from the default branch
 # (main) whatever the pull request's base, so the copy on feat-cmux-next never ran: no feat pull
@@ -253,13 +254,17 @@ jobs:
 
       # A grade both tokens' budgets refused (risk_tier.py's `risk-evidence.rate-limited {json}` marker, tier=ungraded)
       # is graded again once after the sooner of the two resets the markers name, when that is at most
-      # RATE_LIMIT_WAIT_S away, on the token that resets first. It stays red (exit 1, no verdict) when the reset is
-      # further off or the regrade is refused again: an ungraded pull request never passes as graded. Before this the
+      # RATE_LIMIT_WAIT_S away, on the token that resets first. The step fails (exit 1, no verdict, a warning only:
+      # the job passes) when the reset is further off or the regrade is refused again: an ungraded pull request
+      # is never labeled as graded. Before this the
       # red went to a rerun that, inside the same hour, was refused the same way: cmux#61052 run 45967298587 was red
       # on two attempts, the App's budget back at 08:51:11Z and GITHUB_TOKEN's at 08:54:41Z, 5.7 and 9.2 min after
       # the 08:45:29Z refusals (tests/test_ci_risk_tier_rate_limit_wait.py).
       - name: Grade the pull request
         id: grade
+        # Never a merge gate (Leo, 2026-11-30: "dont block on these, ever", "dude stop having the risk evidence
+        # gate"): a failed or ungraded grade warns in the log and the job still passes.
+        continue-on-error: true
         env:
           READ_TOKEN: ${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) }}
           GH_TOKEN: ${{ github.token }}
@@ -368,7 +373,10 @@ jobs:
       # included), so this step creates them only when adding one fails: creating all four on every
       # run spent four GITHUB_TOKEN calls on 422s. The read goes on the App's budget; writes stay on
       # GITHUB_TOKEN, whose label events start no workflow (this one would re-grade itself otherwise).
+      # It runs only on a graded head: the grade step is continue-on-error, so a failed or ungraded grade
+      # leaves the label empty, and the loop below would then strip every risk:low/normal/high label.
       - name: Set the risk label
+        if: steps.grade.outputs.label != ''
         continue-on-error: true
         env:
           READ_TOKEN: ${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) }}
@@ -479,8 +487,8 @@ jobs:
             echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
           fi
 
-      # Only an unowned takeback keeps this check red (any tier): a squash from a stale base that quietly
-      # reverts a change merged in the last week breaks the base. Nothing else does. A BLOCK, or a
+      # Only an unowned takeback warns here (any tier), and the check stays green: a squash from a stale base
+      # that quietly reverts a change merged in the last week breaks the base. Nothing else warns. A BLOCK, or a
       # sign-off read GitHub refused, on a high head only warns: land-judge refuses a BLOCK at the head
       # itself, and a self or helper review clears it (Leo, 2026-11-21: "its just a nice to have").
       # This step used to be "Hold high until a person looked" and failed on every held verdict with
@@ -488,6 +496,8 @@ jobs:
       # ENFORCE_FROM stays for gh-merge-green, which reads it from the base's copy.
       - name: Hold only an unowned takeback
         if: steps.grade.outputs.ready != 'true'
+        # Reports a takeback without holding the merge (Leo, 2026-11-30: "dude stop having the risk evidence gate").
+        continue-on-error: true
         env:
           TIER: ${{ steps.grade.outputs.tier }}
           TAKES_BACK: ${{ steps.grade.outputs.takes_back }}

@@ -247,9 +247,9 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_download_artifact_stall.py
 
-      - name: Validate the real Cloud journey takes its own Claude login first
+      - name: Validate the production Cloud journey calls no real model and reads no model secret
         if: ${{ matrix.group == 'ci' }}
-        run: python3 tests/test_cloud_journey_prod_own_login.py
+        run: python3 tests/test_cloud_journey_prod_no_model_secrets.py
 
       - name: Validate the production Cloud journey keeps its environment and signs in by OIDC
         if: ${{ matrix.group == 'ci' }}
@@ -751,6 +751,9 @@ jobs:
       - name: Testbox keepalive counts a command in the checkout as use
         if: ${{ matrix.group == 'ci' }}
         run: ./tests/test_testbox_keepalive_busy.sh
+      - name: Testbox keepalive ends a long hold and names its holder
+        if: ${{ matrix.group == 'ci' }}
+        run: ./tests/test_testbox_keepalive_hold_cap.sh
 
       - name: Testbox source mtimes restore only unchanged files
         if: ${{ matrix.group == 'ci' }}
@@ -770,7 +773,7 @@ jobs:
 
       - name: Lint the Testbox lane helpers
         if: ${{ matrix.group == 'ci' }}
-        run: sc="$(scripts/ci/ensure-shellcheck.sh)" && "$sc" scripts/blacksmith-bounded-command.sh scripts/blacksmith-cmux-tui-testbox-stage.sh scripts/blacksmith-testbox-cleanup.sh scripts/blacksmith-testbox-keepalive.sh scripts/blacksmith-testbox-busy.sh tests/test_testbox_keepalive_busy.sh scripts/blacksmith-testbox-target-prune.sh scripts/blacksmith-testbox-release.sh tests/test_testbox_target_prune.sh scripts/ci/install-actionlint.sh tests/test_ci_actionlint_download.sh scripts/blacksmith-testbox-demo.sh scripts/blacksmith-testbox-approve.sh tests/test_testbox_approve.sh tests/test_testbox_demo_cleanup.sh
+        run: sc="$(scripts/ci/ensure-shellcheck.sh)" && "$sc" scripts/blacksmith-bounded-command.sh scripts/blacksmith-cmux-tui-testbox-stage.sh scripts/blacksmith-testbox-cleanup.sh scripts/blacksmith-testbox-keepalive.sh scripts/blacksmith-testbox-busy.sh tests/test_testbox_keepalive_busy.sh tests/test_testbox_keepalive_hold_cap.sh scripts/blacksmith-testbox-target-prune.sh scripts/blacksmith-testbox-release.sh tests/test_testbox_target_prune.sh scripts/ci/install-actionlint.sh tests/test_ci_actionlint_download.sh scripts/blacksmith-testbox-demo.sh scripts/blacksmith-testbox-approve.sh tests/test_testbox_approve.sh tests/test_testbox_demo_cleanup.sh
 
       - name: Test the actionlint downloader without a network outage
         if: ${{ matrix.group == 'ci' }}
@@ -1154,6 +1157,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_github_hosted_macos.py
 
+      - name: Validate that no workflow names a Blacksmith Linux, ARM or Windows label
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_no_blacksmith_labels.py
+
       - name: Validate the trusted web complexity workflow
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_web_complexity_trusted_workflow.py
@@ -1445,6 +1452,10 @@ jobs:
       - name: Validate app-host socket listener evidence
         if: ${{ matrix.group == 'app-host-execution' }}
         run: python3 tests/test_ci_app_host_socket_evidence.py
+
+      - name: Validate the test host gets Xcode's injection library
+        if: ${{ matrix.group == 'app-host-execution' }}
+        run: python3 tests/test_ci_stage_xctest_bundle_inject.py
 
       - name: Validate app-host xcodebuild attempt budget
         if: ${{ matrix.group == 'app-host-execution' }}
