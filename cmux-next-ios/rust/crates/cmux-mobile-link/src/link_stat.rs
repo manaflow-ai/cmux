@@ -28,8 +28,8 @@ use crate::timing::Timeline;
 
 /// The `v` of the frame this side sends.
 pub const VERSION: u8 = 1;
-/// The most a stat serializes to.
-pub const MAX_FRAME_BYTES: usize = 768;
+/// The most a stat serializes to (the Worker takes up to 2048, `MAX_LINK_STAT_FRAME`).
+pub const MAX_FRAME_BYTES: usize = 1024;
 /// How often a stat goes out while the link is up.
 pub const PERIOD: Duration = Duration::from_secs(60);
 /// The least time between a stat and a path change's stat.

@@ -58,7 +58,7 @@ const isHttpsUrl = (url: string) => {
   }
 }
 
-/** The most a `link_stat` frame may be (PROTOCOL.md "Link stats"; the phone's are under 768 bytes). */
+/** The most a `link_stat` frame may be (PROTOCOL.md "Link stats"; the phone's are under 1024 bytes). */
 export const MAX_LINK_STAT_FRAME = 2048
 /** A socket's stats closer together than this are dropped silently (the phone sends one a minute). */
 export const LINK_STAT_MIN_GAP_MS = 5000

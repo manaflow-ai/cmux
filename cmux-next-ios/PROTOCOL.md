@@ -547,7 +547,7 @@ is forwarded, and the service never answers it.
   (`cmux-mobile-link/src/metered.rs`); absent when 0, clamped to 10^12. The
   phone holds uploads until the yes, so `bulkUnconsented` stays absent. An
   older Worker ignores both; an older phone never sends them.
-- Bounded: every stat is under 768 bytes; ms values are clamped to 600000.
+- Bounded: every stat is under 1024 bytes (768 before the metered bulk fields); ms values are clamped to 600000.
   It names no user, device, session or address.
 - `portmap` (optional, added 2026-11-24): `{"by":"pcp"|"nat-pmp"|"upnp"|"unknown","used":bool}`,
   present when the Mac offered a NAT-mapped endpoint ("Mapped endpoints"): which
