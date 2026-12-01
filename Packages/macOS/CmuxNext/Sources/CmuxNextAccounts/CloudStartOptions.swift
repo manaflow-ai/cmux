@@ -18,8 +18,10 @@ public enum CloudStartOptions {
     @MainActor public static func restored(_ start: AgentPaneCloudStart, restore: @MainActor ([String: JSONValue], String) async throws -> String?,
                                            refresh: @MainActor () async -> Void) async throws -> AgentPaneCloudStart {
         guard let snapshot = start.snapshot else { return start }
+        var args: [String: JSONValue] = ["snapshot": .string(snapshot)]
+        if let size = start.size { args["size"] = .string(size.rawValue) }
         let machine = try await CloudSizeLocked.naming(start.size, bytes: start.folderBytes) {
-            try await restore(["snapshot": .string(snapshot)], snapshotRestoreKey(start.key))
+            try await restore(args, snapshotRestoreKey(start.key))
         }
         guard let machine, !machine.isEmpty else { throw CloudMoveFailure(message: noMachine, sendAgain: true) }
         await refresh() // the restored machine joins the list the plan reads
@@ -28,12 +30,16 @@ public enum CloudStartOptions {
         return next
     }
 
-    /// The page's `cloud.snapshot.list` reply: `list(args)` runs the app op; `failure` names an error's code and text.
-    @MainActor public static func listReply(_ request: AgentPaneCloudSnapshotRequest, refusal: String?, list: @MainActor ([String: JSONValue]) async throws -> JSONValue,
+    /// The page's `cloud.snapshot.list` reply: runs `appOps` for the active team, or `teamOps(team)` when another team
+    /// is picked in Cloud options; `failure` names an error's code and text.
+    @MainActor public static func listReply(_ request: AgentPaneCloudSnapshotRequest, refusal: String?, activeTeam: String? = nil,
+                                            appOps: @escaping CloudAppOp, teamOps: ((String) -> CloudAppOp)? = nil,
                                             failure: (any Error) -> (code: String?, text: String)) async -> [String: Any] {
         if let refusal { return AgentPaneReply.failure(code: refusal, message: refusal) }
+        let args = request.machine.map { ["machine": JSONValue.string($0)] } ?? [:]
+        let ops = request.team.flatMap { team in !team.isEmpty && team != activeTeam ? teamOps?(team) : nil } ?? appOps
         do {
-            return AgentPaneReply.success(["snapshots": snapshotRows(try await list(request.machine.map { ["machine": .string($0)] } ?? [:]))])
+            return AgentPaneReply.success(["snapshots": snapshotRows(try await ops("cloud.snapshot.list", .object(args), nil, .script))])
         } catch {
             let (code, text) = failure(error)
             return AgentPaneReply.failure(code: code ?? "cloud_snapshot_list_failed", message: text, details: nil, retryable: true, origin: "native")
