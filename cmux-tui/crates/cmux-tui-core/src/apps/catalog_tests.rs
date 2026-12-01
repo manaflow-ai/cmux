@@ -185,8 +185,7 @@ fn the_person_s_apps_folder_holds_local_apps() {
     });
     let clock = catalog.packages.get("local/clock").map(|p| (p.dir.clone(), p.source));
     let notes = catalog.packages.get("local/notes").map(|p| p.dir.clone());
-    let store_rejected =
-        catalog.rejected.iter().any(|(dir, _)| dir == &root.join("apps/store"));
+    let store_rejected = catalog.rejected.iter().any(|(dir, _)| dir == &root.join("apps/store"));
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(clock, Some((root.join("apps/clock"), Source::Local)));
     assert_eq!(notes, Some(root.join("local/notes")), "the local directory's wins");
