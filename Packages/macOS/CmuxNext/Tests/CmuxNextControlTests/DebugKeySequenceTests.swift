@@ -86,6 +86,26 @@ import Testing
                                             timebaseNumer: 0, timebaseDenom: 1) == nil)
     }
 
+    /// macOS 27 (cmux20 and cmux26, 2026-11-29): a never-activated app's window does not become key, so every burst
+    /// bench sequence was refused and `tab_close.*` never measured. A call that allows it is addressed to its window.
+    @Test func aWindowThatCannotBeKeyIsAddressedOnlyWhenTheCallAllowsItAndTheAppIsInactive() {
+        typealias Delivery = DebugKeySequence.Delivery
+        #expect(Delivery(becameKey: true, appActive: false, addressWhenInactive: true) == .keyWindow, "a key window is always the real path")
+        #expect(Delivery(becameKey: true, appActive: true, addressWhenInactive: false) == .keyWindow)
+        #expect(Delivery(becameKey: false, appActive: false, addressWhenInactive: true) == .addressed)
+        #expect(Delivery(becameKey: false, appActive: false, addressWhenInactive: false) == nil, "refused as before without the call's word")
+        #expect(Delivery(becameKey: false, appActive: true, addressWhenInactive: true) == nil, "an active app whose window is not key is a fault")
+        #expect(Delivery.keyWindow.rawValue == "key_window" && Delivery.addressed.rawValue == "addressed")
+    }
+
+    @Test func theReplySaysHowTheKeysReachTheWindow() throws {
+        let sequence = try #require(DebugKeySequence([["key_code": 13, "down": true], ["key_code": 13, "down": false, "after_ms": 20]]))
+        let stamp = DebugKeySequence.Stamp(base: 4_000_000_000, ticksPerSecond: 1e9)
+        let reply = sequence.scheduledReply(stamp: stamp, keyWindow: "shell", delivery: .addressed).objectValue
+        #expect(reply == ["scheduled": 2, "base_s": 4, "duration_ms": 20, "key_window": "shell", "delivery": "addressed"])
+        #expect(sequence.scheduledReply(stamp: stamp, keyWindow: nil, delivery: .keyWindow).objectValue?["key_window"] == .null)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func playerPostsEveryStepInOrderAtItsOffset() async throws {
         let sequence = try #require(DebugKeySequence(steps))
