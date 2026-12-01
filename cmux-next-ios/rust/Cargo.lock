@@ -551,16 +551,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-auto-session"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "cmux-braid-carrier"
 version = "0.1.0"
 
@@ -592,44 +582,6 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "zstd",
-]
-
-[[package]]
-name = "cmux-cloud-disk"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-cloud-handlers"
-version = "0.1.0"
-dependencies = [
- "cmux-cloud-disk",
- "cmux-cloud-start-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-cloud-phone-acp"
-version = "0.1.0"
-dependencies = [
- "cmux-deadline",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "cmux-cloud-start-core"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2",
- "toml",
 ]
 
 [[package]]
@@ -745,15 +697,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-mobile-auto"
-version = "0.1.0"
-dependencies = [
- "cmux-auto-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cmux-mobile-core"
 version = "0.1.0"
 dependencies = [
@@ -775,7 +718,6 @@ dependencies = [
  "cmux-api-compat",
  "cmux-build-space",
  "cmux-bundle",
- "cmux-cloud-phone-acp",
  "cmux-deadline",
  "cmux-egress",
  "cmux-fault",
@@ -888,14 +830,11 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
- "cmux-auto-session",
  "cmux-bundle",
- "cmux-cloud-handlers",
  "cmux-composer-send",
  "cmux-fault",
  "cmux-follow-cam",
  "cmux-local-url",
- "cmux-mobile-auto",
  "cmux-mobile-core",
  "cmux-mobile-host",
  "cmux-mobile-last-place",
