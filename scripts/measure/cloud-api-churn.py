@@ -4,9 +4,9 @@
 Before: each `cloud.<call>` was a `cmux cloud api` child with its stdout in an unlinked `mkstemp` file under the
 temporary directory (CloudMachineIO.run's TemporaryOutput, `cmux-machine-io.XXXXXX`). After: the same operation
 on the app's one long-lived daemon connection (CloudAPISocketCall), no child and no file. Both arms send the same
-`cloud.owner.op` at the same rate (default 12 a second, what a NIGHTLY sent on 2026-11-30: 98 children
-in 6 to 9 s) to a private headless daemon of this tree's cmux-tui, with an API base that refuses at once
-(`http://127.0.0.1:9`), as the NIGHTLY's calls failed in under 3 ms. While each arm runs, a child of this script
+`cloud.owner.op` at the same rate (`--rate`, a second) to a private headless daemon of this tree's cmux-tui, with
+an API base that refuses at once (`http://127.0.0.1:9`), so each call is a fast failure. While each arm runs, a child
+of this script
 subscribes to the FSEvents stream on / (file-level events, no root) and counts the distinct paths it reports.
 macOS only.
 
