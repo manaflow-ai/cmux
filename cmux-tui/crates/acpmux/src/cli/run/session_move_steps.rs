@@ -87,6 +87,7 @@ pub(super) async fn move_steps(
     // The chat's own history lands there too, and its copy over the link is what takes long.
     let history = info.get("historyBytes").and_then(Value::as_u64).unwrap_or(0);
     let wire = link::wire_bytes(history);
+    let stage = std::time::Instant::now();
     let pick = targets.pick(src, &group, need.saturating_add(history), &harness, wire);
     let target = waiting(&o.name, "choosing the machine", pick).await?;
     o.host = Some(target.name.clone());
@@ -118,6 +119,7 @@ pub(super) async fn move_steps(
             eprintln!("move: {text}");
         }
     }
+    o.stages.add("target", stage);
     if let Some(why) = remote.lacks(&harness) {
         bail!("{} cannot take it: {why}", target.name);
     }
@@ -145,10 +147,12 @@ pub(super) async fn move_steps(
     })?;
     // The target is asked what `transfer_receive` will ask, before anything is frozen or copied:
     // a refusal it can give without the bytes ends the move (and the dry run) here, in its words.
+    let stage = std::time::Instant::now();
     let opened =
         waiting(&o.name, "opening the target's daemon", target_ask::open(&target, &remote)).await?;
     let ask = target_ask::ask(&opened.dst, &id, &info, args.as_harness.as_deref());
     let asked = waiting(&o.name, "asking the target to take it", ask).await;
+    o.stages.add("ask", stage);
     let mut offer = crate::chat_secrets::Offered::default();
     let answer = match asked {
         Ok(answer) => {
@@ -230,12 +234,18 @@ pub(super) async fn move_steps(
         target: target.name.clone(),
         verbose: true,
     };
+    let stage = std::time::Instant::now();
     let staged =
         super::transfer::precopy(&mut src_end, &mut dst_end, &dst_init, &id, &live).await?;
+    o.stages.add("precopy", stage);
     if staged.is_none() {
         super::transfer::whole_freeze_refusal(&mut src_end, &id).await?;
     }
+    let stage = std::time::Instant::now();
     let mut begun = begin_waiting(&mut src_end, &id, &name, watch, args, staged.as_ref()).await?;
+    o.stages.add("freeze", stage);
+    o.stages.froze();
+    let stage = std::time::Instant::now();
     begun.as_harness = args.as_harness.clone();
     let prepared = waiting(
         &name,
@@ -243,10 +253,12 @@ pub(super) async fn move_steps(
         prepare(&cwd, &home, &target, &remote, args, source, o),
     )
     .await;
+    o.stages.add("folder", stage);
     let record = match prepared {
         Ok(record) => record,
         Err(e) => {
             super::transfer::abort_move(&mut src_end, &id, &begun).await;
+            o.stages.thawed();
             return Err(e);
         }
     };
@@ -256,6 +268,7 @@ pub(super) async fn move_steps(
         same_folder,
         offer,
     });
+    let stage = std::time::Instant::now();
     let finished = waiting(
         &name,
         "copying the chat to the target",
@@ -271,6 +284,8 @@ pub(super) async fn move_steps(
         ),
     )
     .await;
+    o.stages.add("copy", stage);
+    o.stages.thawed();
     src_end.close().await;
     let moved = match finished {
         Ok(moved) => moved,
