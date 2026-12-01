@@ -213,7 +213,13 @@ async fn a_join_is_admitted_by_the_session_its_first_signal_bound() {
     let refused =
         RelayCarrier::join(&endpoint(&phone_id), &session, &mac_id, None).await.expect_err("no session");
     assert!(matches!(refused, RelayFailure::Refused { status: 403, .. }), "{refused:?}");
-    phone.send_signal(&mac_id, &session, cmux_mobile_link::signaling::SignalPayload::WgRelay {}).unwrap();
+    phone
+        .send_signal(
+            &mac_id,
+            &session,
+            cmux_mobile_link::signaling::SignalPayload::WgRelay { peer_relay: None },
+        )
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let _phone =
         RelayCarrier::join(&endpoint(&phone_id), &session, &mac_id, None).await.expect("the phone joins");
@@ -1172,7 +1178,13 @@ async fn early_cue_alone(
         let _ = done_tx.send((result.map(|_| ()), std::time::Instant::now()));
     });
     let started = std::time::Instant::now();
-    phone.send_signal(&mac_id, &session_id, cmux_mobile_link::signaling::SignalPayload::WgRelay {}).unwrap();
+    phone
+        .send_signal(
+            &mac_id,
+            &session_id,
+            cmux_mobile_link::signaling::SignalPayload::WgRelay { peer_relay: None },
+        )
+        .unwrap();
     // An answer that never opened (the cue was dropped) never ends.
     let (result, ended) = match tokio::time::timeout(timeout + Duration::from_secs(2), done_rx).await {
         Ok(Ok((result, ended))) => (Some(result), ended),
