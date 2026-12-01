@@ -4,6 +4,15 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum ServerNetworkState {
+    ServerNetworkReservation(ServerNetworkReservation),
+    ServerNetworkBinding(ServerNetworkBinding),
+    /// A member this build does not know (a newer backend), kept verbatim.
+    Unknown(Value),
+}
+
 wire_enum! {
     Sharing {
         Team = "team",
@@ -882,19 +891,4 @@ pub struct TeamVmTaint {
     pub users: Vec<String>,
     pub accepted_by: Option<String>,
     pub accepted_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamVmView {
-    pub team: TeamId,
-    pub status: TeamVmStatus,
-    pub vm: Option<String>,
-    pub epoch: i64,
-    pub leases: Vec<TeamVmViewLeasesItem>,
-    pub last_error: Option<TeamVmError>,
-    pub updated_at: i64,
-    pub taint: Option<TeamVmTaint>,
-    pub retired: Vec<TeamVmRetired>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_owner: Option<bool>,
 }

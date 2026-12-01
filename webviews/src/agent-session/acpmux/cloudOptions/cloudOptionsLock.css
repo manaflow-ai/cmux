@@ -1,0 +1,10 @@
+/* A plan lock: on the Cloud options chip without a Cloud plan, and on a size row the plan does not include. */
+.acpmux-cloud-options-lock {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--agent-muted);
+}
+.acpmux-menu-text + .acpmux-cloud-options-lock {
+  margin-left: auto;
+}

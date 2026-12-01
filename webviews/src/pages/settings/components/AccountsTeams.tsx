@@ -21,9 +21,20 @@ export function TeamsGroup({ list }: { list: AccountsTeamList }) {
   const store = useStore();
   return (
     <section className="group" data-accounts-team-list="">
-      <h3 className="group-title">{list.title}</h3>
-      <div className="accounts-header">
-        <TeamButton button={list.newTeam} onRun={() => void store.runAccounts({ action: "team.new" })} />
+      <div className="accounts-sec-head">
+        <h3 className="group-title">{list.title}</h3>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="accounts-sec-action"
+          disabled={list.newTeam.disabled}
+          title={list.newTeam.help ?? undefined}
+          data-team-button={list.newTeam.id}
+          onClick={() => void store.runAccounts({ action: "team.new" })}
+        >
+          {list.newTeam.title}
+        </Button>
       </div>
       {list.notice && (
         <output className="row-help block" data-team-notice={list.notice.kind}>

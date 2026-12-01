@@ -446,8 +446,17 @@ export function ModelRow({
         <div className="row-title models-connection-name" id={nameId}>
           {label}
         </div>
-        {detail && <div className="row-help models-row-detail">{detail}</div>}
-        {account && <div className="row-help models-account-email">{account}</div>}
+        {(detail || account) && (
+          <div className="row-help models-row-meta">
+            {detail && <span className="models-row-detail">{detail}</span>}
+            {detail && account && (
+              <span className="models-row-sep" aria-hidden="true">
+                ·
+              </span>
+            )}
+            {account && <span className="models-account-email">{account}</span>}
+          </div>
+        )}
         {status && (
           <div className="row-help models-row-status" data-warning={warning ? "" : undefined}>
             {status}

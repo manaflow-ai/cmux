@@ -190,7 +190,7 @@ test("nothing kept: no Go Back row", async () => {
   page.unmount();
 });
 
-test("the schedule shows Last Updated and Next Check under the status", async () => {
+test("the schedule shows Last Updated inline in the hero and omits Next Check", async () => {
   const page = await show({
     ...ready,
     schedule: [
@@ -200,7 +200,7 @@ test("the schedule shows Last Updated and Next Check under the status", async ()
   });
   const element = card(page.container)!;
   expect(element.querySelector('[data-app-update-schedule="lastUpdated"]')?.textContent).toBe("Today at 9:12 PM");
-  expect(element.querySelector('[data-app-update-schedule="nextCheck"]')?.textContent).toBe("Soon");
+  expect(element.querySelector('[data-app-update-schedule="nextCheck"]')).toBeNull();
   expect(element.textContent).toContain("Last Updated");
   page.unmount();
 });
