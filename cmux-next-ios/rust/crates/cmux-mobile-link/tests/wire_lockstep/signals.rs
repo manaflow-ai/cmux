@@ -87,7 +87,6 @@ fn peer_relay_offer() -> cmux_mobile_link::peer_relay::PeerRelayOffer {
         user_id: "user".into(),
         url: "https://mac.example/v1/relay".into(),
         at_ms: 1,
-        ..Default::default()
     }
 }
 
@@ -189,8 +188,10 @@ pub(super) fn names() -> BTreeSet<String> {
             mapped_by: Some("pcp".into()),
             hop: Some("127.0.0.1:2".into()),
         },
-        SignalPayload::WgRelay {},
+        SignalPayload::WgRelay { peer_relay: Some("vm".into()) },
         SignalPayload::WgTicket {},
+        SignalPayload::TailnetInit { token: "token".into(), lanes: vec!["input".into()] },
+        SignalPayload::TailnetResp { endpoints: vec!["100.64.0.1:1".into()], lanes: vec!["input".into()] },
         SignalPayload::Bye { reason: "closed".into() },
     ];
     let roam = [
@@ -209,7 +210,11 @@ pub(super) fn names() -> BTreeSet<String> {
     ];
     let mut names = BTreeSet::new();
     // `peer_relay` (SignalingClient::send_peer_relay) is sent as JSON, not a SignalMessage.
-    collect(&serde_json::json!({"type": "peer_relay", "url": "https://mac.example/v1/relay"}), "", &mut names);
+    collect(
+        &serde_json::json!({"type": "peer_relay", "url": "https://mac.example/v1/relay"}),
+        "",
+        &mut names,
+    );
     add_samples(&mut names, "type", messages);
     add_samples(&mut names, "kind", payloads);
     add_samples(&mut names, "t", roam);
