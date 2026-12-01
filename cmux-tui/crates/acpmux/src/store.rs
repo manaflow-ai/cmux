@@ -939,6 +939,8 @@ pub struct LocalStore {
     /// A log's sync on its close failed (`SegmentWriter::close`): its lines may be lost on the
     /// disk. The journal store then keeps every line in its journal (`store/journal_store.rs`).
     sync_failed: std::sync::atomic::AtomicBool,
+    /// The closes an append syncs after the writers' lock (`store/segment_writer.rs`).
+    closes: segment_writer::ClosesUnderWay,
     /// [`Store::unlisted`]: folders whose `session.json` is there and did not read.
     unlisted: Mutex<std::collections::BTreeSet<String>>,
     /// One lock per chat ([`cold::ChatLocks`]), held by every change that removes one of the
@@ -998,6 +1000,7 @@ impl LocalStore {
             open_logs: open_logs::now(),
             sealed: Default::default(),
             sync_failed: Default::default(),
+            closes: Default::default(),
             unlisted: Default::default(),
             cold: Default::default(),
             cold_tag: format!("{}x{}", std::process::id(), uuid::Uuid::now_v7().simple()),
