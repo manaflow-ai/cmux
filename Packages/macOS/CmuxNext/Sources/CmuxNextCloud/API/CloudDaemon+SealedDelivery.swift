@@ -71,6 +71,17 @@ extension CloudDaemon {
         return .failed(code: code)
     }
 
+    /// Settings > Cloud > Use My GitHub Login's one line (cmux#69162, RFD 0241): the bundled cmux's
+    /// `carrier github-login-status` answer for `setting`, as it printed it. nil without
+    /// `CMUX_GITHUB_LOGIN_SYNC=1`, a bundled cmux, or an answer: Settings then shows the plain toggle.
+    public func gitHubLoginStatus(on: Bool) async -> Data? {
+        guard ProcessInfo.processInfo.environment["CMUX_GITHUB_LOGIN_SYNC"] == "1", let machineIO,
+              let input = try? JSONSerialization.data(withJSONObject: ["setting": on ? "on" : "off"]),
+              let output = try? await CloudMachineIO.run(machineIO.binary, arguments: ["carrier", "github-login-status"],
+                                                         stdin: input, timeout: .seconds(30), work: machineIO.work) else { return nil }
+        return output.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }).map { Data($0) }
+    }
+
     /// Removes the person's carried GitHub login from machine `id`.
     public func forgetGitHubLogin(_ id: String) async -> GitHubLoginCarry {
         let answer: [String: Any]

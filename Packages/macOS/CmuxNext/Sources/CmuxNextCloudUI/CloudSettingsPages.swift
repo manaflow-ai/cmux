@@ -1,3 +1,4 @@
+public import CmuxNextCloud
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
@@ -56,4 +57,27 @@ public struct CloudAllotmentPage {
     }
 
     static let unavailable = PageError(code: "cmux.page.unavailable", message: "team compute is unavailable")
+}
+
+/// Settings > Cloud > Use My GitHub Login's state line (cmux#69162, RFD 0241): `cmux.settings.cloud.githubLogin.status`,
+/// the bundled cmux's `carrier github-login-status` answer for the switch as it stands, passed through. Rust decides
+/// the state; this only forwards. Without `CMUX_GITHUB_LOGIN_SYNC=1` (or a bundled cmux, or an answer) it is null and
+/// the page draws the plain switch.
+@MainActor
+public final class CloudGitHubLoginStatusPage: PageProvider {
+    public static let op = "cmux.settings.cloud.githubLogin.status"
+    private let api: CloudDaemon
+    private let on: @MainActor () -> Bool
+
+    /// `api`: the Worker machines client; `on`: `cloud.useMyGitHubLogin` now.
+    public init(api: CloudDaemon, on: @escaping @MainActor () -> Bool) {
+        self.api = api
+        self.on = on
+    }
+
+    public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
+        guard op == Self.op else { throw PageError.unknownOp(op) }
+        guard let line = await api.gitHubLoginStatus(on: on()) else { return .null }
+        return (try? JSONValue.parse(line)) ?? .null
+    }
 }

@@ -108,6 +108,28 @@ pub(super) fn store_record(
     std::fs::rename(&temp, &path)
 }
 
+/// Mark (or unmark) that this Mac removed the login it carried to `machine`,
+/// so Settings can say "forgotten" (`carrier github-login-status`). The mark
+/// is empty: no login, no token.
+pub(super) fn store_forgotten(dir: &Path, machine: &str, forgotten: bool) -> std::io::Result<()> {
+    let path = dir.join(format!("{machine}{}", super::github_login_status::FORGOTTEN_SUFFIX));
+    if !forgotten {
+        return match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
+    }
+    std::fs::create_dir_all(dir)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(&path).map(drop)
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -253,8 +275,11 @@ pub(super) fn finish(
     {
         // A record that cannot be written only costs a carry next time.
         let _ = match step.action {
-            Action::Carry => store_record(dir, machine, carried.as_ref()),
-            Action::Forget => store_record(dir, machine, None),
+            Action::Carry => store_record(dir, machine, carried.as_ref())
+                .and_then(|()| store_forgotten(dir, machine, false)),
+            Action::Forget => {
+                store_record(dir, machine, None).and_then(|()| store_forgotten(dir, machine, true))
+            }
             Action::None => Ok(()),
         };
     }

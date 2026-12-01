@@ -159,6 +159,16 @@ fn a_record_is_written_on_yes_removed_on_forget_and_kept_on_failure() {
     let line = finish(Some(dir.path()), MACHINE, &forget.step, None, json!({"ok": true}));
     assert_eq!(line["carry"], "forgotten");
     assert_eq!(load_record(Some(dir.path()), MACHINE), None);
+    let mark = dir.path().join(format!("{MACHINE}.forgotten"));
+    assert_eq!(std::fs::read(&mark).unwrap(), b"");
+    let _ = finish(
+        Some(dir.path()),
+        MACHINE,
+        &carried.step,
+        carried.carried.clone(),
+        json!({"ok": true, "login": "octocat"}),
+    );
+    assert!(!mark.exists(), "a new carry clears the forgotten mark");
 }
 
 #[test]
