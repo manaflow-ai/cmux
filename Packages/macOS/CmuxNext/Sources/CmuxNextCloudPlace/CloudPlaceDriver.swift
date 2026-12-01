@@ -312,39 +312,55 @@ public final class CloudPlaceDriver {
     public func slept(_ asleep: Bool) { signals?.post(.asleep(asleep)) }
 
     /// Reads the daemon's verdict, then asks Rust what to do with each Auto chat and runs the moves it names.
+    ///
+    /// A wake costs the main thread no scan of the chats: a pass under way takes it as one more pass after it (at most one
+    /// in flight and one waiting, so a burst of memory, power or turn-end signals runs two passes, not one per signal),
+    /// and with no chat on Auto it reads only the recorded modes. Rust's answers are asked off the main thread
+    /// (RFD 0226: the main thread renders cached state; a bridge call it would wait on is async).
     public func evaluate() {
         guard signals != nil, let host else { return }
-        // A chat kept on Auto whose tab is not listed yet (a relaunch, before its daemon answers) is read at the next tick.
-        guard host.placeChats().contains(where: { place.mode(of: $0.session) == "auto" }) || place.modes.values.contains("auto") else { tick.cancel(); return }
-        tick.schedule(after: .seconds(Self.interval)) { @MainActor [weak self] in self?.evaluate() }
         guard !evaluating else { again = true; return }
+        // Only a recorded mode puts a chat on Auto (`CloudPlaceFlows.mode(of:)`); one kept across a relaunch whose tab is not
+        // listed yet (before its daemon answers) is read at the next tick.
+        guard place.modes.values.contains("auto") else { tick.cancel(); return }
+        tick.schedule(after: .seconds(Self.interval)) { @MainActor [weak self] in self?.evaluate() }
         evaluating = true
+        passes += 1
         // task-owner: one Auto pass; it awaits the daemon's verdict (bounded by the daemon client's timeout), decides, ends.
         Task { @MainActor [weak self] in
             let verdict = await host.placeVerdict()
             guard let self else { return }
-            decide(verdict: verdict)
+            await decide(verdict: verdict)
             evaluating = false
             if again { again = false; evaluate() }
         }
     }
 
-    /// One pass on `verdict`: the chats are read again, as they are after the wait.
-    func decide(verdict: Data?) {
+    /// The Auto passes started (a test counts them).
+    private(set) var passes = 0
+
+    /// One pass on `verdict`: the chats are read again, as they are after the wait; Rust answers off the main thread,
+    /// and only the moves it names run here.
+    func decide(verdict: Data?) async {
         guard let signals, let host else { return }
-        let autos = host.placeChats().filter { place.mode(of: $0.session) == "auto" }
         let own = signals.own()
         let nowMs = place.nowMs
-        for chat in autos {
+        var asks: [(chat: CloudPlaceChat, ask: CloudAutoSignals.Chat)] = []
+        for chat in host.placeChats() where place.mode(of: chat.session) == "auto" {
             // A move that failed or was cancelled waits for the person (Retry), never an Auto loop.
             if let state = place.state(of: chat.session), state == "failed" || state == "cancelled" { continue }
             let turnMs = chat.turnRunning ? chat.turnStartedAtMs.map { UInt64(max(0, Date().timeIntervalSince1970 * 1000 - $0)) } ?? 0 : 0
             let ended = turnEnded[chat.session]
-            let ask = CloudAutoSignals.Chat(at: chat.onCloud ? "cloud" : "local", movedByAuto: place.autoMoved.contains(chat.session),
-                                            turnRunning: chat.turnRunning, turnMs: turnMs, queued: chat.queued,
-                                            idleMs: chat.turnRunning ? 0 : ended.map { nowMs &- $0 } ?? own.idleMs ?? 0,
-                                            moving: chat.moving || place.isMoving(chat.session))
-            guard let answer = signals.decide(ask, session: chat.session, nowMs: nowMs, own: own, verdict: verdict) else { continue }
+            asks.append((chat, CloudAutoSignals.Chat(at: chat.onCloud ? "cloud" : "local", movedByAuto: place.autoMoved.contains(chat.session),
+                                                     turnRunning: chat.turnRunning, turnMs: turnMs, queued: chat.queued,
+                                                     idleMs: chat.turnRunning ? 0 : ended.map { nowMs &- $0 } ?? own.idleMs ?? 0,
+                                                     moving: chat.moving || place.isMoving(chat.session))))
+        }
+        guard !asks.isEmpty else { return }
+        let answers = await CloudAutoSignals.decide(asks.map { ($0.ask, $0.chat.session) }, nowMs: nowMs, own: own, verdict: verdict)
+        for (chat, answer) in zip(asks.map(\.chat), answers) {
+            // A mode the person changed while Rust answered is theirs: Auto moves only a chat still on Auto.
+            guard let answer, place.mode(of: chat.session) == "auto" else { continue }
             if let line = answer.shadowLine { host.placeShadow(line) }
             switch answer.action {
             case "toCloud": move(chat, toCloud: true, trigger: .auto(answer.reason ?? "away"))

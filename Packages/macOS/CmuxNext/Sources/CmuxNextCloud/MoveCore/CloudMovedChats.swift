@@ -93,9 +93,13 @@ public final class CloudMovedChats {
         if let value = stored.value { defaults.set(Data(value.utf8), forKey: key) } else { defaults.removeObject(forKey: key) }
     }
 
+    /// The FFI asks this ledger made (a test counts them: a pass over every chat tab asks at most once).
+    private(set) var asked = 0
+
     @discardableResult
     private func ask(_ action: String, host: String = "", session: String = "", remoteChat: String? = nil, harness: String? = nil,
                      entry: Entry? = nil) -> Reply? {
+        asked += 1
         let request = Request(moved: read(Self.defaultsKey), starting: read(Self.startingKey), action: action, host: host, session: session,
                               remoteChat: remoteChat, harness: harness, entry: entry)
         let reply = CloudMoveCore().call("moved_chats", request, as: Reply.self)
@@ -105,7 +109,24 @@ public final class CloudMovedChats {
         return reply
     }
 
-    public func entry(host: String, session: String) -> Entry? { ask("entry", host: host, session: session)?.entry }
+    /// The moved ledger as Rust last read it, by the stored text it read. ``entry(host:session:)`` is asked for every Cloud
+    /// chat tab on each sidebar and Auto pass, on the main thread: those read this copy, and Rust is asked again only
+    /// when the stored ledger changed (RFD 0226: the main thread reads cached state; a pass costs no FFI call per tab).
+    private var decoded: (stored: String?, all: [Entry], byKey: [String: Entry])?
+
+    /// Rust's key for a moved chat (`moves::ledger::key`): its tab record's host and its session.
+    private static func key(_ host: String, _ session: String) -> String { "\(host)\n\(session)" }
+
+    private func ledger() -> (all: [Entry], byKey: [String: Entry]) {
+        let stored = read(Self.defaultsKey)
+        if let decoded, decoded.stored == stored { return (decoded.all, decoded.byKey) }
+        guard let entries = ask("all")?.entries else { return ([], [:]) }  // no answer: asked again next time
+        let byKey = Dictionary(entries.map { (Self.key($0.host, $0.session), $0) }, uniquingKeysWith: { first, _ in first })
+        decoded = (stored, entries, byKey)
+        return (entries, byKey)
+    }
+
+    public func entry(host: String, session: String) -> Entry? { ledger().byKey[Self.key(host, session)] }
 
     private struct SyncBackRequest: Encodable { var stateDir: String?, folder: String }
     private struct SyncBackReply: Decodable { var syncBack: Bool }
@@ -118,7 +139,7 @@ public final class CloudMovedChats {
     }
 
     /// Every moved chat, in no order.
-    public func all() -> [Entry] { ask("all")?.entries ?? [] }
+    public func all() -> [Entry] { ledger().all }
 
     public func record(_ entry: Entry) { ask("record", entry: entry) }
 
