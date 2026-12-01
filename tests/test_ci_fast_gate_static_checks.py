@@ -54,6 +54,16 @@ class Test(unittest.TestCase):
                          ["x.rs has 13 process-scan line(s), baseline 10"])
         self.assertEqual(mod.added_findings("x.rs has 11 process-scan line(s), baseline 10\n", base_out), [])
 
+    def test_a_grown_inventory_is_no_finding(self):
+        # 2026-12-01: cmux#69706 added one translated key; the l10n summary's key count rose and read as a finding.
+        base_out = "4677 tables, 14671 keys, 21 languages: 160 errors\n"
+        self.assertEqual(mod.added_findings("4678 tables, 14672 keys, 21 languages: 160 errors\n", base_out), [])
+        self.assertEqual(mod.added_findings("4677 tables, 14672 keys, 21 languages: 161 errors\n", base_out),
+                         ["4677 tables, 14672 keys, 21 languages: 161 errors"])
+        self.assertEqual(mod.added_findings("12 files checked: 3 bad\n", "11 files checked: 3 bad\n"), [])
+        self.assertEqual(mod.added_findings("3 files over the limit\n", "2 files over the limit\n"),
+                         ["3 files over the limit"])
+
     def test_roots_and_durations_are_masked(self):
         merge = "/home/r/work/cmux/Packages/A.swift: bad (took 3.2s)\n"
         base = "/tmp/static-checks-base-abc/Packages/A.swift: bad (took 9s)\n"

@@ -125,12 +125,15 @@ def give_history(repo: Path, rev: str, into: Path) -> None:
 
 
 # What varies between two runs of one guard and is no finding: the tree's root (the merge is the checkout, the base a
-# scratch export), a scratch path, a line number (an edit above a finding moves it), a duration.
+# scratch export), a scratch path, a line number (an edit above a finding moves it), a duration, and the size of what
+# a guard read ("4677 tables, 14672 keys, 21 languages: 160 errors"): a pull request that adds a key or a file grows it,
+# and a grown inventory is no finding (2026-12-01: cmux#69706's one new translated key read as "adds 1 finding").
 _ROOTISH = re.compile(r"/tmp/[\w.-]+|/(?:home|Users|mnt|private)/\S*?/(?=(?:Packages|scripts|webviews|cmux-tui|web|"
                       r"cmux-next-ios|schemas|tests|docs|plans|\.github)/)")
 _LINE_NO = re.compile(r"(:|\bline |#L)\d+")
 _DURATION = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
 _NUMBER = re.compile(r"\d+")
+_INVENTORY = re.compile(r"\b\d+ (?=(?:tables?|keys?|languages?|(?:files?|sources?|paths?) (?:checked|scanned|read))\b)")
 
 
 def _finding(line: str, roots: tuple[str, ...]) -> str:
@@ -138,6 +141,7 @@ def _finding(line: str, roots: tuple[str, ...]) -> str:
         if root:
             line = line.replace(root.rstrip("/") + "/", "{root}/").replace(root.rstrip("/"), "{root}")
     line = _ROOTISH.sub("{root}/", line)
+    line = _INVENTORY.sub("{n} ", line)
     return _DURATION.sub("{t}", _LINE_NO.sub(r"\1N", line)).strip()
 
 
