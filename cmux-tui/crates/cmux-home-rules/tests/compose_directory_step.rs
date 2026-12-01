@@ -571,5 +571,5 @@ fn primary_of_an_unlisted_chief_reads_the_list_and_retries_one_conflict() {
 
 #[test]
 fn step_is_listed() {
-    assert!(cmux_home_rules::compose::OPS.contains(&"directory.step"));
+    assert!(cmux_home_rules::ops::has(cmux_home_rules::compose::OPS, "directory.step"));
 }
