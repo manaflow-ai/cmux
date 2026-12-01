@@ -47,6 +47,7 @@ class BundleTimeFallback(unittest.TestCase):
             # The tip's tree never publishes: its artifacts run failed.
             "scripts/cmux-next/await-tree-client.sh":
                 '#!/usr/bin/env bash\necho "await $*" >> "$RECORD"\n'
+                'echo "unreadable=${CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS:-}" >> "$RECORD"\n'
                 'if [ -n "${AWAIT_PUBLISHES:-}" ]; then echo "$AWAIT_PUBLISHES"; exit 0; fi\n'
                 'echo "error: the run of tip is failed build-linux; nothing will publish it in time" >&2; exit 1\n',
             # SEARCH_OUT: what resolve-newest-published finds now (empty: nothing within 24 h).
@@ -126,6 +127,19 @@ class BundleTimeFallback(unittest.TestCase):
         result, record, _ = self.run_step(SEARCH_OUT=self.found, CMUX_TUI_TREE_CLIENT_FALLBACK="off")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(line.startswith("search ") for line in record), record)
+
+    def test_46565402781_with_no_fallback_an_unreadable_runs_list_keeps_waiting(self) -> None:
+        # NIGHTLY 46565402781 had no fallback (CMUX_TUI_TREE_CLIENT_FALLBACK=off) and failed after two 403 reads of
+        # the artifacts runs while its own tree was building: that wait now has no unreadable bound.
+        result, record, out = self.run_step(CMUX_TUI_TREE_CLIENT_FALLBACK="off", AWAIT_PUBLISHES=TIP_COMMIT)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("tree=exact", out)
+        self.assertEqual([line for line in record if line.startswith("unreadable=")], ["unreadable=0"], record)
+
+    def test_with_a_fallback_in_hand_two_unreadable_reads_still_end_the_wait(self) -> None:
+        result, record, _ = self.run_step(TREE_FALLBACK=f"{'f' * 40} {'9' * 40}", AWAIT_PUBLISHES=TIP_COMMIT)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([line for line in record if line.startswith("unreadable=")], ["unreadable=2"], record)
 
     def test_a_resolve_fallback_is_used_without_searching_again(self) -> None:
         result, record, out = self.run_step(SEARCH_OUT=self.found, TREE_FALLBACK=f"{'f' * 40} {'9' * 40}")

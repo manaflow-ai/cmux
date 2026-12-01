@@ -280,7 +280,7 @@ jobs:
           # can meet the moment the asset is gone (404) or a cut-off body: read it again, up to 5 times.
           for attempt in 1 2 3 4 5; do
             rm -f "$dir/app.zip"
-            if curl -fsSL --max-time 300 -o "$dir/app.zip" "$url" \
+            if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --max-time 300 -o "$dir/app.zip" "$url" \
                && python3 -I -m zipfile -t "$dir/app.zip" > /dev/null; then
               break
             fi
@@ -1118,7 +1118,11 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts
+          # tests/fixtures/model-stub: the --model-stub chat ships model_stub.py to the machine
+          # (scripts/cmux-next/proof_model_stub.py); without it run 46434947677 died on FileNotFoundError.
+          sparse-checkout: |
+            scripts
+            tests/fixtures/model-stub
 
 
       - name: Select Xcode
