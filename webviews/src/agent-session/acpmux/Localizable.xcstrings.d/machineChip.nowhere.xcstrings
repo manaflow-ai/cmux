@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "cloudOptions.sizeDefaultDetail" : {
-      "comment" : "Agent pane: second line under the Default machine size row, saying it follows the Settings value",
+    "machineChip.nowhere" : {
+      "comment" : "Agent pane: machine chip menu line on a chat that runs on a Cloud machine when there is no device it can move to (no Bring Back to this Mac and no other machine). Shown instead of an empty menu",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "كما في الإعدادات"
+            "value" : "لا يوجد جهاز آخر للنقل إليه"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kao u Postavkama"
+            "value" : "Nema drugog uređaja za premještanje"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Som i Indstillinger"
+            "value" : "Ingen anden enhed at flytte til"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Wie in den Einstellungen"
+            "value" : "Kein anderes Gerät zum Verschieben"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "As set in Settings"
+            "value" : "No other device to move to"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Según Ajustes"
+            "value" : "No hay otro dispositivo al que mover"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Selon les Réglages"
+            "value" : "Aucun autre appareil vers lequel déplacer"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Come nelle Impostazioni"
+            "value" : "Nessun altro dispositivo su cui spostare"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "設定のとおり"
+            "value" : "移動先のデバイスがほかにありません"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ដូចក្នុងការកំណត់"
+            "value" : "គ្មានឧបករណ៍ផ្សេងទៀតសម្រាប់ផ្លាស់ទីទៅ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "설정에 따름"
+            "value" : "이동할 다른 기기가 없습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Som i Innstillinger"
+            "value" : "Ingen annen enhet å flytte til"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Jak w Ustawieniach"
+            "value" : "Brak innego urządzenia do przeniesienia"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Conforme os Ajustes"
+            "value" : "Nenhum outro dispositivo para mover"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Как в настройках"
+            "value" : "Нет другого устройства для переноса"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ตามการตั้งค่า"
+            "value" : "ไม่มีอุปกรณ์อื่นให้ย้ายไป"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ayarlardaki gibi"
+            "value" : "Taşınacak başka cihaz yok"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Як у налаштуваннях"
+            "value" : "Немає іншого пристрою для перенесення"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Theo Cài đặt"
+            "value" : "Không có thiết bị nào khác để chuyển đến"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "按设置"
+            "value" : "没有其他可移至的设备"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "依設定"
+            "value" : "沒有其他可移至的裝置"
           }
         }
       }
