@@ -91,6 +91,31 @@ class Fetch(unittest.TestCase):
         self.assertIn("no route to the controller", r.stderr)
         self.assertNotIn("127.0.0.1", r.stderr)
 
+    def test_no_route_names_the_controller_when_the_runner_is_on_the_tailnet(self):
+        # 12-01 01:35-02:14Z: every fleet Mac (on the tailnet) failed "this runner is not on the tailnet" while the
+        # controller was the one down. A runner whose route to the controller leaves from a 100.64/10 address blames it.
+        sys.path.insert(0, str(HELPER.parent))
+        try:
+            import fleet_client_fetch as f
+        finally:
+            sys.path.pop(0)
+        url = f"http://127.0.0.1:{closed_port()}"
+        msgs: list[str] = []
+        orig_err, orig_on = f._error, f.runner_on_tailnet
+        f._error = lambda m, q=False: msgs.append(m)
+        try:
+            f.runner_on_tailnet = lambda c: True
+            self.assertEqual(f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url), 8)
+            self.assertIn("controller did not answer", msgs[-1])
+            self.assertNotIn("not on the tailnet", msgs[-1])
+            f.runner_on_tailnet = lambda c: False
+            f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url)
+            self.assertIn("this runner is not on the tailnet", msgs[-1])
+        finally:
+            f._error, f.runner_on_tailnet = orig_err, orig_on
+        # Loopback is no tailnet address, so a local closed port reads as off the tailnet.
+        self.assertFalse(f.runner_on_tailnet(url))
+
     def test_probe(self):
         srv, url = serve({"ci-client.py": b"a"})
         try:
@@ -98,6 +123,42 @@ class Fetch(unittest.TestCase):
         finally:
             srv.shutdown()
         self.assertEqual(run("probe", f"http://127.0.0.1:{closed_port()}", "--sleep", "0", "--quiet").returncode, 7)
+
+
+class ActionFailsFastWithNoRoute(unittest.TestCase):
+    """The action probes the controller (5 s, 2 tries) before the fetch. cmux18-glaeda-12 on mac-gateway has no route:
+    the fetch alone took ~105 s to say so (3 tries of a 30 s timeout plus sleeps) and the job ~3.5 min (job
+    46559667654), so a no-route runner now exits 7 in seconds and the head is rerun elsewhere."""
+
+    def _run_action(self, controller: str) -> tuple[subprocess.CompletedProcess, float]:
+        import time
+
+        import yaml
+
+        steps = yaml.safe_load((ROOT / ACTION / "action.yml").read_text())["runs"]["steps"]
+        script = next(s["run"] for s in steps if s.get("name") == "Fetch the fleet client")
+        tmp = Path(tempfile.mkdtemp())
+        env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "CONTROLLER": controller, "RUNNER_TEMP": str(tmp),
+               "GITHUB_ACTION_PATH": str(ROOT / ACTION), "GITHUB_ENV": str(tmp / "env"), "RUNNER_NAME": "test-runner",
+               "HOME": str(tmp)}
+        t0 = time.monotonic()
+        r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=120)
+        return r, time.monotonic() - t0
+
+    def test_no_route_exits_7_in_seconds(self):
+        r, took = self._run_action(f"http://127.0.0.1:{closed_port()}")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertIn("has no route to the controller (probe", r.stdout)
+        self.assertNotIn("127.0.0.1", r.stdout + r.stderr)
+        self.assertLess(took, 15)
+
+    def test_a_reachable_controller_goes_on_to_the_fetch(self):
+        srv, url = serve({"ci-client.py": b"import sys\nsys.exit(0)\n"})
+        try:
+            r, _ = self._run_action(url)
+        finally:
+            srv.shutdown()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 class NoCopies(unittest.TestCase):

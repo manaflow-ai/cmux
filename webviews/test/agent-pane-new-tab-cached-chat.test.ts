@@ -214,6 +214,7 @@ class Host {
     ).cmuxAcpmuxActions = {
       "chat.tail.get": async (params: any) => {
         // fixed-wait: the host's network latency is the behavior under test (an answer past the page's 250 ms budget).
+        // fixed-wait: the stand-in daemon answers late on purpose; the delay is the behavior under test.
         if (this.answerAfter > 0) await new Promise((resolve) => setTimeout(resolve, this.answerAfter));
         return this.answers ? this.answers() : (this.tails.get(String(params.sessionId)) ?? null);
       },
@@ -287,7 +288,9 @@ class Fixture {
       {
         protocolVersion: 1,
         transport: "acpmux-websocket",
-        endpoint: "ws://new-tab.invalid/",
+        // Loopback, as the fake answers `origin: "local"`: an open guesses its origin from the endpoint to send
+        // the chat's attach with `initialize` (#55175, `guessLocalOrigin`), and a missed guess attaches again.
+        endpoint: "ws://127.0.0.1:1/",
         token: "t",
         sessionId,
       },
@@ -391,6 +394,7 @@ test("a host copy that answers late still draws the chat while its socket connec
 
   const tab = chat.tab(chat.a, { holdConnect: true });
   // fixed-wait: past the page's 250 ms kept-tail budget and before the host's 400 ms answer, the window this test is about.
+  // fixed-wait: the daemon answers after 400 ms; the test reads inside that window, before the answer.
   await new Promise((resolve) => setTimeout(resolve, 300));
   await flush();
   expect(text(tab.last())).not.toContain("Retry added.");
