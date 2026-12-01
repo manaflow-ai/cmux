@@ -23,7 +23,8 @@ private let chatEnvLogger = Logger(subsystem: "com.cmuxterm.app.next", category:
 ///   (``withChatValues(_:machine:root:)``) instead of clearing them.
 ///
 /// Any failure is thrown as a retryable ``CloudMoveFailure`` naming variables, never values: the start's card shows it.
-public enum CloudChatEnv {
+public struct CloudChatEnv {
+    public init() {}
     /// How a start's variables go: plain values as variables, secrets through the vault, and the names that can't go.
     public struct Plan: Sendable {
         public var plain: [(name: String, value: String)] = []
@@ -190,7 +191,8 @@ public enum CloudChatEnv {
     /// chat's folder and each plain folder name with its file, each dependency name with its plain value, and each
     /// secret's placeholder. Never a folder value, and never a secret's name as a folder name. Blocking file work:
     /// callers run it off the main actor.
-    public nonisolated enum Ledger {
+    public nonisolated struct Ledger {
+        public nonisolated init() {}
         nonisolated struct Entry: Codable, Equatable, Sendable {
             var cwd: String?
             var folder: [String: String]

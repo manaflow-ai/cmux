@@ -5,7 +5,8 @@ public import Foundation
 /// requests toward them. The machine gets a placeholder (`cmux-secret://NAME`), never the value. Sent by the
 /// cmux-cloud-api crate (`machine.chat_secrets`) on this Mac's daemon, the values in the request's raw tail: never in
 /// argv, a JSON value of the request, a log or an answer.
-public nonisolated enum CloudChatSecrets {
+public nonisolated struct CloudChatSecrets {
+    public nonisolated init() {}
     /// One secret: its name, value and, when not the name's known ones, the hosts it is sent to.
     public struct Secret: Sendable, Equatable {
         public var name: String

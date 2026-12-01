@@ -12,7 +12,8 @@ import Foundation
 ///   `cloud.environment.list`), already stored on the platform and shown in Settings; `secretRef`
 ///   `env:<environment id>` says where it came from. An environment's secrets stay edge-routed by host and are
 ///   never variables here.
-public nonisolated enum AgentPaneCloudFolderEnv {
+public nonisolated struct AgentPaneCloudFolderEnv {
+    public nonisolated init() {}
     /// The files read, in order; a later file's value wins, as dotenv loaders layer `.env.local` over `.env`.
     public static let files = [".env", ".env.local"]
     /// The largest file read; a bigger one is skipped whole.
