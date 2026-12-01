@@ -174,7 +174,7 @@ export type NextPlanOffer = {
 /**
  * The NEXT plans in the order they are offered (contract 2026-11-17; owner
  * decision 2026-11-18: NEXT Plus added; launch plans 2026-11-23: three times
- * the minutes; final limits 2026-12-01, Leo: "we've settled on the prices").
+ * the minutes; the plan table 2026-12-01, Leo: "just modify our pr to have those then i'll raise it to him").
  * Every plan includes 4,500 machine minutes per dollar of its price (375,
  * 937.5 and 3,750 awake hours of the 4 vCPU / 16 GB machine). The numbers are
  * the Cloud service's own limits (its Plan.ts and CLOUD_NEXT_PLAN_PARAMS);
@@ -190,9 +190,9 @@ export const NEXT_PLAN_OFFERS: readonly NextPlanOffer[] = [
     maxRunningAtOnce: { vcpus: 32, memoryGib: 128 },
     includedStoredGibMonths: 50,
     storedGibMonthUsd: 0.05,
-    maxKeptMachines: 20,
-    maxSnapshots: 20,
-    largestMachine: { vcpus: 8, memoryGib: 32 },
+    maxKeptMachines: 32,
+    maxSnapshots: 32,
+    largestMachine: { vcpus: 4, memoryGib: 16 },
     maxDiskGib: 64,
   },
   {
@@ -204,9 +204,9 @@ export const NEXT_PLAN_OFFERS: readonly NextPlanOffer[] = [
     maxRunningAtOnce: { vcpus: 128, memoryGib: 512 },
     includedStoredGibMonths: 150,
     storedGibMonthUsd: 0.05,
-    maxKeptMachines: 50,
-    maxSnapshots: 50,
-    largestMachine: { vcpus: 16, memoryGib: 64 },
+    maxKeptMachines: 100,
+    maxSnapshots: 100,
+    largestMachine: { vcpus: 8, memoryGib: 32 },
     maxDiskGib: 128,
   },
   {
@@ -220,7 +220,7 @@ export const NEXT_PLAN_OFFERS: readonly NextPlanOffer[] = [
     storedGibMonthUsd: 0.05,
     maxKeptMachines: 300,
     maxSnapshots: 300,
-    largestMachine: { vcpus: 32, memoryGib: 128 },
+    largestMachine: { vcpus: 16, memoryGib: 64 },
     maxDiskGib: 256,
   },
 ];

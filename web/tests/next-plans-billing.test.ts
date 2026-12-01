@@ -57,9 +57,9 @@ describe("cmux NEXT subscription plans", () => {
       maxRunningAtOnce: { vcpus: 32, memoryGib: 128 },
       includedStoredGibMonths: 50,
       storedGibMonthUsd: 0.05,
-      maxKeptMachines: 20,
-      maxSnapshots: 20,
-      largestMachine: { vcpus: 8, memoryGib: 32 },
+      maxKeptMachines: 32,
+      maxSnapshots: 32,
+      largestMachine: { vcpus: 4, memoryGib: 16 },
       maxDiskGib: 64,
     });
     for (const offer of NEXT_PLAN_OFFERS) expect(offer.includedMachineMinutes / offer.priceUsdPerMonth).toBe(4_500);
@@ -68,6 +68,21 @@ describe("cmux NEXT subscription plans", () => {
     expect(higherNextPlanId("next_max", "next_plus")).toBe("next_max");
     expect(higherNextPlanId("next_pro", "next_max")).toBe("next_max");
     expect(higherNextPlanId(null, null)).toBeNull();
+  });
+
+  // Leo's plan table (2026-12-01: "just modify our pr to have those then i'll raise it to him"): the plan sheet is its
+  // one source on the web side; the catalog script's descriptions are pinned to it (next-plans-stripe-script.test.ts).
+  test("the plan sheet is Leo's plan table", () => {
+    const row = (o: (typeof NEXT_PLAN_OFFERS)[number]) => [
+      o.id, o.priceUsdPerMonth, o.includedMachineMinutes / 60 / 4, o.maxRunningMachines, o.maxKeptMachines,
+      o.maxSnapshots, `${o.largestMachine.vcpus}/${o.largestMachine.memoryGib}`,
+      `${o.maxRunningAtOnce.vcpus}/${o.maxRunningAtOnce.memoryGib}`, o.includedStoredGibMonths, o.storedGibMonthUsd,
+    ];
+    expect(NEXT_PLAN_OFFERS.map(row)).toEqual([
+      ["next_plus", 20, 375, 8, 32, 32, "4/16", "32/128", 50, 0.05],
+      ["next_pro", 50, 937.5, 32, 100, 100, "8/32", "128/512", 150, 0.05],
+      ["next_max", 200, 3_750, 64, 300, 300, "16/64", "256/1024", 600, 0.05],
+    ]);
   });
 
   test("the price id of NEXT Plus comes only from its variable", () => {
