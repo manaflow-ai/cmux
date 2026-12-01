@@ -30,7 +30,9 @@ every socket call refused). This mode makes its own:
      jump the page saw show the latest message, is unreadable, never a pass. --jumps=0 skips it.
 
 The 120 Hz bounds are judged against the display: on a panel that is not 120 Hz (fleet Macs' virtual screens are
-60 Hz) a frame bound is `met: false, why: "unmet: <hz> Hz panel"`, never a pass.
+60 Hz) a frame bound is `met: false, why: "unmet: <hz> Hz panel"`, never a pass. A virtual display that
+chats-felt-nightly.sh --vdisplay=HZ made (passed here as --vdisplay-line=, its `ready ID MS` line) counts as the
+panel: system_profiler never lists it, so without this a measured 8.33 ms read still printed "unmet: 120 Hz panel".
 
 Exits 5 when the run read no frame interval for some size (or none ran): the report is still written, with why.
 
@@ -227,6 +229,7 @@ def main():
     report_path = sys.argv[1]
     seconds, drive, sizes, cpu, keys, key_interval = 20, False, [1000, 100_000, 1_000_000], None, 60, 120
     jumps, jump_interval, jump_away = 20, 1500, 4000
+    vdisplay_line = ""
     for arg in sys.argv[2:]:
         if arg.startswith("--seconds="):
             seconds = int(arg.split("=", 1)[1])
@@ -234,6 +237,8 @@ def main():
             drive = True
         elif arg.startswith("--sizes="):
             sizes = [int(x) for x in arg.split("=", 1)[1].split(",") if x]
+        elif arg.startswith("--vdisplay-line="):
+            vdisplay_line = arg.split("=", 1)[1]
         elif arg.startswith("--cpu-json="):
             cpu = json.loads(arg.split("=", 1)[1] or "null")  # the shell's spinners, already running
         elif arg.startswith("--keys="):
@@ -261,7 +266,8 @@ def main():
     app = next((a for a in ("/Applications/cmux NIGHTLY.app", os.path.expanduser("~/Applications/cmux NIGHTLY.app"))
                 if os.path.exists(os.path.join(a, "Contents", "Info.plist"))), None)
     report = {"schema": "chats-felt-nightly/fleet-v1", "mode": "fleet", "sizes": sizes, "seconds": seconds, "drive_scroll": drive,
-              "cpu_load": cpu, "keys": keys, "key_interval_ms": key_interval, "request_120hz": request_120hz(), "facts": display_facts()}
+              "cpu_load": cpu, "keys": keys, "key_interval_ms": key_interval, "request_120hz": request_120hz(),
+              "facts": display_facts(vdisplay_line)}
     if not app:
         report["error"] = "no cmux NIGHTLY.app installed"
         json.dump(report, open(report_path, "w"), indent=1)
@@ -597,7 +603,7 @@ def request_120hz():
     return {"tried": True, "ok": r.returncode == 0, "mode": modes[0], "stderr": r.stderr[-300:]}
 
 
-def display_facts():
+def display_facts(vdisplay_line=""):
     """The displays and whether any runs at 120 Hz. A fleet Mac's virtual screen is fixed at 60 Hz: no API here makes
     it 120, so a 60 Hz panel is reported, and the frame bounds stay unmet, never passed."""
     try:
@@ -611,7 +617,14 @@ def display_facts():
             res = str(d.get("_spdisplays_resolution") or d.get("spdisplays_resolution") or "")
             m = re.search(r"@\s*([\d.]+)\s*Hz", res)
             shown.append({"name": d.get("_name"), "resolution": res, "hz": float(m.group(1)) if m else None})
-    return {"displays": shown, "any_120hz": any((d["hz"] or 0) >= 119 for d in shown)}
+    facts = {"displays": shown, "any_120hz": any((d["hz"] or 0) >= 119 for d in shown)}
+    if vdisplay_line:
+        m = re.match(r"ready (\d+) ([\d.]+)", vdisplay_line)
+        facts["vdisplay"] = {"ok": bool(m), "display": int(m.group(1)) if m else None,
+                             "refresh_ms": float(m.group(2)) if m else None, "line": vdisplay_line}
+        if m and float(m.group(2)) <= 8.4:
+            facts["any_120hz"] = True  # the virtual display the NIGHTLY's windows sit on runs at 120 Hz
+    return facts
 
 
 def bounds(report):
