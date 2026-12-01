@@ -15,7 +15,7 @@ import {
 import { ApiError, badRequest, errorResponse, json, notFound } from "./errors";
 import { internalCall, why } from "./internalCall";
 import { REATTACH_TTL_S, TICKET_TTL_S, type Scope, mintTicket } from "./tickets";
-import { type IceServer, mintTurn } from "./turn";
+import { type IceServer, mintTurn, ICE_TTL_S, selfTurn } from "./turn";
 
 /** Who is calling: the hub user, the public origin, and the Stack token for the billing lookup (never stored). */
 interface CallContext {
@@ -79,6 +79,8 @@ interface DeviceRow {
   mac_screen_chosen: number;
   /** The device's own screen-sharing status JSON. */
   screen_share: string | null;
+  /** What kind of device it is (`macbook`, `mac-mini`, `iphone`: cmux-device-kind's wire names); null when it never said. */
+  kind: string | null;
 }
 
 /** A client's `machineKey`: lowercase hex SHA-256 of a hardware id (PROTOCOL.md, One record per machine). */
@@ -202,7 +204,7 @@ CREATE TABLE IF NOT EXISTS devices(
   removed_at INTEGER, mac_screen_shared INTEGER NOT NULL DEFAULT 0,
   name_pinned INTEGER NOT NULL DEFAULT 0,
   owner_kind TEXT NOT NULL DEFAULT 'user', owner_id TEXT NOT NULL DEFAULT '',
-  machine_id TEXT, app_id TEXT);
+  machine_id TEXT, app_id TEXT, machine TEXT, kind TEXT);
 CREATE TABLE IF NOT EXISTS permissions(
   host_id TEXT NOT NULL, viewer_id TEXT NOT NULL, scope TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -255,6 +257,9 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["sessions", "relay_paid", "INTEGER"],
   ["sessions", "relay_read_at", "INTEGER"],
   ["sessions", "relay_unread_at", "INTEGER"],
+  // What kind of device it is (PROTOCOL.md, Devices). Nullable: a row from before it, and a device
+  // whose app never sent one, read as unknown, and the apps draw their old icon.
+  ["devices", "kind", "TEXT"],
 ];
 
 /** What a ticket, `/ice` and `/me` say when billing gave no answer: never "free". */
@@ -264,12 +269,39 @@ export const PLAN_UNREAD = "could not read your plan";
  * A session's relay answer as its ends see it: `unread` (with the note) when billing failed,
  * so a viewer that gets no relay can say why instead of reading the failure as a free plan.
  */
-function relayFields(e: "paid" | "free" | "error"): { relay: "paid" | "free" | "unread"; relayNote?: string } {
-  return e === "error" ? { relay: "unread", relayNote: PLAN_UNREAD } : { relay: e };
+function relayFields(e: "paid" | "free" | "error", ice: IceServer[]): { relay: "paid" | "free" | "unread"; relayNote?: string } {
+  if (e === "error") return { relay: "unread", relayNote: PLAN_UNREAD };
+  if (e === "paid" && !hasTurn(ice)) return { relay: "paid", relayNote: RELAY_UNMINTED };
+  return { relay: e };
+}
+
+/**
+ * What a ticket and `/ice` say when the plan pays for the cmux relay but no TURN server could be
+ * minted (the platform minter and the hub's own both answered nothing): without it the ends saw
+ * `relay: "paid"` with no relay in `ice` and no word why.
+ */
+export const RELAY_UNMINTED = "the cmux relay could not be issued for this session";
+
+/** Whether `ice` holds a relay (a `turn:` or `turns:` URL), not only STUN. */
+function hasTurn(ice: IceServer[]): boolean {
+  return ice.some((s) => s.urls.some((u) => /^turns?:/i.test(u)));
 }
 
 /** A registration's `machine`: the lowercase hex SHA-256 the app derives from the Mac's hardware id. */
 const MACHINE = /^[0-9a-f]{64}$/;
+
+/** A device kind's wire name (`mac-mini`, `linux-server`): lowercase words joined by `-`. Any such
+ * name is kept, so a newer app's kind needs no hub change; an app that does not know it draws its
+ * old icon. */
+const DEVICE_KIND = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+/** The register body's `kind`: absent or null is none, and so is a string that is not a wire name of
+ * at most 32 characters (an icon is never worth a failed registration); any other type is refused. */
+function deviceKind(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string") throw badRequest("kind must be a string");
+  return v.length <= 32 && DEVICE_KIND.test(v) ? v : null;
+}
 const OWNED_TABLES = ["devices", "permissions", "sessions", "audit"];
 
 /** What a User DO socket carries across hibernation. */
@@ -299,6 +331,7 @@ function publicDevice(d: DeviceRow, online: boolean) {
     machineId: d.machine_id ?? null,
     appId: d.app_id ?? null,
     screenShare: screenShareOf(d),
+    kind: d.kind ?? null,
     online,
   };
 }
@@ -630,6 +663,7 @@ export class UserDO extends DurableObject<Env> {
     if (!isDevicePlatform(body.platform)) {
       throw badRequest("platform must be macos, ios, linux or windows");
     }
+    const kind = deviceKind(body.kind);
     if (!(await isValidDeviceKey(body.signingKey))) throw badRequest("signingKey must be a base64 X9.63 P-256 key");
     if (!(await isValidDeviceKey(body.agreementKey))) throw badRequest("agreementKey must be a base64 X9.63 P-256 key");
     const signingKey = body.signingKey as string;
@@ -652,8 +686,8 @@ export class UserDO extends DurableObject<Env> {
     if (existing) {
       // The first machine a device named stays: a later registration cannot move it to another Mac.
       this.sql.exec(
-        // A client that sends no machine fields (a build from before them) keeps what a newer one recorded.
-        "UPDATE devices SET name = CASE WHEN name_pinned = 1 THEN name ELSE ? END, platform = ?, agreement_key = ?, last_seen_at = ?, machine_id = COALESCE(?, machine_id), app_id = COALESCE(?, app_id), machine = COALESCE(machine, ?) WHERE id = ?",
+        // Older clients omit machine and kind fields; preserve the stored values in that case.
+        "UPDATE devices SET name = CASE WHEN name_pinned = 1 THEN name ELSE ? END, platform = ?, agreement_key = ?, last_seen_at = ?, machine_id = COALESCE(?, machine_id), app_id = COALESCE(?, app_id), machine = COALESCE(machine, ?), kind = COALESCE(?, kind) WHERE id = ?",
         name,
         body.platform,
         agreementKey,
@@ -661,11 +695,12 @@ export class UserDO extends DurableObject<Env> {
         machineId,
         appId,
         machine,
+        kind,
         h.id,
       );
     } else {
       this.sql.exec(
-        "INSERT INTO devices(id, name, platform, signing_key, agreement_key, created_at, last_seen_at, removed_at, mac_screen_shared, owner_kind, owner_id, machine_id, app_id, machine) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, 'user', ?, ?, ?, ?)",
+        "INSERT INTO devices(id, name, platform, signing_key, agreement_key, created_at, last_seen_at, removed_at, mac_screen_shared, owner_kind, owner_id, machine_id, app_id, machine, kind) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, 'user', ?, ?, ?, ?, ?)",
         h.id,
         name,
         body.platform,
@@ -677,6 +712,7 @@ export class UserDO extends DurableObject<Env> {
         machineId,
         appId,
         machine,
+        kind,
       );
       this.audit("device_added", { deviceId: h.id, detail: `${h.id} ${name}` });
     }
@@ -776,15 +812,29 @@ export class UserDO extends DurableObject<Env> {
     this.sql.exec("DELETE FROM offline WHERE device_id = ?", me.id);
     // Everyone refetches, including this device: its cached list may say it is offline.
     this.broadcast({ type: "devices.changed" });
-    // A request waiting on this host went to a socket it no longer has (it dropped, or this one
-    // replaces it): send it again so the prompt reaches the host it waits on.
-    await this.resendPendingRequests(me.id);
-    // The same for an approved session's host ticket: pushed into the socket that dropped, it was
-    // lost, and the viewer waits on a host that never heard of the session.
-    await this.resendHostTickets(me.id, c);
     // The silence check: a device that never pings after connecting goes offline at the bound.
     await this.scheduleAlarm();
+    // The 101 does not wait on the resends: each approved session's resend asks billing (up to its
+    // 5 s bound) and mints a relay, one session after another, and the app gives its socket 15 s to
+    // connect. A host with a few stale approved sessions and a slow billing answer never connected.
+    this.ctx.waitUntil(this.resendOnOpen(me.id, c));
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  /**
+   * What a device that just connected missed while its socket was down. A request waiting on this
+   * host went to a socket it no longer has (it dropped, or this one replaces it): send it again so
+   * the prompt reaches the host it waits on. The same for an approved session's host ticket: pushed
+   * into the socket that dropped, it was lost, and the viewer waits on a host that never heard of
+   * the session. Runs after the socket is accepted, so a slow one delays the frame, never the open.
+   */
+  private async resendOnOpen(deviceId: string, c: CallContext) {
+    try {
+      await this.resendPendingRequests(deviceId);
+      await this.resendHostTickets(deviceId, c);
+    } catch (err) {
+      console.warn(`device-hub: resend to device ${deviceId} failed (${err instanceof Error ? err.message : String(err)})`);
+    }
   }
 
   async webSocketMessage(ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {
@@ -1311,7 +1361,14 @@ export class UserDO extends DurableObject<Env> {
       this.send(hostId, await this.sessionRequest(id, me, scope));
     }
     const s = this.session(id)!;
-    return json({ session: { id: s.id, state: s.state, scope: s.scope } });
+    return json({
+      session: {
+        id: s.id,
+        state: s.state,
+        scope: s.scope,
+        hubApproval: rank(perm) >= rank(scope) ? "permission" : "requested",
+      },
+    });
   }
 
   private async sessionRequest(id: string, viewer: DeviceRow, scope: Scope) {
@@ -1343,17 +1400,20 @@ export class UserDO extends DurableObject<Env> {
     const approved = this.sql
       .exec("SELECT * FROM sessions WHERE state = 'approved' AND host_id = ? ORDER BY created_at", hostId)
       .toArray() as unknown as SessionRow[];
-    for (const s of approved) {
-      try {
-        const answer = await this.sessionEntitlement(s, c);
-        const tickets = await this.issueTickets(s, c, answer === "paid" ? await mintTurn(this.env) : [], answer, TICKET_TTL_S, false);
-        const host = tickets?.find((t) => t.role === "host");
-        if (host) this.send(hostId, { type: "session.ticket", ...host });
-      } catch (err) {
-        // The socket opens regardless; the viewer's own wait ends a session that stays unserved.
-        console.warn(`device-hub: host ticket for session ${s.id} not resent (${err instanceof Error ? err.message : String(err)})`);
-      }
-    }
+    // Together, not one after another: each asks billing, so N sessions cost one bound, not N.
+    await Promise.all(
+      approved.map(async (s) => {
+        try {
+          const answer = await this.sessionEntitlement(s, c);
+          const tickets = await this.issueTickets(s, c, await this.relayIce(s.id, answer), answer, TICKET_TTL_S, false);
+          const host = tickets?.find((t) => t.role === "host");
+          if (host) this.send(hostId, { type: "session.ticket", ...host });
+        } catch (err) {
+          // The socket is open regardless; the viewer's own wait ends a session that stays unserved.
+          console.warn(`device-hub: host ticket for session ${s.id} not resent (${err instanceof Error ? err.message : String(err)})`);
+        }
+      }),
+    );
   }
 
   /** Approves, or ends the session (approve_failed) when the Session DO or tickets cannot be set up. */
@@ -1363,7 +1423,9 @@ export class UserDO extends DurableObject<Env> {
     } catch (err) {
       console.error("session approve failed", err instanceof Error ? err.message : String(err));
       const current = this.session(s.id);
-      if (current) await this.endSession(current, "approve_failed", "revoked", true);
+      // `step` names which part of the setup threw (init, entitlement, relay, tickets), never its message:
+      // the viewer's tab and probes can then tell a relay or billing failure from a Session DO one.
+      if (current) await this.endSession(current, "approve_failed", "revoked", true, { step: approveStep(err) });
       throw new ApiError(500, "internal", "could not start the session");
     }
   }
@@ -1387,7 +1449,7 @@ export class UserDO extends DurableObject<Env> {
     const viewer = this.device(s.viewer_id)!;
     const host = this.device(s.host_id)!;
     const stub = this.env.SESSION_DO.get(this.env.SESSION_DO.idFromName(s.id));
-    const init = await internalCall(
+    const init = await atStep("init", internalCall(
       stub,
       "https://session.do/internal/init",
       {
@@ -1399,13 +1461,14 @@ export class UserDO extends DurableObject<Env> {
         host: { id: host.id, key: host.signing_key },
       },
       `session ${s.id} init`,
-    );
+    ));
     // Ended during init: endSession closed the Session DO (a close that got there
     // first makes init refuse), so there is nothing to start.
     if (!this.stillOpen(s.id)) return;
-    if (!init.ok) throw new Error(`session init ${init.status}`);
-    const answer = await entitled;
-    const tickets = await this.issueTickets(s, c, answer === "paid" ? await mintTurn(this.env) : [], answer, TICKET_TTL_S, false, pushed);
+    if (!init.ok) throw stepError("init", new Error(`session init ${init.status}`));
+    const answer = await atStep("entitlement", entitled);
+    const ice = await atStep("relay", this.relayIce(s.id, answer));
+    const tickets = await atStep("tickets", this.issueTickets(s, c, ice, answer, TICKET_TTL_S, false, pushed));
     if (!tickets) return;
     for (const ticket of tickets) this.send(ticket.role === "viewer" ? viewer.id : host.id, { type: "session.ticket", ...ticket });
   }
@@ -1421,7 +1484,7 @@ export class UserDO extends DurableObject<Env> {
     for (const [self, peer, role] of [[viewer, host, "viewer"], [host, viewer, "host"]] as const) {
       const ticket = await mintTicket(this.env, { sid: s.id, role, dev: self.id, peer: peer.id, peerKey: peer.signing_key, scope: s.scope, ...(reattach ? { reattach: true } : {}) }, Date.now(), ttlS);
       if (!this.stillOpen(s.id)) return null;
-      result.push({ sessionId: s.id, ticket, signalURL, ice, ...relayFields(answer), peer: { id: peer.id, name: peer.name, signingKey: peer.signing_key }, role, scope: s.scope, ownerKind: "user", ...(pushed ? { pushed: true as const, movedFrom: pushed.movedFrom } : {}) });
+      result.push({ sessionId: s.id, ticket, signalURL, ice, ...relayFields(answer, ice), peer: { id: peer.id, name: peer.name, signingKey: peer.signing_key }, role, scope: s.scope, ownerKind: "user", ...(pushed ? { pushed: true as const, movedFrom: pushed.movedFrom } : {}) });
     }
     return result as [WireTicket, WireTicket];
   }
@@ -1438,7 +1501,7 @@ export class UserDO extends DurableObject<Env> {
     // None refuses its reattach.
     if (this.permission(host.id, me.id) === "none") throw new ApiError(403, "permission_none", "the host no longer allows this device");
     const answer = await this.sessionEntitlement(s, c);
-    const tickets = await this.issueTickets(s, c, answer === "paid" ? await mintTurn(this.env) : [], answer, REATTACH_TTL_S, true);
+    const tickets = await this.issueTickets(s, c, await this.relayIce(s.id, answer), answer, REATTACH_TTL_S, true);
     if (!tickets) throw new ApiError(409, "session_not_active", "session is not active");
     for (const ticket of tickets) this.send(ticket.role === "viewer" ? me.id : host.id, { type: "session.ticket", ...ticket });
     this.audit("reattached", { viewerId: me.id, hostId: host.id, scope: s.scope, sessionId: id, detail: "viewer" });
@@ -1515,8 +1578,8 @@ export class UserDO extends DurableObject<Env> {
     if (!s || (s.viewer_id !== me.id && s.host_id !== me.id)) throw notFound("session not found");
     if (s.state !== "approved" && s.state !== "live") throw new ApiError(409, "session_not_active", "session is not active");
     const answer = await this.sessionEntitlement(s, c);
-    const ice = answer === "paid" ? await mintTurn(this.env) : [];
-    return json({ ice, ...relayFields(answer) });
+    const ice = await this.relayIce(s.id, answer);
+    return json({ ice, ...relayFields(answer, ice) });
   }
 
   // ---- relays ----
@@ -1646,7 +1709,9 @@ export class UserDO extends DurableObject<Env> {
    * asks billing and the answer is kept on the session. A host or machine caller has no Stack
    * token: it gets the relay while its session holds a paid answer read in the last
    * ANCHOR_RELAY_TTL_MS (the same bound as an anchor's), else its own (a host anchor's `rel`; a
-   * machine session's none). A move carries the answer and its read time, never refreshes them.
+   * machine session's none). A session no full caller ever read (a machine pushing its screen
+   * to the person's Mac) takes the account's newest answer in that bound (accountPaid). A move
+   * carries the answer and its read time, never refreshes them.
    *
    * A failed read is not a free plan: it is recorded (`relay_unread_at`), never stored as free,
    * and leaves the last answer as it was, so a paid answer read within that bound still covers
@@ -1664,11 +1729,42 @@ export class UserDO extends DurableObject<Env> {
       return answer;
     }
     if (this.heldPaid(s.id)) return "paid";
+    // A session no full caller read (a machine's push): the account's newest answer.
+    const held0 = this.sql.exec("SELECT relay_read_at FROM sessions WHERE id = ?", s.id).toArray()[0];
+    if (held0 && held0.relay_read_at == null && this.accountPaid()) return "paid";
     // Its own right (a host anchor's `rel`); a machine session has no Stack token, so its own
     // read always fails and says nothing about the plan: only the viewer's recorded read does.
     if ((await this.entitlement(c).catch(() => "error" as const)) === "paid") return "paid";
     const held = this.sql.exec("SELECT relay_unread_at FROM sessions WHERE id = ?", s.id).toArray()[0];
     return held && held.relay_unread_at != null ? "error" : "free";
+  }
+
+  /** The cmux relay ICE for a session's answer: minted only when paid, and an empty mint is logged. */
+  private async relayIce(sessionId: string, answer: "paid" | "free" | "error"): Promise<IceServer[]> {
+    if (answer !== "paid") {
+      // An account TURN_SELF_ACCOUNTS names by id (not `*`) gets our own relay on any plan: the probe and team
+      // accounts, so a free test account still measures the relay path. Everyone else on free gets none.
+      const named = (this.env.TURN_SELF_ACCOUNTS ?? "").split(",").map((a) => a.trim()).includes(this.ownerId);
+      if (!named) return [];
+      const own = await selfTurn(this.env, ICE_TTL_S);
+      return own ? [own] : [];
+    }
+    const ice = await mintTurn(this.env, { userId: this.ownerId });
+    if (!hasTurn(ice)) console.error(`device-hub: relay mint empty for paid session ${sessionId} (source ${this.env.TURN_SOURCE ?? "local"})`);
+    return ice;
+  }
+
+  /**
+   * Whether the account's newest billing answer, read within ANCHOR_RELAY_TTL_MS, is paid: the
+   * newest read any session stored (paid or free) or a newer paid anchor. One UserDO is one
+   * account, so this covers a session no full caller ever read, such as a machine pushing its
+   * screen to the person's Mac.
+   */
+  private accountPaid(): boolean {
+    const read = this.sql.exec("SELECT relay_paid AS paid, relay_read_at AS at FROM sessions WHERE relay_read_at IS NOT NULL ORDER BY relay_read_at DESC LIMIT 1").toArray()[0];
+    const anchor = this.sql.exec("SELECT 1 AS paid, anchored_at AS at FROM anchors WHERE relay_paid = 1 ORDER BY anchored_at DESC LIMIT 1").toArray()[0];
+    const newest = [read, anchor].filter((r) => r !== undefined).sort((a, b) => (b!.at as number) - (a!.at as number))[0];
+    return !!newest && (newest.paid as number) === 1 && (newest.at as number) + ANCHOR_RELAY_TTL_MS > Date.now();
   }
 
   /** Whether the session holds a paid billing answer read within ANCHOR_RELAY_TTL_MS. */
@@ -1847,4 +1943,28 @@ export class UserDO extends DurableObject<Env> {
     }
     return json({ ok: false }, 404);
   }
+}
+
+/** The approve() setup steps a `session.revoked` `approve_failed` names in its `step` (PROTOCOL.md). */
+export type ApproveStep = "init" | "entitlement" | "relay" | "tickets";
+const APPROVE_STEP = Symbol("approveStep");
+
+function stepError(step: ApproveStep, err: unknown): unknown {
+  if (err && typeof err === "object" && !(APPROVE_STEP in err)) (err as Record<symbol, ApproveStep>)[APPROVE_STEP] = step;
+  return err;
+}
+
+/** Awaits `p`, tagging what it throws with `step` (the first tag wins). */
+async function atStep<T>(step: ApproveStep, p: Promise<T>): Promise<T> {
+  try {
+    return await p;
+  } catch (err) {
+    throw stepError(step, err);
+  }
+}
+
+/** The step a failed approve() threw at, else `unknown`. */
+export function approveStep(err: unknown): ApproveStep | "unknown" {
+  if (!err || typeof err !== "object") return "unknown";
+  return (err as Record<symbol, ApproveStep | undefined>)[APPROVE_STEP] ?? "unknown";
 }

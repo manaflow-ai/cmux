@@ -8,11 +8,21 @@ graded them, in about a minute, alongside the rest of CI.
 
 `.github/workflows/risk-tier.yml` sets the label and runs the `risk evidence` check. The
 classifier is `scripts/ci/risk_tier.py`, and its tests are in `tests/test_risk_tier.py`.
-Since cmuxterm-hq#5745 (Leo, 2026-11-01: "keep only what catches real breakage") the check turns red
-for one thing: a takeback no `Takes back #N:` line owns (below). A high pull request with no verdict, or
-with a BLOCK, gets a warning in the job summary and the check stays green. The lander refuses a BLOCK
-at the exact head. Into `feat-cmux-next` no review otherwise gates a merge (Leo, 2026-11-12); a high pull
-request still posts its SHIP receipt before it merges (below).
+Since cmux#69412 (Leo, 2026-11-30: "dude stop having the risk evidence gate") the check never goes red:
+an unowned takeback (`Takes back #N:` is absent), a GitHub API quota refusal, a high pull request with no
+verdict and a BLOCK are all warnings, and the job passes. The landers (`scripts/gh-merge-green`,
+`scripts/ci/next_batch.py`) don't wait for it either: a queued or running `risk evidence` holds nothing, a
+cancelled run that a newer one on the same head replaced is not red, and only the newest finished run
+counts. The lander refuses a BLOCK at the exact head. Into `feat-cmux-next` no review otherwise gates a
+merge (Leo, 2026-11-12); a high pull request still posts its SHIP receipt before it merges (below).
+
+### What it caught (2026-11-29 16:13Z to 2026-11-30 22:45Z)
+
+The last 200 red runs before it stopped going red: 184 were an unowned takeback (83 pull requests) and 16
+were a GitHub rate limit (4 pull requests), no grade at all. Of the 83 flagged pull requests, 12 added a
+`Takes back #N:` line (deliberate reverts and undos), at least 20 merged on the flagged head with no line,
+and 3 merged on a newer head, the only possible stale-base catches. So the takeback finding stays a
+warning, and is not worth a merge wait.
 
 ## Tiers
 
@@ -145,12 +155,9 @@ The pull request is high (it changes the gate): an independent SHIP at the exact
 
 ## Rollout
 
-Until 2026-10-24 00:00 UTC (`ENFORCE_FROM` in `risk-tier.yml`) a held pull request only gets a
-warning, and the check passes. From then until cmuxterm-hq#5745 made it advisory again, a held pull
-request blocked merge. A verdict from the
-advisory window doesn't count after the cutover: `gh-merge-green` reads `ENFORCE_FROM` from the
-base and refuses a `risk evidence` check whose job started before it, or one that never ran. Edit
-the description or push to re-grade.
+Until 2026-10-24 00:00 UTC (`ENFORCE_FROM` in `risk-tier.yml`) a held pull request only got a
+warning. From then until cmuxterm-hq#5745 made it advisory again, a held pull request blocked merge.
+`gh-merge-green` no longer reads `ENFORCE_FROM` nor refuses a missing or unfinished `risk evidence`.
 
 Put the receipt in the description: editing the description re-grades the check on its own. After
 posting a receipt comment on, or approving, a high pull request instead, re-run its `risk evidence`
@@ -158,8 +165,8 @@ check, or edit the description, so it re-grades: a comment or review doesn't tri
 Adding `risk:human-ok` re-grades on its own.
 
 A high pull request with no verdict on its head passes with a warning in the job summary ("no
-review verdict on the head commit yet"), not a red check. It still lands only after an independent
-review passes. A BLOCK, FIX or change request as the newest verdict on the head also only warns here;
+review verdict on the head commit yet"), not a red check. The review runs beside it and does not gate
+the merge. A BLOCK, FIX or change request as the newest verdict on the head also only warns here;
 the lander refuses it. An unowned takeback is the one red.
 
 ## Ship risky behavior dark
@@ -186,3 +193,18 @@ BLOCK comment beats a SHIP in the description. The newest verdict on the head
 decides, read as one timeline with approvals and change requests of the head commit: a later BLOCK
 or change request beats an earlier SHIP or approval, a BLOCK wins a tie, and any push needs a new
 receipt. The label counts only while no verdict names the head.
+
+## Provider quota is not a grade
+
+A GitHub 403/429 with `x-ratelimit-remaining: 0` or `retry-after` keeps the check red
+and ungraded. `risk_tier.py` reads the HTTP envelope from `gh api --include`, waits
+at most 90 seconds across the job, then emits `risk-evidence.rate-limited` with a
+JSON endpoint, HTTP status, reset timestamp and `graded: false`. It never reports
+ready after a quota refusal, including a refusal during an optional evidence read.
+
+`base_red_excuse.py` accepts that marker only from the failed `Grade the pull request`
+step of `risk evidence` in main's `risk-tier.yml` `pull_request_target` run, without a runtime takeback warning,
+another error or failed test. It returns the existing
+retryable job-rate-limited outcome, naming when to rerun; it does not excuse the check
+as green or attribute it to the PR. `RiskEvidenceQuotaMarker`, `RiskEvidenceQuotaJobRed` and `GhFailureTests`
+exercise the producer-to-classifier handoff and reject stderr-only imitations.
