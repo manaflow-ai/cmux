@@ -260,7 +260,7 @@ jobs:
           # another one-job VM for those legs: the machine channel's x86_64 build takes a highmem-8 (62-64 GB) so its two
           # giant crates compile at once (cmux-machine-channel.yml build-x86_64).
           # 2026-12-01: the thin and fat legs take cmux-owned-build-x64, a slot on our own boxes whose slot memory is 24G or
-          # more (cherry-chi 32G, ovh and hetzner-ax 24G; cmuxterm-hq pool.sh registers it from cmux-runner-pool-slot-mem-max).
+          # more (cmuxterm-hq pool.sh registers it from cmux-runner-pool-slot-mem-max).
           # The tree legs had waited about 40 min for one of the 4 cmux-gcp-build-jit-x64 VMs (cmux-tui-artifacts run
           # 46557752975, queued 02:01Z, started 02:40-02:46Z) while the nightly's signer waited on that tree. Leo: "STOP
           # FUCKING CONSTANLY ROUTING TO FUCKINGGCP". vars.CMUX_TUI_FAT_RUNNER overrides the label without a pull request.
