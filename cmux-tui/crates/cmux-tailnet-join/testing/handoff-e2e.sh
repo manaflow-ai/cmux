@@ -7,7 +7,8 @@
 # move as move_node runs it: prepare + adopt script on the target, release on the holder, state written
 # 0600, detached adopt run read until it ends, forget on the old holder. Meanwhile the laptop opens a
 # TCP connection to the node's Tailscale SSH port every 50 ms (0.25 s connect timeout), and with DURESS=1 each VM burns every
-# core (`yes`) during the moves.
+# core (`yes`) during the moves. CPUSET=0-3 pins every container to those cores, so "every core" is
+# those cores and a shared host keeps the rest (default: no pin, every core of the host).
 #
 # VAULT=1 is `cmux vm rm` then `cmux vm tailnet adopt`: the released state goes through "the vault"
 # (a file here, base64 with its sha256 checked on the way back, as the CLI does), the old VM is
@@ -26,6 +27,7 @@ set -euo pipefail
 MOVES=${MOVES:-20}
 DURESS=${DURESS:-1}
 VAULT=${VAULT:-0}
+PIN=${CPUSET:+--cpuset-cpus=$CPUSET}
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPTS=${SCRIPTS:-$HERE/../../../target/debug/examples/handoff_scripts}
 TS_IMAGE=tailscale/tailscale:v1.84.3
@@ -87,11 +89,11 @@ KEY_NODE=$($HS preauthkeys create --user 1 --tags tag:cmux --expiration 1h -o js
 KEY_LAPTOP=$($HS preauthkeys create --user 1 --expiration 1h -o json | jq -r .key)
 
 say "laptop and two VMs"
-$D run -d --label $LABEL --name che-laptop --hostname leo-laptop --init --cap-add NET_ADMIN --device /dev/net/tun \
+$D run -d --label $LABEL $PIN --name che-laptop --hostname leo-laptop --init --cap-add NET_ADMIN --device /dev/net/tun \
   -e TS_AUTHKEY="$KEY_LAPTOP" -e TS_EXTRA_ARGS="--login-server=$LOGIN" -e TS_USERSPACE=false -e TS_HOSTNAME=leo-laptop \
   -e TS_STATE_DIR=/var/lib/tailscale $TS_IMAGE >/dev/null
 new_vm() {
-  $D run -d --label $LABEL --name che-vm-$1 --hostname vm-$1 --init --cap-add NET_ADMIN --device /dev/net/tun \
+  $D run -d --label $LABEL $PIN --name che-vm-$1 --hostname vm-$1 --init --cap-add NET_ADMIN --device /dev/net/tun \
     cmux-handoff-e2e-vm sleep infinity >/dev/null
 }
 for vm in a b; do new_vm $vm; done
@@ -111,7 +113,7 @@ say "node: $IDENT0"
 
 # The laptop's view: a TCP connect to the node's port 22 (Tailscale SSH) every 50 ms, one line per
 # try: "<epoch ms> ok|no". Run from a VM-image container in the laptop's network namespace (bash, ms clock).
-$D run -d --label $LABEL --name che-probe --network container:che-laptop cmux-handoff-e2e-vm bash -c "
+$D run -d --label $LABEL $PIN --name che-probe --network container:che-laptop cmux-handoff-e2e-vm bash -c "
   while :; do t=\${EPOCHREALTIME/./}; t=\${t:0:13}
     if timeout 0.25 bash -c 'exec 3<>/dev/tcp/$NODE_IP/22' 2>/dev/null; then echo \"\$t ok\"; else echo \"\$t no\"; fi
     sleep 0.05; done" >/dev/null
