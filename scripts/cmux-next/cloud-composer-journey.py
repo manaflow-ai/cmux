@@ -144,6 +144,10 @@ def parse_args(argv=None):
     args.parallel = 1
     args.cache_claude_login = False  # the composer's Claude sign-in is --grant-/--seed-claude-login
     args.projection_kinds = False
+    # Matrix.launch reads these since the matrix took --model-stub and --agents: the composer signs in
+    # for real (no stub), and its chats' agent is its own --harness, not Matrix's codex import.
+    args.model_stub = False
+    args.agents = "claude"
     return args
 
 
