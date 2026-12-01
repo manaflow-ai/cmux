@@ -448,8 +448,9 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         if let sender = await sender(of: context) { return sender }
         guard keepsAsking else { return nil }
         for pause in fireAndForgetPauses {
-            // concurrency-allow: a bounded async pause between sender checks of a message sent once, not a blocking wait.
-            do { try await Task.sleep(for: pause) } catch { return nil }
+            // A retry after a failed round: Backoff's wait, so the pause is counted in the wakeup ledger.
+            var spacing = Backoff(initial: pause, maximum: pause, jitter: 0)
+            do { try await spacing.wait(owner: "page-host.sender-check") } catch { return nil }
             guard page != nil else { return nil }
             if let sender = await sender(of: context) { return sender }
         }

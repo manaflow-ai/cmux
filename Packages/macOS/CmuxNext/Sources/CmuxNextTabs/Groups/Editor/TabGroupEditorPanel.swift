@@ -154,7 +154,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
         let row = TabGroupEditorRow(title: title)
         row.onPress = { [weak self] in
             guard let self, let group = self.group else { return }
-            self.commitName()
+            self.commitTypedName()
             self.onCommand?(command(group))
             self.dismiss()
         }
@@ -166,7 +166,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
         let row = TabGroupEditorRow(title: Strings.paneMore)
         row.onPress = { [weak self] in
             guard let self, let id = self.group?.id else { return }
-            self.commitName()
+            self.commitTypedName()
             self.dismiss()
             self.onMore?(id)
         }
@@ -196,7 +196,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
         colorPanel.open(current: group.tint) { [weak self] tint in self?.onCommand?(.setColor(id, tint)) }
     }
 
-    private func commitName() {
+    private func commitTypedName() {
         guard let group, nameField.stringValue != group.name else { return }
         self.group?.name = nameField.stringValue
         onCommand?(.rename(group.id, name: nameField.stringValue))
@@ -236,7 +236,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
     func dismiss() {
         guard !dismissing, isVisible else { return }
         dismissing = true
-        commitName()
+        commitTypedName()
         ignoresMouseEvents = true
         // The keys go back to the window under it now, not when the fade ends.
         makeFirstResponder(nil)
