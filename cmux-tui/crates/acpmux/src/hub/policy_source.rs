@@ -164,6 +164,17 @@ impl Hub {
         policy: PermissionPolicy,
         source: &str,
     ) -> Result<(), RpcError> {
+        // The app may replay its policy on every visible refresh. Preserve the answered-request
+        // barrier, but avoid emitting the same policy and permission-state records again.
+        let unchanged = {
+            let meta = session.meta();
+            meta.permission_policy.as_deref() == Some(policy.to_string().as_str())
+                && (meta.policy_source.as_deref() == Some(source)
+                    || meta.policy_source.as_deref() == Some(CLEARED_HOST))
+        };
+        if unchanged {
+            return self.meta_barrier(session);
+        }
         self.permission_policy_changed(session, |m| {
             m.permission_policy = Some(policy.to_string());
             if m.policy_source.as_deref() != Some(CLEARED_HOST) {
@@ -221,7 +232,7 @@ impl Hub {
     /// host is adopted and before an agent starts, under the chat's spawn lock. Returns whether the
     /// chat was one: its host has then ended, or is marked unadoptable.
     pub(super) async fn end_cleared_host(&self, session: &Arc<Session>) -> bool {
-        if session.meta().policy_source.as_deref() != Some(CLEARED_HOST) {
+        if session.read_meta(|m| m.policy_source.clone()).as_deref() != Some(CLEARED_HOST) {
             return false;
         }
         self.end_unadopted_host(session).await;
@@ -253,7 +264,7 @@ impl Hub {
     /// none leaves the chat `clearedHost`, so a later restart adopts the host it starts.
     pub(super) async fn refuse_cleared_host(&self, session: &Arc<Session>) -> Result<(), RpcError> {
         if !self.end_cleared_host(session).await
-            || session.meta().policy_source.as_deref() != Some(CLEARED_HOST)
+            || session.read_meta(|m| m.policy_source.clone()).as_deref() != Some(CLEARED_HOST)
         {
             return Ok(());
         }
@@ -263,6 +274,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "policy_source_tests.rs"]
 mod tests;

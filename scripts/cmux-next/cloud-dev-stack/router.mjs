@@ -10,13 +10,15 @@
 //     wait for the same wake), then proxies;
 //   - a released stack: its entry stays (state reaped) until the next gc, and a request that still reaches the
 //     router (its Serve entry is gone, so only one already on its way) answers 404 with what to run.
+// A public authority (<svc>.<slot>.wdev.cmux.dev, which only the authenticating gateway reaches through the Cloudflare
+// Tunnel) also refuses a request whose build space names another tag (a phone that kept a released stack's origin
+// after its slot went to another tag), and serves GET /__wdev/jwks: the stack's public keys, for the gateway.
 // Each request counts as the stack's activity (its heartbeat file, at most every 30 s), which the reaper's idle
 // stop reads. Nothing here reads a credential or a request body.
 import { spawn } from "node:child_process"
 import { readFileSync, statSync, utimesSync, closeSync, openSync } from "node:fs"
 import http from "node:http"
 import { pipeline } from "node:stream"
-import net from "node:net"
 import { join } from "node:path"
 
 const BASE = process.env.CMUX_WDEV_BASE ?? "/srv/cmux-dev/wrangler"
@@ -130,6 +132,42 @@ function refuse(res, status, message) {
 const agent = new http.Agent({ keepAlive: true, maxSockets: 256 })
 
 /** A request with no body: safe to send again after a wake (its upstream never got anything else). */
+/** The tag a request's build space names (`X-Cmux-Build-Space: dev:<slug>`), or undefined. */
+export function spaceTag(headers) {
+  const v = (headers["x-cmux-build-space"] ?? "").trim()
+  return v.startsWith("dev:") ? v.slice(4) : undefined
+}
+
+/** Why a public request must not reach this stack, or undefined. */
+export function publicRefusal(route, headers) {
+  if (!route.public) return undefined
+  const tag = spaceTag(headers)
+  // Names neither tag: anyone on the internet can send this header to an open path.
+  return tag !== undefined && tag !== route.tag ? "this origin is another tag's stack (its slot changed hands); run the hand-off again" : undefined
+}
+
+/** An open path's request never wakes a stack, and never joins (or fails) a real request's shared wake. */
+const openPathWake = () => Promise.reject(new Error("not woken by an open path"))
+
+/** A path the gateway lets through with no credential (gateway/index.js OPEN), on a public host. Anyone can send
+ * one, so it never counts as the stack's activity and never wakes it: a stopped stack answers 503 until a
+ * signed-in request wakes it. */
+export function publicOpenPath(route, req, host) {
+  if (!route.public || req.method !== "GET") return false
+  const path = (req.url ?? "").split("?")[0]
+  const svc = String(host ?? "").toLowerCase().split(".")[0]
+  return path === "/v1/health" || (svc === "api" && (path === "/v1/client-config" || path === "/.well-known/jwks.json"))
+}
+
+function serveJwks(opts, res, route) {
+  let body = '{"keys":[]}'
+  try {
+    body = readFileSync(join(opts.base, "stacks", route.tag, "public-jwks.json"), "utf8")
+  } catch {}
+  res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
+  res.end(body)
+}
+
 const bodyless = (req) =>
   ["GET", "HEAD", "OPTIONS"].includes(req.method) && !req.headers["content-length"] && !req.headers["transfer-encoding"]
 
@@ -152,6 +190,9 @@ function proxy(opts, req, res, route, retried = false) {
     if (!res.writableFinished) upstream.destroy()
   })
   upstream.on("error", async (e) => {
+    if (!retried && e.code === "ECONNREFUSED" && !res.headersSent && opts.wakeRun === openPathWake) {
+      return refuse(res, 503, "the stack is not running; a signed-in request wakes it") // never the shared wake
+    }
     if (!retried && e.code === "ECONNREFUSED" && !res.headersSent) {
       // A stack whose workerd is gone though its entry says running (it crashed, the VM rebooted): wake it,
       // then send a bodyless request again; one with a body was already read, so it is answered 503.
@@ -182,38 +223,102 @@ function holdOpen(opts, tag, socket) {
   socket.once("close", () => clearInterval(beat))
 }
 
-function proxyUpgrade(opts, req, socket, head, route, retried = false) {
-  let connected = false
-  const upstream = net.connect(route.port, "127.0.0.1", () => {
-    connected = true
-    if (socket.destroyed) return upstream.destroy() // the client left before the stack answered: nothing to hold open
-    const lines = [`${req.method} ${req.url} HTTP/1.1`]
-    for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`)
-    upstream.write(lines.join("\r\n") + "\r\n\r\n")
-    if (head?.length) upstream.write(head)
-    upstream.pipe(socket)
-    socket.pipe(upstream)
-    holdOpen(opts, route.tag, socket)
+/** The largest refusal body an upgrade's answer carries back (a stack's 401 or 421 is a line of JSON or text). */
+const REFUSAL_BODY_MAX = 64 * 1024
+
+/** The status line and headers of `res`, for a raw socket, without the ones `skip` names (lower case). */
+function statusLines(res, skip = new Set()) {
+  const lines = [`HTTP/1.1 ${res.statusCode} ${res.statusMessage ?? ""}`.trimEnd()]
+  for (let i = 0; i < res.rawHeaders.length; i += 2) {
+    if (!skip.has(res.rawHeaders[i].toLowerCase())) lines.push(`${res.rawHeaders[i]}: ${res.rawHeaders[i + 1]}`)
+  }
+  return lines
+}
+
+const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "content-length", "upgrade"])
+
+/** A WebSocket upgrade to the stack. Only a 101 joins the client's socket to the stack's; any other answer (401,
+ * 404, the front Worker's 421) goes back whole with `connection: close`, and the client's socket ends. Before
+ * 2026-11-25 the router piped the two sockets whatever the stack answered: a refused upgrade left the client's
+ * kept-alive connection joined to that stack's wrangler, so Tailscale Serve, which pools its connections to the
+ * router across every stack port, sent its later requests on it, for any port, to that one stack. A tagged Mac's
+ * signaling then got the wrong stack's front Worker ("421 no Worker of this stack answers on <its own port>")
+ * on every retry, and its phone never found it. */
+function proxyUpgrade(opts, req, socket, clientHead, route, retried = false) {
+  let answered = false
+  // Its own socket (no agent), the client's headers as they came (rawHeaders keeps their case and order).
+  const upstream = http.request({
+    host: "127.0.0.1",
+    port: route.port,
+    method: req.method,
+    path: req.url,
+    headers: req.rawHeaders,
+    setHost: false,
+    agent: false,
   })
   const close = () => {
     upstream.destroy()
     socket.destroy()
   }
+  upstream.on("upgrade", (res, up, upHead) => {
+    answered = true
+    if (socket.destroyed) return up.destroy() // the client left before the stack answered: nothing to hold open
+    socket.write(statusLines(res).join("\r\n") + "\r\n\r\n")
+    if (upHead?.length) socket.write(upHead)
+    if (clientHead?.length) up.write(clientHead)
+    up.pipe(socket)
+    socket.pipe(up)
+    holdOpen(opts, route.tag, socket)
+    // A WebSocket never half-closes: either side's end or close ends both (an upgraded socket is half-open by default).
+    const end = () => {
+      up.destroy()
+      socket.destroy()
+    }
+    up.on("error", end)
+    up.on("end", end)
+    up.on("close", end)
+    socket.on("end", end)
+    socket.on("close", end)
+  })
+  upstream.on("response", (res) => {
+    answered = true
+    const chunks = []
+    let size = 0
+    res.on("data", (d) => {
+      size += d.length
+      if (size > REFUSAL_BODY_MAX) return close()
+      chunks.push(d)
+    })
+    res.on("end", () => {
+      const body = Buffer.concat(chunks)
+      const lines = statusLines(res, HOP_BY_HOP)
+      // A 204 or 304 has no body and names no length (RFC 9110 8.6).
+      if (res.statusCode !== 204 && res.statusCode !== 304) lines.push(`content-length: ${body.length}`)
+      lines.push("connection: close")
+      if (!socket.destroyed) {
+        socket.end(Buffer.concat([Buffer.from(lines.join("\r\n") + "\r\n\r\n"), body]))
+        // Bytes the client sent before the answer (another request, an early frame) are read and dropped, so
+        // its end reaches us and the socket closes instead of waiting on unread data.
+        socket.resume()
+      }
+      upstream.destroy() // agent: false already closes it after the response; say so here
+    })
+    res.on("error", close)
+  })
   upstream.on("error", async (e) => {
-    if (!connected && !retried && e.code === "ECONNREFUSED" && !socket.destroyed) {
+    if (!answered && !retried && e.code === "ECONNREFUSED" && !socket.destroyed) {
       try {
         await wake(route.tag, opts.wakeRun)
-        if (!socket.destroyed) return proxyUpgrade(opts, req, socket, head, route, true)
+        if (!socket.destroyed) return proxyUpgrade(opts, req, socket, clientHead, route, true)
       } catch {}
     }
     close()
   })
   socket.on("error", close)
-  // A WebSocket never half-closes: either side's end or close ends both (an upgraded socket is half-open by default).
-  upstream.on("end", close)
-  upstream.on("close", () => connected && close())
+  // A client that ends or leaves before the stack answered is gone: no answer, and no retry after a wake.
   socket.on("end", close)
-  socket.on("close", close)
+  socket.on("close", () => answered || upstream.destroy())
+  upstream.end()
 }
 
 /** The router. opts.base: the wrangler base (routes.json, registry/, stacks/); opts.wakeRun(tag): a wake. */
@@ -230,6 +335,13 @@ export function createRouter(opts = {}) {
   const handleRequest = async (req, res) => {
     const route = routeFor(table(), req.headers.host)
     if (!route) return refuse(res, 421, `no tag stack answers on ${req.headers.host ?? "(no host)"}`)
+    const refused = publicRefusal(route, req.headers)
+    if (refused) return refuse(res, 421, refused)
+    if (route.public && req.method === "GET" && req.url === "/__wdev/jwks") return serveJwks(opts, res, route)
+    if (publicOpenPath(route, req, req.headers.host)) {
+      if (stackState(opts.base, route.tag) !== "running") return refuse(res, 503, "the stack is stopped; a signed-in request wakes it")
+      return proxy({ ...opts, wakeRun: openPathWake }, req, res, route)
+    }
     heartbeat(opts.base, route.tag)
     // A client that leaves while its stack wakes is not sent on: its request never reaches the stack.
     let gone = false
@@ -256,7 +368,10 @@ export function createRouter(opts = {}) {
   })
   const handleUpgrade = async (req, socket, head) => {
     const route = routeFor(table(), req.headers.host)
-    if (!route) return socket.end("HTTP/1.1 421 Misdirected Request\r\nconnection: close\r\n\r\n")
+    if (!route || publicRefusal(route, req.headers)) return socket.end("HTTP/1.1 421 Misdirected Request\r\nconnection: close\r\n\r\n")
+    // An open path never upgrades on a public host (the gateway sends a credential-free upgrade nowhere): no
+    // heartbeat, no wake.
+    if (publicOpenPath(route, req, req.headers.host)) return socket.end("HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\n\r\n")
     heartbeat(opts.base, route.tag)
     try {
       await ready(opts, route)
