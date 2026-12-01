@@ -28,6 +28,9 @@ HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("lkr", HERE / "look-keys-readback.py")
 lkr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lkr)
+_cmr_spec = importlib.util.spec_from_file_location("cmr", HERE / "cloud-mvp-nightly-readback.py")
+cmr = importlib.util.module_from_spec(_cmr_spec)
+_cmr_spec.loader.exec_module(cmr)
 
 KEY = "experiments.seeThroughDock"
 TITLE = "see-through dock"
@@ -37,24 +40,9 @@ def ax_elements(pid: int) -> list:
     """Every AX element of the copy's windows, in tree order: dicts with role, a label and a token to click it by.
     A release NIGHTLY has no debug.page (DEBUG and CMUX_BENCH_HOOKS only), so the page is read and driven the way a
     person's pointer does: through the accessibility tree cua-driver reports."""
-    found: list = []
-
-    def visit(node, window_id):
-        if isinstance(node, dict):
-            if "role" in node and ("element_token" in node or "element_index" in node):
-                found.append(dict(node, _window=window_id))
-            for value in node.values():
-                visit(value, window_id)
-        elif isinstance(node, list):
-            for value in node:
-                visit(value, window_id)
-
-    for window in lkr.cua("list_windows", {"pid": pid}).get("windows") or []:
-        if isinstance(window, dict) and window.get("window_id") is not None:
-            state = lkr.cua("get_window_state", {"pid": pid, "window_id": window["window_id"],
-                                                 "include_screenshot": False, "max_depth": 80, "max_elements": 8000})
-            visit(state, window["window_id"])
-    return found
+    # Read the way cloud-mvp-nightly-readback.py's nodes() reads (include_accessibility_tree, structuredContent
+    # unwrapped, tree_markdown's [N] rows kept): a get_window_state asking for no tree reads 0 elements (run 46770906278).
+    return [n for n in cmr.nodes(pid) if "element_token" in n or "element_index" in n]
 
 
 def label_of(element: dict) -> str:
