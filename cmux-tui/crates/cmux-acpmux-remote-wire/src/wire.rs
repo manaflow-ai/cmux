@@ -19,7 +19,7 @@ pub const BTW_REFUSED: &str = "btw.refused";
 /// The relay's mark on a Trust answer for a home folder the person chose there.
 pub const HOME_CHOSEN_PARAM: &str = "cmuxHomeChosen";
 pub const SIDE_CHAT_METHOD: &str = "_acpmux/side_chat";
-/// Fork from here and Fork Conversation: served where the initialize answer lists it.
+/// Fork from here and Fork Conversation (direct.ts `fork`), served where `initialize` listed it.
 pub const FORK_METHOD: &str = "acp.session.fork";
 
 /// What the app's wire was made with.
@@ -47,8 +47,10 @@ pub struct Config {
     pub machine_sign_in: bool,
     /// The app can sign a sessionless chat's agent in on its machine.
     pub machine_login: bool,
-    /// That machine's daemon forks a chat through a finished turn (`agent-session-fork-v1`).
+    /// A new chat's machine forks chats through a turn (`agent-session-fork-v1`, the host's own read).
     pub serves_fork: bool,
+    /// The app notes this chat's names on its tab and workspace (`chatNoted`).
+    pub notes_chat: bool,
     /// `serves_login`, `serves_side` and `serves_fork` are the live daemon's answer, so
     /// `initialize` asks the client nothing (a new chat's wire always knows them).
     pub known_capabilities: bool,
@@ -70,6 +72,7 @@ impl Default for Config {
             machine_sign_in: true,
             machine_login: false,
             serves_fork: false,
+            notes_chat: false,
             known_capabilities: false,
         }
     }
@@ -106,6 +109,10 @@ pub enum Event {
     Closed {
         reason: String,
     },
+    /// A call an agent in the chat made on its machine (cmux#66086): `{callId, operation, params}`.
+    HostCall {
+        data: String,
+    },
     /// A kind a newer daemon pushes that this wire doesn't know: skipped, never a parse failure.
     #[serde(other)]
     Unknown,
@@ -120,9 +127,9 @@ pub enum Effect {
     /// Call a verb of the chat's daemon client; answer with `done(task, json text or failure)`.
     /// `cancel`, `detach`, `typing`, `view` and `permission` answer `{}`.
     Call { task: u64, verb: &'static str, args: Value },
-    /// Read what `initialize` names: `owned` (the Cloud owner answer), `login`, `side` and `fork`
-    /// (the client's `servesLogin`, `servesSide` and `servesFork`), each only when asked; answer
-    /// `{owned, login, side, fork}` (a key not asked may be left out).
+    /// Read what `initialize` names: `owned` (the Cloud owner answer), `login` and `side` (the
+    /// client's `servesLogin` and `servesSide`), each only when asked; answer `{owned, login, side}`.
+    /// `fork` (the client's `servesFork`) likewise; answer `{owned, login, side, fork}`.
     Probe { task: u64, owner_cloud: bool, login: bool, side: bool, fork: bool },
     /// Start the chat on that machine; answer `{session, surface, read_only?}`.
     Start { task: u64, cwd: Option<String>, harness: Option<String>, model: Option<String> },
@@ -136,10 +143,18 @@ pub enum Effect {
     NoteLinks { summaries: Vec<Value>, host: Option<String>, alias: Option<String> },
     /// Note a side chat as `parent`'s child under each host; the effects after it wait for it.
     NoteSide { side: String, parent: String, hosts: Vec<Option<String>> },
-    /// Note the chat's own names (``chat_names`` of its summary) in the app's turn store under the
-    /// tab's host and `links_alias`, and again as `alias` (the tab's other name for the chat).
-    NoteChat { summary: Value, alias: Option<String> },
-    /// The machine finished a Claude sign-in; the reply after it waits for it.
+    /// Hand this chat's names (`summary`, already capped) to the app under each host, and again
+    /// as `alias` when the tab names the chat otherwise. `note` orders them: a note older than the
+    /// last one the app delivered is dropped. The app adds its wire token.
+    NoteChat { note: u64, summary: Value, hosts: Vec<String>, alias: Option<String> },
+    /// Tell the app's store this wire detached from each chat it noted (`{host, session}`), once.
+    DetachChats { notes: Vec<Value> },
+    /// Check one agent call against the app's caller policy, run it there and answer it on the
+    /// attachment (`hostReply`). `params` is the call's own object.
+    HostCall { call_id: u64, operation: String, params: Value },
+    /// Answer an agent call refused here (a read-only view takes none).
+    HostReply { call_id: u64, code: &'static str, message: &'static str },
+    /// The machine completed a Claude sign-in.
     ClaudeSignedIn,
     /// A milestone of the send timeline, once each.
     Tell { step: &'static str },
@@ -189,7 +204,12 @@ enum Kind {
         id: Id,
         code: &'static str,
         what: &'static str,
+        /// A `finish` step: a Claude sign-in it completes is told to the app.
         finish: bool,
+    },
+    Fork {
+        id: Id,
+        parent: String,
     },
     Side {
         id: Id,
@@ -199,10 +219,6 @@ enum Kind {
     Start {
         id: Id,
         cwd: Option<String>,
-    },
-    Fork {
-        id: Id,
-        parent: String,
     },
 }
 
@@ -222,6 +238,9 @@ pub struct Wire {
     pick_busy: bool,
     picks: VecDeque<(u64, &'static str, Value)>,
     ids: u64,
+    /// The latest chat note's number, and each host and session the notes named (detached on close).
+    noted: u64,
+    noted_at: Vec<(String, String)>,
 }
 
 impl Wire {
@@ -250,6 +269,8 @@ impl Wire {
             pick_busy: false,
             picks: VecDeque::new(),
             ids: 0,
+            noted: 0,
+            noted_at: Vec::new(),
             cfg,
         }
     }
@@ -293,9 +314,9 @@ impl Wire {
                 {
                     if self.names_str(id) {
                         // Noted under the session it was checked against, never the one it claims.
-                        let mut own = session.clone();
-                        own.insert("sessionId".to_owned(), json!(id));
-                        self.note_chat(&mut fx, &Value::Object(own));
+                        let mut session = session.clone();
+                        session.insert("sessionId".to_owned(), json!(id));
+                        self.note_chat(&mut fx, &session);
                     } else {
                         self.note_links(&mut fx, vec![Value::Object(session.clone())]);
                     }
@@ -309,10 +330,11 @@ impl Wire {
                     self.notify(&mut fx, "_acpmux/presence", &data);
                 }
             }
+            Event::HostCall { data } => self.host_called(&mut fx, &data),
             Event::Closed { reason } => {
                 // The page reconnects (a fresh wire and daemon connection) and replays from the
                 // newest seq it holds; this attachment's connection ends now.
-                if self.close() && self.has_client {
+                if self.close(&mut fx) && self.has_client {
                     fx.push(Effect::CloseClient);
                     fx.push(Effect::ClosePage { code: 1012, reason });
                 }
@@ -324,7 +346,11 @@ impl Wire {
 
     /// The page's path ends (the host's decision).
     pub fn cancel(&mut self) -> Vec<Effect> {
-        if self.close() && self.has_client { vec![Effect::CloseClient] } else { Vec::new() }
+        let mut fx = Vec::new();
+        if self.close(&mut fx) && self.has_client {
+            fx.push(Effect::CloseClient);
+        }
+        fx
     }
 
     /// The answer of the call, probe or start `task` asked for.
@@ -577,7 +603,8 @@ impl Wire {
         let extensions = if self.cfg.trust { vec!["acp.trust.set"] } else { Vec::new() };
         // `agent_login_machine`: a chat with no session yet signs its agent in on its machine.
         let sessionless = !self.has_client && self.cfg.machine_login;
-        // Known capabilities (a new chat's, or the live daemon's) stand in for the client's read.
+        // Known capabilities (a new chat's machine read, or the live daemon's) stand in for the
+        // client's read, so only an attached wire that knows nothing asks it.
         let ask = self.has_client && !self.cfg.known_capabilities;
         if !self.cfg.owner_cloud && !ask {
             let result = initialized(
@@ -657,31 +684,6 @@ impl Wire {
     }
 
     /// New side chat and `/side [prompt]` of this chat, served where the initialize answer named
-    /// `acp.session.fork` through one finished turn (`throughSeq`) or of the chat as it is now
-    /// (`live`). A fork onto another harness or model, a subagent's or a before-prompt fork, or one
-    /// with a prompt is refused: that machine's daemon does not take it from here.
-    fn fork(&mut self, fx: &mut Vec<Effect>, id: Id, params: &Map<String, Value>) {
-        if self.read_only {
-            return self.refuse_read_only(fx, &id, FORK_METHOD);
-        }
-        let other = ["harness", "model", "subagentId", "beforePromptId", "prompt"]
-            .iter()
-            .any(|key| params.contains_key(*key));
-        let boundary = parse::side_request(params)
-            .filter(|_| !other && self.names(params.get("sessionId")) && self.has_client);
-        let Some((through_seq, _)) = boundary else {
-            return self.refuse(fx, &id, FORK_METHOD);
-        };
-        let parent = self.resolved.clone().or_else(|| self.session.clone()).unwrap_or_default();
-        self.call(
-            fx,
-            Kind::Fork { id, parent },
-            "fork",
-            json!({"through_seq": through_seq}),
-            false,
-        );
-    }
-
     /// `side_chat`. The page names this chat and the fork's boundary.
     fn side_chat(&mut self, fx: &mut Vec<Effect>, id: Id, params: &Map<String, Value>) {
         if self.read_only {
@@ -698,6 +700,25 @@ impl Wire {
         let prompt_id = self.fresh_id();
         let args = json!({"through_seq": through_seq, "prompt": prompt, "prompt_id": prompt_id});
         self.call(fx, Kind::Side { id, parent, prompted }, "side", args, false);
+    }
+
+    /// Fork from here (`acp.session.fork`) through one finished turn, or of the chat as it is now:
+    /// that machine forks it, and the fork is noted as this chat's child before the reply.
+    fn fork(&mut self, fx: &mut Vec<Effect>, id: Id, params: &Map<String, Value>) {
+        if self.read_only {
+            return self.refuse_read_only(fx, &id, FORK_METHOD);
+        }
+        let boundary = parse::fork_boundary(params)
+            .filter(|_| self.names(params.get("sessionId")) && self.has_client);
+        let Some(through_seq) = boundary else { return self.refuse(fx, &id, FORK_METHOD) };
+        let parent = self.resolved.clone().or_else(|| self.session.clone()).unwrap_or_default();
+        self.call(
+            fx,
+            Kind::Fork { id, parent },
+            "fork",
+            json!({"through_seq": through_seq}),
+            false,
+        );
     }
 
     /// A new chat's `session/new` (its first send): starts the chat on that machine once. Refused
@@ -745,8 +766,8 @@ impl Wire {
                 let login = flag("login", self.cfg.serves_login);
                 let side = flag("side", self.cfg.serves_side);
                 let fork = flag("fork", self.cfg.serves_fork);
-                let owned = flag("owned", false);
-                let result = initialized(&extensions, owned, login, side, fork, sessionless);
+                let result =
+                    initialized(&extensions, flag("owned", false), login, side, fork, sessionless);
                 self.reply(fx, &id, &result);
             }
             Kind::Prompt { id, session, prompt } => match outcome {
@@ -789,7 +810,7 @@ impl Wire {
                     {
                         self.resolved = Some(resolved.to_owned());
                     }
-                    if let Some(summary) = &summary {
+                    if let Some(Value::Object(summary)) = &summary {
                         self.note_chat(fx, summary);
                     }
                     if !watch {
@@ -854,10 +875,10 @@ impl Wire {
                     let Some(refused) =
                         object.as_ref().and_then(|o| o.get("refused")).and_then(Value::as_object)
                     else {
-                        let said = |key: &str| object.as_ref().and_then(|o| o.get(key)).cloned();
+                        let field = |key: &str| object.as_ref().and_then(|o| o.get(key));
                         if finish
-                            && said("agent") == Some(json!("claude"))
-                            && said("signedIn") == Some(json!(true))
+                            && field("agent").and_then(Value::as_str) == Some("claude")
+                            && field("signedIn").and_then(Value::as_bool) == Some(true)
                         {
                             fx.push(Effect::ClaudeSignedIn);
                         }
@@ -886,7 +907,7 @@ impl Wire {
                         );
                     };
                     // The daemon's answer, never the page's: under the tab's host and the daemon's own.
-                    let hosts = self.link_hosts();
+                    let hosts = self.child_hosts();
                     fx.push(Effect::NoteSide { side: side.to_owned(), parent, hosts });
                     let mut reply = json!({"sessionId": side});
                     if prompted && object.get("prompted").and_then(Value::as_bool) != Some(true) {
@@ -906,18 +927,15 @@ impl Wire {
                 Err(e) => self.fail(fx, &id, &e.code, &e.message, Map::new()),
                 Ok(raw) => {
                     let object = structured(&raw).unwrap_or(Value::Null);
-                    let forked =
-                        object.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty());
-                    let Some(forked) = forked else {
-                        let refused = "agent_session.refused";
-                        return self.fail(fx, &id, refused, "no fork made", Map::new());
+                    let Some(forked) =
+                        object.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty())
+                    else {
+                        let code = "agent_session.refused";
+                        return self.fail(fx, &id, code, "no fork made", Map::new());
                     };
                     // The daemon's answer, never the page's: under the tab's host and the daemon's own.
-                    fx.push(Effect::NoteSide {
-                        side: forked.to_owned(),
-                        parent,
-                        hosts: self.link_hosts(),
-                    });
+                    let hosts = self.child_hosts();
+                    fx.push(Effect::NoteSide { side: forked.to_owned(), parent, hosts });
                     self.reply(fx, &id, &json!({"sessionId": forked}));
                 }
             },
@@ -1037,26 +1055,6 @@ impl Wire {
     /// A wire with a host notes even an empty list, so that daemon has a map of its own; a hostless
     /// wire notes into the hostless map. The tab's host and the daemon's store host are noted as
     /// aliases of one daemon.
-    /// The tab's host, and the daemon's own store host when it names another.
-    fn link_hosts(&self) -> Vec<Option<String>> {
-        let alias = self.cfg.links_alias.clone().filter(|a| Some(a) != self.cfg.host.as_ref());
-        let mut hosts = vec![self.cfg.host.clone()];
-        hosts.extend(alias.map(Some));
-        hosts
-    }
-
-    /// The chat's own names for the app's turn store, so its tab and workspace take its title as a
-    /// local chat's do. A read-only view never names this Mac's tabs; a hostless wire notes nothing.
-    fn note_chat(&mut self, fx: &mut Vec<Effect>, summary: &Value) {
-        if self.read_only || self.cfg.host.is_none() {
-            return;
-        }
-        let names = chat_names(summary);
-        let id = names.get("sessionId").and_then(Value::as_str);
-        let alias = self.session.clone().filter(|s| Some(s.as_str()) != id);
-        fx.push(Effect::NoteChat { summary: names, alias });
-    }
-
     fn note_links(&mut self, fx: &mut Vec<Effect>, summaries: Vec<Value>) {
         if self.cfg.host.is_none() && summaries.is_empty() {
             return;
@@ -1088,14 +1086,12 @@ impl Wire {
         if !self.has_client {
             let id = match kind {
                 Kind::Plain(id) | Kind::Unit(id) | Kind::Events(id) | Kind::Image(id) => id,
-                Kind::Prompt { id, .. }
+                Kind::Fork { id, .. }
+                | Kind::Prompt { id, .. }
                 | Kind::Attach { id, .. }
                 | Kind::Login { id, .. }
                 | Kind::Side { id, .. } => id,
-                Kind::Init { id, .. }
-                | Kind::Children { id, .. }
-                | Kind::Start { id, .. }
-                | Kind::Fork { id, .. } => id,
+                Kind::Init { id, .. } | Kind::Children { id, .. } | Kind::Start { id, .. } => id,
             };
             return self.reply(fx, &id, &json!({}));
         }
@@ -1108,8 +1104,73 @@ impl Wire {
         fx.push(Effect::Call { task, verb, args });
     }
 
-    fn close(&mut self) -> bool {
-        !std::mem::replace(&mut self.closed, true)
+    /// Marks the wire closed; false when it already was. A wire that noted its chat tells the
+    /// store it detached, so a Cloud chat's turn state never outlives the last live wire.
+    fn close(&mut self, fx: &mut Vec<Effect>) -> bool {
+        if std::mem::replace(&mut self.closed, true) {
+            return false;
+        }
+        self.noted = self.noted.wrapping_add(1);
+        let notes: Vec<Value> = std::mem::take(&mut self.noted_at)
+            .into_iter()
+            .map(|(host, session)| json!({"host": host, "session": session}))
+            .collect();
+        if !notes.is_empty() {
+            fx.push(Effect::DetachChats { notes });
+        }
+        true
+    }
+
+    /// The tab's host and the daemon's own store host, for a child the daemon opened.
+    fn child_hosts(&self) -> Vec<Option<String>> {
+        let alias = self.cfg.links_alias.clone().filter(|a| Some(a) != self.cfg.host.as_ref());
+        let mut hosts = vec![self.cfg.host.clone()];
+        hosts.extend(alias.map(Some));
+        hosts
+    }
+
+    /// This chat's own summary (the attach, then each change), its names only, for the app to
+    /// note on its tab and workspace under the tab's host (and the daemon's store host). A
+    /// read-only view, a hostless wire or one that notes nothing notes nothing.
+    fn note_chat(&mut self, fx: &mut Vec<Effect>, summary: &Map<String, Value>) {
+        let Some(host) = self.cfg.host.clone() else { return };
+        if !self.cfg.notes_chat || self.read_only || self.closed {
+            return;
+        }
+        let names = chat_names(summary);
+        let id = names.get("sessionId").and_then(Value::as_str);
+        let alias = self.session.clone().filter(|s| Some(s.as_str()) != id);
+        let mut hosts = vec![host];
+        hosts.extend(self.cfg.links_alias.clone().filter(|a| a != &hosts[0]));
+        let sessions: Vec<String> =
+            id.map(str::to_owned).into_iter().chain(alias.clone()).collect();
+        for host in &hosts {
+            for session in &sessions {
+                let pair = (host.clone(), session.clone());
+                if !self.noted_at.contains(&pair) {
+                    self.noted_at.push(pair);
+                }
+            }
+        }
+        self.noted = self.noted.wrapping_add(1);
+        fx.push(Effect::NoteChat { note: self.noted, summary: Value::Object(names), hosts, alias });
+    }
+
+    /// One call an agent in the chat made on its machine: a read-only view refuses it here; any
+    /// other goes to the app's caller policy (the machine is never trusted).
+    fn host_called(&mut self, fx: &mut Vec<Effect>, data: &str) {
+        let Some(Value::Object(call)) = structured(data) else { return };
+        let call_id = call.get("callId").and_then(Value::as_u64);
+        let operation = call.get("operation").and_then(Value::as_str);
+        let (Some(call_id), Some(operation), true) = (call_id, operation, self.has_client) else {
+            return;
+        };
+        if self.read_only {
+            let message = "a read-only view of a chat takes no calls from it";
+            return fx.push(Effect::HostReply { call_id, code: READ_ONLY, message });
+        }
+        let params = call.get("params").filter(|p| p.is_object()).cloned().unwrap_or(json!({}));
+        fx.push(Effect::HostCall { call_id, operation: operation.to_owned(), params });
     }
 
     /// True when `value` names this chat's session (the tab's, or acpmux's id for it).
@@ -1162,10 +1223,6 @@ pub fn initialized(
     if owner_cloud {
         acpmux.insert("ownerCloud".to_owned(), json!(true));
     }
-    // Fork from here: the page asks `acp.session.fork` only where it is listed.
-    if fork {
-        acpmux.insert("operations".to_owned(), json!([FORK_METHOD]));
-    }
     // A feature, not `capabilities`: a remote chat names no acpmux capability list, and the page
     // reads an absent list as "try the method". `btw_inline`: the page asks `/btw` here, inline.
     let mut features: Vec<&str> = Vec::new();
@@ -1180,17 +1237,20 @@ pub fn initialized(
         features.push("agent_login_machine");
     }
     acpmux.insert("features".to_owned(), json!(features));
+    // Fork from here: the page asks `acp.session.fork` only where it is listed (operations.ts).
+    if fork {
+        acpmux.insert("operations".to_owned(), json!([FORK_METHOD]));
+    }
     json!({"protocolVersion": 1, "agentCapabilities": {}, "_meta": {"acpmux": acpmux}})
 }
 
-/// The fields of a chat summary its names are read from, each text capped at 4096 Unicode scalars
-/// and at most the last 8 former names: what crosses to the app's turn store, never icon bytes.
-pub fn chat_names(summary: &Value) -> Value {
-    fn capped(text: &str) -> Value {
-        Value::String(text.chars().take(4096).collect())
-    }
+/// The fields of a chat summary its names are read from (`AgentTurnStateStore.remoteFields`):
+/// each string capped at 4096 scalars, at most 8 former names, and the turn state (a short word
+/// and a flag). Never its icon bytes or any other field.
+pub fn chat_names(summary: &Map<String, Value>) -> Map<String, Value> {
+    let capped = |text: &str| text.chars().take(4096).collect::<String>();
     let mut names = Map::new();
-    let keys = [
+    for key in [
         "sessionId",
         "title",
         "titleSource",
@@ -1199,14 +1259,13 @@ pub fn chat_names(summary: &Value) -> Value {
         "harness",
         "family",
         "displayName",
-    ];
-    for key in keys {
+    ] {
         if let Some(text) = summary.get(key).and_then(Value::as_str) {
-            names.insert(key.to_owned(), capped(text));
+            names.insert(key.to_owned(), json!(capped(text)));
         }
     }
-    if let Some(indicator) = summary.get("indicator").and_then(Value::as_str)
-        && indicator.len() <= 16
+    if let Some(indicator) =
+        summary.get("indicator").and_then(Value::as_str).filter(|i| i.len() <= 16)
     {
         names.insert("indicator".to_owned(), json!(indicator));
     }
@@ -1214,14 +1273,11 @@ pub fn chat_names(summary: &Value) -> Value {
         names.insert("unread".to_owned(), json!(unread));
     }
     if let Some(former) = summary.get("formerNames").and_then(Value::as_array) {
-        let last: Vec<Value> = former[former.len().saturating_sub(8)..]
-            .iter()
-            .filter_map(Value::as_str)
-            .map(capped)
-            .collect();
-        names.insert("formerNames".to_owned(), Value::Array(last));
+        let tail = &former[former.len().saturating_sub(8)..];
+        let kept: Vec<String> = tail.iter().filter_map(Value::as_str).map(capped).collect();
+        names.insert("formerNames".to_owned(), json!(kept));
     }
-    Value::Object(names)
+    names
 }
 
 /// The daemon's JSON when it is an object or array (a bare scalar is no record).
