@@ -5870,6 +5870,37 @@ export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STAL
   return out;
 }
 
+/** The name cmux-platform placement gives a machine it makes for a client key (spares, warm fills): cmux-sha256([team, clientKey])[:40]. */
+export const PLACEMENT_NAME = /^cmux-[0-9a-f]{40}$/;
+/**
+ * The placement-named machines (PLACEMENT_NAME) on the production probe account that outlived every run that could
+ * use them: made more than `maxAgeMs` ago (STALE_JOURNEY_MS, past every job that runs a journey there; cmuxterm-hq's
+ * probe reaper takes the same names at the same 180 min) and with no activity in the last IDLE_JOURNEY_MS (a row
+ * with no activity time counts as idle). A failed one is dead whatever its activity. Each run's warm (--preclaim-login,
+ * the app's warm-spare) scopes its spare to the run's own install, so a fill the warm started for a run that then
+ * went cold is never claimed by a later run, and nothing deleted it: the account's team filled with them (run
+ * 46569132736, journey-production: quota_headroom used 8/5, held by 18 live `cmux-<40 hex>` machines aged 3.4-3.7 h,
+ * running with no activity time, paused or failed) while the sweep took only `cloud journey auto jr-*` names.
+ * The account is the journeys' alone, so this name is no person's machine there; the journey runs it only on prod.
+ */
+export function stalePlacementMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS): StaleMachine[] {
+  const at = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : NaN);
+  const out: StaleMachine[] = [];
+  for (const r of rows) {
+    if (!r || r.status === "deleted" || r.status === "deleting") continue;
+    const name = typeof r.name === "string" ? r.name : "";
+    if (!PLACEMENT_NAME.test(name)) continue;
+    const made = at(r.created_at);
+    // No creation time, no age: never picked.
+    if (!Number.isFinite(made) || nowMs - made <= maxAgeMs) continue;
+    const active = at(r.last_active_at);
+    if (r.status !== "failed" && Number.isFinite(active) && nowMs - active <= IDLE_JOURNEY_MS) continue;
+    const id = String(r.id ?? r.machine_id ?? "");
+    if (id) out.push({ id, name, status: String(r.status ?? "?"), created: new Date(made).toISOString() });
+  }
+  return out;
+}
+
 /**
  * The installs earlier journey runs registered and never revoked: kind cli, named `cloud journey jr-<tag>` (the
  * name only the journey's install token step gives), not revoked, whose tag is more than `maxAgeMs` old. A run
@@ -6438,13 +6469,29 @@ export async function freshAccountSignUp(stackName: StackName, identity = freshA
  * 56 to 70 min after its sign-in); the resume matrix signs in again past this age, before a sample starts. */
 export const RESIGN_AFTER_MS = 30 * 60_000;
 
-/** The Stack password sign-in the journey uses: the agent test account's access token. */
-export async function passwordSignIn(stack: (typeof STACK)[StackName], email: string, password: string): Promise<{ access: string; refresh: string }> {
-  const r = await http("POST", `${STACK_API}/api/v1/auth/password/sign-in`, { email, password }, {
-    "x-stack-access-type": "client",
-    "x-stack-project-id": stack.project,
-    ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
-  });
+/**
+ * How long a sign-in Stack answered 429 waits before the next attempt (`attempt` counts from 1): its Retry-After when it
+ * sends seconds, else 2 s, 4 s, 8 s, ..., at most 30 s. The agent test account is signed in by many CI jobs at once, and
+ * the Forum two-owner run's cleanup got four 429s in a row (job 142442882203, 2026-12-01), so its machines leaked.
+ */
+export function signInRetryDelayMs(attempt: number, retryAfter: string | null | undefined): number {
+  const seconds = Number(retryAfter);
+  if (retryAfter && Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds, 30) * 1000;
+  return Math.min(2 ** attempt, 30) * 1000;
+}
+
+/** The Stack password sign-in the journey uses: the agent test account's access token. A 429 waits and asks again. */
+export async function passwordSignIn(stack: (typeof STACK)[StackName], email: string, password: string, attempts = 5): Promise<{ access: string; refresh: string }> {
+  let r: Answer;
+  for (let attempt = 1; ; attempt++) {
+    r = await http("POST", `${STACK_API}/api/v1/auth/password/sign-in`, { email, password }, {
+      "x-stack-access-type": "client",
+      "x-stack-project-id": stack.project,
+      ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
+    });
+    if (r.status !== 429 || attempt >= attempts) break;
+    await new Promise((resolve) => setTimeout(resolve, signInRetryDelayMs(attempt, r.headers?.get("retry-after"))));
+  }
   if (r.status !== 200 || typeof r.body.access_token !== "string") {
     const code = String(r.body.code ?? "");
     // A pair from another Stack project (the repository's dev pair against prod) fails this way (cmux#35703).
@@ -7416,7 +7463,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       try {
         const rows = await listAllMachines((params) => api.read("cloud.machine.list", params), 20, { partial: true });
         sweptRows = rows;
-        const stale = staleJourneyMachines(rows, Date.now());
+        // On the production probe account, the warms' leftover placement-named spares too (stalePlacementMachines).
+        const stale = [...staleJourneyMachines(rows, Date.now()), ...(backend.name === "prod" ? stalePlacementMachines(rows, Date.now()) : [])];
         const failed: string[] = [];
         for (const m of stale) {
           // Each row is logged before its delete, so a wrong pick can be traced to the machine it took.

@@ -53,6 +53,11 @@ The gates, each the same invocation as its push-time job:
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
                   missing from the catalog fails only when BASE does not already miss it (a base red is a note)
+  verify-local    scripts/ci/fast_gate_verify_local.py --base BASE --merge MERGE: each scripts/verify-local.py check
+                  (ci.yml's Fast static checks, skipped on feat-cmux-next pull requests) whose declared inputs the PR
+                  changes; a failure BASE shares is a note (hosted#738)
+  static capabilities  tests/test_cmux_next_static_capability_runtime_only.py: an app-listed capability that
+                  identify_capabilities adds at runtime is in RUNTIME_ONLY (else the nightly's bundle step refuses it)
 
 The panic ratchet is the workflow's own job (panic-ratchet: it needs Rust and a cmux-tui build, so it is
 not a gate here). cmux-tui-spec.yml's clippy job judges a pull request's Rust against the
@@ -551,6 +556,15 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # with BASE from git objects (NOW's code_shape.palette_coverage read 4 for hours on 2026-11-28 because
         # nothing ran palette-coverage.py before a merge).
         ("palette coverage", [py, "-I", "scripts/ci/palette_coverage_gate.py", "--base", base, "--repo", str(repo)]),
+        # Every pull request: ci.yml's Fast static checks (verify-local.py) skips feat-cmux-next pull requests, so a
+        # package group, string catalog or Xcode project break showed up only after the merge (hosted#738). Runs the
+        # verify-local checks whose own declared inputs changed; a failure BASE shares is a note.
+        ("verify-local", [py, "scripts/ci/fast_gate_verify_local.py", "--base", base, "--merge", merge,
+                           "--repo", str(repo)]),
+        # Every pull request, text only (10 s): a capability identify_capabilities adds at runtime and the app lists is
+        # in daemon_capability_needs.py's RUNTIME_ONLY, or the bundle step refuses every nightly. cmux-next-guards
+        # runs this test only after the merge, so #70486 stopped the NEXT nightly (run 46548440788).
+        ("static capabilities", [py, "tests/test_cmux_next_static_capability_runtime_only.py"]),
     ]
     if tier == "pr":
         if deferred is not None:

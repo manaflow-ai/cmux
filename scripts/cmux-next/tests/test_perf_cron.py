@@ -16,6 +16,15 @@ T0 = datetime.datetime(2026, 10, 23, 12, 0, tzinfo=datetime.timezone.utc)
 ALL = [p["name"] for p in cron.PARTS]
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "..", "..", "..", "tests", "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 def at(hours):
     return T0 + datetime.timedelta(hours=hours)
 
@@ -1707,13 +1716,7 @@ class WebUiTests(unittest.TestCase):
         self.assertIsNone(code)
         self.assertLess(time.monotonic() - started, 10)
         child = int(out.split("child ", 1)[1].split()[0])
-        for _ in range(50):
-            try:
-                os.kill(child, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.1)
-        else:
+        if not process_gone.died(child, within=5):
             self.fail(f"the run's child {child} outlived its cap")
         out, _, code = cron.run_capped(["bash", "-c", "echo '{\"rows\": []}'; exit 3"], ".", dict(os.environ), 10)
         self.assertEqual((code, cron.last_json_object(out)), (3, {"rows": []}))
@@ -2578,6 +2581,16 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(cron.part_state(1, "j" * 24), "yielded", "cancelled by the cron for another job")
         cur = cron.new_measurement("a" * 40, "tip", ["motion"], T0)
         self.assertTrue(cron.record_part(cur, "motion", {"state": "failed", "timed_out": True}, "r")["timed_out"])
+
+    def test_a_mac_part_past_its_cap_runs_once_more(self):
+        cur = cron.new_measurement("a" * 40, "tip", ["build", "chat-snappy"], T0)
+        cron.record_part(cur, "chat-snappy", {"state": "failed", "timed_out": True, "tail": ["** BUILD SUCCEEDED **"]}, "r")
+        self.assertIn("chat-snappy", cur["parts_todo"], "the cold build is cached now: one more try")
+        self.assertEqual(cur["parts"]["chat-snappy"]["cap_retried"], "ran past its cap")
+        cron.record_part(cur, "chat-snappy", {"state": "failed", "timed_out": True}, "r")
+        self.assertNotIn("chat-snappy", cur["parts_todo"], "a second timeout ends it")
+        cron.record_part(cur, "build", {"state": "failed", "timed_out": True}, "r")
+        self.assertNotIn("build", cur["parts_todo"], "the build part is not retried for its cap")
 
 
 class LaunchTests(unittest.TestCase):

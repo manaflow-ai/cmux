@@ -70,6 +70,18 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      ("Packages/", "cmux-tui/", "webviews/", "scripts/", S + "check-state-roots", S + "classic-ids-baseline")),
     ("Main-thread concurrency (main-actor work)",
      ["python3", "-I", S + "check-main-actor-work.py", "--root", "{root}"], (PKG, S + "check-main-actor-work")),
+    # ci.yml's Fast static checks (scripts/verify-local.py) skips every pull request into feat-cmux-next, so these
+    # three of its checks first ran after the merge: on 2026-11-27 cmux#55708 dropped a catalog's "version" key and
+    # turned Fast static checks red on the base. Names and inputs are verify-local.py's CHECKS and CHECK_INPUTS.
+    ("XCStrings structure",
+     ["python3", "-I", "scripts/lint-xcstrings.py"], ("*.xcstrings", "scripts/lint-xcstrings.py")),
+    ("Localization parity",
+     ["python3", "-I", "scripts/localization_catalog.py", "check", "--root", "{root}"],
+     ("*.xcstrings", "scripts/localization_catalog.py", "scripts/localization-allowed-omissions.json",
+      "scripts/localization-plurals.json")),
+    ("Workspace Swift package groups",
+     ["python3", "-I", "scripts/check-workspace-package-groups.py", "--check"],
+     ("Packages/", "cmux.xcworkspace/contents.xcworkspacedata", "scripts/check-workspace-package-groups.py")),
 ]
 
 TIMEOUT_S = 600
@@ -83,8 +95,13 @@ def changed_files(repo: Path, base: str, head: str) -> list[str]:
     return [p for p in git(repo, "diff", "--no-renames", "--name-only", base, head).splitlines() if p]
 
 
+def matches(path: str, pattern: str) -> bool:
+    """A path prefix, or "*.EXT": any file with that suffix anywhere in the tree."""
+    return path.endswith(pattern[1:]) if pattern.startswith("*") else path.startswith(pattern)
+
+
 def selected(changed: list[str]) -> list[tuple[str, list[str], tuple[str, ...]]]:
-    return [g for g in GUARDS if any(p.startswith(pre) for p in changed for pre in g[2])]
+    return [g for g in GUARDS if any(matches(p, pre) for p in changed for pre in g[2])]
 
 
 def run(argv: list[str], root: Path) -> tuple[int, str, float]:
@@ -131,6 +148,10 @@ _ROOTISH = re.compile(r"/tmp/[\w.-]+|/(?:home|Users|mnt|private)/\S*?/(?=(?:Pack
 _LINE_NO = re.compile(r"(:|\bline |#L)\d+")
 _DURATION = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
 _NUMBER = re.compile(r"\d+")
+# Lines a guard prints that are not findings: summaries and backlogs ("4678 tables, 14672 keys", which grows with every
+# table a pull request adds while the finding lines above it stay the same). The prepush gate's INFO, kept equal to it
+# by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on the l10n tally alone.
+_INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ tables, \d+ keys|::warning|.*ratchet debt|perf source guard: )")
 
 
 def _finding(line: str, roots: tuple[str, ...]) -> str:
@@ -156,7 +177,7 @@ def added_findings(merge_out: str, base_out: str, roots: tuple[str, ...] = ()) -
     added = []
     for raw in merge_out.splitlines():
         line = _finding(raw, roots)
-        if not line:
+        if not line or _INFO.match(line):
             continue
         if base.get(line, 0) > 0:
             base[line] -= 1
