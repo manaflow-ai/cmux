@@ -142,6 +142,8 @@ parser.add_argument("--hang-stacks", action="store_true",
                     help="as the every-action sweep: hang watchdog at 8 ms, the agent pane mock (Cmd-N opens its New Tab page), "
                          "and each run's longest main-thread stall with its whole stack (64 frames) in the row and the log")
 parser.add_argument("--slow-wait", type=float, default=40, help="slow phase: seconds between marking WebKit slow and the first run")
+parser.add_argument("--new-tab-stage", action="store_true", default=os.environ.get("CMUX_BENCH_NEW_TAB_STAGE") == "1",
+                    help="stage the New Tab spare in its pane's content host (AgentPaneSpareStage; env CMUX_BENCH_NEW_TAB_STAGE=1)")
 parser.add_argument("--native-new-tab", action="store_true", help="run with tabs.nativeNewTabPage on (Cmd-T opens the native New Tab page)")
 parser.add_argument("--page-engine", default="any", choices=bench_page_engine.WANTED,
                     help="the engine that a New Tab page and a browser page must show in (bench_page_engine.py): a row of "
@@ -782,6 +784,9 @@ def main():
         # The step's log and the report say what this app says of Chromium (a build with no engine shows WebKit pages).
         CHROMIUM.append(bench_page_engine.chromium_word(rpc("debug.cef", timeout=10)))
         print(bench_page_engine.chromium_line("instant-new-surfaces", CHROMIUM[-1]), flush=True)
+        # tabs-keep-speed A/B on one build: the New Tab spare waits staged in its pane's content host (cmux#71602 stage).
+        if opts.new_tab_stage:
+            print("new_tab stage:", (rpc("debug.new_tab", {"action": "capacity", "count": 1, "stage": True}) or {}).get("capacity"), flush=True)
 
     def relaunch():
         """The cold arm's launch: the running app quits (cleanup), then a new launch; returns its window."""
