@@ -690,6 +690,54 @@ def rows_of(procs: dict, spans: list) -> list[dict]:
     return rows
 
 
+def listening_sockets(lsof_out: str) -> list[str]:
+    """The unix socket paths in `lsof -F n` output (a connected end shows as `->0x...`, not a path)."""
+    return [line[1:] for line in lsof_out.splitlines() if line.startswith("n/")]
+
+
+def lsof_sockets(pid: int) -> list[str]:
+    try:
+        out = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-F", "n"], capture_output=True, text=True,
+                             timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return listening_sockets(out)
+
+
+def _run_text(argv: list[str], env: dict) -> str:
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def daemon_callers(bundle: str, rows: list[dict], env: dict, minutes: float, run=_run_text) -> list[dict]:
+    """Who asked each acpmux daemon that woke for what over the measured time (`_acpmux/callers`, read with the
+    bundle's `acpmux daemon stats --json` at that daemon's socket): an idle daemon that wakes because a client
+    asks (both of an idle app's daemons woke in a burst every 30 s, cmux20-bench 2026-12-01) is named by its
+    callers, which no thread trace of the daemon shows."""
+    cli = os.path.join(bundle, "Contents", "Resources", "bin", "acpmux")
+    since = f"{int(math.ceil(minutes)) + 1}m"
+    out = []
+    for row in rows:
+        if row.get("kind") != "acpmux-daemon" or not (row.get("wakeups_per_s") or 0) > 0:
+            continue
+        entry: dict = {"pid": row["pid"]}
+        for socket in lsof_sockets(row["pid"]):
+            text = run([cli, "daemon", "stats", "--json", "--since", since, "--top", "30"],
+                       {**env, "ACPMUX_SOCKET": socket})
+            try:
+                entry["callers"] = json.loads(text)
+                entry["socket"] = socket
+                break
+            except ValueError:
+                continue
+        if "callers" not in entry:
+            entry["error"] = "no socket of this daemon answered `acpmux daemon stats`"
+        out.append(entry)
+    return out
+
+
 def top_lines(pids: list[int]) -> str:
     """`top` idle wakeups (idlew) and CPU of PIDS over one 5 s sample, as a cross-check."""
     if not pids:
@@ -1099,6 +1147,9 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - an older app or a closed socket: the run goes on
             result["health"] = {"error": str(error)}
         log("IDLE-CPU-HEALTH " + json.dumps(result["health"], sort_keys=True)[:4000])
+        result["daemon_callers"] = daemon_callers(str(bundle), rows, env, args.minutes)
+        for entry in result["daemon_callers"]:
+            log("IDLE-CPU-DAEMON-CALLERS " + json.dumps(entry, sort_keys=True)[:6000])
         result["chromium_dirs"] = chromium_dirs(Path(env["HOME"]))
         log("IDLE-CPU-CHROMIUM-DIRS " + json.dumps(result["chromium_dirs"][:24]))
         for index, groups in enumerate(threads):
