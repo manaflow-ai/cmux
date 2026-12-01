@@ -100,11 +100,12 @@ def job() -> dict:
 
 
 def main_step(j: dict) -> dict:
-    """The job's work step: its first run step past the JOB_END_EPOCH record #67214 puts first."""
-    return next(step for step in j["steps"] if "run" in step and not DEADLINE_STEP.match(step.get("name", "")))
+    """The job's work step: its first run step past the setup steps (the JOB_END_EPOCH record #67214 puts first,
+    and the step-scripts checkout's retry, which drops a failed checkout's repository)."""
+    return next(step for step in j["steps"] if "run" in step and not SETUP_STEP.match(step.get("name", "")))
 
 
-DEADLINE_STEP = re.compile(r"Record the job's deadline")
+SETUP_STEP = re.compile(r"Record the job's deadline|Drop the failed checkout's repository")
 
 
 def step_script() -> str:

@@ -731,7 +731,8 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
         self.assertIn("steps.carrier.outputs.mac_busy != 'true'", step["if"])
         carrier = next(s for s in job["steps"] if s.get("id") == "carrier")
         self.assertEqual(carrier["env"]["GH_TOKEN"], step["env"]["GH_TOKEN"])
-        mint = next(s for s in job["steps"] if s.get("id") == "read-token")
+        # read-token picks a CI pool token, else the read-only mint (read-token-mint).
+        mint = next(s for s in job["steps"] if s.get("id") == "read-token-mint")
         self.assertEqual(mint["with"]["permission-actions"], "read")
         self.assertTrue(step["continue-on-error"])
         self.assertIn("--wait 2700", step["run"])
@@ -1020,8 +1021,12 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", pack["if"])
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", pack["if"])
         self.assertTrue(pack["continue-on-error"])
-        self.assertIn("git archive HEAD^1 scripts/cmux-next", pack["run"])
-        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', pack["run"])
+        # The step's body lives in its scripts/ci/cmux-next-steps/ script (`bash -e <script>`).
+        run = pack["run"]
+        if run.startswith("bash -e scripts/"):
+            run = (ROOT / run.removeprefix("bash -e ").strip()).read_text()
+        self.assertIn("git archive HEAD^1 scripts/cmux-next", run)
+        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', run)
         self.assertLess(names.index("Check the settings exports"), names.index(pack["name"]))
         self.assertLess(names.index(pack["name"]), names.index("Regenerate stale files"))
         upload = steps[names.index(pack["name"]) + 1]
