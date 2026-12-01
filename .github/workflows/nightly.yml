@@ -3213,10 +3213,7 @@ jobs:
         run: ./scripts/install-zig-ci.sh
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
-      # The shelf's compiled dependencies from R2, as app-store-shelf.yml restores them (public reads, seeded on
-      # feat-cmux-next by app-store-shelf-cargo-seed.yml). Without them this job rebuilt the daemon-tests target in
-      # another env: 22.4 min median (7 nightly-next runs, 2026-12-01) against 15.8 min for the seeded push shelf.
-      # Leo: "how much more can we just fold these into builds themselves and union the steps?"
+      # The seeded R2 cargo build, as in app-store-shelf.yml: 22.4 -> 15.8 min median (2026-12-01).
       - name: Key the cargo build in R2
         id: r2-cargo-key
         if: ${{ github.repository == 'manaflow-ai/cmux' }}
