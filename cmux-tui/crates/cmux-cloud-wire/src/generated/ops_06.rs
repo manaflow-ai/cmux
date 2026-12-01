@@ -4,6 +4,95 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_op! {
+    /// Change the user's synced push rules.
+    FeedPrefsSetOp {
+        name: "feed.prefs.set",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:FeedDO",
+        risk: "mutate-own",
+        principals: [Session, Install],
+        params: FeedPrefsSetParams,
+        result: FeedPrefsSetResult,
+        error: FeedPrefsSetError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedPrefsSetParamsPushDelay {
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub urgent: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub high: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub normal: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub low: Option<Option<i64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedPrefsSetParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_delay: Option<FeedPrefsSetParamsPushDelay>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_skip_when_mac_active: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedPrefsSetResult {
+    pub prefs: FeedPrefs,
+}
+
+wire_errors! {
+    /// The error codes feed.prefs.set declares.
+    FeedPrefsSetError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        RevisionConflict = "revision.conflict",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Mark items read (the user opened or acknowledged them): by ids, by a filter, or `all` unread items.
+    FeedReadOp {
+        name: "feed.read",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:FeedDO",
+        risk: "mutate-own",
+        principals: [Session, Install],
+        params: FeedReadParams,
+        result: FeedReadResult,
+        error: FeedReadError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedReadParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<FeedItemId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<FeedFilter>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedReadResultItemsItem {
+    pub id: FeedItemId,
+    pub revision: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedReadResult {
+    pub items: Vec<FeedReadResultItemsItem>,
+}
+
 wire_errors! {
     /// The error codes feed.read declares.
     FeedReadError {
@@ -812,88 +901,4 @@ pub struct GroupGetResult {
     pub items: Vec<CloudGroupItem>,
     pub link: String,
     pub web_link: String,
-}
-
-wire_errors! {
-    /// The error codes group.get declares.
-    GroupGetError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        SelectorNotFound = "selector.not_found",
-    }
-}
-
-wire_op! {
-    /// The cloud groups you are a member of, in id order. Archived groups only with include_archived.
-    GroupListOp {
-        name: "group.list",
-        class: Read,
-        idempotency: Forbidden,
-        owner: "cloud:TeamDO",
-        risk: "read",
-        principals: [Session, Install],
-        params: GroupListParams,
-        result: GroupListResult,
-        error: GroupListError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct GroupListParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub include_archived: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct GroupListResult {
-    pub team: String,
-    pub groups: Vec<CloudGroup>,
-    pub next_cursor: Option<String>,
-}
-
-wire_errors! {
-    /// The error codes group.list declares.
-    GroupListError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-    }
-}
-
-wire_op! {
-    /// A cloud group's members and their roles (any member of the group reads it).
-    GroupMembersListOp {
-        name: "group.members.list",
-        class: Read,
-        idempotency: Forbidden,
-        owner: "cloud:TeamDO",
-        risk: "read",
-        principals: [Session, Install],
-        params: GroupMembersListParams,
-        result: GroupMembersListResult,
-        error: GroupMembersListError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct GroupMembersListParams {
-    pub group: GroupId,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct GroupMembersListResult {
-    pub group: GroupId,
-    pub members: Vec<CloudGroupMember>,
-}
-
-wire_errors! {
-    /// The error codes group.members.list declares.
-    GroupMembersListError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        SelectorNotFound = "selector.not_found",
-    }
 }
