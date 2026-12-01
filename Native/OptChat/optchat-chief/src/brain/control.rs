@@ -407,8 +407,26 @@ impl Brain {
         });
     }
 
-    fn status_all(&self) -> String {
+    fn status_all(&mut self) -> String {
+        // The same heartbeats as a per-id status: each running subagent's
+        // events since its last read are folded in first. Without this the
+        // summary read every watch as the last per-id read or tick left it,
+        // and called all 10 live subagents [stalled] while each per-id status
+        // said running-tool, a heartbeat under 30 s ago (2026-11-27).
+        // Only those state_of reads a watch for (running or quiet): a cancelled,
+        // paused or permission-waiting one costs no events read.
         let now = self.now();
+        let running: Vec<String> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| s.session_id.is_some() && matches!(state_name(s, now), "running" | "quiet"))
+            .map(|s| s.id.clone())
+            .collect();
+        for id in &running {
+            self.refresh_watch(id);
+        }
         let mut subs: Vec<&SubRecord> = self
             .state
             .spawns
@@ -909,6 +927,7 @@ impl Brain {
             s.cancelled = true;
             s.inbox.clear();
             s.after_stop = None;
+            s.told_ms = now_ms();
         }
         self.sign_ins.abandoned(id);
         self.save();
@@ -1198,8 +1217,9 @@ impl Brain {
 
     /// Subagent `id` reported that it waits on its own background work, and
     /// its report went in quietly. When that work ended and no notice woke it
-    /// (its harness went away with it), or it still waits after
-    /// [`WAIT_SURFACE_AFTER`], its report reaches the Chief now, once.
+    /// (its harness went away with it, or an end held in its inbox passed its
+    /// deadline unread), or it still waits after [`WAIT_SURFACE_AFTER`], its
+    /// report reaches the Chief now, once.
     fn check_waiting(&mut self, id: &str, session: &str, now: u64) {
         let Some((floor, before, since)) = self
             .state
@@ -1224,7 +1244,10 @@ impl Brain {
             }
         };
         let background = super::children::background_after(&before, &events);
-        let ended = background.is_empty();
+        // An end acpmux holds in its inbox is a wake on its way, until its deadline.
+        let held = super::children::held_wake_due(&events)
+            .is_some_and(|due| now < due.saturating_add(super::children::HELD_WAKE_GRACE_MS));
+        let ended = background.is_empty() && !held;
         let long = now.saturating_sub(since) >= WAIT_SURFACE_AFTER.as_millis() as u64;
         let Some(spawn) = self.state.sub(id).map(|(s, _)| s.clone()) else {
             return;
@@ -1426,24 +1449,44 @@ impl Brain {
     }
 }
 
-/// How often the host checks its cloud VMs for idle ones: a VM pauses at
-/// most this long after `cloud.autoPauseIdleSeconds`.
+/// The least time between two runs of the cloud checks: a VM pauses at most
+/// this long after `cloud.autoPauseIdleSeconds`.
 pub(super) const CLOUD_TICK: Duration = Duration::from_secs(5);
 
-/// Sends `CloudTick` to the brain every [`CLOUD_TICK`] until it is gone.
-pub(super) fn start_cloud_ticker(tx: std::sync::mpsc::Sender<super::Input>) {
-    let _ = std::thread::Builder::new()
-        .name("cloud-tick".into())
-        .spawn(move || {
-            loop {
-                // A fixed, intended interval (idle VM check), not a poll for
-                // a result.
-                std::thread::sleep(CLOUD_TICK);
-                if tx.send(super::Input::CloudTick).is_err() {
-                    return;
-                }
-            }
-        });
+impl super::Brain {
+    /// When the brain next runs its cloud checks (VM pause, VM delete, key
+    /// revoke, fleet polls): the earliest deadline one of them waits for, at
+    /// least [`CLOUD_TICK`] after the last run, so a check that finds nothing
+    /// to do cannot spin. `None` while none of them waits for anything: an
+    /// idle host gets no cloud wakeup (perf-lead.md row 9; a ticker thread
+    /// used to wake it every 5 s while cloud VMs or keys were set up).
+    pub fn next_cloud_tick(&self) -> Option<std::time::Instant> {
+        let due_ms = self.cloud_due_ms()?;
+        let at = std::time::Instant::now() + Duration::from_millis(due_ms.saturating_sub(now_ms()));
+        Some(match self.cloud_ticked_at {
+            Some(last) => at.max(last + CLOUD_TICK),
+            None => at,
+        })
+    }
+
+    /// Runs the cloud checks now.
+    pub(super) fn run_cloud_checks(&mut self) {
+        self.cloud_ticked_at = Some(std::time::Instant::now());
+        self.cloud_tick();
+        self.agent_key_tick();
+        self.cloud_reap_tick();
+        self.fleet_tick();
+    }
+
+    /// Runs the cloud checks when their deadline came.
+    pub(super) fn fire_cloud_checks_if_due(&mut self) {
+        if self
+            .next_cloud_tick()
+            .is_some_and(|at| at <= std::time::Instant::now())
+        {
+            self.run_cloud_checks();
+        }
+    }
 }
 
 /// Sends `SubTick` to the brain every [`TICK`] until the brain is gone.
