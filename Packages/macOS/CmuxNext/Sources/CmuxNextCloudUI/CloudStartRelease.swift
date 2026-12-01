@@ -22,13 +22,12 @@ package struct CloudStartRelease {
 
     /// Runs `delete` until it succeeds, or throws its last error after `tries` more tries (or on cancellation).
     @MainActor package func run(_ delete: () async throws -> Void) async throws {
-        var attempt = 0
-        while true {
+        for attempt in 0..<tries {
             do { return try await delete() } catch {
-                guard attempt < tries, !Task.isCancelled else { throw error }
+                if Task.isCancelled { throw error }
                 await pause(attempt)
-                attempt += 1
             }
         }
+        try await delete()
     }
 }
