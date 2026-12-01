@@ -263,7 +263,7 @@ struct CloudBringBack {
         try place.advance(flow, "freeze", kept: ("sync", pulled.phases)) // the pull's phases stay with sync; freeze before the move
         // To another machine the move's relay fills its folder, then hands the agent over, in one call.
         if let target { progress.enter(.copy, name: target.machine.title) } else { progress.enter(.agent, name: name) }
-        // The agent move call (below) freezes the chat, carries it with its frozen sync, then commits; it streams no phases,
+        // The agent move call (below) freezes the chat, carries it with its frozen sync (its progress: the step's line), then commits; no phases,
         // so `carry` is the call and `commit` its answer: every one of the reducer's steps is reported, in order.
         place.step(flow, "carry")
         var moved = CloudMoveCLI.Answer(ok: false), landing = onto?.remotes.first
@@ -274,8 +274,8 @@ struct CloudBringBack {
                 let sync = onto.map { CloudMoveCLI.FrozenSync(pull: false, socket: $0.socket, local: entry.remoteFolder, remote: remote?.folder ?? "",
                                                               fromSocket: machineSocket, seedLocal: entry.localRoot) }
                     ?? CloudMoveCLI.FrozenSync(pull: true, socket: machineSocket, local: entry.localRoot, remote: entry.remoteFolder)
-                moved = try await cli.agentMove(from: machineSocket, surface: tab.surface.rawValue, to: onto?.socket ?? localSocket,
-                                                cwd: remote?.chat ?? entry.localChat, sync: sync, askFirst: askFirst, vmKind: onto?.vmKind)
+                moved = try await SeedProgress.feed({ [surface = tab.surface.rawValue, to = onto?.socket ?? localSocket, cwd = remote?.chat ?? entry.localChat, vmKind = onto?.vmKind] line in
+                    try await cli.agentMove(from: machineSocket, surface: surface, to: to, cwd: cwd, sync: sync, askFirst: askFirst, vmKind: vmKind, stderrLine: line) }, each: { progress.copied($0) })
                 if moved.ok || moved.errorCode != "fs.permission_denied" { break }
             }
         } catch {
