@@ -1102,7 +1102,13 @@ impl Hub {
                 self.withdraw_family_prompts(target, "stopped");
             }
             if target.turn().is_some() {
-                self.cancel(target).await?;
+                // The app's own pane is the person's; any other actor is an agent's stop.
+                let origin = if why.actor.kind == "app" {
+                    super::stop_origin::StopOrigin::Person
+                } else {
+                    super::stop_origin::StopOrigin::AgentStop
+                };
+                self.cancel(target, origin).await?;
             }
             return Ok(json!({"sessionId": target.id, "stopped": true, "closed": []}));
         }

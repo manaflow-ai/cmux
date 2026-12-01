@@ -78,7 +78,9 @@ async fn a_stop_with_a_blocked_input_handoff_recovers_before_the_writer_is_relea
     let blocked_writer = s.input_handoff.clone().lock_owned().await;
     let cancel = {
         let (hub, s) = (hub.clone(), s.clone());
-        tokio::spawn(async move { hub.cancel(&s).await })
+        tokio::spawn(
+            async move { hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await },
+        )
     };
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
@@ -142,7 +144,9 @@ async fn a_delayed_compaction_cancel_cannot_cancel_the_next_turn() {
     *hub.cancel_write_seam.lock().unwrap() = Some((arrived_tx, release_rx));
     let cancel = {
         let (hub, s) = (hub.clone(), s.clone());
-        tokio::spawn(async move { hub.cancel(&s).await })
+        tokio::spawn(
+            async move { hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await },
+        )
     };
     let result = tokio::time::timeout(Duration::from_secs(2), running)
         .await
@@ -327,7 +331,7 @@ async fn compaction_queue_stop(interrupt: Option<bool>) {
             Some(answer)
         }
         None => {
-            hub.cancel(&s).await.unwrap();
+            hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
             None
         }
     };
@@ -423,7 +427,7 @@ async fn a_stop_during_prompt_startup_cancels_only_that_prompt() {
     };
     tokio::time::timeout(WAIT, arrived).await.unwrap().unwrap();
     assert!(s.turn().is_none(), "Stop arrives before the turn is installed");
-    hub.cancel(&s).await.unwrap();
+    hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     release.send(()).unwrap();
     stopped(tokio::time::timeout(WAIT, starting).await.unwrap().unwrap());
     assert_eq!(written(&hub, &s, "starting prompt"), 0);
@@ -447,7 +451,7 @@ async fn a_stop_while_a_turns_copies_are_made_keeps_its_prompt_from_the_agent() 
         )
     };
     tokio::time::timeout(WAIT, arrived).await.expect("the copies are made").unwrap();
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     let _ = release.send(());
     stopped(tokio::time::timeout(WAIT, run).await.expect("the prompt answers").unwrap());
     assert_eq!(written(&hub, &s, "hello there"), 0);
@@ -478,7 +482,7 @@ async fn a_stop_while_a_steers_copies_are_made_keeps_it_from_the_agent_and_start
         )
     };
     tokio::time::timeout(WAIT, arrived).await.expect("the copies are made").unwrap();
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     let _ = release.send(());
     stopped(tokio::time::timeout(WAIT, steer).await.expect("the steer answers").unwrap());
     let _ = tokio::time::timeout(WAIT, running).await;
@@ -503,7 +507,7 @@ async fn a_stop_while_a_failovers_copies_are_made_keeps_the_prompt_from_the_fall
     let (arrived, release_fallback) = arm(&hub);
     let _ = release.send(());
     tokio::time::timeout(WAIT, arrived).await.expect("it fails over").unwrap();
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     let _ = release_fallback.send(());
     stopped(tokio::time::timeout(WAIT, run).await.expect("the prompt answers").unwrap());
     assert_eq!(written(&hub, &s, "slow-limit"), 1, "the fallback got the prompt after the Stop");

@@ -566,7 +566,7 @@ async fn a_transcript_fork_and_its_fork_run_the_chats_model() {
         let turn = working(&hub, &chat).await;
         let fork =
             hub.fork(&chat, None, None, Default::default(), None, None, false).await.unwrap();
-        hub.cancel(&chat).await.unwrap();
+        hub.cancel(&chat, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
         let _ = turn.await;
         assert_eq!(forked_from(&hub, &fork).as_deref(), Some("transcript"), "{step}");
         // Its first prompt carries the chat's transcript; then the model its own agent runs, as

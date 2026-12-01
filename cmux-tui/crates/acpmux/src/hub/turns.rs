@@ -1068,6 +1068,11 @@ impl Hub {
             blocks.insert(0, label);
         }
         super::team_information::prepend(&mut blocks, &team_messages);
+        // A turn acpmux stopped, not the person, is named so before anything else: the agent read
+        // its harness's "The user doesn't want to proceed ... wait for the user" (`stop_origin.rs`).
+        if super::forum::slash_command(&blocks).is_none() {
+            super::stop_origin::prepend_owed(session, &mut blocks);
+        }
         // A team message, or an inbox notice (`inbox.rs`), counts as delivered only once the
         // harness writer took its prompt: `on_sent` then logs it.
         let confirm_team_write = !team_messages.is_empty()

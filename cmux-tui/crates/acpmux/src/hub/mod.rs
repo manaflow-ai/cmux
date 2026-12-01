@@ -438,6 +438,8 @@ mod steer_end;
 mod steer_on_start_tests;
 pub(crate) mod stop_condition;
 pub(crate) mod stop_if_idle;
+/// Who stopped a turn: the person, or acpmux and why (`stoppedBy`).
+pub mod stop_origin;
 #[cfg(test)]
 mod stop_settles_tests;
 mod store_load;
@@ -2754,6 +2756,8 @@ impl Hub {
             person_hold: StdMutex::new(None),
             cancel_forced_result_turn: StdMutex::new(None),
             stopping: StdMutex::new(None),
+            stop_origin: StdMutex::new(None),
+            stop_note_owed: StdMutex::new(None),
             stop_restart: StdMutex::new(None),
             stopped_agent: AtomicU64::new(0),
             stop_respawn: AtomicU64::new(0),

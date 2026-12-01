@@ -96,7 +96,7 @@ async fn the_persons_steer_sent_as_a_turn_starts_steers_into_it_not_the_queue() 
     assert_eq!(starts, 0);
     assert!(s.queue().is_empty(), "nothing waits in the queue");
 
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     let _ = tokio::time::timeout(WAIT, first).await;
     hub.shutdown_all().await;
 }
@@ -129,7 +129,7 @@ async fn a_prompt_queued_on_purpose_as_a_turn_starts_still_waits_for_it() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!later.is_finished(), "a queued prompt went in before the turn ended");
     assert_eq!(s.queue().len(), 1, "it still waits");
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     let _ = tokio::time::timeout(WAIT, first).await;
     let r = tokio::time::timeout(WAIT, later).await.unwrap().unwrap().unwrap();
     assert_eq!(r["stopReason"], "end_turn", "{r}");

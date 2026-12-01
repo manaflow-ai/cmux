@@ -182,7 +182,7 @@ async fn a_held_prompt_with_a_steer_flag_never_reaches_the_agent() {
     // Approved, it runs once the turn ends, in its place and not as a steer.
     let turn = session.queue().iter().find(|q| q.prompt_id == "g-1").unwrap().turn_id.clone();
     hub.approve_queued(&session, "g-1", &turn, 0, &OWNER).unwrap();
-    hub.cancel(&session).await.unwrap();
+    hub.cancel(&session, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     let answer = until(&mut out, |v| v["id"] == 3).await;
     assert!(answer.get("error").is_none(), "{answer}");
     let ran = user_messages(&hub, &session.id, "g-1");
@@ -962,7 +962,7 @@ async fn a_team_members_steer_goes_in_and_a_guests_waits_for_the_owner() {
     assert_eq!(provenance["kind"], "person_message", "{steered:?}");
     assert_eq!(provenance["from"], member["id"], "{steered:?}");
     assert_eq!(provenance["fromName"], "Ana", "{steered:?}");
-    hub.cancel(&session).await.unwrap();
+    hub.cancel(&session, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
 }
 
 /// An edit of a waiting prompt keeps no client context, but the tools note follows its words

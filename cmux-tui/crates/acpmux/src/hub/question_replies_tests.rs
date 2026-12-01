@@ -90,7 +90,7 @@ async fn w5s_a_question_a_stop_kept_from_its_turn_never_gets_the_next_turns_repl
         })
     };
     tokio::time::timeout(WAIT, arrived).await.unwrap().unwrap();
-    hub.cancel(&beta).await.unwrap();
+    hub.cancel(&beta, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     release.send(()).unwrap();
     let stopped = tokio::time::timeout(WAIT, asked).await.unwrap().unwrap();
     assert!(stopped.is_err(), "the Stop kept the question from beta's agent: {stopped:?}");

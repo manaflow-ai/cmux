@@ -344,7 +344,7 @@ async fn a_prompt_queued_behind_the_ending_turn_is_work_coming() {
     let (release, release_rx) = tokio::sync::oneshot::channel();
     *hub.finish_seam.lock().unwrap() = Some((arrived_tx, release_rx));
     let turn_id = s.turn().unwrap().turn_id;
-    hub.cancel_turn(&s, &turn_id).await;
+    hub.cancel_turn(&s, &turn_id, crate::hub::stop_origin::StopOrigin::Person).await;
     tokio::time::timeout(WAIT, arrived).await.unwrap().unwrap();
     assert!(s.turn().is_none(), "the end took the turn");
     assert!(hub.work_coming(&s.id), "the queued prompt's turn is still coming");

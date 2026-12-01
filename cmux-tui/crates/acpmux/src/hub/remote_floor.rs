@@ -244,6 +244,12 @@ impl Hub {
             "remote_floor_cancel",
             json!({"reason": reason, "turnId": turn.turn_id}),
         );
+        // A policy's stop, not the person's (`stop_origin.rs`).
+        super::stop_origin::record_for(
+            session,
+            &turn.turn_id,
+            super::stop_origin::StopOrigin::Policy,
+        );
         self.cancel_pending_permissions(session);
         if turn.turn_seq == 0 {
             return;

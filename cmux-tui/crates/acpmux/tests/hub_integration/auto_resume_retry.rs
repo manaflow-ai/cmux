@@ -215,7 +215,11 @@ async fn stop_before_a_retrys_turn_starts_prevents_it() {
     let sid = id.clone();
     let retry = tokio::spawn(async move { other.request(RETRY, json!({"sessionId": sid})).await });
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let _ = tokio::time::timeout(Duration::from_secs(2), hub.cancel(&session)).await;
+    let _ = tokio::time::timeout(
+        Duration::from_secs(2),
+        hub.cancel(&session, acpmux::hub::stop_origin::StopOrigin::Person),
+    )
+    .await;
     let e = c.request(RETRY, json!({"sessionId": id})).await.unwrap_err();
     assert!(e.starts_with("retry.busy"), "{e}");
     drop(config);
@@ -251,7 +255,9 @@ async fn a_failed_turn_of_agent_messages_is_continued_not_sent_again() {
             .await;
     }
     // An agent's Stop: a person's would hold the agent messages behind it (`hub/cancel.rs`).
-    hub.cancel(&hub.resolve(&id).unwrap()).await.unwrap();
+    hub.cancel(&hub.resolve(&id).unwrap(), acpmux::hub::stop_origin::StopOrigin::Person)
+        .await
+        .unwrap();
     // The cancelled turn, then the failed turn of both messages.
     until(&hub, &id, |k| turn_results(k) == 2).await;
     for _ in 0..200 {

@@ -79,7 +79,7 @@ async fn a_stop_while_the_retrys_start_runs_ends_that_start() {
     })
     .await;
     let stopped_at = std::time::Instant::now();
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     let answer = tokio::time::timeout(WAIT, run).await.expect("the prompt never ended").unwrap();
     let took = stopped_at.elapsed();
     let e = answer.expect_err("a stopped prompt was answered");
@@ -171,7 +171,7 @@ async fn a_stop_ends_a_retrys_start_after_the_person_took_the_chat() {
     })
     .await;
     let stopped_at = std::time::Instant::now();
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     let answer = tokio::time::timeout(WAIT, run).await.expect("the Stop did not end the start");
     let took = stopped_at.elapsed();
     let e = answer.unwrap().expect_err("a stopped prompt was answered");

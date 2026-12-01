@@ -307,7 +307,7 @@ async fn stop_between_the_failure_and_its_scheduling_still_prevents_the_continua
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(session.turn().is_none(), "the turn never ended: {:?}", kinds(&hub, &id));
-    hub.cancel(&session).await.unwrap();
+    hub.cancel(&session, acpmux::hub::stop_origin::StopOrigin::Person).await.unwrap();
     drop(config);
     let r = turn.await.unwrap();
     assert!(r.unwrap_err().contains("connection refused"));
@@ -340,7 +340,11 @@ async fn stop_right_after_the_continuation_fires_still_prevents_it() {
     // The wait (500 ms, up to 600 with the stagger) ends: the continuation fires and waits on
     // the config.
     tokio::time::sleep(Duration::from_millis(1200)).await;
-    let _ = tokio::time::timeout(Duration::from_secs(2), hub.cancel(&session)).await;
+    let _ = tokio::time::timeout(
+        Duration::from_secs(2),
+        hub.cancel(&session, acpmux::hub::stop_origin::StopOrigin::Person),
+    )
+    .await;
     drop(config);
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(user_messages(&hub, &id).len(), 1, "{:?}", kinds(&hub, &id));

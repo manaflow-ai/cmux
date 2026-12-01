@@ -53,6 +53,7 @@ import type {
   TurnTokenSplit,
   AcpmuxRecap,
 } from "./model";
+import { stoppedByOf } from "./stoppedBy";
 import {
   PROMPT_PENDING_AFTER_MS,
   QUEUED_MESSAGE,
@@ -10790,6 +10791,8 @@ export class AcpmuxDirectClient {
             // acpmux ended a turn whose agent ignored Stop (`hub/cancel.rs`). It reads as any stop; only the
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").
             ...(msg.cancelForced === true ? { stopForced: true as const } : {}),
+            // Who stopped it, when not the person (hub/stop_origin.rs); none reads as the person's.
+            ...stoppedByOf(msg.stoppedBy),
           });
         if (event.kind === "turn_result") this.deferLateSteers(turnId, status);
         this.streamingAssistant = undefined;

@@ -27,7 +27,9 @@ async fn busy(c: &mut TestClient) -> String {
 /// Ends the busy turn with an agent's Stop (`Hub::cancel`), so the agent messages queued behind
 /// it go in next. The person's Stop holds them (`hub/cancel.rs`, `stop.rs`).
 async fn end_busy(hub: &Arc<Hub>, id: &str) {
-    hub.cancel(&hub.resolve(id).unwrap()).await.unwrap();
+    hub.cancel(&hub.resolve(id).unwrap(), acpmux::hub::stop_origin::StopOrigin::Person)
+        .await
+        .unwrap();
 }
 
 /// Sends `params` on `c` and waits until it is queued; returns its request id.

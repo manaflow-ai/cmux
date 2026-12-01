@@ -748,7 +748,8 @@ impl Hub {
                 // other agent's message (`inbox.rs`).
                 if to.turn().is_some_and(|t| t.turn_id == turn_id)
                     && !super::inbox::review_box(&to)
-                    && let Err(e) = hub.cancel(&to).await
+                    && let Err(e) =
+                        hub.cancel(&to, super::stop_origin::StopOrigin::AgentMessage).await
                 {
                     tracing::warn!(session = %to.id, "interrupt: {}", e.message);
                 }

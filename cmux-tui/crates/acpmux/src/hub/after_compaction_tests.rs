@@ -74,7 +74,7 @@ async fn a_prompt_sent_while_compact_compacts_is_queued_after_the_compaction() {
     let second = queued(&hub, &s, "ac-after").await;
     assert_eq!(second.get("afterCompaction"), None, "{second}");
 
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     for task in [compact, next, after] {
         let _ = tokio::time::timeout(WAIT, task).await;
     }
@@ -95,7 +95,7 @@ async fn a_prompt_behind_an_ordinary_turn_is_not_after_a_compaction() {
     let record = queued(&hub, &s, "ac-behind").await;
     assert_eq!(record.get("afterCompaction"), None, "{record}");
     s.compacting.store(false, Ordering::SeqCst);
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     for task in [first, next] {
         let _ = tokio::time::timeout(WAIT, task).await;
     }
@@ -116,7 +116,7 @@ async fn a_prompt_sent_before_compact_announces_its_compaction_is_after_it_too()
     let next = send(&hub, &s, "ac-early-next", "go on");
     let record = queued(&hub, &s, "ac-early-next").await;
     assert_eq!(record["afterCompaction"], json!(true), "{record}");
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     for task in [compact, next] {
         let _ = tokio::time::timeout(WAIT, task).await;
     }

@@ -260,7 +260,12 @@ impl Hub {
         }
         let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"signInRefused": {
             "attempt": attempt, "errorStatus": retry.get("errorStatus"), "error": retry.get("error")}}}});
-        self.force_retry_end(session, answer, "the model API refused the agent's sign-in");
+        self.force_retry_end(
+            session,
+            answer,
+            super::stop_origin::StopOrigin::SignInRefused,
+            "the model API refused the agent's sign-in",
+        );
     }
 
     /// Claude Code retries a model request of an agent whose model never answered (module docs):
@@ -287,12 +292,23 @@ impl Hub {
             "attempt": attempt, "maxRetries": retry.get("maxRetries"),
             "errorStatus": retry.get("errorStatus"), "error": retry.get("error"),
             "cause": retry.get("cause"), "route": route}}}});
-        self.force_retry_end(session, answer, "the agent's model route isn't answering");
+        self.force_retry_end(
+            session,
+            answer,
+            super::stop_origin::StopOrigin::RouteUnanswered,
+            "the agent's model route isn't answering",
+        );
     }
 
     /// Ends `session`'s running turn with `answer` as the stalled end does (module docs), once
     /// per turn: the agent gets the cancel, then the turn ends with that forced answer.
-    fn force_retry_end(&self, session: &Arc<Session>, answer: Value, why: &'static str) {
+    fn force_retry_end(
+        &self,
+        session: &Arc<Session>,
+        answer: Value,
+        origin: super::stop_origin::StopOrigin,
+        why: &'static str,
+    ) {
         // Read first, after the tap counted this retry's line (`heard_now`) and before the turn
         // and its marker: a new agent for the turn (a failover keeps its id), or the model
         // answering, at any point after it moves it, and the end is not carried out
@@ -313,6 +329,7 @@ impl Hub {
             *scheduled = Some(turn.turn_id.clone());
         }
         tracing::warn!(session = %session.id, turn = %turn.turn_id, why, "ending the turn instead of waiting out the agent's retries");
+        super::stop_origin::record_for(session, &turn.turn_id, origin);
         let session = session.clone();
         let turn_id = turn.turn_id;
         // Off the tap, as the stalled end: the agent of this very turn gets the cancel (bounded),

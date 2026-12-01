@@ -337,6 +337,12 @@ impl Hub {
             // Both only while nothing moved its count since (`stalled_gen`): no sign of its
             // model, no new agent (a failover keeps the turn id but starts the count again), no
             // other turn.
+            // The watchdog's stop, not the person's (`stop_origin.rs`).
+            super::stop_origin::record_for(
+                &session,
+                &turn.turn_id,
+                super::stop_origin::StopOrigin::Stalled,
+            );
             let session = session.clone();
             let turn_id = turn.turn_id;
             tokio::spawn(async move {

@@ -160,7 +160,7 @@ async fn resume_of_a_running_sub_session_is_busy_and_queues_nothing() {
     let e = hub.retry(&child, None, by_person()).await.unwrap_err();
     assert_eq!(e.data.as_ref().unwrap()["reason"], "retry.busy", "{e:?}");
     assert!(child.queue().is_empty(), "nothing queued");
-    hub.cancel(&child).await.unwrap();
+    hub.cancel(&child, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     let _ = again.await;
     hub.shutdown_all().await;
 }
@@ -194,7 +194,7 @@ async fn a_parents_stop_never_stops_its_sub_sessions() {
     assert_eq!(child.turn().map(|t| t.turn_id), Some(child_turn), "the child's turn runs on");
     assert_eq!(last_status(&child), None, "the child's turn never ended");
 
-    hub.cancel(&child).await.unwrap();
+    hub.cancel(&child, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     let _ = child_running.await;
     hub.shutdown_all().await;
 }

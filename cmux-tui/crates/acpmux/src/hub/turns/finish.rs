@@ -430,6 +430,13 @@ impl Hub {
                         if v.pointer("/_meta/acpmux/cancelForced") == Some(&Value::Bool(true)) {
                             o.insert("cancelForced".into(), Value::Bool(true));
                         }
+                        // Who stopped it: clients say "You stopped" only for the person
+                        // (`stop_origin.rs`).
+                        if let Some(origin) =
+                            crate::hub::stop_origin::ended(session, turn_id, stopped)
+                        {
+                            o.insert("stoppedBy".into(), origin.json());
+                        }
                         o.extend(usage);
                         // Context surgery's counters (`surgery.rs`).
                         o.extend(super::surgery::turn_fields(&session.id));
@@ -521,6 +528,11 @@ impl Hub {
                         }
                         if let Some(to) = carried_to() {
                             o.insert("carriedTo".into(), to);
+                        }
+                        // Who ended it, when something stopped it (`stop_origin.rs`).
+                        if let Some(origin) = crate::hub::stop_origin::ended(session, turn_id, true)
+                        {
+                            o.insert("stoppedBy".into(), origin.json());
                         }
                         // Ended by acpmux, not the agent (`stalled_turn.rs`).
                         if let Some(data) = e.data.as_ref().filter(|d| d["detail"] == "stalled") {

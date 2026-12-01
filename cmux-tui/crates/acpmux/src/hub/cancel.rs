@@ -153,7 +153,9 @@ impl Hub {
         if turn.is_some() || session.queued() > 0 {
             self.hold_agent_messages(session, turn.as_deref().unwrap_or_default());
         }
-        self.cancel(session).await
+        // The person stopped it: no note that someone else did is owed any more.
+        super::stop_origin::clear_owed(session);
+        self.cancel(session, super::stop_origin::StopOrigin::Person).await
     }
 
     /// Holds the other agents' messages queued now, and those that come until the hold ends: the
@@ -199,7 +201,12 @@ impl Hub {
             first
         };
         if first {
-            self.append(session, "mux", "stopping", json!({"turnId": turn.turn_id}));
+            let mut record = json!({"turnId": turn.turn_id});
+            // Who stops it (`stop_origin.rs`), so a pane says so while it reads `stopping`.
+            if let Some(origin) = super::stop_origin::of(session, &turn.turn_id) {
+                record.set("stoppedBy", origin.json());
+            }
+            self.append(session, "mux", "stopping", record);
         }
         first
     }
@@ -424,7 +431,15 @@ impl Hub {
         }
     }
 
-    pub async fn cancel(self: &Arc<Self>, session: &Arc<Session>) -> Result<(), RpcError> {
+    /// Stops the running turn. `origin` says who stops it (`stop_origin.rs`): only
+    /// [`StopOrigin::Person`](super::stop_origin::StopOrigin::Person) reads as the person's Stop,
+    /// and every other caller names its own.
+    pub async fn cancel(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        origin: super::stop_origin::StopOrigin,
+    ) -> Result<(), RpcError> {
+        super::stop_origin::record(session, origin);
         // A chat a cmux terminal drives stops that terminal's turn (`terminal_input.rs`).
         if let Some(stopped) = self.stop_in_terminal(session).await {
             return stopped;
