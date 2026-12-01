@@ -28,14 +28,19 @@ check() { # DIR STAMP
 IFS=, read -ra list <<<"$refs"
 for ref in "${list[@]}"; do
   sha="$(git rev-parse "$ref^{commit}")"
-  dir="$work/tree-${sha:0:12}"
-  git worktree add -q --detach "$dir" "$sha"
-  check "$dir" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | tail -n 2
+  # HEAD is measured in place: a fresh worktree has no ghostty-next submodule checkout, which the build reads.
+  if [ "$sha" = "$(git rev-parse HEAD)" ]; then dir="$root"; else
+    dir="$work/tree-${sha:0:12}"
+    git worktree add -q --detach "$dir" "$sha"
+    git -C "$dir" submodule update -q --init ghostty-next
+  fi
+  if ! warm="$(check "$dir" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"; then echo "$warm" | tail -n 60 >&2; exit 1; fi
+  echo "$warm" | tail -n 1
   start="$(date +%s%N)"
-  out="$(check "$dir" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)"
+  out="$(check "$dir" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb || true)"
   wall_ms=$(( ($(date +%s%N) - start) / 1000000 ))
-  echo "$out" | grep -E '^error' && exit 1
+  if echo "$out" | grep -qE '^error'; then echo "$out" | tail -n 60 >&2; exit 1; fi
   crates="$(echo "$out" | sed -nE 's/^ *(Checking|Compiling) ([^ ]+) .*/\2/p' | paste -sd, -)"
   printf 'STAMP-RECOMPILE ref=%s wall_s=%d.%03d crates=%s\n' "$sha" $((wall_ms/1000)) $((wall_ms%1000)) "${crates:-none}"
-  git worktree remove --force "$dir"
+  [ "$dir" = "$root" ] || git worktree remove --force "$dir"
 done
