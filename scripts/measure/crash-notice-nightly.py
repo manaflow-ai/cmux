@@ -34,6 +34,11 @@ ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = "com.cmuxterm.app.nightly"
 LOGS = Path.home() / "Library/Logs/cmux-next"
 NOTICE = "restarted after a problem"
+# How long one launch may take to answer `app identify` with its own private app path. 90 s failed on the shared
+# Mac pool (run 46595079959, 2026-12-01 07:02Z: "did not identify its private app path within 90 seconds", the
+# first launch of a freshly copied app on a loaded host); the Gatekeeper assessment
+# now runs before it (fetch), and each launch records how long it took (launch_seconds) so the bound follows data.
+LAUNCH_SECONDS = 180
 
 
 def module(name, path):
@@ -74,13 +79,16 @@ def fetch(work: Path) -> tuple[Path, dict]:
     selected["commit"] = meta.get("CMUXCommit")
     selected["version"] = meta.get("CFBundleShortVersionString")
     run(["codesign", "--verify", "--deep", "--strict", str(app)])
+    # The first exec of a freshly copied app waits on syspolicyd's Gatekeeper assessment (and its malware scan);
+    # done here, as accounts-nightly-launch.py does, that wait is cached and stays out of the launch bound.
+    run(["spctl", "-a", "--type", "execute", str(app)], timeout=300)
     return app, selected
 
 
 class Launch:
     """One launch of `app` in the shared private state root; `pid` once its socket answers."""
 
-    def __init__(self, app: Path, work: Path, env: dict):
+    def __init__(self, app: Path, work: Path, env: dict, phase: str = "launch"):
         self.app, self.cli = app, str(app / "Contents/Resources/bin/cmux")
         socket = str(work / "control.sock")
         self.values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(work / "state"),
@@ -93,17 +101,23 @@ class Launch:
         self.launcher = subprocess.Popen(command + [str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.started = dt.datetime.now(dt.timezone.utc)
         self.pid = None
-        deadline = time.monotonic() + 90
+        began = time.monotonic()
+        deadline = began + LAUNCH_SECONDS
+        identity: dict = {}
         while time.monotonic() < deadline and self.pid is None:
             if self.launcher.poll() is not None:
-                raise RuntimeError("NIGHTLY exited before its private socket was ready")
+                raise RuntimeError(f"{phase}: NIGHTLY exited before its private socket was ready")
             identity = self.identify()
             if identity.get("app_bundle_path") == str(app) and isinstance(identity.get("pid"), int):
                 self.pid = identity["pid"]
             else:
                 time.sleep(1)
+        self.seconds = round(time.monotonic() - began, 1)
         if self.pid is None:
-            raise RuntimeError("NIGHTLY did not identify its private app path within 90 seconds")
+            # Name what answered: nothing (still starting) or another path (not our copy), so a red says which.
+            seen = identity.get("app_bundle_path") if identity else None
+            answered = f"it answered with {seen!r}" if seen else "its socket never answered"
+            raise RuntimeError(f"{phase}: NIGHTLY did not identify its private app path within {LAUNCH_SECONDS} seconds; {answered}")
 
     def identify(self) -> dict:
         try:
@@ -225,12 +239,14 @@ def main() -> int:
         result.update(build=selected["build"], version=selected.get("version"), commit=selected.get("commit"))
         env = module("app_launch_env", ROOT / "scripts/cmux-next/app_launch_env.py").launch_env(os.environ)
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
-        first = Launch(app, work, env)
+        first = Launch(app, work, env, "first launch")
+        result["launch_seconds"] = {"first": first.seconds}
         time.sleep(8)  # past the quick-exit window, so the crash reads as a crash and not a launch failure
         crashed_at = time.time()
         if not first.end(signal.SIGSEGV):
             raise RuntimeError("the crashed NIGHTLY did not end within 60 s")
-        second = Launch(app, work, env)
+        second = Launch(app, work, env, "relaunch")
+        result["launch_seconds"]["relaunch"] = second.seconds
         deadline = time.monotonic() + 45
         seen = None
         while time.monotonic() < deadline:
