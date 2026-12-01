@@ -5929,7 +5929,7 @@ jobs:
           CMUX_GITHUB_GIT_TOKEN: ${{ github.token }}
         run: |
           derived_data="$(scripts/cmux-next/release-derived-data-path.sh release-compile Release)"
-          [[ "$CMUX_NEXT_RUNNER" == glaeda-* ]] || export CMUX_NEXT_RELEASE_FLEET_CAS=off
+          [[ "$CMUX_NEXT_RUNNER" == glaeda-* || "$CMUX_NEXT_RUNNER" == mac-* ]] || export CMUX_NEXT_RELEASE_FLEET_CAS=off
           scripts/cmux-next/release-compile-fleet-cas.sh "$derived_data"
 
       # Why: 2026-11-24-release-compile-2.md, note-290

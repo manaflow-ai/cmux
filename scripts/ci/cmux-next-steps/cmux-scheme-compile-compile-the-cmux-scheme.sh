@@ -4,7 +4,7 @@
 # the step's env: still sets every input, and the step runs it with `bash -e` as GitHub's default `bash -e {0}`
 # ran the inline block.
 set -euo pipefail
-if [[ "$CMUX_NEXT_RUNNER" == glaeda-* ]]; then
+if [[ "$CMUX_NEXT_RUNNER" == glaeda-* || "$CMUX_NEXT_RUNNER" == mac-* ]]; then
   derived_data="$HOME/Library/Caches/cmux-next-ci/cmux-scheme/${RUNNER_NAME:-runner}"
   # Why: note-487
   if [[ -d "$derived_data" ]] && (( $(du -sg "$derived_data" | cut -f1) > 12 )); then

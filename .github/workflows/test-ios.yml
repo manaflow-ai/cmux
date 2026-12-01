@@ -333,10 +333,17 @@ jobs:
           if [ -n "$NEXT_LANE" ]; then
             label="$(printf '%s\n' "$route" | sed -n 's/^label=//p' | tail -n1)"
             case "$label" in
-              glaeda-*)
+              glaeda-*|mac-std|mac-light)
                 {
                   echo "retry_label=$label"
                   printf 'retry_runs_on=["%s","glaeda-ios-sim"]\n' "$label"
+                } | tee -a "$GITHUB_OUTPUT"
+                ;;
+              # mac-sim is the version-free label of the simulator minis themselves: it stands alone.
+              mac-sim)
+                {
+                  echo "retry_label=$label"
+                  printf 'retry_runs_on=["%s"]\n' "$label"
                 } | tee -a "$GITHUB_OUTPUT"
                 ;;
               *)

@@ -217,7 +217,7 @@ jobs:
               --pr-xcode-app "$PR_XCODE_APP")" || label=""
           fi
           case "$label" in
-            glaeda-*)
+            glaeda-*|mac-std|mac-light|mac-gui)
               echo "run=true" >> "$GITHUB_OUTPUT"
               echo "runner=$label" >> "$GITHUB_OUTPUT"
               echo "An owned Mac is free ($label); the build and bench take the picked runner." ;;

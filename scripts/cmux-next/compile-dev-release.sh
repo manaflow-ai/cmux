@@ -100,11 +100,11 @@ host_setup() {
   build_root="$src"
 }
 
-if [[ "${CMUX_NEXT_RUNNER:-}" != glaeda-* && "${CMUX_NEXT_DEV_VM_CACHE:-0}" == 1 && "${CMUX_NEXT_COMPILATION_CACHE:-0}" == 1 ]]; then
+if [[ "${CMUX_NEXT_RUNNER:-}" != glaeda-* && "${CMUX_NEXT_RUNNER:-}" != mac-* && "${CMUX_NEXT_DEV_VM_CACHE:-0}" == 1 && "${CMUX_NEXT_COMPILATION_CACHE:-0}" == 1 ]]; then
   # A Blacksmith VM whose cache the workflow restored from actions/cache (dev-vm-cas-key.sh): it
   # builds from the checkout into RUNNER_TEMP, the same paths on every VM, so the cache replays.
   mode=vm
-elif [[ "${CMUX_NEXT_RUNNER:-}" != glaeda-* ]]; then
+elif [[ "${CMUX_NEXT_RUNNER:-}" != glaeda-* && "${CMUX_NEXT_RUNNER:-}" != mac-* ]]; then
   reason="not a mini"
 elif [[ "${CMUX_NEXT_COMPILATION_CACHE:-0}" != 1 ]]; then
   reason="compilation cache off"
