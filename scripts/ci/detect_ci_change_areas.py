@@ -336,10 +336,208 @@ class _helper_walk_scope:
         if not self._outer:
             _naming_cache = None
             _walk_deadline = None
+            _name_indexes.pop(None, None)
+            _scope_index_keys.clear()
 
 
 def _helper_walk_out_of_time() -> bool:
     return _walk_deadline is not None and time.monotonic() > _walk_deadline
+
+
+def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedProcess]:
+    """`git grep -I -l -F` for `tokens` over the tree, stopped at the walk's deadline.
+
+    The deadline was checked only between searches, so one search started just before it ran on:
+    with 31 other workers reading the tree, a search takes 50-100 s, and the walk answered at
+    300 s against a 150 s budget. None when the search fails or the deadline stops it, which the
+    walk reads as "could not search" and answers every area, as it did past the deadline before.
+    """
+    command = ["git", "-C", str(root), "grep", "-I", "-l", "-F"]
+    for token in tokens:
+        command += ["-e", token]
+    timeout = None if _walk_deadline is None else max(0.0, _walk_deadline - time.monotonic())
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None
+    return result if result.returncode in (0, 1) else None
+
+
+# A name index, built once per tree, answers every token of a walk from memory: one read of the tree,
+# split over the machine's cores, instead of one `git grep` per walk level. Each `git grep` reads all
+# ~81,500 tracked files (1.5 GB); alone that is 2-6 s, but under the 32-worker router suite one took
+# 50-100 s, and the routing test's ~17 of them sat at the 150 s budget (191-242 s, red in 2 of 3
+# runs, 2026-12-01). The index holds, per name that a tracked path is made of, the text files that
+# name it as a whole word; a token's files are those holding every name its path is made of, each then
+# checked as `git grep -F` plus the whole-name rule check it, so the answer is the same. A clean
+# worktree keeps its index for the process (the same HEAD tree, the same files); a dirty one for one
+# classification. A tree under NAME_INDEX_MIN_FILES, or a sparse one, greps as before.
+NAME_INDEX_MIN_FILES = 5000
+_NAME_BYTES = bytes(c if chr(c).isascii() and (chr(c).isalnum() or chr(c) in "_-") else 32 for c in range(256))
+
+
+@dataclass
+class _NameIndex:
+    paths: list[str]
+    names: frozenset[bytes]
+    files: dict[bytes, list[int]]
+
+
+# Keyed by (root, HEAD tree) for a clean worktree; None holds the current classification's dirty-tree indexes.
+_name_indexes: dict[object, dict[str, Optional[_NameIndex]]] = {}
+
+
+def _index_part(paths: list[str], first: int, step: int, names: frozenset[bytes], root: str) -> dict[bytes, list[int]]:
+    files: dict[bytes, list[int]] = {}
+    for number in range(first, len(paths), step):
+        try:
+            with open(os.path.join(root, paths[number]), "rb") as handle:
+                data = handle.read()
+        except OSError:
+            continue
+        if b"\0" in data[:8000]:  # git grep -I's binary rule
+            continue
+        for name in names.intersection(data.translate(_NAME_BYTES).split()):
+            files.setdefault(name, []).append(number)
+    return files
+
+
+def _build_name_index(root: str) -> Optional[_NameIndex]:
+    """Every tracked regular file the worktree's `git grep` reads, indexed by the path names it holds.
+    None when the tree is small, a part fails or the walk's deadline passes: the walk greps instead.
+    The parts are plain forks, not multiprocessing children: the router test suite runs in daemonic
+    Pool workers, which multiprocessing forbids to have children."""
+    import pickle
+    import select
+
+    sparse = subprocess.run(["git", "-C", root, "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True)
+    if sparse.stdout.strip() == "true":
+        return None
+    listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "-s", "-t"], capture_output=True)
+    if listed.returncode != 0 or not hasattr(os, "fork"):
+        return None
+    paths = []
+    for entry in listed.stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, _, path = entry.partition(b"\t")
+        tag, mode = meta.split(b" ")[:2]
+        if tag == b"S":
+            # `git grep` reads a skip-worktree entry from its blob, which the index does not: a sparse
+            # tree (ci.yml's `changes` job, even widened) greps as before.
+            return None
+        if mode in (b"100644", b"100755"):  # links and submodules are not read, as by `git grep`
+            paths.append(path.decode("utf-8", errors="surrogateescape"))
+    if len(paths) < NAME_INDEX_MIN_FILES:
+        return None
+    names = frozenset("\n".join(paths).encode("utf-8", errors="surrogateescape").translate(_NAME_BYTES).split())
+    step = max(1, min(16, os.cpu_count() or 1))
+    parts: dict[int, tuple[int, bytearray]] = {}
+    try:
+        for first in range(step):
+            read_end, write_end = os.pipe()
+            pid = os.fork()
+            if pid == 0:
+                code = 1
+                try:
+                    os.close(read_end)
+                    with os.fdopen(write_end, "wb") as out:
+                        pickle.dump(_index_part(paths, first, step, names, root), out, protocol=pickle.HIGHEST_PROTOCOL)
+                    code = 0
+                finally:
+                    os._exit(code)
+            os.close(write_end)
+            parts[read_end] = (pid, bytearray())
+        waiting = select.poll()
+        for end in parts:
+            waiting.register(end, select.POLLIN | select.POLLHUP)
+        open_ends = set(parts)
+        while open_ends:
+            left = None if _walk_deadline is None else _walk_deadline - time.monotonic()
+            if left is not None and left <= 0:
+                return None
+            ready = waiting.poll(None if left is None else max(1, int(left * 1000)))
+            if not ready:
+                return None
+            for end, _ in ready:
+                chunk = os.read(end, 1 << 20)
+                if chunk:
+                    parts[end][1].extend(chunk)
+                else:
+                    waiting.unregister(end)
+                    open_ends.discard(end)
+        files: dict[bytes, list[int]] = {}
+        for end, (pid, data) in parts.items():
+            _, status = os.waitpid(pid, 0)
+            parts[end] = (0, data)
+            if status != 0:
+                return None
+            for name, numbers in pickle.loads(bytes(data)).items():
+                files.setdefault(name, []).extend(numbers)
+        for numbers in files.values():
+            numbers.sort()
+        return _NameIndex(paths, names, files)
+    except (OSError, EOFError, ValueError, pickle.UnpicklingError):
+        return None
+    finally:
+        for end, (pid, _) in parts.items():
+            try:
+                os.close(end)
+            except OSError:
+                pass
+            if pid:
+                try:
+                    os.kill(pid, 9)
+                    os.waitpid(pid, 0)
+                except (OSError, ChildProcessError):
+                    pass
+
+
+_scope_index_keys: dict[str, object] = {}
+
+
+def _name_index(root: str) -> Optional[_NameIndex]:
+    """The tree's name index, inside a classification only. Whether the worktree is clean is read once
+    a classification: the tree does not change under one."""
+    if _naming_cache is None:
+        return None
+    if root not in _scope_index_keys:
+        try:
+            status = subprocess.run(["git", "-C", root, "status", "--porcelain", "--untracked-files=no"],
+                                    capture_output=True, text=True)
+            tree = subprocess.run(["git", "-C", root, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True)
+            clean = status.returncode == 0 and not status.stdout.strip() and tree.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            clean = False
+        _scope_index_keys[root] = (root, tree.stdout.strip()) if clean else None
+    held = _name_indexes.setdefault(_scope_index_keys[root], {})
+    if root not in held:
+        held[root] = _build_name_index(root)
+    return held[root]
+
+
+_NOT_INDEXED = object()
+
+
+def _indexed_naming(root: Path, token: str):
+    """The files naming `token`, from the tree's name index, or _NOT_INDEXED to search the tree."""
+    index = _name_index(str(root))
+    names = token.encode("utf-8", errors="surrogateescape").translate(_NAME_BYTES).split()
+    if index is None or not names or any(name not in index.names for name in names):
+        return _NOT_INDEXED
+    holders = sorted((index.files.get(name, []) for name in names), key=len)
+    candidates = set(holders[0]).intersection(*holders[1:])
+    needle = token.encode("utf-8", errors="surrogateescape")
+    whole_name = _whole_name(token)
+    named = []
+    for number in sorted(candidates):
+        try:
+            data = (root / index.paths[number]).read_bytes()
+        except OSError:
+            return None
+        if needle in data and whole_name.search(data.decode("utf-8", errors="replace")):
+            named.append(index.paths[number])
+    return named
 
 
 def _files_naming(root: Path, token: str) -> Optional[list[str]]:
@@ -357,17 +555,57 @@ def _files_naming(root: Path, token: str) -> Optional[list[str]]:
     return named
 
 
+def _prefetch_naming(root: Path, tokens: Iterable[str]) -> None:
+    """Fills the classification's cache for every token in `tokens` it lacks with one `git grep`.
+
+    One whole-tree `git grep` costs the same for one `-e` as for forty: it reads every tracked file
+    either way, and that read is the cost (3.4 s a token alone on a lane VM, 108 s with 31 others
+    running, 2026-11-30, which made the 32-worker test run pass the walk's budget). The batch's hits
+    map back to tokens by each file's bytes, as `git grep -F -e TOKEN` alone matches, then by the same
+    whole-name rule, so every token gets the answer _files_naming_uncached() would give. A failed
+    search or read fills nothing, and each token then searches alone, as before. Outside a
+    classification (no cache) it does nothing.
+    """
+    if _naming_cache is None:
+        return
+    todo = sorted({token for token in tokens if token and (str(root), token) not in _naming_cache})
+    if len(todo) < 2 or not _tree_is_complete(str(root)) or _name_index(str(root)) is not None:
+        return
+    result = _grep_tree(root, todo)
+    if result is None:
+        return
+    hits: dict[str, list[str]] = {token: [] for token in todo}
+    for candidate in result.stdout.splitlines():
+        try:
+            data = (root / candidate).read_bytes()
+        except OSError:
+            return
+        matched = [token for token in todo if token.encode("utf-8") in data]
+        if not matched:
+            continue
+        text = data.decode("utf-8", errors="replace")
+        for token in matched:
+            if _whole_name(token).search(text):
+                hits[token].append(candidate)
+    for token in todo:
+        _naming_cache[(str(root), token)] = hits[token]
+
+
+def _whole_name(token: str) -> "re.Pattern[str]":
+    return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+
+
 def _files_naming_uncached(root: Path, token: str) -> Optional[list[str]]:
     if not _tree_is_complete(str(root)):
         return None
-    result = subprocess.run(
-        # -I: a binary file (an image, an archive) names no helper.
-        ["git", "-C", str(root), "grep", "-I", "-l", "-F", "-e", token],
-        capture_output=True, text=True,
-    )
-    if result.returncode not in (0, 1):
+    indexed = _indexed_naming(root, token)
+    if indexed is not _NOT_INDEXED:
+        return indexed
+    # -I: a binary file (an image, an archive) names no helper.
+    result = _grep_tree(root, [token])
+    if result is None:
         return None
-    whole_name = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+    whole_name = _whole_name(token)
     named = []
     for candidate in result.stdout.splitlines():
         try:
@@ -977,6 +1215,8 @@ def ci_helper_areas(
         visited_tokens.add(token)
         if _helper_walk_out_of_time():
             return every_area(f"the helper walk passed its {_helper_walk_budget_s():g} s budget ({HELPER_WALK_BUDGET_ENV})")
+        # The tokens still waiting are searched with this one: one tree read, not one each.
+        _prefetch_naming(root, [token, *tokens])
         referrers = _files_naming(root, token)
         if referrers is None:
             return every_area(f"could not search for {token}")
@@ -1042,6 +1282,7 @@ def ci_helper_areas(
                     tokens.append(Path(referrer).stem)
                     continue
                 if is_unrouted_test(referrer, test_references):
+                    _prefetch_naming(root, [referrer, *tokens])
                     runners = _files_naming(root, referrer)
                     if runners is None:
                         return every_area(f"could not search for {referrer}")
@@ -2007,6 +2248,13 @@ def _classify_paths(paths, *, ci_workflow_areas, macos_workflow_areas, test_regi
                     macos, web, agent_session_web, release_build, swift_package_candidates,
                     test_references, helper_root, macos_ios_packages) -> ChangeAreas:
     """classify_files()'s per-path loop, inside one helper-walk scope."""
+    paths = list(paths)
+    # Every script the walk may start from is searched in one tree read before the loop (cmux#62625's
+    # 110 scripts were 110 reads); a stem no walk asks for costs nothing more than that read.
+    _prefetch_naming(helper_root, [
+        Path(path).stem for path in map(normalize_path, paths)
+        if path and (is_walkable_script(path) or is_unowned_ci_helper(path))
+    ])
     for raw_path in paths:
         path = normalize_path(raw_path)
         if not path:
