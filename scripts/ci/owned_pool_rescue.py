@@ -582,6 +582,8 @@ SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/accounts-nightly-probe.yml",
     # feat-cmux-next only; its build job takes the pool picker job route's output (cmux#55612).
     ".github/workflows/ios-sim-linux-build.yml",
+    # feat-cmux-next only (cmux#45778); its stress job takes the pool picker route's output.
+    ".github/workflows/cmux-next-ios-pagedlist-stress.yml",
     ".github/workflows/macos-cross-parity.yml",
     ".github/workflows/relay-tls.yml",
     ".github/workflows/remote-daemon.yml",
