@@ -191,7 +191,10 @@
           "name": "--cmux-dialog-padding",
           "kind": "length",
           "for": "a dialog's padding, the same on every side (a dialog that sets its own --ui-dialog-padding keeps it)",
-          "reads": [{ "selector": ".ui-dialog.ui-glass", "property": "--ui-dialog-padding", "fallback": "var(--role-dialog-inset)" }]
+          "reads": [
+            { "selector": ".ui-dialog.ui-glass", "property": "--ui-dialog-padding", "fallback": "var(--role-dialog-inset)" },
+            { "selector": ".ui-dialog.ui-glass[data-dialog-corner=\"native\"]", "property": "--ui-dialog-padding", "fallback": "var(--ds-space-4)" }
+          ]
         },
         {
           "name": "--cmux-dialog-radius",
