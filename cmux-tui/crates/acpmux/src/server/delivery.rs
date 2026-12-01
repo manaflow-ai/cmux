@@ -291,6 +291,35 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                     session_patch::forget(conn, &qualified);
                     return;
                 }
+                // A hub machine's row is not in this connection's list when it could open none
+                // (`mesh_read.rs` `list_reach`): neither is its change.
+                if !attached
+                    && !super::mesh_relay::read::list_reach(conn).hub
+                    && hub.mesh_book_has_host(&remote.peer)
+                {
+                    return;
+                }
+                // A purge names the row that went, nothing more, as this daemon's own purges do
+                // (below): the whole row went to every watcher with each one, about 4.6 KB, 600 a
+                // minute on a Mac linked to 124 machines (2026-11-30), and every client reads only
+                // its id. The row's id, its qualified id and its peer: what a client keys it by.
+                if rec.kind == "purged" {
+                    session_patch::forget(conn, &qualified);
+                    let session = json!({"sessionId": sid, "qualifiedSessionId": qualified, "peer": remote.peer});
+                    let row = if attached {
+                        outbound::Row::None
+                    } else {
+                        outbound::Row::Latest(row_key())
+                    };
+                    conn.send_row(
+                        &Message::notification(
+                            method::MUX_SESSION_CHANGED,
+                            json!({"sessionId": sid, "qualifiedSessionId": qualified, "session": session, "kind": rec.kind, "recordKind": rec.kind, "seq": rec.seq, "peer": remote.peer, "listSeq": ev.list_seq}),
+                        ),
+                        row,
+                    );
+                    return;
+                }
                 let lean = conn.omit_time_breakdown.load(Ordering::SeqCst);
                 let session = ev
                     .row
@@ -305,9 +334,7 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                         Some(session)
                     })
                     .unwrap_or_default();
-                if rec.kind == "purged" {
-                    session_patch::forget(conn, &qualified);
-                } else if session.is_object() {
+                if session.is_object() {
                     let notice = json!({"sessionId": sid, "qualifiedSessionId": qualified, "kind": rec.kind, "recordKind": rec.kind, "seq": rec.seq, "peer": remote.peer, "listSeq": ev.list_seq});
                     if session_patch::send_row(conn, &qualified, tools, &session, notice) {
                         return;
@@ -430,3 +457,7 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         ask_pending();
     }
 }
+
+#[cfg(test)]
+#[path = "remote_purge_row_tests.rs"]
+mod remote_purge_row_tests;
