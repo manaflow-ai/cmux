@@ -703,7 +703,7 @@ archive_build() {
 }
 # Bounded, like the xcframework build above (2026-12-01, Leo: "TestFlight should be 8 minutes if it isn't it means
 # our optimizations haven't landed"). "xcodebuild archive" takes 3-6 min, but in run 46581962749 it sat 35 min on
-# ultra1-cv2 with no output until the step's 40 min limit, and the builder's one-run concurrency group held the next
+# a fleet Mac with no output until the step's 40 min limit, and the builder's one-run concurrency group held the next
 # dispatch (46585916372) 13.3 min before any of its jobs started. Past the bound the archive is stopped (its own
 # process group, so xcodebuild's compilers die with it) and fails with status 124: on the fleet cache that is a
 # failure lib/fleet-cache-fallback.sh retries once on the local cache, so a hung fleet CAS still ships.

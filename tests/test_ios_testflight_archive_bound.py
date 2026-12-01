@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A hung "xcodebuild archive" must stop at its bound, not hold the builder queue.
 
-Run 46581962749 (2026-12-01): "xcodebuild archive" sat 35 min on ultra1-cv2 with
+Run 46581962749 (2026-12-01): "xcodebuild archive" sat 35 min on a fleet Mac with
 no output until the Archive step's 40 min limit, and ios-internal-nightly.yml's
 one-run concurrency group held the next dispatch (46585916372) 13.3 min before any
 of its jobs started. testflight-build.sh now runs the archive under
