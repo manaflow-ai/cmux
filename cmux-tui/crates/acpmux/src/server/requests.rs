@@ -5,6 +5,8 @@ use super::*;
 use crate::heap_future::heap;
 use crate::no_panic::{JsonExt, LockExt};
 
+mod agent_credentials;
+use agent_credentials::agent_credentials_update;
 mod brief_start;
 mod briefs;
 pub(super) mod cancel_refused;
@@ -2151,6 +2153,18 @@ async fn dispatch_method(
                             .flatten()
                     });
             let mut on_accepted = Some(composer::on_accepted(hub, conn, &s, &params)?);
+            // This page opted in, and the daemon proved its sender is the local person.
+            // An agent cannot turn its message into an ask by supplying the experiment flag.
+            if mux_meta(&params).and_then(|m| m.get("askLedger")).and_then(Value::as_bool)
+                == Some(true)
+                && person_asks(conn)
+                && !conn.agent_side()
+                && !conn.is_trigger()
+                && provenance.is_none()
+                && agent.is_none()
+            {
+                on_accepted = hub.capture_ask_on_accept(&s, &sent_text, on_accepted);
+            }
             // A key replaces its sender's queued prompts (`supersede.rs`), which knows agents and
             // the owner only: a person's prompt neither replaces nor is replaced.
             let supersede = crate::hub::supersede_key(&params)?.filter(|_| !person_message);
@@ -4518,70 +4532,6 @@ async fn bounded_preparation<T>(
         return Err(stopped());
     }
     result
-}
-
-/// `agent/credentials.update {sessionId, env}` (`hub/credentials.rs`): this socket's, never an
-/// agent's own connection; the session by its exact id on this daemon.
-async fn agent_credentials_update(
-    hub: &Arc<Hub>,
-    conn: &Arc<Conn>,
-    params: &Value,
-) -> Result<Value, RpcError> {
-    crate::agent_credentials::admit(conn.origin == Origin::Local, conn.caller())?;
-    if let Some(bindings) = params.get("withdrawBindings") {
-        let invalid =
-            || RpcError::invalid_params("withdrawBindings takes scoped connection bindings only");
-        if params.as_object().is_none_or(|params| params.len() != 1) {
-            return Err(invalid());
-        }
-        let bindings =
-            bindings.as_array().filter(|bindings| !bindings.is_empty()).ok_or_else(invalid)?;
-        let bindings = bindings
-            .iter()
-            .map(|binding| {
-                binding
-                    .as_str()
-                    .filter(|binding| {
-                        binding.contains(':') && crate::agent_credentials::valid_connection(binding)
-                    })
-                    .ok_or_else(invalid)
-            })
-            .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
-        return hub.withdraw_credential_bindings(&bindings).await;
-    }
-    let id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
-    if params.as_object().is_some_and(|o| {
-        o.keys().any(|k| !matches!(k.as_str(), "sessionId" | "env" | "endpoint" | "legacyRefresh"))
-    }) {
-        return Err(RpcError::invalid_params(
-            "agent/credentials.update takes sessionId, env, and endpoint",
-        ));
-    }
-    let legacy_refresh = params["legacyRefresh"] == true;
-    if params.get("legacyRefresh").is_some()
-        && (!legacy_refresh || params.get("endpoint").is_some() || params.get("env").is_none())
-    {
-        return Err(RpcError::invalid_params(
-            "agent/credentials.update takes sessionId, env, and endpoint",
-        ));
-    }
-    let Some(env) = params.get("env") else {
-        return hub.credential_status(id).await;
-    };
-    if !legacy_refresh && env.as_object().is_some_and(|env| env.is_empty()) {
-        return hub.revoke_credential(id).await;
-    }
-    let mut wire = json!({"env": env});
-    if let Some(endpoint) = params.get("endpoint") {
-        wire["endpoint"] = endpoint.clone();
-    }
-    let credential = crate::agent_credentials::AgentCredential::parse(&wire)?;
-    credential.check_launch_destination()?;
-    hub.update_credential(id, credential, legacy_refresh).await
 }
 
 /// A request forwarded to a peer failed: what was forwarded and why, keeping the peer's
