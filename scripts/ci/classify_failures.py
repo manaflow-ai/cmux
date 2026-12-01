@@ -1301,9 +1301,8 @@ def bare_report(run: Mapping) -> dict:
 def gate(gh: GitHub | None, run: Mapping) -> tuple[bool, str]:
     """Whether `act` could write anything for this run, read on the job's own GITHUB_TOKEN: no App key, so the
     gate job runs on the warm Linux pool and `attribute` (which holds the cmux-bot key and so runs on a one-job
-    secret JIT VM) is started only when it could. About 5,700 attribute jobs ran in the 24 h to 2026-12-01 03Z,
-    and 35 of 40 sampled said "skipped: nothing reported on this pull request": a green run into NEXT_BASE whose
-    pull request has no comment of this bot's (act()'s reports_only_where_commented branch, green_next_report()).
+    secret JIT VM) is started only when it could. Most sampled attribute runs said "skipped: nothing reported on
+    this pull request": a green run into NEXT_BASE whose pull request has no comment of this bot's (act()'s reports_only_where_commented branch, green_next_report()).
 
     Only that case says False, decided by the same rule act() uses (a comment by pr_status.BOTS holding MARKER),
     with one comments read (gh.comments, as act() makes). Anything else, or anything unread, says True."""
