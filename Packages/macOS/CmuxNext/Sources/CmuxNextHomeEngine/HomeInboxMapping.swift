@@ -16,6 +16,8 @@ struct HomeInboxMapping {
 
     init(owned: [HomeInboxRequest.Row], listed: [InboxRow], pins: HomePins, unreadMarks marks: Set<ConversationID>) {
         let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let split = Self.partitionPins(owned: owned, listed: listed, pins: pins)
+        pinned = split.pinned
         var ownedPinned: [(row: InboxRow, position: UInt64?)] = []
         var ownedRest: [InboxRow] = []
         for row in owned {
@@ -34,20 +36,49 @@ struct HomeInboxMapping {
             mapped.summary.muted = row.muted ?? mapped.summary.muted
             if row.markedUnread { unreadMarks.insert(mapped.id) }
             if row.pinned {
-                pinned.insert(mapped.id)
                 ownedPinned.append((mapped, row.pinPosition))
             } else {
                 ownedRest.append(mapped)
             }
         }
-        let ownedIDs = Set(owned.map { ConversationID($0.id) })
-        let others = listed.filter { !ownedIDs.contains($0.id) }
+        unreadMarks.formUnion(marks.intersection(split.others.map(\.id)))
+        let pinnedRows = (ownedPinned + split.otherPinned.map { (row: $0, position: pins.position(of: $0.id)) }).enumerated()
+            .sorted { ($0.element.position ?? .max, $0.offset) < ($1.element.position ?? .max, $1.offset) }.map(\.element.row)
+        rows = pinnedRows + Self.merged(ownedRest, split.otherRest)
+    }
+
+    /// The pinned conversation ids for `listed` given any `owned` inbox rows and this Mac's `pins`,
+    /// together with the unowned rows split by `HomePins`. Shared by `HomeInboxMapping` (used by
+    /// `model()`) and `HomeSidebarSource.isPinned(_:)` so both paths decide pinned by the same rule.
+    static func partitionPins(
+        owned: [HomeInboxRequest.Row],
+        listed: [InboxRow],
+        pins: HomePins
+    ) -> (pinned: Set<ConversationID>, others: [InboxRow], otherPinned: [InboxRow], otherRest: [InboxRow]) {
+        let listedIDs = Set(listed.map(\.id))
+        var ownedIDs: Set<ConversationID> = []
+        ownedIDs.reserveCapacity(owned.count)
+        var pinned: Set<ConversationID> = []
+        for row in owned {
+            let id = ConversationID(row.id)
+            ownedIDs.insert(id)
+            if row.pinned, listedIDs.contains(id) {
+                pinned.insert(id)
+            }
+        }
+        let others = ownedIDs.isEmpty ? listed : listed.filter { !ownedIDs.contains($0.id) }
         let (otherPinned, otherRest) = pins.split(others)
         pinned.formUnion(otherPinned.map(\.id))
-        unreadMarks.formUnion(marks.intersection(others.map(\.id)))
-        let pinnedRows = (ownedPinned + otherPinned.map { (row: $0, position: pins.position(of: $0.id)) }).enumerated()
-            .sorted { ($0.element.position ?? .max, $0.offset) < ($1.element.position ?? .max, $1.offset) }.map(\.element.row)
-        rows = pinnedRows + Self.merged(ownedRest, otherRest)
+        return (pinned, others, otherPinned, otherRest)
+    }
+
+    /// The pinned conversation ids for `listed` given any `owned` inbox rows and this Mac's `pins`.
+    static func pinnedIDs(
+        owned: [HomeInboxRequest.Row],
+        listed: [InboxRow],
+        pins: HomePins
+    ) -> Set<ConversationID> {
+        partitionPins(owned: owned, listed: listed, pins: pins).pinned
     }
 
     /// The rows of several owners as one list: with one owner its own order; else pinned rows by pin
