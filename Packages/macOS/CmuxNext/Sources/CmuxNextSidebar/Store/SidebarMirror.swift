@@ -14,8 +14,7 @@ public final class SidebarMirror {
     /// FFI calls this process made, by entry (`load`, `batch`, `intent`,
     /// `view`, `drag_begin`, `project`, and `project_main` for those made on the main thread), for `debug.sidebar_rows`: a drag adds one
     /// `drag_begin` and one `intent`, nothing per mouse-move.
-    public static var calls: [String: Int] { callCounts.withLock { $0 } }
-    private nonisolated static let callCounts = OSAllocatedUnfairLock(initialState: [String: Int]())
+    public private(set) static var calls: [String: Int] = [:]
     /// Held for each FFI call: the Rust mirror is `&mut` per call, and `projection` runs off the main actor.
     private nonisolated let gate = OSAllocatedUnfairLock()
 
@@ -47,7 +46,7 @@ public final class SidebarMirror {
     /// One typed call: JSON in, a reply the mirror owns (valid until the next typed call), read at once.
     private func call<Typed, Value>(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafePointer<Typed>?,
                                     _ request: Data, _ read: (Typed) -> Value?) -> Value? {
-        Self.count(name)
+        count(name)
         // The typed reply lives in the mirror until its next call: read it before the gate opens.
         return gate.withLockUnchecked {
             request.withUnsafeBytes { input in
@@ -56,7 +55,8 @@ public final class SidebarMirror {
         }
     }
 
-    private nonisolated static func count(_ name: String) { callCounts.withLock { $0[name, default: 0] += 1 } }
+    /// Counts one FFI call in ``calls``. `projection` runs off the main actor, so its main-actor caller counts it.
+    func count(_ name: String) { Self.calls[name, default: 0] += 1 }
 
     /// The JSON load (`{ok, revision, dropped:[key]}`): the typed reply has no `dropped`. A load is rare.
     private func load(raw: Data) -> [String]? {
@@ -70,7 +70,8 @@ public final class SidebarMirror {
     /// One JSON call: JSON in, a reply string the caller frees, decoded at once.
     private func json(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
                       _ request: Data) -> JSONReply? {
-        json(name, entry, request, as: JSONReply.self)
+        count(name)
+        return json(name, entry, request, as: JSONReply.self)
     }
 
     private nonisolated func json<Value: Decodable>(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
@@ -81,7 +82,6 @@ public final class SidebarMirror {
     /// One JSON call's reply bytes.
     private nonisolated func reply(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
                                    _ request: Data) -> Data? {
-        Self.count(name)
         let handle = handle
         // The reply string is the caller's own (freed here), so only the call holds the gate.
         guard let text = gate.withLockUnchecked({
@@ -209,8 +209,6 @@ public final class SidebarMirror {
     nonisolated func projection(_ request: SidebarViewRequest) -> SidebarDocWire.Projection? {
         SidebarPerfCounters.timedMirror {
             guard let body = try? JSONEncoder().encode(request) else { return nil }
-            // `project_main`: the ones the main thread made (a reshow, or a document that kept changing).
-            if Thread.isMainThread { Self.count("project_main") }
             return json("project", cmux_sidebar_mirror_project, body, as: SidebarDocWire.Projection.self)
         }
     }
@@ -218,6 +216,7 @@ public final class SidebarMirror {
     /// The ops the reducer plans for `request` (`sidebar_doc::plan`: `{plan: "subgroup" | "host_group", ...}`) on the
     /// document as shown: the ops, or the refusal's code.
     func plan(_ request: [String: Any]) -> Result<[[String: Any]], Refusal> {
+        count("plan")
         guard let body = try? JSONSerialization.data(withJSONObject: request), let answer = reply("plan", cmux_sidebar_mirror_plan, body),
               let object = try? JSONSerialization.jsonObject(with: answer) as? [String: Any] else {
             return .failure(Refusal(code: "unavailable"))

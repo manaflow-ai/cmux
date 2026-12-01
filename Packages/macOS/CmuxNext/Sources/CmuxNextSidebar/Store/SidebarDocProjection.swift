@@ -238,7 +238,9 @@ extension SidebarDocStore {
         // The mirror's shown document holds the pending changes (a rename, a new group, a Chief dragged in before its echo).
         // Of its pending adds, only a workspace, the Chief (with the groups it puts back) and a new group draw before
         // their echo.
-        guard isActive, let projection = projectionJob(live: live)() else { return nil }
+        guard isActive else { return nil }
+        mirror.count("project_main") // a projection the main thread made (a reshow, or a document that kept changing)
+        guard let projection = projectionJob(live: live)() else { return nil }
         projectionCache = SidebarDocProjectionCache(version: version, live: live, projection: projection)
         return projection
     }
@@ -247,6 +249,7 @@ extension SidebarDocStore {
     /// what it reads (the mirror, the records drawn, the Chief's pending adds), so its answer is the projection at
     /// this `version`.
     private func projectionJob(live: [SidebarDocWorkspaceRef]) -> @Sendable () -> SidebarDocProjection? {
+        mirror.count("project")
         let (mirror, drawn, revision) = (mirror, shownRecords, records.revision)
         let chief = Set(pendingChief.flatMap(\.add.ancestors).map(\.id) + [SidebarLayoutDocument.chiefItemID.rawValue])
         return {

@@ -328,7 +328,7 @@ public final class SidebarDocStore {
 
     /// The sections the rows of `request` draw, regrouped by the reducer (one FFI call; only on a structural rebuild).
     func projected(_ request: SidebarViewRequest) -> SidebarDocWire.Projection? {
-        isActive ? mirror.projection(request) : nil
+        if isActive { mirror.count("project") }; return isActive ? mirror.projection(request) : nil
     }
 
     /// The ops the reducer plans for `request` on the document as shown (`SidebarMirror.plan`); a refusal while the
