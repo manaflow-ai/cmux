@@ -1615,6 +1615,9 @@ export class AcpmuxDirectClient {
   private untakenSends = 0;
   /// Retry refusals: "Still not sent".
   private retriedPrompts = new Set<string>();
+  /// "Not sent" lines a refused held send left in the transcript (`heldSendNotice`): the next send
+  /// acpmux takes clears them (Leo, 2026-11-30: "and this doesnt disappear").
+  private sendFailureNotices = new Set<string>();
   /// ``resendItself`` prompts by row: next delay and timer.
   private selfResends = new Map<string, { delay: number; timer?: ReturnType<typeof setTimeout> }>();
   /// Each sent prompt's progress and row.
@@ -12730,11 +12733,13 @@ export class AcpmuxDirectClient {
       taken = true;
       // acpmux has it, durably: not the host's to keep any more.
       this.forgetUnsent(promptId);
+      // A send went: an earlier one's "Not sent" line is stale.
+      const cleared = this.clearSendFailureNotices();
       // Taken: drop "Sending when ready" now.
       unhold?.();
       tookIt();
       if (workspace) this.host = { ...this.host, workspaceContext: undefined };
-      if (this.setDelivery(promptId, { state: "delivered", acceptedAt: Date.now() })) this.emit();
+      if (this.setDelivery(promptId, { state: "delivered", acceptedAt: Date.now() }) || cleared) this.emit();
       release();
       onTaken?.();
     };
@@ -12959,7 +12964,7 @@ export class AcpmuxDirectClient {
               ? translate("prompt.notSentAgain")
               : heldSendNotice(error, sendAttachments)
             : undefined;
-        if (line) this.notice(line);
+        if (line) this.sendFailureNotices.add(this.notice(line));
         else this.emit();
         throw error;
       }
@@ -13010,8 +13015,11 @@ export class AcpmuxDirectClient {
         // Stays on disk: survives relaunch with Retry.
         this.noteUnsentFailure(promptId);
         this.resendItself(rowId);
-        // Stays as this failed row: nothing back to composer; Trust re-sends this row.
-        if (error && typeof error === "object") Object.assign(error, { failedRow: rowId });
+        // Stays as this failed row: nothing back to composer; Trust re-sends this row. One that
+        // resends itself is on its way (`resending`): a question card's answer reads sent, not
+        // "Not sent. Send it again." (turnActions.ts answerThrough).
+        if (error && typeof error === "object")
+          Object.assign(error, { failedRow: rowId, resending: this.selfResends.has(rowId) });
       } else {
         this.deliveries.get(promptId)?.timers.forEach(clearTimeout);
         this.deliveries.delete(promptId);
@@ -15843,6 +15851,13 @@ export class AcpmuxDirectClient {
     if (this.closed) return;
     if (this.toastSink) this.toastSink(text, kind);
     else this.notice(text);
+  }
+  /// Drops the "Not sent" lines refused held sends left (`sendFailureNotices`); whether any went.
+  private clearSendFailureNotices(): boolean {
+    let cleared = false;
+    for (const id of this.sendFailureNotices) cleared = this.rows.delete(id) || cleared;
+    this.sendFailureNotices.clear();
+    return cleared;
   }
   /// A line in the shown transcript (a pick the agent refused); its row id, for `dismissNotice`.
   notice(text: string, id = noticeId("notice")): string {
