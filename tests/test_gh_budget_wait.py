@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -55,7 +56,12 @@ if [ "$1 $2" = "api rate_limit" ]; then
   exit 0
 fi
 # A call on the spare token (GH_TOKEN equal to $SPARE) has its own limit: never refused.
-if [ -n "${SPARE:-}" ] && [ "${GH_TOKEN:-}" = "$SPARE" ]; then echo "spare call $*" >> "$state/log"; echo "ok $*"; exit 0; fi
+if [ -n "${SPARE:-}" ] && [ "${GH_TOKEN:-}" = "$SPARE" ]; then
+  echo "spare call $*" >> "$state/log"
+  # SPARE_DENY: a read-only pool asked to write answers for its permission, not its limit.
+  if [ -n "${SPARE_DENY:-}" ]; then echo "$SPARE_DENY" >&2; exit 1; fi
+  echo "ok $*"; exit 0
+fi
 echo "call $*" >> "$state/log"
 left="$(cat "$state/refusals" 2>/dev/null || echo 0)"
 if [ "$left" -gt 0 ]; then
@@ -133,6 +139,84 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(h.calls(), ["call release upload v1 a.dmg", "rate_limit", "call release upload v1 a.dmg"])
         self.assertEqual(h.waited(), 1)
 
+    def fake_sleep(self, h: Harness) -> None:
+        sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        sleep.chmod(0o755)
+
+    def test_install_with_job_minutes_records_the_job_deadline(self) -> None:
+        h = self.harness()
+        before = int(time.time())
+        out = subprocess.run(["bash", str(SCRIPT), "--install", "--job-minutes", "10"], env=h.env,
+                             capture_output=True, text=True, check=True)
+        self.assertIn("10-minute limit", out.stdout)
+        deadline = int((h.runner_temp / "gh-budget-wait" / "deadline").read_text())
+        self.assertTrue(before + 600 <= deadline <= int(time.time()) + 600, deadline)
+
+    def test_a_wait_stops_short_of_the_job_deadline(self) -> None:
+        # Run 46225859760's gallery comment judged its check, then the post slept through a rate limit
+        # into the job's 10-minute kill: a cancelled job instead of a failed call.
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600", GH_BUDGET_WAIT_LEAVE_SECONDS="0")
+        self.fake_sleep(h)
+        h.env["JOB_END_EPOCH"] = str(int(time.time()) + 20)
+        result = h.gh("api", "x")
+        self.assertEqual(result.returncode, 0, result)
+        slept = int((h.state / "slept").read_text())
+        self.assertTrue(0 < slept <= 20, slept)
+
+    def test_no_wait_runs_when_the_job_deadline_is_too_close(self) -> None:
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600")
+        self.fake_sleep(h)
+        (h.runner_temp / "gh-budget-wait" / "deadline").write_text(str(int(time.time()) + 30))
+        result = h.gh("api", "x")
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertFalse((h.state / "slept").exists())
+        self.assertIn("::error title=GitHub rate limit::", result.stderr)
+        self.assertIn("rate-limited until", result.stderr)
+        self.assertEqual(h.waited(), 0)
+
+    def test_gh_http_deadline_bounds_the_wait_too(self) -> None:
+        # One job deadline: gh_http.py's GH_HTTP_DEADLINE_AT counts the same as JOB_END_EPOCH.
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600")
+        self.fake_sleep(h)
+        h.env["GH_HTTP_DEADLINE_AT"] = str(int(time.time()) + 30)
+        result = h.gh("api", "x")
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertFalse((h.state / "slept").exists())
+
+    def test_install_with_job_minutes_shares_job_end_epoch(self) -> None:
+        h = self.harness()
+        github_env = h.runner_temp / "github_env"
+        h.env["GITHUB_ENV"] = str(github_env)
+        subprocess.run(["bash", str(SCRIPT), "--install", "--job-minutes", "10"], env=h.env,
+                       capture_output=True, text=True, check=True)
+        line = [l for l in github_env.read_text().splitlines() if l.startswith("JOB_END_EPOCH=")]
+        self.assertEqual(len(line), 1, github_env.read_text())
+        self.assertEqual(line[0].split("=", 1)[1], (h.runner_temp / "gh-budget-wait" / "deadline").read_text().strip())
+
+    def test_every_workflow_install_names_its_job_time_limit(self) -> None:
+        # A wait with no idea of the job's timeout-minutes runs into it. nightly.yml's installs are shared
+        # anchored steps across jobs of 75 minutes and more, so they keep the job total alone.
+        import yaml
+        install = re.compile(r'gh_budget_wait\.sh"? --install\b(?P<rest>[^;\n]*)')
+        seen = 0
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            if path.name == "nightly.yml":
+                continue
+            jobs = yaml.safe_load(path.read_text())["jobs"]
+            for name, job in jobs.items():
+                for step in job.get("steps", []):
+                    for match in install.finditer(step.get("run", "") or ""):
+                        seen += 1
+                        limit = job.get("timeout-minutes", 360)
+                        where = f"{path.name} {name}"
+                        if isinstance(limit, int):
+                            self.assertIn(f"--job-minutes {limit}", match.group("rest"), where)
+                        else:
+                            self.assertIn('--job-minutes "$JOB_MINUTES"', match.group("rest"), where)
+                            self.assertEqual(step.get("env", {}).get("JOB_MINUTES"), limit, where)
+        self.assertGreaterEqual(seen, 14)
+
     def test_a_wait_prints_one_structured_marker_on_stderr_only(self) -> None:
         # ci-trace classifies waits by `CMUX-WAIT {json}` anywhere in a log line.
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1")
@@ -196,6 +280,45 @@ class WrapperTests(unittest.TestCase):
         self.assertIn("the next try goes out on GH_TOKEN_SPARES pool 2 now", result.stderr)
         self.assertEqual(h.waited(), 0)
 
+    def test_a_spare_denied_for_permission_hands_the_call_back_to_its_own_token(self) -> None:
+        # Leo (c-bedbdb1917): "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES." The nightly jobs
+        # now carry the read-only CI pool tokens as spares; a write (a cancel, a release upload) refused on
+        # github.token's hour must not fail on a pool that cannot write: it goes back and waits as before.
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1", GH_TOKEN="workflow", SPARE="pool1",
+                         GH_TOKEN_SPARES="pool1",
+                         SPARE_DENY="gh: Resource not accessible by integration (HTTP 403)")
+        result = h.gh("release", "upload", "nightly", "x.zip")
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(h.calls(), ["call release upload nightly x.zip", "spare call release upload nightly x.zip",
+                                     "rate_limit", "call release upload nightly x.zip"])
+        self.assertIn("goes back to its own token", result.stderr)
+        self.assertEqual(h.waited(), 1)
+
+    def test_every_nightly_next_gh_job_has_a_second_token(self) -> None:
+        # Leo (c-bedbdb1917): "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES." Each job on
+        # nightly-next's path whose gh calls ran on github.token alone carries the CI pools' own hours.
+        import yaml
+        jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly.yml").read_text())["jobs"]
+        for name in ("resolve-nightly-cmux-tui-client", "published-build"):
+            spares = jobs[name].get("env", {}).get("GH_TOKEN_SPARES", "")
+            self.assertIn("secrets.CI_POOL_TOKEN_1", spares, name)
+            self.assertIn("secrets.CI_POOL_TOKEN_2", spares, name)
+        # nightly-next-one signs, so no secret sits in its job env (the keychain guard): each step whose gh
+        # runs on github.token before its App token (the leave step) carries the spares itself.
+        token_steps = [step for step in jobs["nightly-next-one"]["steps"]
+                       if step.get("name") == "Leave the push slot to a newer nightly-next push"]
+        self.assertEqual(len(token_steps), 1)
+        for step in token_steps:
+            spares = step["env"].get("GH_TOKEN_SPARES", "")
+            self.assertIn("secrets.CI_POOL_TOKEN_1", spares, step.get("name"))
+            self.assertIn("secrets.CI_POOL_TOKEN_2", spares, step.get("name"))
+
+    def test_a_denied_call_on_its_own_token_still_fails_at_once(self) -> None:
+        h = self.harness(refusals=0, GH_TOKEN="workflow", FAKE_FAIL="gh: Not Found (HTTP 404)")
+        result = h.gh("api", "repos/x/y")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(h.calls(), ["call api repos/x/y"])
+
     def test_every_pool_refused_waits_then_rotates_again(self) -> None:
         h = self.harness(refusals=3, GH_BUDGET_WAIT_MAX_SECONDS="1", GH_TOKEN="workflow", GH_TOKEN_SPARE="bot",
                          GH_TOKEN_SPARES="pool3")
@@ -213,7 +336,9 @@ class WrapperTests(unittest.TestCase):
         self.assertIn("continue-on-error: true", hand_off)
         wait = int(re.search(r"GH_BUDGET_WAIT_MAX_SECONDS: (\d+)", hand_off).group(1))
         timeout = int(re.search(r"timeout-minutes: (\d+)", hand_off).group(1))
-        self.assertGreaterEqual(wait, 3600, "a reset can be an hour away")
+        # The look is advisory: past 2 minutes of rate limit the head's look is skipped, not waited out on a runner
+        # (about 50 runs slept 1,400 s on 11-24; a merged PR gets its receipt at its merge commit).
+        self.assertLessEqual(wait, 120, "a rate limit past 2 minutes skips this head's look")
         self.assertGreater(timeout * 60, wait, "the job must outlive its longest wait")
 
     def test_a_refused_spare_token_waits_as_before(self) -> None:
@@ -227,6 +352,20 @@ class WrapperTests(unittest.TestCase):
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1", GH_TOKEN="workflow", GH_TOKEN_SPARE="")
         self.assertEqual(h.gh("api", "x").returncode, 0)
         self.assertEqual(h.calls(), ["call api x", "rate_limit", "call api x"])
+
+    def test_every_rate_refusal_writes_one_counted_line(self) -> None:
+        # 2026-11-29: refused calls an hour were only inferred; one gh-refused line per refused try counts them.
+        h = self.harness(refusals=2, GH_BUDGET_WAIT_MAX_SECONDS="3", GH_TOKEN="ghs_example",
+                         GITHUB_WORKFLOW="Risk tier", GITHUB_JOB="label",
+                         FAKE_ERROR="gh: You have exceeded a secondary rate limit (HTTP 403)")
+        result = h.gh("api", "repos/o/r/pulls/1/files")  # refused twice; the job's 3 s of waiting is spent by then
+        lines = [line.split("\t") for line in result.stderr.splitlines() if line.startswith("gh-refused\t")]
+        self.assertEqual(len(lines), 2, result.stderr)
+        self.assertEqual([f[2:6] for f in lines], [["Risk tier", "label", "403", "secondary"]] * 2)
+        self.assertTrue(lines[0][6].startswith("gh api repos/o/r/pulls/1/files [gh tok="), lines[0])
+        self.assertNotIn("ghs_example", result.stderr)
+        self.assertEqual(len((h.runner_temp / "gh-budget-wait" / "refused.log").read_text().splitlines()), 2)
+
 
     def test_a_429_counts(self) -> None:
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1", FAKE_ERROR="HTTP 429: Too Many Requests")
@@ -258,6 +397,24 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result)
         self.assertEqual(h.calls(), ["call workflow run nightly-next-tick.yml"] * 2)
         self.assertEqual(h.waited(), 1)
+
+    def test_a_dispatch_github_could_not_read_the_workflow_for_is_tried_again(self) -> None:
+        # Run 45798252585: dispatch-published-in got "HTTP 422 ... twirp error resource_exhausted: gitmon refuses
+        # to schedule us"; GitHub never read the workflow file, so nothing ran and the same call is tried again.
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1",
+                         FAKE_ERROR="could not create workflow dispatch event: HTTP 422: Invalid Argument - failed to parse "
+                                    "workflow: failed to fetch workflow: getting blob contents: twirp error resource_exhausted: "
+                                    "gitmon refuses to schedule us: fail-fast:network")
+        result = h.gh("workflow", "run", "nightly.yml")
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(h.calls(), ["call workflow run nightly.yml"] * 2)
+
+    def test_another_422_is_not_tried_again(self) -> None:
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1",
+                         FAKE_ERROR="could not create workflow dispatch event: HTTP 422: Unexpected inputs provided")
+        result = h.gh("workflow", "run", "nightly.yml")
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertEqual(h.calls(), ["call workflow run nightly.yml"])
 
     def test_a_request_that_may_have_reached_github_is_not_tried_again(self) -> None:
         # A reset or timeout after the request went out may have dispatched it already.
@@ -465,6 +622,9 @@ PUBLISH_PATH = (
     # installation" and nothing published for two hours (2026-11-10). A refused dispatch did nothing on
     # GitHub's side, so waiting and trying it again never starts a second run.
     "dispatch-published-in", "retry-nightly-next", "wake-nightly-next-tick",
+    # The tail's first job: its one read of the publishing run failed on "API rate limit exceeded for
+    # installation" in tail run 45925996466, and build 4592220755201 got no release notes (2026-11-27).
+    "published-build",
 )
 # A dispatch that must never wait through a rate limit, so its job is not on the publish path: nightly-next-one's
 # tick ask right before notarization (docs/ci/nightly-workflow-notes.md#note-26). Waiting would hold the build; a
@@ -538,10 +698,17 @@ SHARED_TOKEN_ONLY = {
     ("prepare-nightly-variant", "Download signing inputs (parallel)"),
     ("prepare-nightly-variant", "Verify shipped libintl has its source"),
     ("find-nightly-next-recovery", "List newer pending nightly-next notarizations"),
+    # The tail's first job runs secret-free on the nightly's Linux label (no App keys there), so its two reads
+    # go on github.token and wait through a refusal instead (tail run 45925996466 lost a build's notes on one).
+    ("published-build", "Check the run that published"),
+    ("published-build", "Download its record"),
     ("published-in", "Comment the build on its PRs"),
     # A git fetch of the published span (git's own limit, not the REST core budget gh spends).
     ("published-in", "Fetch the published span"),
     ("sign-release-notes", "Build and sign the release notes"),
+    # A git fetch of the notes span with the job token (#58154), like published-in's "Fetch the published span":
+    # git's own limit, not the REST core budget.
+    ("sign-release-notes", "Fetch the commits since the newest published notes"),
     ("publish-nightly-reel", "Build and publish the reel"),
     ("build-nightly-app", "Look up the nightly app compiled on the same inputs"),
     ("build-nightly-app", "Stop when the run can no longer publish (before the compile)"),
@@ -564,6 +731,14 @@ def shared_token_only_steps(jobs: dict, names=PUBLISH_PATH) -> list[tuple[str, s
             if any(SHARED_TOKEN.search(t) and not APP_TOKEN_FIRST.search(t) for t in tokens) and not installed:
                 found.append((name, str(step.get("name") or step.get("id"))))
     return found
+
+
+# Publish-path steps that cap their own GitHub wait (GH_BUDGET_WAIT_MAX_SECONDS) instead of waiting out the hour.
+# published-in's comments held tail run 46363374454 open 42 min asleep on github.token (Leo 2026-11-30: "why would
+# that be a blocking step"); they post on the cmux-bot App's token and give up after 60 s of refusals.
+BOUNDED_WAIT_STEPS = {
+    ("published-in", "Comment the build on its PRs"): "scripts/ci/nightly-steps/published-in-comment-prs.sh",
+}
 
 
 class WorkflowTests(unittest.TestCase):
@@ -607,6 +782,19 @@ class WorkflowTests(unittest.TestCase):
         # Run 45776501690: report-nightly-failure's github-script died on "API rate limit exceeded", so the
         # failed nightly opened no issue. Every github-script step of the job retries a rate-limited request.
         scripts = [s for s in self.jobs["report-nightly-failure"]["steps"] if "github-script" in str(s.get("uses", ""))]
+        self.assertTrue(scripts)
+        for step in scripts:
+            script = step["with"]["script"]
+            self.assertIn("require('./.publish-tooling/scripts/ci/nightly-steps/report-nightly-failure.cjs')", script)
+            script = (ROOT / "scripts/ci/nightly-steps/report-nightly-failure.cjs").read_text()
+            self.assertIn("github.hook.wrap('request'", script, step.get("name"))
+            self.assertIn("x-ratelimit-reset", script, step.get("name"))
+            self.assertIn("deadline", script, step.get("name"))
+
+    def test_the_failure_close_waits_through_a_rate_limit(self) -> None:
+        # Run 45823496118's close-nightly-failure-issue died on "API rate limit exceeded" (2026-11-26). It has no
+        # checkout, so its github-script carries the same wrap inline.
+        scripts = [s for s in self.jobs["close-nightly-failure-issue"]["steps"] if "github-script" in str(s.get("uses", ""))]
         self.assertTrue(scripts)
         for step in scripts:
             script = step["with"]["script"]
@@ -668,6 +856,14 @@ class WorkflowTests(unittest.TestCase):
             # A step bounded on its own that calls gh needs the hour too, or it times out mid-wait.
             for step in self.jobs[name]["steps"]:
                 if "timeout-minutes" in step and "GH_TOKEN" in step.get("env", {}):
+                    script = BOUNDED_WAIT_STEPS.get((name, step.get("name")))
+                    if script:
+                        # Capped on purpose: its own wait bound sits inside the step's timeout, so it never sleeps to a reset.
+                        cap = re.search(r'GH_BUDGET_WAIT_MAX_SECONDS="\$\{GH_BUDGET_WAIT_MAX_SECONDS:-(\d+)\}"',
+                                        (ROOT / script).read_text())
+                        self.assertIsNotNone(cap, script)
+                        self.assertLess(int(cap.group(1)), int(mode_off_timeout(step["timeout-minutes"])) * 60, script)
+                        continue
                     self.assertGreaterEqual(int(mode_off_timeout(step["timeout-minutes"])), 65, (name, step.get("name")))
 
     def test_the_attestation_signs_offline_and_never_waits_for_the_budget(self) -> None:

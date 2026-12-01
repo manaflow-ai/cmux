@@ -10,7 +10,7 @@
 #   cmux-ci run --class exclusive --measurement --label measure \
 #     --script scripts/measure/perf-10x-idle.sh --ref SHA [--arg=counts=1,10,50] [--arg=measure=60] \
 #     [--arg=agents=20,100] [--arg=purge=1] [--arg=release=MINUTES] [--arg=attribute=1] [--arg=infinite=10,100]
-#     [--arg=chat_renderer_crash=1] [--arg=vmmap=tui-daemon,app] [--arg=app=nightly|https://...dmg]
+#     [--arg=chat_renderer_crash=1] [--arg=vmmap=tui-daemon,app] [--arg=app=nightly|https://...dmg] [--arg=adblock=off]
 # app=nightly: measure the newest published NIGHTLY (nightly-next appcast DMG) instead of building this checkout;
 # app=URL: that DMG. Nothing is built, so a run starts in minutes and measures what people run.
 # agents: also measure that many idle agent chats (one workspace each, on the
@@ -38,6 +38,12 @@
 # --vmmap-kinds): where its footprint is, MALLOC against frameworks and stacks.
 # settings=JSON: cmux settings the app launches with (bench_memory.py --config), e.g.
 # settings={"appearance":{"wallpaperLighting":true}} for a before/after of one setting on the same build.
+# fs_usage=1: each idle window also runs `sudo -n fs_usage -w -f filesys,diskio` on the app's processes (where the host
+# lets the bench account run it) and prints bytes written per process and path (PERF-IDLE-FSUSAGE): the writes no mtime
+# names (unlinked files, rewrites in place, sqlite WAL frames). Without root it says so and measures as before.
+# adblock=off: browser.builtInAdBlocker false on top of settings= (merged, either order), for a controller that
+# refuses JSON in an arg. print_settings=1: print the --config JSON the app would launch with, then exit.
+# (an A/B of the built-in uBlock Origin's writes; the app's default is unchanged).
 # axes=AXIS,AXIS (chat-hidden, chat-visible, terminal-hidden, terminal-visible, page-hidden, page-visible;
 # axes=all for the first four, axes=pages for the two page axes): what one
 # more idle item costs, per process (bench_memory.py --axis, one fresh app each): idle CPU %, footprint, RSS,
@@ -56,15 +62,45 @@
 # the daemon and terminal-workspace runs, e.g.:
 #   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/perf-10x-idle.sh \
 #     --ref SHA --arg=counts=none --arg=axes=all --arg=measure=45
+# settings= also takes PATH=VALUE[:PATH=VALUE] (VALUE as JSON else a string, e.g. settings=appearance.agentGlow=true),
+# for a controller that refuses JSON in an arg. The app run also takes gpu=1 (the GPU's utilization per window, PERF-IDLE-GPU lines),
+# agent_state=working|blocked (the launch workspace's terminal reports an agent in that state before the first window;
+# the daemon's list-agents after each window is a PERF-IDLE-NOTE line) and snapshot=1 (the main window after each
+# window, .build/perf-idle/snapshots/[RUN/]window-LABEL.png). runs=NAME/SETTINGS/STATE,...: one fresh app run per entry
+# on the same build and Mac (SETTINGS and STATE may be empty), its sample labels NAME/LABEL, e.g.
+# runs=off,calm/appearance.agentGlow=true,glow/appearance.agentGlow=true/blocked (the controller allows no JSON in an arg).
 # Output: PERF-IDLE lines (PERF-IDLE-PROC: the app's top processes with their commands, and VMMAP lines); JSON under
 # .build/perf-idle.
 set -euo pipefail
+# PATH=VALUE[:PATH=VALUE] (or JSON, kept as is) to the nested cmux.json object bench_memory.py --config takes.
+settings_from_paths() {
+  python3 -I -c '
+import json, sys
+if sys.argv[1].lstrip().startswith("{"):
+    print(sys.argv[1])
+    raise SystemExit
+out = {}
+for pair in filter(None, sys.argv[1].split(":")):
+    path, _, raw = pair.partition("=")
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        value = raw
+    *parents, leaf = path.split(".")
+    node = out
+    for key in parents:
+        node = node.setdefault(key, {})
+    node[leaf] = value
+print(json.dumps(out))' "$1"
+}
 counts="1,10,50"
 measure=60
 agents=""
 infinite="" days=3 soak="" soak_every=10 soak_agents=3
 axes="" items="1,10,100" visible_items="1,4,10" settled=90
+settings_json="" adblock_off="" print_settings=""
 published_app="" reload_config=() purge=() release=() attribute=() crash_env=() vmmap=() settings=()
+gpu=() agent_report=() snapshot=() runs=""
 for arg in "$@"; do
   case "$arg" in
     --config=*) reload_config=(--config "${arg#--config=}") ;;
@@ -82,17 +118,32 @@ for arg in "$@"; do
     attribute=1) attribute=(--attribute) ;;
     attribute=*) attribute=(--attribute --attribute-kinds "${arg#attribute=}") ;;
     chat_renderer_crash=1) crash_env=(CMUX_BENCH_CHAT_RENDERER_CRASH=1) ;;
+    fs_usage=1) export CMUX_BENCH_FS_USAGE=1 ;;
     vmmap=*) vmmap=(--vmmap-kinds "${arg#vmmap=}") ;;
-    settings=*) settings=(--config "${arg#settings=}") ;;
+    settings=*) settings_json="$(settings_from_paths "${arg#settings=}")" ;;
+    adblock=off) adblock_off=1 ;;
+    print_settings=1) print_settings=1 ;;
     axes=all) axes="chat-hidden,chat-visible,terminal-hidden,terminal-visible" ;;
     axes=pages) axes="page-hidden,page-visible" ;;
     axes=*) axes="${arg#axes=}" ;;
     items=*) items="${arg#items=}" ;;
     visible_items=*) visible_items="${arg#visible_items=}" ;;
     settled=*) settled="${arg#settled=}" ;;
+    gpu=1) gpu=(--gpu) ;;
+    agent_state=*) agent_report=(--agent-report "${arg#agent_state=}") ;;
+    snapshot=1) snapshot=(1) ;;
+    runs=*) runs="${arg#runs=}" ;;
     *) echo "perf-10x-idle.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
+if [[ -n "$adblock_off" ]]; then
+  settings_json="$(python3 -I -c 'import json, sys
+c = json.loads(sys.argv[1] or "{}")
+c.setdefault("browser", {})["builtInAdBlocker"] = False
+print(json.dumps(c, separators=(",", ":")))' "$settings_json")"
+fi
+[[ -n "$settings_json" ]] && settings=(--config "$settings_json")
+if [[ -n "$print_settings" ]]; then echo "${settings_json:-{\}}"; exit 0; fi
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 work="$root/.build/perf-idle"
@@ -178,23 +229,45 @@ for path in sys.argv[1:]:
   print(f"PERF-IDLE-STOP daemon {path} {data.get('stopped')} teardown={json.dumps(data.get('teardown') or {})[:300]}")
 PY
 
-echo "PERF-IDLE-LOAD app $(uptime | sed 's/.*load averages*: //')"
-logged "$work/app.log" python3 scripts/cmux-next/bench_memory.py --app "$app" --workspaces "$counts" --mix terminal \
-  --settle 20 --measure "$measure" --top 8 ${attribute[@]+"${attribute[@]}"} ${vmmap[@]+"${vmmap[@]}"} ${settings[@]+"${settings[@]}"} \
-  --out "$work/app.json" || { status=$?; tail -n 60 "$work/app.log"; }
-# Which process is which (the top list names each command) and, with vmmap=, where each one's footprint is.
-grep -E '^ +[0-9.]+ MB  RSS|^VMMAP ' "$work/app.log" | sed 's/^ */PERF-IDLE-PROC app /' || true
-grep '^PERF-IDLE-LEFTOVER ' "$work/app.log" | sed 's/^PERF-IDLE-LEFTOVER /PERF-IDLE-LEFTOVER app /' || true
-grep '^PERF-ATTR ' "$work/app.log" | sed 's/^PERF-ATTR /PERF-ATTR app /' || true
-python3 - "$work/app.json" <<'PY' || status=$?
+# One app run, or one per runs= entry (NAME/SETTINGS/AGENT_STATE, comma-separated), each a fresh launch of the
+# same build on the same Mac; a run's sample labels are NAME/LABEL. An entry's SETTINGS replace settings=.
+if [[ -n "$runs" ]]; then IFS=, read -r -a run_list <<< "$runs"; else run_list=(""); fi
+for run in "${run_list[@]}"; do
+  run_name="" run_args=()
+  if [[ -n "$run" ]]; then
+    IFS=/ read -r run_name run_settings run_state <<< "$run"
+    [[ -n "${run_settings:-}" ]] && run_args+=(--config "$(settings_from_paths "$run_settings")")
+    [[ -n "${run_state:-}" ]] && run_args+=(--agent-report "$run_state")
+  else
+    run_args=(${settings[@]+"${settings[@]}"} ${agent_report[@]+"${agent_report[@]}"})
+  fi
+  out="app${run_name:+-$run_name}"
+  shots=()
+  (( ${#snapshot[@]} )) && shots=(--window-snapshot "$work/snapshots${run_name:+/$run_name}")
+  echo "PERF-IDLE-LOAD app${run_name:+ $run_name} $(uptime | sed 's/.*load averages*: //')"
+  logged "$work/$out.log" python3 scripts/cmux-next/bench_memory.py --app "$app" --workspaces "$counts" --mix terminal \
+    --settle 20 --measure "$measure" --top 8 ${attribute[@]+"${attribute[@]}"} ${vmmap[@]+"${vmmap[@]}"} \
+    ${run_args[@]+"${run_args[@]}"} ${gpu[@]+"${gpu[@]}"} ${shots[@]+"${shots[@]}"} \
+    --out "$work/$out.json" || { status=$?; tail -n 60 "$work/$out.log"; }
+  # Which process is which (the top list names each command) and, with vmmap=, where each one's footprint is.
+  grep -E '^ +[0-9.]+ MB  RSS|^VMMAP ' "$work/$out.log" | sed 's/^ */PERF-IDLE-PROC app /' || true
+  grep '^PERF-IDLE-LEFTOVER ' "$work/$out.log" | sed 's/^PERF-IDLE-LEFTOVER /PERF-IDLE-LEFTOVER app /' || true
+  grep '^PERF-ATTR ' "$work/$out.log" | sed 's/^PERF-ATTR /PERF-ATTR app /' || true
+  grep -E '^== (agent report|agents after|window snapshot)' "$work/$out.log" | sed "s|^== |PERF-IDLE-NOTE app ${run_name:+$run_name }|" || true
+  python3 - "$work/$out.json" "$run_name" <<'PY' || status=$?
 import json, sys
 data = json.load(open(sys.argv[1]))
+prefix = f"{sys.argv[2]}/" if sys.argv[2] else ""
 for s in data.get("samples", []):
+    label = prefix + s["label"]
     for kind, e in s["kinds"].items():
-        print(f"PERF-IDLE app {s['label']} workspaces={s['workspaces']} kind={kind} n={e['count']} cpu_pct={e.get('cpu_pct')} "
+        print(f"PERF-IDLE app {label} workspaces={s['workspaces']} kind={kind} n={e['count']} cpu_pct={e.get('cpu_pct')} "
               f"wakeups_per_s={e.get('wakeups_per_s')} rss_mb={e['rss_mb']} footprint_mb={e['footprint_mb']} "
               f"disk_write_mb_per_h={e.get('disk_write_mb_per_h')} disk_read_mb_per_h={e.get('disk_read_mb_per_h')}")
+    if s.get("gpu"):
+        print(f"PERF-IDLE-GPU app {label} workspaces={s['workspaces']} {json.dumps(s['gpu'])}")
 PY
+done
 fi
 if [[ -n "$soak" ]]; then
   echo "PERF-IDLE-LOAD soak $(uptime | sed 's/.*load averages*: //')"
@@ -263,6 +336,15 @@ for s in data.get("samples", []):
               f"disk_write_mb_per_h={e.get('disk_write_mb_per_h')} logical_write_mb_per_h={e.get('logical_write_mb_per_h')}")
     if s.get("gpu"):
         print(f"PERF-IDLE-GPU app-agents {s['label']} {json.dumps(s['gpu'])}")
+    # Each process that wrote in the window, by pid: which of a kind's processes (two acpmux daemons and a host
+    # share kind acpmux-daemon) holds the bytes, when no file's mtime moved to name it (goal idle-gpu-disk).
+    for p in s.get("processes", []):
+        if (p.get("disk_write_mb_per_h") or 0) >= 0.1 or (p.get("logical_write_mb_per_h") or 0) >= 0.1:
+            print(f"PERF-IDLE-WRITER app-agents {s['label']} kind={p['kind']} pid={p['pid']} "
+                  f"disk_write_mb_per_h={p.get('disk_write_mb_per_h')} logical_write_mb_per_h={p.get('logical_write_mb_per_h')} "
+                  f"command={json.dumps(p.get('command', ''))}")
+    if s.get("fs_usage"):
+        print(f"PERF-IDLE-FSUSAGE app-agents {s['label']} {json.dumps(s['fs_usage'])}")
     if s.get("files_written"):
         print(f"PERF-IDLE-FILES app-agents {s['label']} {json.dumps(s['files_written'])}")
     if "chat_renderers" in s:

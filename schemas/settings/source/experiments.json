@@ -127,6 +127,53 @@
           ]
         },
         {
+          "key": "experiments.lookDescriptions",
+          "note": "Taste prototype (Leo 2026-11-27: \"im not a fan of the descriptions on our themes and whatnot\"): how Settings > Appearance > Looks words each tile (webviews LooksGalleryCard.tsx, lookDescriptions.ts). A, the shipped one: one short plain phrase. B: the name and preview only. C: the phrase over a two or three word tag line from the catalog's traits (Dark · Compact). Default A; B and C change nothing else.",
+          "title": {
+            "key": "settings.experiments.lookDescriptions",
+            "text": "Look Descriptions"
+          },
+          "help": {
+            "key": "settings.experiments.lookDescriptions.help",
+            "text": "How each look in the Looks gallery is described."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "phrase",
+              "title": {
+                "key": "settings.choice.lookDescriptions.phrase",
+                "text": "A: One Short Phrase"
+              }
+            },
+            {
+              "value": "name",
+              "title": {
+                "key": "settings.choice.lookDescriptions.name",
+                "text": "B: Name Only"
+              }
+            },
+            {
+              "value": "tagged",
+              "title": {
+                "key": "settings.choice.lookDescriptions.tagged",
+                "text": "C: Phrase and Tag Line"
+              }
+            }
+          ],
+          "default": "phrase",
+          "keywords": [
+            "experiments",
+            "experimental",
+            "prototype",
+            "looks",
+            "gallery",
+            "descriptions",
+            "tagline",
+            "themes"
+          ]
+        },
+        {
           "key": "experiments.paletteV2",
           "note": "Taste prototype: the native command palette (CmuxNextPalette, PaletteV2Look) groups its results under Workspaces, Sessions, Commands and Agents, regrouping as you type, the top match selected, an Esc chip in the field. A: grouped list; B: a category rail with counts; C: grouped with a scope bar (All, This Workspace, Sessions) and typed tokens. Read on every open (PaletteSourcesBridge). Off by default; off keeps today's palette.",
           "title": {
@@ -532,6 +579,29 @@
           ]
         },
         {
+          "key": "experiments.quietToasts",
+          "note": "Quiet Toasts (next-toast-quiet; Leo, 2026-11-28: \"i just dont think toasts all the time popping up is really that useful/interesting/actionable. and it's also kinda ugly and non parseable\"). A person's toast shows only when it has something to do or say back: a real action (Undo, Retry, Open), an error, a run's progress or its result, a prompt that waits, or the echo of a change being made (a zoom percent). A plain confirmation goes only to the toast log, one JSON line each with why it did not show (CmuxToastCenter.notices, `cmux debug toast`). The rule is toast.route in cmux-design-core (CmuxToastCenter.quietToasts, from experimentSwitches). Off by default; off keeps today's toasts.",
+          "title": {
+            "key": "settings.experiments.quietToasts",
+            "text": "Quiet Toasts"
+          },
+          "help": {
+            "key": "settings.experiments.quietToasts.help",
+            "text": "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiments",
+            "experimental",
+            "toasts",
+            "toast",
+            "quiet",
+            "notices",
+            "confirmations"
+          ]
+        },
+        {
           "key": "experiments.themedPrompts",
           "note": "Prompts that float over every app (the join consent, the device-control prompt, App Health, cmux Remote's device-control banner and Computer Use question) draw the theme-tinted prompt glass (SurfaceRole.prompt) with inks fit over any app, a small icon beside the title, a quieter note, and the join consent's Settings… button (CmuxDialogView.overApps, DesignSettings.experiment(\"themedPrompts\"); cmux Remote reads the theme the app writes to prompt-theme.json only while this is on). Off by default (Leo's UI merge hold, 2026-11-24); off keeps today's system-glass prompts, unchanged.",
           "title": {
@@ -554,6 +624,28 @@
             "screen sharing",
             "glass",
             "theme"
+          ]
+        },
+        {
+          "key": "experiments.findGlass",
+          "note": "Taste prototype (RFD 0207): Find in Chat's pill sits on the App's own transient glass where the App draws it (the agent pane), as the native find pill does, instead of the page's own glass (webviews experiment find-glass, arm host, hostSettings.ts SETTING_ARMS; FindPill data-host-glass role toast). A page with no App glass under it keeps the page's glass. Off by default; off keeps today's pill.",
+          "title": {
+            "key": "settings.experiments.findGlass",
+            "text": "Find Glass"
+          },
+          "help": {
+            "key": "settings.experiments.findGlass.help",
+            "text": "The find bar in chats sits on the same glass as the app's own find bar."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "labs",
+            "experiments",
+            "experimental",
+            "find",
+            "search",
+            "glass"
           ]
         },
         {
@@ -705,6 +797,33 @@
             "trust",
             "permission",
             "notifications"
+          ]
+        },
+        {
+          "key": "experiments.setupShelf",
+          "note": "Make cmux Yours offers the four setups in examples/setups (Calm, Dense, Chat-first, Terminal-first) as a shelf with Try, Keep and Revert (hq design dp-9eedbe44e5). Each setup owns one axis's keys; rivals on an axis replace each other, other axes stack; Try snapshots only the keys it writes, Revert puts back the ones still as the setup left them, Keep drops the snapshot, Skip puts everything back. The page reads it from its state (MakeItYoursStepModel.setupShelf; webviews onboarding setupShelf.ts); the host accepts a setup's paths only while it is on (FirstRunChoicesSettingsSource.setupPaths). Off by default; off keeps today's step with no shelf.",
+          "title": {
+            "key": "settings.experiments.setupShelf",
+            "text": "Setups in Make cmux Yours"
+          },
+          "help": {
+            "key": "settings.experiments.setupShelf.help",
+            "text": "Make cmux Yours offers four setups, such as Calm or Dense. Try one, then keep it or put your settings back."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiments",
+            "experimental",
+            "prototype",
+            "onboarding",
+            "first run",
+            "setup",
+            "setups",
+            "profile",
+            "calm",
+            "dense",
+            "try"
           ]
         },
         {
@@ -905,6 +1024,30 @@
           ]
         },
         {
+          "key": "experiments.feed",
+          "note": "Taste prototype: the Feed page (webviews/src/pages/feed, the daemon's feed client) as its own page in the sidebar, beside Home, so agent turns, approvals, PR and CI updates and notifications read as one feed (hq docs/design/feed-sidebar.md, ask c-9f58e14079). Off by default; off shows no Feed entry anywhere.",
+          "title": {
+            "key": "settings.experiments.feed",
+            "text": "Feed"
+          },
+          "help": {
+            "key": "settings.experiments.feed.help",
+            "text": "Read every update in one feed: agents that finished or wait on you, approvals, pull requests, CI and notifications, newest first."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiments",
+            "experimental",
+            "prototype",
+            "feed",
+            "updates",
+            "inbox",
+            "notifications",
+            "agents"
+          ]
+        },
+        {
           "key": "experiments.foldSummaryCounts",
           "note": "Fold summary: duration only (off, today's line) or with counts (on). A finished turn's closed \"Worked for\" names the work it hides after its time, as the tool runs name theirs: \"Worked for 36s · ran 4 commands, edited 2 files\", failed calls as the runs' \"(1 failed)\" in the failure tone (webviews conversation/turns.ts workedCountsText, useExperimentSwitch(\"foldSummaryCounts\")). Off by default until Leo picks; off keeps today's duration-only line.",
           "title": {
@@ -1002,6 +1145,27 @@
             "features",
             "switches",
             "toggles"
+          ]
+        },
+        {
+          "key": "experiments.compactionThresholdInsight",
+          "note": "Show the observed pre-compaction token count and a tuning hint on automatic compaction notes.",
+          "title": {
+            "key": "settings.experiments.compactionThresholdInsight",
+            "text": "Compaction Threshold Insight"
+          },
+          "help": {
+            "key": "settings.experiments.compactionThresholdInsight.help",
+            "text": "Show when Claude automatically compacted a chat and how to lower the context it carries between turns."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "usage",
+            "efficiency",
+            "compaction",
+            "context",
+            "tokens"
           ]
         }
       ]

@@ -2,7 +2,7 @@
 // core, CPU, free memory, busy runners and how many of the person's agents run on each, with the
 // runner and queue totals on top. Without a dashboard named, or when it does not answer, the view
 // says so and offers a field to name one.
-import { useMemo, useState, type FormEvent, memo } from "react";
+import { memo, useMemo, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { agentsOnHost, fleetTotals, loadPerCore } from "../model";

@@ -21,6 +21,8 @@ case "${1:-}" in
   start)
     rm -rf "${scratch%/*}"
     mkdir -p "$scratch/Contents"
+    # app-bundle-cmux-tui-client.sh counts its bounded tree wait from here, beside the compile.
+    date +%s >"${scratch%/*}/started_epoch"
     GH_TOKEN="${PREFETCH_GH_TOKEN:-}" \
       python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-client -- \
       bash "$0" run \

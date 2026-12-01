@@ -2,6 +2,8 @@
 // card lists them in sidebar order with Open, Restore and Delete, like ChatGPT's Settings > Data controls >
 // Archived chats. Open keeps the row (it stays archived); Restore takes it out of the list; Delete asks
 // first, inline, and Cancel keeps it.
+import type { ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { MockSettingsProvider } from "./mockProvider";
@@ -9,8 +11,15 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle, click } = await import("./testing");
-const { archivedDetail } = await import("./components/ArchivedWorkspacesCard");
+const { renderCard, settle, click } = await import("./testing");
+const { useStore } = await import("./context");
+const { ArchivedWorkspacesCard } = await import("./components/ArchivedWorkspacesCard");
+const { archivedDetail } = await import("./components/archivedDetail");
+
+function WithQuery({ children }: { children: ReactNode }) {
+  const store = useStore();
+  return <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>;
+}
 
 const scrolled: string[] = [];
 const view = globalThis.window.HTMLElement.prototype;
@@ -34,8 +43,13 @@ const rowKeys = () => [...card().querySelectorAll<HTMLElement>("[data-archived]"
 const button = (row: string, action: string) =>
   card().querySelector<HTMLButtonElement>(`[data-archived="${row}"] [data-archived-action="${action}"]`)!;
 
-async function open(setup?: (provider: MockSettingsProvider) => void, path = "/settings/sidebar") {
-  page = await renderPage({ path, setup });
+async function open(setup?: (provider: MockSettingsProvider) => void, reveal = false) {
+  page = await renderCard(
+    <WithQuery>
+      <ArchivedWorkspacesCard reveal={reveal} />
+    </WithQuery>,
+    { setup },
+  );
   await settle();
   return page;
 }
@@ -90,9 +104,8 @@ test("nothing archived: one line; no window: one line", async () => {
   expect(rowKeys()).toEqual([]);
 });
 
-test("the card deep link opens Settings > Sidebar at Archived Workspaces", async () => {
-  await open(undefined, "/settings/sidebar?focus=card.archivedWorkspaces");
-  expect(page!.container.querySelector("[data-section]")?.getAttribute("data-section")).toBe("sidebar");
+test("the card deep link reveals Archived Workspaces when reveal is true", async () => {
+  await open(undefined, true);
   expect(scrolled).toEqual(["archivedWorkspaces"]);
 });
 

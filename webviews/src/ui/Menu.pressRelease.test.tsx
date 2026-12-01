@@ -9,6 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "./Menu";
+import { Select } from "./Select";
 import { UiProvider } from "./UiProvider";
 import type { PopupHost } from "./popupHost";
 import type { NativePopupTransport } from "./nativePopup";
@@ -95,7 +96,16 @@ const holdPastClick = () =>
 /** A mouse pointer event as WebKit sends it (jsdom has no PointerEvent). */
 function pointer(target: EventTarget, type: string, x: number, y: number) {
   const View = (target as Node).ownerDocument?.defaultView ?? dom!.window;
-  const event = new View.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+  // A held button while it moves, as WebKit reports it (a move with none is a release the page never heard).
+  const buttons = type === "pointerup" ? 0 : 1;
+  const event = new View.MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    buttons,
+    clientX: x,
+    clientY: y,
+  });
   Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: "mouse" } });
   act(() => {
     target.dispatchEvent(event);
@@ -258,4 +268,82 @@ test("an App-drawn menu leaves the release to the App: no page row under it runs
   expect(pageRows).toEqual([]);
   expect(trigger(doc).getAttribute("aria-expanded")).toBe("true");
   expect(shown.length).toBeGreaterThan(0);
+});
+
+test("itemAligned Select stays open when released on its checked row, then picks and closes on next click", async () => {
+  const picked: string[] = [];
+  const doc = render(
+    <Select
+      label="Titlebar"
+      value="standard"
+      closeOnPick
+      itemAligned
+      options={[
+        { value: "standard", label: "Standard" },
+        { value: "minimal", label: "Minimal" },
+      ]}
+      onChange={(next) => picked.push(next)}
+    />,
+  );
+  const button = doc.querySelector<HTMLElement>("button.ui-select-button")!;
+  const radio = (name: string) =>
+    [...doc.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent === name) ?? null;
+
+  // Press opens the item-aligned popup; its checked row lands directly over the trigger.
+  under(doc, () => button);
+  pointer(button, "pointerdown", 10, 10);
+  mouse(button, "mousedown", 10, 10);
+  // Even a slow click (> PRESS_CLICK_MS) released over the checked row must keep the menu open.
+  await holdPastClick();
+  const checked = radio("Standard");
+  expect(checked).not.toBeNull();
+  expect(doc.querySelector(".ui-select-popup")?.hasAttribute("data-item-aligned")).toBe(true);
+  expect(doc.querySelector(".ui-select-popup")?.hasAttribute("data-popup-shift")).toBe(true);
+  // Item-aligned selects activate and focus their checked option immediately on open.
+  expect(doc.activeElement).toBe(checked);
+  expect(checked!.hasAttribute("data-highlighted")).toBe(true);
+  under(doc, () => checked);
+  pointer(checked!, "pointermove", 15, 10);
+  pointer(checked!, "pointerup", 15, 10);
+  await tick();
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(picked).toEqual([]);
+
+  // Clicking another option picks it and closes the menu.
+  radio("Minimal")!.click();
+  await tick();
+  expect(picked).toEqual(["minimal"]);
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("itemAligned Select press-drag-release onto a different option picks it and closes", async () => {
+  const picked: string[] = [];
+  const doc = render(
+    <Select
+      label="Titlebar"
+      value="standard"
+      closeOnPick
+      itemAligned
+      options={[
+        { value: "standard", label: "Standard" },
+        { value: "minimal", label: "Minimal" },
+      ]}
+      onChange={(next) => picked.push(next)}
+    />,
+  );
+  const button = doc.querySelector<HTMLElement>("button.ui-select-button")!;
+  const radio = (name: string) =>
+    [...doc.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent === name) ?? null;
+
+  under(doc, () => button);
+  pointer(button, "pointerdown", 10, 10);
+  mouse(button, "mousedown", 10, 10);
+  await tick();
+  const minimal = radio("Minimal")!;
+  under(doc, () => minimal);
+  pointer(minimal, "pointermove", 12, 42);
+  pointer(minimal, "pointerup", 12, 42);
+  await tick();
+  expect(picked).toEqual(["minimal"]);
+  expect(button.getAttribute("aria-expanded")).toBe("false");
 });

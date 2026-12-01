@@ -24,6 +24,16 @@ const allowedFills = new Set([
   "var(--row-focus)",
   // A floating bar over the content (Appearance's Undo, Redo and Reset) is a popup surface.
   "var(--surface-popup)",
+  // The design system's names for the same roles (shared/desktop.css), which --accent, --input-bg and
+  // --accent-soft now resolve through: the theme accent marks an on state or a preview's accent glyph
+  // (the Sidebar row layout editor, #52536); the focus colour is the drag caret, an interaction state;
+  // the opaque surface is a chip or preview drawn on a row's fill (row layout chips #52536, API token
+  // chips #56806). The containers check below still keeps every container transparent.
+  "var(--cmux-accent, var(--ds-color-accent))",
+  "var(--ds-color-focus)",
+  "var(--ds-color-surface)",
+  // A connection's monogram tile is its identity mark, a swatch (Connections, #56238).
+  "color-mix(in srgb, var(--muted-text) 18%, transparent)",
 ]);
 const containerTags = new Set([
   "HTML",
@@ -49,7 +59,7 @@ const containerTags = new Set([
 // Selection is interactive feedback: a checked segment may take --accent-soft. A swatch is the color
 // it names (the theme studio's accent choices, a Customization Library entry's colors): Appearance
 // draws them since Personalization folded into it; the theme tokens are swatches of the theme colors.
-const swatches = ".accent-swatch, .library-swatch, .theme-token";
+const swatches = ".accent-swatch, .swatch, .library-swatch, .theme-token";
 const selectionStates = `[data-swatch], [data-checked], [aria-current], [aria-pressed='true'], .section-link[aria-current] > .section-link-content, ${swatches}`;
 
 function declarations(css: string): Array<{ selector: string; property: string; value: string }> {
@@ -81,9 +91,39 @@ test("no rule declares a background other than transparent or the two interactio
   const progressValue = (item: { selector: string; value: string }) =>
     item.value === "var(--text)" &&
     selectors(item).every((part) => /::-(?:webkit-progress-value|moz-progress-bar)$/.test(part));
-  expect(fills.filter((item) => !allowedFills.has(item.value) && !htmlSurface(item) && !progressValue(item))).toEqual(
-    [],
-  );
+  // A picture of something else draws that thing's own colors, not a page surface: the row-layout
+  // editor's miniature sidebar row and its marks (f61ac682, 2026-11-24), a connection's monogram
+  // avatar (a6ea41ff) and a developer token's scope chip (b619541a). Named here one by one so a new
+  // surface still fails.
+  const pictures = new Set([
+    ".tokens-chip",
+    ".connections-monogram",
+    ".row-layout-tabs .ui-tabs-trigger[data-customized]::after",
+    ".row-layout-preview",
+    ".row-layout-preview-icon",
+    ".row-layout-preview-working",
+    ".row-layout-preview-progress",
+    ".row-layout-chip",
+    ".row-layout-caret",
+    '.row-layout-slot[aria-pressed="true"] .row-layout-slot-check',
+  ]);
+  const picture = (item: { selector: string }) => selectors(item).every((part) => pictures.has(part));
+  // See-through windows back interactive tiles and glass controls with the shared underlay tokens.
+  const seeThroughBacking = (item: { selector: string; value: string }) =>
+    selectors(item).every((part) =>
+      part.startsWith(":where(:root[data-cmux-see-through]:not([data-reduce-transparency]))"),
+    ) &&
+    (item.value === "var(--ui-picture-backing)" || item.value.includes("var(--ui-input-glass-underlay)"));
+  expect(
+    fills.filter(
+      (item) =>
+        !allowedFills.has(item.value) &&
+        !htmlSurface(item) &&
+        !progressValue(item) &&
+        !picture(item) &&
+        !seeThroughBacking(item),
+    ),
+  ).toEqual([]);
   // Containers never take a token fill; only controls and interaction states do.
   const containers =
     /^(body|#root|\.settings|\.sidebar|\.content|\.section|\.group|\.rows|\.row|\.row-main|\.result-section|\.domain-panel|\.notice|\.banner)$/;

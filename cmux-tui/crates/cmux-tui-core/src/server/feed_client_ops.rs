@@ -23,6 +23,7 @@ use crate::feed_client::{
 };
 use crate::request_origin::RequestOrigin;
 use crate::resource::ResourceError;
+use crate::server::feed_places::MuxFeedPlacesExt;
 
 /// A routed op's answer: now, or from a thread of its own.
 pub(super) enum Answer {
@@ -37,6 +38,12 @@ const MAX_REPLY_BYTES: usize = 64 * 1024;
 
 fn invalid(field: &str, reason: &str) -> ResourceError {
     ResourceError::validation_invalid(Some(field), reason)
+}
+
+/// `{items}` with the built item values moved in: `json!` would serialize
+/// each one into a new tree (a deep copy of every item).
+fn items_answer(items: Vec<Value>) -> Value {
+    Value::Object(serde_json::Map::from_iter([("items".to_owned(), Value::Array(items))]))
 }
 
 /// `origin.forbidden` with the connection's derived origin (the catalog's required `derived`).
@@ -119,7 +126,7 @@ pub(super) fn routed(mux: &Arc<Mux>, client: u64, operation: &str, params: Value
                 return Err(invalid("ids", "takes at most 500 ids"));
             }
             let confirmed = params.get("confirmed").and_then(Value::as_bool).unwrap_or(false);
-            Ok(json!({"items": feed.items(&ids, confirmed)}))
+            Ok(items_answer(feed.items(&ids, confirmed)))
         })()),
         "feed.items.list" => now((|| {
             let state = params.get("state").and_then(Value::as_str);
@@ -131,7 +138,7 @@ pub(super) fn routed(mux: &Arc<Mux>, client: u64, operation: &str, params: Value
                 return Err(invalid("home", "must be cloud or local"));
             }
             let confirmed = params.get("confirmed").and_then(Value::as_bool).unwrap_or(false);
-            Ok(json!({"items": feed.list(state, home, confirmed)}))
+            Ok(items_answer(feed.list(state, home, confirmed)))
         })()),
         "feed.intent" => {
             let key = match text(&params, "idempotency_key") {
@@ -226,7 +233,9 @@ struct AcpmuxMailbox {
 impl Mailbox for AcpmuxMailbox {
     #[cfg(unix)]
     fn available(&self) -> bool {
-        self.mux.upgrade().is_some_and(|mux| mux.control_clients.agent_sessions.socket().is_some())
+        self.mux
+            .upgrade()
+            .is_some_and(|mux| mux.control_clients().agent_sessions.socket().is_some())
     }
 
     #[cfg(not(unix))]
@@ -250,7 +259,7 @@ impl Mailbox for AcpmuxMailbox {
                 None => {
                     let mux = self.mux.upgrade().ok_or("the daemon is gone")?;
                     let socket = mux
-                        .control_clients
+                        .control_clients()
                         .agent_sessions
                         .socket()
                         .ok_or("acpmux is not running")?;
@@ -280,10 +289,26 @@ impl Mailbox for AcpmuxMailbox {
     }
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxFeedClientOpsExt {
     /// The daemon's feed client, made on first use with the installed cloud
     /// link (none: local items only).
-    pub(crate) fn feed_client(self: &Arc<Self>) -> &FeedClient {
+    fn feed_client(self: &Arc<Self>) -> &FeedClient;
+    /// Installs how `feed.reports.reply` reaches acpmux (the binary that
+    /// embeds acpmux does this at startup).
+    fn set_feed_reply_sender(&self, sender: crate::feed_client::ReplySender);
+    /// The app set or cleared the cloud lease: the feed client forgets
+    /// another person's account at once and its socket stops waiting.
+    fn feed_lease_changed(&self);
+    /// A control connection closed: the feed presence it held ends (a
+    /// crashed app no longer counts as active for the person's pushes).
+    fn feed_connection_closed(&self, client: u64);
+    /// Stops the feed client's threads (daemon shutdown).
+    fn shutdown_feed_client(&self);
+}
+
+impl MuxFeedClientOpsExt for Mux {
+    fn feed_client(self: &Arc<Self>) -> &FeedClient {
         self.cloud_services().feed.get_or_init(|| {
             let sink_mux = Arc::downgrade(self);
             let place_mux = Arc::downgrade(self);
@@ -328,33 +353,26 @@ impl Mux {
         })
     }
 
-    /// Installs how `feed.reports.reply` reaches acpmux (the binary that
-    /// embeds acpmux does this at startup).
-    pub fn set_feed_reply_sender(&self, sender: crate::feed_client::ReplySender) {
+    fn set_feed_reply_sender(&self, sender: crate::feed_client::ReplySender) {
         let _ = self.cloud_services().feed_reply.set(Arc::clone(&sender));
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.set_reply_sender(Some(sender));
         }
     }
 
-    /// The app set or cleared the cloud lease: the feed client forgets
-    /// another person's account at once and its socket stops waiting.
-    pub(crate) fn feed_lease_changed(&self) {
+    fn feed_lease_changed(&self) {
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.lease_changed();
         }
     }
 
-    /// A control connection closed: the feed presence it held ends (a
-    /// crashed app no longer counts as active for the person's pushes).
-    pub(crate) fn feed_connection_closed(&self, client: u64) {
+    fn feed_connection_closed(&self, client: u64) {
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.connection_closed(client);
         }
     }
 
-    /// Stops the feed client's threads (daemon shutdown).
-    pub(crate) fn shutdown_feed_client(&self) {
+    fn shutdown_feed_client(&self) {
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.shutdown();
         }

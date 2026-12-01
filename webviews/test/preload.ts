@@ -162,6 +162,11 @@ if (!("Element" in scope)) {
   const { chromium, firefox, webkit } = await import("playwright");
   useSystemChrome(chromium as unknown as Parameters<typeof useSystemChrome>[0]);
   refusePlaywrightOnMacs([chromium, webkit, firefox]);
+  // The perf budgets that count (element children under one element, live intervals) in every page
+  // a browser test opens, failing the file above test/perf-budget-baseline.tsv
+  // (support/perfBudgetGate.ts). A file that opens no browser never sees it.
+  const { installPerfBudgetGate } = await import("./support/perfBudgetGate");
+  installPerfBudgetGate([chromium, webkit, firefox]);
 }
 
 // The chunks a page fetches once it is idle after its first frame (src/lazyChunk.ts: the facts hover
@@ -170,7 +175,9 @@ if (!("Element" in scope)) {
 // chunk's modules (Base UI) read `navigator` once when they load, so they load after the file has
 // installed its window, as they did when they were the file's own imports. A file that imports none
 // of them fetches nothing.
-{
+// Outside `bun test` (scripts/cloud-ergonomics.ts, cmuxterm-hq's cloud-ergonomics-linux probe, runs this
+// preload as a plain script) there is no first test, beforeAll throws, and the script draws no lazy chunk.
+if (process.env.NODE_ENV === "test") {
   const { beforeAll } = await import("bun:test");
   const { loadLazyChunks } = await import("../src/lazyChunk");
   beforeAll(() => loadLazyChunks());

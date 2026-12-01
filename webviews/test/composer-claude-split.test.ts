@@ -234,7 +234,12 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
         expect(at.effort!.right, "the effort is inside the model button").toBeLessThanOrEqual(
           at.modelButton!.right + 0.5,
         );
-        expect(at.box.right - at.end, "the row ends near the box's right side").toBeLessThanOrEqual(14);
+        if (stage.chipsInCard) {
+          // New Tab's card bar is +, the chips, then the mic and Send at the right (#57406): the chips end
+          // one bar gap before the mic.
+          expect(at.end, "the row ends before the mic").toBeLessThanOrEqual(at.mic!.left + 0.5);
+          expect(at.mic!.left - at.end, "the row ends near the mic").toBeLessThanOrEqual(14);
+        } else expect(at.box.right - at.end, "the row ends near the box's right side").toBeLessThanOrEqual(14);
         // The context ring stands just left of the model button (Lawrence and Lucas 2026-11-11), so the row
         // ends on the effort. The chat has its ring; the New Tab page has no chat yet, so no ring.
         expect(Boolean(at.ring), "the chat's quiet row draws the context ring").toBe(stage.plus);

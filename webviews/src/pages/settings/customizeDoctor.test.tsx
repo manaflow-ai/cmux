@@ -2,6 +2,9 @@
 // no notice draw; a remove asks first and only its confirm runs `doctor fix ID remove`; Dismiss runs
 // `doctor dismiss ID`; a refusal shows the CLI's words and changes nothing; the notice's Review opens
 // the card.
+import type { ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, type AnyRouter } from "@tanstack/react-router";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { MockOptions } from "./mockProvider";
@@ -9,10 +12,24 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle, click } = await import("./testing");
+const { renderCard, renderPage, settle, click } = await import("./testing");
+const { SettingsContext, useStore } = await import("./context");
+const { CustomizeDoctorCard } = await import("./components/CustomizeDoctorCard");
+const { DoctorNoticeSlot } = await import("./components/DoctorNotice");
 const { mockDoctor, mockAllDoctor, mockDismissedDoctor, mockEmptyDoctor, mockOverrideDoctor, report, DOCTOR_FINDINGS } =
   await import("./mockDoctor");
-const { setDoctorTreatment } = await import("./customizeDoctor");
+const { DOCTOR_FOCUS, DOCTOR_RECOVER_FOCUS, setDoctorTreatment } = await import("./customizeDoctor");
+
+let history = createMemoryHistory({ initialEntries: ["/settings/personalization"] });
+
+function WithProviders({ children }: { children: ReactNode }) {
+  const store = useStore();
+  return (
+    <SettingsContext.Provider value={{ store, router: { history } as unknown as AnyRouter }}>
+      <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>
+    </SettingsContext.Provider>
+  );
+}
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -29,8 +46,15 @@ const LAYER = DOCTOR_FINDINGS.layer!.id;
 const BROKEN = DOCTOR_FINDINGS.broken!.id;
 const LEFTOVER = DOCTOR_FINDINGS.leftover!.id;
 
-async function open(mock?: MockOptions, path = "/settings/personalization") {
-  page = await renderPage({ path, mock });
+async function open(mock?: MockOptions, focus: string | null = null) {
+  history = createMemoryHistory({ initialEntries: ["/settings/personalization"] });
+  page = await renderCard(
+    <WithProviders>
+      <DoctorNoticeSlot place="banner" />
+      <CustomizeDoctorCard focus={focus} />
+    </WithProviders>,
+    { mock },
+  );
   await settle();
   return page;
 }
@@ -144,13 +168,14 @@ test("a host that cannot run the doctor draws no card and no notice", async () =
 });
 
 test("the sidebar draws no notice: on another page nothing tells of the findings outside the card", async () => {
-  await open({ doctor: mockDoctor() }, "/settings/general");
+  page = await renderPage({ path: "/settings/general", mock: { doctor: mockDoctor() } });
+  await settle();
   expect(card()).toBeNull();
   expect(page!.container.querySelector(".sidebar [data-doctor-notice]")).toBeNull();
   expect(notice()).toBeNull();
 });
 
-test("the banner's Review, on another page, opens Personalization on the card", async () => {
+test("the banner's Review, on another page, navigates to Personalization with focus and scrolls the card", async () => {
   setDoctorTreatment("banner");
   const scrolled: HTMLElement[] = [];
   const view = globalThis.window.HTMLElement.prototype;
@@ -159,11 +184,15 @@ test("the banner's Review, on another page, opens Personalization on the card", 
     scrolled.push(this);
   };
   try {
-    await open({ doctor: mockDoctor() }, "/settings/general");
+    page = await renderPage({ path: "/settings/general", mock: { doctor: mockDoctor() } });
+    await settle();
     expect(card()).toBeNull();
     await click(notice()!.querySelector<HTMLElement>('[data-notice-action="review"]')!);
     await settle();
     expect(page!.history.location.pathname).toBe("/settings/personalization");
+    expect(page!.history.location.search).toContain(`focus=${DOCTOR_FOCUS}`);
+    page!.unmount();
+    await open({ doctor: mockDoctor() }, DOCTOR_FOCUS);
     expect(card()).not.toBeNull();
     expect(scrolled).toContain(card()!);
   } finally {
@@ -227,12 +256,16 @@ test("no recover plan: no Recover… on the card or the notice", async () => {
   expect(notice()!.querySelector('[data-doctor-action="recover"]')).toBeNull();
 });
 
-test("the banner's Recover… opens the card with Recover's question open, still asked first", async () => {
+test("the banner's Recover… navigates to Recover focus and opens the Recover confirmation without running yet", async () => {
   setDoctorTreatment("banner");
-  await open({ doctor: mockDoctor() }, "/settings/general");
+  page = await renderPage({ path: "/settings/general", mock: { doctor: mockDoctor() } });
+  await settle();
   await click(notice()!.querySelector<HTMLElement>('[data-notice-action="recover"]')!);
   await settle();
   expect(page!.history.location.pathname).toBe("/settings/personalization");
+  expect(page!.history.location.search).toContain(`focus=${DOCTOR_RECOVER_FOCUS}`);
+  page!.unmount();
+  await open({ doctor: mockDoctor() }, DOCTOR_RECOVER_FOCUS);
   const confirm = card()!.querySelector<HTMLElement>("[data-doctor-confirm]")!;
   expect(confirm.textContent).toContain("Recover your customizations?");
   expect(page!.provider.doctorRuns).toEqual([]);

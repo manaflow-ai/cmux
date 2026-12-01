@@ -5,6 +5,7 @@
 //! channel (`cmux-layout-reducer-ffi`, ops `cloud_*`).
 
 pub mod agent_check;
+pub mod app_state;
 pub mod approval_answer;
 pub mod ask;
 pub mod autosize_row;
@@ -26,8 +27,15 @@ pub mod machine_repo;
 pub mod machine_route;
 pub mod moves;
 pub mod one_pane;
+pub mod recover;
 pub mod sequence;
+pub mod spare_setup;
 pub mod spare_shapes;
+pub mod spending_write;
 pub mod start;
 pub mod start_session;
+pub mod surface;
 pub mod vm_kind;
+
+#[cfg(test)]
+mod client_ops_catalog_tests;

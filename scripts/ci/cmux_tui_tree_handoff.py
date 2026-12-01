@@ -62,6 +62,7 @@ bounded run-by-id read, so the fallback is still fixed per candidate and never w
 usage: cmux_tui_tree_handoff.py --repo OWNER/NAME --run-id ID --key KEY [--published]
 Needs GH_TOKEN with actions: write (job logs are read with actions access).
 GH_TOKEN_SPARE, optional: a second token with actions: write and its own rate limit.
+A call refused by the API limit that resets within HANDOFF_WAIT_MAX_S is waited out once (QUOTA_WAIT_RETRY).
 """
 from __future__ import annotations
 
@@ -97,6 +98,16 @@ ADOPT_JOB_NAME = "write the commit manifest from the published tree"
 ADOPT_JOB_RAN = frozenset({"success", "failure"})
 # Jobs that only follow a failure: they never make an owner's failure their own.
 REPORTING_JOBS = frozenset({"report an unpublished cmux-tui tree to cmux-next"})
+# QUOTA_WAIT_RETRY (cmux#51086): a hand-off refused by the installation's API limit waits in its job for the reset,
+# when the reset is this close, and tries once more. On 2026-11-22 run 45060021944's hand-off was refused with
+# "no attempt before 21:27Z", printed an error, and nothing ever retried it. A reset further away keeps today's
+# error (the cmux-next side is retried by the tree notify's pending record).
+HANDOFF_WAIT_MAX_S = 20 * 60
+# Tests that run the script itself set this to 0, so a refusal never sleeps there.
+if os.environ.get("CMUX_TUI_HANDOFF_WAIT_MAX_S", "").isdigit():
+    HANDOFF_WAIT_MAX_S = int(os.environ["CMUX_TUI_HANDOFF_WAIT_MAX_S"])
+# Seconds past the named minute before the retry: the reset lands on that minute.
+HANDOFF_WAIT_SLACK_S = 5
 # A build leg's job name ("build-linux / build x86_64-unknown-linux-musl", "build / build aarch64-apple-darwin").
 BUILD_LEG_MARK = " / build "
 # rustc's coded error and cargo's verdict on it: the source does not compile, and a re-run of the same tree fails the
@@ -107,8 +118,11 @@ COULD_NOT_COMPILE = re.compile(r"\berror: could not compile `")
 # on a clean runner can pass, so these are no evidence the source is broken.
 RUNNER_CODES = frozenset({"0460", "0461", "0462", "0463", "0464", "0514", "0519", "0523", "0786"})
 # rustc killed or starved by the runner: also ends in "could not compile", and a re-run can pass.
+# A lost runner (job 140873130298, 2026-11-28: "The runner has received a shutdown signal", then "The operation was
+# canceled") is not the source's fault either, even when rustc printed an error before the runner went away.
 RUNNER_FAULT = re.compile(r"signal: 9\b|SIGKILL|SIGSEGV|out of memory|No space left on device|\bKilled\b|"
-                          r"memory allocation of \d+ bytes failed", re.IGNORECASE)
+                          r"memory allocation of \d+ bytes failed|The runner has received a shutdown signal|"
+                          r"The operation was canceled|lost communication with the server", re.IGNORECASE)
 GLAEDA_BUDGET = Path(os.environ.get("GLAEDA_GH_DIR") or Path.home() / ".cache" / "glaeda" / "gh") / "budget.json"
 
 
@@ -244,6 +258,25 @@ def may_rerun(run: Mapping[str, Any], cap: int = MAX_ATTEMPT) -> tuple[bool, str
     return True, f"attempt {attempt}"
 
 
+def superseded(run: Mapping[str, Any], newest: Mapping[str, Any] | None) -> bool:
+    """A feat-cmux-next run a newer push at another commit superseded: that push builds and publishes its own tree
+    (latest wins, as cmux_tui_artifacts_retry.py treats a cancelled run). A run on another branch, or an unreadable
+    newest run (None), is not superseded."""
+    if (run.get("head_branch") or "") != "feat-cmux-next" or not newest or not newest.get("head_sha"):
+        return False
+    return newest["head_sha"] != run.get("head_sha") and int(newest.get("id") or 0) > int(run.get("id") or 0)
+
+
+def newest_feat_push(repo: str) -> Mapping[str, Any] | None:
+    """The newest feat-cmux-next push run of this workflow (one bounded read), or None when it cannot be read."""
+    result = _gh("api", f"repos/{repo}/actions/workflows/cmux-tui-artifacts.yml/runs?branch=feat-cmux-next"
+                        "&event=push&per_page=1")
+    try:
+        return (json.loads(result.stdout).get("workflow_runs") or [None])[0] if result.returncode == 0 else None
+    except ValueError:
+        return None
+
+
 def _gh(*args: str, run_id: int | None = None) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(["gh", *args], capture_output=True, text=True)
     spare = os.environ.get("GH_TOKEN_SPARE")
@@ -352,6 +385,13 @@ def rerun_published(repo: str, run_id: int, key: str) -> None:
         raise RuntimeError("; ".join(failed))
 
 
+def _output(name: str, value: str) -> None:
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"{name}={value}\n")
+
+
 def handoff(repo: str, run_id: int, key: str) -> None:
     jobs = _list(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100", "jobs")
 
@@ -371,6 +411,9 @@ def handoff(repo: str, run_id: int, key: str) -> None:
               f"attestation; a re-run would spend the same quota. Tree {key} is left for the next push of the key.")
         return
     if compile_error_failure(jobs, log_of):
+        # RED_TREE_MARK: the workflow saves cmux-tui-red-tree-<key>, and tree-preflight of a later feat-cmux-next push
+        # of the same key skips its builds instead of failing the same way (base-coalesce re-opens the window on a red).
+        _output("red_tree", "true")
         print(f"::warning title=tree hand-off skipped::run {run_id} failed on a Rust compile error in a build leg; a "
               f"run that deferred tree {key} builds the same source and fails the same way. The next push of a new "
               "key builds it; a person can still re-run a run by hand (gh run rerun RUN).")
@@ -380,12 +423,21 @@ def handoff(repo: str, run_id: int, key: str) -> None:
     if not candidates:
         print(f"No run of tree {key} deferred to this one.")
         return
+    newest = newest_feat_push(repo) if any(row[2] == "feat-cmux-next" for row in candidates) else None
     for artifact, deferred, branch, _ in candidates:
         result = _gh("api", f"repos/{repo}/actions/runs/{deferred}")
         if result.returncode != 0 or not result.stdout.strip():
             print(f"::warning::could not read run {deferred} ({branch}): {result.stderr.strip()}")
             continue
-        allowed, why = may_rerun(json.loads(result.stdout))
+        record = json.loads(result.stdout)
+        # A whole-run re-run of an older feat-cmux-next commit rebuilds every target for a tree nothing installs once
+        # a newer push exists: 2026-11-28, the hand-off's re-runs (CI pool and cmux-bot tokens) cost about 2,400
+        # runner-min a day, most of them on such heads.
+        if superseded(record, newest):
+            print(f"Not re-running run {deferred} ({branch}): superseded by run {newest.get('id')} at "
+                  f"{str(newest['head_sha'])[:12]}, a newer feat-cmux-next push that builds its own tree.")
+            continue
+        allowed, why = may_rerun(record)
         if not allowed:
             print(f"Not re-running run {deferred} ({branch}): {why}.")
             continue
@@ -402,7 +454,42 @@ def handoff(repo: str, run_id: int, key: str) -> None:
     print(f"::warning::no run that deferred tree {key} to this one could be re-run")
 
 
-def main(argv: list[str]) -> int:
+def quota_wait_seconds(retry_before: str, now: datetime) -> float | None:
+    """Seconds from NOW until RETRY_BEFORE (an HH:MMZ boundary, the next such minute) plus the slack, or None when
+    that is unreadable or past HANDOFF_WAIT_MAX_S."""
+    match = re.fullmatch(r"(\d{2}):(\d{2})Z", retry_before.strip())
+    if not match:
+        return None
+    now = now.astimezone(timezone.utc)
+    target = now.replace(hour=int(match.group(1)), minute=int(match.group(2)), second=0, microsecond=0)
+    if target < now - timedelta(minutes=1):
+        target += timedelta(days=1)
+    wait = max(0.0, (target - now).total_seconds()) + HANDOFF_WAIT_SLACK_S
+    return wait if wait <= HANDOFF_WAIT_MAX_S else None
+
+
+def with_quota_wait(call: Callable[[], None], what: str, sleep: Callable[[float], None],
+                    now: Callable[[], datetime]) -> None:
+    """Run CALL; on a QuotaRefused whose reset is within HANDOFF_WAIT_MAX_S, wait it out and run CALL once more.
+    A refusal past that bound, or a second refusal, is raised."""
+    try:
+        call()
+        return
+    except QuotaRefused as error:
+        wait = quota_wait_seconds(error.retry_before, now())
+        if wait is None:
+            raise
+        print(f"::notice title={what} waits for the API limit::the repo installation's API limit refused a call; "
+              f"it resets before {error.retry_before}, so this job waits {int(wait)}s and tries once more")
+        sleep(wait)
+    call()
+
+
+def main(argv: list[str], sleep: Callable[[float], None] | None = None,
+         now: Callable[[], datetime] | None = None) -> int:
+    import time
+    sleep = sleep or time.sleep
+    now = now or (lambda: datetime.now(timezone.utc))
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", required=True, type=int)
@@ -415,7 +502,8 @@ def main(argv: list[str]) -> int:
         return 2
     if args.published:
         try:
-            rerun_published(args.repo, args.run_id, args.key)
+            with_quota_wait(lambda: rerun_published(args.repo, args.run_id, args.key), "the published re-run",
+                            sleep, now)
         except QuotaRefused as error:
             rerunnable = error.run_id or args.run_id
             print(f"::error title=deferred runs not re-run::[quota-only] deferred runs not re-run for the "
@@ -428,7 +516,7 @@ def main(argv: list[str]) -> int:
             return 1
         return 0
     try:
-        handoff(args.repo, args.run_id, args.key)
+        with_quota_wait(lambda: handoff(args.repo, args.run_id, args.key), "the hand-off", sleep, now)
     except QuotaRefused as error:
         print(f"::error title=tree not handed off::tree {args.key} was not handed off: the repo installation's "
               f"API limit refused its API call; no attempt before {error.retry_before}. Dispatch "

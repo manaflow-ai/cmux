@@ -21,6 +21,8 @@ set -uo pipefail
 # One function, called on the last line: bash has read all of it before a checkout changes this file.
 main() {
   cd "$(dirname "$0")/../.." || exit 3
+  source scripts/measure/build-progress.sh
+  . scripts/measure/arm-derived-data.sh  # before a side is checked out: an old side may predate it
   local out="$PWD/.build/update-migration" tools
   rm -rf "$out" && mkdir -p "$out" && chmod 0777 "$out"
   # The harness as of this commit, whatever the sides' trees hold.
@@ -83,8 +85,8 @@ fetch_checkout() {
   local sha="$1" depth=()
   [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1) # a full clone stays full
   # A fleet step's origin is the fleet mirror, which holds feat-cmux-next only: a PR or lane commit comes from GitHub.
-  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet ${depth[@]+"${depth[@]}"} origin "$sha" 2>/dev/null \
-    || git fetch --quiet ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha" || { echo "UMIG cannot fetch $sha" >&2; return 3; }
+  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} origin "$sha" 2>/dev/null \
+    || git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha" || { echo "UMIG cannot fetch $sha" >&2; return 3; }
   git -c advice.detachedHead=false checkout --quiet --detach "$sha"
 }
 
@@ -102,8 +104,8 @@ build_app() {
     fi
     ./scripts/download-prebuilt-ghosttykit.sh >>"$out/build-$side.log" 2>&1 || { echo "UMIG GhosttyKit download failed" >&2; return 3; }
   fi
-  CMUX_FLEET_BUILD_TAG=umig ./scripts/cmux-next/build-acpmux.sh >>"$out/build-$side.log" 2>&1 || { echo "UMIG acpmux build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
-  CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag umig --no-global-cli-links --config bench >>"$out/build-$side.log" 2>&1
+  measure_quiet "UMIG acpmux build $side" "$out/build-$side.log" env CMUX_FLEET_BUILD_TAG=umig ./scripts/cmux-next/build-acpmux.sh || { echo "UMIG acpmux build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
+  measure_quiet "UMIG build $side" "$out/build-$side.log" env CMUX_DERIVED_DATA="$(measure_arm_derived_data "$([[ "$side" == new ]] && echo head || echo base)")" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag umig --no-global-cli-links --config bench
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/build-$side.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then
     echo "UMIG build $side failed: no app path" >&2
