@@ -1,36 +1,38 @@
 //! Opening cmux's own site signed in. A person who just signed in to the app and opened the
 //! dashboard, billing, pricing or a team page was asked to sign in again (first-time user walkthrough,
-//! 2026-12-01: "Sign in to cmux / One account for the app, cloud and the dashboard."): the web has a
-//! native handoff route (`POST /handler/app-session-handoff`), and nothing in the app called it.
+//! 2026-12-01: "Sign in to cmux / One account for the app, cloud and the dashboard.").
 //!
 //! The one path every page of the build's sign-in web origin takes when it opens in a cmux browser
-//! tab: [`plan`] says whether the page gets a handoff first. A handoff mints a NEW session for the
-//! browser (the web route [`handoff::MINT_PATH`], 7 days, so signing out on the web never ends the
-//! app's own session), trades it at [`EXCHANGE_PATH`] for the web's session cookies
-//! ([`exchange_form`], [`exchange_answer`]), and the app writes those cookies into the tab's browser
+//! tab: [`plan`] says whether the page gets a handoff first. A handoff asks cmux's platform
+//! ([`SESSION_PATH`], with the app's access and refresh tokens and the page) for the web's session
+//! cookies of a NEW session of the same person (7 days, so signing out on the web never ends the
+//! app's own session), and the app writes those cookies ([`session_answer`]) into the tab's browser
 //! profile before the page loads. Any step that fails opens the page as it is.
 //!
+//! The platform makes the session, not the web: one call, with the app's whole session, and no web
+//! route between the app and its cookies.
+//!
 //! Pure: the bundled `cmux cloud web-session` (cmux-tui) reads the app's facts (its sign-in, the
-//! profile's cookie names) on stdin, asks here, makes the two HTTP calls and answers the cookies
-//! ([`parse_set_cookie`]); the app writes them into the profile and opens the page.
+//! profile's cookie names) on stdin, asks here, makes the one HTTP call and answers the cookies; the
+//! app writes them into the profile and opens the page.
 
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::handoff::{self, MintRequest, Recipient};
 use crate::origin;
 
-/// The web route that trades a session's tokens for the web's session cookies.
-pub const EXCHANGE_PATH: &str = "/handler/app-session-handoff";
-/// The header that marks the exchange as the native app's (a browser form cannot set it).
-pub const HANDOFF_HEADER: &str = "x-cmux-app-session-handoff";
-/// The header that asks for the cookies in a 204 answer instead of a redirect.
-pub const RESPONSE_HEADER: &str = "x-cmux-app-session-response";
-/// The tag the browser's minted session carries (a label on the route's span).
-pub const RECIPIENT_TAG: &str = "web";
-/// The whole handoff (mint, exchange, cookie write) gets this long before the page opens as it is.
+/// The platform route that answers the web's session cookies for a signed-in person's page.
+pub const SESSION_PATH: &str = "/v1/web-session";
+/// The header that carries the app's refresh token beside its bearer: the platform makes a web
+/// session only for a caller that holds the person's whole app session.
+pub const REFRESH_HEADER: &str = "x-stack-refresh-token";
+/// The web's sign-in handler (sign-in, sign-out, its hand-off routes): never opened with a handoff.
+pub const HANDLER_PATH: &str = "/handler";
+/// The whole handoff (the platform call, the cookie write) gets this long before the page opens as it is.
 pub const TIMEOUT: Duration = Duration::from_secs(6);
+/// The most cookies an answer may carry; the web's session is two.
+const MAX_COOKIES: usize = 8;
 
 /// What the app knows when it opens a page.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -38,13 +40,18 @@ pub const TIMEOUT: Duration = Duration::from_secs(6);
 pub struct Facts {
     /// The build's sign-in web origin (cmux.com in production).
     pub auth_web_origin: String,
+    /// The origin of cmux's platform for this build's backend. The app may leave it out: the bundled
+    /// CLI then reads it from the deployment whose sign-in web origin this is.
+    #[serde(default)]
+    pub platform_origin: Option<String>,
     /// The page to open.
     pub url: String,
     /// Whether the app is signed in to cmux.
     pub signed_in: bool,
     /// The build's Stack project, which names the web's session cookie.
     pub stack_project_id: String,
-    /// This app's bundle id: the minted session's recipient.
+    /// This app's bundle id.
+    #[serde(default)]
     pub bundle_id: String,
     /// The names of the unexpired cookies the tab's browser profile holds for the page's host. Never values.
     #[serde(default)]
@@ -59,10 +66,12 @@ pub enum Plain {
     SignedOut,
     /// Not a page of the sign-in web origin.
     OtherSite,
-    /// The handoff route itself.
+    /// The web's sign-in handler itself.
     HandoffPage,
     /// The profile already holds the web's session.
     AlreadySignedIn,
+    /// No platform is known for this build's sign-in web origin.
+    NoPlatform,
 }
 
 /// What opening a page takes.
@@ -71,12 +80,13 @@ pub enum Plain {
 pub enum Plan {
     /// Open the page now, as it is.
     Plain { reason: Plain },
-    /// Mint the browser's session, trade it for cookies, write them, then open the page.
+    /// Ask the platform for the web's session cookies, write them, then open the page.
     Handoff {
-        mint: MintRequest,
-        /// `POST`, form-encoded ([`exchange_form`]), with [`exchange_headers`].
-        exchange_url: String,
-        exchange_headers: Vec<(String, String)>,
+        /// `POST`, JSON `{"url": page}`, the app's access token as the bearer and its refresh token in
+        /// [`REFRESH_HEADER`].
+        session_url: String,
+        /// The page as the platform is asked for it: an absolute URL on the web origin.
+        page: String,
         /// The page's path, query and fragment on the web origin.
         after: String,
     },
@@ -88,10 +98,8 @@ pub fn plan(facts: &Facts) -> Plan {
     let Some(after) = own_page(&facts.auth_web_origin, &facts.url) else {
         return plain(Plain::OtherSite);
     };
-    if after == EXCHANGE_PATH
-        || after.starts_with(&format!("{EXCHANGE_PATH}?"))
-        || after.starts_with(&format!("{EXCHANGE_PATH}#"))
-    {
+    let path = after.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    if path == HANDLER_PATH || path.starts_with(&format!("{HANDLER_PATH}/")) {
         return plain(Plain::HandoffPage);
     }
     if !facts.signed_in {
@@ -100,24 +108,27 @@ pub fn plan(facts: &Facts) -> Plan {
     if has_web_session(&facts.cookie_names, &facts.stack_project_id) {
         return plain(Plain::AlreadySignedIn);
     }
-    let origin = facts.auth_web_origin.trim_end_matches('/');
-    let recipient =
-        Recipient { bundle_id: facts.bundle_id.clone(), tag: Some(RECIPIENT_TAG.to_owned()) };
+    let Some(platform) = facts.platform_origin.as_deref().and_then(platform_origin) else {
+        return plain(Plain::NoPlatform);
+    };
+    let web = facts.auth_web_origin.trim_end_matches('/');
     Plan::Handoff {
-        mint: handoff::mint_request(origin, &recipient),
-        exchange_url: format!("{origin}{EXCHANGE_PATH}"),
-        exchange_headers: exchange_headers(),
+        session_url: format!("{platform}{SESSION_PATH}"),
+        page: format!("{web}{after}"),
         after,
     }
 }
 
-/// The exchange's headers: the native marker, and the ask for cookies in a 204.
-pub fn exchange_headers() -> Vec<(String, String)> {
-    vec![
-        (HANDOFF_HEADER.to_owned(), "1".to_owned()),
-        (RESPONSE_HEADER.to_owned(), "cookies".to_owned()),
-        ("content-type".to_owned(), "application/x-www-form-urlencoded".to_owned()),
-    ]
+/// `raw` without a trailing slash when it is an origin the app's tokens may go to: https, or http on
+/// loopback (a local platform); `None` for anything else, or one with credentials, a path or a query.
+fn platform_origin(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parts = origin::parse(trimmed)?;
+    let secure =
+        parts.scheme == "https" || (parts.scheme == "http" && origin::is_loopback(trimmed));
+    let bare = parts.path.is_empty() && parts.query.is_none() && parts.fragment.is_none();
+    (secure && bare && !parts.host.is_empty() && parts.user.is_none() && parts.password.is_none())
+        .then_some(trimmed)
 }
 
 /// The path, query and fragment of `url` when it is a page of `auth_web_origin` (same scheme, host and
@@ -169,113 +180,101 @@ pub fn has_web_session(cookie_names: &[String], stack_project_id: &str) -> bool 
     })
 }
 
-/// The exchange's form body: `after`, `access_token`, `refresh_token`, form-encoded.
-pub fn exchange_form(after: &str, access_token: &str, refresh_token: &str) -> String {
-    [("after", after), ("access_token", access_token), ("refresh_token", refresh_token)]
-        .iter()
-        .map(|(key, value)| format!("{key}={}", form_encode(value)))
-        .collect::<Vec<_>>()
-        .join("&")
-}
-
-/// Whether the exchange's answer carried the session: a 204 whose
-/// `x-cmux-app-session-handoff` header is `ready`. Anything else opens the page as it is.
-pub fn exchange_answer(status: u16, ready_header: Option<&str>) -> bool {
-    status == 204 && ready_header.is_some_and(|value| value.trim().eq_ignore_ascii_case("ready"))
-}
-
-/// One cookie of the exchange's answer, as the app writes it into the browser profile.
+/// One cookie of the platform's answer, as the app writes it into the browser profile.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cookie {
     pub name: String,
     pub value: String,
-    /// The `Domain` attribute, when the answer set one; none is a host-only cookie of the page's host.
+    /// Always none: the web's session cookies are host-only cookies of the page's host.
     pub domain: Option<String>,
     pub path: String,
     pub secure: bool,
     pub http_only: bool,
-    /// `lax`, `strict` or `none`, lowercased; none when the answer set none.
+    /// `lax`, `strict` or `none`; none when the answer named another value.
     pub same_site: Option<String>,
-    /// Seconds since 1970 when it ends (`Max-Age` from `now`); none is a session cookie.
+    /// Seconds since 1970 when it ends (`max_age` from `now`).
     pub expires_at: Option<u64>,
 }
 
-/// One `Set-Cookie` header's cookie, `now` in seconds since 1970; none for a header that names no
-/// cookie, a `Max-Age` of zero or less (a delete), or a `__Host-` cookie that breaks its prefix's rules.
-pub fn parse_set_cookie(header: &str, now: u64) -> Option<Cookie> {
-    let mut parts = header.split(';');
-    let (name, value) = parts.next()?.split_once('=')?;
-    let (name, value) = (name.trim(), value.trim());
-    if name.is_empty() || name.chars().any(|c| c.is_control() || c == ' ') {
-        return None;
-    }
-    let mut cookie = Cookie {
-        name: name.to_owned(),
-        value: value.to_owned(),
-        domain: None,
-        path: "/".to_owned(),
-        secure: false,
-        http_only: false,
-        same_site: None,
-        expires_at: None,
-    };
-    for attribute in parts {
-        let (key, raw) = attribute.split_once('=').unwrap_or((attribute, ""));
-        let raw = raw.trim();
-        match key.trim().to_ascii_lowercase().as_str() {
-            "domain" if !raw.is_empty() => cookie.domain = Some(raw.to_ascii_lowercase()),
-            "path" if raw.starts_with('/') => cookie.path = raw.to_owned(),
-            "secure" => cookie.secure = true,
-            "httponly" => cookie.http_only = true,
-            "samesite" => {
-                let lower = raw.to_ascii_lowercase();
-                if matches!(lower.as_str(), "lax" | "strict" | "none") {
-                    cookie.same_site = Some(lower);
-                }
-            }
-            "max-age" => {
-                let seconds: i64 = raw.parse().ok()?;
-                if seconds <= 0 {
-                    return None;
-                }
-                cookie.expires_at = Some(now.saturating_add(seconds.unsigned_abs()));
-            }
-            _ => {}
-        }
-    }
-    if cookie.name.starts_with("__Host-")
-        && (!cookie.secure || cookie.path != "/" || cookie.domain.is_some())
-    {
-        return None;
-    }
-    Some(cookie)
+/// One cookie as the platform answers it.
+#[derive(Deserialize)]
+struct Answered {
+    name: String,
+    value: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    secure: bool,
+    #[serde(default)]
+    http_only: bool,
+    #[serde(default)]
+    same_site: Option<String>,
+    max_age: i64,
 }
 
-/// The cookies of the exchange's `Set-Cookie` headers ([`parse_set_cookie`]), the last of a name winning.
-pub fn cookies(set_cookie_headers: &[String], now: u64) -> Vec<Cookie> {
+#[derive(Deserialize)]
+struct Answer {
+    cookies: Vec<Answered>,
+}
+
+/// The cookies of the platform's answer when it carried the web's session for `stack_project_id`:
+/// a 200 whose `cookies` are each a well-formed, unexpired, host-only cookie (a `__Host-` one keeps
+/// its prefix's rules) and together hold the session ([`has_web_session`]). `None` for anything
+/// else: the page opens as it is. `now` is seconds since 1970.
+pub fn session_answer(
+    status: u16,
+    body: &[u8],
+    stack_project_id: &str,
+    now: u64,
+) -> Option<Vec<Cookie>> {
+    if status != 200 {
+        return None;
+    }
+    let answer: Answer = serde_json::from_slice(body).ok()?;
+    if answer.cookies.is_empty() || answer.cookies.len() > MAX_COOKIES {
+        return None;
+    }
     let mut out: Vec<Cookie> = Vec::new();
-    for cookie in set_cookie_headers.iter().filter_map(|header| parse_set_cookie(header, now)) {
+    for cookie in answer.cookies {
+        let cookie = cookie_of(cookie, now)?;
         out.retain(|kept| kept.name != cookie.name);
         out.push(cookie);
     }
-    out
+    let names: Vec<String> = out.iter().map(|cookie| cookie.name.clone()).collect();
+    has_web_session(&names, stack_project_id).then_some(out)
 }
 
-/// `application/x-www-form-urlencoded` for one value: unreserved bytes stay, a space is `+`, the rest
-/// is `%XX`.
-fn form_encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'*' => {
-                out.push(char::from(byte))
-            }
-            b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
+/// One answered cookie as the profile stores it; `None` when it is not one the app writes.
+fn cookie_of(answered: Answered, now: u64) -> Option<Cookie> {
+    let token = |text: &str| {
+        !text.is_empty() && text.bytes().all(|b| b.is_ascii_graphic() && !b";,\"".contains(&b))
+    };
+    // A name and a value as a `Set-Cookie` header carries them (the value percent-encoded).
+    if !token(&answered.name) || answered.name.contains('=') || !token(&answered.value) {
+        return None;
     }
-    out
+    let path = answered.path.unwrap_or_else(|| "/".to_owned());
+    if !path.starts_with('/') || !token(&path) || answered.max_age <= 0 {
+        return None;
+    }
+    if answered.name.starts_with("__Host-") && (!answered.secure || path != "/") {
+        return None;
+    }
+    let same_site = answered
+        .same_site
+        .map(|value| value.to_ascii_lowercase())
+        .filter(|value| matches!(value.as_str(), "lax" | "strict" | "none"));
+    Some(Cookie {
+        name: answered.name,
+        value: answered.value,
+        domain: None,
+        path,
+        secure: answered.secure,
+        http_only: answered.http_only,
+        same_site,
+        expires_at: Some(now.saturating_add(answered.max_age.unsigned_abs())),
+    })
 }
 
 #[cfg(test)]
