@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! ACP's `session/list` on a daemon that mirrors a fleet: one daemon's list was 5241 rows with
 //! tools, 17 MB (2026-10-30), over the 15 MiB message limit, so the whole list came back as
 //! `message.too_large`. A list too large for one message goes in pages (ACP's `cursor` and
@@ -13,7 +14,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// A hub mirroring `rows` chats from each of `peers` peers, each with a tool list of about 3.4 KB.
-async fn fleet_hub(peers: usize, rows: usize) -> Arc<crate::hub::Hub> {
+pub(super) async fn fleet_hub(peers: usize, rows: usize) -> Arc<crate::hub::Hub> {
     let mut config = Config::default();
     config.store.mode = StoreMode::Memory;
     let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
