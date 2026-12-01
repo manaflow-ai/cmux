@@ -133,8 +133,14 @@ struct CmuxMobileApp: App {
                 BrowserEventsDemoRoot()
             } else if BrowserPlacementDemoRoot.isRequested {
                 BrowserPlacementDemoRoot()
+            } else if TabHistoryDemoRoot.isRequested {
+                TabHistoryDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
+            } else if PagedScreensGalleryRoot.isRequested {
+                PagedScreensGalleryRoot()
+            } else if PagedListLabRoot.isRequested {
+                PagedListLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {

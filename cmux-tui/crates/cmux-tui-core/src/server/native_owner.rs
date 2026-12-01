@@ -161,9 +161,9 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::AGENT_SESSION_LOGIN_SETTINGS_CAPABILITY,
     agent_session_attach::AGENT_SESSION_CONTENT_CAPABILITY,
     AGENT_SESSION_START_CAPABILITY,
-    agent_session_attach::agent_session_start::AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY,
-    agent_session_attach::agent_session_start::AGENT_SESSION_START_CREDENTIALS_CAPABILITY,
-    agent_session_attach::agent_session_start::AGENT_SESSION_START_CODEX_CREDENTIALS_CAPABILITY,
+    AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY,
+    AGENT_SESSION_START_CREDENTIALS_CAPABILITY,
+    AGENT_SESSION_START_CODEX_CREDENTIALS_CAPABILITY,
     agent_session_attach::agent_session_start::AGENT_SESSION_START_SUBSCRIPTION_CREDENTIALS_CAPABILITY,
     agent_session_attach::agent_session_start::CREDENTIAL_REATTACH_CAPABILITY,
     agent_session_attach::agent_session_start::BOUND_CREDENTIALS_CAPABILITY,
@@ -190,6 +190,7 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::member::AGENT_SESSION_STEER_CAPABILITY,
     agent_session_attach::member::AGENT_SESSION_QUEUE_DECISION_CAPABILITY,
     AGENT_SESSION_FORK_CAPABILITY,
+    agent_session_attach::AGENT_SESSION_FORK_LIVE_CAPABILITY,
     agent_session_attach::AGENT_SESSION_SIDE_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_VM_KIND_CAPABILITY,
@@ -253,7 +254,7 @@ impl Mux {
     /// manufacture this authority. Revocation and host policy are read again
     /// on every request, including read/attach/transfer continuation requests.
     pub(super) fn is_native_agent_owner(&self, client: u64) -> bool {
-        let signed_owner = self.control_clients.state.lock().ok().is_some_and(|state| {
+        let signed_owner = self.control_clients().state.lock().ok().is_some_and(|state| {
             state.clients.get(&client).is_some_and(|record| {
                 matches!(record.transport, ClientTransport::Remote)
                     && record.native_vm_kind == Some(Some(VmKind::Owner))
@@ -265,7 +266,7 @@ impl Mux {
     }
 
     pub(super) fn agent_carrier_allowed(&self, client: u64) -> bool {
-        (self.control_clients.is_unix(client) && !self.is_remote_client(client))
+        (self.control_clients().is_unix(client) && !self.is_remote_client(client))
             || self.is_native_agent_owner(client)
     }
 }
@@ -349,7 +350,7 @@ fn handshake(mux: &Arc<Mux>, client: u64, command: &str, fields: Value) -> anyho
     let capabilities = params
         .capabilities
         .map(|caps| caps.into_iter().filter(|cap| CAPABILITIES.contains(&cap.as_str())).collect());
-    mux.control_clients.set_info(client, params.name, params.kind, capabilities)?;
+    mux.control_clients().set_info(client, params.name, params.kind, capabilities)?;
     Ok(json!({}))
 }
 

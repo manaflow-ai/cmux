@@ -256,7 +256,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var applyCount = 0
     /// Event rows whose height the table asked for (`heightForRowAt`).
     private(set) var heightQueries = 0
-    /// Event rows whose estimate the table asked for (`estimatedHeightForRowAt`).
+    /// Event rows whose estimate the table asked for (`estimatedHeightForRowAt`). Diagnostic, with no
+    /// budget: UIKit asks every row's on a load or a rebuilt section. An estimate that laid a row out
+    /// would break `FeedVisibleRowsTests`' layout budget, which stays flat from 1,000 rows to 10,000.
     private(set) var estimateQueries = 0
     /// Row layouts built (`FeedRowLayout.make`), on the main thread or off it.
     private(set) var rowsLaidOut = 0

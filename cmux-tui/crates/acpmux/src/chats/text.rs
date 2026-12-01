@@ -60,6 +60,9 @@ use super::search::{Needle, flatten, snippet_around};
 mod map;
 use map::Text;
 
+#[path = "text_held.rs"]
+mod held;
+
 /// The most text one chat holds: its newest messages up to this many bytes.
 pub const CHAT_BYTES: usize = 256 * 1024;
 /// The most text the index holds: chats newest first up to this many bytes.
@@ -1178,14 +1181,14 @@ fn open_saved(path: &Path) -> Option<(Arc<map::Map>, Meta, usize)> {
 #[doc(hidden)]
 pub static SAVE_CHECKED: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "text_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "text_scale_bench_tests.rs"]
 mod text_scale_bench;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "follow_tests.rs"]
 mod follow_tests;

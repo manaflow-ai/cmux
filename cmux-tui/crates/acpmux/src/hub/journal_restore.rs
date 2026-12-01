@@ -222,7 +222,7 @@ impl Hub {
         let _closing = session.close_lock.lock().await;
         if session.purged.load(Ordering::SeqCst)
             || !self.is_current_session(&session)
-            || session.meta().created_at != created_at
+            || session.read_meta(|m| m.created_at) != created_at
         {
             return Err(refused("generation", "another generation of this session", &session));
         }
@@ -618,6 +618,7 @@ impl Hub {
         for _ in 0..3 {
             match self.store.truncate_after(&session.id, from) {
                 Ok(true) => {
+                    self.forget_history_fold(session);
                     done = true;
                     break;
                 }

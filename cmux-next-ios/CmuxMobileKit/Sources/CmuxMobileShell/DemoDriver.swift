@@ -26,7 +26,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-offline", "retry-workspaces-updating", "retry-home-updating", "retry-chat-updating", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "resume-chat", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-fit", "ws-terminal-reattach", "ws-terminal-offline-cover", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff"]).union(feedClosedTabsNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-phone-off", "tailscale-mac-off", "tailscale-unreachable", "tailscale-no-answer", "tailscale-fallback", "tailscale-tour", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-offline", "retry-workspaces-updating", "retry-home-updating", "retry-chat-updating", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-fit", "ws-terminal-reattach", "ws-terminal-offline-cover", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -177,6 +177,40 @@ struct DemoDriver {
             shell.store.tracksMacData = true
             shell.store.macConnection["mac-studio"] = .failed("Can't reach the Mac right now.")
             shell.tab = .home
+        case "tailscale-phone-off", "tailscale-mac-off", "tailscale-unreachable", "tailscale-no-answer":
+            // Tailscale only (PROTOCOL.md "Tailscale-only links"): the Mac's view says why the tailnet
+            // could not carry the dial and what to do, with Retry (mock store, no link dialed).
+            let problem: TailscaleProblem = switch name {
+            case "tailscale-phone-off": .phoneOff
+            case "tailscale-mac-off": .macOff
+            case "tailscale-unreachable": .unreachable
+            default: .noAnswer
+            }
+            shell.settings.transport = .tailscale
+            MacHomeFeed.shared.seedStressRows(count: 0, macID: "mac-studio")
+            shell.store.tracksMacData = true
+            shell.store.macConnection["mac-studio"] = .failed("Offline")
+            shell.store.macFailure["mac-studio"] = .tailscale(problem)
+            if let team = shell.store.activeTeam { shell.macFilter.select(.mac("mac-studio"), in: team.id) }
+            shell.tab = .workspaces
+        case "tailscale-fallback":
+            // Tailscale only with Fall back to WireGuard: Tailscale is off, the Mac still connects.
+            shell.settings.transport = .tailscale
+            shell.settings.tailscaleFallback = true
+            shell.settingsPath = [.transport]
+            shell.tab = .settings
+        case "tailscale-tour":
+            // The What's New clip: Settings > Transport switches from WireGuard to Tailscale only,
+            // shows whether Tailscale is connected, then turns on Fall back to WireGuard.
+            shell.settings.transport = .wireguard
+            shell.settings.tailscaleFallback = false
+            shell.settingsPath = [.transport]
+            shell.tab = .settings
+            await pause(1.5)
+            shell.settings.transport = .tailscale
+            await pause(2.5)
+            shell.settings.tailscaleFallback = true
+            await pause(2)
         case "retry-empty-mac-first-load", "retry-empty-mac-redial":
             // One online Mac with no workspaces (cmux#57410). First load: dialing, no answer yet,
             // the placeholder rows. Redial: it answered empty, then its link drops and redials
@@ -314,6 +348,22 @@ struct DemoDriver {
             model.reconnect = { [weak model] in model?.demoConnection(.attached) }
             await pause(16)
             await model.reconnect?()
+        case "ws-terminal-saved-copy":
+            // Leo, 2026-11-30 (TestFlight, Kumquat "Connecting…"): "this is still the fucked up version of
+            // the terminal though". The zsh tab draws live (about 4 s), then waits on its Mac as a
+            // relaunched page does: its own last frame kept and the Mac's screen text pushed. The page
+            // shows its own frame (the Mac's theme, font and grid), not the plain text.
+            shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
+            shell.tab = .workspaces
+            await pause(1.0)
+            if let ws = shell.store.workspace(id: "ws-cmux") { shell.workspacesPath = [ws] }
+            await pause(4.0)
+            guard let model = shell.terminalTabs.model(forTabID: "t-zsh") else { return }
+            model.captureSnapshot()
+            let text = model.demoScreenText()
+            model.demoConnection(.connecting(mac: "Demo Mac"))
+            model.restoreLastFrame(model.snapshot)
+            model.cardScreenText = text
         case "ws-terminal-outage":
             // Leo, 2026-11-23: the "Keys typed while your Mac was unreachable were not
             // sent." banner "shows up even when you didnt type into the terminal... it
@@ -457,18 +507,6 @@ struct DemoDriver {
                 var summary = summary
                 summary.status = .idle
                 return MockAgentSession(summary: summary, richFirstTurn: false, history: true)
-            }
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
-        case "resume-chat":
-            // The chat's link drops when the app goes to the background and comes back 12 s after it
-            // returns, past the old 10 s notice bound (ResumeNoConnectionChromeUITests): the chat
-            // shows its kept rows and takes a send, and says nothing about the link.
-            AgentSessionDirectory.shared.makeSource = { summary in
-                var summary = summary
-                summary.status = .idle
-                return DroppingOnBackgroundSource(inner: MockAgentSession(summary: summary, richFirstTurn: false, history: true),
-                                                  backAfter: .seconds(12))
             }
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
@@ -1069,7 +1107,7 @@ struct DemoDriver {
         model.send()
         let ms = (ContinuousClock.now - t0).components.attoseconds / 1_000_000_000_000_000
         guard await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
+            model.demoScreenText()?.split(separator: "\n").contains {
                 $0.trimmingCharacters(in: .whitespaces) == marker
             } == true
         }) else { return step("live-attach no terminal-readback") }
@@ -1131,7 +1169,7 @@ struct DemoDriver {
                                                        notSent: { inputFailed = true },
                                                        maybeSent: { inputFailed = true })
         guard defined, await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
+            model.demoScreenText()?.split(separator: "\n").contains {
                 $0.trimmingCharacters(in: .whitespaces) == "defined-" + nonce
             } == true
         }), !inputFailed else { step("live-attach no image-check-command"); return false }
@@ -1144,7 +1182,7 @@ struct DemoDriver {
         }
         model.session.send(Data([13]))
         guard await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
+            model.demoScreenText()?.split(separator: "\n").contains {
                 $0.trimmingCharacters(in: .whitespaces) == marker
             } == true
         }) else { step("live-attach no image-readback"); return false }
@@ -1758,70 +1796,6 @@ final class CatchingUpSource: AgentSessionSource {
     }
 
     func send(_ intent: AgentClientIntent) { inner.send(intent) }
-}
-
-/// A chat whose link drops while the app is in the background and comes back `backAfter` once it
-/// returns, as a real link after a long background (`-cmux-mobile-demo resume-chat`). It says what
-/// the real source says (disconnected, catching up) and holds what is sent meanwhile.
-@MainActor
-final class DroppingOnBackgroundSource: AgentSessionSource {
-    let inner: MockAgentSession
-    let backAfter: Duration
-    private var down = false
-    private var held: [AgentClientIntent] = []
-    private var continuation: AsyncStream<AgentSessionEvent>.Continuation?
-    private var observers: [NSObjectProtocol] = []
-
-    init(inner: MockAgentSession, backAfter: Duration) {
-        self.inner = inner
-        self.backAfter = backAfter
-    }
-
-    var summary: AgentSessionSummary { inner.summary }
-    var loadsHistory: Bool { true }
-
-    func events() -> AsyncStream<AgentSessionEvent> {
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
-        self.continuation = continuation
-        let inner = inner
-        Task { @MainActor in
-            for await event in inner.events() { continuation.yield(event) }
-            continuation.finish()
-        }
-        let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.drop() }
-        })
-        observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.comeBackLater() }
-        })
-        return stream
-    }
-
-    private func drop() {
-        down = true
-        continuation?.yield(.status(.disconnected))
-        continuation?.yield(.historyLoading(true))
-    }
-
-    private func comeBackLater() {
-        let wait = backAfter
-        Task { @MainActor [weak self] in
-            // Demo only: stands in for a link that takes this long to come back.
-            try? await Task.sleep(for: wait)
-            guard let self, self.down else { return }
-            self.down = false
-            self.continuation?.yield(.status(.idle))
-            self.continuation?.yield(.historyLoading(false))
-            let held = self.held
-            self.held = []
-            for intent in held { self.inner.send(intent) }
-        }
-    }
-
-    func send(_ intent: AgentClientIntent) {
-        if down { held.append(intent) } else { inner.send(intent) }
-    }
 }
 /// A demo chat whose last turn failed on a rate limit, after the mock's history: the error card
 /// with Retry and Retry with another model (the mock offers three models).

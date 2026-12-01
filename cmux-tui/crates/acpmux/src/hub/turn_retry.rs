@@ -223,8 +223,9 @@ fn route_of(session: &Session, retry: &Value) -> String {
 /// The `env.ANTHROPIC_BASE_URL` of the last inline `--settings` JSON in `argv`.
 fn settings_base_url(argv: &[String]) -> Option<String> {
     argv.windows(2).rev().find_map(|pair| {
-        let json = pair[1].trim_start();
-        if pair[0] != "--settings" || !json.starts_with('{') {
+        let [flag, value] = pair else { return None };
+        let json = value.trim_start();
+        if flag != "--settings" || !json.starts_with('{') {
             return None;
         }
         let settings: Value = serde_json::from_str(json).ok()?;
@@ -271,8 +272,12 @@ impl Hub {
             return;
         }
         // Only an agent whose model has said nothing yet: one that answered before rides out a
-        // later outage on its own retries, as it did.
+        // later outage on its own retries, as it did. An agent adopted across a daemon restart
+        // counts as one that answered: the new daemon's counters start at 0 while its turn's
+        // retries are the restart's gap (a lane VM, 2026-11-29: 11 turns ended this way 1-7 s
+        // after the two restarts whose stop took 92 s, none after any other).
         if session.last_model_at.load(Ordering::SeqCst) != 0
+            || session.floor.adopted_host.load(Ordering::SeqCst)
             || session.heard.load(Ordering::SeqCst) != session.prompt_heard.load(Ordering::SeqCst)
         {
             return;
@@ -320,7 +325,8 @@ impl Hub {
             let _ = tokio::time::timeout(super::stalled_turn::CANCEL_SEND, async {
                 let child = session.child.lock().await.clone();
                 if ours(&session)
-                    && let (Some(child), Some(sid)) = (child, session.meta().agent_session_id)
+                    && let (Some(child), Some(sid)) =
+                        (child, session.read_meta(|m| m.agent_session_id.clone()))
                 {
                     let _ = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
                 }
@@ -421,6 +427,6 @@ pub(super) fn route_refusal(session_id: &str, message: &str) -> bool {
         && !crate::turn_errors::says_unreachable(message)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "turn_retry_tests.rs"]
 mod tests;

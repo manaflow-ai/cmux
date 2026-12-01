@@ -21,7 +21,10 @@
 set -uo pipefail
 [[ $# -ge 2 ]] || { sed -n '3,4p' "$0" >&2; exit 2; }
 host_mac=$1 viewer_mac=$2; shift 2
-[[ "$host_mac" =~ ^[A-Za-z0-9.-]+$ && "$viewer_mac" =~ ^[A-Za-z0-9.-]+$ && "$host_mac" != "$viewer_mac" ]] \
+# The same name check as screen-share-vs-pair.sh partner=, so a name either half would refuse fails here in seconds,
+# not after hours in the queue.
+name_re='^[A-Za-z0-9][A-Za-z0-9.-]*$'
+[[ "$host_mac" =~ $name_re && "$viewer_mac" =~ $name_re && "$host_mac" != "$viewer_mac" ]] \
   || { echo "HOST_MAC and VIEWER_MAC are two different fleet Mac names" >&2; exit 2; }
 ref="" viewer_ip="" run_args=() host_labels=() queue_anyway=
 while [[ $# -gt 0 ]]; do
@@ -75,7 +78,9 @@ r = (w or {}).get("reservation") or {}
 held = r.get("state") == "reserved" and (r.get("until") or 0) > time.time()
 import re
 lid = re.search(r"lease-[A-Za-z0-9-]+", r.get("purpose") or "")
-if held and lid and os.environ.get("LEASES") and lid.group(0) not in os.environ["LEASES"]:
+# Only a live row names its lease in brackets ("[lease-...]"); the list also prints ended leases bare ("lease lease-...
+# of cmux17 ended ..."), so a bare substring match kept a swept lease live (2026-11-29 09:20Z, rc=6 on a Mac you hold).
+if held and lid and os.environ.get("LEASES") and "[%s]" % lid.group(0) not in os.environ["LEASES"]:
     print("mine")  # its row still reads state=reserved: let the state check pass it too
     sys.exit()
 if held and r.get("owner") in mine:

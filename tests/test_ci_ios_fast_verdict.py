@@ -324,6 +324,75 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(seen[1][1]["description"]), 140)
 
 
+    def post_against(self, answers, env):
+        """post_status against ANSWERS (token -> list of (status, headers)), the clock moved by its sleeps."""
+        clock, slept, asked = [1000.0], [], []
+
+        def fake(req, seconds=0, **kw):
+            token = req.headers["Authorization"].split()[-1]
+            asked.append(token)
+            queue = answers[token]
+            status, headers = queue.pop(0) if len(queue) > 1 else queue[0]
+            body = b'{"message": "API rate limit exceeded for installation."}' if status == 403 else b"{}"
+            return status, body, headers
+
+        def sleep(s):
+            slept.append(s)
+            clock[0] += s
+
+        old = (fv.gh_http.request, fv.time.sleep)
+        fv.gh_http.request, fv.time.sleep = fake, sleep
+        try:
+            with mock.patch.dict(os.environ, env, clear=False), contextlib.redirect_stderr(io.StringIO()):
+                for k in ("JOB_END_EPOCH", "GH_HTTP_DEADLINE_AT", "GH_HTTP_DEADLINE_S"):
+                    if k not in env:
+                        os.environ.pop(k, None)
+                ok = fv.post_status("success", "d", "o/r", "abc", list(answers), pause=0,
+                                    clock=lambda: clock[0], now=lambda: clock[0])
+        finally:
+            fv.gh_http.request, fv.time.sleep = old
+        return ok, slept, asked
+
+    def test_a_rate_limit_on_every_live_token_waits_for_its_reset(self) -> None:
+        # Jobs 141764218409, 141701361944, 141697724686: GITHUB_TOKEN refused for its hour with the reset 5-25 min
+        # out, both pool tokens 401, and the job went red at 240 s; its rerun posted.
+        limited = (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(1000 + 1200)})
+        ok, slept, asked = self.post_against({"job": [limited, (201, {})], "pool1": [(401, {})], "pool2": [(401, {})]},
+                                             {"JOB_END_EPOCH": str(1000 + 3840)})
+        self.assertTrue(ok)
+        self.assertEqual(len(slept), 1)
+        self.assertAlmostEqual(slept[0], 1203, delta=2)
+        self.assertEqual(asked, ["job", "pool1", "pool2", "job"])
+
+    def test_the_soonest_reset_of_several_limited_tokens_is_waited(self) -> None:
+        ok, slept, _ = self.post_against({
+            "app": [(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1300"}), (201, {})],
+            "job": [(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "2000"})]},
+            {"JOB_END_EPOCH": "5000"})
+        self.assertTrue(ok)
+        self.assertAlmostEqual(slept[0], 303, delta=2)
+
+    def test_a_reset_past_the_jobs_bound_is_not_waited(self) -> None:
+        limited = (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(1000 + 1200)})
+        ok, slept, _ = self.post_against({"job": [limited]}, {"JOB_END_EPOCH": str(1000 + 240)})
+        self.assertFalse(ok)
+        self.assertEqual(slept, [])
+
+    def test_a_non_quota_refusal_is_three_rounds(self) -> None:
+        ok, slept, asked = self.post_against({"job": [(500, {})]}, {})
+        self.assertFalse(ok)
+        self.assertEqual(asked, ["job"] * 3)
+
+    def test_status_job_waits_an_hour_and_posts_with_the_app_token_first(self) -> None:
+        for name in ("pr-router.yml", "ios-fast-verdict-dispatch.yml"):
+            text = (ROOT / ".github/workflows" / name).read_text()
+            job = text[text.index("  ios-fast-status:"):]
+            job = job[:job.index("python3 -I scripts/ci/ios_fast_verdict.py status")]
+            self.assertIn("timeout-minutes: 65", job, name)
+            self.assertIn('GH_HTTP_DEADLINE_S: "3840"', job, name)
+            self.assertIn("TOKENS: ${{ steps.status-token.outputs.token }} ${{ github.token }}", job, name)
+
+
 class ReuseTest(unittest.TestCase):
     """A head whose cmux/ios-fast passed on the same iOS inputs takes no Mac again (30 of 156 jobs, 405 of 2154 Mac
     min in the 4 h to 2026-11-27 23:00Z)."""
@@ -572,6 +641,46 @@ class LandAffectedRouteTest(unittest.TestCase):
         # Off iOS it still starts nothing.
         self.assertNotIn("pr-pipeline.yml", self.route(["docs/a.md"], decided=asked)[0])
 
+    def test_at_land_defers_a_later_push_to_the_land_label(self) -> None:
+        # vars.CI_IOS_FAST_AT_LAND=1: a later push of a ready-to-land PR (land-ask or affected tier) starts no verdict;
+        # cmux/ios-fast says the label gate's words, so land-judge re-adds ready-to-land (land_tier.GATE_SAID) and
+        # that event runs it. Never a carried success there. Leo, 2026-11-29: "whatever we need to cut, we cut."
+        import head_tier
+        asked = ("cheap", head_tier.LAND_ASK_REASON + ": a later push of a ready-to-land pull request runs the cheap tier")
+        gate = re.compile(r"runs? when\b.{0,120}?(?<![\w-])ready-to-land(?![\w-]).{0,120}?\bis added\b", re.I)
+        with mock.patch.dict(os.environ, {"CI_IOS_FAST_AT_LAND": "1"}):
+            for decided in (asked, self.affected):
+                with self.subTest(decided=decided[1][:20]):
+                    start, why = self.route([KIT + "Package.swift"], decided=decided)
+                    # The pipeline may still start for a landing gate's steps; never for the verdict, whose runner
+                    # the route skips (ios_fast_skip below).
+                    self.assertNotIn("ios fast verdict", why.get("pr-pipeline.yml", ""))
+                    state, desc = self.router.ios_status(self.event(), [KIT + "Package.swift"], start, "success",
+                                                         decided)
+                    self.assertEqual(state, "pending")
+                    self.assertRegex(desc, gate)
+                    self.assertIn("iOS-affecting", desc)
+                    self.assertLessEqual(len(desc), 140)
+            self.assertTrue(self.router.ios_fast_skip([KIT + "Package.swift"], self.event())[0])
+            # The handoff itself (ready-to-land or full-ci added) still runs it.
+            for label in ("ready-to-land", "full-ci"):
+                handoff = dict(self.event(), action="labeled", label={"name": label})
+                self.assertIn("pr-pipeline.yml",
+                              self.router.route(handoff, self.callees, [KIT + "Package.swift"],
+                                                decided=self.affected)[0])
+                self.assertFalse(self.router.ios_fast_skip([KIT + "Package.swift"], handoff)[0])
+            # No ready-to-land label, a fork, another base: unchanged.
+            bare = self.event()
+            bare["pull_request"]["labels"] = []
+            self.assertFalse(self.router.ios_fast_at_land(bare))
+            fork = self.event()
+            fork["pull_request"]["head"]["repo"]["full_name"] = "x/r"
+            self.assertFalse(self.router.ios_fast_at_land(fork))
+        for value in ("", "0"):
+            with mock.patch.dict(os.environ, {"CI_IOS_FAST_AT_LAND": value}):
+                self.assertIn("pr-pipeline.yml", self.route([KIT + "Package.swift"], decided=asked)[0])
+                self.assertFalse(self.router.ios_fast_skip([KIT + "Package.swift"], self.event())[0])
+
     def test_a_cheap_head_not_landing_still_waits(self) -> None:
         start, why = self.route([KIT + "Package.swift"], decided=("cheap", "ready head before ready-to-land"))
         self.assertNotIn("pr-pipeline.yml", start)
@@ -629,7 +738,7 @@ class WorkflowTest(unittest.TestCase):
         # non-manaflow clauses still come first, and the shared MACOS_RUNNER_* chain follows unchanged.
         pick = next(s for s in self.jobs["ios-fast-runner"]["steps"] if s.get("id") == "pool")
         variable = pick["env"]["RUNNER_VARIABLE"]
-        self.assertIn("'blacksmith-6vcpu-macos-26' || vars.CI_IOS_FAST_RUNNER || vars.MACOS_RUNNER_TESTS || "
+        self.assertIn("'macos-26' || vars.CI_IOS_FAST_RUNNER || vars.MACOS_RUNNER_TESTS || "
                       "vars.MACOS_RUNNER_IOS }}", variable)
         self.assertLess(variable.index("head.repo.full_name != github.repository"), variable.index("CI_IOS_FAST_RUNNER"))
         others = [s for job, spec in self.jobs.items() if job != "ios-fast-runner" for s in spec.get("steps", [])
@@ -688,10 +797,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("success() || failure()", record["if"])
         router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())["jobs"]
         status = router["ios-fast-status"]
-        self.assertEqual(status["needs"], ["route", "pipeline"])
+        self.assertEqual(status["needs"], ["route", "fast-gates", "pipeline"])
         self.assertIn("needs.route.outputs.ios_status == 'pending'", status["if"])
         self.assertEqual(status["permissions"]["statuses"], "write")
-        self.assertIn("scripts/ci/ios_fast_verdict.py", router["route"]["steps"][0]["with"]["sparse-checkout"])
+        # The route's checkout is not its first step (a deadline step leads it): find it by its action.
+        checkout = next(s for s in router["route"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+        self.assertIn("scripts/ci/ios_fast_verdict.py", checkout["with"]["sparse-checkout"])
         post = next(s for s in router["route"]["steps"] if s.get("name") == "Post the iOS fast verdict status")
         self.assertIn("ios_fast_verdict.py status", post["run"])
 
@@ -721,6 +832,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(runs("skipped", ["pr-pipeline.yml"]))
         self.assertTrue(runs("success", ["pr-pipeline.yml"]))
         self.assertFalse(runs("skipped", ["cmux-next-fast-gates.yml"]))
+        # A runner the route skipped (CI_IOS_FAST_AT_LAND) keeps the route's label-gate pending: no error post.
+        context = {"needs": {"route": {"outputs": {"ios_status": "pending", "ios_fast_skip": "true",
+                                                   "start": json.dumps(["pr-pipeline.yml"])}},
+                             "pipeline": {"result": "success"}},
+                   "github": {"repository": "o/r", "event": {"pull_request": {"head": {"repo": same}}}}}
+        self.assertFalse(gh_expr.truthy(gh_expr.evaluate(cond, context, {"cancelled": False})))
         post = next(s for s in router["ios-fast-status"]["steps"] if s.get("name") == "Post the verdict")
         self.assertEqual(post["env"]["PIPELINE"], "${{ needs.pipeline.result }}")
         out = subprocess.run(["bash", "-c", post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status",
@@ -729,6 +846,40 @@ class WorkflowTest(unittest.TestCase):
                                   "NEED_PROOF": "true"}, capture_output=True, text=True, check=True).stdout
         self.assertTrue(out.startswith("error No verdict: the pr pipeline did not start"), out)
         self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
+
+    def test_a_red_fast_gate_is_named_in_the_post(self) -> None:
+        # cmux#68795: the cmux-tui compile timed out at 25 min, and ios-fast posted "the pr pipeline did not start"
+        # on a head with no iOS change, which read as an iOS failure. The post names the red gate instead.
+        router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())["jobs"]
+        self.assertIn("fast-gates", router["ios-fast-status"]["needs"])
+        self.assertEqual(router["ios-fast-status"]["permissions"].get("actions"), "read")
+        post = next(s for s in router["ios-fast-status"]["steps"] if s.get("name") == "Post the verdict")
+        self.assertEqual(post["env"]["FAST_GATES"], "${{ needs.fast-gates.result }}")
+        jobs = {"jobs": [
+            {"name": "cmux-next fast gates / head fail-fast after the Rust compile / head fail-fast", "conclusion": "failure"},
+            {"name": "cmux-next fast gates / compile (changed cmux-tui crates)", "conclusion": "failure"},
+            {"name": "pr router", "conclusion": "success"}]}
+        run = post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status", "echo")
+        with tempfile.TemporaryDirectory() as bin_dir:
+            stub = Path(bin_dir) / "gh"
+            # The stub answers the jobs call as GitHub would, with --jq applied by jq itself.
+            stub.write_text("#!/bin/bash\nq=; while [ $# -gt 0 ]; do [ \"$1\" = --jq ] && q=\"$2\"; shift; done\n"
+                            f"echo '{json.dumps(jobs)}' | jq -r \"$q\"\n")
+            stub.chmod(0o755)
+            base = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "PIPELINE": "skipped", "RUN": "", "VERDICT": "",
+                    "NEED_PROOF": "true", "REPO": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
+            for gates, want in (("failure", "error No verdict: fast gate 'compile (changed cmux-tui crates)' failed"),
+                                ("skipped", "error No verdict: the pr pipeline did not start")):
+                with self.subTest(fast_gates=gates):
+                    out = subprocess.run(["bash", "-c", run], env={**base, "FAST_GATES": gates},
+                                         capture_output=True, text=True, check=True).stdout
+                    self.assertTrue(out.startswith(want), out)
+                    self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
+            # No answer from GitHub still posts the error, naming no gate.
+            stub.write_text("#!/bin/bash\nexit 1\n")
+            out = subprocess.run(["bash", "-c", run], env={**base, "FAST_GATES": "failure"},
+                                 capture_output=True, text=True, check=True).stdout
+            self.assertTrue(out.startswith("error No verdict: fast gate 'unnamed' failed"), out)
 
     # Bare `vars.NAME == '0'` / `!= '0'` reads an unset variable as '0' (null coerces to 0). These predate the guard;
     # each one's unset behavior is its effective default today, so a fix there is a default change for its owner.
@@ -801,7 +952,8 @@ class LinuxAppBuildTest(unittest.TestCase):
 
     SCRIPT = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
 
-    def harness(self, mode: str | None, client_exit: int | None, mac_exit: int = 0) -> tuple[int, str, str]:
+    def harness(self, mode: str | None, client_exit: int | None, mac_exit: int = 0,
+                oidc_exit: int | None = None, token_sha: str | None = "HEAD") -> tuple[int, str, str]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         d = Path(tmp.name)
@@ -821,6 +973,14 @@ class LinuxAppBuildTest(unittest.TestCase):
             f'app_build() {{ echo MAC_APP_BUILD; mac_app={mac_exit}; return {mac_exit}; }}',
             f"summary={summary}", leg, verdict, "status=0", "app_verdict || status=1", shadow, 'exit "$status"'])
         env = {"PATH": os.environ["PATH"], "CMUX_CI_CLIENT": str(client), "HOME": str(d)}
+        if oidc_exit is not None:
+            public = d / "fleet_ios_build.py"
+            public.write_text(f"import sys\nprint('PUBLIC_ROUTE_CALLED', *sys.argv[1:])\nsys.exit({oidc_exit})\n")
+            env["IOS_FAST_LINUX_PUBLIC"] = str(public)
+            env["ACTIONS_ID_TOKEN_REQUEST_URL"] = "https://token.invalid/"
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+            if token_sha is not None:
+                env["GITHUB_SHA"] = head if token_sha == "HEAD" else token_sha
         if mode is not None:
             env["CMUX_IOS_APP_BUILD_LINUX"] = mode
         r = subprocess.run(["bash", "-c", body], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
@@ -875,6 +1035,53 @@ class LinuxAppBuildTest(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertIn("MAC_APP_BUILD", out)
                 self.assertNotIn("IOS_APP_BUILD_AGREEMENT", out)
+
+    def test_no_client_with_a_token_builds_by_oidc(self) -> None:
+        # Every Blacksmith Mac is off the tailnet: 0 of 10 ios-fast runs from 05:20Z to 08:20Z on 2026-11-29 had a shadow.
+        code, out, _ = self.harness("shadow", client_exit=None, oidc_exit=0, mac_exit=0)
+        self.assertEqual(code, 0)
+        self.assertIn("MAC_APP_BUILD", out)
+        self.assertIn("by this job's OIDC token", out)
+        a = self.agreement(out)
+        self.assertEqual((a["linux"], a["mac"], a["agree"]), ("pass", "pass", "yes"))
+
+    def test_oidc_shadow_never_changes_the_verdict(self) -> None:
+        code, out, _ = self.harness("shadow", client_exit=None, oidc_exit=1, mac_exit=0)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.agreement(out)["agree"], "no")
+        # fleet_ios_build.py's 2 is no answer (no token, route down, deadline): not counted.
+        code, out, _ = self.harness("shadow", client_exit=None, oidc_exit=2, mac_exit=0)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.agreement(out)["agree"], "none")
+
+    def test_oidc_on_no_answer_falls_back_to_the_mac(self) -> None:
+        code, out, _ = self.harness("on", client_exit=None, oidc_exit=2, mac_exit=0)
+        self.assertEqual(code, 0)
+        self.assertIn("MAC_APP_BUILD", out)
+
+    def test_a_checkout_that_is_not_the_tokens_commit_is_the_mac_only(self) -> None:
+        # A dispatched verdict checks out the PR's merge commit; its token names the branch tip, which the route builds.
+        code, out, _ = self.harness("shadow", client_exit=None, oidc_exit=0, token_sha="0" * 40)
+        self.assertEqual(code, 0)
+        self.assertIn("is not the token's commit", out)
+        self.assertNotIn("by this job's OIDC token", out)
+        self.assertNotIn("IOS_APP_BUILD_AGREEMENT", out)
+
+    def test_the_client_wins_over_oidc(self) -> None:
+        _, out, _ = self.harness("shadow", client_exit=0, oidc_exit=1)
+        self.assertNotIn("OIDC", out)
+        self.assertEqual(self.agreement(out)["linux"], "pass")
+
+    def test_the_ios_fast_job_may_mint_an_oidc_token(self) -> None:
+        wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        self.assertEqual(wf["jobs"]["ios-fast"]["permissions"].get("id-token"), "write")
+        # A reusable workflow's job gets only what every caller grants.
+        for caller in ("pr-router.yml", "ios-fast-verdict-dispatch.yml"):
+            jobs = yaml.safe_load((ROOT / ".github/workflows" / caller).read_text())["jobs"]
+            for job in jobs.values():
+                if job.get("uses") == "./.github/workflows/pr-pipeline.yml":
+                    with self.subTest(caller=caller):
+                        self.assertEqual(job.get("permissions", {}).get("id-token"), "write")
 
     def test_off_starts_no_linux_build(self) -> None:
         code, out, _ = self.harness("off", client_exit=0)

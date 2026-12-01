@@ -262,6 +262,48 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
         }
     }
 
+    /// A journal line: this replica's clock and vectors now, with `edits` (entries written or
+    /// merged since the last line) in `entries`. Constant size in the replica, unlike
+    /// [`snapshot`](Self::snapshot); [`replay`](Self::replay) puts it back.
+    pub fn journal_line(&self, edits: Vec<(K, Entry<V>)>) -> Snapshot<K, V> {
+        Snapshot {
+            clock: self.clock.clone(),
+            vv: self.vv.clone(),
+            acked: self.acked.clone(),
+            entries: edits,
+            history: Vec::new(),
+        }
+    }
+
+    /// Apply a [`journal_line`](Self::journal_line) over a restored snapshot. Idempotent: a line
+    /// the snapshot already holds (a crash between a compaction's save and the journal's removal)
+    /// changes nothing.
+    pub fn replay(&mut self, line: Snapshot<K, V>) {
+        // Held: in the history, or beaten by the key's winner (a beaten edit leaves the history).
+        let held = |(key, e): &(K, Entry<V>)| {
+            self.history.contains_key(&e.dot)
+                || self.entries.get(key).is_some_and(|mine| mine.stamp > e.stamp)
+        };
+        let known = line.entries.iter().all(held);
+        if known && self.vv.dominates(&line.vv) {
+            return;
+        }
+        // Each line's edit takes the key through `win`, as it did live: an edit a later line
+        // beats leaves the history with it, and one already beaten is not kept.
+        for (key, entry) in line.entries {
+            let wins = match self.entries.get(&key) {
+                Some(mine) => entry.stamp > mine.stamp,
+                None => true,
+            };
+            if wins {
+                self.win(key, entry);
+            }
+        }
+        self.vv.join(&line.vv);
+        self.acked.join(&line.acked);
+        self.clock = line.clock;
+    }
+
     pub fn restore(snapshot: Snapshot<K, V>) -> Self {
         let entries: BTreeMap<K, Entry<V>> = snapshot.entries.into_iter().collect();
         // The history is each key's winner (`win`): a snapshot that kept beaten edits, or one from
@@ -385,6 +427,34 @@ mod tests {
             ..a.snapshot()
         });
         assert_eq!(old.snapshot().history.len(), 2, "a snapshot that kept beaten edits drops them");
+    }
+
+    /// A journal replayed over its base gives back the replica that wrote it, history too: an
+    /// edit a later line beats leaves the history as it did live (`win`, #66822). The replay kept
+    /// every edit it read, so each restart grew the history again (acpmux
+    /// hub::synced::tests::a_restart_gets_back_edits_kept_only_in_the_journal, run 46297576926).
+    #[test]
+    fn a_replayed_journal_keeps_only_each_keys_winner_as_the_writer_did() {
+        let mut a = r("a");
+        let base = a.snapshot();
+        let mut lines = Vec::new();
+        for (i, v) in ["typing", "typing more", "done"].into_iter().enumerate() {
+            let d = a.set(k("draft"), k(v), i as u64);
+            lines.push(a.journal_line(d.entries));
+        }
+        let d = a.set(k("title"), k("t"), 9);
+        lines.push(a.journal_line(d.entries));
+        let mut b: R = Replica::restore(base);
+        for line in lines.iter().cloned() {
+            b.replay(line);
+        }
+        assert_eq!(b.snapshot(), a.snapshot());
+        assert_eq!(b.snapshot().history.len(), 2, "{:?}", b.snapshot().history);
+        // Replayed again (a crash before the journal went), nothing changes.
+        for line in lines {
+            b.replay(line);
+        }
+        assert_eq!(b.snapshot(), a.snapshot());
     }
 
     #[test]

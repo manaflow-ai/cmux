@@ -166,13 +166,13 @@ import Testing
     }
 
     /// The setup's one write carries the Mac's order and pins (`list-personal`,
-    /// `sidebar_layout.get`): the first list is the settled one, read once.
+    /// `sidebar_layout.get`, `sidebar.get`): the first list is the settled one, read once.
     @Test(.timeLimit(.minutes(1))) func setupBatchCarriesArrangement() async throws {
         let channel = ReplayDaemonChannel()
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone")
-        #expect(await prepared.replies.value.count == WorkspaceSync.setupCount + 2)
+        #expect(await prepared.replies.value.count == WorkspaceSync.setupCount + 3)
         #expect(channel.listPersonalRequests == 1)
         #expect(channel.sidebarLayoutRequests == 1)
         await sync.bind(prepared, macID: "mac")
@@ -310,9 +310,93 @@ import Testing
         #expect(sync.daemon == nil, "the bind the unbind replaced bound its channel")
     }
 
+    /// A redial binds the next line while the line that went still has a list in hand: the list
+    /// is answered and its tree is being read back for `noteHeld` (a hop to the projection actor),
+    /// in the setup's first list or in a later `refresh()`. The new line's setup is still out.
+    /// The line that went publishes nothing after the redial bound, and the new line is still
+    /// setting up: a setup that cleared it would let a refresh or a drain run on the new line before
+    /// its own setup answered. The new line's own list then shows.
+    @Test(.timeLimit(.minutes(1)), arguments: [WorkspaceSync.HeldRead.setup, .refresh])
+    func aRedialWhileAListIsReadBackLeavesTheNewLineAlone(_ at: WorkspaceSync.HeldRead) async throws {
+        let mac = "mac-held-read-\(UUID().uuidString)"
+        defer { WorkspaceSync.noteHeld(nil, macID: mac) }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        // Each published tree, by its first tab's title.
+        var published: [String] = []
+        let title = { (tree: DaemonTree) in tree.workspaces.first?.tabs.first?.title ?? "" }
+        sync.onTree = { published.append(title($0)) }
+        sync.onRows = { tree, _, _ in published.append(title(tree)) }
+        let (held, heldContinuation) = AsyncStream<Void>.makeStream()
+        let (gate, gateContinuation) = AsyncStream<Void>.makeStream()
+        let (going, goingContinuation) = AsyncStream<Void>.makeStream()
+        let (listedB, listedBContinuation) = AsyncStream<Void>.makeStream()
+        defer {
+            heldContinuation.finish()
+            gateContinuation.finish()
+            goingContinuation.finish()
+            listedBContinuation.finish()
+        }
+        // Holds the first read at `at` once armed (the setup's at once; a refresh's after the setup).
+        var armed = at == .setup
+        sync.onReadingHeld = { step in
+            guard armed, step == at else { return }
+            armed = false
+            heldContinuation.yield(())
+            for await _ in gate { break }
+        }
+
+        // Line A. `sendsKnown: false`: the process-wide `setupSendsKnown` stays as other suites left it.
+        let lineA = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "line-a"))
+        defer { lineA.finish() }
+        let preparedA = await WorkspaceSync.prepare(lineA, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: false)
+        let bindingA = Task { await sync.bind(preparedA, macID: mac) }
+        var listing: Task<Void, Never>?
+        if at == .refresh {
+            await bindingA.value
+            _ = try await sync.listNow()
+            lineA.replaceSnapshot(ReplayDaemonChannel.snapshot(title: "line-a-later"))
+            armed = true
+            listing = Task { _ = try? await sync.listNow() }
+        }
+        _ = try await replayValue(held) { _ in true }
+
+        // Line B binds, and its setup's list is held: B holds the rows and is setting up.
+        let lineB = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "line-b"), holdSnapshotRequests: [1],
+                                        onSnapshotHeld: { listedBContinuation.yield(()) })
+        defer { lineB.finish() }
+        let preparedB = await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: false)
+        sync.onLineGoing = { goingContinuation.yield(()) }
+        let bindingB = Task { await sync.bind(preparedB, macID: mac) }
+        _ = try await replayValue(going) { _ in true }
+        // B's setup list reaches the Mac from the prepared batch's own task, unordered against the
+        // bind: wait for it, so the count below is 1 unless another list ran on B.
+        _ = try await replayValue(listedB) { _ in true }
+        #expect(sync.isSettingUp)
+        let before = published
+
+        // A's read lands, after B bound.
+        gateContinuation.finish()
+        await bindingA.value
+        await listing?.value
+        #expect(published == before, "the line that went published its list after the redial bound: \(published)")
+        #expect(sync.isSettingUp, "the line that went ended the new line's setup")
+        #expect(lineB.listWorkspaceRequests == 1, "a list ran on the new line before its setup answered")
+
+        // B's setup answers: its own list shows, and B is set up.
+        lineB.releaseHeldSnapshot()
+        await bindingB.value
+        #expect(published.last == "line-b")
+        #expect(!sync.isSettingUp)
+        await sync.bind(nil, macID: mac)
+    }
+
     /// A redial the Mac answers `unchanged` takes the projection back with the order and pins that
-    /// link's setup read (`WorkspaceProjection.adopt` rearranges): a workspace the Mac moved while
-    /// the phone was away is in its new place in the redial's first rows, not one list later.
+    /// link's setup read (`WorkspaceProjection.adopt` rearranges), so its first rows are in the
+    /// Mac's order, not one list later. On a real Mac a move bumps `tree_revision`, so the window is
+    /// narrower than "moved while away": `refresh()` reads the order (`loadArrangementIfStale`)
+    /// before its list, so a move between the two, or an order read that failed, leaves the
+    /// projection with the new revision and the old order. The test stands for that window: one
+    /// revision, held with one order, and a redial whose setup reads the other.
     @Test(.timeLimit(.minutes(1)))
     func anUnchangedRedialShowsTheMacsNewOrder() async throws {
         let mac = "m-\(UUID().uuidString.prefix(8).lowercased())"
@@ -1080,7 +1164,7 @@ extension WorkspaceSyncReplayTests {
                 let start = try #require(await sync.catchUpStart())
                 let applied = await sync.applyCatchUp(Data(ReplayDaemonChannel.snapshot(title: "caught-up").utf8),
                                                       unchanged: replacement == "catch-up unchanged",
-                                                      coveredThrough: start.coveredThrough)
+                                                      coveredThrough: start.coveredThrough, line: start.line)
                 #expect(applied)
             }
             #expect(Self.storeTab(store)?.agentStatus == .working, "the \(replacement) left the store without the frame's agent change")

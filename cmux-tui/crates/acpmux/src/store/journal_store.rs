@@ -77,7 +77,7 @@ mod space;
 #[cfg(test)]
 pub(crate) use space::{RESERVE as DISK_RESERVE, set_test_free};
 pub(super) mod repair;
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod seal_tests;
 
 use checkpoint::{frozen_marker, read_checkpoint, remove_checkpoint_temporaries};
@@ -127,6 +127,8 @@ const SEAL_WAIT: Duration = Duration::from_secs(5);
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// The longest a repair waits for the lines it journals before it cuts a log.
 const REPAIR_WAIT: Duration = Duration::from_secs(60);
+/// At most this many threads repair the replayed chats' logs at an open (`Inner::repair_all`).
+const REPAIR_THREADS: usize = 8;
 
 /// Tests: the seams of one store's checkpointer (`journal_store/checkpoint.rs`), by the store's
 /// home: under `cargo test` the tests are threads of one process, and each sees only its own.
@@ -1073,6 +1075,14 @@ impl Store for JournalStore {
     ) -> Result<()> {
         self.inner.fenced(id, || Store::scan_heads_from(&self.inner.local, id, from, hint, visit))
     }
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        self.inner.fenced(id, || Store::scan_adoption_heads(&self.inner.local, id, raw_from, visit))
+    }
     fn adoption_checkpoint(&self, id: &str) -> Option<Vec<u8>> {
         Store::adoption_checkpoint(&self.inner.local, id)
     }
@@ -1096,6 +1106,9 @@ impl Store for JournalStore {
     }
     fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
         Some(self.inner.stop.subscribe())
+    }
+    fn appended_lsn(&self) -> Option<u64> {
+        Some(self.inner.journal.last_lsn())
     }
     fn durability(&self) -> Option<Durability> {
         let inner = Arc::downgrade(&self.inner);
