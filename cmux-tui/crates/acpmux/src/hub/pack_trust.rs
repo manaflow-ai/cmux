@@ -126,16 +126,12 @@ impl Hub {
         sweep_pack_work_in(&chat.join(PACK_DIR));
     }
 
-    /// [`Self::sweep_pack_work`] of every chat this daemon holds, at its start: the evicted ones
-    /// too, whose folders keep their pack stores (and whatever scratch a gone daemon left there).
+    /// [`Self::sweep_pack_work`] of every chat this daemon holds, at its start.
     pub(in crate::hub) fn sweep_all_pack_work(&self) {
-        let mut ids: Vec<String> =
+        let ids: Vec<String> =
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
-        ids.extend(self.evicted.rows().iter().map(|row| row.keys.id.clone()));
         for id in ids {
-            if let Some(chat) = self.store.session_path(&id) {
-                sweep_pack_work_in(&chat.join(PACK_DIR));
-            }
+            self.sweep_pack_work(&id);
         }
     }
 }

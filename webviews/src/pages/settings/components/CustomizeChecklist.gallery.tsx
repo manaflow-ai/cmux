@@ -39,8 +39,7 @@ const SAMPLE_LOOKS: VerifiedLook[] = [
 async function load() {
   const { installCatalog } = await import("../strings");
   installCatalog((await import("../generated/strings.json")).default);
-  const { CustomizeChecklistView } = await import("./CustomizeChecklist");
-  const { turnOffTargets } = await import("./turnOffTargets");
+  const { CustomizeChecklistView, turnOffTargets } = await import("./CustomizeChecklist");
   const { checklistGroups, toggleRowsByGroup, SIDEBAR_LOOK_KEY, sidebarLookOf } = await import("../customizeChecklist");
   const { shippedLooks } = await import("../customizeLooks");
   const { schema } = await import("../schema");

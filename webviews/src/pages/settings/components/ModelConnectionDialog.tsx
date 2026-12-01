@@ -155,7 +155,7 @@ export function ModelConnectionDialog({
         if (!open) dismiss();
       }}
       className="models-dialog ui-glass ui-glass-floats"
-      backdropClassName="ui-glass-scrim"
+      backdropClassName="ui-backdrop-lens"
       initialFocus={heading}
       finalFocus={returnFocus}
       onKeyDown={(event) => {

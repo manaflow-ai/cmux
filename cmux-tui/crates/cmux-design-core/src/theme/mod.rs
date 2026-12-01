@@ -1,19 +1,16 @@
 //! The theme a page and the shell share: the web theme (CmuxNextDesign `WebTheme` and the theme
-//! files it reads), the scope tree, the store and the appearance cascade ([`scope`]), and the
-//! colours and looks drawn from a theme ([`colors`]).
+//! files it reads) and the theme scope and colors.
 //!
 //! Ops: `theme.NAME`. Each submodule answers the names it owns; [`call`] asks them in turn.
-
-pub mod colors;
-pub mod scope;
-pub mod web;
 
 use crate::ops::{OpError, OpResult};
 use serde_json::Value;
 
+pub mod web;
+
 type SubCall = fn(&str, &Value) -> OpResult;
 
-const AREAS: &[SubCall] = &[web::call, scope::call, colors::call];
+const AREAS: &[SubCall] = &[web::call];
 
 /// Runs `theme.NAME`.
 pub fn call(name: &str, request: &Value) -> OpResult {

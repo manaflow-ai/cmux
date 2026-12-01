@@ -11,7 +11,6 @@
 //! POST   /v1/vms/{id}/snapshot    {request_id, name?}   -> {snapshot_id, receipt}
 //! PUT    /v1/vms/{id}/files       {path, mode?, content_b64}      (the bind file)
 //! POST   /v1/vms/{id}/exec        {command, stdin_b64?, timeout_ms?}
-//! GET    /v1/capacity             {vcpus_free, mem_mib_free, vms, max_vms}
 //! PUT    /v1/templates/{name}     {snapshot_id}
 //! GET    /v1/templates
 //! DELETE /v1/templates/{name}
@@ -387,7 +386,6 @@ pub fn routes<S: Clone + Send + Sync + 'static>(own: Arc<OwnHost>) -> Router<S> 
         .route("/v1/vms/{id}/snapshot", post(snapshot))
         .route("/v1/vms/{id}/files", put(write_file))
         .route("/v1/vms/{id}/exec", post(exec))
-        .route("/v1/capacity", get(capacity))
         .route("/v1/templates", get(templates))
         .route("/v1/templates/{name}", put(put_template).delete(delete_template))
         .with_state(own)
@@ -705,10 +703,6 @@ async fn exec(State(own): St, Path(id): Path<String>, Json(b): Json<ExecBody>) -
         "stderr_b64": B64.encode(stderr),
     }))
     .into_response())
-}
-
-async fn capacity(State(own): St) -> ApiResult {
-    Ok(Json(own.host.contract_capacity()).into_response())
 }
 
 async fn templates(State(own): St) -> ApiResult {

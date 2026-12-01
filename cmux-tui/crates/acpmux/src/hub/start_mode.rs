@@ -762,7 +762,7 @@ impl Hub {
     /// counts as `ask`.
     pub(super) fn own_policy(&self, id: &str) -> Option<PermissionPolicy> {
         let s = self.resolve(id).ok().filter(|s| s.id == id)?;
-        let own = s.read_meta(|m| m.permission_policy.clone())?;
+        let own = s.meta().permission_policy?;
         Some(own.parse().unwrap_or(PermissionPolicy::Ask))
     }
 

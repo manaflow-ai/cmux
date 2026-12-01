@@ -368,13 +368,13 @@ impl Hub {
         // The queue a restart restored, and a turn adoption recovers, first.
         self.session_log(session).await;
         self.wait_adopted(session).await;
-        if session.read_meta(|m| m.status) == SessionStatus::Closed {
+        if session.meta().status == SessionStatus::Closed {
             return Err(super::super::queue::closing_error());
         }
         if session.moving().is_some() {
             return Err(super::super::queue::moving_error(session));
         }
-        if session.read_meta(|m| m.watching.clone()).is_some() {
+        if session.meta().watching.is_some() {
             return Err(super::super::watch::read_only());
         }
         if session.releasing.load(std::sync::atomic::Ordering::SeqCst) {

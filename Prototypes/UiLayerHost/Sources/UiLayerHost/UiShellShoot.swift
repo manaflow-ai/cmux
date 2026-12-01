@@ -7,9 +7,8 @@ import Foundation
 import UiShellShootKit
 
 // The UI shell's one-shot mode (Leo, ask-8bdd370f5f: "literally the shell, like you literally just ship the shell"):
-// `cmux-ui-layer --shoot DIR [--scene a,b] [--variant NAME] [--appearance light,dark] [--themes DIR]` opens the real
-// modules' playground windows, the same ones the app's Debug menu opens (and the real SidebarView,
-// UiShellSidebarScene), and draws each into a PNG (UiShellShootKit). It links only the leaf UI modules
+// `cmux-ui-layer --shoot DIR [--scene a,b] [--themes DIR]` opens the real modules' playground windows, the same ones
+// the app's Debug menu opens, and draws each into a PNG (UiShellShootKit). It links only the leaf UI modules
 // (CmuxNextUiShellModules), never the app composition root, the daemon, Ghostty or Chromium, so a changed UI file
 // costs a leaf rebuild. The heavy modules' scenes live in their own hosts (cmux-ui-home) so that a leaf
 // change never waits on them.
@@ -37,10 +36,6 @@ enum UiShellShoot {
         let sidebar = SidebarStatesPlaygroundWindow(design: .shared)
         let allThemes = AllThemesPlaygroundWindow(folders: [themes])
         let keycaps = CmuxKeycapPlaygroundWindow()
-        let realSidebar = UiShellSidebarWindow()
-        let updatedCard = UiShellSidebarWindow()
-        let toasts = CmuxToastPlaygroundWindow(center: .shared, window: { nil })
-        // Names stay literal `UiShellScene(name: "...")`: scripts/cmux-next/check-ui-shell-scenes.py reads them.
         return [
             UiShellScene(name: "tabs", module: "CmuxNextTabs") { tabs.show() },
             UiShellScene(name: "sidebar-states", module: "CmuxNextSidebar") {
@@ -49,14 +44,6 @@ enum UiShellShoot {
             UiShellScene(name: "all-themes", module: "CmuxNextDesign") { allThemes.show() },
             UiShellScene(name: "keycaps", module: "CmuxNextDesign") {
                 keycaps.show(themes: CmuxToastPlaygroundThemes(colors: colors))
-            },
-            // The real SidebarView over a fixed model: Home, a pin, rows in each state, groups.
-            UiShellScene(name: "sidebar", module: "CmuxNextSidebar", variants: ["rows", "expanded"]) { variant in
-                realSidebar.show(expanded: variant == "expanded")
-            },
-            UiShellScene(name: "updated-card", module: "CmuxNextSidebar") { updatedCard.show(updatedCard: true) },
-            UiShellScene(name: "toasts", module: "CmuxNextDesign") {
-                toasts.show(themes: CmuxToastPlaygroundThemes(colors: colors))
             },
         ]
     }

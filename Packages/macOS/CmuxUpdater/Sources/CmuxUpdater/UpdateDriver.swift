@@ -37,9 +37,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     /// Sparkle's held reply, kept until the app ends so a refused quit can stage it again.
     var quitInstall: (item: SUAppcastItem, install: () -> Void, cancel: (() -> Void)?)?
     /// The host's helper is quitting the app for ``quitInstall`` (``commitQuitInstall()``).
-    var quitInstallCommitted = false { didSet { clicksWhileQuitCommitted = 0 } }
-    /// Install clicks since ``quitInstallCommitted`` was set: a repeat one escalates (``UpdateController/installStagedUpdate()``).
-    var clicksWhileQuitCommitted = 0
+    var quitInstallCommitted = false
     /// Replaces the baked feed when set (``UpdateController/feedOverride``).
     var feedOverride: String?
     /// The release ring whose `sparkle:channel` tags are accepted (``UpdateController/ring``).

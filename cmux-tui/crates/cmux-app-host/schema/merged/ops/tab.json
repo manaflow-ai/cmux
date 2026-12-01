@@ -14,7 +14,7 @@
     "tab.create_terminal": {
       "source": "local",
       "class": "mutation",
-      "digest": "e21b4d1ab093dc5f"
+      "digest": "713d22dc6da4c7a3"
     },
     "tab.focus": {
       "source": "local",

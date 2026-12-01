@@ -4,8 +4,8 @@ import { cloudSetupAction, cloudSetupName, type CloudSetupAction, type CloudSetu
 import type { ConnectProgress } from "../claudeConnect";
 import { ConnectCard, type ConnectCardLook } from "../ConnectCard";
 import { CloudSetupSteps } from "./CloudSetupSteps";
-import { WaitSpinner } from "./WaitSpinner";
 import type { CloudSetupStepsLook } from "./cloudSetupStep";
+import { Spinner } from "./icons";
 import { Button } from "../../../ui/Button";
 
 export function CloudSetupCard({
@@ -75,7 +75,7 @@ export function CloudSetupCard({
         />
       ) : pending ? (
         <output className="acpmux-cloud-start__status" aria-busy="true">
-          <WaitSpinner size={14} />
+          <Spinner size={14} loading />
           <span>{t("cloudSetup.waiting")}</span>
         </output>
       ) : null}

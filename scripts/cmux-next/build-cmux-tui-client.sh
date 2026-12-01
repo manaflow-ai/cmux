@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds this checkout's cmux-tui client set on a build host whose tree is not
 # published: cmux-tui and the companions the bundle scripts install beside it
-# (cmux-tui-host, the Cloud app server as cmux-cloud-plugin, cmux-holder,
+# (cmux-tui-host, cmux-cloud, cmux-holder,
 # cmux-agent-screen-detection, cmux-launch-preread).
 # reload.sh uses it for an
 # nx-remote build (NX_JOB_ID) or a cmux-ci fleet step (CMUX_CI_PHASE_FILE: the
@@ -131,11 +131,7 @@ for name in cmux-cloud cmux-holder cmux-agent-screen-detection cmux-launch-prere
     (cd "$repo_root/cmux-tui" && CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
       cargo build -p "$name" --bin "$name" --release --locked >&2)
   fi
-  # The Cloud server's Cargo binary is cmux-cloud; the bundle names it cmux-cloud-plugin
-  # (cmux-cloud is the cmux Cloud CLI people type, CMUX-938).
-  staged="$name"
-  [[ "$name" == cmux-cloud ]] && staged=cmux-cloud-plugin
-  install -m 755 "$target_dir/release/$name" "$stage/$staged"
+  install -m 755 "$target_dir/release/$name" "$stage/$name"
 done
 
 rm -rf "$out"

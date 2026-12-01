@@ -28,12 +28,6 @@
 #[cfg(unix)]
 pub mod descriptor;
 
-/// The uid of a socket peer, read without its pid.
-#[cfg(unix)]
-mod peer;
-#[cfg(unix)]
-pub use peer::peer_uid;
-
 use std::io;
 use std::path::Path;
 

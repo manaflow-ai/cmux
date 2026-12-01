@@ -222,12 +222,9 @@ def row_chat_widget_drawn(ctx, base) -> dict:
     marker = f"CHATWIDGETDRAWN{ctx.token[-8:]}"
     enabled = _read_running_copy(ctx)
     if not enabled["ok"]:
-        # Only the person can turn a user-only experiment on, so an unattended run cannot reach the drawing.
-        # The drawing legs read unproven (never passed, never failed); the main row keeps its routing checks.
-        reason = "needs the person to enable the user-only experiments.chatWidgets in the copy"
-        return {"checks": {}, "unproven": reason,
-                "skipped_checks": {k: reason for k in ("installed", "completed_transcript",
-                                                       "widget_view_ready", "drawn_capture")},
+        return {"checks": {"installed": False, "experiment_enabled_in_copy": False,
+                           "completed_transcript": False, "widget_view_ready": False,
+                           "drawn_capture": False},
                 "marker": marker, "experiment": enabled, "views": [],
                 "capture": {"drawn": False, "error": "user-only experiment unavailable"}}
     install = base.install_customize(ctx, {

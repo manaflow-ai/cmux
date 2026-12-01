@@ -351,7 +351,7 @@ function TailnetJoinDialog({
       open
       onOpenChange={(next) => !next && onClose()}
       label={t("settingsPage.tailnet.join")}
-      className="tailnet-join-sheet ui-glass"
+      className="tailnet-join-sheet"
     >
       <form
         className="tailnet-join-content"

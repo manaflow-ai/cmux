@@ -44,7 +44,7 @@ tui_idle = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tui_idle)
 
 DETECTOR = "cmux-agent-screen-detection"
-CLOUD = "cmux-cloud"  # the label; the file is cmux-cloud-plugin since CMUX-938 (cloud_binary)
+CLOUD = "cmux-cloud"
 HOST = "cmux-tui-host"
 KEYS = ("Rss", "Pss", "Pss_Anon", "Private_Dirty")
 
@@ -94,8 +94,8 @@ def starts(label, bin_dir, answers):
                 if out != previous:
                     raise RuntimeError(f"{label}: `{DETECTOR} list` answered differently from the first run")
             emit(label, program, "start_ms", round(ms, 2))
-        if cloud_binary(bin_dir) is not None:
-            ms, line, idle = cloud_once(cloud_binary(bin_dir), env, settle=0)
+        if (bin_dir / CLOUD).exists():
+            ms, line, idle = cloud_once(bin_dir / CLOUD, env, settle=0)
             emit(label, CLOUD, "start_ms", round(ms, 2))
             previous = answers.setdefault(CLOUD, line)
             if line != previous:
@@ -206,20 +206,12 @@ def daemon_idle(label, bin_dir, settle, variant):
         shutil.rmtree(root, ignore_errors=True)
 
 
-def cloud_binary(bin_dir):
-    """The Cloud server in BIN_DIR: bin/cmux-cloud-plugin, or bin/cmux-cloud from a commit before CMUX-938."""
-    for name in ("cmux-cloud-plugin", "cmux-cloud"):
-        if (bin_dir / name).exists():
-            return bin_dir / name
-    return None
-
-
 def cloud_idle(label, bin_dir, settle):
-    if cloud_binary(bin_dir) is None:
+    if not (bin_dir / CLOUD).exists():
         return
     root = tempfile.mkdtemp(prefix="fold-cloud-")
     try:
-        _, _, roll = cloud_once(cloud_binary(bin_dir), scratch_env(root), settle)
+        _, _, roll = cloud_once(bin_dir / CLOUD, scratch_env(root), settle)
         for key in KEYS:
             emit(label, CLOUD, f"idle_{key.lower()}_kb", roll.get(key, 0))
     finally:
