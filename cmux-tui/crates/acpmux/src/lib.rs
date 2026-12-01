@@ -356,6 +356,7 @@ pub mod placement;
 // `acpmux machine cells`: lane hosts against their caps and the registry (RFD 0181 B2).
 pub mod care_machine;
 pub mod cell_report;
+pub(crate) mod host_drain;
 pub mod plan_build_records;
 #[cfg(not(unix))]
 mod platform;
