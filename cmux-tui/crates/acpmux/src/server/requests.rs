@@ -2545,7 +2545,7 @@ async fn dispatch_method(
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
-        method::MUX_STATUS => Ok(crate::update_pending::with(hub.status().await).await),
+        method::MUX_STATUS => Ok(super::shutdown_drain::status(hub).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
@@ -2799,6 +2799,7 @@ async fn dispatch_method(
             ))
         }
         method::MUX_PLACE_CHAT => Ok(super::place::place_chat(&params).await),
+        method::MUX_FORK_MERGE => super::fork_merge::dispatch(hub, conn, &params).await,
         "_acpmux/move_targets" if conn.origin != Origin::Local => Err(RpcError::invalid_params(
             "_acpmux/move_targets answers on this machine's unix socket only",
         )),
