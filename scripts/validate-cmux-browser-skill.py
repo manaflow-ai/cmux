@@ -419,6 +419,13 @@ def validate_command(command: BrowserCommand) -> list[str]:
         if words[1] not in TAB_PROFILE_VERBS:
             return [f"{where}: unsupported browser tab verb {words[1]!r}: {raw}"]
         return []
+    if first == "right":
+        # `cmux browser right <verb>` (cli/app/right.rs): the app picks the tab
+        # right of the Home chat, then runs a page verb there; `release` gives it back.
+        verbs = [token for token in after[1:] if not token.startswith("-") and not _is_variable(token)][:1]
+        if not verbs or (verbs[0] != "release" and verbs[0].lower() not in PAGE_VERBS):
+            return [f"{where}: browser right needs a page verb or `release`: {raw}"]
+        return []
     if first.lower() in PAGE_VERBS | DAEMON_VERBS:
         return [f"{where}: browser {first!r} needs an explicit tab_… or browser_… target: {raw}"]
     if _is_tab_target(first):

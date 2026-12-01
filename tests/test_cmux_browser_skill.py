@@ -72,6 +72,8 @@ def test_unknown_verbs_and_targets_are_rejected(validator: ModuleType) -> None:
         "cmux browser tab_01ab",
         "cmux browser profile delete --profile Work",
         "cmux browser tab tab_01ab close",
+        "cmux browser right",
+        "cmux browser right frobnicate --agent Ada",
     ]
     errors = validate(validator, fixture)
     if len(errors) != len(fixture):
@@ -107,6 +109,9 @@ def test_current_forms_are_accepted(validator: ModuleType) -> None:
         "cmux browser profile open https://x.test --profile Research --pane pane_01ab",
         "cmux browser devices list",
         'cmux --json browser tab "$TAB" set-profile --profile Research',
+        'cmux browser right navigate "$URL" --agent "$NAME"',
+        "cmux browser right snapshot --interactive --take",
+        "cmux browser right release --agent Ada",
     ]
     errors = validate(validator, fixture)
     if errors:

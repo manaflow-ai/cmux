@@ -384,33 +384,22 @@ jobs:
           set -euo pipefail
           # A pool Mac can lack the iOS runtime for the pinned Xcode, or hold it with no iPhone
           # device (run 46481369884: "no available iPhone simulator"). Install the
-          # platform as ios-e2e.yml does, and create an iPhone on the newest iOS runtime when
-          # none exists, instead of failing the publish chain on the host it landed on.
+          # platform as ios-e2e.yml does. The runtime and iPhone come from
+          # scripts/ci/ios_sim_runtime.py --prefer-pin, like the other iOS workflows: the pinned
+          # runtime when the host has it, not the newest (a host with iOS 27 beside the pin).
+          # Use an iPhone already on that runtime, else create one.
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
-          if ! xcrun simctl list devices available | grep -q 'iPhone'; then
-            read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes | python3 -c '
-          import json, sys
-          d = json.load(sys.stdin)
-          rts = [r for r in d["runtimes"] if r.get("isAvailable") and r.get("platform", r["name"]).startswith("iOS")]
-          phones = [t for t in d["devicetypes"] if t["name"].startswith("iPhone")]
-          rt = max(rts, key=lambda r: [int(x) for x in r["version"].split(".")])
-          ok = {t["identifier"] for t in rt.get("supportedDeviceTypes", [])} or {t["identifier"] for t in phones}
-          print(rt["identifier"], [t for t in phones if t["identifier"] in ok][-1]["identifier"])')
-            echo "no iPhone device; creating one: $devtype on $runtime"
-            xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime" >/dev/null
-          fi
+          read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes \
+            | python3 -I "$GITHUB_WORKSPACE/scripts/ci/ios_sim_runtime.py" --prefer-pin)
           udid="$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          found = sorted(
-              (runtime, device["udid"])
-              for runtime, items in devices.items()
-              if ".SimRuntime.iOS-" in runtime
-              for device in items
-              if device["name"].startswith("iPhone")
-          )
-          print(found[-1][1] if found else "")
-          ')"
+          items = json.load(sys.stdin)["devices"].get(sys.argv[1], [])
+          print(next((d["udid"] for d in items if d["name"].startswith("iPhone")), ""))
+          ' "$runtime")"
+          if [[ -z "$udid" ]]; then
+            echo "no iPhone on $runtime; creating one: $devtype"
+            udid="$(xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime")"
+          fi
           if [[ -z "$udid" ]]; then
             echo "::error::no available iPhone simulator on this runner" >&2
             exit 1
