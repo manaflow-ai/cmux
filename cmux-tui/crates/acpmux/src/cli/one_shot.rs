@@ -18,7 +18,7 @@ pub(crate) fn one_shot(command: &Command) -> bool {
         command,
         Command::Ls(_)
             | Command::Send { .. }
-            | Command::Register { .. }
+            | Command::Register(_)
             | Command::Status { .. }
             | Command::Info { .. }
             | Command::Last { .. }
@@ -32,7 +32,7 @@ pub(crate) fn one_shot(command: &Command) -> bool {
 pub(crate) fn one_shot_kind(command: &Command) -> Option<crate::client_deadline::Kind> {
     use crate::client_deadline::Kind;
     match command {
-        Command::Send { .. } | Command::Register { .. } => Some(Kind::Write),
+        Command::Send { .. } | Command::Register(_) => Some(Kind::Write),
         c if one_shot(c) => Some(Kind::Read),
         _ => None,
     }
