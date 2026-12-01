@@ -6,6 +6,19 @@ public import CmuxNextWakeups
 import CmuxScreenKit
 import Foundation
 
+/// The machine a Full Control screen shows, for Open Terminal and Run Command: its hub record's id and
+/// physical machine id (``HubDevice/machineId``), the name the tab shows, and its platform.
+public struct MacScreenTerminalTarget: Equatable, Sendable {
+    public var deviceID: String
+    public var name: String
+    public var machineID: String?
+    public var platform: DevicePlatform?
+
+    public init(deviceID: String, name: String, machineID: String? = nil, platform: DevicePlatform? = nil) {
+        self.deviceID = deviceID; self.name = name; self.machineID = machineID; self.platform = platform
+    }
+}
+
 /// What a Mac Screen tab asks of the app that hosts its tabs.
 public struct MacScreenTabEvents {
     /// Tab `key`'s title changed (the Mac was renamed, the tab shows another record).
@@ -29,6 +42,11 @@ public struct MacScreenTabEvents {
     /// A person pressed Sign In where a tab or the home page says to sign in to cmux: the host
     /// starts the cmux sign-in (the app's `palette.auth.signIn`).
     public var signIn: () -> Void = {}
+    /// A person chose Open Terminal on NAME (`command` nil) or Run Command on NAME… in a Full Control
+    /// screen of device `deviceID` (its hub id) named `name`: the host opens a terminal on that machine
+    /// over the machine's own route, where that machine decides (Leo, 2026-11-29: "we should be able to
+    /// just send commands to the remote machine by default").
+    public var openTerminal: (_ target: MacScreenTerminalTarget, _ command: String?) -> Void = { _, _ in }
 
     public init() {}
 }
@@ -94,6 +112,9 @@ public final class MacScreenPages {
     }
     /// The hub as views observe it.
     let hubBox = MacScreenHubBox()
+    /// `mac_screen.state`'s last full answer, read off the main actor when the main actor does not answer
+    /// within ``stateAnswerBound`` (MacScreenStateControl).
+    nonisolated let stateCache = MacScreenStateCache()
     /// Scopes a person chose for a device on the home page, until its tab asks the hub.
     var pendingScopes: [String: SessionScope] = [:]
     /// Device id -> the agent that started viewing it (`MacScreenActions`), until its tab is prepared.
@@ -148,6 +169,10 @@ public final class MacScreenPages {
     var defaultPreferences = ScreenPreferences()
     /// `remoteDesktop.clipboard`: whether a session syncs clipboard text (default: own devices only).
     public var clipboardSetting: RemoteDesktopSettings.Clipboard = .ownDevicesOnly
+    /// Where each viewer session's report goes when it ends (goal screen-share-fast): the app passes
+    /// its crash reporting at construction, which sends only while anonymous telemetry is on. The
+    /// default drops it.
+    public private(set) var sessionReports = RemoteRdSessionReports()
     /// Settings > cmux Remote > Screen Sharing Frame Rate Limit (`remoteDesktop.maxFps`): the most the next
     /// offer's `a=cmux-rd-max-fps` asks for; nil (Auto) leaves the quality's rate.
     public var maxFpsCap: Int? {
@@ -205,6 +230,12 @@ public final class MacScreenPages {
             // task-owner: one devices read after a finished run.
             Task { await hub.refreshDevices() }
         }
+    }
+
+    /// The app's pages: as above, with each ended viewer session's report going to `sessionReports`.
+    public convenience init(store: MacScreenStore, work: BackgroundWork, sessionReports: RemoteRdSessionReports) {
+        self.init(store: store, work: work)
+        self.sessionReports = sessionReports
     }
 
     /// Whether the worker owns hosting and approval. The active NEXT app keeps this false and
@@ -623,10 +654,17 @@ public final class MacScreenPages {
         pane.session?.encodeProfile = encodeProfile
         pane.session?.offersClipboard = RemoteClipboardPolicy.allows(clipboardSetting, ownDevice: isOwnDevice(deviceID, among: viewableDevices))
         pane.session?.maxFpsCap = maxFpsCap
+        pane.session?.sessionReports = sessionReports
         pane.session?.offersSharpText = sharpLinuxText
         pane.handlers.closeTab = { [weak self] in self?.events.closeTab(key) }
         pane.handlers.openHome = { [weak self] in self?.replace(key, with: MacScreenRecord(macID: nil)) }
         pane.handlers.signIn = { [weak self] in self?.events.signIn() }
+        pane.handlers.openTerminal = { [weak self, weak pane] command in
+            guard let self, let pane, pane.model.offersTerminal else { return }
+            let device = hub?.devices.first { $0.id == deviceID }
+            events.openTerminal(MacScreenTerminalTarget(deviceID: deviceID, name: pane.model.name, machineID: device?.machineId,
+                                                        platform: device?.platform), command)
+        }
         pane.handlers.signInBackend = signInBackend
         pane.handlers.isLocalShortcut = { [weak self] event in self?.isLocalShortcut(event) ?? false }
         pane.handlers.keyboardChanged = { [weak self] in self?.systemShortcuts.update() }

@@ -3,6 +3,13 @@
 
 use super::*;
 
+tokio::task_local! {
+    /// Told when a `session/prompt` sent from inside its scope is handed to the link (queued on
+    /// it, ahead of every later frame): a prompt held for its chat's turn gives the turn up there,
+    /// not when the far daemon's turn ends (`server/peer_forward/prompt_order.rs`).
+    pub(crate) static PROMPT_ON_WIRE: Arc<tokio::sync::Notify>;
+}
+
 impl Peer {
     /// [`Self::send_request`]; `retry`: sent again on the next link if this one switches paths
     /// before it answers (`peer_carried.rs`).
@@ -18,6 +25,9 @@ impl Peer {
         // or a full queue ahead of it) times out on the schedule of one the peer is slow to
         // answer, never later.
         let started = tokio::time::Instant::now();
+        if m == method::SESSION_PROMPT {
+            crate::gauges::prompt_leg(|l| &l.to_forward);
+        }
         let turn_wait = waits_on_turn(m)
             || (m == method::MUX_DISPATCH
                 && params.get("durable").and_then(Value::as_bool) == Some(true)
@@ -127,6 +137,9 @@ impl Peer {
             tell: self.lists(crate::request_cancel::FEATURE),
             peer: self.name.clone(),
         });
+        if m == method::SESSION_PROMPT {
+            crate::gauges::prompt_legs().queued(&self.name, &key);
+        }
         let frame = Outbound { epoch: tag, key: Some(key), line };
         let sending = async {
             if sent_early {
@@ -136,7 +149,13 @@ impl Peer {
             }
         };
         match sending.await {
-            Ok(Ok(())) => forget.cancel = cancel,
+            Ok(Ok(())) => {
+                forget.cancel = cancel;
+                if m == method::SESSION_PROMPT {
+                    crate::gauges::prompt_legs().link_in.record(started.elapsed());
+                    let _ = PROMPT_ON_WIRE.try_with(|on_wire| on_wire.notify_one());
+                }
+            }
             Ok(Err(_)) => {
                 return Err(RpcError::internal(format!("peer {} connection closed", self.name)));
             }
@@ -170,11 +189,14 @@ impl Peer {
             Ok(Err(_)) => {
                 Err(RpcError::internal(format!("peer {} dropped the request", self.name)))
             }
+            // `data.reason` names the wait past its deadline for the callers that sort the
+            // failure by kind (`attach_failure_class`); the message is unchanged.
             Err(_) => Err(RpcError::internal(format!(
                 "peer {} timed out after {}s",
                 self.name,
                 started.elapsed().as_secs()
-            ))),
+            ))
+            .with_data(json!({"reason": "deadline_exceeded", "peer": self.name}))),
         }
     }
 
@@ -295,7 +317,8 @@ impl Peer {
                 // unless a client marked it again meanwhile.
                 Err(e) => {
                     let refused = refuses_attach(&e);
-                    tracing::warn!(peer = %self.name, session = %sid, refused, "the peer's chat was not replayed: {}", e.message);
+                    let class = attach_failure_class(&e);
+                    tracing::warn!(peer = %self.name, session = %sid, refused, class = %class, "the peer's chat was not replayed: {}", e.message);
                     self.clear_attached(&sid);
                     if refused {
                         let mut marks = self.attached.lock_or_recover();
@@ -309,17 +332,34 @@ impl Peer {
             // A restored journal may be shorter than the copy we saw on
             // the previous link. Reset both cursors before requesting its
             // bounded pages, or every new live event below `after` is lost.
-            if page.get("lastSeq").and_then(Value::as_u64).is_some_and(|last| last < after) {
+            if let Some(last) =
+                page.get("lastSeq").and_then(Value::as_u64).filter(|last| *last < after)
+            {
                 if rewound {
                     tracing::warn!(peer = %self.name, session = %sid, "the peer's journal kept moving backwards during replay");
                     self.clear_attached(&sid);
                     break;
                 }
-                let mut highwater = self.replay_highwater.lock_or_recover();
-                self.cursors.lock_or_recover().insert(sid.clone(), 0);
-                // Replayed from its start: 0 is its baseline now.
-                self.baselined.lock_or_recover().insert(sid.clone());
-                highwater.insert(sid.clone(), 0);
+                {
+                    let mut highwater = self.replay_highwater.lock_or_recover();
+                    self.cursors.lock_or_recover().insert(sid.clone(), 0);
+                    // Replayed from its start: 0 is its baseline now.
+                    self.baselined.lock_or_recover().insert(sid.clone());
+                    highwater.insert(sid.clone(), 0);
+                }
+                // The clients here hold records past `last` that the machine no longer has (it
+                // hard-stopped before syncing them, `store/durability.rs`), and its new records
+                // reuse those seqs: told first, ahead of the replay, they drop theirs past `last`
+                // and read on from it, or every new record up to their old cursor is lost.
+                tracing::warn!(peer = %self.name, session = %sid, last, after, "the peer's journal went backwards");
+                let notice = PeerNotice::Notification {
+                    method: method::MUX_REWOUND.to_owned(),
+                    params: json!({"sessionId": sid, "lastSeq": last}),
+                    link,
+                };
+                if self.notices.send((self.name.clone(), self.generation, notice)).await.is_err() {
+                    return Err(RpcError::internal("peer replay notice channel closed"));
+                }
                 after = 0;
                 rewound = true;
                 continue;

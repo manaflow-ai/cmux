@@ -5,6 +5,26 @@ use super::*;
 /// Bind the daemon socket (mode 0600), refusing to steal a live one.
 #[cfg(unix)]
 pub async fn bind_unix(path: &std::path::Path) -> Result<UnixListener> {
+    bind_unix_with(path, |_| false).await
+}
+
+/// The daemon's own bind of its socket, holding this home's lock. A connect that succeeds is no
+/// other daemon when the process listening behind it is one `ours_or_gone` names (this process,
+/// the daemon it took over from, or a process that no longer runs): that socket is replaced.
+/// Any other listener is refused as [`bind_unix`] refuses it.
+#[cfg(unix)]
+pub(crate) async fn bind_daemon_unix(
+    path: &std::path::Path,
+    ours_or_gone: fn(u32) -> bool,
+) -> Result<UnixListener> {
+    bind_unix_with(path, ours_or_gone).await
+}
+
+#[cfg(unix)]
+async fn bind_unix_with(
+    path: &std::path::Path,
+    replaceable: fn(u32) -> bool,
+) -> Result<UnixListener> {
     crate::config::refuse_lost_home(&crate::config::home())?;
     // A configured path longer than sun_path fails here with the path and
     // the limit, never as a bare bind error.
@@ -17,8 +37,18 @@ pub async fn bind_unix(path: &std::path::Path) -> Result<UnixListener> {
     }
     if path.exists() {
         // Refuse to steal a live socket.
-        if tokio::net::UnixStream::connect(path).await.is_ok() {
-            anyhow::bail!("another acpmux daemon owns {}", path.display());
+        if let Ok(stream) = tokio::net::UnixStream::connect(path).await {
+            // The process that called listen on it, whichever process holds a copy now.
+            let pid = stream.peer_cred().ok().and_then(|c| c.pid());
+            drop(stream);
+            match pid.and_then(|p| u32::try_from(p).ok()) {
+                Some(pid) if replaceable(pid) => tracing::warn!(
+                    pid,
+                    "{} answers from a listener that is no other daemon; replacing it",
+                    path.display()
+                ),
+                _ => anyhow::bail!("another acpmux daemon owns {}", path.display()),
+            }
         }
         // A failed connect is not a dead socket: a live daemon whose accept queue is full
         // refuses it too. Only the holder of the lock that serves it may remove it.
@@ -99,6 +129,34 @@ pub(super) fn tighten_socket_dir(dir: &std::path::Path) -> Result<()> {
             .with_context(|| format!("narrow {} to owner-only", dir.display()))?;
     }
     Ok(())
+}
+
+/// The uid of a unix socket's peer, for every uid check outside the daemon accept (which reads
+/// its pid too): tokio's `peer_cred`, else [`peer_uid`]'s `getpeereid`. On macOS `peer_cred` asks
+/// `LOCAL_PEEREPID` as well, which fails `ENOTCONN` once the peer closed its end, and that failed
+/// the uid with it (#65889 fixed the daemon accept; this is the same read at the carrier socket,
+/// the share-host channel, machine routes, and the hub carrier pipe).
+#[cfg(unix)]
+pub(crate) fn stream_peer_uid(stream: &tokio::net::UnixStream) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    stream.peer_cred().ok().map(|c| c.uid()).or_else(|| peer_uid(stream.as_raw_fd()))
+}
+
+/// The uid of a unix socket's peer from `getpeereid` alone: what the peer check needs when the
+/// fuller credential read (uid and pid together) fails on the pid. `None` when even that fails.
+/// Linux reads uid and pid in one SO_PEERCRED answer, so there is nothing to fall back to.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))))]
+pub(crate) fn peer_uid(_fd: std::os::fd::RawFd) -> Option<u32> {
+    None
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+pub(crate) fn peer_uid(fd: std::os::fd::RawFd) -> Option<u32> {
+    let mut uid: libc::uid_t = 0;
+    let mut gid: libc::gid_t = 0;
+    // SAFETY: fd is a live socket the caller holds; uid and gid are valid out-pointers.
+    let rc = unsafe { libc::getpeereid(fd, &mut uid, &mut gid) };
+    (rc == 0).then_some(uid)
 }
 
 /// Whether a unix socket peer with `uid` may talk to the daemon running as `own`: this user, or

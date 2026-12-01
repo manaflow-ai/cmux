@@ -46,6 +46,10 @@ public enum DeveloperOptions {
     public static let mockEchoDelayKey = "cmuxMobile.dev.mockEchoMs"
     /// The key of builds that called it slow mock Face ID; removed with the others.
     static let retiredSlowFaceIDKey = "cmuxMobile.dev.slowFaceID"
+    /// `UserDefaults` key: the terminal shows Mac redraw to iPhone paint, live, with p50/p95
+    /// and the clock error (`-cmuxMobile.dev.paintLatencyOverlay YES`). The same string as
+    /// `TerminalPaintOverlay.key`; read when a terminal opens.
+    public static let paintLatencyOverlayKey = "cmuxMobile.dev.paintLatencyOverlay"
     /// `UserDefaults` key: wake on intent (hidden, default off). The app becoming active with a
     /// Cloud machine's chat in front forwards `unlock`, so a paused machine starts waking before
     /// the first key; the rules are Rust's (cmux-mobile-link-ffi `cloud_wake.rs`). No Settings row:
@@ -60,7 +64,7 @@ public enum DeveloperOptions {
     public static let storedKeys = [
         mockDataKey, launchDemoKey, relayOnlyKey, blockUDPKey, forceRelayKey, proxyOnlyKey, dropWireGuardKey,
         browserVideoOnChannelKey, terminalDemoPhasesKey,
-        slowApprovalKey, retiredSlowFaceIDKey, sendMotionKey, mockEchoDelayKey, wakeOnIntentKey, CloudBackendOverride.storedKey,
+        slowApprovalKey, retiredSlowFaceIDKey, paintLatencyOverlayKey, sendMotionKey, mockEchoDelayKey, wakeOnIntentKey, CloudBackendOverride.storedKey,
     ]
 
     /// Removes every stored developer setting (Production launch).
@@ -209,6 +213,17 @@ public enum DeveloperOptions {
         let forced = environment["CMUX_MOBILE_MOCK_AUTH"] == "1"
         return (stored || forced, forced)
     }
+
+    /// The web tab's page-history style (CmuxTabsKit's `TabsKitHistoryStyle`, same key and
+    /// names; Thumb Dock ships), live: the toolbar redraws when it changes.
+    public static let tabHistoryStyleKey = "tabs-history-style"
+    public static let tabHistoryStyles: [(id: String, title: String, detail: String)] = [
+        ("dock", "Thumb Dock", "Floating ‹ › at the bottom left"),
+        ("today", "Today", "Back walks the page, then leaves"),
+        ("split", "Split Back", "Exit circle, ← → capsule beside it"),
+        ("address", "Address Pill", "‹ › inside the address field"),
+        ("hold", "Hold Back", "Hold Back for the page's history"),
+    ]
 
     /// Scripted demos a developer can pick for the next launch.
     public static let demos: [(id: String, title: String)] = [

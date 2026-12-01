@@ -28,7 +28,7 @@ struct CmuxMobileApp: App {
     @State private var auth: CmuxMobileAuthModel
     @Environment(\.scenePhase) private var scenePhase
     #if DEBUG
-    /// Swift live code in the simulator (scripts/live-code/ios-sim.sh).
+    /// Swift live code in the simulator (scripts/live-code/ios-sim.sh) and in cmux Dev on a device (ios-device.sh).
     @State private var liveCode: LiveCodeRedraw
     #endif
 
@@ -44,6 +44,9 @@ struct CmuxMobileApp: App {
         MobileDuress.startIfRequested()
         // `CMUX_MOBILE_LAUNCH_MARKS=1`: resume-after-switch marks for ResumeFromSwitchUITests.
         ResumeMarks.startIfRequested()
+        AnimationFrameBench.installIfRequested()
+        // Opt-in transition measurements for SwipeBackWholePageUITests.
+        WholePageProbe.startIfRequested()
         #endif
         // An update from the classic app (the same bundle id) left its Keychain items and
         // settings here: they are deleted once, before anything reads either, so this app
@@ -96,6 +99,8 @@ struct CmuxMobileApp: App {
         // A notification reply on a cold background launch signs in with it (no scene runs then).
         PushReplies.shared.auth = auth
         #if DEBUG
+        // `-cmux-mobile-no-restore` (UI tests, rigs): open the lists on All Macs, no grouping.
+        ShellLaunchOptions.clearListViewStateIfNotRestoring()
         // The fleet simulator step's reducemotion=1 proof (scripts/ci/cmux-next-ios-sim.sh reads
         // this line back from the simulator's log): what UIKit tells this process at launch.
         Logger(subsystem: "dev.cmux.mobile", category: "accessibility")
@@ -107,7 +112,7 @@ struct CmuxMobileApp: App {
         if let trace = InputLatencyTrace.shared {
             ComposerDraftStore.mainThreadWrite = { trace.note("draft_file_write_main") }
         }
-        // Swift live code in the simulator (scripts/live-code/ios-sim.sh): watches the folder
+        // Swift live code in the simulator (ios-sim.sh) or on a device (ios-device.sh): watches the folder
         // CMUX_LIVE_CODE_DIR names and applies each patch without a rebuild or relaunch.
         let liveCode = LiveCodeRedraw()
         liveCode.startFromEnvironment()
@@ -122,16 +127,26 @@ struct CmuxMobileApp: App {
         WindowGroup {
             Group {
             #if DEBUG
-            if BrowserEventsDemoRoot.isRequested {
+            if LiveCodeProbeRoot.isRequested {
+                LiveCodeProbeRoot()
+            } else if BrowserEventsDemoRoot.isRequested {
                 BrowserEventsDemoRoot()
             } else if BrowserPlacementDemoRoot.isRequested {
                 BrowserPlacementDemoRoot()
+            } else if TabHistoryDemoRoot.isRequested {
+                TabHistoryDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
+            } else if PagedScreensGalleryRoot.isRequested {
+                PagedScreensGalleryRoot()
+            } else if PagedListLabRoot.isRequested {
+                PagedListLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {
                 ShellScreenSharingLink()
+            } else if ShellScreenSharingRdLink.isRequested {
+                ShellScreenSharingRdLink()
             } else if TerminalFloodBenchRoot.isRequested {
                 TerminalFloodBenchRoot()
             } else if TerminalHistoryWindowDemoRoot.isRequested {

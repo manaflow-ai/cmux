@@ -10,7 +10,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { NextStepCard } from "./NextStepCard";
 import { nextStepAsk } from "./nextStepAsk";
-import { HatQuestions, hasCutText, type HatQuestionActions } from "../question/HatQuestions";
+import { hasCutText } from "../question/cutText";
+import { HatQuestions, type HatQuestionActions } from "../question/HatQuestions";
 import type { HatQuestion } from "../question/hatModel";
 
 let dom: JSDOM | undefined;
@@ -97,7 +98,12 @@ const order = (container: HTMLElement) =>
 
 test("a next-step ask that fits shows whole, with no Show more", async () => {
   const card = await renderCard(".nothing-is-cut");
-  expect(card.querySelector(".acpmux-next-step__question")?.textContent).toBe(
+  // The ask's tag draws as a chip before the question, never as "[irreversible]" text (Leo,
+  // 2026-11-19, on a pinned tagged ask: "odd looking").
+  const question = card.querySelector(".acpmux-next-step__question")!;
+  const chip = question.querySelector(".acpmux-next-step__tag");
+  expect(chip?.textContent).toBe("Irreversible");
+  expect(question.textContent?.slice(chip!.textContent!.length)).toBe(
     "Should I promote tonight's nightly to everyone now?",
   );
   expect(card.querySelector(".acpmux-next-step__more")).toBeNull();
@@ -182,7 +188,10 @@ test("the hat offers no More when nothing of the ask is cut", async () => {
 
 test("an opened hat shrinks and scrolls in a short pane so its answers are never cut off", async () => {
   const band = await renderHat(".acpmux-hat-questions__prompt");
-  const root = band.closest(".acpmux-hat-questions") ?? band;
+  // The hat sits inside the test's container: look down for it (closest() looks up and found none,
+  // so the old line read the container's own attribute, which never changes).
+  const root = band.querySelector<HTMLElement>(".acpmux-hat-questions")!;
+  expect(root).not.toBeNull();
   expect(root.hasAttribute("data-whole")).toBe(false);
   await act(async () => band.querySelector<HTMLElement>(".acpmux-hat-questions__more")!.click());
   expect(root.hasAttribute("data-whole")).toBe(true);
