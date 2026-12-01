@@ -225,7 +225,8 @@ download() {
   local attempt=1 rc=0 code=""
   while :; do
     rc=0
-    code="$(curl -fsSL --proto '=https' --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 600 \
+    # --retry-max-time with --max-time bounds each call (Retry-After overrides --retry-delay).
+    code="$(curl -fsSL --proto '=https' --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 600 --retry-max-time 300 \
       -w '%{http_code}' -o "$2" "$1")" || rc=$?
     if (( rc != 0 )) && [[ "$code" =~ ^4[0-9][0-9]$ ]]; then return 22; fi
     (( rc == 0 || rc == 22 || attempt >= ${CMUX_TUI_DOWNLOAD_ATTEMPTS:-4} )) && return "$rc"
