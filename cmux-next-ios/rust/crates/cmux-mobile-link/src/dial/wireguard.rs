@@ -5091,6 +5091,7 @@ mod tests {
             endpoints: vec![private_addr.to_string(), relayed.to_string()],
             relayed: vec![relayed.to_string()],
             relayed_tls: Vec::new(),
+            hop: None,
         });
         assert!(copies(&relay) >= 1, "the pending initiation waited for its repeat timer");
         // Once answered, a trickle sends no initiation again.
@@ -5101,6 +5102,7 @@ mod tests {
             endpoints: vec![private_addr.to_string(), relayed.to_string()],
             relayed: vec![relayed.to_string()],
             relayed_tls: Vec::new(),
+            hop: None,
         });
         let mut buffer = [0u8; 256];
         let resent = std::iter::from_fn(|| relay.recv(&mut buffer).ok().map(|len| (len, buffer[0])))
