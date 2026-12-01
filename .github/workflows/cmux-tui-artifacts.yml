@@ -6496,6 +6496,15 @@ jobs:
           pattern: cmux-tui-*-unknown-linux-musl
           path: ${{ runner.temp }}/linux-release-artifacts
 
+      # Shipped Mac apps vs this build, before the channel moves (cmuxterm-hq RFD 0247 Building row 1): every
+      # NIGHTLY and stable Mac app still served talks to the Cloud machine's agent pane relay, so this commit is
+      # judged as the server against each of them, with the channel's current commit as the base. The job summary
+      # names each refused build and the method or key; the point below reads this verdict and holds the channel
+      # on a refusal (it stays where it is). Its own step, so every run shows the check ran.
+      - name: Judge this commit against the shipped Mac apps
+        timeout-minutes: 12  # the check is bounded at 10 (scripts/ci/timeout.sh 600)
+        run: scripts/ci/cmux-machine-channel-skew.sh "$GITHUB_SHA" "$RUNNER_TEMP/machine-channel-skew.txt"
+
       - name: Sign and upload the channel
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -6516,6 +6525,9 @@ jobs:
           CLOUD_MACHINE_FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
           CLOUD_MACHINE_INTERNAL_FIRST_PCT: ${{ vars.CLOUD_MACHINE_INTERNAL_FIRST_PCT }}
           CLOUD_MACHINE_INVENTORY_URL: ${{ vars.CLOUD_MACHINE_INVENTORY_URL }}
+          # The skew step's verdict (above), and the reason to move past a refusal anyway (a fix forward, a rollback).
+          CLOUD_CHANNEL_SKEW_RESULT: ${{ runner.temp }}/machine-channel-skew.txt
+          CLOUD_CHANNEL_SKEW_OVERRIDE: ${{ vars.CLOUD_CHANNEL_SKEW_OVERRIDE }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/machine-channel"
