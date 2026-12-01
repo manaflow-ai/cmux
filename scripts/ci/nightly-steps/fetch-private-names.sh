@@ -15,12 +15,12 @@ fi
 hqdir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/hq-names.XXXXXX")"
 gauth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"
 echo "::add-mask::$gauth"
-if git init --quiet --bare "$hqdir" \
-    && git -C "$hqdir" remote add hq "https://github.com/${GITHUB_REPOSITORY_OWNER:-manaflow-ai}/cmuxterm-hq.git" \
-    && GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$hqdir" -c "http.https://github.com/.extraheader=$gauth" \
-      fetch --quiet --no-tags --depth=1 --filter=blob:none hq main \
-    && GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$hqdir" -c "http.https://github.com/.extraheader=$gauth" \
-      cat-file blob FETCH_HEAD:tools/agent-guards/private_names.py > "$checker" \
+# A fresh one-commit clone of a private repo, never this job's checkout, so depth 1 is all it needs.
+if GIT_TERMINAL_PROMPT=0 timeout 60 git -c "http.https://github.com/.extraheader=$gauth" \
+      clone --quiet --bare --depth=1 --filter=blob:none --no-tags --single-branch --branch main \
+      "https://github.com/${GITHUB_REPOSITORY_OWNER:-manaflow-ai}/cmuxterm-hq.git" "$hqdir/hq.git" \
+    && GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$hqdir/hq.git" -c "http.https://github.com/.extraheader=$gauth" \
+      cat-file blob HEAD:tools/agent-guards/private_names.py > "$checker" \
     && [ -s "$checker" ]; then
   echo "CMUX_RELEASE_PRIVATE_NAMES=$checker" >> "${GITHUB_ENV:-/dev/null}"
   echo "private-names checker fetched; the release notes are filtered"
