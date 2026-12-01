@@ -286,6 +286,8 @@ let package = Package(
         .testTarget(name: "CmuxMobileScreenSharingTests", dependencies: [
             "CmuxMobileScreenSharing",
             "CmuxMobileBrowserStream",
+            // BrowserStreamSink: a hidden rd connection's close (ScreenSharingHiddenStopsVideoTests).
+            "CmuxMobileTransport",
             .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
             .product(name: "CmuxScreenKit", package: "CmuxScreenKit", condition: .when(platforms: [.iOS])),
         ]),

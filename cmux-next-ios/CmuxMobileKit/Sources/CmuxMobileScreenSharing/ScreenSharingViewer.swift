@@ -74,6 +74,10 @@ public final class ScreenSharingViewer: Identifiable {
     public private(set) var rdControl = false
     /// The ticket's signaling for the next `cmux.rd/1` open: once per ticket.
     @ObservationIgnored private var pendingRd: MacScreenRdPending?
+    /// The stream stopped because the screen is hidden (the app went to the background, or the
+    /// rd screen left the view): the approved session waits in ``Phase/reconnecting`` and asks the
+    /// hub for a ticket only when it is shown again, so no video crosses the network meanwhile.
+    @ObservationIgnored private(set) var pausedHidden = false
 
     @ObservationIgnored let hub: DeviceHub
     @ObservationIgnored let preferences: ScreenSharingPreferences
@@ -124,6 +128,8 @@ public final class ScreenSharingViewer: Identifiable {
     }
 
     private func phaseChanged() {
+        // A hidden pause lasts while the session waits for its return; any other phase ends it.
+        if case .reconnecting = phase {} else { pausedHidden = false }
         if phase.goesFullScreen {
             shown = true
         } else if case let .refused(refusal, requested) = phase, !shown {
@@ -277,6 +283,9 @@ public final class ScreenSharingViewer: Identifiable {
     func accept(_ ticket: SessionTicket) {
         // A repeated ticket for the stream already running changes nothing.
         if case let .streaming(id, _) = phase, id == ticket.sessionId { return }
+        // Hidden: a ticket that lands now (a reattach already on its way) would start video
+        // nobody sees. The return asks for a fresh one.
+        if pausedHidden, sessionID == ticket.sessionId { return }
         do {
             pendingSignaling = try makeSignaling(ticket, hub)
         } catch {
@@ -366,6 +375,8 @@ public final class ScreenSharingViewer: Identifiable {
         // A reattach reuses the model only while the grant is the same: a ticket that narrows the
         // scope gets a new view-only model, never the old control surface.
         if let rdScreen, rdControl == control {
+            // Back from the background: the model shows again and opens on this ticket.
+            rdScreen.setAppActive(true)
             rdScreen.reconnect()
             return
         }
@@ -404,7 +415,10 @@ public final class ScreenSharingViewer: Identifiable {
     /// stall reconnect) asks the hub for a fresh ticket instead.
     private func takeRd() -> MacScreenRdPending? {
         defer { pendingRd = nil }
-        if pendingRd == nil, let id = sessionID { streamDropped(id) }
+        if pendingRd == nil, let id = sessionID {
+            // The rd screen shown again after it hid: now the session asks for its ticket.
+            if pausedHidden { resumeShown() } else { streamDropped(id) }
+        }
         return pendingRd
     }
 
@@ -424,6 +438,9 @@ public final class ScreenSharingViewer: Identifiable {
     func rdClosed(sessionID id: String, code: String, reason: String) {
         guard rdScreen != nil, sessionID == id else { return }
         switch code {
+        case MacScreenRdSink.hiddenCode:
+            // This phone closed the link because the screen is hidden: wait for it to show.
+            parkHidden()
         case "ended":
             // The Mac ended it: the hub hears that from the Mac.
             ended(reason: reason.isEmpty ? code : reason)
@@ -453,6 +470,50 @@ public final class ScreenSharingViewer: Identifiable {
     /// already waiting on the hub is left to answer.
     public func reattachNow() {
         guard case let .reconnecting(id, _) = phase, !reattachInFlight else { return }
+        reattachAttempts = 0
+        scheduleReattach(id)
+    }
+
+    /// The app went to the background (`false`) or came back (`true`). Hidden, the stream stops
+    /// within a moment (the WebRTC peer connection or the `cmux.rd/1` link closes, so the Mac stops
+    /// sending video) and the approved session waits; back, it asks the hub for a fresh ticket at
+    /// once and the same screen view streams again. Before this a backgrounded screen kept
+    /// streaming until iOS suspended the app (Leo, 2026-12-01: "I know we regressed this so we
+    /// need to be responsible for bringing it back").
+    public func setAppActive(_ active: Bool) {
+        if active {
+            if pausedHidden { resumeShown() } else { reattachNow() }
+            return
+        }
+        guard parkHidden() else { return }
+        pendingSignaling = nil
+        pendingRd = nil
+        screen?.prepareForReconnect()
+        // The model hides; its rd connection closes the link (``MacScreenRdConnection``).
+        rdScreen?.setAppActive(false)
+    }
+
+    /// Hidden: a streaming (or reattaching) session waits, with no reattach running, for the
+    /// return. False when there is no session to pause.
+    @discardableResult
+    private func parkHidden() -> Bool {
+        let id: String, scope: SessionScope
+        switch phase {
+        case let .streaming(current, requested), let .reconnecting(current, requested): (id, scope) = (current, requested)
+        default: return false
+        }
+        reattachTask?.cancel()
+        reattachTask = nil
+        reattachInFlight = false
+        phase = .reconnecting(sessionID: id, scope: scope)
+        pausedHidden = true
+        return true
+    }
+
+    /// Shown again after a hidden pause: the first reattach goes at once.
+    private func resumeShown() {
+        pausedHidden = false
+        guard case let .reconnecting(id, _) = phase else { return }
         reattachAttempts = 0
         scheduleReattach(id)
     }
@@ -674,5 +735,9 @@ final class MacScreenRdSink: BrowserStreamSink, Sendable {
         // task-owner: hops one close to the main actor
         Task { @MainActor in closed(code, reason) }
     }
+
+    /// The close code of a link this phone closed because its screen is hidden
+    /// (``MacScreenRdConnection/setVisible(_:)``): the session waits for the return.
+    static let hiddenCode = "hidden"
 }
 #endif

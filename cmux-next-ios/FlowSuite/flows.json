@@ -111,6 +111,17 @@
       ]
     },
     {
+      "id": "screen-share-hidden-stops-video",
+      "title": "A backgrounded or hidden screen share stops its video and streams again on return",
+      "source": ["regression:25"],
+      "kit": ["CmuxMobileScreenSharingTests/ScreenSharingViewerTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileScreenSharing/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserModel.swift"
+      ]
+    },
+    {
       "id": "terminal-composer-bar",
       "title": "The composer's keys (Paste included) are visible and keep their glass",
       "source": ["regression:8"],
