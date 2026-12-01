@@ -1,5 +1,5 @@
 import { isCloudChatFolder } from "./folderlessCloud";
-import { githubFolder, githubFolderRepo, githubFullName, type GitHubPickerState } from "./githubRepos";
+import { githubFolder, githubFolderRepo, githubFullName, gitURLFolder, isGitURLFolder, type GitHubPickerState } from "./githubRepos";
 import { githubRepository } from "./githubRepository";
 import type { StringKey } from "./i18n";
 import { isAgentHome, projectLabel } from "./sessionList";
@@ -95,6 +95,7 @@ export function cloudSourceFolders(
 
 /** The selected repository is portable across machines. A Mac path is not. */
 export function cloudRepositoryPick(folder: string | undefined, remote?: string): string | undefined {
+  if (isGitURLFolder(folder)) return folder;
   const repo = githubFolderRepo(folder) ?? githubRepository(remote);
   return repo ? githubFolder(repo) : undefined;
 }
@@ -112,15 +113,14 @@ export function gitURLValidation(url: string): StringKey | undefined {
 }
 
 /// A Git URL typed into Add project with Cloud picked: nothing is cloned on this Mac. A GitHub repository (an https,
-/// scp or ssh URL, or `owner/name`) becomes the chat's `github:owner/name` folder, which the Cloud machine clones
-/// (AgentPaneCloudStart+Repository.swift). Another host's URL is refused in words: the machine's repo step clones
-/// GitLab and other https hosts (cmux-cloud-start-core `machine_repo.rs`), but the app's Cloud start carries a
-/// GitHub repository only (AgentPaneGitHubFolder), so a GitLab URL here would start a chat with no folder.
+/// scp or ssh URL, or `owner/name`) becomes the chat's `github:owner/name` folder; any other host's https URL (GitLab
+/// too) becomes `git:URL` (gitURLFolder). The Cloud machine clones either (AgentPaneCloudStart+Repository.swift, Rust's
+/// `cloud_machine_repo_parse`).
 export function cloudGitURLFolder(url: string): { folder: string } | { error: StringKey } {
   const typed = url.trim();
   const name = githubFullName(typed);
   if (name && !/^https?:\/\/[^/]*@/i.test(typed)) return { folder: githubFolder(name) };
   const invalid = gitURLValidation(typed);
   if (invalid) return { error: invalid };
-  return { error: "source.url.cloudGitHubOnly" };
+  return { folder: gitURLFolder(typed) };
 }

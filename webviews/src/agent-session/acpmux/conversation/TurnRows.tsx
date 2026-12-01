@@ -163,7 +163,7 @@ function WorkedLabel({ row }: { row: AcpmuxRow }) {
   );
   // workedLine.experiment.ts: a line that says what the turn did and how it came out.
   const outcome = workedOutcomeLabel(t, row, experimentArm(workedLine));
-  if (outcome !== undefined) return outcome;
+  if (outcome) return outcome;
   let label: ReactNode;
   if (row.previous !== undefined || row.durationMs === undefined) label = workedLabel(t, row);
   else {
@@ -172,6 +172,9 @@ function WorkedLabel({ row }: { row: AcpmuxRow }) {
     const after = (work || counts ? "" : workedCallsText(t, row)) + workedMessagesText(t, row);
     label = <TimedLabel text={(time) => t(key, { time }) + after} time={row.durationMs} />;
   }
+  // No time, no call count, nothing named (history paged in mid-turn): never an empty line over a
+  // bare chevron (asks c-f3b471c5d1, c-3868c53401).
+  if (label === "" && !work && !counts) label = t("turn.workedUntimed");
   if (counts && row.previous === undefined)
     return (
       <>
@@ -207,9 +210,23 @@ export function WorkedFor({
   controls?: string;
   onToggle: () => void;
 }) {
+  // A failed turn with nothing to fold keeps its time's line, "Failed after 6s", as words alone: no
+  // chevron, no toggle, so it never opens to nothing (turns.ts, c-763204aef8).
+  if (row.foldEmpty)
+    return (
+      <div className="cv-worked has-divider" data-alone={row.workedAlone ? "" : undefined} data-empty="">
+        <span className="cv-worked__label">
+          <WorkedLabel row={row} />
+        </span>
+      </div>
+    );
   return (
+    // The themed button (ui/Button.tsx ghost), not a bare one: the theme's hover and press fill,
+    // radius, border and shadow draw it, as every other control (Leo, 2026-11-29: "well like it just
+    // needs to be the themed interactable thing"). conversation.css keeps the line's type and height.
     <Button
-      bare
+      variant="ghost"
+      size="sm"
       type="button"
       className="cv-worked has-divider is-toggle"
       data-alone={row.workedAlone ? "" : undefined}

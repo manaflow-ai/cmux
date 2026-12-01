@@ -19,6 +19,15 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         return rows(hub, conn, params).await;
     }
     let s = hub.resolve_told(session_key(params)?, conn.origin == Origin::Local)?;
+    // A caller that reads only what the session list's row holds asks with `row: true`
+    // (`ROW_WILL_DO`): `acpmux last`, `send` and every other command that resolves a name to its
+    // id. It gets this chat's row as `_acpmux/sessions` lists it, with no log wait and no detail
+    // built, as a peer chat's read gets its mirrored row (`peer_forward.rs`). The detail ran
+    // 60-130 KB a read, and the fleet's resolves made it 25 MB per 10 min of one daemon's replies
+    // (2026-11-29). This machine's socket and a peer's link only: a peer mirrors every row.
+    if row_will_do(params) && matches!(conn.origin, Origin::Local | Origin::Peer) {
+        return own_row(hub, &s);
+    }
     // Never waited for: the next read has it (`hub/usage_view.rs`), one pass behind at a time.
     hub.revalidate_usage();
     // After a restart the chat logs are read after the ready line; until
@@ -36,7 +45,7 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
     if params.get("includeLiveTree") == Some(&Value::Bool(true))
         && matches!(conn.origin, Origin::Local | Origin::LocalApp)
     {
-        let cwd = s.meta().cwd;
+        let cwd = s.read_meta(|m| m.cwd.clone());
         detail.set("liveTree", live_tree::read(&cwd).await);
     }
     if let Some(obj) = detail.as_object_mut() {
@@ -64,15 +73,62 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
     if conn.origin == Origin::Local
         && let Some(obj) = detail.as_object_mut()
     {
-        obj.insert("sessionEnv".into(), json!(crate::session_env::shown(&s.meta().session_env)));
+        obj.insert(
+            "sessionEnv".into(),
+            json!(crate::session_env::shown(&s.read_meta(|m| m.session_env.clone()))),
+        );
         // The cmux workspace the chat was recorded for (`workspace_purge.rs`), so the
         // daemon's phone relay can keep an incognito workspace's chats off a phone.
-        obj.insert("workspaceId".into(), json!(s.meta().workspace_id));
+        obj.insert("workspaceId".into(), json!(s.read_meta(|m| m.workspace_id.clone())));
+        // The recorded env names a move asks its target about, with the preset that adds env
+        // there (`session_manifest::env_to_ask`): names only, and only with the manifest on.
+        let m = s.meta();
+        let names =
+            crate::session_manifest::env_to_ask(m.manifest.as_ref(), &m.cwd, &m.session_env);
+        if !names.is_empty() {
+            obj.insert("manifestEnv".into(), json!({"names": names, "preset": m.preset}));
+        }
+        // The tool settings its manifest holds (`session_manifest::tools_shown`): no env, no
+        // value, and only with the manifest on, so a move's check can compare both sides.
+        if let Some(tools) = crate::session_manifest::tools_shown(m.manifest.as_ref()) {
+            obj.insert("manifestTools".into(), tools);
+        }
+        // How many ports its manifest holds and how many starts found one taken
+        // (`session_manifest::ports_shown`): counts only, never a port, only with the manifest on.
+        if let Some(ports) = crate::session_manifest::ports_shown(m.manifest.as_ref()) {
+            obj.insert("manifestPorts".into(), ports);
+        }
+        // How many files its working set holds (`session_manifest::prefetched_shown`): a count,
+        // never a path, only with the manifest on.
+        if let Some(set) = crate::session_manifest::prefetched_shown(m.manifest.as_ref()) {
+            obj.insert("manifestPrefetch".into(), set);
+        }
+        // This daemon's derive counts (`session_manifest::derives_shown`): counts only, and only
+        // with the manifest on, so a move's check can tell the target re-derived nothing.
+        if let Some(derives) = crate::session_manifest::derives_shown() {
+            obj.insert("manifestDerives".into(), derives);
+        }
     }
     // One message carries it whole, its largest fields trimmed if need be: a detail refused
     // as too large is refused again on every read (`hub/reply_fit.rs`).
     crate::hub::reply_fit::fit_reply_object(&mut detail);
     Ok(detail)
+}
+
+fn row_will_do(params: &Value) -> bool {
+    params.get(crate::server::peer_forward::ROW_WILL_DO).and_then(Value::as_bool) == Some(true)
+}
+
+/// This daemon's chat `s`'s row as a read's answer, marked so (`ROW_WILL_DO`).
+fn own_row(hub: &Arc<Hub>, s: &crate::hub::Session) -> Result<Value, RpcError> {
+    let text = hub.own_row_text(s, false);
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(mut row)) => {
+            row.insert(crate::server::peer_forward::ROW_WILL_DO.into(), json!(true));
+            Ok(Value::Object(row))
+        }
+        _ => Err(RpcError::internal(format!("the list's row for {} is not a row", s.id))),
+    }
 }
 
 /// `_acpmux/info` with `sessionIds` and `row: true`: each key's row as `_acpmux/sessions` lists
@@ -160,6 +216,6 @@ fn rows_reply(
     Ok(json!({"rows": rows, "missing": missing, "rest": rest}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "info_rows_tests.rs"]
 mod tests;
