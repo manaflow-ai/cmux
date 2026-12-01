@@ -1438,7 +1438,7 @@ pub struct Hub {
     pub(super) live_binary_check: std::sync::atomic::AtomicBool,
     /// When each ACP list's probe last started (`hub/live_ages.rs`): a read probes an old one again.
     pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
-    /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
+    /// Set while `revalidate_acp_models` checks the ACP lists' binaries and auth files: one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
