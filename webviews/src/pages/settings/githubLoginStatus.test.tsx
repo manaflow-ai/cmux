@@ -11,6 +11,7 @@ afterAll(() => restore());
 const { renderCard, click, ops } = await import("./testing");
 const { GitHubLoginEditor, GITHUB_LOGIN_KEY, GITHUB_LOGIN_STATE_KEYS } = await import("./editors/GitHubLoginEditor");
 const { english } = await import("./strings");
+const { ToggleEditor } = await import("./editors/ToggleEditor");
 
 const row = { key: GITHUB_LOGIN_KEY, kind: "toggle", default: true } as unknown as SchemaRow;
 
@@ -25,6 +26,11 @@ test("with no answer (the flag unset) the row is the switch alone", async () => 
   const page = await render(null);
   expect(page.container.querySelector("[data-github-login-state]")).toBeNull();
   expect(page.container.querySelector("button[role='switch']")).not.toBeNull();
+  // The same markup ToggleEditor draws: no wrapper, so the flag-off page is unchanged.
+  const plain = await renderCard(<ToggleEditor row={row} value={true} disabled={false} labelId="login" />);
+  const markup = (html: string) => html.replace(/ id="base-ui-[^"]*"/g, "");
+  expect(markup(page.container.innerHTML)).toBe(markup(plain.container.innerHTML));
+  plain.unmount();
   page.unmount();
 });
 

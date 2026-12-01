@@ -51,29 +51,32 @@ export function GitHubLoginEditor({ row, value, disabled, labelId }: EditorProps
   }, [store, value, flips]);
   const sentence = status && GITHUB_LOGIN_STATE_KEYS[status.state];
   const warn = status !== null && NEEDS_YOU.has(status.state);
+  const toggle = (
+    <Switch
+      checked={value === true}
+      disabled={disabled}
+      labelId={labelId}
+      onToggle={(next) =>
+        void store
+          .set(row.key, next)
+          .then(() => setFlips((n) => n + 1))
+          .catch(() => undefined)
+      }
+    />
+  );
+  // No answer (the flag unset, or an older host): the same bare switch ToggleEditor draws, so the page is unchanged.
+  if (!status || !sentence) return toggle;
   return (
     <span className="inline-flex items-center gap-2">
-      {sentence && (
-        <span
-          className={`flex flex-col items-end text-detail ${warn ? "text-warning" : "text-dim"}`}
-          data-github-login-state={status.state}
-          title={status.login}
-        >
-          <span>{t(sentence)}</span>
-          {status.next_step && <span data-github-login-next="">{status.next_step}</span>}
-        </span>
-      )}
-      <Switch
-        checked={value === true}
-        disabled={disabled}
-        labelId={labelId}
-        onToggle={(next) =>
-          void store
-            .set(row.key, next)
-            .then(() => setFlips((n) => n + 1))
-            .catch(() => undefined)
-        }
-      />
+      <span
+        className={`flex flex-col items-end text-detail ${warn ? "text-warning" : "text-dim"}`}
+        data-github-login-state={status.state}
+        title={status.login}
+      >
+        <span>{t(sentence)}</span>
+        {status.next_step && <span data-github-login-next="">{status.next_step}</span>}
+      </span>
+      {toggle}
     </span>
   );
 }
