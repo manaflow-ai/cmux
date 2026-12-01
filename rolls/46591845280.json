@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46591845280",
+  "recorded_at": "2026-12-01T06:58:01Z",
+  "reason": "cmux-tui 87d1cac516f5 changes the image's cmux-tui (pinned 03d1237b8203)",
+  "dry_run": false,
+  "cmux_tui": "87d1cac516f5ab7e59493ae9bdb6b1a531366160",
+  "fixes": [
+    {
+      "sha": "6c18469b0306e63e33a301a6fbcfc1a453b247ec",
+      "mergedAt": "2026-12-01T05:59:23Z",
+      "subject": "v2 gates: build acpmux-lib one test shard at a time (SIGKILL on the nightly quality report) (#70626)"
+    },
+    {
+      "sha": "e086763bf9a7427bdacdcb3066b0fd6d88d6aaa0",
+      "mergedAt": "2026-12-01T05:55:33Z",
+      "subject": "acpmux: a move_out to \"local\" targets the stamped asker, not the cached book (#71013)"
+    },
+    {
+      "sha": "d8a14ee3e5690c976e80aea8e6516f860a13528d",
+      "mergedAt": "2026-12-01T05:55:26Z",
+      "subject": "cloud-start-core: detector for client-named Cloud ops missing from the catalog or the cloud app's served ops (#71066)"
+    },
+    {
+      "sha": "ff06d12a707ebf1148775630913698041c561130",
+      "mergedAt": "2026-12-01T05:55:18Z",
+      "subject": "acpmux: sign-out takes Antigravity's saved key and OpenCode's key off, with readback (#70583)"
+    },
+    {
+      "sha": "b008193a8c0e4209b2eb6bbacfc664890c26999c",
+      "mergedAt": "2026-12-01T05:54:43Z",
+      "subject": "cmux-tui: unbreak the Windows check and rd-host dead-field lint on feat-cmux-next (#71077)"
+    },
+    {
+      "sha": "0d9f359594e9570563e1776c50e13ff664acd8fe",
+      "mergedAt": "2026-12-01T05:51:39Z",
+      "subject": "Launch sign-in: an explicit credentials file may carry a session (no password) (#70871)"
+    },
+    {
+      "sha": "03e4c18c4285765342ff0042e882cde7a51528f9",
+      "mergedAt": "2026-12-01T05:49:16Z",
+      "subject": "host budget: swap growth is swap in use rising; kernel PSI over the vmstat stall estimate (#71026)"
+    },
+    {
+      "sha": "f100d0d4d7e79e3cad2581c7ec3b154eb16b8dc9",
+      "mergedAt": "2026-12-01T05:47:14Z",
+      "subject": "Lifecycle p2: accounts sign in, team join, plan and limits flow page and journey test (#70592)"
+    },
+    {
+      "sha": "7103a66110718a796216601120682309f4bf3c92",
+      "mergedAt": "2026-12-01T05:42:44Z",
+      "subject": "Chief avatar uploads: rules to Rust (cmux-home-rules) (#70798)"
+    },
+    {
+      "sha": "dc39c3e93490a7fcf8de9cbfae419866e2c92cc1",
+      "mergedAt": "2026-12-01T05:42:33Z",
+      "subject": "acpmux chat text: do not re-read an unreadable transcript while it is unchanged (#70714)"
+    },
+    {
+      "sha": "fdb909bc9bd79141ca8a27d4b2bcc0b0cafb504a",
+      "mergedAt": "2026-12-01T05:42:26Z",
+      "subject": "acpmux: a manual harness update moves live sessions too, as auto-update does (#70813)"
+    },
+    {
+      "sha": "b0248e9b02c15cc59df3574e1e5b8ed7b3aba426",
+      "mergedAt": "2026-12-01T05:39:10Z",
+      "subject": "Idle chats write no unchanged launch pictures (#70826)"
+    },
+    {
+      "sha": "9044bfd3cbaf06a22c84e8496a9eebf5de720a09",
+      "mergedAt": "2026-12-01T05:38:29Z",
+      "subject": "acpmux: one daemon per home across updates; a superseded login standby exits or is booted out (#70243)"
+    },
+    {
+      "sha": "5ffb0b557ed3d1eae6be3f64de7d221d5f040e65",
+      "mergedAt": "2026-12-01T05:36:19Z",
+      "subject": "acpmux: a Claude turn retrying a refused model call says so (#70886)"
+    },
+    {
+      "sha": "c6e806cd4422c3836d09d664454dcc3262c8feaf",
+      "mergedAt": "2026-12-01T05:35:17Z",
+      "subject": "acpmux hub move: pre-copy asks no status first, target dials while it guards, each side's steps on the receipt (#70733)"
+    },
+    {
+      "sha": "0f1176d759f031671073a141ccbb42ae03cd81eb",
+      "mergedAt": "2026-12-01T05:29:12Z",
+      "subject": "cmux NEXT launch: Rust decides whether the launch window keeps its first frame (step A) (#70668)"
+    },
+    {
+      "sha": "c4152f94bb9d29a182b03bc1f0315c913fc29ada",
+      "mergedAt": "2026-12-01T05:17:56Z",
+      "subject": "fix(cloud): refuse a Claude start with no model route instead of launching (#67380)"
+    },
+    {
+      "sha": "197aa0c4f034c60ce3c0ff489d0e26e4564d0642",
+      "mergedAt": "2026-12-01T05:10:43Z",
+      "subject": "swift-out sidebar: fold/insert splices call Rust (wire, WIP) (#69602)"
+    },
+    {
+      "sha": "c0a1aa705d6c0d0bf1f962368c9d453dff6dd19e",
+      "mergedAt": "2026-12-01T05:09:58Z",
+      "subject": "agent-pane-policy: path_check catches up with Swift's folder rule (step B prep) (#70770)"
+    },
+    {
+      "sha": "230a65496491da979cbd971a570e038ff3729c3b",
+      "mergedAt": "2026-12-01T05:03:58Z",
+      "subject": "acpmux: keep ephemeral sessions out of the main sidebar (requiresOpen) (#69752)"
+    },
+    {
+      "sha": "f7c33c9dd4609f11781f48d62161504a5b5eea08",
+      "mergedAt": "2026-12-01T05:03:40Z",
+      "subject": "acpmux: hold back a log line that repeats past its call site's budget, say the count (#70360)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T06:58:01Z",
+    "snapshot_id": "sh-ac84bdd5615d4f1b92efcfcb35796c5b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46591845280): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "aaa1e9c8a468a775bb5469dd4ecd229433233812",
+    "image": "cloud-native-auto-87d1cac5-46591845280-1",
+    "revision": "ci-46591845280-1",
+    "at": "2026-12-01T06:58:01Z"
+  },
+  "rolled_back": false
+}
