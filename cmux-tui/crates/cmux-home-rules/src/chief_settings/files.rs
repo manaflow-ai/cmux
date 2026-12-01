@@ -24,14 +24,14 @@ pub struct ReadRequest {
 }
 
 /// What the files say.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Read {
-    /// engine.json and profile.json as the card shows them ([`engine_choice`]), with the route.
+    /// engine.json and profile.json as the card shows them (`engineChoice`), with the route.
     pub snapshot: Snapshot,
     /// engine.json's `harness`, the brain's saved choice; none when it saved none (or an empty one).
     pub harness: Option<String>,
-    /// What profile.json's `avatar` shows ([`avatar_shown`]).
+    /// What profile.json's `avatar` shows (`avatarShown`).
     pub avatar: AvatarShown,
 }
 
@@ -70,7 +70,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn request(engine: Option<&str>, profile: Option<&str>, config: Option<&str>, route: Option<&str>) -> ReadRequest {
+    fn request(
+        engine: Option<&str>,
+        profile: Option<&str>,
+        config: Option<&str>,
+        route: Option<&str>,
+    ) -> ReadRequest {
         ReadRequest {
             engine: engine.map(str::to_owned),
             profile: profile.map(str::to_owned),
@@ -118,7 +123,10 @@ mod tests {
     #[test]
     fn avatar_picture_text_or_none() {
         let shown = |profile: &str| read(&request(None, Some(profile), None, None)).avatar;
-        assert_eq!(shown(r#"{"avatar":"avatar.png"}"#), AvatarShown::Picture { file: "avatar.png".into() });
+        assert_eq!(
+            shown(r#"{"avatar":"avatar.png"}"#),
+            AvatarShown::Picture { file: "avatar.png".into() }
+        );
         assert_eq!(shown(r#"{"avatar":"🐱"}"#), AvatarShown::Text { text: "🐱".into() });
         assert_eq!(shown(r#"{"avatar":""}"#), AvatarShown::None);
         assert_eq!(shown(r#"{"avatar":5}"#), AvatarShown::None);
@@ -128,7 +136,9 @@ mod tests {
     #[test]
     fn route_from_environment_else_config() {
         let config = Some(r#"{"coderouterClaudeRoute":"claude-cr"}"#);
-        let routed = |config: Option<&str>, route: Option<&str>| read(&request(None, None, config, route)).snapshot.route_configured;
+        let routed = |config: Option<&str>, route: Option<&str>| {
+            read(&request(None, None, config, route)).snapshot.route_configured
+        };
         assert!(routed(config, None));
         assert!(!routed(None, None));
         assert!(!routed(Some(r#"{"coderouterClaudeRoute":"  "}"#), None));
