@@ -98,12 +98,11 @@ test("a refused send's Not sent line goes once a later send is taken", async () 
   try {
     await client.send("ship it", [], undefined, () => undefined).catch(() => undefined);
     expect(notes()).toEqual(["Not sent. Send it again."]);
-    let accepted = false;
-    const sent = client.send("ship it", [], undefined, () => (accepted = true)).catch(() => undefined);
-    for (let i = 0; i < 200 && !accepted; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(accepted).toBe(true);
+    // Resolves when acpmux takes the send (the composer's `accepted`), with no fixed wait.
+    await new Promise<void>((taken) => {
+      void client.send("ship it", [], undefined, () => taken()).catch(() => undefined);
+    });
     expect(notes()).toEqual([]);
-    void sent;
   } finally {
     client.close?.();
   }
