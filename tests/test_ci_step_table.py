@@ -673,10 +673,12 @@ class NightlyGateTest(unittest.TestCase):
                 # Cargo.lock but are tier B: post-merge. The .rs also reaches the privacy and egress registries
                 # (egress-scan-guards) and the spawn-owner ratchet (next-spawn-owner-ratchet, #64665), both land_gate.
                 # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file.
+                # The .rs also reaches the nightly's cmux-tui client bundle checks (static-capability-runtime-only,
+                # cmux-tui-client-bundle: `nightly` steps).
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
-                                ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
-                                 "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
-                                 "ios-link-echo-budget", "phone-speed-icount"],
+                                ["static-capability-runtime-only", "egress-scan-guards", "python-tests-reading-changes",
+                                 "persisted-formats", "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
+                                 "cmux-tui-client-bundle", "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
                                                     "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])

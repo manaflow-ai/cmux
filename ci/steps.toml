@@ -249,6 +249,13 @@ inputs = [
   "tests/test_cmux_next_static_capability_runtime_only.py",
 ]
 pr_scope = false
+# The nightly step that fails on what this checks; it makes pr_router.py run this on landing heads too (#70486 merged
+# a runtime-only capability on a landing head that skipped it; four nightly-next runs failed at the bundle).
+nightly = [
+  "nightly.yml:build-nightly-app:Bundle the cmux-tui client",
+  "nightly.yml:nightly-next-prebuild:Bundle the cmux-tui client",
+  "nightly.yml:nightly-next-one:Bundle the cmux-tui client",
+]
 run = "python3 tests/test_cmux_next_static_capability_runtime_only.py"
 
 [step.update-replay-diagnostics]
