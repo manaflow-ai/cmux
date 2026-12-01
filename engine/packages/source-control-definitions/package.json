@@ -1,0 +1,25 @@
+{
+  "name": "@cmux-engine/source-control-definitions",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./registry": {
+      "types": "./src/registry.ts",
+      "import": "./src/registry.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@cmux-engine/source-control-azure-devops": "workspace:*",
+    "@cmux-engine/source-control-bitbucket": "workspace:*",
+    "@cmux-engine/source-control-core": "workspace:*",
+    "@cmux-engine/source-control-cursor-origin": "workspace:*",
+    "@cmux-engine/source-control-forgejo": "workspace:*",
+    "@cmux-engine/source-control-gitcafe": "workspace:*",
+    "@cmux-engine/source-control-github": "workspace:*",
+    "@cmux-engine/source-control-gitlab": "workspace:*",
+    "@cmux-engine/source-control-tanstack-source": "workspace:*"
+  }
+}

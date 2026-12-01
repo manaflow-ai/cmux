@@ -1,0 +1,23 @@
+{
+  "name": "@cmux-engine/monorepo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp run --filter cmux-engine build",
+    "build:web": "vp run --filter @cmux-engine/web build",
+    "build:server": "vp run --filter cmux-engine build",
+    "start": "vp run --filter cmux-engine start",
+    "typecheck": "vp run -r --concurrency-limit 4 typecheck",
+    "lint": "vp lint",
+    "fmt": "vp fmt"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.67.1",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": "^22.16 || >=24.10"
+  },
+  "packageManager": "pnpm@12.14.0"
+}

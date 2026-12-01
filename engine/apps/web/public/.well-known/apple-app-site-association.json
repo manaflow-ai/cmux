@@ -1,0 +1,14 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "ARK85ZXQ4Z.com.cmuxterm.engine",
+          "ARK85ZXQ4Z.com.cmuxterm.engine.preview",
+          "ARK85ZXQ4Z.com.cmuxterm.engine.dev"
+        ],
+        "components": [{ "/": "/threads/*" }]
+      }
+    ]
+  }
+}

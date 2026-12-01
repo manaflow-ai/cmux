@@ -353,6 +353,38 @@ SOFTWARE.
 
 ---
 
+## cmux engine (agent server and web client)
+
+`engine/` is a modified copy of t3code's server (`apps/server`), web client
+(`apps/web`) and shared packages (`packages/*`) at commit
+`85471b3681d842ea464be60cb2f759d34f418114`, renamed and restyled for cmux.
+`engine/UPSTREAM.md` lists what was copied and the rename map; `engine/LICENSE`
+carries the notice below.
+
+- **License:** MIT License
+- **Copyright:** Copyright (c) 2026 T3 Tools Inc.
+- **Source:** https://github.com/pingdotgg/t3code (commit `85471b3681d842ea464be60cb2f759d34f418114`)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
 ## MonoCode (live model lists)
 
 acpmux's live model lists (`cmux-tui/crates/acpmux/src/live_models/`) follow
