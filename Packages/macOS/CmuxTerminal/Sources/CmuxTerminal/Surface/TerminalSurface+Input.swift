@@ -775,9 +775,11 @@ extension TerminalSurface {
     /// this method returns without waiting for Ghostty's renderer-state mutex.
     /// If the runtime is not live yet, a bounded tail is buffered and flushed on
     /// creation.
+    /// - Returns: false when that buffer had to drop bytes to hold `data`.
     @MainActor
-    public func processRemoteOutput(_ data: Data) {
-        guard !data.isEmpty else { return }
+    @discardableResult
+    public func processRemoteOutput(_ data: Data) -> Bool {
+        guard !data.isEmpty else { return true }
         guard let surface = liveSurfaceForGhosttyAccess(reason: "remoteOutput") else {
             let overflow = data.count > maxPendingRemoteOutputBytes - pendingRemoteOutput.count
             pendingRemoteOutput.append(data)
@@ -785,10 +787,11 @@ extension TerminalSurface {
                 pendingRemoteOutput.removeFirst(pendingRemoteOutput.count - maxPendingRemoteOutputBytes)
             }
             if overflow { discardPendingRemoteReplayCompletions() }
-            return
+            return true
         }
         flushPendingRemoteOutput(to: surface)
         remoteOutputLane.enqueue(data, to: surface)
+        return true
     }
 
     @MainActor
