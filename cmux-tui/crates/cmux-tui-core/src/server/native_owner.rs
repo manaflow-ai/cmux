@@ -1,6 +1,9 @@
 //! A signed Native owner may use the agent carrier without becoming a local
 //! connection. Every other command retains the remote entry's original policy.
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use cmux_link::token::VmKind;
 use serde::Deserialize;
 
@@ -190,6 +193,7 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::member::AGENT_SESSION_STEER_CAPABILITY,
     agent_session_attach::member::AGENT_SESSION_QUEUE_DECISION_CAPABILITY,
     AGENT_SESSION_FORK_CAPABILITY,
+    agent_session_attach::AGENT_SESSION_FORK_LIVE_CAPABILITY,
     agent_session_attach::AGENT_SESSION_SIDE_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_VM_KIND_CAPABILITY,
@@ -248,11 +252,17 @@ pub(super) fn admits(frame: &str) -> bool {
         })
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxNativeOwnerExt {
     /// Signed connection metadata only; no request or local guest marker can
     /// manufacture this authority. Revocation and host policy are read again
     /// on every request, including read/attach/transfer continuation requests.
-    pub(super) fn is_native_agent_owner(&self, client: u64) -> bool {
+    fn is_native_agent_owner(&self, client: u64) -> bool;
+    fn agent_carrier_allowed(&self, client: u64) -> bool;
+}
+
+impl MuxNativeOwnerExt for Mux {
+    fn is_native_agent_owner(&self, client: u64) -> bool {
         let signed_owner = self.control_clients().state.lock().ok().is_some_and(|state| {
             state.clients.get(&client).is_some_and(|record| {
                 matches!(record.transport, ClientTransport::Remote)
@@ -264,7 +274,7 @@ impl Mux {
             && self.agent_host_gate(client, None).is_ok()
     }
 
-    pub(super) fn agent_carrier_allowed(&self, client: u64) -> bool {
+    fn agent_carrier_allowed(&self, client: u64) -> bool {
         (self.control_clients().is_unix(client) && !self.is_remote_client(client))
             || self.is_native_agent_owner(client)
     }
@@ -334,13 +344,16 @@ fn handshake(mux: &Arc<Mux>, client: u64, command: &str, fields: Value) -> anyho
         let params: Identify = serde_json::from_value(fields)?;
         let mut identity =
             identify_reply::identify(mux, params.machine_metadata, params.revisions)?;
-        identity["capabilities"] = json!(
+        let capabilities = json!(
             identify_capabilities(mux)
                 .into_iter()
                 .filter(|cap| CAPABILITIES.contains(cap)
                     || mux.endpoint_start_harnesses().contains(cap))
                 .collect::<Vec<_>>()
         );
+        if let Some(fields) = identity.as_object_mut() {
+            fields.insert("capabilities".into(), capabilities);
+        }
         return Ok(identity);
     }
     let params: ClientInfo = serde_json::from_value(fields)?;

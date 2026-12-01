@@ -23,9 +23,9 @@
 # data, so CI may apply there (backend.yml's vitess-development note). Before 2026-11-30 a
 # hand-raised DEV_DB_LATEST_MOBILE_MIGRATION stood in for this: #43444 landed
 # 0005_mobile_model_kind without raising it, nothing applied it, and every dev deploy stopped for
-# 33 h; #69973's expand step waited on a CMUX_NEXT_VITESS_DEV_ADMIN_URL nobody set, so it kept the
-# gate. `dev-db` uses the URL backend.yml's vitess-development already holds. It runs in the GitHub environment cmux-next-vitess-ci, which holds
-# CMUX_NEXT_VITESS_DEV_URL for the development branch (pushes to feat-cmux-next only).
+# 33 h. Migrations are DDL, which PlanetScale refuses the planetscale-writer role (run 46500346152,
+# with CMUX_NEXT_VITESS_DEV_URL), so `dev-db` and `dev-db-after` run in cmux-next-development with
+# CMUX_NEXT_VITESS_DEV_ADMIN_URL, an admin password on `development`; a missing one fails naming it.
 #
 # Secrets: the job runs in the GitHub environment `cmux-next-development`, the one backend.yml's
 # deploy-development uses to deploy the NEXT development Worker on the same Cloudflare account
@@ -63,7 +63,7 @@ jobs:
   # the Worker deployed next never reads a column the database lacks. One queue with backend.yml's
   # vitess-development job, which runs its suites on the same branch.
   dev-db:
-    environment: cmux-next-vitess-ci
+    environment: cmux-next-development
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     concurrency:
       group: cmux-next-vitess-development
@@ -95,10 +95,10 @@ jobs:
         working-directory: backend
       - name: Apply pending expand migrations to development
         env:
-          VITESS_URL: ${{ secrets.CMUX_NEXT_VITESS_DEV_URL }}
+          VITESS_URL: ${{ secrets.CMUX_NEXT_VITESS_DEV_ADMIN_URL }}
         run: |
           if [ -z "$VITESS_URL" ]; then
-            echo "::error title=Dev database not migrated::cmux-next-vitess-ci has no CMUX_NEXT_VITESS_DEV_URL, so the dev Worker deploy cannot check or apply backend/db/drizzle-mysql on development."
+            echo "::error title=Dev database not migrated::environment cmux-next-development has no CMUX_NEXT_VITESS_DEV_ADMIN_URL (an admin password on cmux-next-vitess development; the planetscale-writer URL is refused DDL), so the dev Worker deploy cannot apply backend/db/drizzle-mysql on development."
             exit 1
           fi
           bun migrate-mysql.ts --url-env VITESS_URL --phase expand
@@ -203,7 +203,7 @@ jobs:
   # backend.yml deploy-staging), then the development history must equal this tree.
   dev-db-after:
     needs: [deploy-dev]
-    environment: cmux-next-vitess-ci
+    environment: cmux-next-development
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     concurrency:
       group: cmux-next-vitess-development
@@ -226,7 +226,7 @@ jobs:
         working-directory: backend
       - name: Apply the rest, then the development history equals this tree
         env:
-          VITESS_URL: ${{ secrets.CMUX_NEXT_VITESS_DEV_URL }}
+          VITESS_URL: ${{ secrets.CMUX_NEXT_VITESS_DEV_ADMIN_URL }}
         run: |
           bun migrate-mysql.ts --url-env VITESS_URL --phase all
           bun migrate-mysql.ts --url-env VITESS_URL --verify

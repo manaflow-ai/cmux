@@ -110,11 +110,11 @@ trap linux_stop EXIT
 linux_start
 
 # --- CmuxMobileLinkFFI.xcframework -------------------------------------------------------------------------------
-# The kit tests need an iOS 26 iPhone simulator. A Mac without one failed the kit at once, but the job still fetched
+# The kit tests need an iPhone simulator (scripts/ci/ios_sim_udid.py: the pinned runtime, else the newest). A Mac without one failed the kit at once, but the job still fetched
 # the FFI and built the app cold until its 40 min limit cancelled it, a cancel, not a red (jobs 141164860816,
 # 141182027021, 2026-11-29). With tests planned, the verdict fails here, in seconds, with the cause.
 if [[ -n "$tests" ]] && ! python3 -I scripts/ci/ios_sim_udid.py >/dev/null; then
-  echo "::error title=iOS fast verdict::no available iOS 26 iPhone simulator on ${RUNNER_NAME:-this Mac}; the kit tests ($tests) cannot run here"
+  echo "::error title=iOS fast verdict::no available iPhone simulator on ${RUNNER_NAME:-this Mac}; the kit tests ($tests) cannot run here"
   exit 1
 fi
 
@@ -251,7 +251,13 @@ if counts.get("Passed"):
     # 2026-11-29; NOW's false reds). Only a test failure: a hang or a timeout (the watchdog's 124, a signal's 128+)
     # stays red, and so do more than IOS_FAST_FLAKE_RERUN_MAX failed cases. A pass prints a warning naming each one,
     # so a flaky test stays visible; a second failure is the verdict.
-    mapfile -t failed_ids < "$failed_file"
+    # A read loop, not mapfile: the Macs run /bin/bash 3.2, which has no mapfile, and under set -u the array it never
+    # filled crashed the verdict after real failures ("mapfile: command not found", then "failed_ids: unbound
+    # variable", cmux#70817 run 46566464554), hiding which tests failed.
+    failed_ids=()
+    if [[ -s "$failed_file" ]]; then
+      while IFS= read -r id || [[ -n "$id" ]]; do [[ -n "$id" ]] && failed_ids+=("$id"); done < "$failed_file"
+    fi
     if (( test_exit > 0 && test_exit < 124 )) && (( ${#failed_ids[@]} >= 1 &&
       ${#failed_ids[@]} <= ${IOS_FAST_FLAKE_RERUN_MAX:-3} )); then
       rerun_only=()

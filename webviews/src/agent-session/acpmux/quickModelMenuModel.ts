@@ -1,3 +1,4 @@
+import { lastHarnessOf } from "./lastPick";
 import { type SessionAuth } from "./sessionAuth";
 import type { HarnessUpdates } from "./harnessUpdateList";
 import { useEffect, useRef, useState } from "react";
@@ -303,8 +304,8 @@ function geminiUnderCodex(tabs: QuickTab[]): QuickTab[] {
 }
 
 /// The route a family's tab opens on: the chat's own when it runs this family and can start, else
-/// the first that lists models and can start (Antigravity in the Gemini tab while Gemini CLI fails
-/// its probe, not signed in), else the route the tab is named for while the chat's own is missing here
+/// the one picked last in it that lists models and can start (lastPick.ts), else the first that does
+/// (Antigravity in the Gemini tab while Gemini CLI fails its probe, not signed in), else the route the tab is named for while the chat's own is missing here
 /// (Antigravity in the Antigravity tab when neither it nor Gemini CLI is installed), else the chat's own,
 /// else the first.
 export function leadRoute(tab: QuickTab, running: string | undefined): QuickFamily {
@@ -321,13 +322,38 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
     !runningRoute || runningRoute.notInstalled
       ? tab.routes.find((route) => !route.launch && route.name === tab.name)
       : undefined;
+  // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
+  // Claude Code route the person ran before, not the tab's first), while that route still lists models.
+  const recent = lastHarnessOf(tab.routes.filter(listsModels).map((route) => route.id));
   return (
     tab.routes.find((route) => route.id === running && !route.unavailable && !route.notInstalled) ??
+    (recent !== undefined ? tab.routes.find((route) => route.id === recent) : undefined) ??
     tab.routes.find(listsModels) ??
     named ??
     runningRoute ??
     tab.routes.find((route) => !route.launch && !route.note) ??
     tab.routes[0]!
+  );
+}
+
+/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled,
+/// unavailable, and signed-out sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity
+/// is available in the same tab.
+export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
+  if (!tab || tab.routes.length <= 1) return [];
+  const hasWorkingAntigravity =
+    tab.key === GEMINI_TAB &&
+    tab.routes.some(
+      (route) => route.id !== "gemini" && !route.unavailable && !route.notInstalled && !route.setUp && !route.logIn,
+    );
+  return tab.routes.filter(
+    (route) =>
+      route.id !== ownerId &&
+      !route.notInstalled &&
+      !route.setUp &&
+      !route.unavailable &&
+      !route.logIn &&
+      !(hasWorkingAntigravity && route.id === "gemini"),
   );
 }
 
