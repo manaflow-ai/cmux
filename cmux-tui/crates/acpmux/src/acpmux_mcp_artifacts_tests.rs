@@ -657,10 +657,8 @@ async fn legacy_schema_fallback_keeps_all_3_mib_and_retries_conflict_without_reu
         bytes: bytes.clone(),
         content_type: Some("text/plain".into()),
     }];
-    let result = client(&base)
-        .save("fixture-token", "Dataset", "other", &files, &json!({}))
-        .await
-        .unwrap();
+    let result =
+        client(&base).save("fixture-token", "Dataset", "other", &files, &json!({})).await.unwrap();
     assert_eq!(result.0, id);
     let seen = server.await.unwrap();
     assert_eq!(seen.len(), 6);
