@@ -128,7 +128,7 @@ impl Mux {
     /// at all. An unregistered id fails closed: it is never trusted as
     /// local (a frame racing its connection's disconnect, a stray id).
     pub(super) fn is_remote_client(&self, client: u64) -> bool {
-        match self.control_clients.transport_of(client) {
+        match self.control_clients().transport_of(client) {
             // A poisoned peers lock cannot say the client has no peer
             // record: remote (fail closed).
             Some(ClientTransport::Unix | ClientTransport::WebSocket) => {
@@ -224,17 +224,19 @@ impl Mux {
     pub(super) fn cloud_mobile_client(&self, client: u64) -> bool {
         if !self.is_remote_client(client)
             || !self.cloud_token_client(client)
-            || !self.control_clients.supports_capability(
+            || !self.control_clients().supports_capability(
                 client,
                 crate::server::agent_session_attach::CLOUD_MOBILE_CHAT_CAPABILITY,
             )
         {
             return false;
         }
-        // Until the Cloud verifier carries the VM principal through the
-        // entry stamp, require the explicit owner record. Never let a
-        // caller-provided `user_id` substitute for that source. The Cloud VM
-        // path is enabled by the follow-up verifier PR's owner stamp.
+        // This remote-entry path admits only the paired server's owner
+        // record; a caller-provided `user_id` never substitutes for it. A
+        // Cloud VM's phone channel does not come this way: it is a carrier
+        // `mux-control` stream, a unix connection the session host stamps
+        // with the grant's role (carrier_role.rs) and phone_carrier.rs holds
+        // to hostd's commands.
         match (self.remote_relay().peer_checked(client), self.remote_relay().owner_user()) {
             (Ok(Some(peer)), Ok(Some(owner))) => peer.user == owner,
             _ => false,
@@ -266,7 +268,7 @@ impl Mux {
         if let Some(peer) = self.remote_relay().peer_checked(client).ok()? {
             return Some(Principal::Remote(peer));
         }
-        if !self.control_clients.is_owner_client(client) {
+        if !self.control_clients().is_owner_client(client) {
             return None;
         }
         // A poisoned bindings lock gives no principal, never `user_local`.
@@ -323,7 +325,7 @@ pub(super) fn intercept(
         | Command::ConversationHistory(_)
         | Command::ConversationOp(_)
         | Command::ConversationTyping(_) => return None,
-        Command::ListWorkspaces if mux.cloud_mobile_client(client) => return None,
+        Command::ListWorkspaces { .. } if mux.cloud_mobile_client(client) => return None,
         _ => Err(denied()),
     })
 }
@@ -361,6 +363,7 @@ pub(super) fn handle_frame(
                     | "agent-session-prompt"
                     | "agent-session-cancel"
                     | "agent-session-detach"
+                    | "agent-session-context"
             )
         );
         if allowed {
@@ -376,6 +379,14 @@ pub(super) fn handle_frame(
     if let Some(keep_open) = super::native_owner::try_handle(mux, client, message, writer) {
         return keep_open;
     }
+    // A Cloud team member's signed Native dial to a teammate's team machine: its chat verbs
+    // only, stamped with the member the token names (agent_session_member.rs).
+    #[cfg(unix)]
+    if let Some(keep_open) =
+        super::agent_session_attach::member::try_handle(mux, client, message, writer)
+    {
+        return keep_open;
+    }
     // The seven `fs-v1` ops (exactly; fs_wire.rs) have their own owner and
     // checks, outside the conversation allowlist.
     #[cfg(unix)]
@@ -383,7 +394,12 @@ pub(super) fn handle_frame(
         return keep_open;
     }
     #[cfg(unix)]
-    if let Some(keep_open) = super::cloud_repos::try_handle(mux, client, message, writer) {
+    if let Some(keep_open) = super::cloud_repos::try_handle(
+        mux,
+        client,
+        &super::line_value::LineValue::new(message),
+        writer,
+    ) {
         return keep_open;
     }
     if gate::check_frame(message).is_err() {
@@ -406,7 +422,7 @@ pub(super) fn handle_connection_message(
     writer: &MessageWriter,
     scheduler: &Arc<super::ConnectionSurfaceScheduler>,
 ) -> bool {
-    let transport = mux.control_clients.transport_of(client).unwrap_or(ClientTransport::Remote);
+    let transport = mux.control_clients().transport_of(client).unwrap_or(ClientTransport::Remote);
     super::handle_connection_frame(mux, client, transport, message, writer, scheduler)
 }
 
@@ -417,14 +433,15 @@ impl Mux {
     /// local trust only as a registered client (an unregistered id fails
     /// closed).
     pub(super) fn local_test_client(&self, client: u64) -> u64 {
-        if self.control_clients.transport_of(client).is_none() {
+        if self.control_clients().transport_of(client).is_none() {
             let sink = super::QueuedSink {
                 outbound: Arc::new(super::BoundedOutbound::default()),
                 control: None,
             };
-            let id = self.control_clients.register(ClientTransport::Unix, MessageWriter::new(sink));
+            let id =
+                self.control_clients().register(ClientTransport::Unix, MessageWriter::new(sink));
             let mut state =
-                self.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
+                self.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(record) = state.clients.remove(&id) {
                 state.clients.entry(client).or_insert(record);
             }
@@ -469,7 +486,7 @@ fn set_client_info(
     if capabilities.iter().flatten().any(|c| !gate::REMOTE_CAPABILITIES.contains(&c.as_str())) {
         return Err(denied());
     }
-    mux.control_clients.set_info(client, name, None, capabilities)?;
+    mux.control_clients().set_info(client, name, None, capabilities)?;
     Ok(json!({}))
 }
 

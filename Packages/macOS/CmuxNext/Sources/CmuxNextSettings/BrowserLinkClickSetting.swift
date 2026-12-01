@@ -17,24 +17,16 @@
 /// ```
 ///
 /// A plain click always loads the link in the current tab. A Shift-middle
-/// click follows `cmdShiftClick`, as in Chrome.
+/// click follows `cmdShiftClick`, as in Chrome. Each key's path and default come from
+/// schemas/settings/source/browser.json (SettingsSchema+Browser.generated.swift).
 public nonisolated struct BrowserLinkClickSetting: Sendable, Hashable {
-    public enum Action: String, Sendable, Hashable, CaseIterable {
-        case currentTab
-        case backgroundTab
-        case foregroundTab
-        /// Where `layout.linkPlacement` puts every link (default: the pane
-        /// right of the page's pane, or a new split there).
-        case linkPlacement
-        case newWindow
-        case download
-    }
+    public typealias Action = BrowserLinkClickAction
 
-    public var cmdClick: Action = .linkPlacement
-    public var cmdShiftClick: Action = .foregroundTab
-    public var shiftClick: Action = .newWindow
-    public var optionClick: Action = .download
-    public var middleClick: Action = .backgroundTab
+    public var cmdClick = BrowserLinkClickSetting.cmdClickDefault
+    public var cmdShiftClick = BrowserLinkClickSetting.cmdShiftClickDefault
+    public var shiftClick = BrowserLinkClickSetting.shiftClickDefault
+    public var optionClick = BrowserLinkClickSetting.optionClickDefault
+    public var middleClick = BrowserLinkClickSetting.middleClickDefault
 
     public init() {}
 
@@ -48,23 +40,29 @@ public nonisolated struct BrowserLinkClickSetting: Sendable, Hashable {
     ] }
 
     /// Missing keys are defaults with no diagnostic; a bad value is that
-    /// key's default plus a diagnostic.
+    /// key's default plus a diagnostic (Rust `link_rules.clicks`).
     static func parse(_ root: JSONValue) -> (BrowserLinkClickSetting, [SettingsDiagnostic]) {
+        let reply = SettingsRust.answer("link_rules.clicks", ["root": root.keeping([configPath])])
         var setting = fallback
-        guard let links = root.value(at: configPath) else { return (setting, []) }
-        guard case .object(let members) = links else {
-            return (setting, [SettingsDiagnostic(kind: .invalidValue, path: "browser.links", message: "expected an object")])
-        }
-        let choices = Action.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
-        var diagnostics: [SettingsDiagnostic] = []
         for (name, field) in keys {
-            guard let value = members[name] else { continue }
-            if let text = value.stringValue, let action = Action(rawValue: text) {
-                setting[keyPath: field] = action
-            } else {
-                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "browser.links.\(name)", message: "expected one of \(choices)"))
-            }
+            if let action = reply["clicks"]?[name]?.stringValue.flatMap(Action.init(rawValue:)) { setting[keyPath: field] = action }
+        }
+        let diagnostics = (reply["problems"]?.arrayValue ?? []).compactMap { item -> SettingsDiagnostic? in
+            guard let path = item["path"]?.stringValue, let message = item["message"]?.stringValue else { return nil }
+            return SettingsDiagnostic(kind: .invalidValue, path: path, message: message)
         }
         return (setting, diagnostics)
     }
+}
+
+/// What one modified link click does (`browser.links.*`).
+public nonisolated enum BrowserLinkClickAction: String, Sendable, Hashable, CaseIterable {
+    case currentTab
+    case backgroundTab
+    case foregroundTab
+    /// Where `layout.linkPlacement` puts every link (default: the pane
+    /// right of the page's pane, or a new split there).
+    case linkPlacement
+    case newWindow
+    case download
 }

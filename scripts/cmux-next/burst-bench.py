@@ -358,7 +358,7 @@ def scenario(opts):
 
     # The keys are scheduled for `duration`: no status call while they play, so the bench adds no
     # main-thread work to the presses it measures.
-    time.sleep(duration)  # test script: the sequence's own schedule, not a settle
+    time.sleep(duration)  # sleep-ok: the key sequence's own schedule; a status poll while it plays would add main-thread work to what is measured
     # The burst is done when the app says so: every key posted, no create still asking the daemon, no grid
     # waiting to go or for its echo. The deadline only bounds a burst that never settles (a failure).
     settled = stress.wait(lambda: done(status()), opts.deadline, step=0.1)
@@ -633,6 +633,10 @@ def main():
             app.stop()
     with open(os.path.join(opts.out, "report.json"), "w") as f:
         json.dump(report, f, indent=1)
+    # One FAIL line per failure ahead of the long report line: perf-budgets carries a failed bench's FAIL lines in its
+    # uploaded JSON, and the report line alone is cut at 400 characters there, before its failures.
+    for failure in report["failures"]:
+        print(f"FAIL | {failure}"[:400], flush=True)
     print("BURST-BENCH " + json.dumps(report), flush=True)
     return 1 if report["failures"] else 0
 

@@ -39,11 +39,9 @@ pub(super) async fn steer(
             &params,
             &mut forwarded,
         );
-        let result = peer.request(method::MUX_STEER, forwarded).await.map_err(|e| {
-            RpcError::internal(format!(
-                "steer to {host} failed: {e}; recovery: reconnect the peer and retry"
-            ))
-        })?;
+        let result = crate::server::peer_targeted::request(&peer, method::MUX_STEER, forwarded)
+            .await
+            .map_err(|e| super::forward_failed(format!("steer to {host}"), e))?;
         if let Some(remote) = result.get("brief").cloned() {
             hub.briefs.put(remote);
         }
@@ -61,7 +59,7 @@ pub(super) async fn steer(
     if let Some(via) = params.pointer("/_meta/acpmux/via").cloned() {
         p.set_path(&["_meta", "acpmux", "via"], via);
     }
-    Box::pin(super::handle_request(hub, conn, method::SESSION_PROMPT, p)).await?;
+    Box::pin(super::handle_request(hub, conn, method::SESSION_PROMPT, p, None)).await?;
     let row = hub
         .briefs
         .update(id, |r| {
@@ -230,11 +228,9 @@ pub(super) async fn report(
             &params,
             &mut forwarded,
         );
-        let result = peer.request(method::MUX_REPORT, forwarded).await.map_err(|e| {
-            RpcError::internal(format!(
-                "report to {host} failed: {e}; recovery: reconnect the peer and retry"
-            ))
-        })?;
+        let result = crate::server::peer_targeted::request(&peer, method::MUX_REPORT, forwarded)
+            .await
+            .map_err(|e| super::forward_failed(format!("report to {host}"), e))?;
         if let Some(remote) = result.get("brief").cloned() {
             hub.briefs.put(remote);
         }
@@ -384,7 +380,14 @@ pub(super) async fn task_new(
     // The giver's message, as `acpmux send` from it would be (`requests.rs` session/prompt).
     let provenance = match caller {
         Some(caller) if caller != target.id => {
-            Some(crate::prompt_provenance::session_message(caller, &from, &target.id))
+            let bound = hub.resolve(caller).ok().map(|session| {
+                crate::prompt_provenance::BoundSender::of_session(&session.id, &session.meta())
+            });
+            let provenance = crate::prompt_provenance::stamp_declared(
+                crate::prompt_provenance::session_message(caller, &from, &target.id),
+                declared.as_deref(),
+            );
+            Some(crate::prompt_provenance::stamp_sender(provenance, bound.as_ref()))
         }
         Some(_) => None,
         None => declared.map(|name| crate::prompt_provenance::named_sender(&name, &target.id)),

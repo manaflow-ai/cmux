@@ -25,12 +25,15 @@ pub struct StoreConfig {
     /// Default 14; 0 keeps every log whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_log_days: Option<u32>,
-    /// Every event-log line goes through one append-only journal with group commit
-    /// (R-DURABILITY S2, `store/journal_store.rs`): a line is durable within one sync, and a
-    /// restart after a crash writes again every line the journal holds past its checkpoint.
-    /// Default off.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub journal: bool,
+    /// The most bytes the store's sessions folder may hold (`hub/store_pressure.rs`): over it,
+    /// closed chats' logs are compacted and then cold-archived, oldest first, whatever their age,
+    /// until it is under again. Default: a quarter of the store's disk; 0: no cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<u64>,
+    /// The least free space, in percent of the store's disk, before the same pass runs
+    /// (`hub/store_pressure.rs`). Default 15; 0: off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_free_percent: Option<u8>,
 }
 
 impl StoreConfig {
@@ -39,6 +42,26 @@ impl StoreConfig {
         match self.closed_log_days.unwrap_or(14) {
             0 => None,
             days => Some(std::time::Duration::from_secs(u64::from(days) * 86_400)),
+        }
+    }
+}
+
+impl StoreConfig {
+    /// The store's byte cap on a disk of `disk_total` bytes; None: no cap.
+    pub fn store_cap(&self, disk_total: u64) -> Option<u64> {
+        match self.max_bytes {
+            Some(0) => None,
+            Some(bytes) => Some(bytes),
+            None if disk_total == 0 => None,
+            None => Some(disk_total / 4),
+        }
+    }
+
+    /// The free-space floor in percent; None: off.
+    pub fn free_floor_percent(&self) -> Option<u8> {
+        match self.min_free_percent.unwrap_or(15) {
+            0 => None,
+            percent => Some(percent.min(90)),
         }
     }
 }
@@ -53,31 +76,8 @@ impl Default for StoreConfig {
             mode: StoreMode::Local,
             segment_bytes: default_segment_bytes(),
             closed_log_days: None,
-            journal: false,
+            max_bytes: None,
+            min_free_percent: None,
         }
     }
-}
-
-/// Whether `store.journal` is on in this home's config file, read without loading the rest of the
-/// config (no harness discovery): the daemon's process tier is set before it starts any thread
-/// (`qos::enter_daemon`). A file that is missing or does not read counts as off, the default; the
-/// daemon's own config load then reports the error.
-pub fn store_journal_enabled() -> bool {
-    #[derive(Deserialize)]
-    struct File {
-        #[serde(default)]
-        store: Option<Store>,
-    }
-    #[derive(Deserialize)]
-    struct Store {
-        #[serde(default)]
-        journal: bool,
-    }
-    let path = super::Config::path();
-    let Ok(mut file) = super::private_state_file(&path) else { return false };
-    let mut text = String::new();
-    if std::io::Read::read_to_string(&mut file, &mut text).is_err() {
-        return false;
-    }
-    serde_json::from_str::<File>(&text).ok().and_then(|file| file.store).is_some_and(|s| s.journal)
 }

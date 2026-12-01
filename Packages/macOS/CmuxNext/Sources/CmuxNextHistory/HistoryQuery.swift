@@ -8,12 +8,16 @@ public nonisolated struct HistoryQuery: Hashable, Sendable {
     public var kinds: Set<HistoryEntry.Kind>
     public var range: HistoryRange
     public var limit: Int?
+    /// Page visits by who drove them (RFD 0125 D5); the daemon narrows page rows only.
+    public var actor: HistoryActorFilter
 
-    public init(text: String = "", kinds: Set<HistoryEntry.Kind> = [], range: HistoryRange = .all, limit: Int? = nil) {
+    public init(text: String = "", kinds: Set<HistoryEntry.Kind> = [], range: HistoryRange = .all, limit: Int? = nil,
+                actor: HistoryActorFilter = .mine) {
         self.text = text
         self.kinds = kinds
         self.range = range
         self.limit = limit
+        self.actor = actor
     }
 
     /// Entries that match, newest first. Every whitespace-separated token
@@ -81,6 +85,11 @@ public nonisolated struct HistoryQuery: Hashable, Sendable {
     }
 }
 
+/// Whose page visits a history read shows (RFD 0125 D5): the person's (the default), agents', or both.
+public nonisolated enum HistoryActorFilter: String, CaseIterable, Hashable, Sendable, Codable {
+    case mine, agents, all
+}
+
 /// A time range for filtering and clearing history.
 public nonisolated enum HistoryRange: String, CaseIterable, Hashable, Sendable, Codable {
     case hour, today, week, month, all
@@ -99,49 +108,6 @@ public nonisolated enum HistoryRange: String, CaseIterable, Hashable, Sendable, 
     /// The earliest time the range covers (nil: all time).
     public func start(now: Date, calendar: Calendar = .current) -> Date? {
         interval(now: now, calendar: calendar)?.start
-    }
-}
-
-/// Entries grouped for display, newest group first.
-public nonisolated enum HistoryGrouping: String, CaseIterable, Hashable, Sendable {
-    case day, workspace, machine
-
-    public struct Group: Hashable, Sendable, Identifiable {
-        public var id: String
-        /// The day's start for `.day`, else the newest entry's time.
-        public var date: Date
-        /// The workspace or machine name; nil for `.day`.
-        public var name: String?
-        public var entries: [HistoryEntry]
-    }
-
-    /// Groups `entries` (already newest first) keeping their order inside
-    /// each group; groups are ordered by their newest entry.
-    public func groups(_ entries: [HistoryEntry], calendar: Calendar = .current) -> [Group] {
-        var order: [String] = []
-        var byKey: [String: Group] = [:]
-        for entry in entries {
-            let (key, date, name) = keyed(entry, calendar: calendar)
-            if byKey[key] == nil {
-                order.append(key)
-                byKey[key] = Group(id: key, date: date, name: name, entries: [])
-            }
-            byKey[key]?.entries.append(entry)
-        }
-        return order.compactMap { byKey[$0] }
-    }
-
-    private func keyed(_ entry: HistoryEntry, calendar: Calendar) -> (String, Date, String?) {
-        switch self {
-        case .day:
-            let day = calendar.startOfDay(for: entry.time)
-            return ("day:\(Int(day.timeIntervalSince1970))", day, nil)
-        case .workspace:
-            let name = entry.workspaceName
-            return ("workspace:\(name ?? "")", entry.time, name)
-        case .machine:
-            return ("machine:\(entry.machineName ?? "")", entry.time, entry.machineName)
-        }
     }
 }
 

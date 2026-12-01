@@ -1,21 +1,31 @@
 // l10n-allow-file: synthetic contacts and permission replies used by connector tests.
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { setNativeHost } from "../src/agent-session/acpmux/native";
-import {
-  IMESSAGE_INITIAL,
-  useIMessage,
-  type IMessageData,
-  type IMessageView,
-} from "../src/agent-session/acpmux/session-info/imessage";
-import { IMessageConnector } from "../src/agent-session/acpmux/session-info/IMessageConnector";
-import { SessionInfo } from "../src/agent-session/acpmux/session-info/SessionInfo";
-import { resetSessionInfoState } from "../src/agent-session/acpmux/session-info/sessionInfoState";
-import { connectorsSection } from "../src/agent-session/acpmux/session-info/native/connectors";
-import { NativeInfoActions } from "../src/agent-session/acpmux/session-info/native/model";
+import type { IMessageData, IMessageView } from "../src/agent-session/acpmux/session-info/imessage";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
+const { IMESSAGE_INITIAL, useIMessage } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/imessage"),
+);
+const { IMessageConnector } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/IMessageConnector"),
+);
+const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
+const { resetSessionInfoState } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+);
+const { connectorsSection } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/native/connectors"),
+);
+const { NativeInfoActions } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/native/model"),
+);
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -51,6 +61,7 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
   setNativeHost(undefined);
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -137,7 +148,7 @@ test("the Connectors header keeps the MCP count beside an unconnected iMessage r
   });
   const section = container.querySelector('[data-section="connectors"]')!;
   expect(section.querySelector(".acpmux-session-info-section__meta")?.textContent).toBe(
-    translate("rail.connected", { count: 1 }),
+    translate("sessionInfo.connectors.loaded", { count: 1 }),
   );
   expect(button(container, translate("imessage.connect"))).toBeDefined();
 });
@@ -305,6 +316,7 @@ test("native rows retain Connect without MCP and connected contacts in reader or
   const view = {
     data: { ...IMESSAGE_INITIAL },
     busy: false,
+    stillTrying: false,
     expanded: false,
     toggle: () => {},
     perform: async (action: string) => {
@@ -341,4 +353,16 @@ test("native rows retain Connect without MCP and connected contacts in reader or
     "Maya",
     "Dinner",
   ]);
+});
+
+// The rows' stylesheet loads with the module the Connectors section imports: a component moved
+// away from its `imessage.css` import draws its rows unstyled (Codex review of #36824).
+test("the Connectors section's iMessage module loads imessage.css", () => {
+  const dir = new URL("../src/agent-session/acpmux/session-info/", import.meta.url);
+  const section = readFileSync(new URL("ConnectorsSection.tsx", dir), "utf8");
+  const from = /import \{[^}]*\bIMessageConnector\b[^}]*\} from "\.\/([^"]+)"/.exec(section)?.[1];
+  expect(from).toBeDefined();
+  const module = readFileSync(new URL(`${from}.tsx`, dir), "utf8");
+  expect(module).toContain('import "./imessage.css";');
+  expect(module).toContain("export const IMessageConnector");
 });

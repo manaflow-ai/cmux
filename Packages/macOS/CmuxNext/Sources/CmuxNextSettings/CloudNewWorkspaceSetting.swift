@@ -10,52 +10,54 @@
 /// and opens the workspace there; `empty` starts in the machine's empty work folder. Both are
 /// listed in Settings > Machines and in the palette's Toggle Setting.
 public nonisolated struct CloudNewWorkspaceSetting: Sendable {
-    public static let inCloudPath = ["cloud", "newWorkspacesInCloud"]
-    public static let folderPath = ["cloud", "newWorkspaceFolder"]
-
-    /// What a new Cloud workspace starts with.
-    public enum Folder: String, CaseIterable, Sendable {
-        /// The person's current folder, synced to the machine.
-        case inherit
-        /// The machine's empty work folder (the image's working snapshot).
-        case empty
-    }
-
     public init() {}
 
     /// Whether a person's new workspace goes to a new Cloud machine; a missing or non-boolean value is off.
     public func inCloud(in root: JSONValue) -> Bool {
-        root.value(at: Self.inCloudPath)?.boolValue ?? false
+        root.value(at: Self.inCloudPath)?.boolValue ?? Self.inCloudDefault
+    }
+
+    /// Whether AutoCloud is on (`cloud.autoCloud`, Settings > Machines); a missing or non-boolean value is off.
+    public func autoCloud(in root: JSONValue) -> Bool {
+        root.value(at: Self.autoCloudPath)?.boolValue ?? Self.autoCloudDefault
+    }
+
+    /// Whether a Cloud chat saves a whole-machine checkpoint between turns (`cloud.turnCheckpoints`);
+    /// a missing or non-boolean value is off.
+    public func turnCheckpoints(in root: JSONValue) -> Bool {
+        root.value(at: Self.turnCheckpointsPath)?.boolValue ?? Self.turnCheckpointsDefault
+    }
+
+    /// Whether a Cloud start carries this Mac's GitHub CLI login to the person's own machine: on unless the person's
+    /// file turns it off, or an administrator's policy does (cmux#66109: the person's own login is how a Cloud machine's
+    /// git pushes and gh opens pull requests; the cmux GitHub App stays the fallback). Only the person's file can turn
+    /// it on: a policy's `true` never reaches `effective` (cmux-config `limit_github_login_policy`).
+    public func useMyGitHubLogin(personal: JSONValue, effective: JSONValue) -> Bool {
+        personal.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
+            && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
+    }
+
+    @MainActor public static func useMyGitHubLogin(_ settings: SettingsController?) -> Bool {
+        guard let settings else { return false }
+        return Self().useMyGitHubLogin(personal: settings.fileRoot, effective: settings.snapshot.root)
+    }
+
+    /// Whether a running Cloud chat takes Mac folders live (`cloud.addFolderLive`): Sources' Add
+    /// Folder and an agent's access-request cards in every Cloud chat. A missing or non-boolean
+    /// value is on (Leo, 2026-11-25: "it doesnt work if it's not \"on by default\"").
+    public func addFolderLive(in root: JSONValue) -> Bool {
+        root.value(at: Self.addFolderLivePath)?.boolValue ?? Self.addFolderLiveDefault
+    }
+
+    /// The Cloud environment a new Cloud chat starts from (`cloud.defaultImage`, Settings > Cloud >
+    /// Default Image): `auto` or an environment id; a missing, empty or non-string value is `auto`.
+    public func defaultImage(in root: JSONValue) -> String {
+        guard let image = root.value(at: Self.defaultImagePath)?.stringValue, !image.isEmpty else { return Self.defaultImageDefault }
+        return image
     }
 
     /// What a new Cloud workspace starts with; a missing or unknown value inherits.
-    public func folder(in root: JSONValue) -> Folder {
-        root.value(at: Self.folderPath)?.stringValue.flatMap(Folder.init(rawValue:)) ?? .inherit
-    }
-
-    static var descriptors: [SettingDescriptor] {
-        let group = SettingsText.keyed("settings.group.cloudWorkspaces", "Cloud Workspaces")
-        return [
-            SettingDescriptor(
-                inCloudPath, section: .machines, group: group,
-                title: SettingsText.keyed("settings.cloud.newWorkspacesInCloud", "Run New Workspaces in Cloud"),
-                help: SettingsText.keyed("settings.cloud.newWorkspacesInCloud.help",
-                                         "Each new workspace (Cmd-N, the sidebar's +) gets its own new Cloud machine. Agent chats you start in it run on that machine."),
-                kind: .toggle, default: .bool(false),
-                keywords: ["cloud", "vm", "remote", "machine", "new workspace", "cmd-n", "agent", "local", "toggle"]
-            ),
-            SettingDescriptor(
-                folderPath, section: .machines, group: group,
-                title: SettingsText.keyed("settings.cloud.newWorkspaceFolder", "New Cloud Workspaces Start In"),
-                help: SettingsText.keyed("settings.cloud.newWorkspaceFolder.help",
-                                         "Current Folder copies the folder you work in (its whole git working copy) to the new machine. Empty Folder starts in the machine's own empty folder."),
-                kind: .choice([
-                    SettingChoice(Folder.inherit.rawValue, SettingsText.keyed("settings.choice.cloudFolderInherit", "Current Folder")),
-                    SettingChoice(Folder.empty.rawValue, SettingsText.keyed("settings.choice.cloudFolderEmpty", "Empty Folder")),
-                ]),
-                default: .string(Folder.inherit.rawValue),
-                keywords: ["cloud", "vm", "folder", "sync", "copy", "inherit", "empty", "snapshot", "working directory"]
-            ),
-        ]
+    public func folder(in root: JSONValue) -> CloudWorkspaceFolder {
+        root.value(at: Self.folderPath)?.stringValue.flatMap(CloudWorkspaceFolder.init(rawValue:)) ?? Self.folderDefault
     }
 }

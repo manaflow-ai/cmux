@@ -1,12 +1,21 @@
 // l10n-allow-file: assertions use the localized builder output, not shipped copy.
 import { expect, test } from "bun:test";
-import { translate, type Translate } from "../src/agent-session/acpmux/i18n";
-import { NativeInfoActions } from "../src/agent-session/acpmux/session-info/native/model";
-import { usageSection } from "../src/agent-session/acpmux/session-info/native/usage";
+import type { Translate } from "../src/agent-session/acpmux/i18n";
 import type { SessionUsageStats } from "../src/agent-session/acpmux/usageStats";
 import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
-import { connectorsSection } from "../src/agent-session/acpmux/session-info/native/connectors";
-import { IMESSAGE_INITIAL, type IMessageView } from "../src/agent-session/acpmux/session-info/imessage";
+import type { IMessageView } from "../src/agent-session/acpmux/session-info/imessage";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { NativeInfoActions } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/native/model"),
+);
+const { usageSection } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/native/usage"));
+const { connectorsSection } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/native/connectors"),
+);
+const { IMESSAGE_INITIAL } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/imessage"));
 
 const t: Translate = (key, values) => translate(key, values, "en");
 const stats = (overrides: Partial<SessionUsageStats> = {}): SessionUsageStats => ({
@@ -106,6 +115,7 @@ test("a folded usage section stays present without ranking until it opens", () =
 const imessageView = (status: IMessageView["data"]["status"] = "not_connected"): IMessageView => ({
   data: { ...IMESSAGE_INITIAL, status },
   busy: false,
+  stillTrying: false,
   expanded: false,
   toggle: () => {},
   perform: async () => {},
@@ -134,7 +144,7 @@ test("native Connectors retains MCP counts beside every iMessage state", () => {
       new NativeInfoActions(),
       t,
     )!;
-    expect(connected.meta).toBe(t("rail.connected", { count: 1 }));
+    expect(connected.meta).toBe(t("sessionInfo.connectors.loaded", { count: 1 }));
     const failed = connectorsSection(
       {
         servers: [
@@ -153,7 +163,7 @@ test("native Connectors retains MCP counts beside every iMessage state", () => {
       new NativeInfoActions(),
       t,
     )!;
-    expect(pending.meta).toBe(t("rail.connected", { count: 0 }));
+    expect(pending.meta).toBe(t("sessionInfo.connectors.connecting", { count: 1 }));
   }
   expect(
     connectorsSection({ servers: [], open: false, imessage: imessageView() }, new NativeInfoActions(), t)!.meta,
@@ -241,6 +251,7 @@ test("native iMessage reveals Connect once and keeps the person's fold across re
     setNativeSessionInfoHost(false);
     resetSessionInfoState();
     frames.clear();
+    await settleReact();
     dom.window.close();
     for (const [key, had, value] of saved) {
       if (had) scope[key] = value;
