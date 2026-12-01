@@ -1051,6 +1051,23 @@ fn interactive(headers: &[(String, String)]) -> bool {
         .any(|(k, v)| k == PRIORITY_HEADER && v.trim().eq_ignore_ascii_case("interactive"))
 }
 
+/// The call's priority as its log lines name it (`pri WORD`, after the closing parenthesis the probe's
+/// `GATEWAY_CALL_TIMES` reads up to), short so the line stays under the 200 characters the
+/// Cloud probe keeps: `int`, `bg`, `coord`, `batch`, `none` when the call sent no [`PRIORITY_HEADER`], `other` for
+/// any other value. A probe row then shows whether a 529 for background work met a call that asked for interactive.
+fn priority_word(headers: &[(String, String)]) -> &'static str {
+    let Some((_, value)) = headers.iter().find(|(k, _)| k == PRIORITY_HEADER) else {
+        return "none";
+    };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "interactive" => "int",
+        "background" => "bg",
+        "coordinator" => "coord",
+        "batch" => "batch",
+        _ => "other",
+    }
+}
+
 fn cap(interactive: bool) -> usize {
     if interactive { MAX_CALLS } else { MAX_CALLS - INTERACTIVE_RESERVE }
 }
@@ -1122,7 +1139,7 @@ async fn admitted(
         slots.take(interactive, if interactive { INTERACTIVE_WAIT } else { BACKGROUND_WAIT }).await
     else {
         log(&format!(
-            "{} {} {} -> 529 busy, waited {} ms ({} in flight)",
+            "{} {} {} -> 529 busy, waited {} ms ({} in flight) pri {}",
             call.headers
                 .iter()
                 .find(|(k, _)| k == "x-cmux-machine")
@@ -1131,6 +1148,7 @@ async fn admitted(
             log_path(&call.path),
             started.elapsed().as_millis(),
             slots.in_flight(),
+            priority_word(&call.headers),
         ));
         for frame in busy_frames(id, jitter_s(BUSY_RETRY_AFTER_MAX_S)) {
             send(tx, &frame).await;
@@ -1236,6 +1254,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
         .map(|(_, v)| printable(v))
         .unwrap_or_else(|| "-".into());
     let path = log_path(&call.path);
+    let pri = priority_word(&call.headers);
     let mut retries = 0;
     let response = loop {
         let tried = Instant::now();
@@ -1263,7 +1282,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
             .map_or_else(|| "none".to_owned(), printable);
         drop(response);
         log(&format!(
-            "{machine} {} {path} -> {status} ({} ms, retry-after {asked}, sending again in {} ms, retry {retries} of {UPSTREAM_RETRIES}, at {taken_at})",
+            "{machine} {} {path} -> {status} ({} ms, retry-after {asked}, sending again in {} ms, retry {retries} of {UPSTREAM_RETRIES}, at {taken_at}) pri {pri}",
             printable(&call.method),
             tried.elapsed().as_millis(),
             wait.as_millis(),
@@ -1332,7 +1351,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
     }
     let timing =
         CallTiming { total_ms: started.elapsed().as_millis(), head_ms, first_ms, taken_at };
-    log(&call_line(&machine, &call.method, &path, status, &timing));
+    log(&call_line(&machine, &call.method, &path, status, &timing, pri));
     send(tx, &json!({"v": 1, "t": "end", "id": id})).await;
 }
 
@@ -1362,12 +1381,20 @@ struct CallTiming {
 /// An answered call's log line: the whole call, then when the provider's head and first body bytes came, so a slow
 /// call shows whether the wait was before the first token (the provider, its route, the connection) or in the stream.
 /// The `-> STATUS (TOTAL ms` start is the shape the Cloud probes read (cmuxterm-hq cloud_chat_app_probe.py); `at` is
-/// when the gateway took the call (unix ms), which the probe sets against the machine's prompt time (`turn_ms`).
-fn call_line(machine: &str, method: &str, path: &str, status: u16, timing: &CallTiming) -> String {
+/// when the gateway took the call (unix ms), which the probe sets against the machine's prompt time (`turn_ms`);
+/// `pri` the priority the call asked for ([`priority_word`]).
+fn call_line(
+    machine: &str,
+    method: &str,
+    path: &str,
+    status: u16,
+    timing: &CallTiming,
+    pri: &str,
+) -> String {
     let CallTiming { total_ms, head_ms, first_ms, taken_at } = *timing;
     let first = first_ms.map_or_else(|| "none".to_owned(), |ms| format!("{ms} ms"));
     format!(
-        "{machine} {} {path} -> {status} ({total_ms} ms, head {head_ms} ms, first data {first}, at {taken_at})",
+        "{machine} {} {path} -> {status} ({total_ms} ms, head {head_ms} ms, first data {first}, at {taken_at}) pri {pri}",
         printable(method)
     )
 }
