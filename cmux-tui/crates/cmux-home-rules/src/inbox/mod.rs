@@ -15,6 +15,8 @@ pub mod sidebar;
 pub mod source;
 pub mod text;
 
+use crate::ops::Cost::{Constant, Derived};
+use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use model::{ChiefPlace, Contact, Participant, Row};
 use serde::Deserialize;

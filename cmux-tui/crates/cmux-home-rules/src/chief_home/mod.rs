@@ -17,6 +17,8 @@ mod path;
 pub mod records;
 pub(crate) mod time;
 
+use crate::ops::Cost::{Constant, Derived};
+use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use serde::Deserialize;
 use serde_json::{Value, json};
