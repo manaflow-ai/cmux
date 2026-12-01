@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.cloud.activeTeam.help" : {
+      "comment" : "Help for the Cloud Team setting: new Cloud machines and chats are created for this team, its billing and limits apply, and a new machine is private until shared.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The team new Cloud machines and chats are created for. Billing and limits follow that team. A new machine stays private to you until you share it. Personal is your own team."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "الفريق الذي تُنشأ له أجهزة Cloud والمحادثات الجديدة. الفوترة والحدود تتبع ذلك الفريق. يبقى الجهاز الجديد خاصًا بك حتى تشاركه. «شخصي» هو فريقك الخاص."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tim za koji se prave nove Cloud mašine i razgovori. Naplata i ograničenja prate taj tim. Nova mašina ostaje privatna dok je ne podijelite. Lično je vaš vlastiti tim."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Det team, nye Cloud-maskiner og chats oprettes for. Fakturering og grænser følger det team. En ny maskine er privat for dig, indtil du deler den. Personlig er dit eget team."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Team, für das neue Cloud-Maschinen und Chats erstellt werden. Abrechnung und Limits richten sich nach diesem Team. Eine neue Maschine bleibt privat, bis du sie teilst. Persönlich ist dein eigenes Team."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "El equipo para el que se crean las máquinas y los chats nuevos de Cloud. La facturación y los límites siguen a ese equipo. Una máquina nueva es privada hasta que la compartes. Personal es tu propio equipo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "L’équipe pour laquelle les nouvelles machines et discussions Cloud sont créées. La facturation et les limites suivent cette équipe. Une nouvelle machine reste privée tant que vous ne la partagez pas. Personnel est votre propre équipe."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Il team per cui vengono create le nuove macchine e chat Cloud. Fatturazione e limiti seguono quel team. Una nuova macchina resta privata finché non la condividi. Personale è il tuo team."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "新しい Cloud マシンとチャットを作成するチームです。請求と上限はそのチームに従います。新しいマシンは共有するまで自分だけのものです。「個人」は自分自身のチームです。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ក្រុមដែលម៉ាស៊ីន Cloud និងការសន្ទនាថ្មីត្រូវបានបង្កើតឲ្យ។ ការគិតប្រាក់ និងដែនកំណត់ធ្វើតាមក្រុមនោះ។ ម៉ាស៊ីនថ្មីនៅជាឯកជនសម្រាប់អ្នក រហូតដល់អ្នកចែករំលែកវា។ ផ្ទាល់ខ្លួន គឺជាក្រុមរបស់អ្នកផ្ទាល់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "새 Cloud 머신과 채팅을 만들 팀입니다. 청구와 한도는 그 팀을 따릅니다. 새 머신은 공유하기 전까지 나만 볼 수 있습니다. 개인은 내 자신의 팀입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Teamet nye Cloud-maskiner og chatter opprettes for. Fakturering og grenser følger det teamet. En ny maskin er privat for deg til du deler den. Personlig er ditt eget team."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zespół, dla którego tworzone są nowe maszyny i czaty Cloud. Rozliczenia i limity są tego zespołu. Nowa maszyna jest prywatna, dopóki jej nie udostępnisz. Osobisty to twój własny zespół."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A equipe para a qual novas máquinas e conversas do Cloud são criadas. A cobrança e os limites seguem essa equipe. Uma máquina nova fica privada até você compartilhá-la. Pessoal é a sua própria equipe."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Команда, для которой создаются новые машины и чаты Cloud. Оплата и лимиты относятся к этой команде. Новая машина остаётся личной, пока вы ей не поделитесь. «Личная» — ваша собственная команда."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ทีมที่ใช้สร้างเครื่องและแชต Cloud ใหม่ การเรียกเก็บเงินและขีดจำกัดเป็นของทีมนั้น เครื่องใหม่เป็นส่วนตัวของคุณจนกว่าคุณจะแชร์ ส่วนตัวคือทีมของคุณเอง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yeni Cloud makinelerinin ve sohbetlerinin oluşturulduğu ekip. Faturalandırma ve sınırlar o ekibe göredir. Yeni bir makine, siz paylaşana kadar size özeldir. Kişisel, kendi ekibinizdir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Команда, для якої створюються нові машини й чати Cloud. Оплата та ліміти належать цій команді. Нова машина лишається приватною, доки ви нею не поділитеся. «Особиста» — це ваша власна команда."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nhóm mà máy và cuộc trò chuyện Cloud mới được tạo cho. Thanh toán và giới hạn theo nhóm đó. Máy mới là riêng của bạn cho đến khi bạn chia sẻ. Cá nhân là nhóm của riêng bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "新 Cloud 机器和聊天所属的团队。计费和限额跟随该团队。新机器在你共享之前仅自己可见。“个人”是你自己的团队。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "新 Cloud 機器與對話所屬的團隊。計費與限額依該團隊而定。新機器在你分享之前只有自己看得到。「個人」是你自己的團隊。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
