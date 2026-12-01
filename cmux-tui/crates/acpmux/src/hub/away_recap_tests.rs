@@ -27,7 +27,7 @@ fn prompt(seq: u64, turn: &str, text: &str) -> crate::store::EventRecord {
         dir: "mux".into(),
         kind: "user_message".into(),
         msg: json!({"text": text, "promptId": format!("p-{turn}"), "turnId": turn}),
-        host_seq: None,
+        ..Default::default()
     }
 }
 
@@ -39,7 +39,7 @@ fn chunk(seq: u64, text: &str) -> crate::store::EventRecord {
         kind: "agent_message_chunk".into(),
         msg: json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "chat",
             "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}}),
-        host_seq: None,
+        ..Default::default()
     }
 }
 
@@ -50,7 +50,7 @@ fn turn_end(seq: u64, turn: &str) -> crate::store::EventRecord {
         dir: "mux".into(),
         kind: "turn_result".into(),
         msg: json!({"turnId": turn, "status": "completed"}),
-        host_seq: None,
+        ..Default::default()
     }
 }
 
@@ -130,7 +130,7 @@ fn message(seq: u64, id: &str, text: &str) -> crate::store::EventRecord {
         msg: json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "chat",
             "update": {"sessionUpdate": "agent_message_chunk", "messageId": id,
                        "content": {"type": "text", "text": text}}}}),
-        host_seq: None,
+        ..Default::default()
     }
 }
 
@@ -144,7 +144,7 @@ fn a_reply_the_harness_abandoned_after_a_steer_is_not_read() {
         dir: "mux".into(),
         kind: "message_superseded".into(),
         msg: json!({"oldMessageId": "m1", "newMessageId": "m2", "reason": "harness_retry"}),
-        host_seq: None,
+        ..Default::default()
     };
     let records = vec![
         prompt(1, "t1", "make the parser tolerate missing fields"),
@@ -191,7 +191,7 @@ fn the_recap_walks_back_only_its_scan_budget_of_records() {
         dir: "mux".into(),
         kind: "cost".into(),
         msg: json!({}),
-        host_seq: None,
+        ..Default::default()
     };
     let mut records =
         vec![prompt(1, "t1", "an old prompt"), chunk(2, "An old reply."), turn_end(3, "t1")];
