@@ -35,7 +35,7 @@ async fn pre_mux_front(upstream: std::net::SocketAddr) -> std::net::SocketAddr {
         loop {
             let Ok((mut downstream, _)) = listener.accept().await else { return };
             tokio::spawn(async move {
-                let mut head = vec![0_u8; 64];
+                let mut head = [0_u8; 64];
                 let mut read = 0;
                 while !head[..read].contains(&b'\n') && read < head.len() {
                     match downstream.read(&mut head[read..]).await {
