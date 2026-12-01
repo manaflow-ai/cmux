@@ -255,7 +255,7 @@ extension LiveCoordinator {
         let macID = session.macID
         guard let link else {
             Task {
-                await session.workspaces.bind(nil, macID: "")
+                await session.workspaces.bind(nil, macID: "", owner: nil)
                 await session.acpmux.bind(nil)
             }
             if chiefMacID == macID { chiefOffline() }
@@ -557,7 +557,7 @@ extension LiveCoordinator {
     /// - `retry(macID:)` binds it again, as it does any list that is not live (review H1: the store
     ///   stayed `.live`, so Retry only pinged a link that was fine, and Recovery said Connected);
     /// - the list binds again by itself, bounded (`rebindWorkspaces`), and after the last try says so.
-    func workspacesChannelLost(_ session: MacSession, lostOn owner: AnyObject?) {
+    func workspacesChannelLost(_ session: MacSession, lostOn owner: (any MacLink)?) {
         let macID = session.macID
         // A loss said after another bind already took its place is stale (`onChannelLost` comes after
         // the close is awaited). So is the loss of a channel another link opened: a standby's channel

@@ -376,9 +376,9 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     @Test func aChannelTheMacClosesUnbindsTheSync() async throws {
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: true)
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        var lost: [AnyObject?] = []
+        var lost: [(any MacLink)?] = []
         sync.onChannelLost = { lost.append($0) }
-        let owner = NSObject()
+        let owner = MockMacLink()
         await sync.bind(channel, macID: "mac", owner: owner)
         #expect(sync.tree?.workspaces.count == 3)
         #expect(sync.daemon != nil)
@@ -394,13 +394,30 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 
         // Its own unbind is not a loss.
         let next = KnownDaemonChannel(workspaces: 3, advertisesKnown: true)
-        await sync.bind(next, macID: "mac")
+        await sync.bind(next, macID: "mac", owner: nil)
         #expect(sync.daemon != nil)
-        await sync.bind(nil, macID: "mac")
+        await sync.bind(nil, macID: "mac", owner: nil)
         next.finish()
         // A loss is said a hop after its stream ends (as the first one above was): give one the time.
         try await letWokenTasksRun()
         #expect(lost.count == 1, "its own unbind was said as a loss")
+    }
+
+    /// Review of #71359: the setup's own failure (no transport reply to its batch, the channel still
+    /// open) is a loss too, and it is said with the line's owner, as a close is. Said with none, the
+    /// coordinator would ignore it and leave the list unbound on a link that is up.
+    @Test func aSetupWithNoTransportReplyIsALossOfItsOwnersLine() async throws {
+        let channel = UnwritableDaemonChannel()
+        defer { channel.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        var lost: [(any MacLink)?] = []
+        sync.onChannelLost = { lost.append($0) }
+        let owner = MockMacLink()
+        await sync.bind(channel, macID: "mac", owner: owner)
+        #expect(lost.count == 1, "the setup's failure was not said as a loss")
+        #expect(lost.first.map { $0 === owner } ?? false, "the setup's failure was not credited to the line's owner")
+        #expect(sync.daemon == nil)
+        #expect(!channel.isFinished, "the channel closed: the loss may have come from its close, not the setup")
     }
 
     /// Review L4 of #66704: a loss is credited to the link its channel was on. A standby link's
@@ -412,12 +429,12 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         defer { rig.stop() }
         let link = try #require(rig.session.servedLink)
         // Unbound by the list's own hand (not a loss), as in the window before a new link's bind binds.
-        await rig.session.workspaces.bind(nil, macID: "m1")
+        await rig.session.workspaces.bind(nil, macID: "m1", owner: nil)
         #expect(rig.session.workspaces.daemon == nil)
         let deadline = Task<Void, Never> {}
         rig.session.workspacesTimeout = deadline
 
-        rig.live.workspacesChannelLost(rig.session, lostOn: NSObject())
+        rig.live.workspacesChannelLost(rig.session, lostOn: MockMacLink())
         #expect(!rig.session.workspacesLost, "another link's loss was credited to the served link")
         #expect(rig.session.workspacesRebind == nil, "another link's loss started a rebind")
         #expect(rig.session.workspacesTimeout != nil, "another link's loss cancelled the served link's bind deadline")
@@ -853,5 +870,37 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(rig.dialer.daemonOpens == opened + 7)
         #expect(rig.failure == nil)
         #expect(!rig.reachability.offersRetry)
+    }
+}
+
+
+/// A `daemon` channel that takes no write (each `send` fails) and stays open: the setup's batch gets no
+/// transport reply, and nothing ends the channel's stream, so only the setup can say the loss.
+private final class UnwritableDaemonChannel: LinkChannel, @unchecked Sendable {
+    let id: UInt32 = 1
+    private let lock = NSLock()
+    private var waiter: CheckedContinuation<Data?, Never>?
+    private var finished = false
+    var sentBytes: UInt64? { nil }
+    var isFinished: Bool { lock.withLock { finished } }
+
+    func send(_ data: Data) async throws { throw LinkError(code: "closed", message: "the link took no write") }
+
+    func receive() async throws -> Data? {
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                if finished { continuation.resume(returning: nil) } else { waiter = continuation }
+            }
+        }
+    }
+
+    func close(code: String, reason: String) async {}
+
+    func finish() {
+        lock.withLock {
+            finished = true
+            waiter?.resume(returning: nil)
+            waiter = nil
+        }
     }
 }
