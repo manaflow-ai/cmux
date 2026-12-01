@@ -252,11 +252,20 @@ grep -q "precheck red" <<<"$out" || fail "the refusal must identify a red preche
 run_id=3
 for busy in 429 503; do
   echo "$busy" > "$TMP/precheck/$head"
-  RUN_ID=$run_id request --sha "$head" --release-compile-green
-  [[ "$status" == 0 ]] && ! dispatched "$head" || fail "HTTP $busy must defer promotion:" "$out" "$(cat "$TMP/gh.log")"
+  RUN_ID=$run_id NIGHTLY_NEXT_PRECHECK_PENDING=wait request --sha "$head" --release-compile-green
+  [[ "$status" == 0 ]] && ! dispatched "$head" || fail "HTTP $busy must defer promotion under NIGHTLY_NEXT_PRECHECK_PENDING=wait:" "$out" "$(cat "$TMP/gh.log")"
   grep -q "not prechecked yet" <<<"$out" || fail "HTTP $busy must be reported as pending:" "$out"
   run_id=$((run_id + 1))
 done
+# The default (NIGHTLY_NEXT_PRECHECK_PENDING=promote): a pending verdict no longer holds the commit back; the
+# nightly's own Release compile is its check. A red verdict still refuses (above, and again below).
+echo 503 > "$TMP/precheck/$head"
+RUN_ID=40 request --sha "$head" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$head" || fail "a pending verdict must promote by default:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "promoted without waiting for it" <<<"$out" || fail "the pending promotion must say why:" "$out"
+echo fail > "$TMP/precheck/$head"
+RUN_ID=41 request --sha "$head" --release-compile-green
+grep -q "precheck red" <<<"$out" || fail "a red verdict must still refuse under the default:" "$out"
 rm -f "$TMP/precheck/$head"
 
 # A notes-only child with no own record can reuse the nearest passing ancestor
@@ -288,7 +297,7 @@ git_q -C "$src" commit -m "app change without own precheck"
 changed=$(git -C "$src" rev-parse HEAD)
 publish "$changed"
 echo 404 > "$TMP/precheck/$changed"
-RUN_ID=6 request --sha "$changed" --release-compile-green
+RUN_ID=6 NIGHTLY_NEXT_PRECHECK_PENDING=wait request --sha "$changed" --release-compile-green
 [[ "$status" == 0 ]] && ! dispatched "$changed" || fail "an app change must not reuse an ancestor verdict:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "not prechecked yet" <<<"$out" || fail "the changed app must remain pending:" "$out"
 
