@@ -56,9 +56,9 @@ permissions:
   contents: read
 
 env:
-  # Match the producer toolchain even when verifying an older merge-parent tree.
+  # Match the producer toolchain even when verifying an older merge-parent tree. Node is not typed
+  # here: web-bundle-key.py reads the tree's .node-version, as the producer does.
   CMUX_WEB_BUN_VERSION: "1.4.4"
-  CMUX_WEB_NODE_VERSION: "24.22.1"
   # Style guards (lint, format, size, drift) warn everywhere but main and release tags, which stay strict (Leo
   # 2026-10-19, #22396). Keyed on the strict refs, not on feat-cmux-next, so a stacked pull request (base: another
   # lane branch) warns like its parent instead of failing on findings feat-cmux-next already has (#54185).
@@ -78,8 +78,8 @@ env:
   # instead (scripts/ci/apt-no-service-restarts.sh): restarting cmux-git-mirror.service held 6 of 17 react-apps-check (1)
   # pull request jobs 900 s (2026-11-25).
   CI_APT_NO_SERVICE_RESTARTS: ${{ vars.CI_APT_NO_SERVICE_RESTARTS || '1' }}
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   web-subarea-scope:
@@ -126,7 +126,7 @@ jobs:
         if: ${{ inputs.push_base != '' && inputs.push_base != 'all' }}
         env:
           PUSH_BASE: ${{ inputs.push_base }}
-        run: git fetch --no-tags --depth=1 origin "$PUSH_BASE" || echo "::warning title=web routing::push base $PUSH_BASE is not fetchable; every web subarea runs"
+        run: git fetch --no-recurse-submodules --no-tags --depth=1 origin "$PUSH_BASE" || echo "::warning title=web routing::push base $PUSH_BASE is not fetchable; every web subarea runs"
 
       # A post-merge batch call (inputs.sha set) runs every subarea, as a push base of `all` does.
       - name: Classify web subareas
@@ -291,8 +291,16 @@ jobs:
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CI_REACT_APPS_FLEET: ${{ vars.CI_REACT_APPS_FLEET || '1' }}
           CI_REACT_APPS_FLEET_AUDIT: ${{ vars.CI_REACT_APPS_FLEET_AUDIT || '16' }}
+          # A post-merge batch (a dispatch with no `only`) runs shard 1 and half of shards 2..N, alternating by run
+          # number, so two consecutive batches cover every shard. 24 h to 2026-11-28 23Z: the batch's react-apps-check
+          # cost 2.44 runner-min per merged PR (130 shard jobs, 118 red); every shard hit CMUX_WEB_TEST_STOP_AT with
+          # its dev server files not run, so no batch reached a verdict (run 46181076635 shard 5: 51 files not run).
+          # A probe (`only` set) still runs the shard it names. CI_BATCH_REACT_HALF=0 runs every shard again.
+          CI_BATCH_REACT_HALF: ${{ vars.CI_BATCH_REACT_HALF || '1' }}
+          CALL_ONLY: ${{ inputs.only }}
         run: |
           picked=""
+          halved=""
           class_file="$RUNNER_TEMP/webviews-durations/pr-shard-class"
           rm -f "$class_file"
           # A full-ci (land-tier) head into feat-cmux-next picks too: its post-merge batch runs every shard and
@@ -315,6 +323,13 @@ jobs:
             picked="$(python3 scripts/ci/webviews_pr_shards.py --all --count "$REACT_APPS_SHARDS" --class-out "$class_file" \
               --full-why "$why" --summary "$summary")"
           fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -z "$CALL_ONLY" ] && [ "$CI_BATCH_REACT_HALF" != 0 ]; then
+            halved="$(python3 scripts/ci/webviews_batch_half.py --run-number "$GITHUB_RUN_NUMBER" --matrix "$picked")" || halved=""
+            if [ -n "$halved" ]; then
+              picked="$halved"
+              echo "Post-merge batch: shard 1 and the shards of parity $((GITHUB_RUN_NUMBER % 2)) (CI_BATCH_REACT_HALF=0 runs every shard)." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           echo "react-apps-check shards: $picked"
           echo "matrix=$picked" >> "$GITHUB_OUTPUT"
           echo "class=$(cat "$class_file" 2>/dev/null)" >> "$GITHUB_OUTPUT"
@@ -325,7 +340,7 @@ jobs:
           # than every shard; any failure leaves no list, and the early job keeps its whole affected list.
           rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
           shards="$(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); print(",".join(str(e["shard"]) for e in m) if len(m) < int(sys.argv[2]) else "")' "$picked" "$REACT_APPS_SHARDS")" || shards=""
-          if [ -n "$shards" ]; then
+          if [ -n "$shards" ] && [ -z "$halved" ]; then
             timeout 150 python3 scripts/ci/webviews_pr_shards.py --base HEAD^1 --head HEAD --count "$REACT_APPS_SHARDS" --files-of "$shards" \
               --direct-in "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" > "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" &&
               mv "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" "$RUNNER_TEMP/webviews-durations/pr-shard-files" ||
@@ -377,7 +392,7 @@ jobs:
             ${{ runner.temp }}/webviews-durations/pr-shard-direct.json
           if-no-files-found: error
           # A same-run handoff: the cache keeps the manifest between runs.
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   web-typecheck:
     needs: web-subarea-scope
@@ -509,13 +524,14 @@ jobs:
           name: fixit-compile-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fixit-compile
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Publish ci_oops ledger
         if: ${{ always() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ci-oops-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 3  # retention-class: report
           path: ${{ runner.temp }}/ci_oops.jsonl
 
   # The webviews type check, apart from the react-apps-check shards that build and test the same tree. Vite and
@@ -528,8 +544,8 @@ jobs:
     needs: web-subarea-scope
     # Land tier (#54886): a feat-cmux-next pull request head not handed to land skips it; the `ready-to-land`
     # label re-runs it at the same head. Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-16vcpu-ubuntu-2404' || 'cmux-linux' }}
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && (inputs.only == '' || inputs.only == 'webviews-typecheck') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The merge's type check, and on a red the base's (a worktree of the merge parent).
     timeout-minutes: 15
     outputs:
@@ -593,16 +609,17 @@ jobs:
           restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
 
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
+        working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
 
       - name: Setup Node
         timeout-minutes: 5
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -652,7 +669,7 @@ jobs:
           name: fixit-compile-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fixit-compile
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   web-production-build:
     needs: web-subarea-scope
@@ -747,12 +764,13 @@ jobs:
     # (pr-pipeline.yml, which uploads a failed shard's JUnit report under this job's artifact name); a push, dispatch,
     # the post-merge batch and a pull request into any other base still run them here. Web status counts the skip as
     # fine only on such a pull request.
-    if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.unit_tests == 'true' && (inputs.only == '' || inputs.only == 'web-tests') && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
+    if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.unit_tests == 'true' && (inputs.only == '' || inputs.only == 'web-tests' || startsWith(inputs.only, 'web-tests-')) && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
     name: Web tests (${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/4", "2/4", "3/4", "4/4"]
+        # Why: a post-merge probe of one red shard (only web-tests-N, post_merge_batch.py leg_only) runs that shard alone.
+        shard: ${{ fromJSON(inputs.only == 'web-tests-1' && '["1/4"]' || inputs.only == 'web-tests-2' && '["2/4"]' || inputs.only == 'web-tests-3' && '["3/4"]' || inputs.only == 'web-tests-4' && '["4/4"]' || '["1/4","2/4","3/4","4/4"]') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     defaults:
@@ -842,7 +860,7 @@ jobs:
           name: web-test-junit-shard${{ steps.shard.outputs.index }}-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   # The agent pane against the real acpmux daemon (webviews/test/support/realAcpmux.ts): a new chat
   # settles with no layout shift, and the model, effort and access picks hold through a first send,
@@ -963,6 +981,8 @@ jobs:
           # profile.dev), the bulk of this step's ~5 minutes on every run (dependencies already build without it).
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
         run: |
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked -p acpmux --bin acpmux
           # CARGO_TARGET_DIR (a fleet runner's shared target) moves the binary out of cmux-tui/target.
           target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
@@ -1018,7 +1038,7 @@ jobs:
           name: agent-pane-real-acpmux-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/agent-pane-real-acpmux
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   web-instant-navigation:
     needs: web-subarea-scope
@@ -1128,7 +1148,7 @@ jobs:
   # One immutable build per source tree and run attempt, shared by every React shard.
   react-apps-head-bundles:
     needs: web-subarea-scope
-    if: ${{ github.event_name == 'pull_request' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.web-subarea-scope.outputs.react_fleet != 'true' && (inputs.only == '' || inputs.only == 'react-apps-check-shard') }}
+    if: ${{ github.event_name == 'pull_request' && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) || (github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.web-subarea-scope.outputs.react_fleet != 'true' && (inputs.only == '' || inputs.only == 'react-apps-check-shard') }}
     permissions:
       contents: read
       id-token: write
@@ -1137,6 +1157,9 @@ jobs:
       force_web: true
       source_ref: ${{ inputs.sha || github.sha }}
       artifact_prefix: ci-web-head-bundles
+      # Test-only bundles: a missing translation does not stop the webview shards (the strict check is pr-router's
+      # own compile preflight on the same head).
+      strings_best_effort: true
 
   react-apps-check-shard:
     needs: [web-subarea-scope, react-apps-head-bundles]
@@ -1144,8 +1167,12 @@ jobs:
     # runs this check as the ci/steps.toml step `react-apps-check` (pr-pipeline.yml's web-browser job) instead.
     # Land tier (#54886): a feat-cmux-next pull request head not handed to land skips it; the `ready-to-land`
     # label re-runs it at the same head. Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
+    # A `ready-to-land` head runs it even on the affected tier (CI_LAND_FULL_PER_PR=0): next_autoland's webview_verdict
+    # holds every landing head that routes react_apps until this suite posts a per-test verdict there, so skipping it
+    # left the land waiting on a check that never ran (cmux#58073 at 2f26f02b; Leo, relayed 2026-10-30: "Webview tests
+    # keep breaking base as fast as they get fixed. Leo wants them caught at PR time").
     # react-apps-base-check and webviews-test-durations skip with it; react-apps-check and Web status still report.
-    if: ${{ !cancelled() && needs.web-subarea-scope.result == 'success' && (github.event_name != 'pull_request' || needs.react-apps-head-bundles.result == 'success') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.web-subarea-scope.outputs.react_fleet != 'true' && (inputs.only == '' || inputs.only == 'react-apps-check-shard') }}
+    if: ${{ !cancelled() && needs.web-subarea-scope.result == 'success' && (github.event_name != 'pull_request' || needs.react-apps-head-bundles.result == 'success') && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) || (github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.web-subarea-scope.outputs.react_fleet != 'true' && (inputs.only == '' || inputs.only == 'react-apps-check-shard') }}
     # `bun test` grows memory across the suite and was SIGKILLed (exit 137) on the
     # 4 vCPU runner (run 37666132324). 16 vCPU has the memory and runs 16 files
     # and 4 dev-server files at once (run-webviews-tests.sh). These shards were the
@@ -1161,7 +1188,7 @@ jobs:
     # runner as a push does. It read linux_4 before: on 2026-11-22 its 12 shards ran 2 files at once on
     # the 4 vCPU pool for 39-71 min of tests each, about 722 runner-minutes a batch run (runs 44990794651 and
     # 44991513044), where a pull request's shards on the owned runner take 13-15 min.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_REACT_SHARD_RUNNER || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The 10-minute siblings in this workflow, plus the browser engines and the
     # browser-lane suites they run. The full suite grew to 22 min in one process.
     # Deterministic file shards keep per-file isolation. Each shard warms one
@@ -1254,7 +1281,7 @@ jobs:
           echo "shard ${{ matrix.shard }} runs no test file: $none"
           echo "none=$none" >> "$GITHUB_OUTPUT"
 
-      # A Freestyle react-class runner (CI_REACT_SHARD_RUNNER) boots from a snapshot that already
+      # A Freestyle react-class runner (when the scheduler relabels a shard there) boots from a snapshot that already
       # holds Bun's package cache, the Playwright browsers and their apt packages, and names them
       # in the runner's environment. The runner's environment is not the workflow `env` context,
       # so a shell step reads it. Anywhere else this prints warm=false and the caches restore.
@@ -1382,19 +1409,33 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-webviews-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('webviews/bun.lock') }}
 
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (inputs.sha): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        if: ${{ steps.receipt.outputs.hit != 'true' }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.receipt.outputs.hit != 'true' }}
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
 
       - name: Setup Node
         timeout-minutes: 5
         if: ${{ steps.receipt.outputs.hit != 'true' }}
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
 
       # The web bundles are build output (cx-vn5): this builds them into the
       # gitignored resource paths that the budget, React Compiler and webviews
@@ -1464,6 +1505,11 @@ jobs:
         continue-on-error: true
         env:
           RESTORED: ${{ steps.non-pr-web-bundle-cache.outputs.cache-hit == 'true' && 'web-bundles-out' || '' }}
+          # These bundles only feed this shard's webview tests and are never saved or shipped: a missing translation
+          # must not hide the webview verdict (cmux#58259 died on ~80 missing strings before any webview test ran).
+          # The strict strings verdict stays with `compile preflight / web bundle build` (pr-router, every head) and
+          # the nightly and release builds.
+          CMUX_STRINGS_BEST_EFFORT: "1"
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             if [ -n "$RESTORED" ] && [ -d "$RESTORED" ]; then
@@ -1550,6 +1596,8 @@ jobs:
             fi
             base="$RUNNER_TEMP/pr-scoped-base"
             base_run() {
+              # A re-used checkout keeps an earlier job's registration after RUNNER_TEMP is emptied.
+              git worktree prune &&
               git worktree add -q --detach "$base" HEAD^1 &&
                 ln -s "$PWD/webviews/node_modules" "$base/webviews/node_modules" &&
                 if [ -f "$base/$check" ]; then
@@ -1662,7 +1710,7 @@ jobs:
             echo "warn-only webviews checks run on the base's pushes, not on a pull request"
             exit "$status"
           fi
-          for check in check:duplicate-bindings check:design-tokens check:menu-gutters check:transcript-icons check:key-hints check:icon-scale check:layers check:type-scale check:motion-scale check:theme-slots check:look-addons check:surface-roles check:design-scale-parity check:layout-grid check:design-scale check:instrument-tokens check:status-glyphs check:system-blue check:text-focus check:toast-targets check:dialog-keys check:switch-fetches check:session-info-names check:attachment-caps check:pane-selectors check:one-material check:component-manifest; do
+          for check in check:duplicate-bindings check:design-tokens check:menu-gutters check:transcript-icons check:key-hints check:icon-scale check:layers check:type-scale check:theme-slots check:look-addons check:surface-roles check:design-scale-parity check:layout-grid check:disclosure-chevron check:system-blue check:text-focus check:toast-targets check:dialog-keys check:switch-fetches check:session-info-names check:attachment-caps check:pane-selectors check:one-material check:component-manifest; do
             bun run "$check" || echo "::warning title=webviews $check (warn-only)::see the step log"
           done
           # Format and lint apart: `vp check` stops at its first red, so a format red hid every lint finding.
@@ -1947,7 +1995,7 @@ jobs:
             : > "$CMUX_WEB_TEST_PASSED_OUT"
             before="$(cat "$PASSED_BEFORE/commit" 2> /dev/null || true)"
             if { [ "$FULL_CI" != true ] || [ "$REACT_APPS_CLASS" = sampled ] || [ "$REACT_APPS_CLASS" = fast ]; } && [ -s "$PASSED_BEFORE/files" ] && [[ "$before" =~ ^[0-9a-f]{40}$ ]] &&
-              { git cat-file -e "$before^{commit}" 2> /dev/null || timeout 60 git fetch --no-tags --depth=1 origin "$before"; }; then
+              { git cat-file -e "$before^{commit}" 2> /dev/null || timeout 60 git fetch --no-recurse-submodules --no-tags --depth=1 origin "$before"; }; then
               reach="$(python3 ../scripts/ci/webviews_affected.py --base "$before" --head HEAD)" || reach=""
               if [ -n "$reach" ]; then
                 grep -vxF -f <(printf '%s\n' "$reach") "$PASSED_BEFORE/files" > "$RUNNER_TEMP/webviews-reused" || true
@@ -1968,7 +2016,7 @@ jobs:
           overwrite: true
           path: ${{ runner.temp }}/webviews-head-results/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       # Also when a newer head cancels the run: what passed before the cancel is what that head's shard reuses
       # (webviews_test_history.py passed-before).
@@ -1985,7 +2033,7 @@ jobs:
             ${{ runner.temp }}/webviews-passed/commit
             ${{ runner.temp }}/webviews-passed/files
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       # A push's verdicts feed the base's flake history (the webviews-test-history job), which a
       # pull request's base replay reads so a test that flips by itself on the base only warns.
@@ -2004,7 +2052,7 @@ jobs:
             ${{ runner.temp }}/webviews-head-results/webviews-head-results.json
             ${{ runner.temp }}/webviews-head-results/webviews-inputs-key
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       # Every event: push runs on feat-cmux-next keep the manifest fresh for everyone.
       # Optional upkeep: an artifact-service failure or stall never fails the
@@ -2020,7 +2068,7 @@ jobs:
           overwrite: true
           path: ${{ runner.temp }}/webviews-durations-out/
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Fail on the gate checks
         if: ${{ !cancelled() }}
@@ -2140,7 +2188,7 @@ jobs:
           echo "saving $(find "$DIR" -type f | wc -l) entries, $(du -sh "$DIR" | cut -f1)"
 
       - name: Save the React Compiler transform cache
-        if: ${{ steps.transform-cache-prune.outcome == 'success' }}
+        if: ${{ github.ref == 'refs/heads/feat-cmux-next' && steps.transform-cache-prune.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 3
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -2186,7 +2234,7 @@ jobs:
       actions: read
       id-token: write
     if: ${{ !cancelled() && (needs.react-apps-base-bundles.result == 'success' || (needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.result == 'success')) && github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_REACT_SHARD_RUNNER || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     continue-on-error: true
     # A stuck early shard must not hold the base check past what its own replay costs. Over 11-20..21 (24 h feed,
     # 1,507 runs of these two shards) 615 successes had a median of 85 s and a p97 of 200 s; 811 runs ended
@@ -2251,6 +2299,8 @@ jobs:
           cp scripts/ci/run-webviews-tests.sh scripts/ci/timeout.sh scripts/ci/webviews_test_results.py scripts/ci/webviews_test_shards.py \
             scripts/ci/guards_new_reds.py scripts/ci/webviews_test_history.py scripts/ci/test_reds.py "$runner/"
           cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          # The head's Node pin: the base checked out next may predate .node-version.
+          echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
           # The head shards run only the change's affected files (empty: every file), so only those can be red there.
           only=()
           # A full-ci head whose pick ran runs the pick's files (Test webviews), so the same narrowing holds here.
@@ -2343,18 +2393,18 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-webviews-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('webviews/bun.lock') }}
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.pick.outputs.files != '0' }}
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.pick.outputs.node_version }}" || true
 
       - name: Setup Node
         timeout-minutes: 5
         if: ${{ steps.pick.outputs.files != '0' }}
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
-          node-version: "24.22.1"
+          node-version: ${{ steps.pick.outputs.node_version }}
 
       - name: Install webview dependencies
         if: ${{ steps.pick.outputs.files != '0' }}
@@ -2417,7 +2467,7 @@ jobs:
           path: ${{ runner.temp }}/base-early/out/
           if-no-files-found: ignore
           # A same-run handoff to react-apps-base-check (a failed-job re-run of it reads it again the same day).
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   # A pull request's base comparison is deliberately separate from the head
   # shards. Replaying the base's failed files requires its own install and bundle
@@ -2428,7 +2478,7 @@ jobs:
   react-apps-base-check:
     needs: [web-subarea-scope, react-apps-check-shard, react-apps-head-bundles, react-apps-base-bundles]
     if: ${{ !cancelled() && needs.react-apps-check-shard.result == 'success' && github.event_name == 'pull_request' && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_REACT_SHARD_RUNNER || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # 55: the base replay and the head re-run of up to 25 files each (13 files took about 6 minutes alone). The base's
     # replays after the first share what is left of it (the compare step's JOB_TIMEOUT_MINUTES and REPLAY_RESERVE).
     timeout-minutes: 55
@@ -2517,6 +2567,8 @@ jobs:
           # The head's font pin, kept for the base's engines: a base from before it has no such script, and the
           # comparison has to draw the same face as the head did (pin-browser-test-font.sh needs no checkout).
           cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          # The head's Node pin: the base checked out next may predate .node-version.
+          echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
           git checkout -q --detach HEAD^1
           if failed="$(python3 scripts/ci/webviews_test_results.py --failed-files "$RUNNER_TEMP/head-results/webviews-head-results.json")"; then
             reds="$(printf '%s' "$failed" | grep -c . || true)"
@@ -2682,17 +2734,17 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-webviews-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('webviews/bun.lock') }}
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.head.outputs.reds != '0' }}
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.head.outputs.node_version }}" || true
 
       - name: Setup Node
         if: ${{ steps.head.outputs.reds != '0' }}
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
-          node-version: "24.22.1"
+          node-version: ${{ steps.head.outputs.node_version }}
 
       - name: Install webview dependencies
         if: ${{ steps.head.outputs.reds != '0' && steps.history.outputs.replay != '0' }}
@@ -2746,7 +2798,13 @@ jobs:
           JOB_TIMEOUT_MINUTES: "55"
           REPLAY_RESERVE: "1700"
           CMUX_NEXT_STYLE_GUARDS: warn
-          CMUX_WEB_TEST_JOBS: "1"
+          # At the head shards' widths, as react-apps-base-early replays (whose verdicts this job already takes): one
+          # file at a time, 34 head-red files (33 of them dev server files) could not finish inside the 55 minutes on a
+          # cold runner (cmux#65070, job 141117153828: 0 of 34 replayed, cancelled with no verdict). A smaller runner
+          # runs them at its share (CMUX_WEB_TEST_SIZED_FOR_VCPU).
+          CMUX_WEB_TEST_JOBS: "8"
+          CMUX_WEB_TEST_DEV_JOBS: "4"
+          CMUX_WEB_TEST_SIZED_FOR_VCPU: "16"
           CMUX_WEB_TEST_RETRIES: "0"
         run: |
           files="$RUNNER_TEMP/base-files"
@@ -2768,7 +2826,7 @@ jobs:
             printf '{}\n' > "$BASE_RESULTS"
           else
             # The first replay ends where the replays after it must (the job's timeout less REPLAY_RESERVE, counted
-            # from the job clock): it runs one file at a time, and a head with many reds ran it into the 55 minutes
+            # from the job clock): a head with many reds ran it into the 55 minutes
             # with no verdict (job 137225088381: 200 head reds, 152 files replayed, cancelled at file 120). A file it
             # did not reach has no base result: mark-unreached makes those files' reds "base result unavailable"
             # (deferred to the merge gate, the step fails), never the change's and never excused.
@@ -2891,7 +2949,7 @@ jobs:
         with:
           name: ${{ steps.history.outputs.shared }}
           path: ${{ runner.temp }}/base-share/history.json
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           if-no-files-found: ignore
 
       # A red the base replay passed is re-run once, alone, on the head before it is charged to the
@@ -3217,7 +3275,7 @@ jobs:
           overwrite: true
           path: ${{ runner.temp }}/webviews-test-history/history.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # The same history in the Actions cache, which a pull request's web-subarea-scope restores with no REST
       # request. Keyed by the history's own hash, not the run (tests/test_ci_no_run_scoped_cache_keys.py): one fixed

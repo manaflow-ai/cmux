@@ -15,7 +15,8 @@
     "ConversationPart": "ConversationPart",
     "ConversationReactionKind": "ConversationReactionKind",
     "NameSource": "WorkspaceNameSource",
-    "SplitDirection": "SplitDirection"
+    "SplitDirection": "SplitDirection",
+    "ViewAttachmentOutcome": "LeaseOutcome"
   },
   "families": {
     "Agents": {
@@ -192,6 +193,24 @@
             }
           },
           "response": "hand-written"
+        },
+        "record-notification-delivery": {
+          "name": "RecordNotificationDeliveryRequest",
+          "doc": [
+            "`record-notification-delivery {notification, desktop, reason?}`: what the app did with a notice's banner",
+            "(`shown` or `suppressed`, and why), which `list-notifications` returns as the row's `delivery`."
+          ],
+          "order": [
+            "notification",
+            "desktop",
+            "reason"
+          ],
+          "fields": {
+            "notification": {
+              "type": "NotificationID"
+            }
+          },
+          "response": "JSONValue"
         }
       },
       "objects": {
@@ -1482,7 +1501,32 @@
               "type": "DaemonGeneration"
             }
           },
-          "response": "hand-written"
+          "response": "generate",
+          "response_order": [
+            "accepted",
+            "pid",
+            "generation",
+            "ended_terminals"
+          ],
+          "response_fields": {
+            "accepted": {
+              "type": "Bool",
+              "optional": true
+            },
+            "pid": {
+              "type": "Int32",
+              "optional": true
+            },
+            "generation": {
+              "type": "DaemonGeneration",
+              "optional": true
+            },
+            "ended_terminals": {
+              "doc": [
+                "Terminals ended before the handoff (`end_terminals`)."
+              ]
+            }
+          }
         },
         "set-default-colors": {
           "name": "SetDefaultColorsRequest",
@@ -1559,7 +1603,23 @@
         },
         "remote-host-app": {
           "name": "RemoteHostAppRequest",
-          "response": "hand-written"
+          "response": "generate",
+          "response_order": [
+            "socket",
+            "secret",
+            "host_pid"
+          ],
+          "response_fields": {
+            "secret": {
+              "doc": [
+                "The app socket's secret for this app's own process. Never log or store it."
+              ]
+            },
+            "host_pid": {
+              "name": "hostPID",
+              "type": "Int32"
+            }
+          }
         },
         "subscribe": {
           "name": "SubscribeRequest",
@@ -1610,6 +1670,120 @@
             "approve"
           ],
           "response": "hand-written"
+        },
+        "set-personal-terminal": {
+          "name": "SetPersonalTerminalRequest",
+          "doc": [
+            "`set-personal-terminal` (`personal-terminals-v1`): sets or (nil `theme`) clears one terminal's own theme;",
+            "`theme` always encodes, JSON null clears."
+          ],
+          "order": [
+            "session_id",
+            "terminal_key",
+            "theme"
+          ],
+          "fields": {
+            "theme": {
+              "encode": "always"
+            }
+          },
+          "response": "EmptyResponse"
+        },
+        "browser-host-provider": {
+          "name": "BrowserHostProviderRequest",
+          "doc": [
+            "`browser-host-provider` (`browser-host-provider-v1`): the provider credentials of the",
+            "daemon's browser host. The daemon answers only the verified app connection (role `main`",
+            "plus a proof); the secret must never be logged or stored."
+          ],
+          "allow_unadvertised_capability": "browser-host-provider-v1",
+          "response": "BrowserHostProviderResult"
+        },
+        "chief-inspect": {
+          "name": "ChiefInspectRequest",
+          "doc": [
+            "`chief-inspect` (cmux-tui `server/chief_inspect.rs`, `chief-inspect-v1`):",
+            "the Chief memory inspector's read-only API, which the brain's daemon",
+            "forwards to the brain host's tools socket. The daemon answers only the",
+            "owner's trusted connection (a local client, or the link's owner_session",
+            "splice); everything else is refused with `origin.forbidden`."
+          ],
+          "allow_unadvertised_capability": "chief-inspect-v1",
+          "order": [
+            "path",
+            "query"
+          ],
+          "initializer": {
+            "explicit": [
+              "query"
+            ]
+          },
+          "fields": {
+            "path": {
+              "doc": [
+                "One of the `/api/...` paths."
+              ]
+            },
+            "query": {
+              "type": "[String: String]",
+              "optional": false,
+              "encode": "always"
+            }
+          },
+          "response": "ChiefInspectResult"
+        }
+      },
+      "objects": {
+        "BrowserHostProviderResult": {
+          "result": "browser-host-provider",
+          "doc": [
+            "`browser-host-provider` data: the provider credentials of the daemon's browser host. The secret must never be logged or stored."
+          ],
+          "order": [
+            "socket",
+            "secret",
+            "host_pid",
+            "listener_pid"
+          ],
+          "fields": {
+            "socket": {
+              "doc": [
+                "The provider socket (`browser-host-provider.sock`)."
+              ]
+            },
+            "secret": {
+              "doc": [
+                "The host launch's provider secret."
+              ]
+            },
+            "host_pid": {
+              "name": "hostPID",
+              "type": "Int32",
+              "doc": [
+                "The host process."
+              ]
+            },
+            "listener_pid": {
+              "name": "listenerPID",
+              "type": "Int32",
+              "optional": true,
+              "doc": [
+                "The process that holds the listening socket (the daemon under socket activation);",
+                "absent from older daemons. Send the secret only to a peer that is one of the two."
+              ]
+            }
+          }
+        },
+        "ChiefInspectResult": {
+          "result": "chief-inspect",
+          "doc": [
+            "The brain's answer: an HTTP-like status, its JSON body or its reason."
+          ],
+          "order": [
+            "status",
+            "body",
+            "error"
+          ]
         }
       }
     },
@@ -2051,7 +2225,7 @@
       }
     },
     "Tabs": {
-      "$comment": "Hand-written still: set-terminal-keep, set-terminal-tail-pin, terminal-last-command and terminal-resume-command (an enum target), create-terminal {detached} (constant fields), new-frontend-browser-tab, new-remote-terminal-tab and terminal-resources (their inits do work), process-info (a failable init), SetFrontendBrowserTabProfileRequest (a second type for update-frontend-browser-tab).",
+      "$comment": "Hand-written still, with the emitter feature each needs: create-terminal {detached} (constant fields), new-frontend-browser-tab (a bound TabPlace wire type and the owner and transaction fields), terminal-resources (a request-level custom init that filters its arguments, and a private(set) field), SetFrontendBrowserTabProfileRequest (a deliberate second type for update-frontend-browser-tab, beside the generated UpdateFrontendBrowserTabRequest).",
       "requests": {
         "close-surface": {
           "name": "CloseTabRequest",
@@ -2274,6 +2448,181 @@
             }
           },
           "response": "CloseTabsResult"
+        },
+        "process-info": {
+          "name": "TerminalProcessInfoRequest",
+          "doc": [
+            "`process-info {surface}`: the PTY's child and its foreground process.",
+            "Used to ask before closing a workspace whose terminals run something."
+          ],
+          "order": [
+            "surface"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            }
+          },
+          "response": "hand-written"
+        },
+        "new-remote-terminal-tab": {
+          "name": "NewRemoteTerminalTabRequest",
+          "doc": [
+            "`new-remote-terminal-tab`: a remote-terminal tab in `pane` (default: the",
+            "active pane of the active workspace)."
+          ],
+          "order": [
+            "session_id",
+            "terminal_id",
+            "session_name",
+            "pane",
+            "title",
+            "cols",
+            "rows"
+          ],
+          "fields": {
+            "terminal_id": {
+              "type": "TerminalID"
+            },
+            "cols": {
+              "type": "Int"
+            },
+            "rows": {
+              "type": "Int"
+            }
+          },
+          "response": "hand-written"
+        },
+        "set-terminal-keep": {
+          "name": "SetTerminalKeepRequest",
+          "doc": [
+            "Marks one hosted terminal kept (`keep: true`) or reapable",
+            "(`terminal-reap-v1`). A kept terminal outlives its last tab; an unkept",
+            "one ends after the daemon's reap grace period (default 30 s) with no tab.",
+            "Name it by `surface` (a PTY tab showing it) or `terminal_id` (host id or",
+            "public `term_` id), exactly one."
+          ],
+          "order": [
+            "target",
+            "keep"
+          ],
+          "one_of": {
+            "cases": {
+              "surface": {},
+              "terminal_id": {
+                "case": "terminal",
+                "type": "TerminalID"
+              }
+            }
+          },
+          "initializer": {
+            "labels": {
+              "target": "_"
+            }
+          },
+          "response": "SetTerminalKeepResult"
+        },
+        "set-terminal-tail-pin": {
+          "name": "SetTerminalTailPinRequest",
+          "doc": [
+            "Pins (`pinned: true`) or unpins one hosted terminal's last output line under its workspace in",
+            "the sidebar (`terminal-tail-pin-v1`, Show Last Line in Sidebar). Name it by `surface` (a PTY",
+            "tab showing it) or `terminal` (its public `term_` id), exactly one; a pinned terminal with no",
+            "tab left still unpins by its id."
+          ],
+          "order": [
+            "target",
+            "pinned"
+          ],
+          "one_of": {
+            "cases": {
+              "surface": {},
+              "terminal": {
+                "type": "ResourceID"
+              }
+            }
+          },
+          "initializer": {
+            "labels": {
+              "target": "_"
+            }
+          },
+          "response": "SetTerminalTailPinResult"
+        },
+        "terminal-last-command": {
+          "name": "TerminalLastCommandRequest",
+          "doc": [
+            "Reads the newest command the shell of one live terminal finished",
+            "(`terminal-last-command`, `terminal-last-command-v1`), for Run Last",
+            "Command Again. Name the terminal by `surface` (a PTY tab showing it) or",
+            "`terminal_id` (host id or public `term_` id)."
+          ],
+          "order": [
+            "target"
+          ],
+          "one_of": {
+            "same_as": "set-terminal-keep",
+            "cases": {
+              "surface": {},
+              "terminal_id": {
+                "case": "terminal",
+                "type": "TerminalID"
+              }
+            },
+            "doc": [
+              "The terminal, by PTY surface or terminal id."
+            ]
+          },
+          "initializer": {
+            "labels": {
+              "target": "_"
+            }
+          },
+          "response": "TerminalLastCommandResult"
+        },
+        "terminal-resume-command": {
+          "name": "TerminalResumeCommandRequest",
+          "doc": [
+            "Reads, sets or clears the resume command of one hosted terminal",
+            "(`terminal-resume-command`, `resume-command`): the line a person chose",
+            "for it, typed on the new prompt without a newline when the daemon",
+            "respawns the terminal. Name the terminal by `surface` (a PTY tab showing",
+            "it) or `terminal_id` (host id or public `term_` id)."
+          ],
+          "order": [
+            "target",
+            "command"
+          ],
+          "one_of": {
+            "same_as": "set-terminal-keep",
+            "cases": {
+              "surface": {},
+              "terminal_id": {
+                "case": "terminal",
+                "type": "TerminalID"
+              }
+            },
+            "doc": [
+              "The terminal, by PTY surface or terminal id."
+            ]
+          },
+          "fields": {
+            "command": {
+              "name": "change",
+              "update": true,
+              "doc": [
+                "What the request does to the stored command: `.unchanged` (absent) only reads it,",
+                "`.set` stores the line (the daemon trims it and refuses an empty or multi-line one),",
+                "`.clear` (null) removes it."
+              ]
+            }
+          },
+          "initializer": {
+            "labels": {
+              "target": "_"
+            }
+          },
+          "response": "TerminalResumeCommandResult"
         }
       },
       "enums": {
@@ -2282,10 +2631,232 @@
             "Why tabs or a workspace close (`close-reason-v1`); `.sessionEnd` keeps them out of closed history."
           ]
         }
+      },
+      "objects": {
+        "SetTerminalKeepResult": {
+          "result": "set-terminal-keep",
+          "doc": [
+            "`set-terminal-keep` data."
+          ],
+          "order": [
+            "terminal_id",
+            "keep",
+            "terminal_resource_id"
+          ],
+          "fields": {
+            "terminal_id": {
+              "type": "TerminalID"
+            },
+            "terminal_resource_id": {
+              "type": "ResourceID",
+              "doc": [
+                "The terminal's public id (`term_…`, a separate random id), which",
+                "`attach-identity-v1` resolves."
+              ]
+            }
+          }
+        },
+        "SetTerminalTailPinResult": {
+          "result": "set-terminal-tail-pin",
+          "doc": [
+            "`set-terminal-tail-pin` data."
+          ],
+          "order": [
+            "terminal",
+            "pinned"
+          ],
+          "fields": {
+            "terminal": {
+              "doc": [
+                "The terminal's public id (`term_…`)."
+              ]
+            }
+          }
+        },
+        "TerminalLastCommandResult": {
+          "result": "terminal-last-command",
+          "doc": [
+            "`terminal-last-command` data: the terminal and its last command, if any."
+          ],
+          "order": [
+            "terminal_id",
+            "last_command"
+          ],
+          "fields": {
+            "terminal_id": {
+              "type": "TerminalID",
+              "doc": [
+                "The terminal's host id."
+              ]
+            },
+            "last_command": {
+              "doc": [
+                "The newest finished command; nil while recording is off, for an",
+                "incognito terminal and before the shell finished a command."
+              ]
+            }
+          }
+        },
+        "TerminalLastCommand": {
+          "type": "TerminalLastCommand",
+          "doc": [
+            "One finished command line."
+          ],
+          "order": [
+            "command",
+            "exit_code",
+            "started_at_ms",
+            "ended_at_ms"
+          ],
+          "fields": {
+            "exit_code": {
+              "doc": [
+                "Its exit status; nil when the shell reported none."
+              ]
+            },
+            "started_at_ms": {
+              "doc": [
+                "When it started, Unix epoch milliseconds as a decimal string."
+              ]
+            },
+            "ended_at_ms": {
+              "doc": [
+                "When it ended, Unix epoch milliseconds as a decimal string."
+              ]
+            },
+            "command": {
+              "doc": [
+                "The command line as the shell submitted it."
+              ]
+            }
+          }
+        },
+        "TerminalResumeCommandResult": {
+          "result": "terminal-resume-command",
+          "doc": [
+            "`terminal-resume-command` data: the stored resume command after the request."
+          ],
+          "order": [
+            "terminal_id",
+            "command"
+          ],
+          "fields": {
+            "terminal_id": {
+              "type": "TerminalID",
+              "doc": [
+                "The terminal's host id."
+              ]
+            },
+            "command": {
+              "doc": [
+                "The stored command, nil when none is set."
+              ]
+            }
+          }
+        },
+        "TerminalResourceProcess": {
+          "type": "TerminalResourceProcess",
+          "doc": [
+            "One process in a `terminal-resources` tree, or the terminal host."
+          ],
+          "order": [
+            "pid",
+            "ppid",
+            "name",
+            "cpu_ns",
+            "memory_bytes"
+          ],
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            },
+            "ppid": {
+              "type": "Int32",
+              "optional": true
+            },
+            "name": {
+              "optional": true
+            },
+            "cpu_ns": {
+              "name": "cpuNanos",
+              "doc": [
+                "Cumulative user plus system CPU time."
+              ]
+            },
+            "memory_bytes": {
+              "doc": [
+                "Physical footprint on macOS, resident memory on Linux."
+              ]
+            }
+          }
+        },
+        "TerminalResources": {
+          "type": "TerminalResources",
+          "doc": [
+            "One terminal's process tree in `terminal-resources` data."
+          ],
+          "omit": [
+            "terminal_id"
+          ],
+          "order": [
+            "surface",
+            "pid",
+            "host",
+            "processes",
+            "truncated"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "pid": {
+              "type": "Int32"
+            },
+            "host": {
+              "type": "TerminalResourceProcess",
+              "doc": [
+                "The `__terminal-host` process that owns the PTY; nil for PTYs",
+                "inside the daemon."
+              ]
+            },
+            "processes": {
+              "default": "[]"
+            },
+            "truncated": {
+              "default": "false"
+            }
+          }
+        },
+        "TerminalResourcesResult": {
+          "result": "terminal-resources",
+          "doc": [
+            "`terminal-resources` data."
+          ],
+          "order": [
+            "sampled_at_ns",
+            "terminals",
+            "missing"
+          ],
+          "fields": {
+            "sampled_at_ns": {
+              "name": "sampledAtNanos",
+              "doc": [
+                "Monotonic nanoseconds on the daemon host's clock."
+              ]
+            },
+            "terminals": {
+              "default": "[]"
+            },
+            "missing": {
+              "type": "[SurfaceID]",
+              "default": "[]"
+            }
+          }
+        }
       }
     },
     "TerminalIO": {
-      "$comment": "Hand-written still: set-attach-visibility, clear-history, the clipboard subscribe and reply, cancel-creating-input, release-attached-view-size, set-size-counts, detach-attached-view, resize-attached-view and snapshot (the schema adds a capability the app lacks); set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work); terminal-find (the schema adds max_matches and page_rows).",
+      "$comment": "Hand-written still: the clipboard subscribe and reply; set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work).",
       "enums": {},
       "requests": {
         "send-key": {
@@ -2404,11 +2975,242 @@
             }
           },
           "response": "hand-written"
+        },
+        "terminal-find": {
+          "name": "TerminalFindRequest",
+          "doc": [
+            "`terminal-find`: one page of Cmd-F matches over a PTY surface's whole retained history, newest",
+            "first (cmux-tui `spec/commands.md`). The daemon matches and pages; a client asks for the next",
+            "page with the previous `nextBefore` and `epoch`. A daemon without the command answers",
+            "\"unknown variant\", which the caller treats as no history search."
+          ],
+          "order": [
+            "surface",
+            "query",
+            "case_sensitive",
+            "whole_word",
+            "regex",
+            "before",
+            "epoch",
+            "page_rows",
+            "max_matches"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "case_sensitive": {
+              "optional": false,
+              "default": "false",
+              "encode": "always"
+            },
+            "whole_word": {
+              "optional": false,
+              "default": "false",
+              "encode": "always"
+            },
+            "regex": {
+              "optional": false,
+              "default": "false",
+              "encode": "always"
+            }
+          },
+          "response": "hand-written"
+        },
+        "offer-link-to-phone": {
+          "name": "OfferLinkToPhoneRequest",
+          "doc": [
+            "`offer-link-to-phone`: a program in terminal `terminalID` asked a browser for `url`",
+            "(`browser.open_link`). The daemon owns the terminals and the phone's connections, so it",
+            "decides: when a phone drives the terminal (its last key came from that phone, recently) and",
+            "the address is public, the phone gets the link and opens it, and `Response.offered` is",
+            "true; the app then opens nothing. Otherwise it is false and the app opens the link as before.",
+            "A daemon older than this command answers with an error: the app opens it as before too."
+          ],
+          "order": [
+            "terminal_id",
+            "url"
+          ],
+          "response": "generate"
+        },
+        "set-attach-visibility": {
+          "name": "SetAttachVisibilityRequest",
+          "allow_unadvertised_capability": "attach-visibility-v1",
+          "doc": [
+            "`set-attach-visibility` (`attach-visibility-v1`): this connection's snapshot attach of `surface` shows the terminal",
+            "or not. A hidden viewer gets its output once per wall-clock second (all hidden viewers on the same second), at once",
+            "when shown again (SWITCH FRAMES SF-5: each hidden busy terminal woke the app per output frame).",
+            "The app sent it before the daemon advertised the capability; it stays ungated."
+          ],
+          "order": [
+            "surface",
+            "visible"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            }
+          },
+          "response": "generate"
+        },
+        "cancel-creating-input": {
+          "name": "CancelCreatingInputRequest",
+          "allow_unadvertised_capability": "creating-input-cancel-v1",
+          "doc": [
+            "The person closed the pane of a terminal this connection is still creating",
+            "(`creating-input-cancel-v1`): the daemon drops the input this connection queued for it with no",
+            "give-back, writes none of it to the new terminal, and refuses later input by this id until the",
+            "creation ends and for a short time after. The creation itself goes on; its close is a",
+            "separate request. Only the connection that asked for the terminal can cancel. It stays ungated, as before."
+          ],
+          "fields": {
+            "terminal_id": {
+              "name": "terminalID"
+            }
+          },
+          "response": "generate"
+        },
+        "clear-history": {
+          "name": "ClearHistoryRequest",
+          "allow_unadvertised_capability": "clear-history-v1",
+          "doc": [
+            "`clear-history`: Cmd-K (Clear Screen and Scrollback) in the daemon, which owns the terminal",
+            "state. The daemon erases the primary screen's rows before the shell prompt and the retained",
+            "history, and every attached view gets the same erase; an alternate-screen program is left",
+            "untouched, or gets `fallbackKey` encoded with the terminal's own keyboard modes. It fails",
+            "without a change when it cannot restore the cursor exactly, and with",
+            "``fallbackUnrepresentable`` when the program's keyboard mode has no encoding for the key. Ungated, as before."
+          ],
+          "order": [
+            "surface",
+            "fallback_key"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "fallback_key": {
+              "type": "DaemonKeyInput"
+            }
+          },
+          "response": "EmptyResponse"
+        },
+        "release-attached-view-size": {
+          "name": "ReleaseAttachedViewSizeRequest",
+          "allow_unadvertised_capability": "view-attachment-lease-v1",
+          "order": [
+            "surface",
+            "lease"
+          ],
+          "omit": [
+            "view"
+          ],
+          "response": "generate"
+        },
+        "set-size-counts": {
+          "name": "SetSizeCountsRequest",
+          "allow_unadvertised_capability": "shared-sizing-v1",
+          "doc": [
+            "Sets (`false`) or clears (`nil`) the counts-toward-size override of the caller's leased view",
+            "(`shared-sizing-v1`); the lease, stream and viewport stay."
+          ],
+          "order": [
+            "surface",
+            "lease",
+            "counts"
+          ],
+          "omit": [
+            "client",
+            "view",
+            "participant"
+          ],
+          "response": "generate"
+        },
+        "detach-attached-view": {
+          "name": "DetachAttachedViewRequest",
+          "allow_unadvertised_capability": "view-attachment-detach-v1",
+          "order": [
+            "surface",
+            "lease"
+          ],
+          "omit": [
+            "view"
+          ],
+          "response": "generate"
+        },
+        "resize-attached-view": {
+          "name": "ResizeAttachedViewRequest",
+          "allow_unadvertised_capability": "view-attachment-lease-v1",
+          "order": [
+            "surface",
+            "lease",
+            "cols",
+            "rows"
+          ],
+          "omit": [
+            "view",
+            "identity"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "cols": {
+              "type": "Int"
+            },
+            "rows": {
+              "type": "Int"
+            }
+          },
+          "response": "hand-written"
+        },
+        "snapshot-request": {
+          "name": "SnapshotRequestRequest",
+          "allow_unadvertised_capability": "terminal-snapshot-v1",
+          "doc": [
+            "One READY + history on the caller's snapshot attach of `surface`",
+            "(`terminal-snapshot-v1`). Fire-and-forget from the view."
+          ],
+          "order": [
+            "surface",
+            "reason"
+          ],
+          "omit": [
+            "have",
+            "request_id"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "reason": {
+              "type": "SnapshotRequestReason"
+            }
+          },
+          "response": "EmptyResponse"
+        }
+      },
+      "objects": {
+        "TerminalClipboardReplyResult": {
+          "result": "terminal-clipboard-reply",
+          "doc": [
+            "`terminal-clipboard-reply` data."
+          ],
+          "order": [
+            "accepted",
+            "granted"
+          ]
+        },
+        "TerminalClipboardSubscribeResult": {
+          "result": "terminal-clipboard-subscribe",
+          "doc": [
+            "`terminal-clipboard-subscribe` data."
+          ]
         }
       }
     },
     "Workspace": {
-      "$comment": "Hand-written still: create (the schema gates it on workspace-registry-v1, which the app does not check before sending), put-blob (its init base64-encodes).",
+      "$comment": "Hand-written still: create (the schema gates it on workspace-registry-v1, which the app does not check before sending). put-blob is generated; its Data init base64-encodes in an extension.",
       "enums": {},
       "requests": {
         "get-blob": {
@@ -2498,6 +3300,18 @@
           },
           "response": "WorkspaceMetadataResult"
         },
+        "put-blob": {
+          "name": "PutBlobRequest",
+          "doc": [
+            "`put-blob`: `data` is the asset's bytes in standard base64 (`init(mediaType:data:)` over `Data` encodes it)."
+          ],
+          "order": [
+            "media_type",
+            "data"
+          ],
+          "fields": {},
+          "response": "IconAssetBlob"
+        },
         "close-workspace": {
           "name": "CloseWorkspaceRequest",
           "workspace_ref": true,
@@ -2560,6 +3374,48 @@
             },
             "release": {
               "encode": "if_true"
+            }
+          },
+          "response": "WorkspaceMutationResult"
+        },
+        "create-workspace": {
+          "name": "CreateWorkspaceRequest",
+          "doc": [
+            "`create-workspace`: a new workspace, named `name` or by the daemon. The schema gates it on",
+            "`workspace-registry-v1`, which the app never checked before sending."
+          ],
+          "allow_unadvertised_capability": "workspace-registry-v1",
+          "mutation": true,
+          "order": [
+            "name",
+            "key",
+            "first_tab",
+            "name_source",
+            "mutation"
+          ],
+          "initializer": {
+            "explicit": [
+              "mutation"
+            ]
+          },
+          "fields": {
+            "key": {
+              "type": "WorkspaceKey"
+            },
+            "first_tab": {
+              "type": "WorkspaceFirstBrowserTab",
+              "doc": [
+                "`workspace-first-tab-v1`: the workspace's first tab, made by this request; the reply names it",
+                "(``WorkspaceMutationResult/firstTab``). Send it only to a daemon that serves the capability."
+              ]
+            },
+            "name_source": {
+              "with": "name",
+              "doc": [
+                "`.user`: `name` is exactly what the caller asked for (`agents chat new --name`, `agent open --name`), so the",
+                "daemon pins it like a rename and no automatic name or chat title replaces it (#56422). Nil: a starting name",
+                "(Cmd-N's `workspace-N`, a moved tab's name), the automatic namer's. A daemon without it ignores the field."
+              ]
             }
           },
           "response": "WorkspaceMutationResult"
@@ -2811,6 +3667,228 @@
         }
       }
     },
+    "CloudConversations": {
+      "requests": {
+        "cloud-conversation-history": {
+          "name": "CloudConversationHistoryRequest",
+          "doc": [
+            "`cloud-conversation-history`: up to `limit` (1...200) messages before `beforeSeq`, ascending."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "order": [
+            "conversation",
+            "before_seq",
+            "limit"
+          ],
+          "fields": {
+            "limit": {
+              "type": "Int",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 200,
+                "constant": "maxLimit"
+              }
+            }
+          },
+          "response": "CloudConversationHistory"
+        },
+        "cloud-conversation-live": {
+          "name": "CloudConversationLiveRequest",
+          "doc": [
+            "`cloud-conversation-live {conversation}` (`cloud-chief-live-v1`): asks a",
+            "subscribed Cloud conversation's owner for its `run.live` snapshot; the",
+            "answer comes later as a `cloud-conversation-live` event."
+          ],
+          "response": "EmptyResponse"
+        },
+        "cloud-conversation-run": {
+          "name": "CloudConversationRunRequest",
+          "doc": [
+            "`cloud-conversation-run {conversation, agent, run}` (`cloud-conversation-runs-v1`): a Cloud Chief's run."
+          ],
+          "order": [
+            "conversation",
+            "agent",
+            "run",
+            "after_seq"
+          ],
+          "response": "ConversationRunRows"
+        },
+        "cloud-conversation-snapshot": {
+          "name": "CloudConversationSnapshotRequest",
+          "doc": [
+            "`cloud-conversation-snapshot`: the head and the newest `tail` (1...50) messages."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "order": [
+            "conversation",
+            "tail"
+          ],
+          "fields": {
+            "tail": {
+              "type": "Int",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 50,
+                "constant": "maxTail"
+              }
+            }
+          },
+          "response": "CloudConversationSnapshot"
+        },
+        "cloud-conversation-subscribe": {
+          "name": "CloudConversationSubscribeRequest",
+          "doc": [
+            "`cloud-conversation-subscribe`: at most 64 per daemon (`too_many_subscriptions`)."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "response": "CloudSubscription"
+        },
+        "cloud-conversation-thread": {
+          "name": "CloudConversationThreadRequest",
+          "doc": [
+            "`cloud-conversation-thread`: ConversationDO's `conversation.thread` read",
+            "through the proxy (cx-59n8.6), up to `limit` (1...200) replies after `afterSeq`."
+          ],
+          "order": [
+            "conversation",
+            "root",
+            "after_seq",
+            "limit"
+          ],
+          "fields": {
+            "after_seq": {
+              "optional": false,
+              "encode": "always"
+            },
+            "limit": {
+              "type": "Int",
+              "optional": false,
+              "encode": "always",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 200,
+                "constant": "maxLimit"
+              }
+            }
+          },
+          "response": "ConversationThread"
+        },
+        "cloud-conversation-typing": {
+          "name": "CloudConversationTypingRequest",
+          "response": "EmptyResponse",
+          "order": [
+            "conversation",
+            "on"
+          ],
+          "doc": [
+            "`cloud-conversation-typing {conversation, on}` (`cloud-conversation-typing-v1`): the person is",
+            "typing (`on`) or stopped in a subscribed Cloud conversation. The daemon sends the owner's",
+            "ephemeral typing frame on the conversation's shared socket; nothing is stored. A conversation",
+            "no client subscribes is refused `not_subscribed`."
+          ]
+        },
+        "cloud-conversation-unsubscribe": {
+          "name": "CloudConversationUnsubscribeRequest",
+          "doc": [
+            "`cloud-conversation-unsubscribe`."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "response": "EmptyResponse"
+        },
+        "cloud-inbox-list": {
+          "name": "CloudInboxListRequest",
+          "doc": [
+            "`cloud-inbox-list`: one page of the account inbox (UserDO `inbox.list`), `limit` entries from",
+            "`cursor` (the `nextCursor` of the page before; nil: the first page)."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "order": [
+            "limit",
+            "include_archived",
+            "cursor"
+          ],
+          "fields": {
+            "limit": {
+              "type": "Int",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 200,
+                "constant": "maxLimit"
+              }
+            }
+          },
+          "response": "CloudInboxList"
+        },
+        "cloud-inbox-subscribe": {
+          "name": "CloudInboxSubscribeRequest",
+          "doc": [
+            "`cloud-inbox-subscribe`: the daemon's shared inbox socket for this connection."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "response": "CloudSubscription"
+        },
+        "cloud-inbox-unsubscribe": {
+          "name": "CloudInboxUnsubscribeRequest",
+          "doc": [
+            "`cloud-inbox-unsubscribe`."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "response": "EmptyResponse"
+        },
+        "cloud-selfhost-info": {
+          "name": "CloudSelfHostInfoRequest",
+          "response": "CloudSelfHostInfo",
+          "doc": [
+            "`cloud-selfhost-info` (`cloud-selfhost-v1`): who the self-hosted server",
+            "the lease names says the person is (`GET /v1/selfhost/info`, asked by the",
+            "daemon without a token). Refused (`not_selfhost`) under a bearer lease."
+          ]
+        },
+        "cloud-conversation-op": {
+          "name": "CloudConversationOpRequest",
+          "doc": [
+            "`cloud-conversation-op`: one typed op, forwarded with the client's key",
+            "and origin. A retry with the same key answers `replayed: true`."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "order": [
+            "conversation",
+            "idempotency_key",
+            "origin",
+            "op"
+          ],
+          "initializer": {
+            "explicit": [
+              "conversation"
+            ]
+          },
+          "fields": {
+            "conversation": {
+              "doc": [
+                "Required, except for `dm.open` and `conversation.create`, which must not carry it."
+              ]
+            },
+            "idempotency_key": {
+              "doc": [
+                "1...256 characters, sent unchanged."
+              ]
+            },
+            "origin": {
+              "default": "\"user\"",
+              "doc": [
+                "`user|cli|mcp|script|remote`; absent is `cli`."
+              ]
+            },
+            "op": {
+              "type": "CloudConversationOp",
+              "optional": false
+            }
+          },
+          "response": "CloudConversationOpResult"
+        }
+      }
+    },
     "Conversations": {
       "requests": {
         "conversation-agent-token": {
@@ -2855,6 +3933,27 @@
           },
           "response": "ConversationCreated"
         },
+        "conversation-history": {
+          "name": "ConversationHistoryRequest",
+          "doc": [
+            "`conversation-history`: up to `limit` (1...500) messages before `beforeSeq`, ascending."
+          ],
+          "order": [
+            "conversation",
+            "before_seq",
+            "limit"
+          ],
+          "fields": {
+            "limit": {
+              "type": "Int",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 500
+              }
+            }
+          },
+          "response": "ConversationHistory"
+        },
         "conversation-link-resolve": {
           "name": "ConversationLinkResolveRequest",
           "doc": [
@@ -2879,13 +3978,28 @@
           ],
           "response": "ChiefLiveFrame"
         },
+        "conversation-run": {
+          "name": "ConversationRunRequest",
+          "doc": [
+            "`conversation-run {conversation, run}` (`conversation-runs-v1`): every step of a local run."
+          ],
+          "order": [
+            "conversation",
+            "run",
+            "after_rev"
+          ],
+          "omit": [
+            "limit"
+          ],
+          "response": "ConversationRunRows"
+        },
         "conversation-search": {
           "name": "ConversationSearchRequest",
           "doc": [
             "`conversation-search` (`conversation-search-v1`): Home-only search over the",
             "text of the caller's conversations, newest first (the shared read model)."
           ],
-          "response": "hand-written",
+          "response": "generate",
           "order": [
             "query",
             "limit"
@@ -2895,6 +4009,55 @@
               "type": "Int"
             }
           }
+        },
+        "conversation-snapshot": {
+          "name": "ConversationSnapshotRequest",
+          "doc": [
+            "`conversation-snapshot`: the head and the newest `tail` messages (1...500)."
+          ],
+          "order": [
+            "conversation",
+            "tail"
+          ],
+          "fields": {
+            "tail": {
+              "type": "Int",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 500
+              }
+            }
+          },
+          "response": "ConversationSnapshot"
+        },
+        "conversation-thread": {
+          "name": "ConversationThreadRequest",
+          "doc": [
+            "`conversation-thread`: the root and up to `limit` (1...500) replies after `afterSeq`."
+          ],
+          "order": [
+            "conversation",
+            "root",
+            "after_seq",
+            "limit"
+          ],
+          "fields": {
+            "after_seq": {
+              "optional": false,
+              "encode": "always"
+            },
+            "limit": {
+              "type": "Int",
+              "optional": false,
+              "encode": "always",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 500,
+                "constant": "maxLimit"
+              }
+            }
+          },
+          "response": "ConversationThread"
         },
         "conversation-typing": {
           "name": "ConversationTypingRequest",
@@ -2907,6 +4070,229 @@
             "on"
           ],
           "response": "EmptyResponse"
+        },
+        "conversation-op": {
+          "name": "ConversationOpRequest",
+          "doc": [
+            "`conversation-op` (`local-conversations-v1`): one typed op; the reply and the event carry",
+            "`transaction`. Every write carries an idempotency key chosen by the client; the owner applies it once."
+          ],
+          "order": [
+            "conversation",
+            "idempotency_key",
+            "actor",
+            "transaction",
+            "op"
+          ],
+          "initializer": {
+            "explicit": [
+              "transaction"
+            ]
+          },
+          "fields": {
+            "actor": {
+              "doc": [
+                "Omitted: the owner stamps the connection's principal."
+              ]
+            },
+            "transaction": {
+              "type": "ClientTransactionID"
+            },
+            "op": {
+              "type": "ConversationOp",
+              "optional": false
+            }
+          },
+          "response": "ConversationOpResult"
+        },
+        "conversation-runs": {
+          "name": "ConversationRunsRequest",
+          "doc": [
+            "The owner's persisted run summaries, newest first or selected by reply keys."
+          ],
+          "order": [
+            "conversation",
+            "turns",
+            "answers",
+            "before_started_at"
+          ],
+          "fields": {
+            "limit": {
+              "type": "Int",
+              "optional": false,
+              "encode": "always",
+              "default": "200"
+            }
+          },
+          "response": "hand-written"
+        },
+        "conversation-attachment-read": {
+          "name": "ConversationAttachmentReadRequest",
+          "doc": [
+            "`conversation-attachment-read` (`local-attachments-v1`): up to `length`",
+            "bytes of one variant of a part's hash from `offset`."
+          ],
+          "order": [
+            "conversation",
+            "hash",
+            "variant",
+            "offset",
+            "length"
+          ],
+          "initializer": {
+            "explicit": [
+              "variant",
+              "offset",
+              "length"
+            ]
+          },
+          "fields": {
+            "variant": {
+              "type": "ConversationAttachmentVariant",
+              "optional": false,
+              "encode": "always"
+            },
+            "offset": {
+              "type": "Int",
+              "optional": false,
+              "encode": "always"
+            },
+            "length": {
+              "type": "Int",
+              "optional": false,
+              "encode": "always"
+            }
+          },
+          "response": "generate",
+          "response_order": [
+            "hash",
+            "mime_type",
+            "byte_count",
+            "offset",
+            "data",
+            "eof"
+          ],
+          "response_fields": {
+            "hash": {
+              "doc": [
+                "The hash of the variant read (a preview's own hash)."
+              ]
+            },
+            "byte_count": {
+              "type": "Int"
+            },
+            "offset": {
+              "type": "Int"
+            },
+            "data": {
+              "doc": [
+                "Base64."
+              ]
+            }
+          },
+          "allow_unadvertised_capability": "local-attachments-v1"
+        },
+        "conversation-attachment-upload": {
+          "name": "ConversationAttachmentUploadRequest",
+          "doc": [
+            "`conversation-attachment-upload` (`local-attachments-v1`): one step of a",
+            "chunked upload, chosen by `op` (`begin`, `chunk`, `commit`, `cancel`).",
+            "Use `ConversationClient.uploadAttachment`, which runs the whole upload."
+          ],
+          "order": [
+            "op",
+            "conversation",
+            "sha256",
+            "byte_count",
+            "mime_type",
+            "name",
+            "width",
+            "height",
+            "duration_ms",
+            "poster",
+            "preview",
+            "upload",
+            "piece",
+            "offset",
+            "data"
+          ],
+          "initializer": {
+            "post_init": [
+              "conversation",
+              "sha256",
+              "byteCount",
+              "mimeType",
+              "name",
+              "width",
+              "height",
+              "durationMs",
+              "poster",
+              "preview",
+              "upload",
+              "piece",
+              "offset",
+              "data"
+            ]
+          },
+          "fields": {
+            "byte_count": {
+              "type": "Int"
+            },
+            "width": {
+              "type": "Int"
+            },
+            "height": {
+              "type": "Int"
+            },
+            "duration_ms": {
+              "type": "Int"
+            },
+            "offset": {
+              "type": "Int"
+            },
+            "poster": {
+              "type": "ConversationDerivedImageDeclaration"
+            },
+            "preview": {
+              "type": "ConversationDerivedImageDeclaration"
+            },
+            "piece": {
+              "type": "ConversationAttachmentVariant"
+            }
+          },
+          "response": "generate",
+          "response_order": [
+            "upload",
+            "needs",
+            "stored",
+            "received"
+          ],
+          "response_fields": {
+            "upload": {
+              "doc": [
+                "`begin`: nil when the conversation already holds the hash (`stored`)."
+              ]
+            },
+            "needs": {
+              "type": "[ConversationAttachmentVariant]",
+              "doc": [
+                "`begin`: the pieces whose bytes to send, in order."
+              ]
+            },
+            "stored": {
+              "type": "StoredConversationAttachment",
+              "doc": [
+                "`begin` (already held) and `commit`."
+              ]
+            },
+            "received": {
+              "type": "Int",
+              "doc": [
+                "`chunk`: bytes received so far for the piece."
+              ]
+            }
+          },
+          "allow_unadvertised_capability": "local-attachments-v1"
         }
       },
       "objects": {
@@ -3181,6 +4567,21 @@
               ]
             }
           }
+        },
+        "ConversationSearchHit": {
+          "type": "ConversationSearchHit",
+          "doc": [
+            "One `conversation-search` hit."
+          ],
+          "order": [
+            "conversation",
+            "title",
+            "seq",
+            "message_id",
+            "author",
+            "created_at",
+            "snippet"
+          ]
         }
       }
     },
@@ -3282,8 +4683,10 @@
         },
         "list-terminal-commands": {
           "name": "ListTerminalCommandsRequest",
+          "allow_unadvertised_capability": "terminal-command-history-v1",
           "doc": [
-            "`list-terminal-commands`: reads unexpired terminal commands after an optional id."
+            "`list-terminal-commands`: reads unexpired terminal commands after an optional id.",
+            "Legacy daemons served this without advertising terminal-command-history-v1; preserve the app's ungated read."
           ],
           "order": [
             "after_id",
@@ -3798,6 +5201,61 @@
             }
           }
         },
+        "DockSnapshot": {
+          "type": "ColumnDock",
+          "conformances": [
+            "Sendable",
+            "Hashable",
+            "Decodable"
+          ],
+          "doc": [
+            "A column docked to a viewport edge, `columns[].dock`: left or right",
+            "(`dock-columns-v1`), top or bottom (also `edge-docks-v1`). Unknown values from a newer daemon fall",
+            "back to the defaults (right, docked, no role) rather than dropping the screen."
+          ],
+          "order": [
+            "edge",
+            "mode",
+            "role",
+            "pinned",
+            "allow_tabs"
+          ],
+          "omit": [
+            "permanent"
+          ],
+          "fields": {
+            "edge": {
+              "default": ".right",
+              "lenient": true
+            },
+            "mode": {
+              "default": ".docked",
+              "lenient": true
+            },
+            "role": {
+              "lenient": true
+            },
+            "pinned": {
+              "name": "isPinned",
+              "default": "false",
+              "lenient": true,
+              "doc": [
+                "`pinned-dock-v1`: a pinned column (the Home dock). Its first tab",
+                "stays (no close, move out or reorder away), and it takes no other tab",
+                "unless ``allowsTabs``. The daemon enforces it; the app hides the",
+                "controls that would ask."
+              ]
+            },
+            "allow_tabs": {
+              "name": "allowsTabs",
+              "default": "false",
+              "lenient": true,
+              "doc": [
+                "`pinned-dock-v1`: a pinned column takes more tabs (off by default)."
+              ]
+            }
+          }
+        },
         "PaneSnapshot": {
           "type": "Pane",
           "conformances": [
@@ -4278,6 +5736,22 @@
         "PaneKind": {
           "doc": [
             "What a new pane holds: a terminal or a browser (`pane-browser-kind-v1`)."
+          ]
+        },
+        "ColumnDockEdge": {
+          "doc": [
+            "The viewport edge a column is docked to (`columns[].dock.edge`)."
+          ]
+        },
+        "ColumnDockMode": {
+          "doc": [
+            "How a docked column shows (`columns[].dock.mode`): `docked` takes its width out of the scrolling",
+            "area, `overlay` floats above the scrolling columns."
+          ]
+        },
+        "ColumnDockRole": {
+          "doc": [
+            "What the column is for (`dock-column-role-v1`): the agent chat column."
           ]
         }
       },

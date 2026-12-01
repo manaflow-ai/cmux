@@ -50,16 +50,16 @@ case "$JOBS" in ''|*[!0-9]*|0) echo "error: --jobs wants a positive number, got 
 
 # Cheap checks first, so a red they find comes back in seconds; then the builds, longest first. Commands run from the repository root.
 W='cd webviews && export PATH="$PWD/node_modules/.bin:$PATH" &&'
-JOB_NAMES=(lint-redeclare router-security store-packages inspector typecheck bundle:webviews-app bundle:pages bundle:agent-pane bundle:agent-activity)
+JOB_NAMES=(lint-redeclare router-security store-packages inspector typecheck bundle:agent-pane bundle:pages bundle:webviews-app bundle:agent-activity)
 JOB_CMDS=(
   "$W vp lint --config scripts/lint/bundle-breakers.json src"
   "$W node scripts/verify-tanstack-router-security.mjs"
   '[ ! -f scripts/cmux-next/sync-app-runtime.sh ] || scripts/cmux-next/sync-app-runtime.sh --store'
   'scripts/cmux-next/build-optchat-inspector-web.sh --check'
   "$W python3 -I ../scripts/ci/web_bundle_typecheck.py"
-  'scripts/build-webviews-app.sh --skip-checks --out "$OUT/bundles/webviews-app"'
-  'scripts/cmux-next/build-pages-web.sh --out "$OUT/bundles/pages"'
   'scripts/cmux-next/build-agent-pane-web.sh --out "$OUT/bundles/agent-pane"'
+  'scripts/cmux-next/build-pages-web.sh --out "$OUT/bundles/pages"'
+  'scripts/build-webviews-app.sh --skip-checks --out "$OUT/bundles/webviews-app"'
   'scripts/cmux-next/build-agent-activity-web.sh --out "$OUT/bundles/agent-activity"'
 )
 
@@ -79,7 +79,12 @@ fi
 
 command -v bun >/dev/null 2>&1 || { echo "error: the web bundle matrix needs bun (webviews/package.json pins it)" >&2; exit 2; }
 command -v node >/dev/null 2>&1 || { echo "error: the web bundle matrix needs node 22.18 or newer" >&2; exit 2; }
-[ -n "$OUT" ] || OUT="$(mktemp -d "${TMPDIR:-/tmp}/web-bundle-matrix.XXXXXX")"
+# A scratch OUT this script made (no --out) goes on green: nothing reads its bundles or logs after, and kept, each
+# run left 40-50 MB in the session TMPDIR until the session was swept (2026-11-29: five
+# web-bundle-matrix.* in one session on a lane VM). A red keeps it: the log path it prints is the next read.
+# CMUX_WEB_MATRIX_KEEP_OUT=1 keeps a green one too.
+MADE_OUT=0
+[ -n "$OUT" ] || { OUT="$(mktemp -d "${TMPDIR:-/tmp}/web-bundle-matrix.XXXXXX")"; MADE_OUT=1; }
 mkdir -p "$OUT/logs" "$OUT/bundles"
 export OUT
 cd "$ROOT"
@@ -144,7 +149,12 @@ start_job() { # <index>
   (
     cd "$ROOT" || exit 2
     s="$(date +%s)"
-    bash -c "${JOB_CMDS[$i]}" > "$log" 2>&1
+    # The two longest builds keep full priority; the rest run niced so they take idle cores, not theirs.
+    case "$name" in
+      bundle:agent-pane|bundle:pages|typecheck) nice_cmd=() ;;
+      *) nice_cmd=(); [ "${CMUX_WEB_MATRIX_NICE:-10}" != 0 ] && command -v nice >/dev/null && nice_cmd=(nice -n "${CMUX_WEB_MATRIX_NICE:-10}") ;;
+    esac
+    ${nice_cmd[@]+"${nice_cmd[@]}"} bash -c "${JOB_CMDS[$i]}" > "$log" 2>&1
     rc=$?
     echo "$rc $(( $(date +%s) - s ))" > "$OUT/logs/${name//[:\/]/-}.status"
     exit "$rc"
@@ -205,3 +215,4 @@ for i in "${!JOB_NAMES[@]}"; do
   printf '  %-26s %ss\n' "${JOB_NAMES[$i]}" "$( [ -f "$s" ] && cut -d' ' -f2 "$s" || echo - )"
 done
 echo "web bundle matrix: green in ${elapsed}s ($TOTAL jobs, $JOBS at a time)"
+if [ "$MADE_OUT" = 1 ] && [ "${CMUX_WEB_MATRIX_KEEP_OUT:-0}" = 0 ]; then rm -rf -- "$OUT"; fi

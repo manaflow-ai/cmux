@@ -111,6 +111,9 @@ fn a_folder_that_changed_under_the_record_is_derived_again() {
         all_tools: true,
         servers: Vec::new(),
         codex: None,
+        env: Vec::new(),
+        ports: Vec::new(),
+        prefetched: Vec::new(),
     };
     let all = all_tools_with(true, Some(&kept), std::path::Path::new("/new"), || {
         calls.set(calls.get() + 1);
@@ -159,6 +162,9 @@ fn the_mark_holds_only_for_its_folder_and_replaces_a_profiles_own() {
         all_tools: false,
         servers: Vec::new(),
         codex: None,
+        env: Vec::new(),
+        ports: Vec::new(),
+        prefetched: Vec::new(),
     };
     let mut env = BTreeMap::from([(RECORDED_ENV.to_owned(), "1".to_owned())]);
     mark_with(true, &mut env, Some(&m), std::path::Path::new("/repo"));
@@ -166,9 +172,9 @@ fn the_mark_holds_only_for_its_folder_and_replaces_a_profiles_own() {
     // The recorded answer wins without reading settings.
     assert!(!claude_all_tools(&env, || panic!("derived although marked")));
     mark_with(true, &mut env, Some(&m), std::path::Path::new("/elsewhere"));
-    assert!(env.get(RECORDED_ENV).is_none());
+    assert!(!env.contains_key(RECORDED_ENV));
     mark_with(false, &mut env, Some(&m), std::path::Path::new("/repo"));
-    assert!(env.get(RECORDED_ENV).is_none());
+    assert!(!env.contains_key(RECORDED_ENV));
 }
 
 /// A Codex chat's folder and its fake Codex (`agent_tools_tests.rs`), with its own `CODEX_HOME`.
@@ -333,6 +339,9 @@ fn the_codex_mark_holds_only_for_its_folder() {
         all_tools: false,
         servers: Vec::new(),
         codex: Some(record.clone()),
+        env: Vec::new(),
+        ports: Vec::new(),
+        prefetched: Vec::new(),
     };
     let mut env = BTreeMap::from([(CODEX_ENV.to_owned(), "forged".to_owned())]);
     mark_with(true, &mut env, Some(&m), std::path::Path::new("/repo"));
@@ -347,4 +356,250 @@ fn the_codex_mark_holds_only_for_its_folder() {
     // A forged marker that does not parse is no record.
     let mut forged = BTreeMap::from([(CODEX_ENV.to_owned(), "{".to_owned())]);
     assert_eq!(take_codex(&mut forged), None);
+}
+
+fn env(names: &[&str]) -> BTreeMap<String, String> {
+    names.iter().map(|n| ((*n).to_owned(), format!("value-of-{n}"))).collect()
+}
+
+/// The first start records its env's names, never a value or the hub's markers; a later start
+/// keeps the first one's (recorded once); off, nothing is kept.
+#[test]
+fn the_first_start_records_env_names_not_values() {
+    let derives = Cell::new(0);
+    let mut chat = meta("/repo");
+    start(true, &mut chat, &derives);
+    let cwd = chat.cwd.clone();
+    let mut first = env(&["ANTHROPIC_API_KEY", "CMUX_SOCKET", RECORDED_ENV, CODEX_ENV]);
+    first.insert("ANTHROPIC_API_KEY".into(), "sk-secret".into());
+    keep_env(true, &mut chat.manifest, &cwd, Some(&first));
+    let m = chat.manifest.as_ref().unwrap();
+    assert_eq!(m.env, ["ANTHROPIC_API_KEY", "CMUX_SOCKET"]);
+    let json = serde_json::to_string(&chat).unwrap();
+    assert!(!json.contains("sk-secret"), "{json}");
+    assert!(!json.contains("value-of-"), "{json}");
+    keep_env(true, &mut chat.manifest, &cwd, Some(&env(&["OTHER"])));
+    assert_eq!(chat.manifest.as_ref().unwrap().env, ["ANTHROPIC_API_KEY", "CMUX_SOCKET"]);
+    // Off, or for another folder, nothing is kept.
+    let mut off = meta("/repo");
+    start(true, &mut off, &derives);
+    keep_env(false, &mut off.manifest, &cwd, Some(&first));
+    keep_env(true, &mut off.manifest, std::path::Path::new("/elsewhere"), Some(&first));
+    assert!(off.manifest.as_ref().unwrap().env.is_empty());
+}
+
+/// A move and a fork carry the names: a start there that has them all lacks none; one on a
+/// machine without the chat's key names it, and is counted.
+#[test]
+fn a_move_or_fork_start_names_the_env_it_lacks() {
+    let derives = Cell::new(0);
+    let mut chat = meta("/home/a/repo");
+    start(true, &mut chat, &derives);
+    let cwd = chat.cwd.clone();
+    keep_env(true, &mut chat.manifest, &cwd, Some(&env(&["ANTHROPIC_API_KEY", "CMUX_SOCKET"])));
+    let there = moved(&chat, "/home/b/repo");
+    let here = std::path::Path::new("/home/b/repo");
+    assert_eq!(there.manifest.as_ref().unwrap().env, ["ANTHROPIC_API_KEY", "CMUX_SOCKET"]);
+    let full = env(&["ANTHROPIC_API_KEY", "CMUX_SOCKET", "EXTRA"]);
+    assert!(check_env_with(true, there.manifest.as_ref(), here, &full).is_empty());
+    let before = env_missing();
+    let lacking = env(&["CMUX_SOCKET"]);
+    assert_eq!(
+        check_env_with(true, there.manifest.as_ref(), here, &lacking),
+        ["ANTHROPIC_API_KEY"]
+    );
+    assert!(env_missing() > before);
+    let fork = forked(&there, "/home/b/repo");
+    assert_eq!(check_env_with(true, fork.manifest.as_ref(), here, &lacking), ["ANTHROPIC_API_KEY"]);
+    // Off, or a fork into another folder, checks nothing.
+    assert!(check_env_with(false, there.manifest.as_ref(), here, &lacking).is_empty());
+    let other = forked(&there, "/home/b/other");
+    assert!(other.manifest.is_none());
+}
+
+#[test]
+fn a_move_asks_only_the_names_the_chat_does_not_carry_or_each_start_sets() {
+    let mut m = meta("/w/app");
+    m.manifest = Some(SessionManifest {
+        folder: "/w/app".into(),
+        env: vec!["CLAUDE_CONFIG_DIR".into(), "GITHUB_TOKEN".into(), "MY_FLAG".into()],
+        ..Default::default()
+    });
+    let carried = env(&["MY_FLAG"]);
+    assert_eq!(env_to_ask_with(true, m.manifest.as_ref(), &m.cwd, &carried), ["GITHUB_TOKEN"]);
+    assert!(env_to_ask_with(false, m.manifest.as_ref(), &m.cwd, &carried).is_empty());
+    assert!(env_to_ask_with(true, m.manifest.as_ref(), Path::new("/w/other"), &carried).is_empty());
+
+    let asked: Vec<String> = vec!["B".into(), "A".into(), "C".into(), "CODEX_HOME".into()];
+    assert_eq!(env_lacking(&asked, &env(&["C"])), ["A", "B"]);
+    assert!(env_lacking(&asked, &env(&["A", "B", "C"])).is_empty());
+}
+
+/// A preview's port is kept once, in order, while the manifest holds for the folder and has room;
+/// off, or for another folder, nothing is kept.
+#[test]
+fn a_preview_port_is_kept_once_in_order() {
+    let derives = Cell::new(0);
+    let mut chat = meta("/repo");
+    start(true, &mut chat, &derives);
+    let cwd = chat.cwd.clone();
+    let cwd = std::path::Path::new(&cwd);
+    assert!(keep_port(true, &mut chat.manifest, cwd, 5173));
+    assert!(keep_port(true, &mut chat.manifest, cwd, 3000));
+    assert!(!keep_port(true, &mut chat.manifest, cwd, 5173));
+    assert_eq!(chat.manifest.as_ref().unwrap().ports, [3000, 5173]);
+    let json = serde_json::to_string(&chat).unwrap();
+    assert!(json.contains("\"ports\":[3000,5173]"));
+    // No more than MAX_PORTS.
+    for port in 0..(MAX_PORTS as u16 + 4) {
+        keep_port(true, &mut chat.manifest, cwd, 8000 + port);
+    }
+    assert_eq!(chat.manifest.as_ref().unwrap().ports.len(), MAX_PORTS);
+    // Off, or for another folder, nothing is kept.
+    let mut off = meta("/repo");
+    start(true, &mut off, &derives);
+    assert!(!keep_port(false, &mut off.manifest, cwd, 3000));
+    assert!(!keep_port(true, &mut off.manifest, std::path::Path::new("/elsewhere"), 3000));
+    assert!(off.manifest.as_ref().unwrap().ports.is_empty());
+    // A manifest without ports reads back as before.
+    assert!(!serde_json::to_string(&off).unwrap().contains("ports"));
+}
+
+/// A move and a fork carry the ports: a start there names the ones something else holds, never
+/// the session's own running servers, and is counted.
+#[test]
+fn a_move_or_fork_start_names_a_taken_port() {
+    let derives = Cell::new(0);
+    let mut chat = meta("/home/a/repo");
+    start(true, &mut chat, &derives);
+    let cwd = chat.cwd.clone();
+    keep_port(true, &mut chat.manifest, std::path::Path::new(&cwd), 3000);
+    keep_port(true, &mut chat.manifest, std::path::Path::new(&cwd), 5173);
+    let there = moved(&chat, "/home/b/repo");
+    let here = std::path::Path::new("/home/b/repo");
+    assert_eq!(there.manifest.as_ref().unwrap().ports, [3000, 5173]);
+    assert!(check_ports_with(true, there.manifest.as_ref(), here, &[], |_| false).is_empty());
+    let before = ports_taken();
+    assert_eq!(check_ports_with(true, there.manifest.as_ref(), here, &[], |p| p == 5173), [5173]);
+    assert!(ports_taken() > before);
+    // Its own running server holds the port: not a conflict.
+    assert_eq!(check_ports_with(true, there.manifest.as_ref(), here, &[5173], |_| true), [3000]);
+    let fork = forked(&there, "/home/b/repo");
+    assert_eq!(check_ports_with(true, fork.manifest.as_ref(), here, &[], |p| p == 3000), [3000]);
+    // Off, or a fork into another folder, checks nothing.
+    assert!(check_ports_with(false, there.manifest.as_ref(), here, &[], |_| true).is_empty());
+    assert!(forked(&there, "/home/b/other").manifest.is_none());
+}
+
+/// The loopback probe sees a listener this test holds and not one it closed.
+#[test]
+fn the_loopback_probe_sees_a_held_port() {
+    let held = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = held.local_addr().unwrap().port();
+    assert!(loopback_taken(port));
+    drop(held);
+    assert!(!loopback_taken(port));
+}
+
+#[test]
+fn tools_shown_names_the_tool_settings_and_no_env_or_entry_command() {
+    let m = SessionManifest {
+        folder: PathBuf::from("/w/p"),
+        all_tools: true,
+        servers: vec!["cmux".into(), "other".into()],
+        codex: Some(CodexRecord {
+            key: "k".into(),
+            entry: RecordedEntry::Stdio {
+                command: "/bin/secret-cmd".into(),
+                args: vec!["--x".into()],
+            },
+        }),
+        env: vec!["OPENAI_API_KEY".into()],
+        ports: vec![3000],
+        prefetched: vec!["src/a.rs".into()],
+    };
+    let shown = tools_shown_with(true, Some(&m)).unwrap();
+    assert_eq!(
+        shown,
+        json!({"folder": "/w/p", "allTools": true, "servers": ["cmux", "other"], "codex": "stdio"})
+    );
+    let text = shown.to_string();
+    assert!(
+        !text.contains("OPENAI_API_KEY") && !text.contains("secret-cmd") && !text.contains("3000")
+    );
+    assert_eq!(tools_shown_with(false, Some(&m)), None, "off: nothing shown");
+    assert_eq!(tools_shown_with(true, None), None);
+}
+
+#[test]
+fn a_fresh_record_counts_and_one_that_holds_does_not() {
+    let before = recorded();
+    let first = to_record(true, None, Path::new("/w/r"), true, None).expect("records anew");
+    assert!(recorded() > before, "a fresh record counts");
+    // A moved chat's manifest, rebound to its folder there, records nothing (the counter is the
+    // process's, shared with tests running at once, so the live checks assert its delta).
+    assert_eq!(to_record(true, Some(&first), Path::new("/w/r"), true, None), None);
+    // Off: nothing recorded, nothing counted for this call.
+    assert_eq!(to_record(false, None, Path::new("/w/r"), true, None), None);
+    // Shown: counts only, and none while the switch is off.
+    let shown = derives_shown_with(true).unwrap();
+    for k in ["toolListing", "codexAsked", "folderRecorded"] {
+        assert!(shown[k].is_u64(), "{k}: {shown}");
+    }
+    assert_eq!(shown.as_object().unwrap().len(), 3, "{shown}");
+    assert_eq!(derives_shown_with(false), None);
+}
+
+/// `manifestPorts` (step 17): how many ports the manifest holds and how many starts found one
+/// taken, counts only, never a port number; none while the switch is off.
+#[test]
+fn ports_shown_are_counts_never_ports() {
+    let derives = Cell::new(0);
+    let mut chat = meta("/repo");
+    start(true, &mut chat, &derives);
+    let cwd = std::path::PathBuf::from(&chat.cwd);
+    keep_port(true, &mut chat.manifest, &cwd, 5173);
+    keep_port(true, &mut chat.manifest, &cwd, 3000);
+    let shown = ports_shown_with(true, chat.manifest.as_ref()).unwrap();
+    assert_eq!(shown["recorded"], 2, "{shown}");
+    assert!(shown["takenAtStart"].is_u64(), "{shown}");
+    assert_eq!(shown.as_object().unwrap().len(), 2, "{shown}");
+    let text = shown.to_string();
+    assert!(!text.contains("5173") && !text.contains("3000"), "no port number: {text}");
+    assert_eq!(ports_shown_with(true, None).unwrap()["recorded"], 0);
+    assert_eq!(ports_shown_with(false, chat.manifest.as_ref()), None, "off: nothing shown");
+}
+
+/// The working set (step 19): files under the folder a turn's prefetch attached, kept relative,
+/// once each, never one outside the folder, only while the manifest holds for the chat's folder;
+/// `manifestPrefetch` shows a count, never a path.
+#[test]
+fn prefetched_files_are_kept_relative_and_shown_as_a_count() {
+    let derives = Cell::new(0);
+    let mut chat = meta("/repo");
+    start(true, &mut chat, &derives);
+    let cwd = std::path::PathBuf::from(&chat.cwd);
+    let folder = Path::new("/real/repo");
+    let files = [
+        folder.join("src/a.rs"),
+        folder.join("notes.md"),
+        Path::new("/real/elsewhere.md").to_path_buf(),
+    ];
+    assert!(keep_prefetched(true, &mut chat.manifest, &cwd, folder, &files));
+    let m = chat.manifest.as_ref().unwrap();
+    assert_eq!(m.prefetched, vec!["notes.md".to_owned(), "src/a.rs".to_owned()]);
+    // The same files again: nothing new, so no save.
+    assert!(!keep_prefetched(true, &mut chat.manifest, &cwd, folder, &files[..2]));
+    // Off, or a manifest held for another folder: nothing kept.
+    let more = [folder.join("c.rs")];
+    assert!(!keep_prefetched(false, &mut chat.manifest, &cwd, folder, &more));
+    assert!(!keep_prefetched(true, &mut chat.manifest, Path::new("/other"), folder, &more));
+    let shown = prefetched_shown_with(true, chat.manifest.as_ref()).unwrap();
+    assert_eq!(shown, serde_json::json!({"recorded": 2}));
+    assert!(!shown.to_string().contains("notes.md"), "no path shown: {shown}");
+    assert_eq!(prefetched_shown_with(false, chat.manifest.as_ref()), None, "off: nothing shown");
+    // Bounded.
+    let many: Vec<_> = (0..MAX_PREFETCHED + 5).map(|i| folder.join(format!("f{i}.rs"))).collect();
+    keep_prefetched(true, &mut chat.manifest, &cwd, folder, &many);
+    assert_eq!(chat.manifest.as_ref().unwrap().prefetched.len(), MAX_PREFETCHED);
 }
