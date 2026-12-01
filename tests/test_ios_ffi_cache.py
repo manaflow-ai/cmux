@@ -79,6 +79,7 @@ class FFIRepoCase(unittest.TestCase):
             "CMUX_IOS_FFI_PATH_PACKAGES": "cmux-next-ios/rust/crates/cmux-mobile-link-ffi\ncmux-tui/crates/cmux-wg",
             "CMUX_IOS_FFI_TRUSTED_URL": "file://" + str(self.origin),
             "CARGO_HOME": str(self.tmp / "cargo-home-default"),  # the host's own config never leaks in
+            "CMUX_IOS_FFI_SEED_URL": "",  # no R2 seed tier, except in SeedTierTest (never the real edge)
         })
 
     def commit(self, repo, msg):
@@ -129,6 +130,23 @@ class FFICacheTest(FFIRepoCase):
         self.assertEqual((self.checkout / XCF / "ios-arm64-simulator/F.framework/F").read_text(), "built")
         self.assertEqual((self.checkout / SWIFT).read_text(), "// generated built\n")
         self.assertTrue((entry / "used").exists())
+
+    def test_a_simulator_only_build_is_never_stored(self):
+        # build-xcframework.sh --simulator-only (the ios fast verdict's Mac fallback) builds one slice under the same
+        # input key as the full framework; stored, a worker, the fleet store or the R2 seed would hand it to a reader
+        # that needs the device slice too.
+        key = self.key()
+        self.build()
+        write(self.checkout / XCF / "simulator-only", "ios-arm64-simulator only\n")
+        p = self.probe_and_store()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("not stored, a simulator-only build", p.stdout)
+        self.assertFalse((self.cache / "ios-ffi" / key).exists())
+        # The full build of the same inputs is stored as before.
+        (self.checkout / XCF / "simulator-only").unlink()
+        p = self.probe_and_store()
+        self.assertIn("stored", p.stdout, p.stdout + p.stderr)
+        self.assertTrue((self.cache / "ios-ffi" / key / "manifest.json").is_file())
 
     def test_key_follows_inputs_and_toolchain_only(self):
         key = self.key()
@@ -829,6 +847,135 @@ class ClaimTest(FFIRepoCase):
 
     def test_the_simulator_step_passes_its_inputs_to_restore(self):
         self.assertIn('"${ffi_cache[@]}" restore "$root" "$ffi_key" "$work/ffi-inputs.json"', SCRIPT.read_text())
+
+
+def zstd_bytes(data):
+    exe = shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd",) if os.access(p, os.X_OK)), None)
+    if exe:
+        return subprocess.run([exe, "-q", "-c"], input=data, capture_output=True, check=True).stdout
+    try:
+        from compression import zstd
+    except ImportError:
+        return None
+    return zstd.compress(data)
+
+
+def key_python():
+    """An interpreter with tomllib for ios_link_ffi_key.py, as seed_key picks it."""
+    if sys.version_info >= (3, 11):
+        return sys.executable
+    return next((p for p in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3") if os.access(p, os.X_OK)), None)
+
+
+class SeedTierTest(FFIRepoCase):
+    """2026-11-29, Leo: "can we do faster iphone builds?" His phone's try step at 1e45d133 missed the worker and fleet
+    tiers and built the FFI for 394 s, while ios-link-ffi-cache-seed.yml had put that exact xcframework in R2 17
+    minutes earlier. A miss of both tiers now reads the seed under ios_link_ffi_key.py's key of the step's HEAD."""
+
+    def setUp(self):
+        super().setUp()
+        if key_python() is None:
+            self.skipTest("ios_link_ffi_key.py needs tomllib (Python 3.11+)")
+        self.controller = FakeController()  # the fleet store, empty: every step misses it
+        self.addCleanup(self.controller.close)
+        self.job = self.tmp / "job"
+        self.job.mkdir()
+        # What ios_link_ffi_key.py walks: the FFI crate, its path dependency, the fixed files.
+        write(self.checkout / "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml",
+              '[package]\nname = "cmux-mobile-link-ffi"\n[dependencies]\n'
+              'cmux-wg = { path = "../../../../cmux-tui/crates/cmux-wg" }\n')
+        write(self.checkout / "cmux-tui/crates/cmux-wg/Cargo.toml", '[package]\nname = "cmux-wg"\n')
+        write(self.checkout / "cmux-tui/rust-toolchain.toml", '[toolchain]\nchannel = "1.91.0"\n')
+        write(self.checkout / "cmux-next-ios/rust/scripts/build-xcframework.sh", "#!/bin/bash\n")
+        self.commit(self.checkout, "ffi crate")
+        self.objects = {}
+        self.gets = []
+        owner = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                owner.gets.append(self.path)
+                body = owner.objects.get(self.path.rsplit("/", 1)[1])
+                self.send_response(200 if body is not None else 404)
+                self.send_header("Content-Length", str(len(body or b"")))
+                self.end_headers()
+                self.wfile.write(body or b"")
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.env.update({"CMUX_CI_CONTROLLER": self.controller.url, "CI_JOB_DIR": str(self.job),
+                         "CMUX_IOS_FFI_SEED_URL": "http://127.0.0.1:%d/v1/any/objects/" % server.server_address[1]})
+
+    def narrow_key(self):
+        return sh(self.checkout, key_python(), "-I", str(ROOT / "scripts/ci/ios_link_ffi_key.py"))
+
+    def seed(self, members=None):
+        """What r2-cache.sh save leaves: the xcframework's contents, rooted at ./, zstd-compressed."""
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tar:
+            for name, data in (members or [("./Info.plist", b"<plist seed/>"),
+                                           ("./ios-arm64/F.framework/F", b"seeded")]):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        data = zstd_bytes(buf.getvalue())
+        if data is None:
+            self.skipTest("no zstd command or module")
+        self.objects["cmux-next-ios-link-ffi-xcf-fleet-v1-%s.tar.zst" % self.narrow_key()] = data
+
+    def test_a_miss_of_both_tiers_installs_the_seed_and_keeps_the_checked_in_bindings(self):
+        key = self.key()
+        self.seed()
+        p = self.run_helper("restore", str(self.checkout), key)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("R2 seed " + self.narrow_key()[:12], p.stdout)
+        self.assertEqual((self.checkout / XCF / "Info.plist").read_bytes(), b"<plist seed/>")
+        self.assertEqual((self.checkout / XCF / "ios-arm64/F.framework/F").read_bytes(), b"seeded")
+        self.assertEqual((self.checkout / SWIFT).read_text(), "// committed bindings\n")
+        # A local entry now: the next step on this worker hits without the edge, and nothing goes to the fleet store.
+        gets = len(self.gets)
+        sh(self.checkout, "rm", "-rf", "cmux-next-ios/CmuxMobileKit/Frameworks")
+        p = self.run_helper("restore", str(self.checkout), key)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(len(self.gets), gets)
+        self.assertFalse((self.job / "component-outputs").exists())
+
+    def test_no_seed_is_a_miss(self):
+        key = self.key()
+        p = self.run_helper("restore", str(self.checkout), key)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("no R2 seed", p.stdout)
+        self.assertFalse((self.checkout / XCF).exists())
+
+    def test_edited_bindings_never_take_the_seed(self):
+        key = self.key()  # the wide key does not name the bindings: the seed's key does
+        self.seed()
+        write(self.checkout / SWIFT, "// edited\n")
+        p = self.run_helper("restore", str(self.checkout), key)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(self.gets, [])
+        self.assertFalse((self.checkout / XCF).exists())
+
+    def test_a_seed_that_escapes_is_refused(self):
+        key = self.key()
+        self.seed([("./Info.plist", b"x"), ("../../escape", b"x")])
+        p = self.run_helper("restore", str(self.checkout), key)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("not used", p.stdout)
+        self.assertFalse((self.tmp / "escape").exists())
+        self.assertFalse((self.cache / "ios-ffi" / key).exists())
+
+    def test_remote_off_never_reads_the_seed(self):
+        key = self.key()
+        self.seed()
+        env = dict(self.env, CMUX_CI_COMPONENT_REMOTE="0")
+        self.assertEqual(self.run_helper("restore", str(self.checkout), key, env=env).returncode, 1)
+        self.assertEqual(self.gets, [])
 
 
 class RestorePatchLock(unittest.TestCase):

@@ -51,7 +51,7 @@ import Testing
         #expect(made == Self.machine)
         #expect(calls.prompts.isEmpty, "the person's own click is the confirmation")
         #expect(calls.approved == ["apr_1"])
-        #expect(calls.ops == ["cloud.machine.create", "cloud.machine.create"])
+        #expect(calls.ops == ["cloud.machine.place", "cloud.machine.place"])
     }
 
     @Test func aBackendCapabilityRefusalSendsNoCreateOrApproval() async throws {
@@ -128,7 +128,7 @@ import Testing
         #expect(made == Self.machine)
         #expect(calls.prompts.isEmpty)
         #expect(recorded.isEmpty, "nothing was answered here, so nothing is recorded as answered")
-        #expect(calls.ops == ["cloud.machine.create", "cloud.machine.create"])
+        #expect(calls.ops == ["cloud.machine.place", "cloud.machine.place"])
     }
 
     @Test func aClosedItemWhoseHoldStaysPendingEndsStillPending() async throws {
