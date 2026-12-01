@@ -127,7 +127,7 @@ public final class BrowserChromeView: NSView {
     let toolbarEdge = ToolbarEdgeConstraints()
     /// The pane shows its tab strip right above the toolbar (``ToolbarEdgeHosting/meetsTabStrip``): the bar's card reaches it.
     public var meetsTabStrip = false {
-        didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true } }
+        didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
     }
     /// The person hid this tab's address bar row (Toggle Omnibar).
     public internal(set) var isOmnibarHidden = false
