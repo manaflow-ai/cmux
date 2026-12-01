@@ -30,6 +30,10 @@ runs its effects. Sign-in window choice, invites and seat facts are in `cmux-tui
 
 Record each step that is slow, wrong, unclear or off-style here, with a screenshot.
 
+The walk runs on a fleet Mac as the CI step `lifecycle-accounts-walk` (`ci/steps.d/lifecycle-accounts-walk.toml`):
+`cmux-ci run --step lifecycle-accounts-walk --ref SHA` (on a lane VM, at an open PR's head). Its screenshots, the
+fresh-profile video and the step timings are in the run's `.build/accounts-walk/report.tgz`.
+
 | Step | Fresh | Existing | Bug | PR |
 |------|-------|----------|-----|----|
 | (walk pending) | | | | |
