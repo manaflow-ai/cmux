@@ -45,6 +45,14 @@ on:
         description: App source to stress (branch, tag or SHA); empty is this ref
         required: false
         default: ""
+      device:
+        description: iPhone type (commas for spaces); empty is the pinned iPhone 17 Pro
+        required: false
+        default: ""
+      runtimes:
+        description: Simulator runtime builds to pick from (newest wins); empty is the pinned 24A434 23F77, "newest" any
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -128,11 +136,18 @@ jobs:
       - name: Run PagedListStressUITests
         # 22 cases took about 45 min on an M4 Pro mini; the perl alarm leaves the steps after time to report.
         timeout-minutes: 130
+        # One phone and runtime, so runs compare: the newest runtime on a host is not always one that
+        # has the phone (iOS 27.2's iPhone19,4 runtime lists only the two-display iPhone Duo, which the
+        # step then fell back to: stress runs 46535783801 and 46535461726, against 46216032172's iPhone
+        # 17 Pro on iOS 27.0). A host without either build fails the step with the runtimes it has.
+        env:
+          CMUX_CI_IOS_SIM_RUNTIME: ${{ inputs.runtimes != 'newest' && (inputs.runtimes || '24A434 23F77') || '' }}
+          STRESS_DEVICE: ${{ inputs.device || 'iPhone,17,Pro' }}
         run: |
           set +e
           set -uo pipefail
           perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 7500 \
-            bash scripts/ci/cmux-next-ios-sim.sh test ui=PagedListStressUITests
+            bash scripts/ci/cmux-next-ios-sim.sh test ui=PagedListStressUITests "device=$STRESS_DEVICE"
           code=$?
           echo "xcodebuild and the step exited $code (hitch assertions included; the gate decides)" | tee -a "$GITHUB_STEP_SUMMARY"
           grep -E '^- (UI tests|exit status)' artifacts/ios-sim/SUMMARY.md 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true

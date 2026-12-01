@@ -385,6 +385,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// While the reader scrolls: the row under the reader's top edge and its top on screen as drawn
     /// when a layout pass starts.
     private var passHold: (id: CellID, top: CGFloat)?
+    /// The row being read when the list was last laid out outside an anchored update (the frame the
+    /// reader saw): the first row whose top is in view (``firstReadable()``), or an `.up` list's lowest
+    /// row at its newest end. An update keeps it still first
+    /// (``PagedListAnchorPick/candidates(count:reading:straddles:)``).
+    private var passReading: CellID?
 
     init(direction: PagedListDirection, row: @escaping (Item) -> Row, edgeView: @escaping (PagedListEdge, PagedListEnd) -> AnyView) {
         self.direction = direction
@@ -655,7 +660,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         /// (#47121 step d20b5519, video frames 351-352: the straddling row grew a line and the rows
         /// read moved down 20 pt).
         var straddles = false
+        /// The position in `rows` of the row being read when the list was last laid out
+        /// (``PagedListController/passReading``), when it is among them: the restore tries it first.
+        var reading: Int?
         var id: CellID? { rows.first?.id }
+        /// The positions the restore tries, in order.
+        var candidates: [Int] { PagedListAnchorPick.candidates(count: rows.count, reading: reading, straddles: straddles) }
     }
 
     private var readerTop: CGFloat { collectionView.contentOffset.y + collectionView.adjustedContentInset.top }
@@ -674,7 +684,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                       let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
                 rows.append(Anchor.Row(id: id, index: indexPath.item, windowY: windowY(attributes, bottom: true), bottom: true))
             }
-            return rows.isEmpty ? nil : Anchor(rows: rows, fromBottom: true)
+            return rows.isEmpty ? nil : Anchor(rows: rows, fromBottom: true, reading: rows.firstIndex { $0.id == passReading })
         }
         let top = readerTop
         var rows: [Anchor.Row] = []
@@ -686,7 +696,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if rows.isEmpty { straddles = attributes.frame.minY < top - 0.5 }
             rows.append(Anchor.Row(id: id, index: indexPath.item, windowY: windowY(attributes)))
         }
-        return rows.isEmpty ? nil : Anchor(rows: rows, straddles: straddles && rows.count > 1)
+        return rows.isEmpty ? nil
+            : Anchor(rows: rows, straddles: straddles && rows.count > 1, reading: rows.firstIndex { $0.id == passReading })
     }
 
     private func windowY(_ attributes: UICollectionViewLayoutAttributes, bottom: Bool = false) -> CGFloat {
@@ -704,25 +715,30 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom
     }
 
-    /// Puts the reader back: the first row of `anchor` that is still in the list and kept its place
-    /// among the others goes back to where it was on screen, moved by `shift` (the bottom edge's
-    /// move, when the rows ride it). A row that left (removed, filtered out) or moved (to the newest
-    /// end, re-sorted) is skipped: following it would carry the reader away. Returns the row used.
+    /// Puts the reader back: the first row of `anchor`, in its candidates' order (the row being read
+    /// first), that is still in the list and kept its place among the others goes back to where it was
+    /// on screen, moved by `shift` (the bottom edge's move, when the rows ride it). A row that left
+    /// (removed, filtered out) or moved (to the newest end, re-sorted) is skipped: following it would
+    /// carry the reader away. Returns the row used.
     @discardableResult
     private func restore(_ anchor: Anchor, shiftedBy shift: CGFloat = 0, deliberate: Bool = false) -> Anchor.Row? {
-        let survivors = anchor.rows.dropFirst(anchor.straddles ? 1 : 0).compactMap { row in dataSource.indexPath(for: row.id).map { (row, $0.item) } }
+        // The anchored rows still in the list, in screen order, each with its position in the anchor.
+        let survivors = anchor.rows.indices.compactMap { at in
+            dataSource.indexPath(for: anchor.rows[at].id).map { (at: at, row: anchor.rows[at], item: $0.item) }
+        }
         guard !survivors.isEmpty else { return nil }
         func stable(_ i: Int) -> Bool {
             guard survivors.count > 1 else { return true }
             let j = i + 1 < survivors.count ? i + 1 : i - 1
-            let oldGap = survivors[j].0.index - survivors[i].0.index
-            let newGap = survivors[j].1 - survivors[i].1
+            let oldGap = survivors[j].row.index - survivors[i].row.index
+            let newGap = survivors[j].item - survivors[i].item
             return oldGap.signum() == newGap.signum() && abs(newGap - oldGap) <= max(2, abs(oldGap))
         }
-        guard let pick = survivors.indices.first(where: stable).map({ survivors[$0].0 }),
+        let order = anchor.candidates
+        guard let pick = order.lazy.compactMap({ at in survivors.firstIndex { $0.at == at } }).first(where: stable).map({ survivors[$0].row }),
               let now = windowY(of: pick.id, bottom: anchor.fromBottom) else { return nil }
         let delta = now - (pick.windowY + shift)
-        note(pick.id == anchor.rows.first?.id ? "r" : "r'", delta)
+        note(order.first.map { anchor.rows[$0].id == pick.id } == true ? "r" : "r'", delta)
         guard abs(delta) > 0.25 else { return pick }
         if deliberate { moveOffset(to: collectionView.contentOffset.y + delta) } else { correctOffset(by: delta) }
         return pick
@@ -919,6 +935,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if places {
                 lastBoundsWidth = width
                 lastBottomEdge = edgeNow
+                takePassReading()
             }
             sampleShift(from: "layout")
         }
@@ -951,6 +968,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         } else {
             keepReader()
         }
+    }
+
+    /// Notes the row being read as this pass leaves the list (``passReading``): the row the frame-shift
+    /// measure follows, so the restore keeps the row the measure reads.
+    private func takePassReading() {
+        guard loaded else { return }
+        querying += 1
+        passReading = referenceRow()?.id
+        querying -= 1
     }
 
     private func textSizeChanged() {
@@ -1034,19 +1060,31 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         return found.map { ($0.0, nil, nil, true, $0.2) }
     }
 
+    /// The row being read: the first row whose top is in view. A row cut by the top edge counts as
+    /// above the reader, as it does for the layout's correction (``PagedListLayout``) and the anchor's
+    /// restore (``Anchor/straddles``), which keep the rows below it still when it changes height; only
+    /// when no row's top is in view (one row taller than the list) is the cut row read. Following the
+    /// cut row here while the restore kept the row below it measured that row's own growth and the rows
+    /// inserted under it as shifts (stress run 46535783801: 22 of 22 cases, 19-148 pt). The stack's
+    /// dc56421d, same rule.
     private func firstReadable() -> (id: CellID, next: CellID?, gap: Int?, bottom: Bool, windowY: CGFloat)? {
         let top = readerTop
+        var cut: (CellID, Int, CGFloat)?
         var found: (CellID, Int, CGFloat)?
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
                   attributes.frame.maxY > top + 0.5,
                   let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
+            if found == nil, attributes.frame.minY < top - 0.5 {
+                if cut == nil { cut = (id, indexPath.item, windowY(attributes)) }
+                continue
+            }
             if let first = found {
                 return (first.0, id, indexPath.item - first.1, false, first.2)
             }
             found = (id, indexPath.item, windowY(attributes))
         }
-        return found.map { ($0.0, nil, nil, false, $0.2) }
+        return (found ?? cut).map { ($0.0, nil, nil, false, $0.2) }
     }
 
     // MARK: Reading ahead
