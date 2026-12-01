@@ -413,7 +413,10 @@ jobs:
           # still registered with its folder gone, and `worktree add` refuses the path (exit 128; runs 46184455907,
           # 46184441265 on 11-28). prune drops only registrations whose folder is missing.
           git worktree prune
-          git -c "http.https://github.com/.extraheader=$auth" worktree add -q --detach "$RUNNER_TEMP/ios-verify-head" "$SHA"
+          # --no-checkout makes no network call; the reset fills the files, fetching their blobs, and is the retried step.
+          git worktree add -q --no-checkout --detach "$RUNNER_TEMP/ios-verify-head" "$SHA"
+          python3 scripts/ci/git_fetch_retry.py --tries 3 --timeout 600 --stop-on-refusal --repo "$RUNNER_TEMP/ios-verify-head" -- \
+            git -C "$RUNNER_TEMP/ios-verify-head" -c "http.https://github.com/.extraheader=$auth" reset -q --hard "$SHA"
       - uses: ./.github/actions/fleet-client
         if: ${{ steps.proved.outputs.go == 'true' }}
         with:

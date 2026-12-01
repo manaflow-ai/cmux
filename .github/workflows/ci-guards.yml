@@ -485,6 +485,11 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fleet_client_fetch.py
 
+      # Ran nowhere until 12-01, so two of its checks went stale when the probe step landed (exit 7, 2 tries).
+      - name: Validate the fleet client step names no route and retries an HTTP error
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_fleet_client_no_route.py
+
       - name: Validate the fast gates static checks route and judge against the base
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_gate_static_checks.py

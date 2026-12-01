@@ -60,7 +60,7 @@ class FleetClientNoRouteTests(unittest.TestCase):
 
     def test_a_runner_with_no_route_is_named(self) -> None:
         out = self.run_step(f"http://127.0.0.1:{closed_port()}")
-        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertEqual(out.returncode, 7, out.stdout)  # the probe's fail-fast exit
         self.assertIn("runner cmux-runner-pool-c1a-0182 has no route to the controller", out.stdout)
         self.assertIn("the-cmux-linux-pool-is-off-the-tailnet", out.stdout)
         self.assertNotIn("127.0.0.1", out.stdout)  # the controller's address stays out of a public log
@@ -73,7 +73,8 @@ class FleetClientNoRouteTests(unittest.TestCase):
         out = self.run_step(f"http://127.0.0.1:{server.server_address[1]}")
         self.assertEqual(out.returncode, 1, out.stdout)
         self.assertNotIn("no route", out.stdout)
-        self.assertIn("failed after 3 tries", out.stdout)
+        # The probe's HTTP error goes on to the fetch and its retries (the step's shell is `bash -e`).
+        self.assertIn("client fetch failed after 5 tries", out.stdout)
 
 
 if __name__ == "__main__":
