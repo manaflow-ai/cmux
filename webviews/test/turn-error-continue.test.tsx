@@ -369,3 +369,15 @@ test("the card's × closes it for good, and only that chat's turn", async () => 
   await act(async () => root.render(inChat("chat-b", row!)));
   expect(host.querySelector(".cv-turn-error")).not.toBeNull();
 });
+
+// The kept error's rule stands alone: once it sat inside the hover-reveal selector list, so every
+// reply's footer took its flex and muted look, and the kept line never got them as its own rule.
+test("the kept error's CSS rule is its own rule, not a selector in another list", async () => {
+  const css = await Bun.file(
+    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+  ).text();
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const at = bare.indexOf(".cv-turn-kept-error {");
+  expect(at).toBeGreaterThan(0);
+  expect(bare.slice(0, at).trimEnd().endsWith("}")).toBe(true);
+});
