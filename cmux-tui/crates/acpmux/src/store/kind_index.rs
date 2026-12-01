@@ -119,11 +119,70 @@ pub const INDEXED_KINDS: &[&str] = &[
     "rate_limit_parked",
     "rate_limit_lifted",
     "rate_limit_unparked",
+    // What an adoption fold (`hub/hosts/journal.rs` `Folds`) steps before the adopted host's
+    // start: its `mux` kinds, a harness's task ends and starts and the subagents it names
+    // ([`ADOPTION_KINDS`]). Lifecycle records, a few per subagent. Without them a chat with no
+    // checkpoint yet read its whole log once more after each start's load: 1.08 GB of a 1 GB
+    // god chat (`stress::god_chat`, nightly 46249700897).
+    "remote_sandbox",
+    "permission_request",
+    "permission_decision",
+    "permission_withdrawn",
+    "permission_auto",
+    "turn_control",
+    "remote_floor_cancel",
+    "claude.system.task_notification",
+    "claude.system.task_started",
+    "subagent_spawned",
+    "subagent_state_update",
+    "subagent_progress",
+    "subagent_spawned.replay",
+    "subagent_state_update.replay",
+    "subagent_progress.replay",
 ];
+
+/// The kinds an adoption fold steps while the host it adopts has not started yet and the log's
+/// last turn is not open (`hub/hosts/journal.rs` `open_work_reads`, `seed_step`): every other
+/// record it passes as it is, so the copies hold all it reads there ([`Store::scan_adoption_heads`]),
+/// beside the tool calls that name a subagent ([`names_subagent`]).
+pub const ADOPTION_KINDS: &[&str] = &[
+    "host_started",
+    "stopped",
+    "exited",
+    "turn_started",
+    "turn_result",
+    "remote_sandbox",
+    "permission_request",
+    "permission_decision",
+    "permission_withdrawn",
+    "permission_auto",
+    "turn_control",
+    "remote_floor_cancel",
+    "claude.system.task_notification",
+    "claude.system.task_started",
+    "subagent_spawned",
+    "subagent_state_update",
+    "subagent_progress",
+    "subagent_spawned.replay",
+    "subagent_state_update.replay",
+    "subagent_progress.replay",
+];
+
+/// A tool call line that names a subagent (`hub/work_below.rs` `names_subagents`, by the same
+/// bytes): a copy holds it, though the copy holds no other tool call.
+pub(crate) fn names_subagent(line: &[u8]) -> bool {
+    record_kind(line).is_some_and(|kind| {
+        matches!(
+            kind,
+            b"tool_call" | b"tool_call_update" | b"tool_call.replay" | b"tool_call_update.replay"
+        )
+    }) && (memchr::memmem::find(line, b"\"spawnAgent\"").is_some()
+        || memchr::memmem::find(line, b"\"subagent\":{").is_some())
+}
 
 /// The folder of a chat's copies, beside its `events`.
 pub const DIR: &str = "events-index";
-const SCHEMA: &str = "acpmux.kind-index.v5";
+const SCHEMA: &str = "acpmux.kind-index.v6";
 
 /// A copy's first line, its header, padded with spaces to this many bytes and a newline, so an
 /// addition writes it again in place ([`LocalStore::append_kind_index`]).
@@ -466,9 +525,10 @@ pub(super) fn birth_ns(file: &std::fs::File) -> Option<u64> {
 }
 
 /// Whether a line belongs in a copy: its kind is indexed, or its head does not say (it is parsed
-/// where it is read, as the segment's would be).
+/// where it is read, as the segment's would be), or it is a tool call that names a subagent.
 pub(super) fn indexed(line: &[u8]) -> bool {
     record_kind(line).is_none_or(|kind| INDEXED_KINDS.iter().any(|k| k.as_bytes() == kind))
+        || names_subagent(line)
 }
 
 /// Debug builds only: `ACPMUX_TEST_SCAN_DELAY_MS` holds each log scan, as a slow disk or a long
@@ -493,6 +553,8 @@ pub(super) struct Scan<'a> {
     /// Take only a copy whose lines all read, as a strict scan does, without failing on a line
     /// that does not: a checked read back makes the copy a strict scan takes ([`ReadBackMode`]).
     pub(super) whole: bool,
+    /// Visit the tool calls that name a subagent too ([`names_subagent`], an adoption fold's).
+    pub(super) calls: bool,
 }
 
 /// How `scan_back_in` reads a segment back.
@@ -520,9 +582,11 @@ impl Scan<'_> {
         line: &[u8],
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<bool> {
+        let call = self.calls && names_subagent(line);
         if line.iter().all(u8::is_ascii_whitespace)
-            || record_kind(line)
-                .is_some_and(|kind| !self.kinds.iter().any(|k| k.as_bytes() == kind))
+            || (!call
+                && record_kind(line)
+                    .is_some_and(|kind| !self.kinds.iter().any(|k| k.as_bytes() == kind)))
         {
             return Ok(true);
         }
@@ -533,7 +597,7 @@ impl Scan<'_> {
             }
             Err(_) => return Ok(true),
         };
-        Ok(!self.kinds.contains(&rec.kind.as_str()) || visit(rec))
+        Ok(!(call || self.kinds.contains(&rec.kind.as_str())) || visit(rec))
     }
 }
 
@@ -687,8 +751,14 @@ impl LocalStore {
         if stamp.id.2 == 0 || behind < COPY_AFTER {
             return Ok(copy);
         }
-        let scan =
-            Scan { kinds: &[], copied: true, strict: false, heads: !checked, whole: checked };
+        let scan = Scan {
+            kinds: &[],
+            copied: true,
+            strict: false,
+            heads: !checked,
+            whole: checked,
+            calls: false,
+        };
         if let Err(e) = self.scan_segment(id, index, path, &scan, &mut |_| true) {
             tracing::debug!(session = %id, segment = index, "copying a segment for a read back failed: {e}");
             return Ok(copy);
@@ -745,7 +815,7 @@ impl LocalStore {
             std::fs::read_dir(self.dir(id).join("events"))?;
         }
         let copied = kinds.iter().all(|k| INDEXED_KINDS.contains(k));
-        let scan = Scan { kinds, copied, strict, heads: false, whole: false };
+        let scan = Scan { kinds, copied, strict, heads: false, whole: false, calls: false };
         let segments = self.segments(id)?;
         let start = self.segment_starts.start(id, &segments, after)?;
         for (index, path) in segments.into_iter().skip(start) {
@@ -754,6 +824,60 @@ impl LocalStore {
             }
         }
         Ok(())
+    }
+
+    /// [`Store::scan_adoption_heads`]: the closed segments' copies of [`ADOPTION_KINDS`] and the
+    /// tool calls that name a subagent, up to the open segment or `raw_from`, whichever is first,
+    /// then every line's head from there on (`scan_heads_from`, with each line's place).
+    pub(super) fn scan_adoption_heads_in(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        test_scan_delay();
+        let segments = self.segments(id)?;
+        let open_first = match segments.last() {
+            Some((index, path)) if segments.len() > 1 => {
+                self.segment_starts.first_seq(id, *index, path)?
+            }
+            _ => None,
+        };
+        // One segment, or a last one with no readable line yet: every line is read, as before.
+        let raw_from = raw_from.min(open_first.unwrap_or(0));
+        let scan = Scan {
+            kinds: ADOPTION_KINDS,
+            copied: true,
+            strict: false,
+            heads: false,
+            whole: false,
+            calls: true,
+        };
+        let mut stopped = false;
+        for (index, path) in &segments {
+            // Seqs only grow from segment to segment: this one and the rest are read raw.
+            if self
+                .segment_starts
+                .first_seq(id, *index, path)?
+                .is_some_and(|first| first >= raw_from)
+            {
+                break;
+            }
+            let going = self.scan_segment(id, *index, path, &scan, &mut |rec| {
+                if rec.seq >= raw_from {
+                    return false;
+                }
+                stopped = !visit(&RecordHead::parsed(&rec), None);
+                !stopped
+            })?;
+            if !going {
+                break;
+            }
+        }
+        if stopped {
+            return Ok(());
+        }
+        Store::scan_heads_from(self, id, raw_from, None, visit)
     }
 
     /// One segment of [`Self::scan_kinds_in`]; false when `visit` stopped the scan.
@@ -807,7 +931,7 @@ impl LocalStore {
                 parsed = false;
             } else if !blank
                 && (scan.strict || stamp.is_some())
-                && let Err(e) = parse_record(&line)
+                && let Err(e) = record_reads(&line)
             {
                 if scan.strict {
                     anyhow::bail!("{}: a record could not be read: {e}", path.display());
@@ -1064,6 +1188,6 @@ impl LocalStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "kind_index_tests.rs"]
 mod tests;

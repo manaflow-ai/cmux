@@ -265,7 +265,7 @@ impl Peer {
         // own file, under its private directory: the live master binds it again. A live one is
         // never removed (two streams opening at once share it).
         if stale {
-            let _ = std::fs::remove_file(local);
+            let _ = crate::home_fs::remove_file(local);
         }
         let mut command = self.ssh_command();
         command
@@ -320,6 +320,6 @@ impl Peer {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "peer_ssh_channel_tests.rs"]
 mod tests;

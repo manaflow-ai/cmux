@@ -34,17 +34,21 @@ use zeroize::Zeroizing;
 use crate::mux::Mux;
 
 /// The event the app hears: `{machine, kind: "record" | "live" | "lost", record?}`.
-pub(crate) const EVENT: &str = "apps-cloud-machine";
+pub const EVENT: &str = "apps-cloud-machine";
 /// A frame is at most this many bytes (the platform's are a record; URLSession's own default).
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
 /// Where an event for the app goes (the connection's writer); false once it is gone.
-pub(crate) type Sink = Arc<dyn Fn(&Value) -> bool + Send + Sync>;
+pub type Sink = Arc<dyn Fn(&Value) -> bool + Send + Sync>;
 
 /// What the sockets need from the daemon.
-pub(crate) trait Host: Send + Sync + 'static {
+pub trait Host: Send + Sync + 'static {
     /// The person's bearer and its lease generation; Err when signed out or the lease is not
     /// usable (an expiring or expired one also asks the app for a new one).
+    #[allow(
+        clippy::result_unit_err,
+        reason = "signed out or unusable: the caller only waits for the next try"
+    )]
     fn bearer(&self) -> Result<(Zeroizing<String>, u64), ()>;
     /// An upgrade was refused (401) on lease `generation`: the app renews the lease.
     fn unauthenticated(&self, generation: u64);
@@ -77,12 +81,12 @@ impl Default for Timing {
 }
 
 /// What the app asked to watch.
-pub(crate) struct Watch {
+pub struct Watch {
     /// The list's records: a listed record is the last one known until a frame brings a newer one.
-    pub(crate) machines: Vec<Machine>,
+    pub machines: Vec<Machine>,
     /// The platform origin (https, or http on a loopback host).
-    pub(crate) platform: String,
-    pub(crate) team: Option<String>,
+    pub platform: String,
+    pub team: Option<String>,
 }
 
 struct Entry {
@@ -114,10 +118,10 @@ impl Client {
 
     fn emit(&self, machine: &str, kind: &str, record: Option<&Machine>) {
         let mut event = json!({ "event": EVENT, "machine": machine, "kind": kind });
-        if let Some(record) = record {
-            if let Some(map) = event.as_object_mut() {
-                map.insert("record".into(), serde_json::to_value(record).unwrap_or(Value::Null));
-            }
+        if let Some(record) = record
+            && let Some(map) = event.as_object_mut()
+        {
+            map.insert("record".into(), serde_json::to_value(record).unwrap_or(Value::Null));
         }
         (self.sink)(&event);
     }
@@ -141,7 +145,7 @@ impl Shared {
 }
 
 /// The sockets of every connection that watches machines, and the runtime they run on.
-pub(crate) struct MachineStatePush {
+pub struct MachineStatePush {
     runtime: OnceLock<Option<tokio::runtime::Runtime>>,
     shared: Arc<Shared>,
 }
@@ -209,7 +213,7 @@ impl MachineStatePush {
 
     /// Watches exactly `request.machines` for `client`: opens a socket for each new one and closes
     /// the ones no longer listed. An empty list closes every socket of this client.
-    pub(crate) fn watch(
+    pub fn watch(
         &self,
         client: u64,
         sink: Sink,
@@ -274,7 +278,7 @@ impl MachineStatePush {
     }
 
     /// Closes every socket of `client` (its connection closed, sign-out, a team switch).
-    pub(crate) fn stop(&self, client: u64) {
+    pub fn stop(&self, client: u64) {
         let mut inner = self.shared.lock();
         self.end_client(&mut inner, client);
     }
@@ -312,7 +316,7 @@ impl Host for MuxHost {
 
     fn forward(&self, data: &Value) -> bool {
         let Some(mux) = self.0.upgrade() else { return false };
-        let supervisor = mux.control_clients.apps.get_or_init(&mux);
+        let supervisor = mux.apps.get_or_init(&mux);
         push::handed_off(supervisor.team_event("cloud.machine.state", data).ok().as_ref())
     }
 

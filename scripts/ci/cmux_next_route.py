@@ -209,6 +209,8 @@ SWIFT_JOB_INPUTS = (
     # CmuxNextWindowRules' FFI wire types are generated from its Rust source at build time
     # (WindowRulesWireTypesPlugin), so a Rust type edit changes the Swift build without a repin.
     "cmux-tui/crates/cmux-window-rules/src/",
+    # CmuxNextHomeEngine's rule wire types likewise (HomeRulesWireTypesPlugin, home_rules.json).
+    "cmux-tui/crates/cmux-home-rules/src/",
     "cmux-tui/bindings/codegen/swift_ffi/",
     "cmux-tui/rust-toolchain.toml",
     "scripts/cmux-next/build-app-ffi.sh",
@@ -276,6 +278,23 @@ MAC_RELEASE_INPUTS = (
     "scripts/cmux-next/clear-stale-scheme-build-state.sh",
     "scripts/select-ci-xcode.sh", ".xcode-version",
 )
+
+
+# What scripts/cmux-next/build-cef-shim.sh compiles against the pinned Chromium engine: the CEF shim's Objective-C++
+# and headers, the C header Swift shares with it, the pin and the build script. No Swift compile reads them (SwiftPM
+# and xcodebuild see only the header, as a resource), so the build fleet's app compile passes on a shim that does not
+# compile: #66874 (2026-11-29) merged with that check green and every nightly from 17:41Z to 19:59Z failed on
+# shim_history_actor.mm (docs/ci/cmux-next-workflow-notes/2026-11-29-cef-shim-pr-compile.md). A same-repository
+# pull request that changes one runs the Mac Release compile, whose shim steps compile them, whatever the fleet said.
+CEF_SHIM_INPUTS = (
+    "Packages/macOS/CmuxNext/CEFShim/src/*",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/*",
+    "scripts/cmux-next/build-cef-shim.sh", "scripts/cmux-next/cef-manifest.json",
+)
+
+
+def cef_shim_input(path: str) -> bool:
+    return any(fnmatch.fnmatch(path, pattern) for pattern in CEF_SHIM_INPUTS)
 
 
 def mac_release_input(path: str) -> bool:
@@ -354,6 +373,8 @@ BUNDLE_INPUTS = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
     # The peek pin the composer status imports (src/agent-session/acpmux/peekPin.ts).
     "schemas/composer-status/peek-pin.json",
+    # The upstream-error copy the agent pane's failure card imports (src/agent-session/acpmux/failureCopy.ts).
+    "web/services/upstreamError.ts",
 )
 BUNDLE_TARGETS = ("CmuxNextAgentPane", "CmuxNextPages", "CmuxNextAgentActivity")
 BUNDLE_SWIFT_TEST_REASON = "(no swift test suite reads a built bundle; only the tests that read this file run)"
@@ -425,6 +446,8 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/macho_minos.py", "scripts/ci/cmux_tui_tree_key.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
+    # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
+    "scripts/ci/job_deadline.sh",
     # The app's daemon capability list, which a build phase checks the bundled daemon against (also a
     # daemon input), and the Rust cache helper the Chief build phase runs.
     "plans/cmux-next/daemon-capabilities.json", "scripts/ci/fleet-rust-cache.sh",
@@ -444,6 +467,10 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
     # build-screen-sharing-helper.sh reads the helper's release (and its machine channel) to bundle it.
     "scripts/ci/screen_sharing_helper_release.py", "scripts/ci/cmux-machine-channel.py",
+    # build-acpmux.sh initializes ghostty-next (init-submodule.sh, its R2 cache) and installs its Zig
+    # (install-zig-ci.sh, its pinned tarballs and R2 fetch) for libghostty-vt (#69122).
+    "scripts/ci/init-submodule.sh", "scripts/ci/r2-cache.sh",
+    "scripts/ci/zig-tarball-r2.sh", "scripts/ci/zig-tarballs.sha256",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
 CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py")
@@ -626,6 +653,9 @@ class Route:
     # An input only the Mac Release compile sees changed (MAC_RELEASE_INPUTS): a same-repository
     # pull request runs it. Every tier sets it.
     mac_release: bool = False
+    # A CEF shim compile input changed (CEF_SHIM_INPUTS): the pull request's Mac Release compile runs for its shim
+    # steps even when the build fleet compiled the head. Pull requests only: the push run is as it was.
+    cef_shim: bool = False
     webview: bool = False
     scheme: bool = False
     generated: bool = False
@@ -1399,6 +1429,12 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
         result.mac_release = True
         more = f" and {len(mac_inputs) - 3} more" if len(mac_inputs) > 3 else ""
         result.reasons.append(f"{', '.join(mac_inputs[:3])}{more} only the Mac Release compile sees: it runs")
+    shim_inputs = [path for path in changed or [] if cef_shim_input(path)]
+    if shim_inputs and event == "pull_request":
+        result.cef_shim = result.mac_release = result.native = True
+        more = f" and {len(shim_inputs) - 3} more" if len(shim_inputs) > 3 else ""
+        result.reasons.append(f"{', '.join(shim_inputs[:3])}{more} only the CEF shim compile sees: the Mac Release "
+                              "compile runs for it")
     # Release-only optimizer crashes (cx-ebm.59.5) are invisible to the Debug tiers, so a PR that
     # changes any CmuxNext package Swift file runs the Release compile, whatever else it changes.
     result.cmuxnext_swift = any(path.startswith(PACKAGE) and path.endswith(".swift") for path in changed or [])
@@ -1677,6 +1713,7 @@ def outputs(result: Route) -> dict[str, str]:
         "swift_canary": flag(result.swift_canary),
         "cmuxnext_swift": flag(result.cmuxnext_swift),
         "mac_release": flag(result.mac_release),
+        "cef_shim": flag(result.cef_shim),
         "macos": flag(macos),
         "fast_tier": flag(fast_tier),
         "ffi_repin": flag(result.ffi_repin),

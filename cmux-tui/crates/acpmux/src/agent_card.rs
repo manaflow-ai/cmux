@@ -170,6 +170,7 @@ fn gpus() -> Option<Vec<String>> {
 
 /// The GPUs under `nvidia` (one dir per GPU, its `information` file naming the model) and
 /// `dev` (`nvidia0`…, else `renderD128`… for any other driver).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn gpus_in(nvidia: &Path, dev: &Path) -> Vec<String> {
     let mut found: Vec<String> = std::fs::read_dir(nvidia)
         .into_iter()
@@ -564,6 +565,6 @@ pub fn cli(what: &str, json: bool, cwd: &Path) -> String {
 #[path = "agent_card_can_get.rs"]
 pub mod can_get;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "agent_card_tests.rs"]
 mod tests;

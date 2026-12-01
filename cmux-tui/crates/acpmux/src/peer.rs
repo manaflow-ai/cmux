@@ -27,7 +27,7 @@ mod carried;
 mod carriers;
 #[path = "peer_dual.rs"]
 mod dual;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_dual_tests.rs"]
 mod dual_tests;
 pub(crate) use carriers::paired_install;
@@ -43,6 +43,8 @@ pub use features::{PEER_FEATURES, PeerFeature, gating as features_gating};
 pub(crate) mod health;
 #[path = "peer_overlay.rs"]
 pub(crate) mod overlay;
+#[path = "peer_second_route.rs"]
+mod second_route;
 #[path = "peer_tailnet.rs"]
 mod tailnet_path;
 #[path = "peer_wg_learn.rs"]
@@ -79,42 +81,42 @@ pub(crate) use runtime_io::{
     ATTACH_RETRY_AFTER, attach_failure_class, lends_over, page_max_seq, refuses_attach, replayable,
 };
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_features_tests.rs"]
 mod features_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_state_tests.rs"]
 mod state_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_prompt_tests.rs"]
 mod prompt_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_restart_tests.rs"]
 mod restart_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_handshake_tests.rs"]
 mod handshake_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_hub_behind_tests.rs"]
 mod hub_behind_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_link_quality_tests.rs"]
 mod link_quality_tests;
 #[path = "peer_liveness.rs"]
 pub mod liveness;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_liveness_tests.rs"]
 mod liveness_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_abi_range_tests.rs"]
 mod peer_abi_range_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_pipeline_tests.rs"]
 mod pipeline_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_quiet_ping_tests.rs"]
 mod quiet_ping_tests;
 
@@ -153,6 +155,11 @@ pub const CLIENT_NAME: &str = "acpmux-peer";
 /// that chat's local clients they lagged (`hub/peers.rs`), so each reads on from its own last
 /// record (`_acpmux/lagged {sessionIds}`).
 pub const REATTACHED_NOTICE: &str = "_acpmux/peer_reattached";
+
+/// The hub record of a peer's journal of one chat that went back below what this daemon relayed
+/// of it (`_acpmux/rewound`, `replay_chat`): each client reading it here drops its records past
+/// the journal's new end and reads on from there (`server/delivery.rs`).
+pub(crate) const PEER_REWOUND: &str = "peer_rewound";
 
 /// The link's own `_acpmux/attach` of a peer's session `id`: it subscribes and reads no history,
 /// and names its byte limit all the same, as `bound_page` does for a client's attach. A peer on an
@@ -552,6 +559,10 @@ pub struct Peer {
     /// `connect` (`DIAL_TIMED_OUT`), or the handshake past `handshake`. Typed, so the link's
     /// end is classified by what it means, not by its error text (`Peer::link_end_class`).
     link_timed_out: AtomicBool,
+    /// The last link ended because its silence budget ran out: it was answering, then the
+    /// network went away. A new outage of a live peer, not a link that crash-loops after its
+    /// handshake, however soon after it opened (`Peer::link_ending`).
+    silence_ended: AtomicBool,
     /// From the WebSocket opening until `stale_token` cleared it: callers'
     /// requests and notifications are refused, so none goes out on a link
     /// that is dropped to reconnect as a peer, or waits to go out on the next.
@@ -1358,180 +1369,27 @@ pub fn lift_query_token(url: &str) -> (String, Option<String>) {
     (out, token)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_attach_tests.rs"]
 mod attach_tests;
 
-#[cfg(test)]
-mod remote_config_tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_remote_config_tests.rs"]
+mod remote_config_tests;
 
-    #[test]
-    fn a_query_token_moves_out_of_a_peer_url() {
-        assert_eq!(
-            lift_query_token("ws://h:1/?token=abc"),
-            ("ws://h:1/".to_owned(), Some("abc".to_owned()))
-        );
-        assert_eq!(
-            lift_query_token("ws://h:1/acp?x=1&token=abc&y=2"),
-            ("ws://h:1/acp?x=1&y=2".to_owned(), Some("abc".to_owned()))
-        );
-        assert_eq!(lift_query_token("ws://h:1/"), ("ws://h:1/".to_owned(), None));
-        assert_eq!(
-            lift_query_token("ws://h:1/?mytoken=a"),
-            ("ws://h:1/?mytoken=a".to_owned(), None)
-        );
-    }
-
-    #[test]
-    fn the_links_own_attach_names_its_byte_limit() {
-        let attach = hidden_attach("s");
-        assert_eq!(attach["sessionId"], "s");
-        assert_eq!(attach["limit"], 0);
-        assert_eq!(attach["visible"], false);
-        assert_eq!(attach["maxBytes"], crate::hub::page_bytes(&json!({})));
-    }
-
-    #[test]
-    fn a_remote_config_gives_its_token_and_listen_address() {
-        let cfg = br#"{"websocket": {"listen": "127.0.0.1:47811", "token": "abc"}}"#;
-        let parsed = remote_daemon_config(cfg).unwrap();
-        assert_eq!(parsed.token, "abc");
-        assert_eq!(parsed.listen.as_deref(), Some("127.0.0.1:47811"));
-        let no_listen = remote_daemon_config(br#"{"websocket": {"token": "abc"}}"#).unwrap();
-        assert_eq!(no_listen.listen, None);
-    }
-
-    #[test]
-    fn a_remote_config_without_a_token_is_refused_without_quoting_it() {
-        assert_eq!(remote_daemon_config(b"not json"), Err(RemoteConfigError::Unreadable));
-        for cfg in [
-            &br#"{}"#[..],
-            br#"{"websocket": {"listen": "x"}}"#,
-            br#"{"websocket": {"token": ""}}"#,
-        ] {
-            assert_eq!(remote_daemon_config(cfg), Err(RemoteConfigError::NoToken));
-        }
-    }
-
-    #[test]
-    fn a_peer_token_is_64_hex_digits() {
-        let good = "a".repeat(64);
-        assert_eq!(peer_token_text(format!("{good}\n").as_bytes()), Some(good.clone()));
-        assert_eq!(peer_token_text(b""), None);
-        assert_eq!(peer_token_text("g".repeat(64).as_bytes()), None);
-        assert_eq!(peer_token_text("a".repeat(63).as_bytes()), None);
-        let read = [br#"{"websocket":{"token":"t"}}"#.as_slice(), b"\0", good.as_bytes()].concat();
-        assert_eq!(split_remote_read(&read).1, Some(good));
-    }
-
-    /// The read's third part is the machine's recorded listener; the token stops at its NUL.
-    #[test]
-    fn a_remote_read_gives_the_recorded_listener() {
-        let good = "a".repeat(64);
-        let cfg = br#"{"websocket":{"token":"t"}}"#.as_slice();
-        let read = [cfg, b"\0", good.as_bytes(), b"\0", b"127.0.0.1:62698\n"].concat();
-        assert_eq!(split_remote_read(&read), (cfg, Some(good.clone())));
-        assert_eq!(remote_read_listener(&read), Some("127.0.0.1:62698".parse().unwrap()));
-        // No record on the machine: the third part is empty.
-        let none = [cfg, b"\0", good.as_bytes(), b"\0"].concat();
-        assert_eq!(split_remote_read(&none).1, Some(good.clone()));
-        assert_eq!(remote_read_listener(&none), None);
-        // An older read (no third part), and no token.
-        let old = [cfg, b"\0", good.as_bytes()].concat();
-        assert_eq!(remote_read_listener(&old), None);
-        assert_eq!(split_remote_read(&[cfg, b"\0\0"].concat()).1, None);
-    }
-
-    #[test]
-    fn only_a_loopback_listener_with_a_port_is_dialed() {
-        assert_eq!(remote_listener_text(b"[::1]:5000"), Some("[::1]:5000".parse().unwrap()));
-        for text in [&b""[..], b"0.0.0.0:5000", b"10.0.0.2:5000", b"127.0.0.1:0", b"junk", b"\xff"]
-        {
-            assert_eq!(remote_listener_text(text), None, "{}", String::from_utf8_lossy(text));
-        }
-    }
-
-    /// cosmic-gray 2026-11-27: its daemon found 47811 taken at a restart and serves on 62698.
-    /// A peer whose URL names no port forwards to the recorded address; one whose URL names its
-    /// own port keeps it.
-    #[test]
-    fn the_tunnel_forwards_to_the_recorded_listener_unless_the_url_names_a_port() {
-        let moved: SocketAddr = "127.0.0.1:62698".parse().unwrap();
-        let url_port = |url: &str| ssh_target(url).unwrap().port;
-        assert_eq!(tunnel_target(url_port("ssh://cosmic-gray"), Some(moved)), moved);
-        assert_eq!(
-            tunnel_target(url_port("ssh://cosmic-gray"), None),
-            SocketAddr::from(([127, 0, 0, 1], SSH_PEER_PORT))
-        );
-        assert_eq!(
-            tunnel_target(url_port("ssh://cosmic-gray:5000"), Some(moved)),
-            SocketAddr::from(([127, 0, 0, 1], 5000))
-        );
-        let argv = tunnel_argv_to("cosmic-gray", moved, 5);
-        assert!(argv.windows(2).any(|w| w[0] == "-W" && w[1] == "127.0.0.1:62698"), "{argv:?}");
-        let v6 = tunnel_argv_to("box", "[::1]:62698".parse().unwrap(), 5);
-        assert!(v6.windows(2).any(|w| w[0] == "-W" && w[1] == "[::1]:62698"), "{v6:?}");
-        assert_eq!(tunnel_argv("box", 47811, 5), tunnel_argv_to("box", moved_to(47811), 5));
-    }
-
-    fn moved_to(port: u16) -> SocketAddr {
-        SocketAddr::from(([127, 0, 0, 1], port))
-    }
-
-    /// The remote commands, run by a real shell against a home holding a record in the daemon's
-    /// own format (`listener_record::write`: compact JSON): the address comes out, the key never.
-    #[cfg(unix)]
-    #[test]
-    fn the_remote_commands_print_the_recorded_address_and_not_the_key() {
-        let home = tempfile::tempdir().unwrap();
-        let acpmux = home.path().join(remote_root!().trim_start_matches("~/"));
-        std::fs::create_dir_all(acpmux.join("run")).unwrap();
-        let key = "b".repeat(64);
-        let record = serde_json::to_vec(&json!({
-            "version": 2, "listen": "127.0.0.1:62698", "pid": 4242, "key": key,
-        }))
-        .unwrap();
-        std::fs::write(acpmux.join("config.json"), br#"{"websocket":{"token":"t"}}"#).unwrap();
-        std::fs::write(acpmux.join("run/peer.token"), "c".repeat(64)).unwrap();
-        let run = |command: &str| {
-            std::process::Command::new("sh")
-                .arg("-c")
-                .arg(command)
-                .env("HOME", home.path())
-                .output()
-                .unwrap()
-                .stdout
-        };
-        // No record yet: nothing, and the full read still parses.
-        assert!(run(LISTENER_COMMAND).is_empty());
-        let read = run(READ_CONFIG_COMMAND);
-        assert_eq!(split_remote_read(&read).1, Some("c".repeat(64)));
-        assert_eq!(remote_read_listener(&read), None);
-        std::fs::write(acpmux.join(crate::listener_record::FILE_NAME), &record).unwrap();
-        let moved = Some(moved_to(62698));
-        assert_eq!(remote_listener_text(&run(LISTENER_COMMAND)), moved);
-        let read = run(READ_CONFIG_COMMAND);
-        assert_eq!(remote_read_listener(&read), moved);
-        assert_eq!(split_remote_read(&read).1, Some("c".repeat(64)));
-        assert!(!String::from_utf8_lossy(&read).contains(&key), "the key stays on the machine");
-        assert_eq!(read_listener_argv("box", 5).last().map(String::as_str), Some(LISTENER_COMMAND));
-    }
-}
-
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_briefs_tests.rs"]
 mod briefs_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_link_epoch_tests.rs"]
 mod link_epoch_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_frame_epoch_tests.rs"]
 mod frame_epoch_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_watch_order_tests.rs"]
 mod watch_order_tests;
 

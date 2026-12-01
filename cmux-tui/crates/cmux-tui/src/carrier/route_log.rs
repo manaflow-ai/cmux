@@ -24,7 +24,12 @@ pub(super) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// `<carrier state root>/carrier/connect.log` ([`super::state_root`]; `CMUX_TUI_STATE_DIR` overrides
 /// the state dir), or None with no state dir.
 pub(super) fn default_path() -> Option<PathBuf> {
-    super::state_root::state_root().map(|dir| dir.join("carrier").join("connect.log"))
+    path_in(super::state_root::state_root())
+}
+
+/// [`default_path`] under the state root `root`.
+pub(super) fn path_in(root: Option<PathBuf>) -> Option<PathBuf> {
+    root.map(|dir| dir.join("carrier").join("connect.log"))
 }
 
 /// Where a full connect log moves: `connect.log.1` beside it.

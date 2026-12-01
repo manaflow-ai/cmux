@@ -26,6 +26,21 @@ final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
         var title: String
         var detail: String
         var local: Local
+        /// The failure is a sign-in one (``HomeTurnFailure/signedOut``): what decides Sign in, never
+        /// the localized `title`. Cards stored before it decode as false.
+        var signedOut: Bool = false
+
+        init(title: String, detail: String, local: Local, signedOut: Bool = false) {
+            self.title = title; self.detail = detail; self.local = local; self.signedOut = signedOut
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = try c.decode(String.self, forKey: .title)
+            detail = try c.decode(String.self, forKey: .detail)
+            local = try c.decode(Local.self, forKey: .local)
+            signedOut = try c.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false
+        }
     }
 
     @MainActor static func install() {
@@ -33,7 +48,7 @@ final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
     }
 
     static func part(_ failure: HomeTurnFailure, local: Local = .init()) -> Part? {
-        custom(Payload(title: failure.title, detail: failure.detail, local: local)).map { .custom($0) }
+        custom(Payload(title: failure.title, detail: failure.detail, local: local, signedOut: failure.signedOut)).map { .custom($0) }
     }
 
     static func custom(_ payload: Payload) -> CustomPart? {

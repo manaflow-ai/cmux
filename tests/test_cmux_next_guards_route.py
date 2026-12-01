@@ -384,13 +384,13 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("!cancelled()", job["if"])
         # No land tier skip: a cheap head runs it (tests/test_head_tier.py KEEP_ON_EVERY_HEAD).
         self.assertNotIn("ready-to-land') && vars.CI_LAND_FULL_PER_PR", job["if"])
-        # Own branches on the cmux-linux pool (or the overflow variable), fork pull requests on Blacksmith; the
-        # GitHub-hosted label only where Blacksmith is not installed (a copy of this repository under another owner).
+        # Own branches on the cmux-linux pool, fork pull requests and other owners on GitHub-hosted Ubuntu
+        # (Blacksmith retired, #68244).
         sys.path.insert(0, str(ROOT / "tests"))
         import workflow_jobs  # noqa: PLC0415
 
         values, unresolved = workflow_jobs.runs_on_values(job)
-        self.assertEqual(values, {"ubuntu-24.04", "blacksmith-4vcpu-ubuntu-2404", "cmux-linux"})
+        self.assertEqual(values, {"ubuntu-24.04", "cmux-linux"})
         self.assertEqual(unresolved, set())
         runs = [s.get("run", "") for s in job["steps"]]
         self.assertIn("python3 -I tests/test_ci_spec_checks.py", runs)
@@ -411,7 +411,9 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
             ("pull_request", "cmux-tui/crates/cmux-tui-core/src/server/client_kick.rs", "true"),
             ("pull_request", "cmux-tui/scripts/check-spec-inventory.py", "true"),
             ("pull_request", "scripts/ci/spec_checks.py", "true"),
-            ("pull_request", "cmux-tui/crates/acpmux/src/lib.rs", "false"),
+            # #67711: the daemon capability checks read every crate's Rust, so any crate source routes.
+            ("pull_request", "cmux-tui/crates/acpmux/src/lib.rs", "true"),
+            ("pull_request", "cmux-tui/crates/acpmux/README.md", "false"),
             ("pull_request", "docs/cmux-next-ios.md", "false"),
             ("pull_request", "webviews/src/App.tsx", "false"),
             ("push", "docs/cmux-next-ios.md", "true"),

@@ -493,3 +493,14 @@ fn a_listed_machine_says_whether_the_apps_link_to_it_holds() {
     assert_eq!(fields["machines"][1]["linked"], json!(false));
     assert!(fields["machines"][2].get("linked").is_none());
 }
+
+#[test]
+fn a_shape_answer_says_its_vcpus_and_any_floor_it_was_raised_to() {
+    let asked = |size: &str| NewMachine { size: Some(size.into()), ..NewMachine::default() };
+    let made = new_machine(&asked("6x12"), None);
+    assert_eq!((made["cpu"].clone(), made["memory_mb"].clone()), (json!(6), json!(12_288)));
+    assert!(!made.contains_key("size_note"), "made as asked: no note");
+    let floor = new_machine(&asked("1x2"), None);
+    assert_eq!(floor["cpu"], json!(2));
+    assert!(floor["size_note"].as_str().unwrap().starts_with("made 2 vCPU, 4 GiB"));
+}
