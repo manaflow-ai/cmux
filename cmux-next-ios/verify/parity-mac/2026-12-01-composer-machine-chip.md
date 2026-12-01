@@ -1,4 +1,4 @@
-# Machine chip in the composer foot (where the chat runs, its moves, Resize and the machine toggles; experiments.composerMachineChip, off)
+# Machine chip in the composer foot (where the chat runs, its moves, Resize and the machine toggles, on by default)
 
 - Section: Cloud
 - Mac sends: page `action.run` `cloudMove`, `cloudBringBack`, `chatMove.cancel`, `chatMove.retry`, `pane.moveToMachine {machine, session}` (all existing); `chatMachine.resize {size}` and `chatMachine.toggle {toggle, on}`, drawn only when the app's `place.machine` offers them (not sent by any app yet)

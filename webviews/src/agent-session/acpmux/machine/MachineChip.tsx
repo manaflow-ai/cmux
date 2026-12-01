@@ -14,9 +14,9 @@
 // Drawing only. Every row is an app action the palette and `cmux` CLI also run: `cloudMove`,
 // `cloudBringBack`, `pane.moveToMachine`, `chatMove.cancel`, `chatMove.retry`, and the machine's
 // `chatMachine.resize` and `chatMachine.toggle`, which only draw when the app's `place.machine` offers
-// them. Behind Settings > Experiments > Machine Chip (`experiments.composerMachineChip`), off by default.
+// them; a row whose action the app does not offer yet does not draw. On for every started chat (Leo,
+// 2026-12-01: "this is not an experiment. dont do off by default").
 import { memo, useMemo } from "react";
-import { useExperimentSwitch } from "../../../experiments/switches";
 import {
   Menu,
   MenuButton,
@@ -51,9 +51,6 @@ import {
 } from "./machineChipModel";
 import type { MachineSize, MachineToggle } from "./machineOffer";
 import "./machineChip.css";
-
-/// The experiment switch (schemas/settings/source/experiments.json `experiments.composerMachineChip`).
-export const MACHINE_CHIP_SWITCH = "composerMachineChip";
 
 const TOGGLE_WORDS = {
   autoSize: "machineChip.toggle.autoSize",
@@ -297,7 +294,7 @@ export function machineChipActions(
   };
 }
 
-/// The chip in the composer's foot: nothing while the experiment is off or the chat has not started.
+/// The chip in the composer's foot: nothing until the chat has started.
 function MachineChipMount({
   session,
   kind,
@@ -322,7 +319,6 @@ function MachineChipMount({
   say?: (text: string) => void;
   claims?: () => PlaceClaims;
 }) {
-  const on = useExperimentSwitch(MACHINE_CHIP_SWITCH);
   const { place, moveTargets } = useHeaderState();
   const machine = useMemo<MachineChipWhere>(() => ({ kind, ...(name ? { name } : {}) }), [kind, name]);
   const actions = useMemo(
@@ -338,7 +334,7 @@ function MachineChipMount({
         : undefined,
     [session, onOffload, onMoveTo, say, claims],
   );
-  if (!on || !actions) return null;
+  if (!actions) return null;
   return (
     <MachineChipView
       machine={machine}

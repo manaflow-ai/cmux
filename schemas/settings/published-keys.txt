@@ -545,7 +545,6 @@ experiments.compactionThresholdInsight
 experiments.composerButtonsVisible
 experiments.composerCustomizer
 experiments.composerHatGroups
-experiments.composerMachineChip
 experiments.composerV2
 experiments.eventsAsToolCalls
 experiments.expandedEditsEstimate

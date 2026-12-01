@@ -512,6 +512,8 @@ type Props = {
   onOffload?(kind: OffloadKind): void;
   /// A started chat's Move to another machine (the header's `moveTargets`), from the machine chip.
   onMoveTo?(id: string): void;
+  /// Says a refused machine chip action in the pane's toast (its plain error).
+  onMachineNotice?(text: string): void;
   /// The place control, for a started chat (see ComposerContext).
   placeControl?: React.ReactNode;
   /// The New Tab page's Hybrid control, before a chat starts (see ComposerContext).
@@ -826,6 +828,7 @@ function ComposerFrame({
   onConnect,
   onOffload,
   onMoveTo,
+  onMachineNotice,
   placeControl,
   newTabPlaceControl,
   offloads,
@@ -3679,7 +3682,7 @@ function ComposerFrame({
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
             <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />
-            {/* The machine chip, where the status dot was (machine/MachineChip.tsx; experiments.composerMachineChip). */}
+            {/* The machine chip, where the status dot was (machine/MachineChip.tsx). */}
             {!shell && !locationVisible && snapshot.sessionId && (
               <MachineChip
                 session={snapshot.sessionId}
@@ -3690,6 +3693,7 @@ function ComposerFrame({
                 offloadReasons={offloadReasons}
                 onOffload={onOffload}
                 onMoveTo={onMoveTo}
+                {...(onMachineNotice ? { say: onMachineNotice } : {})}
                 claims={machineClaims}
               />
             )}
