@@ -72,6 +72,8 @@ class Test(unittest.TestCase):
         merge_out = ("x.xcstrings: key missing de\n4678 tables, 14672 keys, 21 languages: 160 errors\n"
                      "needs_review (machine translated): ar=8265\n")
         self.assertEqual(mod.added_findings(merge_out, base_out), [])
+        self.assertEqual(mod.added_findings("4676 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n",
+                                            "4675 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n"), [])
         self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
                          ["y.xcstrings: key missing fr"])
 
