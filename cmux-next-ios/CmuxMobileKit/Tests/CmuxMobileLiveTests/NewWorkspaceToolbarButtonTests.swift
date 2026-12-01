@@ -138,15 +138,15 @@ import UIKit
                 "New Workspace toolbar control stayed disabled after setup answered: \(describeItems(in: window))")
         #expect(after.item.menu != nil,
                 "New Workspace toolbar button lost its long-press menu after enabling: \(describeItems(in: window))")
-        #expect(after.item.primaryAction != nil,
-                "New Workspace toolbar button lost its tap action after enabling: \(describeItems(in: window))")
-
-        if let control = after.control {
-            control.sendActions(for: .primaryActionTriggered)
-            if opened.isEmpty { control.sendActions(for: .touchUpInside) }
-            settle(2)
-            #expect(!opened.isEmpty, "tapping the enabled New Workspace toolbar button did not create a workspace")
-        }
+        let primaryAction = try #require(
+            after.item.primaryAction,
+            "New Workspace toolbar button lost its tap action after enabling: \(describeItems(in: window))"
+        )
+        // Invoke the bar button item's UIAction directly: UIControl.sendActions routes through
+        // UIApplication.shared, which is nil in hostless SwiftPM test bundles.
+        primaryAction.performWithSender(after.item, target: nil)
+        settle(2)
+        #expect(!opened.isEmpty, "tapping the enabled New Workspace toolbar button did not create a workspace")
 
         await sync.bind(nil, macID: mac)
     }
