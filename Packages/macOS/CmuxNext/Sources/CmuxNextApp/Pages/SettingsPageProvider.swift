@@ -402,8 +402,7 @@ final class SettingsPageProvider: PageProvider {
             for await (count, root, fileRoots, managedRoots) in ObservationStream({
                 (settings.loadCount, settings.snapshot.root, settings.fileRoot.value(at: ChatSettings.rootsPath), settings.managedChatRoots)
             }) {
-                let stored = SettingsSchema.storedValues(in: root)
-                let keys = SettingsSchema.all.filter {
+                let stored = SettingsSchema.storedValues(in: root), keys = SettingsSchema.all.filter {
                     stored[$0.id] != lastStored[$0.id]
                         || ($0.path == ChatSettings.rootsPath && (fileRoots != lastFileRoots || managedRoots != lastManagedRoots))
                 }.map(\.id)
