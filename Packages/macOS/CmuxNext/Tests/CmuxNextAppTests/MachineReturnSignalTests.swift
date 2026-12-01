@@ -1,4 +1,3 @@
-@testable import CmuxNextApp
 import CmuxNextRemote
 import CmuxNextWakeups
 import Testing
@@ -10,18 +9,18 @@ import Testing
 @MainActor
 @Suite struct MachineReturnSignalTests {
     @Test func eachSignalMapsToItsOwnWake() {
-        #expect(SSHService.wake(for: .appActivated) == .appActivated)
-        #expect(SSHService.wake(for: .systemWake) == .systemWake)
-        #expect(SSHService.wake(for: .networkChanged) == .networkChanged)
+        #expect(SSHConnectionMachine.Wake(.appActivated) == .appActivated)
+        #expect(SSHConnectionMachine.Wake(.systemWake) == .systemWake)
+        #expect(SSHConnectionMachine.Wake(.networkChanged) == .networkChanged)
     }
 
     @Test func aNetworkChangeDoesNotRetryARefusedSignIn() {
         var machine = SSHConnectionMachine()
         machine.handle(.connect)
         machine.handle(.failed(.authFailed("Permission denied (publickey)")))
-        machine.handle(.wake(SSHService.wake(for: .networkChanged)))
+        machine.handle(.wake(SSHConnectionMachine.Wake(.networkChanged)))
         #expect(!machine.mayAttempt)
-        machine.handle(.wake(SSHService.wake(for: .systemWake)))
+        machine.handle(.wake(SSHConnectionMachine.Wake(.systemWake)))
         #expect(machine.mayAttempt)
     }
 }
