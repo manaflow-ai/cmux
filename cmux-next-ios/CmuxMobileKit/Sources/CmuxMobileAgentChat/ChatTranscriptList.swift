@@ -439,6 +439,21 @@ final class ChatRowAttributes: UICollectionViewLayoutAttributes {
 final class ChatTranscriptCollectionView: UICollectionView {
     var didLayout: (() -> Void)?
 
+    /// Whether the list's bounds (its scroll offset) may animate now: only inside the
+    /// transcript's own glides (`ChatTranscriptController.glide(for:)`).
+    var boundsMayAnimate: () -> Bool = { true }
+
+    /// The offset moves only on the transcript's own glides. Any other animation the list is set
+    /// inside (a SwiftUI transaction laying out a hosted row, a page layout pass inside someone
+    /// else's animation) carried the controller's at-once placement as the content grew: the rows
+    /// on screen jumped by the growth and slid back over a dozen frames
+    /// (TranscriptLayoutShiftTests load-kept: +306 pt with `bounds.origin`/`bounds.size` on the list
+    /// and nothing on the rows, ios-fast runs 46526181975 and 46534462442).
+    override func action(for layer: CALayer, forKey event: String) -> (any CAAction)? {
+        if layer === self.layer, event == "bounds", !boundsMayAnimate() { return NSNull() }
+        return super.action(for: layer, forKey: event)
+    }
+
     /// Content insets are manual; the system top edge effect needs the same top
     /// boundary as the transcript content, even when the workspace host consumes
     /// the UIKit safe area.
