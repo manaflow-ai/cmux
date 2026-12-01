@@ -17,6 +17,9 @@ fn hub() -> Arc<Hub> {
 
 fn hub_with_config(mut config: Config) -> Arc<Hub> {
     config.store.mode = StoreMode::Memory;
+    // These tests read what the Mac hands a Cloud start, which only the opt-out
+    // (`cloudSignInOnVm: false`) still does for a subscription; the rule test sets it on.
+    config.cloud_sign_in_on_vm.get_or_insert(false);
     let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
     let meta = serde_json::from_value(json!({
         "schema": crate::store::META_SCHEMA, "id": SESSION, "name": SESSION,
@@ -582,7 +585,15 @@ async fn under_the_sign_in_on_machine_rule_no_subscription_login_crosses_the_mac
     };
 
     let mut on = config.clone();
-    on.cloud_sign_in_on_vm = true;
+    // On is the default: unset follows the env, which is on unless it says off.
+    assert_eq!(
+        Config::default().cloud_sign_in_on_vm(),
+        cmux_cloud_start_core::sign_in_on_vm::enabled()
+    );
+    assert!(
+        !Config { cloud_sign_in_on_vm: Some(false), ..Config::default() }.cloud_sign_in_on_vm()
+    );
+    on.cloud_sign_in_on_vm = Some(true);
     let hub = hub_with_config(on);
     let mut rpc = Rpc::connect(&hub, &Who::Person).await;
     for id in [token.id.as_str(), "chatgpt", pasted.as_str()] {

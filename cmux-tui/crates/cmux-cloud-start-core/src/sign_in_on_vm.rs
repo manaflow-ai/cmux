@@ -15,9 +15,12 @@
 //! (acpmux `agent_login.rs`). API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, an
 //! `ANTHROPIC_AUTH_TOKEN` endpoint key) go as before.
 //!
-//! Off by default (new defaults stay flagged until tested on a real Cloud machine).
+//! On by default (Leo, 2026-12-01, through the subscription-paths lane: the Mac stops sending a
+//! subscription token to the Cloud machine; device code or the CLI's own sign-in makes the login
+//! there). `CMUX_CLOUD_SIGN_IN_ON_VM=0` (or `off`, `false`, `no`) or acpmux config
+//! `cloudSignInOnVm: false` turns it off.
 
-/// The flag: `1`, `true`, `on` or `yes` turns the rule on. Read by the Mac's acpmux and by
+/// The flag: on unless it says `0`, `false`, `off` or `no`. Read by the Mac's acpmux and by
 /// `cmux link agent move`.
 pub const ENV: &str = "CMUX_CLOUD_SIGN_IN_ON_VM";
 
@@ -36,10 +39,11 @@ pub fn enabled() -> bool {
     parse(std::env::var(ENV).ok().as_deref())
 }
 
-/// [`enabled`] for a given value (tests, and callers that read the env themselves).
+/// [`enabled`] for a given value (tests, and callers that read the env themselves): on when
+/// unset, empty or anything but an explicit off.
 pub fn parse(value: Option<&str>) -> bool {
-    value.is_some_and(|v| {
-        matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
+    !value.is_some_and(|v| {
+        matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
     })
 }
 
@@ -60,12 +64,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_flag_is_off_unless_set_on() {
-        assert!(!parse(None));
-        for off in ["", "0", "off", "false", "no", "maybe"] {
+    fn the_flag_is_on_unless_set_off() {
+        assert!(parse(None));
+        for off in ["0", "off", "FALSE", " no "] {
             assert!(!parse(Some(off)), "{off}");
         }
-        for on in ["1", "true", "ON", " yes "] {
+        for on in ["", "1", "true", "ON", " yes ", "maybe"] {
             assert!(parse(Some(on)), "{on}");
         }
     }
