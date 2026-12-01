@@ -207,6 +207,15 @@ pub const TUNABLES: [Declaration; 18] = [
         code: "AgentPaneTunables.turnActionsPlacement",
     },
     Declaration {
+        name: "boundedChatWindow",
+        key: "agent.boundedChatWindow",
+        section: Section::Pages,
+        label: "Agent chat: bounded history window",
+        help: "Older turns page in as whole-turn windows and the scrollbar covers the loaded window, not the whole chat.",
+        default: Default::Bool(true),
+        code: "AgentPaneTunables.boundedChatWindow",
+    },
+    Declaration {
         name: "composerPlainFooter",
         key: "agent.composerPlainFooter",
         section: Section::Pages,
