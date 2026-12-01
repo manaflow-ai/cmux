@@ -69,7 +69,7 @@ type Wire = { attaches: { params: any; bytes: number }[]; gapReads: any[] };
 /// for history reads).
 function daemon(
   history: Recorded[],
-  options: { ignoresAfterSeq?: boolean; pageFrom?: number; forwardLimit?: number } = {},
+  options: { ignoresAfterSeq?: boolean; refusesAfterSeq?: boolean; pageFrom?: number; forwardLimit?: number } = {},
 ) {
   let socket: any;
   let createdAt = CREATED;
@@ -146,6 +146,22 @@ function daemon(
         if (message.method === "_acpmux/attach") wire.attaches.push({ params: message.params, bytes: 0 });
         const asked = wire.attaches.at(-1);
         queueMicrotask(() => {
+          // A host whose params rule does not take `afterSeq` refuses the attach as malformed.
+          if (
+            options.refusesAfterSeq &&
+            message.method === "_acpmux/attach" &&
+            message.params?.afterSeq !== undefined
+          ) {
+            if (asked) asked.bytes = 1;
+            socket.onmessage?.({
+              data: JSON.stringify({
+                jsonrpc: "2.0",
+                id: message.id,
+                error: { code: -32602, message: "invalid params", data: { code: "transport.intent_invalid" } },
+              }),
+            });
+            return;
+          }
           const data = JSON.stringify({
             jsonrpc: "2.0",
             id: message.id,
@@ -228,16 +244,18 @@ const replies = (snapshot: any): number[] =>
   [...JSON.stringify(snapshot.rows ?? []).matchAll(/Reply (\d+)\./g)].map((match) => Number(match[1]));
 
 test("a reconnect with nothing new asks only past its records, reads no gap and keeps its history state", async () => {
-  // A chat longer than its first page: older history is left to read.
-  const history = chat(300);
-  const fake = daemon(history, { pageFrom: 401 });
+  // Longer than the first page plus the open's backfill (one rest page of 400), so older stays left.
+  const history = chat(500);
+  const fake = daemon(history, { pageFrom: 801 });
   const session = await connect(fake);
   try {
+    // The open's backfill (`backfillOpen`) lands before the reconnect.
+    for (let pass = 0; pass < 50; pass += 1) await new Promise((resolve) => setTimeout(resolve, 0));
     expect(session.snapshot().canLoadOlder).toBe(true);
     const shown = replies(session.snapshot());
     await reconnect(fake, session);
     const asked = fake.wire.attaches.at(-1)!.params;
-    expect(asked.afterSeq).toBe(600);
+    expect(asked.afterSeq).toBe(1000);
     expect(asked.settled).toBeUndefined();
     expect(fake.wire.attaches).toHaveLength(2);
     expect(fake.wire.gapReads).toHaveLength(0);
@@ -307,6 +325,22 @@ test("a daemon that ignores afterSeq answers its newest page, laid as before wit
     expect(fake.wire.attaches.map((attach) => attach.params.afterSeq)).toEqual([undefined, 10]);
     await until(() => replies(session.snapshot()).includes(6), "the missed turn");
     expect(replies(session.snapshot())).toEqual([1, 2, 3, 4, 5, 6]);
+  } finally {
+    session.client.close();
+  }
+});
+
+test("a host that refuses afterSeq is asked once more for the newest page, without it", async () => {
+  const fake = daemon(chat(5), { refusesAfterSeq: true });
+  const session = await connect(fake);
+  try {
+    fake.add(turn(11, 6));
+    await reconnect(fake, session);
+    // The forward attach, refused, then one plain attach that carries no afterSeq at all.
+    expect(fake.wire.attaches.map((attach) => "afterSeq" in attach.params)).toEqual([false, true, false]);
+    await until(() => replies(session.snapshot()).includes(6), "the missed turn");
+    expect(replies(session.snapshot())).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(session.snapshot().connection).toBe("connected");
   } finally {
     session.client.close();
   }
