@@ -413,46 +413,24 @@ bun run cloud-vm:env:audit -- production --strict
 This audit is a local operator command. It intentionally does not run in GitHub Actions because
 reading all Vercel env values from Actions would require a broad Vercel env-read token.
 
-Smoke deployed API auth/list behavior without creating production VMs:
+## Internal development checks
+
+The classic `cloud-vm:smoke`, `cloud-vm:stress` and `cloud-vm:dogfood` commands
+and the startup benchmarks are retired. Their aliases fail before auth,
+network or provider access and print the NEXT development command.
+
+For current internal checks, switch to `feat-cmux-next` and run from `web/`:
 
 ```bash
-bun run cloud-vm:smoke -- staging
-bun run cloud-vm:smoke -- production
+bun scripts/cmux-vm-image/dev-e2e.ts --out-dir /tmp/cmux-next-e2e
+bun scripts/cmux-vm-image/dev-idle-e2e.ts --out-dir /tmp/cmux-next-idle-e2e
 ```
 
-Staging may run a real create/destroy smoke with tiny quotas:
-
-```bash
-bun run cloud-vm:smoke -- staging --create --provider freestyle
-```
-
-Run default-provider stress before changing provider defaults or after provider incidents:
-
-```bash
-bun run cloud-vm:stress -- staging --count 8 --concurrency 4 --provider default
-bun run cloud-vm:stress -- production --count 12 --concurrency 4 --provider default
-```
-
-## Startup benchmarks
-
-`docs/cloud-startup-latency.md` records where Cloud machine startup time goes and the
-lower-bound budget (issue #12905). The three benchmarks it is built on live beside the smoke
-scripts and only ever create, measure and delete their own resources:
-
-```bash
-cd web
-bun scripts/cloud-vm/bench-vm-startup.mjs staging --trials 5        # create → attach → exec → pause → resume → destroy, with the create route's Server-Timing stages
-bun scripts/cloud-vm/bench-freestyle-floor.ts --trials 5 --burst 3  # provider floor with the SDK: allocation, daemon listening, exec RTT, guest shell, pause/start
-bun scripts/cloud-vm/bench-private-link.ts --trials 3               # the app's transport path headlessly: driver create, attach bundle, WireGuard hub, link, prompt
-```
-
-The two SDK benchmarks read the provider credential the way the runtime does
-(`FREESTYLE_API_KEY`, or `FREESTYLE_STACK_ACCESS_TOKEN` with `FREESTYLE_TEAM_ID`,
-from `~/.secrets/cmux.env`). The API benchmark pulls the target's Vercel env, fills
-a sensitive (empty) value from the process environment, and sends its throwaway
-session only to the project's own https origin; a deployment that Vercel's API
-attributes to the project also needs `--allow-preview`, and any other https host
-`--allow-any-url`.
+The lifecycle check records timings through create, link, pause/start and
+delete against the NEXT development API. The idle-pause check verifies that
+person activity keeps a machine awake and agent-only input does not. Both
+delete only machines the run created, by exact id. Historical classic startup
+measurements remain in `docs/cloud-startup-latency.md` for reference.
 
 ## Telemetry
 
@@ -750,7 +728,13 @@ tunnel slug (`cmux-<ns>-net-…`, `cmux-<ns>-wg-…`); unset keeps the productio
 `web/scripts/load-dev-env.sh` sets `dev-<hash of the dev database>`, so a dev stack, which
 shares the production Freestyle account, never enrolls tunnels into a production network.
 Namespaced networks keep the platform's account-unique /24, and a namespaced deployment
-replaces a stored network row whose slug is outside its namespace. The app starts a
+replaces a stored network row whose slug is outside its namespace. A personal network outlives
+each machine (the owner's Macs keep their tunnels, the next machine reuses it), so it is not
+deleted with a machine; the hourly `vm-reaper` cron's `reapIdleVmNetworks` deletes it once
+its owner has had no live or recently changed machine and no live tunnel for
+`CMUX_VM_NETWORK_IDLE_AFTER_DAYS` (14), at most `CMUX_VM_NETWORK_REAP_LIMIT` (100) per pass.
+It is a dry run that only counts and logs (`[VM] cron idle network reap`) unless
+`CMUX_VM_NETWORK_REAP=on`; `off` skips it. The app starts a
 user-space WireGuard hub for terminal and metadata traffic. The Network Extension starts
 only when a browser or webview needs the private network. The
 route is then the VM's *private* address — `ws://[<vpc ipv6>]:1337/v1/link` — and creates
@@ -794,12 +778,9 @@ user-space WireGuard. The daemon's Noise enrollment gates sessions. The backend 
 only a hash of attach tokens to Postgres; raw tokens are returned once to the Mac client.
 Machines created by the old cmuxd-remote drivers need recreation on the private network.
 
-Operational note: before rollout, verify the deployed provider, create switch,
-image manifest, and credential presence with
-`bun run cloud-vm:env:audit -- <target> --strict`. The audit reads Vercel
-metadata for Sensitive variables and never exposes their values. Credential
-presence is not credential validity, so confirm create, attach, and daemon
-health with `bun run cloud-vm:stress -- <target> --provider default`.
+Operational note: classic runtime and customer configuration remain documented
+here for existing accounts. Internal development validation uses the NEXT
+Cloud checks above; the classic stress and smoke aliases are retired.
 
 ## Model plane
 
@@ -830,7 +811,7 @@ Provisioning is mandatory: a coderouter outage fails the create with
 `vm_model_plane_unavailable` (503, retryable), refunds the create credit, marks the row failed
 with `model_plane_unavailable` (same-key retries reach provisioning again), and creates no
 provider machine. There is no coderouter plan or entitlement gate on the model plane: access to
-coderouter and Subrouter is team membership only, so every member of the billing team gets a
+coderouter and model pool gateway is team membership only, so every member of the billing team gets a
 token. Rows written by the retired gate still carry `model_plane_entitlement` and stay
 retryable. Tokens never rotate; `destroyVm`, account deletion,
 the status reconcile cron, and every create rollback revoke them best-effort.

@@ -1,6 +1,8 @@
 import "../agent-session/guest/guest.css";
 import "./chief-web.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useAutoRetry } from "../agent-session/acpmux/autoRetry";
+import { useQuietConnect, useLasting } from "../ui/lasting";
 import { Spinner } from "../agent-session/acpmux/conversation/icons";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
 import { useT } from "../agent-session/acpmux/i18n";
@@ -25,6 +27,10 @@ export interface ChiefWebProps {
   storage?: Storage;
   loginApi?: MachineLoginApi;
   openSocket?: (url: string, protocols: string[]) => SocketLike;
+  /** Loads the transcript's chunk (loadChiefTranscript; tests and the gallery hand in a failing one). */
+  loadTranscript?: () => Promise<TranscriptModule>;
+  /** Reloads the page once a chunk load failed twice (tests hand in a spy). */
+  reloadPage?: () => void;
 }
 
 const signIn = () => location.assign(location.pathname);
@@ -74,11 +80,19 @@ function browserStorage(): Storage {
   }
 }
 
-export function ChiefWeb({ api = chiefApi, loginApi = machineLoginApi, storage, openSocket }: ChiefWebProps) {
+export function ChiefWeb({
+  api = chiefApi,
+  loginApi = machineLoginApi,
+  storage,
+  openSocket,
+  loadTranscript = loadChiefTranscript,
+  reloadPage = reloadWindow,
+}: ChiefWebProps) {
   const t = useT();
   const [identity, setIdentity] = useState<ChiefIdentity>();
   const [failed, setFailed] = useState<"expired" | "offline" | "inaccessible">();
   const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
   const saved = useMemo(() => storage ?? browserStorage(), [storage]);
   const frame = useRef<HTMLDivElement>(null);
 
@@ -101,33 +115,34 @@ export function ChiefWeb({ api = chiefApi, loginApi = machineLoginApi, storage, 
     };
   }, []);
 
+  // One read of who this is per attempt. A Chief that did not answer is asked again on its own
+  // (`useAutoRetry`: jittered backoff, paused while the page is hidden), so "offline" stays set across
+  // the asks and only a stretch that lasts the deadline says one quiet line, with no Retry (Leo,
+  // 2026-11-22: "vacuous decisions like that should be just done").
   useEffect(() => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let retries = 0;
-    setFailed(undefined);
-    const load = () => {
-      void api
-        .me(controller.signal)
-        .then((me) => {
-          if (!controller.signal.aborted) setIdentity(me);
-        })
-        .catch((error) => {
-          if (controller.signal.aborted) return;
-          if (error instanceof ExpiredSession) setFailed("expired");
-          else if (error instanceof ChiefAccessError) setFailed("inaccessible");
-          else {
-            setFailed("offline");
-            timer = setTimeout(load, Math.min(30_000, 1_000 * 2 ** Math.min(retries++, 5)));
-          }
-        });
-    };
-    load();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
+    setLoading(true);
+    void api
+      .me(controller.signal)
+      .then((me) => {
+        if (controller.signal.aborted) return;
+        setFailed(undefined);
+        setIdentity(me);
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (error instanceof ExpiredSession) setFailed("expired");
+        else if (error instanceof ChiefAccessError) setFailed("inaccessible");
+        else setFailed("offline");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [api, attempt]);
+  const { stillTrying } = useAutoRetry(failed === "offline", () => setAttempt((value) => value + 1), {
+    busy: loading,
+  });
 
   return (
     <div ref={frame} className="chief-web" data-testid="chief-web">
@@ -139,6 +154,8 @@ export function ChiefWeb({ api = chiefApi, loginApi = machineLoginApi, storage, 
           loginApi={loginApi}
           storage={saved}
           openSocket={openSocket}
+          loadTranscript={loadTranscript}
+          reloadPage={reloadPage}
         />
       ) : (
         <>
@@ -155,13 +172,8 @@ export function ChiefWeb({ api = chiefApi, loginApi = machineLoginApi, storage, 
               </>
             ) : failed === "inaccessible" ? (
               <p role="alert">{t("chiefWeb.notYours")}</p>
-            ) : failed === "offline" ? (
-              <>
-                <p>{t("chiefWeb.unavailable")}</p>
-                <button className="chief-web__action" onClick={() => setAttempt((value) => value + 1)}>
-                  {t("retry.action")}
-                </button>
-              </>
+            ) : failed === "offline" && stillTrying ? (
+              <p>{t("chiefWeb.stillTrying")}</p>
             ) : (
               <Spinner size={20} />
             )}
@@ -178,17 +190,25 @@ function ChiefChat({
   loginApi,
   storage,
   openSocket,
+  loadTranscript,
+  reloadPage,
 }: {
   identity: ChiefIdentity;
   api: ChiefApi;
   loginApi: MachineLoginApi;
   storage: Storage;
   openSocket?: ChiefWebProps["openSocket"];
+  loadTranscript: () => Promise<TranscriptModule>;
+  reloadPage: () => void;
 }) {
   const t = useT();
   const [transcript] = useState(() => new ChiefTranscript());
   const { rows, working } = useSyncExternalStore(transcript.subscribe, transcript.snapshot);
   const [connection, setConnection] = useState<ChiefConnection>("connecting");
+  // Connecting and reconnecting heal on their own and offer nothing to do: they wait out the shared
+  // bound (ui/lasting.ts `CONNECTION_QUIET_MS`, with Quiet Connections on). Signed out, not yours and offline show at once:
+  // each is a failure, the first and last with the one button that fixes it.
+  const linkDownLasting = useQuietConnect(connection === "connecting" || connection === "reconnecting");
   const [loginRun, setLoginRun] = useState<string>();
   const [expanded, setExpanded] = useState(() => new Set<string>());
   // The transcript's chunk loads beside the ticket and the socket, so it is in before the first rows.
@@ -208,6 +228,43 @@ function ChiefChat({
     };
     // A failed load tries again when the first rows arrive.
   }, [view, hasRows]);
+  // The transcript's chunk loads beside the ticket and the socket, so it is in before the first rows.
+  // A failed load (a dropped connection) keeps trying on its own, 1 s, 2 s, 4 s ... up to 30 s apart,
+  // as the guest page does, and says nothing until the failure has lasted (then one quiet line, no
+  // Retry: Leo, 2026-11-22, "vacuous decisions like that should be just done"). The browser may keep a
+  // failed module fetch for the page's life, so a load that failed `CHUNK_RELOAD_AFTER` times reloads
+  // the page once.
+  const [view, setView] = useState<TranscriptModule>();
+  const [load, setLoad] = useState<ChunkLoad>(() => ({ delay: CHUNK_RETRY_FIRST_MS, failures: 0 }));
+  const [failedLoad, setFailedLoad] = useState<ChunkLoad>();
+  useEffect(() => {
+    let stopped = false;
+    void loadTranscript().then(
+      (chunk) => {
+        if (stopped) return;
+        setFailedLoad(undefined);
+        setView(() => chunk);
+      },
+      () => {
+        // A newer attempt (or an unmount) stopped this one.
+        if (stopped) return;
+        if (load.failures + 1 === CHUNK_RELOAD_AFTER && mayReloadForChunk()) reloadPage();
+        else setFailedLoad(load);
+      },
+    );
+    return () => {
+      stopped = true;
+    };
+  }, [loadTranscript, reloadPage, load]);
+  useEffect(() => {
+    if (!failedLoad || failedLoad !== load) return;
+    const retry = setTimeout(
+      () => setLoad({ delay: Math.min(failedLoad.delay * 2, CHUNK_RETRY_MAX_MS), failures: failedLoad.failures + 1 }),
+      failedLoad.delay,
+    );
+    return () => clearTimeout(retry);
+  }, [failedLoad, load]);
+  const stillLoading = useLasting(failedLoad !== undefined);
   const [confirmed, setConfirmed] = useState(() => new Set<string>());
   const prompts = useMemo(
     () => new GuestPrompts(`chief:${identity.chiefId}:${identity.mainConversationId}`, storage),
@@ -271,12 +328,7 @@ function ChiefChat({
             </>
           ) : connection === "inaccessible" ? (
             <span role="alert">{t("chiefWeb.notYours")}</span>
-          ) : connection === "offline" ? (
-            <>
-              <span>{t("chiefWeb.offline")}</span>
-              <button onClick={() => wire.current?.retry()}>{t("retry.action")}</button>
-            </>
-          ) : connection !== "live" ? (
+          ) : connection !== "live" && linkDownLasting ? (
             <>
               <Spinner size={14} />
               <span>{connection === "connecting" ? t("guest.live.connecting") : t("guest.live.reconnecting")}</span>
@@ -295,7 +347,12 @@ function ChiefChat({
               setExpanded={setExpanded}
               working={working}
             />
-          ) : null
+          ) : (
+            <div className="chief-web__empty">
+              <Spinner size={20} />
+              {stillLoading && <output className="chief-web__still-loading">{t("guest.live.stillLoading")}</output>}
+            </div>
+          )
         ) : (
           <div className="chief-web__empty">
             <h2>{t("chiefWeb.empty")}</h2>
@@ -327,6 +384,7 @@ function ChiefChat({
                       ? t("message.sent")
                       : t("chiefWeb.notSent")}
                 </span>
+                {/* retry-prompt-ok: re-sends the person's refused message (a paid Chief turn) */}
                 {prompt.state === "refused" && (
                   <button
                     onClick={() => {
