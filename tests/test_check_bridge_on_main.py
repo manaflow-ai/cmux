@@ -125,6 +125,22 @@ class BridgeOnMainTests(unittest.TestCase):
         # frame (WorkspaceTodoRow's beginEdit); bridge-ok skips
         self.assertEqual(lines, [10])
 
+    def test_a_row_builders_press_handler_is_per_press(self):
+        """TabGroupEditorPanel's `row(_:command:)` builds an AppKit row once and sets `row.onPress = { ... }`, which
+        the row calls per press: a bridge call there runs per press, as in a Button's action. A bridge call in the
+        builder itself still counts."""
+        panel = """final class Panel {
+    private func row(_ title: String) -> EditorRow {
+        let row = EditorRow(title: title)
+        row.onPress = { [weak self] in _ = welcomeRule("welcome.commit", 1, fallback: "") }
+        row.subtitle = welcomeRule("welcome.subtitle", 1, fallback: "")
+        return row
+    }
+}
+"""
+        found = run({"WelcomeRule.swift": RULE, "Panel.swift": panel})
+        self.assertEqual([line for line, _ in found["Panel.swift"][check.ROW_RULE]], [5])
+
     def test_own_bridge_free_declaration_wins_an_unqualified_call(self):
         """HostsSidebar's `rows` calls its own pure `holdsConnect`; CloudMachineRules' `holdsConnect` calls Rust.
         A bare name graph flagged the row; the file's own declaration is the one an unqualified call reaches."""
