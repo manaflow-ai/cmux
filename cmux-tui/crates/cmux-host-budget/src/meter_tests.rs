@@ -209,7 +209,7 @@ fn a_host_with_no_cpu_reading_reports_none() {
 
 #[test]
 fn swap_growth_is_the_rise_of_swap_in_use_not_swap_out_traffic() {
-    // 2026-12-01 03:23Z scw-1: 597 MB swapped out in 20 s (1790 MB/min by pswpout) while swap in
+    // 2026-12-01 03:23Z a 48-core dedicated host: 597 MB swapped out in 20 s (1790 MB/min by pswpout) while swap in
     // use fell 779 -> 715 MB. Growth is the change in use, floored at 0.
     let probe = Arc::new(FakeProbe::default());
     let set = |used: u64, out: u64| {

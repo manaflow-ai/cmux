@@ -18,7 +18,7 @@
 //!
 //! Where the kernel has PSI (`/proc/pressure/memory` reads), its own numbers win and the
 //! estimate is not used: on a 48-core host a single direct-reclaim stall somewhere in a second
-//! marks the whole second stalled, so 2026-12-01 03:23Z scw-1 read `some avg10` 96.6% here while
+//! marks the whole second stalled, so 2026-12-01 03:23Z a 48-core dedicated host read `some avg10` 96.6% here while
 //! the kernel's PSI read 9.24% (RAM 78.6% available). Leo: "what full memory?"
 //!
 //! [`StallAverages`] is the whole estimate and is pure; [`start_global`] owns the one thread

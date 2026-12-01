@@ -135,7 +135,7 @@ fn psi_parses_in_percent() {
 
 #[test]
 fn the_kernels_psi_wins_over_the_vmstat_estimate() {
-    // scw-1 (48 cores): a reclaim stall somewhere in every second drove the estimate to ~100%
+    // a 48-core dedicated host: a reclaim stall somewhere in every second drove the estimate to ~100%
     // while the kernel's PSI read 0.00. With PSI read, the kernel's number is the reading.
     let mut a = StallAverages::default();
     let t0 = Instant::now();

@@ -199,7 +199,7 @@ pub struct Sample {
     /// counts both ways). Used for the rate only where [`Sample::swap_used_bytes`] is unread.
     pub swapout_bytes: Option<u64>,
     /// Swap in use now (Linux `SwapTotal - SwapFree`, macOS `vm.swapusage` used). Its rise
-    /// between samples is the swap growth the budget judges: 2026-12-01 03:23Z scw-1 swapped
+    /// between samples is the swap growth the budget judges: 2026-12-01 03:23Z a 48-core dedicated host swapped
     /// out 597 MB in 20 s (1790 MB/min by `pswpout`) while swap in use fell 779 -> 715 MB, and
     /// the swap-out rate made every placer read its memory "saturated" with 78.6% RAM free.
     pub swap_used_bytes: Option<u64>,
