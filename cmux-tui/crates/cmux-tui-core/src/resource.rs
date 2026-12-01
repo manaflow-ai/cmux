@@ -704,12 +704,16 @@ pub enum ResourceOperation {
     CloudPreviewsCreateLink,
     #[serde(rename = "cloud.previews.revoke_link")]
     CloudPreviewsRevokeLink,
+    #[serde(rename = "cloud.artifacts.read")]
+    CloudArtifactsRead,
     #[serde(rename = "cloud.machine.io")]
     CloudMachineIo,
     #[serde(rename = "cloud.machine.chat_access")]
     CloudMachineChatAccess,
     #[serde(rename = "cloud.machine.share_chat")]
     CloudMachineShareChat,
+    #[serde(rename = "cloud.machine.chat_secrets")]
+    CloudMachineChatSecrets,
     #[serde(rename = "cloud.machine.chief_start")]
     CloudMachineChiefStart,
     #[serde(rename = "cloud.machine.chief_resize")]

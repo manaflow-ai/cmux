@@ -423,7 +423,7 @@ pub(super) fn release_abandoned_pointer_presses(
                     compatibility_lease_expired
                 }
                 BrowserPointerOwner::Client(client) => {
-                    active_clients.as_ref().is_none_or(|mux| !mux.control_clients.contains(client))
+                    active_clients.as_ref().is_none_or(|mux| !mux.clients.contains(client))
                 }
             }
         })
@@ -501,7 +501,7 @@ pub(super) fn run_browser_worker_command(
     let disconnected_pointer_client = match &command {
         BrowserCommand::Mouse { input_owner: BrowserPointerOwner::Client(client), .. }
         | BrowserCommand::Wheel { input_owner: BrowserPointerOwner::Client(client), .. } => {
-            mux.upgrade().is_none_or(|mux| !mux.control_clients.contains(*client))
+            mux.upgrade().is_none_or(|mux| !mux.clients.contains(*client))
         }
         _ => false,
     };
