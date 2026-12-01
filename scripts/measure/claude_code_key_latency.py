@@ -31,6 +31,10 @@ SAMPLE = len(sys.argv) > 14 and sys.argv[14] == "1"
 # waited behind and painted in, from inside Chromium, where `sample` sees only stacks (ask-1105ee4cc6 p5).
 CHATPERF = len(sys.argv) > 15 and sys.argv[15] == "1"
 CHATPERF_SECONDS = 60
+# tunable=KEY[,KEY]: Debug Settings toggles turned on for this launch, through an override file of this run's own that
+# the app is pointed at (CMUX_NEXT_DEBUG_TUNABLES_FILE), so a setting that is off by default has a row beside the
+# default's on the same Mac. Nothing is written to the build's own file, and the build's default is not changed.
+TUNABLES = [key for key in (sys.argv[16] if len(sys.argv) > 16 else "").split(",") if key]
 sys.path.insert(0, os.path.join(here, "scripts", "ci"))
 import fresh_home_launch_smoke as smoke  # noqa: E402
 
@@ -342,6 +346,10 @@ def prepare(env):
         "customApiKeyResponses": {"approved": [KEY[-20:]], "rejected": []},
         "projects": {os.path.realpath(home / "project"): {"hasTrustDialogAccepted": True,
                                                          "hasCompletedProjectOnboarding": True}}}))
+    if TUNABLES:
+        overrides = home / "keylat-debug-tunables.json"
+        overrides.write_text(json.dumps({"version": 1, "values": {key: True for key in TUNABLES}}, sort_keys=True))
+        env["CMUX_NEXT_DEBUG_TUNABLES_FILE"] = str(overrides)
     if "long-stream" in duress_list.split(","):
         HISTORY_SESSION["id"] = history(str(home / ".claude"), os.path.realpath(home / "project"))
     APP_ENV.update(env)
@@ -352,11 +360,13 @@ def start_samples(part: str, app_pid: int) -> list[tuple[str, subprocess.Popen]]
     renderer and GPU process) and each WebContent process, started as the keys start (sample=1)."""
     found = subprocess.run(["pgrep", "-f", "com.apple.WebKit.WebContent"], capture_output=True, text=True).stdout.split()
     targets = [("app", app_pid)] + [(f"webcontent-{pid}", int(pid)) for pid in found]
-    for row in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,comm="], capture_output=True, text=True).stdout.splitlines():
-        pid, ppid, comm = (row.split(None, 2) + ["", "", ""])[:3]
-        kind = next((k for k in ("Renderer", "GPU") if f"Helper ({k})" in comm), None)
+    # By `--type=`, not the helper's name: the GPU process may run from the plain Helper app (cef-helper-check.py),
+    # and a name match left it out (step b68c33ea sampled four renderers and no GPU process).
+    for row in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,args="], capture_output=True, text=True).stdout.splitlines():
+        pid, ppid, args = (row.split(None, 2) + ["", "", ""])[:3]
+        kind = next((k for k, flag in (("renderer", "--type=renderer"), ("gpu", "--type=gpu-process")) if flag in args), None)
         if kind and ppid == str(app_pid):
-            targets.append((f"{kind.lower()}-{pid}", int(pid)))
+            targets.append((f"{kind}-{pid}", int(pid)))
     started = []
     for name, pid in targets:
         path = str(Path(out) / f"sample-{part}-{name}.txt")
@@ -449,6 +459,21 @@ def run_keys(part: str, specs: list[str], duress: str, want_streams: int) -> int
     return done.returncode
 
 
+def report_tunables(socket_path, app_pid: int):
+    """What shows that the override file reached this launch: Chromium's own launch switches as the app reports them
+    (`debug.cef`) and as its child processes carry them. A key read per use adds no switch: its row says so, and its
+    arm stands on the measured difference alone."""
+    try:
+        switches = (rpc(socket_path, "debug.cef") or {}).get("launch_switches")
+    except Exception as error:  # noqa: BLE001 - a build without the call still measures
+        switches = f"debug.cef: {error}"
+    rows = subprocess.run(["ps", "-A", "-o", "ppid=,args="], capture_output=True, text=True).stdout.splitlines()
+    carried = sorted({word for row in rows if row.split(None, 1)[:1] == [str(app_pid)] for word in row.split()
+                      if word in ("--disable-gpu-vsync", "--disable-frame-rate-limit")})
+    print(f"KEYLAT tunables {','.join(TUNABLES)} on; launch switches {json.dumps(switches)[:300]}; "
+          f"child processes carry {carried}", flush=True)
+
+
 def journey(process, socket_path, env, app, run_out, report):
     import plistlib
     with open(Path(app) / "Contents" / "Info.plist", "rb") as handle:
@@ -457,6 +482,8 @@ def journey(process, socket_path, env, app, run_out, report):
           f"{info.get('CFBundleIdentifier')}", flush=True)
     cmux = Cmux(process, socket_path, APP_ENV or env, app)
     SOCKET["path"] = socket_path
+    if TUNABLES:
+        report_tunables(socket_path, cmux.pid)
     say(f"acpmux {cmux.acpmux}; harnesses {cmux.acp('--json', 'harness', 'ls', timeout=60)[1][:400] if cmux.acpmux else ''}")
     if cmux.acpmux:
         # The daemon the app started does not carry the route (a new chat ended "The agent is not signed in" on
