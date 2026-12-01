@@ -503,52 +503,6 @@ impl<S: AsyncRead + AsyncWrite + Send + Sync + 'static> Conn for StreamConn<S> {
     }
 }
 
-/// Switches fast relay failover on in a process that never calls
-/// [`set_fast_failover`] (`1`: on).
-pub const FAST_FAILOVER_ENV: &str = "CMUX_FAST_RELAY_FAILOVER";
-/// 0: follow [`FAST_FAILOVER_ENV`]; 1: off; 2: on.
-static FAST_FAILOVER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-static FAST_FAILOVER_FROM_ENV: std::sync::LazyLock<bool> =
-    std::sync::LazyLock::new(|| std::env::var(FAST_FAILOVER_ENV).is_ok_and(|v| v.trim() == "1"));
-
-/// Fast relay failover (off by default until tested on a real phone). A
-/// dead TURN server used to be found only once this side's own route
-/// through it went quiet, a probe up to 10 s away on an idle link, and then
-/// after a server check of at least its 2 s floor ([`FAST_CHECK_CEILING`]): 9.8 s from the kill to live (cmux#70423's failover cell). On:
-/// the peer's nudge (its route to our relayed address went quiet,
-/// `Control::PeerQuiet`) starts the server check at once, and every check
-/// is bounded by the server's own measured round trip
-/// ([`TurnCarrier::fast_server_bound`]) instead of the peer's.
-pub fn fast_failover() -> bool {
-    match FAST_FAILOVER.load(Ordering::Relaxed) {
-        1 => false,
-        2 => true,
-        _ => *FAST_FAILOVER_FROM_ENV,
-    }
-}
-
-/// Turn fast relay failover on or off for this process (`None`: back to
-/// [`FAST_FAILOVER_ENV`]).
-pub fn set_fast_failover(on: Option<bool>) {
-    FAST_FAILOVER.store(
-        match on {
-            None => 0,
-            Some(false) => 1,
-            Some(true) => 2,
-        },
-        Ordering::Relaxed,
-    );
-}
-
-/// The shortest server check bound under [`fast_failover`]: two answers
-/// in a row lost to scheduling or a radio wake are not a dead server.
-pub(super) const FAST_CHECK_FLOOR: Duration = Duration::from_millis(600);
-/// The longest fast check: the slow check's floor
-/// (`wireguard::paths::TURN_SERVER_CHECK_FLOOR`, held equal there).
-pub(super) const FAST_CHECK_CEILING: Duration = Duration::from_secs(2);
-/// The server round trips a fast check waits ([`TurnCarrier::fast_server_bound`]).
-const FAST_CHECK_RTTS: u32 = 4;
-
 /// A TURN allocation used as one more WireGuard carrier: the peer sends
 /// plain UDP to `relayed`, and this side sends through the TURN server to
 /// the peer's public endpoints.
@@ -572,9 +526,6 @@ pub struct TurnCarrier {
     heard: ServerHeard,
     /// A [`Self::check_server`] is under way.
     checking: Arc<AtomicBool>,
-    /// The smoothed round trip to the server, in µs (0: none yet): the
-    /// Allocate exchange's, then each answered server check's.
-    server_rtt_us: Arc<AtomicU64>,
     /// The server's address as the client sends to it, and as listed.
     server: Option<SocketAddr>,
     address: String,
@@ -920,11 +871,7 @@ impl TurnCarrier {
         };
         let mut client = webrtc::turn::client::Client::new(config()).await.map_err(|e| e.to_string())?;
         client.listen().await.map_err(|e| e.to_string())?;
-        let allocate_started = tokio::time::Instant::now();
         let mut allocated = client.allocate().await;
-        // An Allocate is two round trips to the server (the anonymous one
-        // its 401 answers, then the signed one).
-        let allocate_rtt = allocate_started.elapsed() / 2;
         // The server's answer to the Allocate was lost and the retransmit met
         // the allocation it made (437): delete that one, then allocate again
         // from the same socket. A new socket does not help where a NAT or
@@ -1011,9 +958,6 @@ impl TurnCarrier {
             dead_tx,
             heard,
             checking: Arc::default(),
-            server_rtt_us: Arc::new(AtomicU64::new(
-                u64::try_from(allocate_rtt.as_micros()).unwrap_or(u64::MAX).max(1),
-            )),
             server: server_addr,
             address: server.address.clone(),
             duplicates,
@@ -1073,30 +1017,19 @@ impl TurnCarrier {
             (Arc::clone(&self.conn), Arc::clone(&self.heard), Arc::clone(&self.checking));
         let (dead_tx, queue, address) =
             (Arc::clone(&self.dead_tx), Arc::clone(&self.queue), self.address.clone());
-        let server_rtt_us = Arc::clone(&self.server_rtt_us);
         tokio::spawn(async move {
             let started = tokio::time::Instant::now();
-            let answered = |since: tokio::time::Instant| {
-                heard.lock().unwrap_or_else(PoisonError::into_inner).filter(|at| *at >= since)
-            };
+            let answered =
+                || heard.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|at| at >= started);
             // A request now and one resend at half the bound (one lost
             // datagram is not a dead server); any datagram from the server
             // since `started` (the answer, or relayed data) keeps it.
             for deadline in [started + bound / 2, started + bound] {
-                let sent = tokio::time::Instant::now();
                 if let Some(request) = binding_request() {
                     let _ = conn.send_to(&request, server).await;
                 }
                 tokio::time::sleep_until(deadline).await;
-                if let Some(at) = answered(started) {
-                    // An upper bound of this request's round trip (any
-                    // datagram counts): smoothed in, 1/4 of the new one.
-                    if at >= sent {
-                        let sample = u64::try_from((at - sent).as_micros()).unwrap_or(u64::MAX).max(1);
-                        let old = server_rtt_us.load(Ordering::Relaxed);
-                        let new = if old == 0 { sample } else { (old * 3 + sample) / 4 };
-                        server_rtt_us.store(new, Ordering::Relaxed);
-                    }
+                if answered() {
                     checking.store(false, Ordering::Release);
                     return;
                 }
@@ -1110,16 +1043,6 @@ impl TurnCarrier {
             queue.close();
             dead_tx.send_replace(true);
         });
-    }
-
-    /// The bound of a server check under [`fast_failover`]: four of the
-    /// server's own round trips ([`Self::server_rtt_us`]), at least
-    /// [`FAST_CHECK_FLOOR`], never over the slow path's 2 s floor. The slow
-    /// bound came from the peer's RTT, which says nothing of the server's
-    /// leg (Leo's phone, 2026-11-27); this one is measured on that leg.
-    pub fn fast_server_bound(&self) -> Duration {
-        let rtt = Duration::from_micros(self.server_rtt_us.load(Ordering::Relaxed));
-        (rtt * FAST_CHECK_RTTS).clamp(FAST_CHECK_FLOOR, FAST_CHECK_CEILING)
     }
 
     /// Whether the allocation is dead: its stream to the server failed, or
