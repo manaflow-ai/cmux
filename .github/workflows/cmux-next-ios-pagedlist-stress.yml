@@ -57,8 +57,7 @@ jobs:
   route:
     # A fork's pull request gets no owned Mac; it runs on a dispatch from a maintainer.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    # The owned Linux route host first-user-journey-ios.yml's route job uses; no variable picks it (goal linux-pickers-gone).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       runs_on: ${{ steps.pool.outputs.runs_on }}
