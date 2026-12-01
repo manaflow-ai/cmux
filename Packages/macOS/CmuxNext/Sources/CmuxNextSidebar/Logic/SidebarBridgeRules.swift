@@ -6,7 +6,11 @@ import Foundation
 /// Daemons cross as their identity (`AnyObject`), workspaces as indexes; a nil answer means the library did not
 /// answer, and the caller does the safe thing (a drop snaps back, a click does nothing).
 public nonisolated struct SidebarBridgeRules: Sendable {
-    public init() {}
+    /// The header answers this value reads through; every app caller shares ``sharedHeaders``.
+    let headers: RustReplyCache<HeaderRequest, HeaderAnswer>
+
+    public init() { headers = Self.sharedHeaders }
+    init(headers: RustReplyCache<HeaderRequest, HeaderAnswer>) { self.headers = headers }
 
     // MARK: Drops and pins (SidebarBridge+Intents)
 
@@ -136,15 +140,38 @@ public nonisolated struct SidebarBridgeRules: Sendable {
 
     /// A header from its daemon's connection (`connecting`, `connected`, `disconnected`, `failed`) and
     /// capability level (`current`, `limited`, `incompatible`); `compatibilityDetail`: the detail names it.
+    /// Answered once per distinct input (``sharedHeaders``): a sections pass reads every machine's header, and the rule is pure.
     public func machineStatus(kind: SidebarMachine.Kind, connection: String, live: Bool, compatibility: String?,
                               startupUnavailable: Bool) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
-        header("machine_status", ["kind": .string(kind.rawValue), "connection": .string(connection), "live": .bool(live),
-                                  "compatibility": RuleJSON(compatibility), "startup_unavailable": .bool(startupUnavailable)])
+        let request = HeaderRequest.machine(kind: kind.rawValue, connection: connection, live: live, compatibility: compatibility,
+                                            startupUnavailable: startupUnavailable)
+        return headers.reply(request) {
+            header("machine_status", ["kind": .string(kind.rawValue), "connection": .string(connection), "live": .bool(live),
+                                      "compatibility": RuleJSON(compatibility), "startup_unavailable": .bool(startupUnavailable)]).map(HeaderAnswer.init)
+        }?.tuple
     }
 
     /// An SSH header: its link's status, except a connected machine offered an update says Update Available.
     public func sshStatus(link: SidebarMachine.Status, updateOffered: Bool, compatibilityKnown: Bool) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
-        header("ssh_status", ["link": .string(link.rawValue), "update_offered": .bool(updateOffered), "compatibility": .bool(compatibilityKnown)])
+        headers.reply(.ssh(link: link.rawValue, updateOffered: updateOffered, compatibilityKnown: compatibilityKnown)) {
+            header("ssh_status", ["link": .string(link.rawValue), "update_offered": .bool(updateOffered), "compatibility": .bool(compatibilityKnown)])
+                .map(HeaderAnswer.init)
+        }?.tuple
+    }
+
+    /// The machine-header rules' answers by request (RFD 0226 migration row 5). Each sections pass asked Rust once per
+    /// machine for its header; the inputs are a few words and flags, so after the first pass a pass asks Rust none.
+    static let sharedHeaders = RustReplyCache<HeaderRequest, HeaderAnswer>()
+
+    enum HeaderRequest: Hashable, Sendable {
+        case machine(kind: String, connection: String, live: Bool, compatibility: String?, startupUnavailable: Bool)
+        case ssh(link: String, updateOffered: Bool, compatibilityKnown: Bool)
+    }
+
+    struct HeaderAnswer: Sendable {
+        let status: SidebarMachine.Status, compatibilityDetail: Bool
+        init(_ header: (status: SidebarMachine.Status, compatibilityDetail: Bool)) { (status, compatibilityDetail) = header }
+        var tuple: (status: SidebarMachine.Status, compatibilityDetail: Bool) { (status, compatibilityDetail) }
     }
 
     /// What a chat that needs a machine finds its link doing: `up`, `coming`, `down` (reconnect it) or `stuck`.
