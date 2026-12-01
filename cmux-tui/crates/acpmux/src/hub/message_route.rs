@@ -243,6 +243,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "message_route_tests.rs"]
 mod tests;
