@@ -501,7 +501,8 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       echo "$branch at ${tip:0:12} already holds what is left of this repair; nothing to push."
       exit 0
     fi
-    if ((${#kept[@]} == 0)); then
+    # A held Cargo lock is made again on the tip below, so a repair whose only kept work is a lock goes on.
+    if ((${#kept[@]} == 0)) && ! grep -qE '(^|/)Cargo\.lock$' <<<"$held"; then
       held_exit=1
       echo "::error::$branch moved to ${tip:0:12} after ${base:0:12} and changed the inputs or the files of everything this repair writes; the newer run repairs them:" >&2
       printf '%s' "$held" | sed 's/^/  /' >&2
@@ -509,7 +510,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
     fi
     echo "$branch moved to ${tip:0:12} after ${base:0:12} (attempt $attempt of $attempts); writing ${#kept[@]} repaired file(s) onto it."
     git checkout --quiet --detach "$tip"
-    for path in "${kept[@]}"; do
+    for path in ${kept[@]+"${kept[@]}"}; do
       if [[ "$path" == "$snapshot" ]]; then
         continue
       elif git cat-file -e "$repair:$path" 2>/dev/null; then
@@ -519,7 +520,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         rm -f -- "$path"
       fi
     done
-    if printf '%s\n' "${kept[@]}" | grep -qxF -- "$snapshot"; then
+    if printf '%s\n' ${kept[@]+"${kept[@]}"} | grep -qxF -- "$snapshot"; then
       if [[ -f scripts/ci/defaults_guard.py ]] && python3 scripts/ci/defaults_guard.py snapshot >/dev/null; then
         git add -- "$snapshot"
       else
