@@ -105,6 +105,47 @@ class SettingsSetTests(unittest.TestCase):
         self.assertGreaterEqual(got["waited_s"], 5)
         self.assertLessEqual(got["attempts"], 7)
 
+    def test_a_writer_that_never_connects_names_the_daemon_state(self):
+        # The #64610 look gave up with "settings are not available" and no cause, three times: the give-up reply
+        # carries the app's own debug.daemon account, and failure() puts it in the line the look logs.
+        clock, sent = Clock(), []
+        daemon = {"startup": "unavailable", "startup_error": "launch refused", "connection": "failed",
+                  "connection_reason": "no socket", "answering": True, "windows": [],
+                  "recovery": {"start_failure": "failed", "start_failure_detail": "exit 1", "can_retry": True}}
+
+        def call(method, params):
+            sent.append(method)
+            return daemon if method == "debug.daemon" else UNAVAILABLE
+
+        got = control_settings.settings_set(call, "appearance.theme", "Dark", seconds=3, sleep=clock.sleep,
+                                            clock=clock)
+        self.assertEqual(sent[-1], "debug.daemon")
+        self.assertEqual(sent.count("debug.daemon"), 1)
+        line = control_settings.failure("settings.set appearance.theme", got)
+        for part in ("settings are not available", "startup=unavailable", "startup_error=launch refused",
+                     "connection=failed", "connection_reason=no socket", "start_failure_detail=exit 1"):
+            self.assertIn(part, line)
+
+    def test_a_build_without_debug_daemon_says_so(self):
+        clock = Clock()
+
+        def call(method, params):
+            if method == "debug.daemon":
+                return {"error": {"code": "method_not_found", "message": "debug.daemon"}}
+            return UNAVAILABLE
+
+        got = control_settings.settings_set(call, "appearance.theme", "Dark", seconds=2, sleep=clock.sleep,
+                                            clock=clock)
+        self.assertIn("debug.daemon: ", got["daemon"])
+        self.assertIn("method_not_found", control_settings.failure("x", got))
+
+    def test_a_write_that_lands_asks_nothing_more(self):
+        sent = []
+        got = control_settings.settings_set(lambda m, p: sent.append(m) or {"ok": True}, "a", 1)
+        self.assertEqual(sent, ["settings.set"])
+        self.assertNotIn("daemon", got)
+        self.assertNotIn("daemon", control_settings.failure("x", {"error": "e", "attempts": 1, "waited_s": 0}))
+
     def test_extra_params_ride_along(self):
         sent = []
         control_settings.settings_set(lambda m, p: sent.append(p) or {}, ["labs", "liveCode"], True,
@@ -141,6 +182,8 @@ class RawSettingsSetIsRetried(unittest.TestCase):
     def test_hot_verify_uses_the_retry(self):
         text = (ROOT / "scripts/cmux-next/hot-verify.py").read_text()
         self.assertIn("control_settings.settings_set(", text)
+        # ... and logs the daemon's account when the writer never connects, not only the bare "unavailable".
+        self.assertIn("control_settings.failure(", text)
 
 
 if __name__ == "__main__":
