@@ -652,6 +652,11 @@ jobs:
             /plans/cmux-next/
             /cmux.xcodeproj/project.pbxproj
             /tests/workflow_jobs.py
+            # The `static capabilities` gate runs this test (scripts/ci/cmux_next_fast_gates.py). Missing from this
+            # list, every pull request's dispatch died in 0.1 s on "can't open file" after the other gates ran
+            # (about 6 runner-min each, 2026-12-01 08:00Z: 17 of 30 dispatches), and its status read red for a base fault.
+            # (tests/test_fast_gates_sparse_covers_check_inputs.py)
+            /tests/test_cmux_next_static_capability_runtime_only.py
             # The egress gate (scripts/ci/egress_new_sites.py) imports these, directly or through each other; without
             # one, every pull request's fast gates went red on ModuleNotFoundError (cmux#57582, run 45880398424;
             # guard_delta.py after #61088, run 45997666983).

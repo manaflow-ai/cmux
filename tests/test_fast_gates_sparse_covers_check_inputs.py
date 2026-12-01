@@ -121,6 +121,16 @@ class SparseCoversCheckInputs(unittest.TestCase):
         self.assertGreater(scanned, 0, "no INPUTS read: the detector is not looking at anything")
         self.assertEqual(missing, [], "add these to &gates-sparse in %s" % WORKFLOW.relative_to(ROOT))
 
+    def test_every_gate_test_file_is_checked_out(self):
+        # A gate that runs a tests/*.py file the sparse list leaves out fails on every pull request and on the base
+        # (2026-12-01: `static capabilities`, #70786, "can't open file" on every dispatch).
+        patterns = sparse_patterns()
+        source = (ROOT / "scripts/ci/cmux_next_fast_gates.py").read_text()
+        files = sorted(set(re.findall(r'\[py,\s*(?:"-I",\s*)?"(tests/[^"]+\.py)"', source)))
+        self.assertIn("tests/test_cmux_next_static_capability_runtime_only.py", files)
+        missing = [f for f in files if not covered(f, patterns)]
+        self.assertEqual(missing, [], "add these to &gates-sparse in %s" % WORKFLOW.relative_to(ROOT))
+
     def test_the_matcher_follows_the_lists_rules(self):
         patterns = ["/*", "!/*/", "/webviews/", "/agent-chat/bun.lock", "*.xcstrings"]
         self.assertTrue(covered("package.json", patterns))
