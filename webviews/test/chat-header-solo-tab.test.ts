@@ -84,10 +84,10 @@ await requireBrowserLane("chat-header-solo-tab.test.ts", async () => {
     test(`${engine}: a solo row is no band, and text under it fades out and blurs`, async () => {
       const shellCss = [
         read("styles.css"),
-        read("agent-session/shared/styles.css"),
-        read("agent-session/acpmux/styles.css"),
-        read("agent-session/acpmux/header/header.css"),
-        read("agent-session/acpmux/conversation/conversation.css"),
+        read("chat/shared/styles.css"),
+        read("chat/transcript/styles.css"),
+        read("chat/transcript/header/header.css"),
+        read("chat/transcript/conversation/conversation.css"),
       ].join("\n");
       const owned = engine === "webkit" ? await webkit.launch({ headless: true }) : undefined;
       const page = await (owned ?? browser).newPage({ viewport: { width: 320, height: 200 } });
@@ -153,10 +153,10 @@ await requireBrowserLane("chat-header-solo-tab.test.ts", async () => {
     test(`a line under the header keeps the transcript below it in a solo row: ${line.slice(1, 40)}`, async () => {
       const shellCss = [
         read("styles.css"),
-        read("agent-session/shared/styles.css"),
-        read("agent-session/acpmux/styles.css"),
-        read("agent-session/acpmux/header/header.css"),
-        read("agent-session/acpmux/conversation/conversation.css"),
+        read("chat/shared/styles.css"),
+        read("chat/transcript/styles.css"),
+        read("chat/transcript/header/header.css"),
+        read("chat/transcript/conversation/conversation.css"),
       ].join("\n");
       const page = await browser.newPage({ viewport: { width: 320, height: 200 } });
       try {
@@ -185,7 +185,7 @@ await requireBrowserLane("chat-header-solo-tab.test.ts", async () => {
   }
 
   test("the App tells the page the pane holds one tab, and only the chat's own stage takes it", () => {
-    const app = read("agent-session/acpmux/App.tsx");
+    const app = read("chat/transcript/App.tsx");
     expect(app).toContain("const soloTab = inTabRow && tabRow.soloTab === true;");
     expect(app).toContain("topInset={soloUnder ? tabRow.height : 0}");
   });

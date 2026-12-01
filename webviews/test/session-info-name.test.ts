@@ -16,7 +16,7 @@ const INSPECTOR = /inspe[ck]t|インスペクタ|检查器|檢查器|인스펙�
 
 /// The panel's string keys in each catalog.
 const CATALOGS: [file: string, keys: RegExp][] = [
-  ["webviews/src/agent-session/acpmux/Localizable.xcstrings.d", /^sessionInfo\./],
+  ["webviews/src/chat/transcript/Localizable.xcstrings.d", /^sessionInfo\./],
   [
     "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d",
     /^settings\.(agentPane\.display\.inspector|choice\.agentChatInspector)/,
@@ -53,7 +53,7 @@ describe("Session Info is never called Inspector", () => {
         /"settings\.agentPane\.display\.inspector(?:\.help)?",\s*"text": "([^"]*)"/g,
       ],
       [
-        "webviews/src/agent-session/acpmux/session-info/SessionInfo.gallery.tsx",
+        "webviews/src/chat/transcript/session-info/SessionInfo.gallery.tsx",
         /id: "agent-pane\.chat-inspector",\s*title: "([^"]*)"/,
       ],
       ["release-notes/next/highlights/agent-chat-environment-line.md", /([^\n]*)/g],

@@ -21,13 +21,13 @@ const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 
 /// Each hover card: the component that renders it and the class that names its root.
 const CARDS = [
-  { file: "agent-session/acpmux/chips/LinkHoverCard.tsx", root: "cv-link-preview", glass: "ui-glass" },
-  { file: "agent-session/acpmux/chips/LinkHoverCard.tsx", root: "acpmux-pr-card", glass: "ui-glass" },
-  { file: "agent-session/acpmux/started/useSessionHover.tsx", root: "acpmux-session-hover-card", glass: "ui-glass" },
-  { file: "agent-session/acpmux/newtab/StageCards.tsx", root: "nt-hovercard", glass: "ui-glass" },
+  { file: "chat/transcript/chips/LinkHoverCard.tsx", root: "cv-link-preview", glass: "ui-glass" },
+  { file: "chat/transcript/chips/LinkHoverCard.tsx", root: "acpmux-pr-card", glass: "ui-glass" },
+  { file: "chat/transcript/started/useSessionHover.tsx", root: "acpmux-session-hover-card", glass: "ui-glass" },
+  { file: "chat/transcript/newtab/StageCards.tsx", root: "nt-hovercard", glass: "ui-glass" },
   // The hover-card glass on the App's popover glass (thread-minimap-card-glass.test.ts).
-  { file: "agent-session/acpmux/threadMinimap/PreviewCard.tsx", root: "acpmux-minimap__card", glass: "ui-glass" },
-  { file: "agent-session/acpmux/header/HeaderToolPreview.tsx", root: "acpmux-header-preview", glass: "ui-glass" },
+  { file: "chat/transcript/threadMinimap/PreviewCard.tsx", root: "acpmux-minimap__card", glass: "ui-glass" },
+  { file: "chat/transcript/header/HeaderToolPreview.tsx", root: "acpmux-header-preview", glass: "ui-glass" },
 ] as const;
 const ROOTS = [...new Set(CARDS.map((card) => card.root))];
 

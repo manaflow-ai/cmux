@@ -20,7 +20,7 @@ const pool = { isWorkingPool: () => poolWorks };
 // mock.module replaces a module for every later file in the process, and mock.restore() does not undo
 // it: afterAll mocks both back to their real exports (else the next file's edit diff gets this fake pool
 // and @pierre/diffs throws "workerManager?.subscribeToThemeChanges is not a function").
-const HIGHLIGHT_POOL = "../src/agent-session/acpmux/conversation/highlightPool";
+const HIGHLIGHT_POOL = "../src/chat/transcript/conversation/highlightPool";
 const realHighlightPool = { ...(await import(HIGHLIGHT_POOL)) };
 const realDiffs = { ...(await import("@pierre/diffs")) };
 await mock.module(HIGHLIGHT_POOL, () => ({

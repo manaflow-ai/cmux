@@ -1,5 +1,5 @@
 // A long message the wire log cuts to MAX_PAYLOAD_CHARS keeps only the cut, not the whole message: a slice shares its
-// source's buffer, so each kept cut of a 1 MB frame held the frame (src/agent-session/acpmux/wire.ts, `ownCopy`).
+// source's buffer, so each kept cut of a 1 MB frame held the frame (src/chat/transcript/wire.ts, `ownCopy`).
 /// <reference types="bun" />
 import { expect, test } from "bun:test";
 import { heapStats } from "bun:jsc";

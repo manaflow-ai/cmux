@@ -17,8 +17,8 @@ await requireBrowserLane("transcript-markdown-copy-browser.test.ts", async () =>
     const bundle = await build({
       stdin: {
         contents: [
-          'import { installSelectionCopy } from "./src/agent-session/acpmux/conversation/selectionCopy";',
-          'import { menuPartRef } from "./src/agent-session/acpmux/conversation/menuParts";',
+          'import { installSelectionCopy } from "./src/chat/transcript/conversation/selectionCopy";',
+          'import { menuPartRef } from "./src/chat/transcript/conversation/menuParts";',
           'menuPartRef({ code: "if ready:\\n    run()\\n", codeLanguage: "python" })(document.getElementById("code"));',
           'document.getElementById("highlight").attachShadow({mode:"open"}).innerHTML = "<pre>if ready:\\n    run()</pre>";',
           "installSelectionCopy();",

@@ -36,16 +36,16 @@ const b = t("other.thing");
 const c = t("status.sendsHeld.held");
 `;
   expect(
-    findInSource("agent-session/acpmux/NewRow.tsx", text, r).map((f) =>
+    findInSource("chat/transcript/NewRow.tsx", text, r).map((f) =>
       `${f.line} ${f.kind} ${f.key} ${f.item ?? ""}`.trim(),
     ),
   ).toEqual(["2 dot-words fresh.pausedRow status.queuePaused.paused", "4 dot-key status.sendsHeld.held"]);
 });
 
 test("the dot's own files, ALLOWED rows, tests and galleries pass", () => {
-  expect(findInSource("agent-session/acpmux/ComposerStatusDot.tsx", `t("status.sendsHeld.held")`, r)).toEqual([]);
-  expect(findInSource("agent-session/acpmux/Composer.tsx", `t("composer.sendingWhenReady")`, r)).toEqual([]);
-  expect(findInSource("agent-session/acpmux/Other.tsx", `t("composer.sendingWhenReady")`, r)).toHaveLength(1);
-  expect(findInSource("agent-session/acpmux/Other.gallery.tsx", `t("composer.sendingWhenReady")`, r)).toEqual([]);
-  expect(findInSource("agent-session/acpmux/Other.test.tsx", `t("status.sendsHeld.held")`, r)).toEqual([]);
+  expect(findInSource("chat/transcript/ComposerStatusDot.tsx", `t("status.sendsHeld.held")`, r)).toEqual([]);
+  expect(findInSource("chat/transcript/Composer.tsx", `t("composer.sendingWhenReady")`, r)).toEqual([]);
+  expect(findInSource("chat/transcript/Other.tsx", `t("composer.sendingWhenReady")`, r)).toHaveLength(1);
+  expect(findInSource("chat/transcript/Other.gallery.tsx", `t("composer.sendingWhenReady")`, r)).toEqual([]);
+  expect(findInSource("chat/transcript/Other.test.tsx", `t("status.sendsHeld.held")`, r)).toEqual([]);
 });

@@ -1,4 +1,4 @@
-// The frame classification of bench/first-load-after-restart.bench.ts (src/agent-session/acpmux/firstLoadFrames.ts): a
+// The frame classification of bench/first-load-after-restart.bench.ts (src/chat/transcript/firstLoadFrames.ts): a
 // first load whose first frame is its last counts nothing, and a pane that blanked after it had
 // content, or whose composer or last row moved, counts each such frame (Leo, 2026-11-09: "the chat
 // loading kinda flickered in and out and layout shifted").

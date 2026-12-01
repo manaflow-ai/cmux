@@ -9,7 +9,7 @@ const { tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmu
 const { ToolRow } = await importWithDom(() => import("../src/chat/transcript/conversation/ToolRow"));
 const { McpCallRows } = await importWithDom(() => import("../src/chat/transcript/conversation/McpCallRows"));
 const { default: gallery } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/ToolRow.gallery"),
+  () => import("../src/chat/transcript/conversation/ToolRow.gallery"),
 );
 const { toolImages } = await importWithDom(() => import("../src/chat/transcript/toolImages"));
 const { ToolVisualRow } = await importWithDom(

@@ -7,14 +7,14 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const webviews = path.resolve(import.meta.dir, "..");
-const entry = path.join(webviews, "src/agent-session/acpmux/main.tsx");
+const entry = path.join(webviews, "src/chat/transcript/main.tsx");
 
 /** Modules that load on use, never in pane.js, each with why. */
 const LAZY: Record<string, string> = {
-  "src/agent-session/acpmux/session-info/native/NativeSessionInfo.tsx":
+  "src/chat/transcript/session-info/native/NativeSessionInfo.tsx":
     "Session Info drawn by the App: only once the host says so (LazyNativeSessionInfo.tsx)",
-  "src/agent-session/acpmux/CloudEnvironmentEditorContent.tsx": "the Cloud environment editor: only when opened",
-  "src/agent-session/acpmux/conversation/artifactJsx.ts": "the artifact runtime: only for a JSX artifact",
+  "src/chat/transcript/CloudEnvironmentEditorContent.tsx": "the Cloud environment editor: only when opened",
+  "src/chat/transcript/conversation/artifactJsx.ts": "the artifact runtime: only for a JSX artifact",
 };
 
 // The classic JSX runtime: scanImports only reads imports, and the automatic runtime throws on a

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { JSDOM } from "jsdom";
 
-const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/styles.css"), "utf8");
+const css = readFileSync(join(import.meta.dir, "../src/chat/transcript/styles.css"), "utf8");
 
 test("the classic New Tab kind handoff keeps both motion controls active", () => {
   const dom = new JSDOM("<!doctype html>");

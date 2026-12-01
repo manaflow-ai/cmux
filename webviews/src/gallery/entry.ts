@@ -2,10 +2,8 @@
 // the gallery coverage check reads (covers, id), so editing them owns every coverage finding
 // (test/gallery-coverage.test.ts); format.ts re-exports them.
 import type {
-  AgentPaneEntry,
   AppsPageEntry,
   ChangelogPageEntry,
-  CloudPageEntry,
   ComponentEntry,
   DiffPageEntry,
   EditorPageEntry,
@@ -27,20 +25,12 @@ export const passwordsPageEntry = (entry: Omit<PasswordsPageEntry, "host">): Pas
   host: "passwords-page",
 });
 /** Identity helpers that check an entry against its host's variant type. */
-export const agentPaneEntry = (entry: Omit<AgentPaneEntry, "host">): AgentPaneEntry => ({
-  ...entry,
-  host: "agent-pane",
-});
 export const markdownPageEntry = (entry: Omit<MarkdownPageEntry, "host">): MarkdownPageEntry => ({
   ...entry,
   host: "markdown-page",
 });
 export const diffPageEntry = (entry: Omit<DiffPageEntry, "host">): DiffPageEntry => ({ ...entry, host: "diff-page" });
 export const appsPageEntry = (entry: Omit<AppsPageEntry, "host">): AppsPageEntry => ({ ...entry, host: "apps-page" });
-export const cloudPageEntry = (entry: Omit<CloudPageEntry, "host">): CloudPageEntry => ({
-  ...entry,
-  host: "cloud-page",
-});
 export const changelogPageEntry = (entry: Omit<ChangelogPageEntry, "host">): ChangelogPageEntry => ({
   ...entry,
   host: "changelog-page",

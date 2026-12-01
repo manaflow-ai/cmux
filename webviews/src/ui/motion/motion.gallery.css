@@ -226,7 +226,7 @@
   --cmux-hover-reveal-in-ease: cubic-bezier(0, 0, 0.58, 1);
   --cmux-hover-reveal-out: 300ms;
 }
-/* The queued row's arms (agent-session/acpmux/styles.css --acpmux-queued-reveal-*). */
+/* The queued row's arms (chat/transcript/styles.css --acpmux-queued-reveal-*). */
 .dwell-demo[data-curve^="queued-"] {
   --cmux-hover-reveal-in-ease: var(--cmux-ease-out, cubic-bezier(0, 0, 0.58, 1));
   --cmux-hover-reveal-out: var(--cmux-motion-quick, 80ms);

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 test("each bundled chat face is a chunk of its own, and faces.ts carries none", async () => {
-  const entry = path.resolve(import.meta.dir, "../src/agent-session/acpmux/chatFonts/faces.ts");
+  const entry = path.resolve(import.meta.dir, "../src/chat/transcript/chatFonts/faces.ts");
   const result = await build({
     entryPoints: [entry],
     bundle: true,

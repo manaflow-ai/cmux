@@ -5,7 +5,6 @@ import type {
   AccountsCmux,
   AccountsRow,
   AccountsState,
-  CloudEnvironmentsState,
   HarnessesState,
   HostLists,
   ProviderAccount,
@@ -218,22 +217,6 @@ const autoCloudPlay = async (ctx: Parameters<NonNullable<SettingsPageVariant["pl
   const card = ctx.find({ selector: '[data-card="machines"]' });
   card.setAttribute("data-gallery-capture", "");
   card.scrollIntoView({ block: "center" });
-};
-const rowShapeEnvironments: CloudEnvironmentsState = {
-  available: true,
-  loading: false,
-  error: null,
-  environments: [
-    {
-      id: "env-row-shape",
-      name: "Research environment",
-      repo: "manaflow-ai/cmux@feat-cmux-next",
-      setup_script: "bun install",
-      status: "failed",
-      error: "setup exited 3",
-      log_tail: "lockfile mismatch",
-    },
-  ],
 };
 const click = (selector: string): PageFixtureStep => ({ selector, action: "click" });
 const input = (selector: string, value: string): PageFixtureStep => ({ selector, action: "input", value });
@@ -1182,15 +1165,6 @@ Object.assign(variants, {
     note: "One machine row with its color control and the Dedicated agent machine line below.",
     play: async (ctx) => {
       const card = ctx.find({ selector: '[data-card="machines"]' });
-      card.setAttribute("data-gallery-capture", "");
-      card.scrollIntoView({ block: "center" });
-    },
-  }),
-  "cloud-environments-row-shape": variant("cloud", {
-    environments: rowShapeEnvironments,
-    note: "One failed Cloud Environment row with status, repository, error log and actions.",
-    play: async (ctx) => {
-      const card = ctx.find({ selector: '[data-card="cloudEnvironments"]' });
       card.setAttribute("data-gallery-capture", "");
       card.scrollIntoView({ block: "center" });
     },

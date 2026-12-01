@@ -23,7 +23,7 @@ export const GLOBAL_TOKEN_SHEETS: readonly string[] = [
   "pages/shared/desktop.css",
   "pages/shared/fixed-spacing.css",
   "pages/shared/pageBase.css",
-  "agent-session/shared/styles.css",
+  "chat/shared/styles.css",
   "ui/popupSurface.css",
   "ui/glass/glass.css",
 ];

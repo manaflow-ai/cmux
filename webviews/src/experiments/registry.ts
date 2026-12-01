@@ -26,7 +26,6 @@ import { composerMachineAtRest } from "../chat/transcript/composerMachineAtRest.
 import { cloudStartJustGo } from "../chat/transcript/cloudStartJustGo.experiment";
 import { sendDrawsFirst } from "../chat/transcript/sendDrawsFirst.experiment";
 import { waitSpinnerDelay } from "../chat/transcript/waitSpinnerDelay.experiment";
-import { cloudProgressLook } from "../pages/cloud-progress/cloudProgress.experiment";
 import { startRecoveryLook } from "../chat/transcript/startRecovery.experiment";
 import { cloudStartAskLook } from "../chat/transcript/cloudStartAsk.experiment";
 import { chatgptSignedInLook } from "../pages/shared/signIn/chatgptSignedIn.experiment";
@@ -222,7 +221,6 @@ export const EXPERIMENTS: readonly Experiment[] = [
   backgroundTurnLook,
   cloudStartLook,
   cloudStartQuietLook,
-  cloudProgressLook,
   cloudStartAskLook,
   chatgptSignedInLook,
   startRecoveryLook,

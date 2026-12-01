@@ -46,7 +46,7 @@ async function pool() {
   };
   g.OffscreenCanvas = class {};
   g.location = { protocol: "cmux-agent:", href: "cmux-agent://pane/index.html" };
-  return import(`../src/agent-session/acpmux/composer/imagePool.ts?${Math.random()}`);
+  return import(`../src/chat/transcript/composer/imagePool.ts?${Math.random()}`);
 }
 
 test("the bundled page sends the job to image-worker.js beside it and takes its answer", async () => {

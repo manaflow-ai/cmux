@@ -7,7 +7,7 @@
 // code. Every turn's text carries its number, so no cache keyed on content repeats across turns
 // (what makes a 700-turn chat cost 700 turns, not 5).
 //
-// syntheticRows (src/agent-session/acpmux/synthetic.ts) is the transcript benches' usual fixture,
+// syntheticRows (src/chat/transcript/synthetic.ts) is the transcript benches' usual fixture,
 // but it has no tables, no tool rows and no diffs, and its replies are one to five sentences, so a
 // drag beside it measures a far lighter chat than the one Leo recorded (2026-11-18, 700 turns).
 import type { AcpmuxActivity, AcpmuxRow } from "../../src/chat/transcript/model";

@@ -32,7 +32,7 @@ await requireBrowserLane("focus-modality-browser.test.ts", async () => {
   });
 
   /** What a focus ring can change on a control: the shared outline, or the agent pane's pill
-   * (agent-session/shared/styles.css paints a background image in its place). */
+   * (chat/shared/styles.css paints a background image in its place). */
   const look = (page: Page, id: string) =>
     page.evaluate((id) => {
       const style = getComputedStyle(document.getElementById(id)!);

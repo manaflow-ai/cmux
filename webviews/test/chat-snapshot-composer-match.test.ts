@@ -16,7 +16,7 @@ await requireBrowserLane("chat-snapshot-composer-match.test.ts", async () => {
   let browser: Browser;
   let live = "";
   beforeAll(async () => {
-    const entry = path.resolve(import.meta.dir, "../src/agent-session/acpmux/chatSnapshot/live.ts");
+    const entry = path.resolve(import.meta.dir, "../src/chat/transcript/chatSnapshot/live.ts");
     const built = await Bun.build({ entrypoints: [entry], format: "esm", target: "browser" });
     if (!built.success) throw new Error(built.logs.map(String).join("\n"));
     // The module as a global, so the page calls it after the markup is in.

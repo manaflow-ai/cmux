@@ -1,4 +1,4 @@
-import { HostError, installMockHost, type HostOp } from "../../../test/latency/mock-host";
+import { HostError, installMockHost, type HostOp } from "./mockHost";
 import { CLIPBOARD_WRITE, IconPickerOps } from "../../pages/icon-picker/host";
 import { MockIconPickerHost } from "../../pages/icon-picker/mockHost";
 import type { IconPickerPageVariant } from "../format";

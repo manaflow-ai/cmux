@@ -1,4 +1,4 @@
-// sameJson (src/agent-session/acpmux/sameJson.ts): tells a summary acpmux sends again unchanged from a change.
+// sameJson (src/chat/transcript/sameJson.ts): tells a summary acpmux sends again unchanged from a change.
 import { expect, test } from "bun:test";
 import { sameJson } from "../src/chat/transcript/sameJson";
 

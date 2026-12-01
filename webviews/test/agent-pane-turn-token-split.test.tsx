@@ -95,7 +95,7 @@ test("a finished turn's Worked for includes its duration in the same label", () 
 
 test("inline durations inherit their label colour while separate elapsed times remain secondary", () => {
   const css = readFileSync(
-    path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+    path.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
     "utf8",
   );
   const at = css.indexOf("\n.cv-worked__time {");

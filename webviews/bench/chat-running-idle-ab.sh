@@ -5,7 +5,7 @@
 # over every window. Only FILES change between the sides: the bench, its stand-in daemon and everything else stay
 # the checkout's.
 #   bench/chat-running-idle-ab.sh A_SHA B_SHA [rounds=6] [rows=100000]
-# FILES (paths under webviews/, space separated) defaults to src/agent-session/acpmux/direct.ts. Logs go to
+# FILES (paths under webviews/, space separated) defaults to src/chat/transcript/direct.ts. Logs go to
 # $FAST_CHECKS_OUT when set (a cmux-ci test run), else a new temp dir.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,7 +13,7 @@ a_sha=${1:?usage: bench/chat-running-idle-ab.sh A_SHA B_SHA [rounds] [rows]}
 b_sha=${2:?usage: bench/chat-running-idle-ab.sh A_SHA B_SHA [rounds] [rows]}
 rounds=${3:-6}
 rows=${4:-100000}
-files=${FILES:-src/agent-session/acpmux/direct.ts}
+files=${FILES:-src/chat/transcript/direct.ts}
 out=${FAST_CHECKS_OUT:-$(mktemp -d)}
 mkdir -p "$out/ab-src"
 

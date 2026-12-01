@@ -151,7 +151,7 @@ test("a pull request chip keeps the link's colour and reads nothing before a hov
   expect(chip.dataset.prState).toBeUndefined();
   expect(view.calls.filter((call) => call.method === "pr.inspect")).toEqual([]);
   const { readFileSync } = await import("node:fs");
-  const css = readFileSync(new globalThis.URL("../src/agent-session/acpmux/chips/chips.css", import.meta.url), "utf8");
+  const css = readFileSync(new globalThis.URL("../src/chat/transcript/chips/chips.css", import.meta.url), "utf8");
   expect(css).not.toContain("data-pr-state");
 });
 

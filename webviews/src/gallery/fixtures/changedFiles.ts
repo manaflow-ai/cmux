@@ -61,7 +61,7 @@ export const VERY_LONG_NAMES: TurnFile[] = [
     0,
   ),
   changedFile(
-    "webviews/src/agent-session/acpmux/changes/an-extremely-long-folder-name-that-is-wider-than-the-whole-changes-column-on-purpose/and-another-nested-folder-with-an-even-longer-descriptive-name-for-testing/component.tsx",
+    "webviews/src/chat/transcript/changes/an-extremely-long-folder-name-that-is-wider-than-the-whole-changes-column-on-purpose/and-another-nested-folder-with-an-even-longer-descriptive-name-for-testing/component.tsx",
     15,
     7,
   ),

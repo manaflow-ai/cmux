@@ -106,7 +106,7 @@ export default componentEntry<Props>({
     "ui/glass/glass.css",
     "ui/Tooltip.tsx",
     "ui/titleTooltips.ts",
-    "agent-session/acpmux/header/HeaderToolPreview.tsx#HeaderToolPreview",
+    "chat/transcript/header/HeaderToolPreview.tsx#HeaderToolPreview",
   ],
   load: async () => HoverGlassGallery,
   variants: Object.fromEntries(

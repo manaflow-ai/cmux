@@ -93,7 +93,7 @@ await requireBrowserLane("transcript-content-font.test.ts", async () => {
           if (process.env.CMUX_FONT_METRICS) console.log(JSON.stringify({ engine, theme, defaultDiff }));
           for (const size of [10, 14, 28]) {
             await page.evaluate(async (size) => {
-              const modulePath = "/gallery/src/agent-session/acpmux/chatDisplay.ts";
+              const modulePath = "/gallery/src/chat/transcript/chatDisplay.ts";
               const { setChatDisplay } = await import(modulePath);
               setChatDisplay({ "agentPane.display.font.size": size });
             }, size);
@@ -204,7 +204,7 @@ await requireBrowserLane("transcript-content-font.test.ts", async () => {
           await page.locator(".acpmux-image-viewer-title").waitFor();
           for (const size of [10, 14, 28]) {
             await page.evaluate(async (size) => {
-              const modulePath = "/gallery/src/agent-session/acpmux/chatDisplay.ts";
+              const modulePath = "/gallery/src/chat/transcript/chatDisplay.ts";
               const { setChatDisplay } = await import(modulePath);
               setChatDisplay({ "agentPane.display.font.size": size });
             }, size);
@@ -264,7 +264,7 @@ await requireBrowserLane("transcript-content-font.test.ts", async () => {
               await page.locator(".cv-diagram").scrollIntoViewIfNeeded();
               await page.locator(".cv-diagram__error").waitFor();
               await page.evaluate(async () => {
-                const modulePath = "/gallery/src/agent-session/acpmux/chatDisplay.ts";
+                const modulePath = "/gallery/src/chat/transcript/chatDisplay.ts";
                 const { setChatDisplay } = await import(modulePath);
                 setChatDisplay({ "agentPane.display.font.size": 28 });
               });

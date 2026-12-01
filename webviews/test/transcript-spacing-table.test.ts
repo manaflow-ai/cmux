@@ -1,4 +1,4 @@
-// The transcript's spacing against its settled table (src/agent-session/acpmux/transcriptSpacing.ts,
+// The transcript's spacing against its settled table (src/chat/transcript/transcriptSpacing.ts,
 // leo-workspace design/transcript-spacing.md). Leo, 2026-11-02: "we need to like enforce the good
 // versions when we find them later in the specs/comments/tests or something".
 //

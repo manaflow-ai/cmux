@@ -21,9 +21,9 @@ test("no list checks every file", () => {
 test("a change under src/ checks only its agent-chat files", () => {
   expect(
     changedSources(
-      list("webviews/src/agent-session/acpmux/a.tsx", "webviews/src/other/b.ts", "Packages/x.swift", "web/app/c.tsx"),
+      list("webviews/src/chat/transcript/a.tsx", "webviews/src/other/b.ts", "Packages/x.swift", "web/app/c.tsx"),
     ),
-  ).toEqual(["src/agent-session/acpmux/a.tsx"]);
+  ).toEqual(["src/chat/transcript/a.tsx"]);
   expect(changedSources(list("Packages/x.swift"))).toEqual([]);
 });
 
@@ -35,13 +35,13 @@ test("a change to an input every count reads (the script, the baseline, the lock
     "webviews/reactCompiler.mjs",
     "webviews/package.json",
   ])
-    expect(changedSources(list("webviews/src/agent-session/acpmux/a.tsx", other))).toBeNull();
+    expect(changedSources(list("webviews/src/chat/transcript/a.tsx", other))).toBeNull();
 });
 
 test("a change to a test or another script beside the source checks only the source", () => {
   expect(
     changedSources(
-      list("webviews/src/agent-session/acpmux/a.tsx", "webviews/test/a.test.ts", "webviews/scripts/check-layers.ts"),
+      list("webviews/src/chat/transcript/a.tsx", "webviews/test/a.test.ts", "webviews/scripts/check-layers.ts"),
     ),
-  ).toEqual(["src/agent-session/acpmux/a.tsx"]);
+  ).toEqual(["src/chat/transcript/a.tsx"]);
 });

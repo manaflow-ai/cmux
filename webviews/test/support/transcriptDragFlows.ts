@@ -71,7 +71,7 @@ const CLOCK_STEP_MS = 16;
  *  transcript ends a live resize. */
 const HOLD_FRAMES = 12;
 /** The pane's own module, at the path the page loaded it from (the dev server's root is webviews/). */
-const PERF_URL = "/src/agent-session/acpmux/perf.ts";
+const PERF_URL = "/src/chat/transcript/perf.ts";
 
 /** One mounted row as a frame shows it, px: `gap` is the room down to the next row (null: the last). */
 type RowRead = { id: string; width: number; height: number; gap: number | null };

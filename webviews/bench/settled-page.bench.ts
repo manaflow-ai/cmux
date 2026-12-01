@@ -19,7 +19,7 @@
 // every STREAM_EVERY_MS from the transition on, for STREAM_MS).
 //
 // Per round, every painted frame from the transition's start is read (the transcript rows in view by id and top, the
-// composer's box, the scroller's offset) and judged by the pane's own first-load judge (src/agent-session/acpmux/
+// composer's box, the scroller's offset) and judged by the pane's own first-load judge (src/chat/transcript/
 // firstLoadFrames.ts `classifyFrames`, which firstLoadWatch.ts runs in the field):
 //   settled_ms  when the final state first painted: from that frame on the rows in view and the composer stay put.
 //   shifts      frames in which the composer or a row in view moved, or the bottom row was replaced.

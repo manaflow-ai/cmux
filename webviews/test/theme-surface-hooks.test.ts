@@ -21,57 +21,57 @@ interface Hook {
 
 const HOOKS: Hook[] = [
   {
-    file: "agent-session/acpmux/composerStates.css",
+    file: "chat/transcript/composerStates.css",
     property: "--acpmux-stack-shadow",
     token: "--cmux-composer-hat-shadow",
     today: "inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-composer-edge)",
   },
   {
-    file: "agent-session/acpmux/composerStates.css",
+    file: "chat/transcript/composerStates.css",
     property: "--acpmux-stack-shadow",
     token: "--cmux-composer-hat-shadow",
     today: "var(--glass-material-rim), inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-composer-edge)",
   },
   {
-    file: "agent-session/acpmux/composerLocation.css",
+    file: "chat/transcript/composerLocation.css",
     property: "--acpmux-composer-radius",
     token: "--cmux-composer-radius",
     today: "18px",
   },
   {
-    file: "agent-session/acpmux/styles.css",
+    file: "chat/transcript/styles.css",
     property: "--acpmux-composer-edge",
     token: "--cmux-composer-border",
     today: "color-mix(in srgb,var(--agent-text) 22%,var(--agent-page-bg,var(--acpmux-base)))",
   },
   {
-    file: "agent-session/acpmux/composerStates.css",
+    file: "chat/transcript/composerStates.css",
     property: "--acpmux-composer-solid",
     token: "--cmux-composer-fill",
     today:
       "light-dark(color-mix(in srgb, var(--cmux-surface-solid, var(--acpmux-base)) 35%, var(--cmux-tone-light)), color-mix(in srgb, var(--agent-text) 7%, var(--cmux-surface-solid, var(--acpmux-base))))",
   },
   {
-    file: "agent-session/acpmux/composerStates.css",
+    file: "chat/transcript/composerStates.css",
     property: "--acpmux-composer-shadow",
     token: "--cmux-composer-shadow",
     today: "var(--elevation-1)",
   },
   {
-    file: "agent-session/acpmux/composerStates.css",
+    file: "chat/transcript/composerStates.css",
     property: "--acpmux-stack-tint",
     token: "--cmux-composer-hat-fill",
     // The hat's frost is the docked card's transient material since #50119 ("one material per floating surface").
     today: "color-mix(in srgb, var(--acpmux-composer-solid) var(--ds-transient-web-tint), transparent)",
   },
   {
-    file: "agent-session/acpmux/subagents/subagents.css",
+    file: "chat/transcript/subagents/subagents.css",
     property: "--acpmux-tray-radius",
     token: "--cmux-composer-hat-radius",
     today: "var(--acpmux-composer-radius, var(--grid-composer-radius))",
   },
   {
-    file: "agent-session/acpmux/TaskGoalStrip.css",
+    file: "chat/transcript/TaskGoalStrip.css",
     property: "--acpmux-goal-radius",
     token: "--cmux-composer-hat-radius",
     today: "var(--acpmux-composer-radius, 11px)",

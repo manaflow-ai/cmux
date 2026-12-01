@@ -1,7 +1,7 @@
 // The Chief web page's transcript (ChiefWeb.tsx loads this chunk once the page knows who is signed
 // in, beside the ticket and the socket): the read-only virtual transcript and its row registry, the
 // heaviest part of the page. The header, the composer and the sign-in states draw without it, as
-// the guest page's do (agent-session/guest/GuestTranscript.tsx).
+// the guest page's do (chat/guest/GuestTranscript.tsx).
 import { createContext, useContext, useSyncExternalStore, type ComponentProps } from "react";
 import { VirtualTranscript } from "../chat/transcript/VirtualTranscript";
 import { readOnlyRegistry } from "../chat/transcript/rows/registry";

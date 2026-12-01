@@ -28,8 +28,8 @@ export default componentEntry<Props>({
   title: "Visual media board",
   area: "Experimental",
   covers: [
-    "agent-session/acpmux/conversation/ImageViewer.tsx#ImageViewer",
-    "agent-session/acpmux/chips/ReplyMedia.tsx#ReplyMedia",
+    "chat/transcript/conversation/ImageViewer.tsx#ImageViewer",
+    "chat/transcript/chips/ReplyMedia.tsx#ReplyMedia",
   ],
   height: 760,
   widths: { narrow: 420, normal: 760, wide: 1080 },

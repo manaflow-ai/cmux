@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const DIR = path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation");
+const DIR = path.resolve(import.meta.dir, "../src/chat/transcript/conversation");
 const css = readFileSync(path.join(DIR, "conversation.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 const turnRows = readFileSync(path.join(DIR, "TurnRows.tsx"), "utf8");
 

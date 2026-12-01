@@ -17,7 +17,7 @@ const warm = Number(process.env.WARM ?? 5_000);
 if (!Number.isSafeInteger(cold) || cold <= 0) throw new Error("COLD must be a positive integer");
 if (!Number.isSafeInteger(warm) || warm <= 0) throw new Error("WARM must be a positive integer");
 const moves = [45, 274, 800, 2000];
-const modulePath = "../src/agent-session/acpmux/conversation/turnEndFold";
+const modulePath = "../src/chat/transcript/conversation/turnEndFold";
 
 type Timing = (px: number, ms: number, easing: string) => { ms: number; easing: string };
 type Module = { turnEndFoldTiming: Timing; clearTurnEndFoldMemo?: () => void };

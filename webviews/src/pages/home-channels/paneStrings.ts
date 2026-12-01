@@ -1,5 +1,5 @@
 // The agent pane's rows that agent runs reuse (tool calls, shell blocks, diffs) read their strings
-// from the pane's table (agent-session/acpmux/i18n.ts), which the pane's own page loads into
+// from the pane's table (chat/transcript/i18n.ts), which the pane's own page loads into
 // `__cmuxPaneStrings`. This page uses only the keys those rows use
 // (generated/pane-strings.json, scripts/pages/gen-strings.mjs `home-channels-pane`), then picks
 // the pane language again now that the table has languages.

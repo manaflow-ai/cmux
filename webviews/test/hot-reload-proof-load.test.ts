@@ -7,7 +7,7 @@ import { copiedSources, isDynamicImportFailure, optimizerSettled } from "../scri
 test("only a module the browser could not fetch counts as the optimizer's race", () => {
   expect(
     isDynamicImportFailure(
-      "Failed to fetch dynamically imported module: http://127.0.0.1:43221/src/agent-session/acpmux/main.tsx",
+      "Failed to fetch dynamically imported module: http://127.0.0.1:43221/src/chat/transcript/main.tsx",
     ),
   ).toBe(true);
   expect(isDynamicImportFailure("error loading dynamically imported module: x.js")).toBe(true);

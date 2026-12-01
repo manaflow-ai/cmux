@@ -283,8 +283,8 @@ export function checkAddonCss(file: string, css: string, contract: Contract): Pr
 export function builtInLooks(): string[] {
   const ids: string[] = [];
   const sources: Array<[string, RegExp]> = [
-    ["src/agent-session/acpmux/composerLook.ts", /COMPOSER_LOOKS\s*=\s*\[([^\]]*)\]/],
-    ["src/agent-session/acpmux/conversation/transcriptLook.ts", /TRANSCRIPT_LOOKS\s*=\s*\[([^\]]*)\]/],
+    ["src/chat/transcript/composerLook.ts", /COMPOSER_LOOKS\s*=\s*\[([^\]]*)\]/],
+    ["src/chat/transcript/conversation/transcriptLook.ts", /TRANSCRIPT_LOOKS\s*=\s*\[([^\]]*)\]/],
   ];
   for (const [file, pattern] of sources) {
     const full = path.join(webviews, file);
@@ -322,7 +322,7 @@ export function run(): Problem[] {
   const sheets = new Map<string, string>();
   for (const file of cssFiles(path.join(webviews, "src")))
     sheets.set(path.relative(repo, file).split(path.sep).join("/"), readFileSync(file, "utf8"));
-  const pushed = hostPushed(readFileSync(path.join(webviews, "src/agent-session/shared/theme.ts"), "utf8"));
+  const pushed = hostPushed(readFileSync(path.join(webviews, "src/chat/shared/theme.ts"), "utf8"));
   const looks = (JSON.parse(readFileSync(LOOKS_PATH, "utf8")) as { looks: Look[] }).looks;
   return [...checkContract(contract, sheets, pushed), ...checkLooks(looks, builtInLooks(), contract)];
 }

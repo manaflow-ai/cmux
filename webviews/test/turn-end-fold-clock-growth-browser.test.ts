@@ -81,7 +81,7 @@ await requireBrowserLane("turn-end-fold-clock-growth-browser.test.ts", async () 
     scratch = await mkdtemp(path.join(os.tmpdir(), "turn-end-growth-"));
     const entry = path.join(scratch, "entry.ts");
     const clock = path.resolve(import.meta.dir, "browser/frameClock.ts");
-    const module = path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/turnEndFold.ts");
+    const module = path.resolve(import.meta.dir, "../src/chat/transcript/conversation/turnEndFold.ts");
     await writeFile(
       entry,
       `import ${JSON.stringify(clock)};\n` +

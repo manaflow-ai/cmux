@@ -13,7 +13,7 @@ import { SubagentListRow } from "../src/chat/transcript/subagents/SubagentGroup"
 import { SubagentStopContext } from "../src/chat/transcript/subagents/subagentGroupModel";
 
 const css = readFileSync(
-  path.resolve(import.meta.dir, "../src/agent-session/acpmux/subagents/subagents.css"),
+  path.resolve(import.meta.dir, "../src/chat/transcript/subagents/subagents.css"),
   "utf8",
 ).replace(/\/\*[\s\S]*?\*\//g, "");
 

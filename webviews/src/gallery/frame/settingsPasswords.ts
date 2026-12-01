@@ -1,5 +1,5 @@
 // The real pages, over their existing mock providers and the same cmuxPage bridge as the app.
-import { HostError, installMockHost } from "../../../test/latency/mock-host";
+import { HostError, installMockHost } from "./mockHost";
 import type { PageFixtureStep, PasswordsPageVariant, SettingsPageVariant } from "../format";
 import type { SettingsClient } from "../../pages/settings/ops";
 import { addPseudoLocales } from "../pseudo";

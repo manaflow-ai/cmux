@@ -19,7 +19,7 @@ beforeAll(() => {
     [
       "scripts/agent-pane/bundle.mjs",
       "node_modules/@pierre/diffs/dist/worker/worker.js",
-      "src/agent-session/acpmux/shiki",
+      "src/chat/transcript/shiki",
       output,
       "--metafile",
       meta,

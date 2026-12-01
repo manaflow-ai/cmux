@@ -91,8 +91,8 @@ test("a one-line note with no room keeps the cap", async () => {
 // Short labels stay content-sized so the caret follows them; the message button still fills
 // the remaining line so clicking blank space continues to expand the message.
 const css = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
-const CONVERSATION = css("../src/agent-session/acpmux/conversation/conversation.css");
-const MESSAGE = css("../src/agent-session/acpmux/conversation/AgentMessageRow.css");
+const CONVERSATION = css("../src/chat/transcript/conversation/conversation.css");
+const MESSAGE = css("../src/chat/transcript/conversation/AgentMessageRow.css");
 
 function rule(sheet: string, selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

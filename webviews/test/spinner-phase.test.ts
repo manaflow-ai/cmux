@@ -23,8 +23,8 @@ await requireBrowserLane("spinner-phase.test.ts", async () => {
   const css = (file: string) => readFileSync(path.join(src, file), "utf8");
   const style =
     css("pages/shared/desktop.css") +
-    css("agent-session/acpmux/conversation/spinner.css") +
-    css("agent-session/acpmux/conversation/conversation.css");
+    css("chat/transcript/conversation/spinner.css") +
+    css("chat/transcript/conversation/conversation.css");
   const bundle = await Bun.build({
     entrypoints: [path.join(import.meta.dir, "support/installSpinnerClock.entry.ts")],
     format: "iife",

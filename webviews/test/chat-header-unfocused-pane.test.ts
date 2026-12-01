@@ -40,9 +40,9 @@ await requireBrowserLane("chat-header-unfocused-pane.test.ts", async () => {
   ] as const) {
     test(`${name}: ${expected.background === NONE ? "no square" : "the square"}`, async () => {
       const css = [
-        read("agent-session/shared/styles.css"),
-        read("agent-session/acpmux/styles.css"),
-        read("agent-session/acpmux/header/header.css"),
+        read("chat/shared/styles.css"),
+        read("chat/transcript/styles.css"),
+        read("chat/transcript/header/header.css"),
       ].join("\n");
       const page = await browser.newPage({ viewport: { width: 320, height: 120 } });
       try {

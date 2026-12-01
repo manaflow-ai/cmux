@@ -1,4 +1,4 @@
-// The composer's image worker (src/agent-session/acpmux/composer/imageWorker.ts) with every
+// The composer's image worker (src/chat/transcript/composer/imageWorker.ts) with every
 // createImageBitmap call in it reported to the page that started it, as `{ bigtestDecode }`, so a
 // browser test can tell whether a picture was decoded (agent-pane-attach-huge-files.test.ts serves
 // this in the worker's place). The worker's module runs first and only installs its handler; the

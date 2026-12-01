@@ -36,7 +36,7 @@ const STEP_PX = 60;
 const PRESSES = 5;
 
 const webviews = path.resolve(import.meta.dir, "..");
-const sharedStyles = path.join(webviews, "src/agent-session/shared/styles.css");
+const sharedStyles = path.join(webviews, "src/chat/shared/styles.css");
 const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "all-chats-list-bench-"));
 const { build } = await import("vite");
 await build({

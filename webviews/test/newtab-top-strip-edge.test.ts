@@ -7,7 +7,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/composerLocation.css"), "utf8");
+const css = readFileSync(join(import.meta.dir, "../src/chat/transcript/composerLocation.css"), "utf8");
 
 for (const variant of ["plain", "tray"]) {
   test(`${variant}: the New Tab strip edge follows the composer inset`, () => {

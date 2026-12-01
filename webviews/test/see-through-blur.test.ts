@@ -79,7 +79,7 @@ await requireBrowserLane("see-through-blur.test.ts", async () => {
   });
 
   const source = path.resolve(import.meta.dir, "../src");
-  const css = ["pages/shared/desktop.css", "ui/glass/glass.css", "agent-session/acpmux/summary/summary.css"]
+  const css = ["pages/shared/desktop.css", "ui/glass/glass.css", "chat/transcript/summary/summary.css"]
     .map((file) => fs.readFileSync(path.join(source, file), "utf8"))
     .join("\n");
   const entry = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "see-through-blur-")), "entry.ts");

@@ -38,7 +38,7 @@ let window: JSDOM["window"];
 setDefaultTimeout(30_000);
 
 const css = fs.readFileSync(
-  path.join(import.meta.dir, "../src/agent-session/acpmux/turnChanges/turnChanges.css"),
+  path.join(import.meta.dir, "../src/chat/transcript/turnChanges/turnChanges.css"),
   "utf8",
 );
 
@@ -47,7 +47,7 @@ beforeAll(() => {
   // The card's own rules only: the hover reveal under test, nothing that needs the motion tokens.
   const style = window.document.createElement("style");
   const cardCSS = fs.readFileSync(
-    path.join(import.meta.dir, "../src/agent-session/acpmux/conversation/EditedFilesCard.css"),
+    path.join(import.meta.dir, "../src/chat/transcript/conversation/EditedFilesCard.css"),
     "utf8",
   );
   style.textContent = cardCSS + css.replace(/@media[^{]*\{[\s\S]*\}\s*$/, "");

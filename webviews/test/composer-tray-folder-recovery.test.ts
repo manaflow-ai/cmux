@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/composerLocation.css"), "utf8");
+const css = readFileSync(join(import.meta.dir, "../src/chat/transcript/composerLocation.css"), "utf8");
 const trayRule = ':root[data-top-strip="tray"] .acpmux-composer-strip,';
 const folderRecoveryRule =
   ':root[data-top-strip="tray"] .acpmux-composer-strip:has(> .acpmux-composer-context > .acpmux-folder-choice)';

@@ -22,7 +22,7 @@ await requireBrowserLane("calm-motion.test.ts", async () => {
 
   const src = path.resolve(import.meta.dir, "../src");
   const css = (file: string) => readFileSync(path.join(src, file), "utf8");
-  const conversation = css("agent-session/acpmux/conversation/conversation.css");
+  const conversation = css("chat/transcript/conversation/conversation.css");
   const settings = css("pages/settings/layout.css");
   // The pages' shared stylesheet: its Reduce Motion rule cuts every other animation to 0.01ms.
   const desktop = css("pages/shared/desktop.css");

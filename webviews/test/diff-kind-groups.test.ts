@@ -54,7 +54,7 @@ describe("orderItemsByKind", () => {
 describe("generated files collapse", () => {
   test("the classifier decides, so tool output beyond the old lockfile list collapses too", () => {
     expect(isGeneratedDiffPath("bun.lock", NONE)).toBe(true);
-    expect(isGeneratedDiffPath("webviews/src/agent-session/acpmux/Localizable.xcstrings", NONE)).toBe(true);
+    expect(isGeneratedDiffPath("webviews/src/chat/transcript/Localizable.xcstrings", NONE)).toBe(true);
     expect(isGeneratedDiffPath("cmux.xcodeproj/project.pbxproj", NONE)).toBe(true);
     expect(isGeneratedDiffPath("web/public/vendor/highlight.min.js", NONE)).toBe(true);
     expect(isGeneratedDiffPath("webviews/src/App.tsx", NONE)).toBe(false);

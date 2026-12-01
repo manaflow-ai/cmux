@@ -18,7 +18,7 @@ let host: HTMLElement;
 
 /// CommandRow draws, by command.
 const drawn: string[] = [];
-const COMMAND_ROW = "../src/agent-session/acpmux/conversation/CommandRow";
+const COMMAND_ROW = "../src/chat/transcript/conversation/CommandRow";
 const real = await import(COMMAND_ROW);
 const RealCommandRow = real.CommandRow;
 void mock.module(COMMAND_ROW, () => ({

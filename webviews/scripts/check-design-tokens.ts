@@ -285,12 +285,12 @@ function key(finding: Omit<Finding, "line">): string {
 
 /** Token-only sheets and components (see header), paths under src/. */
 export const TOKEN_ONLY_FILES: readonly string[] = [
-  "agent-session/acpmux/StartRecovery.tsx",
-  "agent-session/acpmux/startRecovery.css",
-  "agent-session/acpmux/conversation/unread.css",
-  "agent-session/acpmux/conversation/SinceDivider.tsx",
-  "agent-session/acpmux/jumpPair.css",
-  "agent-session/acpmux/jumpPlace.css",
+  "chat/transcript/StartRecovery.tsx",
+  "chat/transcript/startRecovery.css",
+  "chat/transcript/conversation/unread.css",
+  "chat/transcript/conversation/SinceDivider.tsx",
+  "chat/transcript/jumpPair.css",
+  "chat/transcript/jumpPlace.css",
   // Public kit (kit/index.ts): composed by customization pages, plugins and web pages.
   "kit/kit.css",
   "kit/Row.tsx",

@@ -50,7 +50,7 @@ test("a card whose rows all fit fades neither edge", async () => {
 });
 
 test("the card body is the scroller that follows its edges, and Reduce Transparency drops the fade", () => {
-  const dir = path.join(import.meta.dir, "../src/agent-session/acpmux/summary");
+  const dir = path.join(import.meta.dir, "../src/chat/transcript/summary");
   expect(readFileSync(path.join(dir, "SummaryCard.tsx"), "utf8")).toContain(
     '<div className="acpmux-summary-card__body" ref={edges}>',
   );

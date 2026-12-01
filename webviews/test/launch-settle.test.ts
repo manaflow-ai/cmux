@@ -1,4 +1,4 @@
-// The chat page's launch settle (src/agent-session/acpmux/launchSettle.ts): from its first paint, when
+// The chat page's launch settle (src/chat/transcript/launchSettle.ts): from its first paint, when
 // the page last moved and its largest move, reported once as `pane.launchSettle` for the launch marks
 // `web.layout.settle`, `web.layout.max_move(.<element>)` and `web.layout.shifts`. These hold:
 // - a page where nothing moves settles at its first paint, with no shifts and no move;

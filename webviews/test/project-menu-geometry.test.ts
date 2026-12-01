@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/styles.css"), "utf8");
+const css = readFileSync(join(import.meta.dir, "../src/chat/transcript/styles.css"), "utf8");
 
 test("project menu uses a compact edge without removing project affordances", () => {
   expect(css).toMatch(/\.ui-popup\.acpmux-project-menu\{[^}]*--acpmux-project-menu-edge:4px/);

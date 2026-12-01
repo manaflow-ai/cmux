@@ -18,7 +18,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const DIR = join(import.meta.dir, "../src/agent-session/acpmux/conversation");
+const DIR = join(import.meta.dir, "../src/chat/transcript/conversation");
 const STATE = /:(hover|active|focus|focus-visible|focus-within)\b/;
 const INK = /(?<![\w-])(color|opacity|filter)\s*:/;
 

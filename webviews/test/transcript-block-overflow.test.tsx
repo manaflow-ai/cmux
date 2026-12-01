@@ -611,7 +611,7 @@ test("a Pierre host removed from a block takes its shadow root's watching with i
 
 test("the cuts are fades, a wrapped line hangs, and Pierre's rows get both", async () => {
   const css = readFileSync(
-    path.join(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+    path.join(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
     "utf8",
   );
   // Every declaration block of the rules whose selector has `selector`.

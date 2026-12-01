@@ -97,9 +97,9 @@ await requireBrowserLane("chat-header-tab-row-surface.test.ts", async () => {
       test(`${host} draws no background behind its icons in its ${state} state`, async () => {
         // Match the shipped cascade: the shared pane sheet supplies the important focus gradient.
         const shellCss = [
-          read("agent-session/shared/styles.css"),
-          read("agent-session/acpmux/styles.css"),
-          read("agent-session/acpmux/header/header.css"),
+          read("chat/shared/styles.css"),
+          read("chat/transcript/styles.css"),
+          read("chat/transcript/header/header.css"),
         ].join("\n");
         const page = await browser.newPage({ viewport: { width: 320, height: 120 } });
         try {
@@ -190,9 +190,9 @@ await requireBrowserLane("chat-header-tab-row-surface.test.ts", async () => {
   for (const surface of ["rgb(255, 0, 0)", "rgba(255, 0, 0, 0.6)"]) {
     test(`the tab row paints nothing behind the tools, page background ${surface}`, async () => {
       const shellCss = [
-        read("agent-session/shared/styles.css"),
-        read("agent-session/acpmux/styles.css"),
-        read("agent-session/acpmux/header/header.css"),
+        read("chat/shared/styles.css"),
+        read("chat/transcript/styles.css"),
+        read("chat/transcript/header/header.css"),
       ].join("\n");
       const page = await browser.newPage({ viewport: { width: 320, height: 120 } });
       try {
@@ -249,10 +249,10 @@ await requireBrowserLane("chat-header-tab-row-surface.test.ts", async () => {
   test("the transcript's top edge under the tab row is a soft fade, not a band", async () => {
     const shellCss = [
       read("styles.css"),
-      read("agent-session/shared/styles.css"),
-      read("agent-session/acpmux/styles.css"),
-      read("agent-session/acpmux/header/header.css"),
-      read("agent-session/acpmux/conversation/conversation.css"),
+      read("chat/shared/styles.css"),
+      read("chat/transcript/styles.css"),
+      read("chat/transcript/header/header.css"),
+      read("chat/transcript/conversation/conversation.css"),
     ].join("\n");
     const page = await browser.newPage({ viewport: { width: 320, height: 200 } });
     try {
@@ -296,7 +296,7 @@ await requireBrowserLane("chat-header-tab-row-surface.test.ts", async () => {
   });
 
   test("the loading shell carries the offered row state before the handshake", () => {
-    const app = read("agent-session/acpmux/App.tsx");
+    const app = read("chat/transcript/App.tsx");
     const loading = app.match(/const pane = !knowsWhatItIs \? \(([\s\S]*?)\) : \(/)?.[1] ?? "";
     expect(loading).toContain('data-tab-row={inTabRow ? "" : undefined}');
     expect(loading).toContain("style={inTabRow ? tabRowStyle(tabRow) : undefined}");

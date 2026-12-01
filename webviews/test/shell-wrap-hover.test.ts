@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const css = readFileSync(
-  path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+  path.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
   "utf8",
 );
 const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({

@@ -1,5 +1,5 @@
 {
-  "$comment": "The layout cases (src/agent-session/acpmux/sim/layoutCases.ts) that shift on feat-cmux-next today; test/layout-every-case-browser-N.test.ts fails a case not listed here that flags at all. Each number is one run's flag count (2026-11-24, headless Chromium, lane VM), for reading only: counts move run to run. Drop a case when a fix makes it clean.",
+  "$comment": "The layout cases (src/chat/transcript/sim/layoutCases.ts) that shift on feat-cmux-next today; test/layout-every-case-browser-N.test.ts fails a case not listed here that flags at all. Each number is one run's flag count (2026-11-24, headless Chromium, lane VM), for reading only: counts move run to run. Drop a case when a fix makes it clean.",
   "flags": {
     "basic/scroll-burst": 6,
     "basic/zoom": 1,

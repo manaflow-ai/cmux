@@ -3,7 +3,7 @@
 // gallery's busy coordinator (agent-pane.chat-inspector#subagents-busy), each fold (Changes' Show
 // more, Subagents' Show 12 more, Background tasks' 4 finished) spans its list's width; a click in
 // the empty part of the row, right of its label, opens it; hovering paints no fill; and keyboard focus
-// follows the agent pane's shared policy (agent-session/shared/styles.css: the soft pill, no outline),
+// follows the agent pane's shared policy (chat/shared/styles.css: the soft pill, no outline),
 // earned by a real Tab, since code focus draws none (FOCUS-RING, src/ui/focusModality.ts).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";

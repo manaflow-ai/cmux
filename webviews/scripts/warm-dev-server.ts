@@ -59,7 +59,7 @@ if (import.meta.main) {
   }
   // What the app opens first after `cmux live start`: the agent pane, then the React pages and the editor.
   if (entries.length === 0)
-    entries.push("/src/agent-session/acpmux/dev.tsx", "/src/pages/settings/main.tsx", "/src/pages/editor/main.tsx");
+    entries.push("/src/chat/transcript/dev.tsx", "/src/pages/settings/main.tsx", "/src/pages/editor/main.tsx");
 
   const started = Date.now();
   const deadline = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), timeoutS * 1000));

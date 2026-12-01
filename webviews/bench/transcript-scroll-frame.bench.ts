@@ -124,7 +124,7 @@ try {
     await beginCoverage(steps / HZ);
     const initialTop = await page.evaluate(async () => {
       // The page's URL for the module, which tsc cannot resolve from here: a variable, not a literal.
-      const perfUrl = "/src/agent-session/acpmux/perf.ts";
+      const perfUrl = "/src/chat/transcript/perf.ts";
       type PerfModule = typeof import("../src/chat/transcript/perf");
       // The page hands over the pane's own measuring module (__acpmuxPerf); perfUrl is the dev
       // server's route for it, which a build does not serve (the module is inside a chunk).

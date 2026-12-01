@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { launchBrowser, startDevServer, webviews } from "./agent-pane/mockLaunch.mjs";
+import { launchBrowser, startDevServer, webviews } from "./browser/mockLaunch.mjs";
 
 if (!process.env.FAST_CHECKS_OUT) throw new Error("Run through cmux-ci with FAST_CHECKS_OUT for the audit artifacts");
 const out = path.resolve(process.env.FAST_CHECKS_OUT);
@@ -37,7 +37,7 @@ try {
     report.browser = browser.version();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
-      for (const route of ["settings", "files", "history", "agent-pane"]) {
+      for (const route of ["settings", "files", "history"]) {
         const page = await context.newPage();
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));

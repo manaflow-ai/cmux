@@ -241,7 +241,7 @@ test("a reader opening Worked for plays no lead: the rows move at once", () => {
 // does when it falls from the top of the screen down is wack"): no scale on the line or its rule.
 // #61543 eases New's room at the line's end (padding-inline-end): an inline width, which moves no row.
 test("the since line moves no row: it fades in place on the compositor, never animating its height", () => {
-  const css = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/conversation/unread.css"), "utf8");
+  const css = readFileSync(path.join(import.meta.dir, "../src/chat/transcript/conversation/unread.css"), "utf8");
   const motion = css.slice(css.indexOf("@media (prefers-reduced-motion: no-preference)"));
   expect(motion).toMatch(
     /\.cv-since__line \{\s*transition:\s*opacity var\(--agent-motion-calm\) var\(--agent-ease-out\);/,

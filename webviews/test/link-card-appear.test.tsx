@@ -231,7 +231,7 @@ test("a host with nothing to say and not reading leaves no placeholder behind", 
 test("the placeholder bars are static: no shimmer animation, no transition", async () => {
   const { readFileSync } = await import("node:fs");
   const path = await import("node:path");
-  const styles = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/chips/linkCard.css"), "utf8");
+  const styles = readFileSync(path.join(import.meta.dir, "../src/chat/transcript/chips/linkCard.css"), "utf8");
   const bar = /\.acpmux-pr-card__bar\{([^}]*)\}/.exec(styles)?.[1];
   expect(bar).toBeDefined();
   expect(bar).not.toContain("animation");

@@ -155,7 +155,7 @@ await requireBrowserLane("pane-has-restyle.browser.test.ts", async () => {
     let deltas = 0;
     const styled = await traced(page, async () => {
       const result = (await page.evaluate(async () => {
-        const { MockAcpmuxSocket } = await import("/src/agent-session/acpmux/mock.ts" as string);
+        const { MockAcpmuxSocket } = await import("/src/chat/transcript/mock.ts" as string);
         const sessionId = (window as any).__latencyFlows.sessionId as string;
         const stamps: number[] = [];
         let done = false;

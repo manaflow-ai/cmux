@@ -46,7 +46,7 @@ test("math drawn before KaTeX loads typesets when it arrives, with the React Com
   await build({
     stdin: {
       contents: [
-        'export { MathInline } from "./src/agent-session/acpmux/conversation/Math";',
+        'export { MathInline } from "./src/chat/transcript/conversation/Math";',
         'export { createRoot } from "react-dom/client";',
         'export { act } from "react";',
       ].join("\n"),

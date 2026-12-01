@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const acpmux = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/composerStates.css"), "utf8");
-const location = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/composerLocation.css"), "utf8");
+const acpmux = readFileSync(join(import.meta.dir, "../src/chat/transcript/composerStates.css"), "utf8");
+const location = readFileSync(join(import.meta.dir, "../src/chat/transcript/composerLocation.css"), "utf8");
 const desktop = readFileSync(join(import.meta.dir, "../src/pages/shared/desktop.css"), "utf8");
 const transcript = readFileSync(
-  join(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+  join(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
   "utf8",
 );
 

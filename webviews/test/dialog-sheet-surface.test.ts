@@ -16,12 +16,12 @@ const read = (path: string) => readFileSync(join(SRC, path), "utf8");
 /** The decision and form dialogs and the pasted text sheet (not media lightboxes or pickers): each one's popup
  * class. */
 const SHEETS: Record<string, string> = {
-  "share-dialog-popup": "agent-session/acpmux/share/ShareControl.tsx",
-  "acpmux-delete-dialog": "agent-session/acpmux/header/DeleteChatDialog.tsx",
-  "acpmux-add-account": "agent-session/acpmux/AddAccountDialog.tsx",
-  "acpmux-add-project-dialog": "agent-session/acpmux/AddProjectPanel.tsx",
-  "acpmux-pdf-viewer": "agent-session/acpmux/composer/attachmentIntake.tsx",
-  "acpmux-paste-view": "agent-session/acpmux/composer/ContentChip.tsx",
+  "share-dialog-popup": "chat/transcript/share/ShareControl.tsx",
+  "acpmux-delete-dialog": "chat/transcript/header/DeleteChatDialog.tsx",
+  "acpmux-add-account": "chat/transcript/AddAccountDialog.tsx",
+  "acpmux-add-project-dialog": "chat/transcript/AddProjectPanel.tsx",
+  "acpmux-pdf-viewer": "chat/transcript/composer/attachmentIntake.tsx",
+  "acpmux-paste-view": "chat/transcript/composer/ContentChip.tsx",
   "activity-viewer-dialog": "agent-activity/viewer.tsx",
   "cloud-environment-sheet": "pages/cloud/EnvironmentSheet.tsx",
   "cloud-create-sheet": "pages/cloud/CreateSheet.tsx",
@@ -87,7 +87,7 @@ test("every decision and form dialog draws on the sheet glass that floats over t
 /** Each host that draws one of SHEETS, by the entry that loads its stylesheets. The agent pane ships
  * dev.tsx's sheets ahead of its own (scripts/cmux-next/build-agent-pane-web.sh). */
 const HOST_ENTRIES = [
-  "agent-session/acpmux/dev.tsx",
+  "chat/transcript/dev.tsx",
   "agent-activity/main.tsx",
   "pages/cloud/main.tsx",
   "pages/home-channels/main.tsx",
@@ -120,7 +120,7 @@ test("no dialog paints its own fill, border colour or corner radius over the rol
 });
 
 test("the Share dialog's buttons and selects are the shared controls, one height, one primary", () => {
-  const dialog = read("agent-session/acpmux/share/ShareDialog.tsx");
+  const dialog = read("chat/transcript/share/ShareDialog.tsx");
   // The add row's role select is a shared button (controls.css draws `.ui-select-button.ui-btn`), so it
   // reads as a control with its chevron in the pane, which loads no ui.css; the big rows (General
   // access, each person) are whole-row pickers (ShareDialog.test.tsx). An access request's role (#54645) is
@@ -135,12 +135,12 @@ test("the Share dialog's buttons and selects are the shared controls, one height
 });
 
 test("the Delete chat dialog's buttons are the shared buttons", () => {
-  const dialog = read("agent-session/acpmux/header/DeleteChatDialog.tsx");
+  const dialog = read("chat/transcript/header/DeleteChatDialog.tsx");
   const buttons = dialog.match(/<DialogButton\b[\s\S]*?>/g) ?? [];
   expect(buttons.length).toBe(2);
   for (const button of buttons) {
     expect(button).toContain('className="ui-button ui-btn"');
     expect(button).toMatch(/data-variant="(subtle|solid)"/);
   }
-  expect(read("agent-session/acpmux/header/header.css")).not.toContain(".acpmux-delete-dialog-confirm");
+  expect(read("chat/transcript/header/header.css")).not.toContain(".acpmux-delete-dialog-confirm");
 });

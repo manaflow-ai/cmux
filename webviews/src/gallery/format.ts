@@ -5,9 +5,7 @@
 // Gallery files import types and pure data helpers only, so test/gallery-coverage.test.ts imports them without a DOM. Component hosts load lazily.
 import type { ComponentType } from "react";
 import type { DiffCommentRecord, DiffReviewTarget } from "../comments/types";
-import type { AcpmuxSnapshot } from "../chat/transcript/model";
 import type { AppDetail, Grants, InstalledApp } from "../pages/apps/types";
-import type { CloudMachine, CloudSnapshot } from "../pages/cloud/ops";
 import type { ReleaseNotes } from "../pages/changelog/types";
 import type { PickerSession } from "../pages/icon-picker/host";
 import type { EditorFile, ReadOnlyReason } from "../pages/editor/host";
@@ -187,58 +185,6 @@ type VariantBase = {
   fontStudy?: string;
 };
 
-export type AgentPaneVariant = VariantBase & {
-  composerLook?: import("../agent-session/acpmux/composerLook").ComposerLook;
-  ready?: Record<string, unknown>;
-  /** Fields over the pushed theme (`applyTheme`, AgentPaneTheme.swift), e.g. a Debug Settings value (`codexToolRuns`). */
-  theme?: Record<string, unknown>;
-  /** The snapshot the bridge delivers after `ready`. */
-  snapshot: AcpmuxSnapshot;
-  /** A recorded chat (fixtures/recording.ts): its rows replace the snapshot's, and its harness and family win. */
-  recording?: import("./fixtures/recording").Recording;
-  mockHarnesses?: unknown[];
-  mockHarnessHealth?: Record<string, { auth: "signedIn" | "signedOut" | "unknown"; login?: string }>;
-  /** With `ready.transport: "mock"`: how the mock `session/new` goes: after `delayMs` (slow start), refused with `error`; `startMode` makes `_acpmux/start_mode` name the mode the new chat reports. */
-  mockStart?: { delayMs?: number; error?: string; startMode?: boolean };
-  mockCapabilities?: string[];
-  mockTrustPending?: boolean;
-  mockSessionAuth?: {
-    state: "ready" | "signedOut" | "expired" | "routeAuthNeeded" | "routeUnreachable" | "peerUnreachable" | "unknown";
-    source: "peerLink" | "routeProbe" | "turn" | "authCheck" | "none";
-    evidenceAt: number | null;
-    detail?: string;
-    harness: string;
-    host: string | null;
-    routeId: string | null;
-    fromSessionId: string | null;
-    login?: { kind: "terminal" | "route"; command?: string; host?: string | null; routeId?: string | null };
-    credential?: "login" | "apiKey" | "cmux";
-    /** The provider id of a refused API key ("opencode-go"). */
-    provider?: string;
-  };
-  /** Answers for native page methods (`turn.undo`, ...) by name; others answer null. `{ nativeError: {code, userMessage?} }` answers as the app refusing. A function gets the call's params, for answers too large to write out. */
-  native?: Record<string, unknown>;
-  chipHost?: ChipHostFixture;
-  /** Snapshot delivered after a host call, by method: what acpmux would send next (`chat.cancel`: the turn ends, the next queued prompt starts). */
-  afterCall?: Record<string, AcpmuxSnapshot>;
-  /** Ms a native method's answer waits, by method: a slow call shown in progress (New Worktree's "Creating worktree…"). */
-  nativeDelayMs?: Record<string, number>;
-  /** The chat's `display` push (AgentPaneDisplaySetting.swift, chatDisplay.ts): `agentPane.display.*` keys and app keys, e.g. `{ "sidebar.minimal": true }`. */
-  display?: Record<string, unknown>;
-  /** Claude workflows (default on; false as the `workflowLabs` push sends): transcript card and Session Info panel. */
-  workflowLabs?: boolean;
-  /** `<html data-*>` attributes set at document start for Debug Settings (AgentPaneTunables `documentAttributes`), by name without `data-`: `{ "needs-you": "off" }`. */
-  documentAttributes?: Record<string, string>;
-  /** Experiment arms pinned by id (experiments/experiment.ts) before the pane's scripts run, so an arm's look survives default changes. */
-  experiments?: Record<string, string>;
-  /** Settings > Advanced > Experiments switches turned on by name, as `applyExperiments` sends them (experiments/switches.ts). */
-  experimentSwitches?: Record<string, boolean>;
-  /** The first chat has Session Info open. It starts closed in every new pane (sessionInfoState.ts); stages drawing it set this. */
-  sessionInfoOpen?: boolean;
-  /** Mock app tab strip (mock-app.html): other tabs' titles in order; this chat's tab is named by the snapshot's title. */
-  windowTabs?: string[];
-};
-
 export type MarkdownPageVariant = VariantBase & {
   path: string;
   /** Null: the page opens in its empty state (no file). */
@@ -295,63 +241,6 @@ export type AppsPageVariant = VariantBase & {
     /** Package files `cmux.apps.asset.get` serves, by app and path. */
     assets?: Record<string, Record<string, string>>;
   };
-};
-
-/** Cloud page on a cmuxPage host serving the Cloud app server's projection. */
-export type CloudPageVariant = VariantBase & {
-  mode?: "normal" | "loading" | "error";
-  action?:
-    | "select-machine"
-    | "create"
-    | "create-at-cap"
-    | "get"
-    | "ports-pending"
-    | "ports-shared"
-    | "cleanup-team"
-    | "resume";
-  error?: { code: string; message: string };
-  signedIn?: boolean;
-  layout?: "rows" | "cards";
-  /** URL fragment, e.g. `#/get`. */
-  hash?: string;
-  /** Active machine limit when it differs from the sample plan's. */
-  maxActive?: number;
-  /** Sample forwards for Ports variants (gallery-only). */
-  ports?: import("../pages/cloud/ops").PortForward[];
-  /** Hold one port action after activation to show the busy state. */
-  pendingAction?: "forward" | "close" | "browser" | "share" | "revoke";
-  /** Snapshot list fails once; Retry loads the samples. */
-  snapshotsFail?: boolean;
-  /** Cleanup as `cloud.plan.get` `retention`; absent: server lacks it. */
-  retention?: import("../pages/cloud/ops").CloudRetention;
-  /** Machines cap (paused count): a create past it is refused with a cap offer. */
-  machinesCap?: number;
-  /** Running machines the platform calls idle; a create at the running limit pauses one. */
-  idle?: string[];
-  /** Machine the cap refusal names to free (`details.free_up`). */
-  freeUp?: { machine: string; name: string | null; reason: string };
-  /** Caller is not a team admin: saving cleanup numbers is refused. */
-  retentionForbidden?: boolean;
-  /** Team spending cap from `cloud.plan.get`; at the cap a start or create is refused. */
-  spendCap?: NonNullable<import("../pages/cloud/ops").CloudPlan["spend_cap"]>;
-  /** Member's monthly budget is spent: a start or create is refused. */
-  memberBudget?: { spent_usd: number; limit_usd: number };
-  /** Plan hours and spend limit (RFD 0081); set, the default-off switch turns on. */
-  pool?: import("../pages/cloud/pool").PoolStanding;
-  /** Turns the default-off spend-limit switch on without a pool (the usage allowance shows under This month). */
-  spendLimitSwitch?: boolean;
-  /** Spend limit setter refused: caller is not a team admin. */
-  spendLimitForbidden?: boolean;
-  /** Latest surge from the list's last page (Machines surge card). */
-  surge?: import("../pages/cloud/ops").CloudSurge;
-  /** Billing read: latest payment failed (true), or the read fails ("fail"). */
-  paymentPastDue?: boolean | "fail";
-  /** Usage (`cloud.usage.current`): "fail" fails the read, "hold" keeps it loading; absent: not served. */
-  usage?: import("../pages/cloud/ops").CloudUsage | "fail" | "hold";
-  /** Plan named by the account panel (`plan_id`) when not the sample's. */
-  planId?: string;
-  machines: CloudMachine[];
-  snapshots: CloudSnapshot[];
 };
 
 /** Changelog page on a cmuxPage host serving verified release notes. */
@@ -473,11 +362,9 @@ type EntryBase<V> = {
   variants: Record<string, V>;
 };
 
-export type AgentPaneEntry = EntryBase<AgentPaneVariant> & { host: "agent-pane" };
 export type MarkdownPageEntry = EntryBase<MarkdownPageVariant> & { host: "markdown-page" };
 export type DiffPageEntry = EntryBase<DiffPageVariant> & { host: "diff-page" };
 export type AppsPageEntry = EntryBase<AppsPageVariant> & { host: "apps-page" };
-export type CloudPageEntry = EntryBase<CloudPageVariant> & { host: "cloud-page" };
 export type ChangelogPageEntry = EntryBase<ChangelogPageVariant> & { host: "changelog-page" };
 export type IconPickerPageEntry = EntryBase<IconPickerPageVariant> & { host: "icon-picker-page" };
 export type EditorPageEntry = EntryBase<EditorPageVariant> & { host: "editor-page" };
@@ -500,11 +387,9 @@ export type NativeEntry = EntryBase<NativeVariant> & { host: "native" };
 export type SettingsPageEntry = EntryBase<SettingsPageVariant> & { host: "settings-page" };
 export type PasswordsPageEntry = EntryBase<PasswordsPageVariant> & { host: "passwords-page" };
 export type GalleryEntry =
-  | AgentPaneEntry
   | MarkdownPageEntry
   | DiffPageEntry
   | AppsPageEntry
-  | CloudPageEntry
   | ChangelogPageEntry
   | IconPickerPageEntry
   | EditorPageEntry
@@ -519,11 +404,9 @@ export type HostKind = GalleryEntry["host"];
 export {
   settingsPageEntry,
   passwordsPageEntry,
-  agentPaneEntry,
   markdownPageEntry,
   diffPageEntry,
   appsPageEntry,
-  cloudPageEntry,
   changelogPageEntry,
   iconPickerPageEntry,
   editorPageEntry,

@@ -1,4 +1,4 @@
-// The page half of the focus log (agent-session/acpmux/focusLossWatch.ts): a text input that loses
+// The page half of the focus log (chat/transcript/focusLossWatch.ts): a text input that loses
 // the keyboard with no key or click is recorded with its cause and the focus route of the move.
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";

@@ -3,7 +3,7 @@
 // glyph sits on the baseline with the fallback font's side bearing, so its room after the label
 // changes per font and per machine, and two shipped chips drew it on their last letter (Leo,
 // 2026-11-27: "these chevrons are too close dont we have any guidelines for these yet?"). Draw the
-// registry chevron: DisclosureFace (agent-session/acpmux/DisclosureFace.tsx) or the .ui-disclosure-chevron class.
+// registry chevron: DisclosureFace (chat/transcript/DisclosureFace.tsx) or the .ui-disclosure-chevron class.
 // Galleries, tests and comments may name the glyph.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";

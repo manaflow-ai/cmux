@@ -193,7 +193,7 @@ await requireBrowserLane("edits-group-estimate-browser.test.ts", async () => {
     page.evaluate(
       async ([one, w, id]) => {
         const model = (await import(
-          /* @vite-ignore */ `${location.origin}/src/agent-session/acpmux/model.ts`
+          /* @vite-ignore */ `${location.origin}/src/chat/transcript/model.ts`
         )) as typeof import("../src/chat/transcript/model");
         return model.layoutConversation([one as never], w, undefined, undefined, undefined, undefined, id).heights[0]!;
       },
@@ -208,7 +208,7 @@ await requireBrowserLane("edits-group-estimate-browser.test.ts", async () => {
       apply: (page) =>
         page.evaluate(async () => {
           const { setChatDisplay } = (await import(
-            /* @vite-ignore */ `${location.origin}/src/agent-session/acpmux/chatDisplay.ts`
+            /* @vite-ignore */ `${location.origin}/src/chat/transcript/chatDisplay.ts`
           )) as typeof import("../src/chat/transcript/chatDisplay");
           setChatDisplay({ "agentPane.display.font.size": 18 });
         }),

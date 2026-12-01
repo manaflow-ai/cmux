@@ -413,13 +413,13 @@ describe("detectors", () => {
     for (const [file, call] of [
       ["src/pages/shared/pageStreams.ts", /\(data\) => \{(?:\s*\/\/.*)*\s*dismissFocusRing\(\);\s*onCommand\(data\);/],
       [
-        "src/agent-session/acpmux/pane/paneSnapshot.ts",
+        "src/chat/transcript/pane/paneSnapshot.ts",
         /command\(name, sessionId\) \{(?:\s*\/\/.*)*\s*dismissFocusRing\(\);/,
       ],
     ] as const)
       expect([file, call.test(readFileSync(path.join(webviews, file), "utf8"))]).toEqual([file, true]);
     // The pages served to a browser outside the app boot without the desktop layer.
-    for (const entry of ["src/agent-session/guest/main.tsx", "src/chief-web/main.tsx"])
+    for (const entry of ["src/chat/guest/main.tsx", "src/chief-web/main.tsx"])
       expect([entry, readFileSync(path.join(webviews, entry), "utf8").includes("installFocusModality()")]).toEqual([
         entry,
         true,

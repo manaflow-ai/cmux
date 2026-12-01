@@ -30,7 +30,7 @@ const FINDS = [
   "find/model.ts",
   "find/highlight.ts",
   "find/useDiffFind.ts",
-  "agent-session/acpmux/conversation/chatFind.ts",
+  "chat/transcript/conversation/chatFind.ts",
   "pages/markdown/markdownFind.ts",
   "pages/passwords/model.ts",
 ];

@@ -24,7 +24,7 @@ await requireBrowserLane("composer-hat-right-column.browser.test.ts", async () =
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
   let browser: Browser | undefined;
   const ENTRY = "agent-pane.composer-hat-line-deck";
-  const ENTRY_PATH = "src/agent-session/acpmux/subagents/ComposerHatLineDeck.gallery.ts";
+  const ENTRY_PATH = "src/chat/transcript/subagents/ComposerHatLineDeck.gallery.ts";
   const stageURL = (variant: string) =>
     `http://127.0.0.1:${(vite!.httpServer!.address() as { port: number }).port}/gallery/frame.html?entry=${ENTRY}&entryPath=${ENTRY_PATH}&variant=${variant}`;
 

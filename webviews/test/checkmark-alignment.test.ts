@@ -8,7 +8,7 @@ const WEBVIEWS = join(import.meta.dir, "..");
 // shared `.ui-menu-check` contract catches the drift that made a checkmark sit on the text's
 // baseline in one picker while the other pickers were centered.
 test("menu checks use the shared centered row contract", () => {
-  for (const file of ["src/agent-session/acpmux/styles.css", "src/ui/ui.css", "src/ui/popupSurface.css"]) {
+  for (const file of ["src/chat/transcript/styles.css", "src/ui/ui.css", "src/ui/popupSurface.css"]) {
     const css = readFileSync(join(WEBVIEWS, file), "utf8");
     const rule = css.match(/(?:^|\n)\s*(?::where\()?\.ui-menu-check(?:\))?\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(rule, `${file} must define the shared menu-check rule`).not.toBe("");

@@ -5,11 +5,8 @@
 //   /markdown?file=   markdown editor (markdown-page.html, src/pages/markdown) on a repo file
 //   /markdown/viewer?file=  classic viewer shell (Resources/markdown-viewer/shell.html)
 //   /editor?file=     code editor (editor-page.html, src/pages/editor) on any home-folder file
-//   /agent-pane/      agent pane (src/agent-session/acpmux/index.html);
-//                     POST /__dev-host/read answers its git and file-search reads (agentGitHost.ts)
 //   /history/ /apps/ /settings/ ...  React pages (src/pages/<page>/main.tsx); `?mock` uses the in-memory provider
 //   /gallery/         components and pages in named fixture states (src/gallery, galleryHost.ts)
-// scripts/agent-pane/dev-slot.sh runs one per slot next to a standalone acpmux daemon.
 //
 // `/diff/?pick` and `/markdown?pick` show the empty states (src/viewer-empty). Their recents live
 // in a JSON file in CMUX_WEBVIEWS_DEV_STATE_DIR (the slot's folder under dev-slot.sh).
@@ -35,7 +32,6 @@ import {
   resolveResource,
   rpcRequestStatus,
 } from "./diffHost";
-import { AgentReadError, agentRead, slotFolder } from "./agentGitHost";
 import { diffLanguagesDirectory, readDiffLanguagePack } from "./diffLanguages";
 import { fastSaveWatch } from "./fastSaveWatch";
 import {
@@ -99,7 +95,6 @@ export function cmuxDevServer(): Plugin[] {
     perfBudgetsDevEntry(),
     liveRecoveryDevEntry(),
     directStylesheets(),
-    agentPaneHost(),
     pagesHost(),
     viewerEmptyHost(),
     diffHost(),
@@ -215,8 +210,7 @@ function devServerToken(): Plugin {
   return {
     name: "cmux-dev-server-token",
     apply: "serve",
-    // Runs before every other middleware: the agent pane host is `enforce: "pre"` too, and without this
-    // its /agent-pane/ answer left before the proof.
+    // Runs before every other middleware, so no answer leaves before the proof.
     enforce: "pre",
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
@@ -326,10 +320,6 @@ function errorText(error: unknown): string {
 
 const indexPage = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>cmux webviews (dev)</title>
-<script>
-  // A cmux-next pointed at this server's root (CMUX_NEXT_AGENT_PANE_DEV_URL) wants the pane.
-  if (window.webkit?.messageHandlers?.agentSession) location.replace("/agent-pane/" + location.search + location.hash);
-</script>
 <style>body{font:14px -apple-system,system-ui,sans-serif;margin:32px;line-height:1.6}code{font-size:12px}</style>
 </head><body>
 <h1>cmux webviews (dev)</h1>
@@ -341,11 +331,9 @@ const indexPage = `<!doctype html>
 <li><a href="/history/?mock">/history/?mock</a>: History page against the in-page mock provider</li>
 <li><a href="/stash/?mock">/stash/?mock</a>: Stashed Tabs page against the in-page mock provider</li>
 <li><a href="/apps/?mock">/apps/?mock</a>: App Store page against the in-page mock provider (<code>#/discover?layout=list|split</code>, <code>#/installed</code>)</li>
-<li><a href="/cloud/?mock">/cloud/?mock</a>: Cloud page against the in-page mock provider (<code>&amp;layout=cards</code> for the cards layout)</li>
 <li><a href="/keybindings/?mock">/keybindings/?mock</a>: Keyboard Shortcuts page against the in-page mock provider</li>
 <li><a href="/debug-settings/?mock">/debug-settings/?mock</a>: Debug Settings page against the in-page mock tunables</li>
 <li><a href="/gallery/">/gallery/</a>: every component and page in named fixture states, with locale, theme, font, scale and width controls</li>
-<li><a href="/agent-pane/?mock">/agent-pane/?mock</a>: agent pane against the in-page mock daemon (<code>dev-slot.sh</code> prints a real-daemon URL)</li>
 </ul>
 </body></html>`;
 
@@ -355,14 +343,13 @@ const indexPage = `<!doctype html>
 // Monaco stays unbundled: pages/editor/view.ts imports its API by relative path, and a pre-bundled
 // copy would be a second Monaco.
 export const galleryOptimizeDeps = {
-  entries: ["src/gallery/index.html", "src/gallery/frame.html", "src/gallery/mock-app.html"],
+  entries: ["src/gallery/index.html", "src/gallery/frame.html"],
   exclude: ["monaco-editor"],
 };
 
 const devEntries = [
   "src/diff/dev.ts",
   "src/diff-worker.ts",
-  "src/agent-session/acpmux/dev.tsx",
   "src/markdown-viewer/devHost.ts",
   "src/pages/markdown/devBridge.ts",
   "src/pages/markdown/main.tsx",
@@ -389,7 +376,7 @@ function devServerShell(): Plugin {
       if (config.define) delete config.define["process.env.NODE_ENV"];
       return {
         // One dependency cache per server. Sharing one with another server on the same node_modules
-        // (vite.config.acpmux-pane.mjs, another slot) re-optimizes under it and open pages fail to load
+        // (another slot) re-optimizes under it and open pages fail to load
         // modules mid-load. The test runner names its own (CMUX_VITE_CACHE_DIR), a copy of a warm one.
         // Long-lived local workbenches can too; they need the revalidation below.
         cacheDir: viteCacheDir ?? `node_modules/${dependencyCacheName(config.server?.port ?? DEV_SERVER_PORT)}`,
@@ -427,97 +414,6 @@ function revalidateDependencyCache(server: ViteDevServer): void {
     }
     next();
   });
-}
-
-/// /agent-pane/<page>.html serves src/agent-session/acpmux/<page>.html (index.html for the
-/// directory), a second HTML entry. The page runs the fragment handshake (devHost.ts) in Swift's
-/// place. Mirrors vite.config.acpmux-pane.mjs, which still serves the pane alone at its root.
-export function agentPaneHost(): Plugin {
-  const paneDir = path.join(webviewsRoot, "src/agent-session/acpmux");
-  const paneURL = "/src/agent-session/acpmux";
-  const sharedStyles = path.join(webviewsRoot, "src/agent-session/shared/styles.css");
-  // The bundle drops the shared stylesheet's Tailwind @import. The pane imports it as a `.pcss` id,
-  // which Tailwind's plugin skips and Vite serves as CSS with hot reload.
-  const paneStyles = `${sharedStyles}.agent-pane.pcss`;
-  return {
-    name: "cmux-dev-agent-pane",
-    apply: "serve",
-    enforce: "pre",
-    resolveId(source, importer) {
-      // Hot updates re-request the module with `?t=`, which the id keeps.
-      const [bare, query] = source.split("?", 2);
-      if (bare === paneStyles || bare === `/${path.relative(webviewsRoot, paneStyles)}`) {
-        return query ? `${paneStyles}?${query}` : paneStyles;
-      }
-      if (!importer?.startsWith(`${paneDir}/`) || !source.endsWith("shared/styles.css")) return null;
-      return path.resolve(path.dirname(importer.split("?")[0]), source) === sharedStyles ? paneStyles : null;
-    },
-    load(id) {
-      return id.split("?")[0] === paneStyles ? fs.readFileSync(sharedStyles, "utf8") : null;
-    },
-    transform(code, id) {
-      if (id.split("?")[0] !== paneStyles) return null;
-      return { code: code.replace(/^@import .*$/gm, ""), map: null };
-    },
-    handleHotUpdate({ file, server, modules }) {
-      // The `.pcss` module has no file; saving the real stylesheet updates it.
-      const paneModule = file === sharedStyles ? server.moduleGraph.getModuleById(paneStyles) : undefined;
-      return paneModule ? [...modules, paneModule] : undefined;
-    },
-    configureServer(server) {
-      if (server.config.root === paneDir) revalidateDependencyCache(server);
-      // The pane's reads (dev-host/host.ts): git.status, git.diff, git.checkpoint.diff and file.search,
-      // read only, confined to the slot's folder (agentGitHost.ts).
-      server.middlewares.use(async (request, response, next) => {
-        if (request.url !== "/__dev-host/read") return next();
-        const refused = rpcRequestStatus(request, server.config.server.port ?? DEV_SERVER_PORT);
-        if (refused) return send(response, refused, "text/plain", "");
-        let reply: unknown;
-        try {
-          const { method, params } = JSON.parse((await readBody(request)).toString("utf8")) as {
-            method?: unknown;
-            params?: Record<string, unknown>;
-          };
-          reply = { ok: true, value: await agentRead(String(method ?? ""), params ?? {}, slotFolder()) };
-        } catch (error) {
-          const failure = error instanceof AgentReadError ? error : undefined;
-          const message = error instanceof Error ? error.message : String(error);
-          reply = {
-            ok: false,
-            error: {
-              code: failure?.code ?? "operation.failed",
-              message,
-              userMessage: message,
-              ...(failure?.details ? { details: failure.details } : {}),
-              origin: "session_host",
-            },
-          };
-        }
-        send(response, 200, "application/json", JSON.stringify(reply));
-      });
-      server.middlewares.use(async (request, response, next) => {
-        const url = new URL(request.url ?? "/", "http://localhost");
-        if (url.pathname === "/agent-pane") return redirect(response, `/agent-pane/${url.search}`);
-        const page = url.pathname.match(/^\/agent-pane\/([A-Za-z0-9-]*\.html)?$/);
-        if (!page) return next();
-        const name = page[1] ?? "index.html";
-        let html: string;
-        try {
-          html = fs.readFileSync(path.join(paneDir, name), "utf8");
-        } catch {
-          return send(response, 404, "text/plain", "no such agent pane page");
-        }
-        try {
-          // Relative script sources resolve against the pane directory, not /agent-pane/.
-          html = html.replace(/(\bsrc=")\.\//g, `$1${paneURL}/`);
-          html = await server.transformIndexHtml(`${paneURL}/${name}`, html, request.originalUrl);
-          send(response, 200, "text/html; charset=utf-8", html);
-        } catch (error) {
-          next(error);
-        }
-      });
-    },
-  };
 }
 
 /// /<page>/ serves the React page in src/pages/<page>/ (plans/cmux-next/react-pages.md): every folder
@@ -875,7 +771,7 @@ function markdownHost(): Plugin {
   const shellPath = path.join(assetsDir, "shell.html");
   const files = markdownFiles(
     process.env.CMUX_MARKDOWN_DEV_ROOT || repoRoot,
-    process.env.CMUX_MARKDOWN_DEV_FILE || path.join(webviewsRoot, "src/agent-session/acpmux/README.md"),
+    process.env.CMUX_MARKDOWN_DEV_FILE || path.join(webviewsRoot, "src/chat/transcript/README.md"),
     // The empty state may open any markdown file in the home folder; outside the root it is read only.
     [...(process.env.CMUX_MARKDOWN_DEV_READONLY_ROOTS ?? "").split(":").filter(Boolean), os.homedir()],
   );

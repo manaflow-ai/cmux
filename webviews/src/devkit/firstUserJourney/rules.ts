@@ -3,7 +3,7 @@
 // The first-user journey's "no busted state" rules (scripts/first-user-journey/run.mjs). Each is named, so a run's reds group by
 // class. The DOM rules run inside the page (scripts/first-user-journey/run.mjs imports this module through the dev server), and
 // rules.test.ts runs them on hand-made documents. Clicks are judged with the Cloud ergonomics
-// measurement's own helpers (src/agent-session/acpmux/cloudErgonomics/classify.ts): what counts as a
+// measurement's own helpers (src/chat/transcript/cloudErgonomics/classify.ts): what counts as a
 // control, what a person reads, and what words point outside the app.
 import { controlsIn, outOfAppWords, visibleText } from "../../chat/transcript/cloudErgonomics/classify";
 

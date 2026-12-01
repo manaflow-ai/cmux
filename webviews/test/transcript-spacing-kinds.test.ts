@@ -1,4 +1,4 @@
-// The transcript's row kinds against their settled spacing (src/agent-session/acpmux/transcriptSpacing.ts
+// The transcript's row kinds against their settled spacing (src/chat/transcript/transcriptSpacing.ts
 // TRANSCRIPT_SPACING_KINDS, leo-workspace design/transcript-spacing.md "Row kinds"). Leo, 2026-11-02
 // 23:59Z, on a received line, "Scheduled check", an expanded "Ran 2 commands" and "Compacting the
 // conversation…": "these are all so stupid looking" / "the spacing" / "y'all need to just go study";

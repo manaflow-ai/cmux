@@ -17,7 +17,7 @@ import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserL
 await requireBrowserLane("table-fade-app-motion.test.ts", async () => {
   setDefaultTimeout(120_000);
   const source = path.resolve(import.meta.dir, "../src");
-  const css = ["pages/markdown/styles.css", "agent-session/acpmux/conversation/conversation.css"]
+  const css = ["pages/markdown/styles.css", "chat/transcript/conversation/conversation.css"]
     .map((file) => fs.readFileSync(path.join(source, file), "utf8"))
     .join("\n")
     // A page's bundler resolves these; the fixture inlines the sheets itself.

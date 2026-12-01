@@ -111,7 +111,7 @@ await requireBrowserLane("queued-glass.test.ts", async () => {
     await page.waitForFunction(() => document.documentElement.dataset.harnessReady === "1");
     await page.evaluate(
       async ([attributes, theme]) => {
-        const themeModule = "/src/agent-session/shared/theme.ts";
+        const themeModule = "/src/chat/shared/theme.ts";
         const { applyAgentTheme } = await import(/* @vite-ignore */ themeModule);
         applyAgentTheme(theme);
         for (const [name, value] of Object.entries(attributes)) document.documentElement.setAttribute(name, value);

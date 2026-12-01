@@ -149,7 +149,7 @@ describe("one set of values everywhere", () => {
     lists: { rows: { key: string; choices?: { value: string }[]; default?: unknown }[] }[];
   };
   const rows = new Map(source.lists.flatMap((list) => list.rows).map((row) => [row.key, row]));
-  const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/chatLayout.css"), "utf8");
+  const css = readFileSync(join(import.meta.dir, "../src/chat/transcript/chatLayout.css"), "utf8");
 
   for (const [slot, spec] of Object.entries(CHAT_LAYOUT)) {
     test(`${spec.key}: schema row, page arms, default and stylesheet agree`, () => {

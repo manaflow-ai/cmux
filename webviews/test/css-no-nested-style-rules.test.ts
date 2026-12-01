@@ -63,7 +63,7 @@ test("no webview stylesheet nests a style rule in another or leaves a brace unba
   const files = execFileSync("git", ["ls-files", "src/**/*.css", "src/*.css"], { cwd: webviews, encoding: "utf8" })
     .split("\n")
     .filter(Boolean);
-  expect(files).toContain("src/agent-session/acpmux/conversation/AgentMessageRow.css");
+  expect(files).toContain("src/chat/transcript/conversation/AgentMessageRow.css");
   const faults = files.flatMap((file) =>
     nestingFaults(readFileSync(path.join(webviews, file), "utf8")).map((fault) => `${file} ${fault}`),
   );

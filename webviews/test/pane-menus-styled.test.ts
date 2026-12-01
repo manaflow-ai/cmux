@@ -26,8 +26,8 @@ beforeAll(() => {
       "bun",
       [
         "scripts/agent-pane/bundle.mjs",
-        "src/agent-session/acpmux/dev.tsx",
-        "src/agent-session/acpmux/shiki",
+        "src/chat/transcript/dev.tsx",
+        "src/chat/transcript/shiki",
         path.join(work, "pane.js"),
         "--split",
         "--css-inputs",

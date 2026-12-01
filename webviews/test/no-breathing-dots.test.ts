@@ -19,25 +19,25 @@ type Loop = { file: string; keyframes: string; selector: string; props: string[]
  *  `goneWith`: the open change that removes or adds the entry, so it may match nothing. */
 const ALLOWED: { file: string; keyframes: string; selector: string; why: string; goneWith?: string }[] = [
   {
-    file: "agent-session/acpmux/markdownField.css",
+    file: "chat/transcript/markdownField.css",
     keyframes: "acpmux-md-caret-blink",
     selector: ".acpmux-md-caret",
     why: "the composer's text caret, drawn on a line that holds an attachment so it stays the text's height (#40941); it blinks as the native caret it stands in for, only while the field has focus",
   },
   {
-    file: "agent-session/acpmux/conversation/conversation.css",
+    file: "chat/transcript/conversation/conversation.css",
     keyframes: "cmux-breathe",
     selector: '[data-working-look="breathe"] .cv-spinner[data-working]',
     why: "explicit user-selected Breathing Dot only; the default and unknown values use the spinner",
   },
   ...["start", "middle", "end"].map((dot) => ({
-    file: "agent-session/acpmux/conversation/JumpDots.css",
+    file: "chat/transcript/conversation/JumpDots.css",
     keyframes: `cv-jump-dots-${dot}`,
     selector: ".cv-jump-dots__dot",
     why: "the opt-in activity mark on the live working line and visible Jump to latest button; the dots trade size and position and honor static and reduced motion",
   })),
   {
-    file: "agent-session/acpmux/styles.css",
+    file: "chat/transcript/styles.css",
     keyframes: "acpmux-mic-wait",
     selector: ".acpmux-mic",
     why: "the mic button while dictation starts",
@@ -49,7 +49,7 @@ const ALLOWED: { file: string; keyframes: string; selector: string; why: string;
     why: "the Messages typing bubble's three dots (the native transcript's typing indicator, shown only while someone types; still under the motion gate), not a status dot",
   },
   {
-    file: "agent-session/acpmux/newtab/screen.css",
+    file: "chat/transcript/newtab/screen.css",
     keyframes: "nt-player-level",
     selector: ".nt-player-levels",
     why: "the music player's level bars",
@@ -291,14 +291,14 @@ describe("no breathing or blinking dots", () => {
 
   test("agent chat falls back to the shared spinner and keeps Jump to latest static", () => {
     const conversation = shipped.find(
-      (sheet) => sheet.file === "agent-session/acpmux/conversation/conversation.css",
+      (sheet) => sheet.file === "chat/transcript/conversation/conversation.css",
     )?.css;
     expect(conversation).toBeDefined();
     expect(conversation).not.toContain("acpmux-jump-latest-dot");
     expect(
       loops.filter(
         (loop) =>
-          loop.file === "agent-session/acpmux/conversation/conversation.css" &&
+          loop.file === "chat/transcript/conversation/conversation.css" &&
           !loop.selector.includes('[data-working-look="breathe"]'),
       ),
     ).toEqual([]);

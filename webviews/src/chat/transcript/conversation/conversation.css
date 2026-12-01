@@ -8404,7 +8404,7 @@ a.cv-sha:focus-visible {
     color-mix(in srgb, var(--agent-text) 16%, transparent)
   );
 }
-/* Keyboard focus: the pane's focus pill (agent-session/shared/styles.css) laid over the glass, with
+/* Keyboard focus: the pane's focus pill (chat/shared/styles.css) laid over the glass, with
    the glass's rim and shadow kept. The button opts out of the shared rule (data-focus-ring="none"),
    whose `box-shadow: none` stripped the rim, so the focused disc read as a flat blot with no ring
    (#38090's capture after #38126). The Needs you pill keeps the shared rule. */

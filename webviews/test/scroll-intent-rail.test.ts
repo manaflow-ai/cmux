@@ -267,7 +267,7 @@ await requireBrowserLane("scroll-intent-rail.test.ts", async () => {
       performance.now = clock;
       node.remove();
       return held;
-    }, "/src/agent-session/acpmux/conversation/userScroll.ts");
+    }, "/src/chat/transcript/conversation/userScroll.ts");
     await page.close();
     expect(result.every(Boolean)).toBe(true);
   });
@@ -298,7 +298,7 @@ await requireBrowserLane("scroll-intent-rail.test.ts", async () => {
         node.remove();
         return { cancelled, explicit, moved };
       },
-      { intent: "/src/agent-session/acpmux/conversation/userScroll.ts", links: "/src/agent-session/acpmux/links.ts" },
+      { intent: "/src/chat/transcript/conversation/userScroll.ts", links: "/src/chat/transcript/links.ts" },
     );
     await page.close();
     expect(result).toEqual({ cancelled: false, explicit: true, moved: true });

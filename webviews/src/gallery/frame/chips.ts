@@ -4,7 +4,7 @@ import { resetLinkStore, seedLinkStore } from "../../chat/transcript/chips/linkS
 import { resetPullRequestStore } from "../../chat/transcript/chips/pullRequestStore";
 import { resetReferenceExistence } from "../../chat/transcript/chips/referenceExistence";
 import { setChipHost } from "../../chat/transcript/chips/host";
-import { setProjectIconHost } from "../../agent-session/acpmux/projectIcon";
+import { setProjectIconHost } from "../../chat/transcript/projectIcon";
 
 /** Install one public-safe fixture for the agent pane's host-backed reply affordances. */
 export function installChipHost(fixture: ChipHostFixture | undefined): void {

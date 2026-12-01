@@ -1,6 +1,6 @@
 // How loud a diff reads, shared by every diff surface of cmux NEXT: the diff viewer page
 // (pierre-options.ts `codeViewUnsafeCSS`) and the agent pane's diff cards and changes view
-// (agent-session/acpmux/diffTheme.ts). Leo (2026-10-15): the diff viewer was too bold.
+// (chat/transcript/diffTheme.ts). Leo (2026-10-15): the diff viewer was too bold.
 // Code, line numbers and file headers draw at the regular weight, a changed row takes a low
 // tint of its add/remove color, and the word highlight sits a step above that row tint so a
 // changed word still reads. Only weight and color strength live here; the code font is the

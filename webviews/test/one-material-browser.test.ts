@@ -49,7 +49,7 @@ await requireBrowserLane("one-material-browser.test.ts", async () => {
     return;
   }
 
-  const card = fromSource("agent-session/acpmux/threadMinimap/PreviewCard.tsx", "acpmux-minimap__card");
+  const card = fromSource("chat/transcript/threadMinimap/PreviewCard.tsx", "acpmux-minimap__card");
   const primitives: Primitive[] = [
     { name: "menu", classes: "ui-popup ui-glass ui-menu", level: "menu", cover: true },
     { name: "popover", classes: "ui-popup ui-glass ui-popover", level: "popover", cover: true },

@@ -30,19 +30,19 @@ await requireBrowserLane("static-status-loops.test.ts", async () => {
   const css = (file: string) => readFileSync(path.join(src, file), "utf8");
   const desktop = css("pages/shared/desktop.css");
   const pane = [
-    "agent-session/acpmux/composerStates.css",
-    "agent-session/acpmux/styles.css",
-    "agent-session/acpmux/harnesses/harnesses.css",
-    "agent-session/acpmux/conversation/spinner.css",
-    "agent-session/acpmux/conversation/conversation.css",
-    "agent-session/acpmux/summary/summary.css",
+    "chat/transcript/composerStates.css",
+    "chat/transcript/styles.css",
+    "chat/transcript/harnesses/harnesses.css",
+    "chat/transcript/conversation/spinner.css",
+    "chat/transcript/conversation/conversation.css",
+    "chat/transcript/summary/summary.css",
   ]
     .map(css)
     .join("\n");
   const home = css("pages/home-channels/styles.css");
   // The diff viewer bundles the shared Spinner's sheet: since #50467 its branch picker and status
   // line render the pages' `Spinner` (Leo, 2026-11-02: "JUST DO THE CHATGPT SPINNER").
-  const diff = css("styles.css") + css("agent-session/acpmux/conversation/spinner.css");
+  const diff = css("styles.css") + css("chat/transcript/conversation/spinner.css");
   // The script the app installs at document start in every cmux web view (WebTheme.swift).
   const bootstrap = readWebThemeBootstrap();
   const diagnosticBundle = await Bun.build({

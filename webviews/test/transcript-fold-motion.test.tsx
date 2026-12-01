@@ -418,7 +418,7 @@ test("a fold reopened as its close ends opens from its own size, not the pinned 
 // Leo, 2026-11-07: "they dont overshoot but they decelerate at the end. i think that might be the key".
 test("the fold token is the settle (one curve for every web fold), and the chevron turns on it", () => {
   const css = readFileSync(
-    path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+    path.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
     "utf8",
   );
   expect(FOLD_DURATION_VAR).toBe("--cv-fold-duration");

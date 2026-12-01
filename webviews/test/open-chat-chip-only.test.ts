@@ -14,12 +14,12 @@ const SRC = path.resolve(import.meta.dir, "../src");
 
 /// Openers that are not an AgentTag but are only the clickable bit already, by file: how many, and why.
 const NOT_A_LINE: Record<string, { count: number; why: string }> = {
-  "agent-session/acpmux/conversation/SessionRef.tsx": { count: 1, why: "a session's name in a reply, an inline chip" },
-  "agent-session/acpmux/started/StartedSessionCard.tsx": {
+  "chat/transcript/conversation/SessionRef.tsx": { count: 1, why: "a session's name in a reply, an inline chip" },
+  "chat/transcript/started/StartedSessionCard.tsx": {
     count: 2,
     why: "an inline session chip, and a started chats list row (a list's row is the chat, as the running tray's)",
   },
-  "agent-session/acpmux/planBuild/PlanBuildCard.tsx": { count: 1, why: "an Open button whose word is the action" },
+  "chat/transcript/planBuild/PlanBuildCard.tsx": { count: 1, why: "an Open button whose word is the action" },
 };
 
 function sources(dir: string): string[] {

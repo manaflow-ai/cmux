@@ -21,7 +21,7 @@ await requireBrowserLane("inspect-element-anchor-browser.test.ts", async () => {
   fs.writeFileSync(
     entry,
     `
-    import { installUiPointer } from "../../src/agent-session/acpmux/uiPointer/picker";
+    import { installUiPointer } from "../../src/chat/transcript/uiPointer/picker";
     const state = (window as any).state = { now: 0, reports: [] as { text_content: string }[] };
     (window as any).picker = installUiPointer(document, { post: (r) => state.reports.push(r), now: () => state.now });
   `,

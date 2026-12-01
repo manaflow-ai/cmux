@@ -51,11 +51,11 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
   // first: beside the other dev server files on a CI runner the file was killed at its 120 s limit
   // after eight of its cases (job 119080446280), with nothing stuck.
   const ENTRY_PATHS: Record<string, string> = {
-    "agent-pane.composer-strip": "src/agent-session/acpmux/composerStrip.gallery.ts",
-    "agent-pane.composer-context": "src/agent-session/acpmux/ComposerContext.gallery.tsx",
-    "agent-pane.project-chooser": "src/agent-session/acpmux/ProjectChooser.gallery.tsx",
-    "agent-pane.new-tab": "src/agent-session/acpmux/newtab/NewTabScreen.gallery.ts",
-    "agent-pane.github-folders": "src/agent-session/acpmux/SourcePicker.gallery.tsx",
+    "agent-pane.composer-strip": "src/chat/transcript/composerStrip.gallery.ts",
+    "agent-pane.composer-context": "src/chat/transcript/ComposerContext.gallery.tsx",
+    "agent-pane.project-chooser": "src/chat/transcript/ProjectChooser.gallery.tsx",
+    "agent-pane.new-tab": "src/chat/transcript/newtab/NewTabScreen.gallery.ts",
+    "agent-pane.github-folders": "src/chat/transcript/SourcePicker.gallery.tsx",
   };
   const stageURL = (entry: string, variant: string) =>
     `http://127.0.0.1:${(vite!.httpServer!.address() as { port: number }).port}/gallery/frame.html?entry=${entry}&entryPath=${ENTRY_PATHS[entry]}&variant=${variant}`;

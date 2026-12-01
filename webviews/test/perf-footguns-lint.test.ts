@@ -95,7 +95,7 @@ test("the lint engine flags layout reads interleaved with writes, per item and i
 }, 30_000);
 
 test("putting Session Info's section reorder back to a read per section fails the loop rule", () => {
-  const path = "src/agent-session/acpmux/session-info/SessionInfoGroup.tsx";
+  const path = "src/chat/transcript/session-info/SessionInfoGroup.tsx";
   const text = readFileSync(resolve(import.meta.dir, "..", path), "utf8");
   // The pre-guard shape: each section's offsetTop read inside the loop that restyles them.
   const mutation = text

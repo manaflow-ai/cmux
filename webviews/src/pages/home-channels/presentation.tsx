@@ -1,5 +1,5 @@
 // Each conversation's place on the chat detail ladder, the same four levels the agent chat's menu
-// has (agent-session/acpmux/chatDetail.ts): Messages, Normal, Thinking, Verbose. Home Channels starts
+// has (chat/transcript/chatDetail.ts): Messages, Normal, Thinking, Verbose. Home Channels starts
 // at Messages; a pick is this conversation's only (localStorage `cmux.home.detail`). The old
 // Messages | Transcript choice (`cmux.home.presentation:<id>`) still reads: Transcript is Normal.
 import { useSyncExternalStore } from "react";

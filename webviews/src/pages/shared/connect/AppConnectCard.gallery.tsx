@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (sample providers and their lines), not shipped UI.
 // An app connection (Settings > Integrations > Connections: Linear, Sentry, ...) drawn through the pane's
-// connect card (agent-session/acpmux/ConnectCard.tsx `provider`), the card Claude and Codex use, with
+// connect card (chat/transcript/ConnectCard.tsx `provider`), the card Claude and Codex use, with
 // its status pill (ConnectPill.tsx) in every state: not connected, waiting for sign-in, connected,
 // expiring (Reconnect before it lapses), sign in again, needs attention, unavailable and failed. The
 // card's three looks (card, row, steps) are the variants.
@@ -162,7 +162,7 @@ export default componentEntry<Props>({
   area: "Settings",
   height: 760,
   widths: { narrow: 420, normal: 860 },
-  covers: ["agent-session/acpmux/ConnectCard.tsx#ConnectCard", "pages/shared/connect/ConnectPill.tsx#ConnectPill"],
+  covers: ["chat/transcript/ConnectCard.tsx#ConnectCard", "pages/shared/connect/ConnectPill.tsx#ConnectPill"],
   keywords: ["connect", "connection", "integration", "status", "pill", "reconnect", "expiring", "sign in again"],
   load,
   styles: () => import("../../settings/page.css"),

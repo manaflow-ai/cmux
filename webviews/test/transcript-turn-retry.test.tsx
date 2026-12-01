@@ -7,7 +7,7 @@ import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import { TURN_RETRY, type AcpmuxRow } from "../src/chat/transcript/model";
 import { Thinking } from "../src/chat/transcript/conversation/Thinking";
 import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
-import retryEntry from "../src/agent-session/acpmux/conversation/TurnRetry.gallery";
+import retryEntry from "../src/chat/transcript/conversation/TurnRetry.gallery";
 
 import type { ReactNode } from "react";
 import { StatusVerbContext } from "../src/chat/transcript/statusVerbs";

@@ -19,7 +19,7 @@ let host: HTMLElement;
 
 /// Group draws, by disclosure key.
 const drawn = new Map<string, number>();
-const DISCLOSURE = "../src/agent-session/acpmux/conversation/transcriptDisclosureModel";
+const DISCLOSURE = "../src/chat/transcript/conversation/transcriptDisclosureModel";
 const real = await import(DISCLOSURE);
 // Taken before the mock: the module's namespace then reads the mock (bun patches it in place).
 const realDisclosure = real.useTranscriptDisclosure as (...args: unknown[]) => unknown;

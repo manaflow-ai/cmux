@@ -28,7 +28,7 @@ const cache = vite.config.cacheDir;
 console.log(JSON.stringify({
   found: Boolean(babel),
   cache,
-  source: compiles(path.join(process.cwd(), "src/agent-session/acpmux/App.tsx")),
+  source: compiles(path.join(process.cwd(), "src/chat/transcript/App.tsx")),
   dep: compiles(path.join(cache, "deps/react-dom_client.js") + "?v=153aa9e6"),
   ssrDep: compiles(path.join(cache, "deps_ssr/react-dom_server.js")),
   defaultDep: compiles(path.join(process.cwd(), "node_modules/.vite/deps/react-dom_client.js") + "?v=153aa9e6"),

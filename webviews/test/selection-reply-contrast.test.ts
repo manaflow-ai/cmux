@@ -13,7 +13,7 @@ import { agentPaneTheme, themeTokens, webThemePayload } from "../src/gallery/the
 import { contrast, mix, type RGB } from "../src/theme/color";
 
 const CSS = fs.readFileSync(
-  path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+  path.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
   "utf8",
 );
 

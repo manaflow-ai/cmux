@@ -18,7 +18,7 @@ await requireBrowserLane("chat-gallery-reduce-transparency.test.ts", async () =>
     return;
   }
   // desktop.css first, as every page loads it: it holds the glass levels the gallery names.
-  const css = ["pages/shared/desktop.css", "ui/glass/glass.css", "agent-session/acpmux/summary/summary.css"]
+  const css = ["pages/shared/desktop.css", "ui/glass/glass.css", "chat/transcript/summary/summary.css"]
     .map((file) => readFileSync(path.resolve(import.meta.dir, "../src", file), "utf8"))
     .join("\n");
   let browser: Browser | undefined;

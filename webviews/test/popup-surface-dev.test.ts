@@ -8,7 +8,7 @@ import path from "node:path";
 const source = path.resolve(import.meta.dir, "../src");
 
 test("every dev entry that loads the popup surface also loads the token it reads", () => {
-  const missing = ["agent-session/acpmux/dev.tsx", "agent-session/acpmux-preview/main.tsx"].filter((file) => {
+  const missing = ["chat/transcript/dev.tsx", "agent-session/acpmux-preview/main.tsx"].filter((file) => {
     const text = fs.readFileSync(path.join(source, file), "utf8");
     const popup = text.indexOf("ui/popupSurface.css");
     const desktop = text.indexOf("pages/shared/desktop.css");

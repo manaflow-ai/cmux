@@ -59,9 +59,9 @@ afterAll(async () => {
 const PR_URL = "https://github.com/manaflow-ai/cmux/pull/22777";
 const KNOWN = { repo: "manaflow-ai/cmux", number: 22777 };
 const FILES = [
-  { path: "webviews/src/agent-session/acpmux/chips/PullRequestCard.tsx", additions: 200, deletions: 40 },
+  { path: "webviews/src/chat/transcript/chips/PullRequestCard.tsx", additions: 200, deletions: 40 },
   { path: "webviews/test/pr-card-content.test.tsx", additions: 150, deletions: 0 },
-  { path: "webviews/src/agent-session/acpmux/mockFixture.ts", additions: 12, deletions: 3 },
+  { path: "webviews/src/chat/transcript/mockFixture.ts", additions: 12, deletions: 3 },
   { path: "docs/ci/risk-tiers.md", additions: 9, deletions: 2 },
   { path: "bun.lock", additions: 1_000, deletions: 20 },
 ];
@@ -210,7 +210,7 @@ test("the card's owner/repo#N is a styled link to the pull request", async () =>
   expect(ref!.hasAttribute("title")).toBe(false);
   const { readFileSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const styles = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/chips/linkCard.css"), "utf8");
+  const styles = readFileSync(join(import.meta.dir, "../src/chat/transcript/chips/linkCard.css"), "utf8");
   const rule = styles.match(/\.acpmux-pr-card__ref\{([^}]*)\}/)?.[1] ?? "";
   expect(rule).toContain("color:var(--agent-link)");
   expect(rule).toContain("text-decoration:underline");
@@ -251,7 +251,7 @@ test("the diff breakdown stays inline without a nested card", async () => {
 });
 
 test("one file counts as singular and code-only changes do not show a no-tests pill", async () => {
-  const code = [{ path: "webviews/src/agent-session/acpmux/Composer.tsx", additions: 41, deletions: 9 }];
+  const code = [{ path: "webviews/src/chat/transcript/Composer.tsx", additions: 41, deletions: 9 }];
   const oneFile = await card({
     pullRequest: pullRequest({ files: code, changedFiles: 1, additions: 41, deletions: 9 }),
     fetchedAt: Date.now() / 1000 - 5,
@@ -263,7 +263,7 @@ test("one file counts as singular and code-only changes do not show a no-tests p
 
 test("a truncated file read says the inline breakdown is partial", async () => {
   const files = Array.from({ length: 2 }, (_, index) => ({
-    path: `webviews/src/agent-session/acpmux/file-${index}.tsx`,
+    path: `webviews/src/chat/transcript/file-${index}.tsx`,
     additions: 10,
     deletions: 1,
   }));
@@ -351,7 +351,7 @@ test("the glyph follows state with accessible labels and state colours", async (
   }
   const { readFileSync } = await import("node:fs");
   const path = await import("node:path");
-  const styles = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/chips/linkCard.css"), "utf8");
+  const styles = readFileSync(path.join(import.meta.dir, "../src/chat/transcript/chips/linkCard.css"), "utf8");
   const colour = (state: string) =>
     new RegExp(`\\.acpmux-pr-card__glyph\\[data-state=${state}\\]\\{color:([^}]*)\\}`).exec(styles)?.[1];
   expect(colour("open")).toContain("--agent-status-success");
@@ -440,7 +440,7 @@ test("every red being the base's reads the failures muted", async () => {
   // colour, neither danger pink nor the warning colour.
   const { readFileSync } = await import("node:fs");
   const path = await import("node:path");
-  const styles = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/chips/linkCard.css"), "utf8");
+  const styles = readFileSync(path.join(import.meta.dir, "../src/chat/transcript/chips/linkCard.css"), "utf8");
   const rule = (selector: string) =>
     new RegExp(`${selector.replace(/[[\]().]/g, "\\$&")}\\{([^}]*)\\}`).exec(styles)?.[1] ?? "";
   const failed = rule(".acpmux-pr-card__checks[data-state=failing][data-on-base=all] .acpmux-pr-card__failed");
@@ -567,7 +567,7 @@ test("checks read as CI checks in words and expand inline to show check names", 
   ).not.toBeNull();
   const { readFileSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const styles = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/chips/linkCard.css"), "utf8");
+  const styles = readFileSync(join(import.meta.dir, "../src/chat/transcript/chips/linkCard.css"), "utf8");
   const iconRule = styles.match(/\.acpmux-pr-card \.cv-link-preview__icon\{([^}]*)\}/)?.[1] ?? "";
   expect(iconRule).not.toContain("align-self:center");
 });

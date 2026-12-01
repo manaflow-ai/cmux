@@ -53,7 +53,7 @@ test("each card style reaches the root; standard, a theme without it and an unkn
 });
 
 test("screen.css draws every style on the chat cards, the stage cards and the Home lists, never the list rows", () => {
-  const css = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/newtab/screen.css"), "utf8");
+  const css = readFileSync(path.join(import.meta.dir, "../src/chat/transcript/newtab/screen.css"), "utf8");
   const cards = ':is(.nt-cards:not([data-variant="list"]) .nt-card, .nt-stage-card, .acpmux-home-list)';
   for (const style of ["flat", "raised", "glass"]) {
     expect(css).toContain(`:root[data-home-cards="${style}"] ${cards} {`);

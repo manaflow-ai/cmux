@@ -15,10 +15,10 @@ import { gridLength } from "../src/chat/transcript/transcriptGrid";
 import { withFixedSpacing } from "./support/gridTokens";
 
 const css = withFixedSpacing(
-  readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/composerLocation.css"), "utf8"),
+  readFileSync(join(import.meta.dir, "../src/chat/transcript/composerLocation.css"), "utf8"),
 ).replace(/\/\*[\s\S]*?\*\//g, "");
 const sharedFooter = readFileSync(
-  join(import.meta.dir, "../src/agent-session/acpmux/composerFooterShared.css"),
+  join(import.meta.dir, "../src/chat/transcript/composerFooterShared.css"),
   "utf8",
 ).replace(/\/\*[\s\S]*?\*\//g, "");
 

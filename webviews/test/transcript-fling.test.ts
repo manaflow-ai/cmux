@@ -304,7 +304,7 @@ await requireBrowserLane("transcript-fling.test.ts", async () => {
           // Exercise the product clock: a short large glide exceeds the idle warm range on
           // its first step. No synthetic scroll event and no first-frame exclusion.
           await page.evaluate(`(async () => {
-            const { animateScrollBy } = await import("/src/agent-session/acpmux/threadMinimap/scrollMotion.ts");
+            const { animateScrollBy } = await import("/src/chat/transcript/threadMinimap/scrollMotion.ts");
             const node = document.querySelector(".acpmux-scroll");
             await new Promise(resolve => animateScrollBy(node, -24 * node.clientHeight, 160, [0, 0, 1, 1], false, resolve));
             await window.cmuxPaintFrame();

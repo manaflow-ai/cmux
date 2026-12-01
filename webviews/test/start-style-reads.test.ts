@@ -108,7 +108,7 @@ test("the column's page zoom loads with no computed read and follows the host's 
   reads = 0;
   root().style.setProperty("--cmux-ui-scale", "1.25");
   // A module of its own (the query), so its load-time read happens here, in this window.
-  const fresh = "../src/agent-session/acpmux/chatWidth.ts?start-style-reads";
+  const fresh = "../src/chat/transcript/chatWidth.ts?start-style-reads";
   const { uiScale } = (await import(fresh)) as typeof import("../src/chat/transcript/chatWidth");
   expect(uiScale()).toBe(1.25);
   root().style.setProperty("--cmux-ui-scale", "1.5");

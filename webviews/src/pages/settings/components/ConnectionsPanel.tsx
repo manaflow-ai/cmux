@@ -2,7 +2,7 @@
 // agent chat then gets through cmux's hosted MCP server (SettingsConnections in the app; cmux-tui
 // cli/mcp_servers.rs writes every label this card shows). On top, All connections lists every
 // connection the person has (AllConnections.tsx). The catalog is a grid in rank order: each tile is the
-// shared connect card (agent-session/acpmux/ConnectCard.tsx, the one Claude and Codex use) with the
+// shared connect card (chat/transcript/ConnectCard.tsx, the one Claude and Codex use) with the
 // server's mark, title, one line, a status pill (shared/connect/ConnectPill.tsx) and one button
 // (Connect, Reconnect, Turn on; Disconnect behind a confirm), or one line saying why it is not
 // available. A connected tile whose sign-in lapses within days (the catalog's `expiresAt`) says when
@@ -138,7 +138,7 @@ function Disconnect({ entry, id, busy, onRun }: { entry: ConnectionEntry; id: st
   );
 }
 
-/** One server as the shared connect card (agent-session/acpmux/ConnectCard.tsx `provider`), its pill
+/** One server as the shared connect card (chat/transcript/ConnectCard.tsx `provider`), its pill
  * from the catalog's state (AllConnections.tsx `tileStatus`). */
 function Tile({
   entry,

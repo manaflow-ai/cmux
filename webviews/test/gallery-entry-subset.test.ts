@@ -49,7 +49,7 @@ describe("gallery entry subset", () => {
 
   test("an entry file another module imports is still built for that importer", async () => {
     const { resolveId } = hooks("agent-pane.transcript");
-    const importer = path.join(webviews, "src/agent-session/acpmux/cloudErgonomics/states.tsx");
+    const importer = path.join(webviews, "src/chat/transcript/cloudErgonomics/states.tsx");
     expect(await resolveId.call(context, "../CloudStartView.gallery.tsx", importer, {})).toBeNull();
   });
 

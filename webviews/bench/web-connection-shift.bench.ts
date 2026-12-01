@@ -17,8 +17,8 @@ import { Spinner } from "../src/chat/transcript/conversation/icons";
 const css = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const styles = [
   "ui/theme.generated.css",
-  "agent-session/guest/page.css",
-  "agent-session/guest/guest.css",
+  "chat/guest/page.css",
+  "chat/guest/guest.css",
   "chief-web/chief-web.css",
 ]
   .map(css)

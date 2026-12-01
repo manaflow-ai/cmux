@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const subagentsCSS = readFileSync(
-  path.resolve(import.meta.dir, "../src/agent-session/acpmux/subagents/subagents.css"),
+  path.resolve(import.meta.dir, "../src/chat/transcript/subagents/subagents.css"),
   "utf8",
 );
 

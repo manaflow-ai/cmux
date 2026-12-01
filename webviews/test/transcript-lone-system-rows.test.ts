@@ -1,4 +1,4 @@
-// A lone system line between turns against its settled spacing (src/agent-session/acpmux/transcriptSpacing.ts
+// A lone system line between turns against its settled spacing (src/chat/transcript/transcriptSpacing.ts
 // LONE_SYSTEM_ROWS, leo-workspace design/transcript-spacing.md "Lone system rows"). Leo, 2026-11-04, on a
 // lone "Background update" a block gap under the footer and a turn gap over the next prompt: "this bare
 // background update tool call floating in teh air is so weird loking proportionally".
@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
-import { LONE_LINE } from "../src/agent-session/acpmux/conversation/LoneSystemRows.gallery";
+import { LONE_LINE } from "../src/chat/transcript/conversation/LoneSystemRows.gallery";
 import { LONE_SYSTEM_ROWS } from "../src/chat/transcript/transcriptSpacing";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";

@@ -50,7 +50,7 @@ await requireBrowserLane("composer-resume-quiet.test.ts", async () => {
           await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
           if (look === "codex") {
             await page.evaluate(async () => {
-              const source = "/gallery/src/agent-session/acpmux/composerLook.ts";
+              const source = "/gallery/src/chat/transcript/composerLook.ts";
               const { setPreviewComposerLook } = await import(/* @vite-ignore */ source);
               setPreviewComposerLook("codex");
             });

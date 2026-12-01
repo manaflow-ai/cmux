@@ -22,7 +22,7 @@ await requireBrowserLane("cloud-composer-chips-narrow.test.ts", async () => {
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
   let browser: Browser | undefined;
   const ENTRY = "agent-pane.cloud-composer-chips";
-  const ENTRY_PATH = "src/agent-session/acpmux/cloudComposerChips.gallery.ts";
+  const ENTRY_PATH = "src/chat/transcript/cloudComposerChips.gallery.ts";
   const stageURL = (variant: string) =>
     `http://127.0.0.1:${(vite!.httpServer!.address() as { port: number }).port}/gallery/frame.html?entry=${ENTRY}&entryPath=${ENTRY_PATH}&variant=${variant}`;
 
