@@ -1947,12 +1947,14 @@ const isOwnTurnLine = (line: AcpmuxRow | undefined, user: AcpmuxRow): boolean =>
 /// Whether `row` is a notice line ("Background command finished", a task end that woke the agent) right under the
 /// previous turn's footer row: like a status line it opens the woken turn flush under the footer
 /// (transcriptGrid.ts). Another agent's message keeps its own gap (footer-to-received). O(1).
+/// The footer check goes first: `incoming` is read only for a row under a footer row, so the pass stays one
+/// `incoming` read per row (rowLayoutLinearity.test.ts "bookkeeping runs are visited linearly").
 const noticeUnderFooter = (row: AcpmuxRow, prev: AcpmuxRow | undefined): boolean =>
   row.kind === "user" &&
-  !row.received &&
-  row.incoming?.kind === "notice" &&
   prev !== undefined &&
-  rowMark(prev) === MARK_FOOTER_ROW;
+  rowMark(prev) === MARK_FOOTER_ROW &&
+  !row.received &&
+  row.incoming?.kind === "notice";
 /// Whether `row` is the first tool row of a turn the agent ran on its own, right under the previous turn's footer
 /// row: a background task's end woke the agent, and the task's line between draws nothing (backgroundTurns.ts
 /// `drawsBackgroundLine`). O(1).
