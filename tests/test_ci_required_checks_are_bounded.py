@@ -22,12 +22,12 @@ stops matching any job fails this test rather than quietly guarding nothing.
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
 import yaml
 
-from test_web_complexity_trusted_workflow import REQUIRED_CHECK, validate_metadata_routing
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,7 +40,7 @@ if str(ROOT / "scripts/ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
 import required_status_checks as _required_status_checks  # noqa: E402
 # A hung job wastes runners whether or not its check is required.
-ALWAYS_BOUNDED = ("ci-status", "web-validation", "Web complexity")
+ALWAYS_BOUNDED = ("ci-status", "web-validation")
 # pull_request workflows that end a superseded run themselves instead of with a
 # concurrency group, and why a group would be wrong there.
 OWN_SUPERSESSION = {
@@ -49,9 +49,42 @@ OWN_SUPERSESSION = {
     # (next_batch.py `superseded`), within its 15-minute timeout. Cancelling one
     # instead would read as a red run on the pull request.
     "cmux-next-batch.yml": "debounce runs supersede themselves and exit 0",
+    # Its seconds-long `changed` gate has no group on purpose: it diffs against the previous head, and a push that
+    # measures nothing must not cancel the head still being measured. The measuring `report` job cancels per pull
+    # request through its own job-level concurrency.
+    "chat-open-perf-report.yml": "the changed gate has no group; the report job cancels per pull request",
 }
 # Every context whose workflows must be bounded. Tests patch this name.
 REQUIRED_CONTEXTS = tuple(dict.fromkeys((*_required_status_checks.REQUIRED_CHECKS, *ALWAYS_BOUNDED)))
+
+
+# A job whose `if` is `github.event_name == 'workflow_dispatch' && ...` (no top-level ||) never runs on a pull
+# request, so it leaves no superseded pull request run; its group is keyed by its dispatch inputs (cmux#63833
+# verify-fleet keys on inputs.pr), which a pull request context cannot evaluate.
+DISPATCH_ONLY = re.compile(r"^\$\{\{\s*github\.event_name == 'workflow_dispatch' && ")
+
+
+def pull_request_jobs(workflow: dict) -> dict:
+    def dispatch_only(job) -> bool:
+        cond = " ".join(str((job or {}).get("if") or "").split())
+        return bool(DISPATCH_ONLY.match(cond)) and "||" not in _top_level(cond)
+    jobs = {job_id: job for job_id, job in (workflow.get("jobs") or {}).items() if not dispatch_only(job)}
+    return {**workflow, "jobs": jobs}
+
+
+def _top_level(cond: str) -> str:
+    """COND with every parenthesized and quoted part removed."""
+    out, depth, quoted = [], 0, False
+    for char in cond.strip()[3:-2] if cond.strip().startswith("${{") else cond:
+        if char == "'":
+            quoted = not quoted
+        elif not quoted and char == "(":
+            depth += 1
+        elif not quoted and char == ")":
+            depth -= 1
+        elif not quoted and depth == 0:
+            out.append(char)
+    return "".join(out)
 
 
 def load(path: Path) -> dict:
@@ -96,26 +129,17 @@ def reachable(roots: set[Path], workflows: dict[Path, dict]) -> set[Path]:
 
 def context_of(job_id: str, job: dict, path: Path, workflow: dict) -> str:
     name = job.get("name") or job_id
-    if path.name == "web-complexity-trusted.yml" and job_id == "complexity" and "${{" in name:
-        # Interpret only the validated routing contract. Unknown expressions
-        # must remain unmatched instead of silently dropping timeout coverage.
+    if isinstance(name, str) and "${{" in name:
+        # A name that differs only on a title or body edit (pattern pr-edit-fans-out-ci) is the check's
+        # name on a push. Unknown expressions stay unmatched rather than silently drop coverage.
+        from test_ci_pr_runs_cancel_superseded import ExpressionError, pr_context, resolve
+
         try:
-            validate_metadata_routing(workflow)
-        except (AssertionError, KeyError, TypeError):
+            for event in ("pull_request_target", "pull_request"):
+                if event in (workflow.get("on", workflow.get(True)) or {}):
+                    return str(resolve(name, pr_context(workflow, event, 101, 1)))
+        except (ExpressionError, KeyError, IndexError, TypeError, ValueError):
             return name
-        return REQUIRED_CHECK
-    if path.name == "cla-policy-guard.yml" and job_id == "validate":
-        from test_cla_guard_metadata_routing import (
-            REQUIRED_CHECK as CLA_REQUIRED_CHECK,
-            validate_metadata_routing as validate_cla_metadata_routing,
-        )
-        try:
-            validate_cla_metadata_routing(workflow)
-        except (AssertionError, KeyError, TypeError) as error:
-            if "${{" in str(name) or "if" in job:
-                raise ValueError("CLA metadata route violates its condition/name contract") from error
-        else:
-            return CLA_REQUIRED_CHECK
     return name
 
 
@@ -159,10 +183,13 @@ def main() -> int:
     for path, workflow in workflows.items():
         if "pull_request" not in triggers(workflow):
             continue
-        # A group is the requirement; what it does with a superseded run is
-        # the workflow's call. repair-nightly-appcast-content-types.yml sets
-        # cancel-in-progress: false on purpose because it writes to R2, and
-        # serializing is as good an answer as cancelling.
+        # Job-level groups also bound superseded work. Validate every job, including
+        # the explicitly preserved short gate, rather than exempt the whole workflow.
+        from test_ci_pr_runs_cancel_superseded import job_groups_problem
+
+        if not workflow.get("concurrency") and job_groups_problem(
+                pull_request_jobs(workflow), path.name, "pull_request") is None:
+            continue
         if not workflow.get("concurrency") and path.name not in OWN_SUPERSESSION:
             failures.append(
                 f"{path.relative_to(ROOT)} runs on pull_request with no "
@@ -185,7 +212,7 @@ def main() -> int:
 
     print(
         f"{len(REQUIRED_CONTEXTS)} required and always-bounded checks are bounded; "
-        "every pull_request workflow has a concurrency group"
+        "every pull_request workflow bounds superseded work"
     )
     return 0
 

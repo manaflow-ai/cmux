@@ -106,6 +106,8 @@ pub struct ProcStat {
     pub name: String,
     /// utime + stime in clock ticks.
     pub cpu_ticks: u64,
+    /// starttime: when the process started, in clock ticks since the boot.
+    pub start_ticks: u64,
 }
 
 /// Parse `/proc/<pid>/stat`. The command name is in parentheses and may hold
@@ -114,13 +116,27 @@ pub fn parse_proc_stat(stat: &str) -> Option<ProcStat> {
     let open = stat.find('(')?;
     let close = stat.rfind(')')?;
     let name = stat.get(open + 1..close)?.to_string();
-    // After the name: state(3) ppid(4) ... utime(14) stime(15), so ppid is
-    // index 1 and utime/stime are 11 and 12 of the remaining fields.
+    // After the name: state(3) ppid(4) ... utime(14) stime(15) ...
+    // starttime(22), so ppid is index 1, utime/stime are 11 and 12 and
+    // starttime is 19 of the remaining fields.
     let fields: Vec<&str> = stat.get(close + 1..)?.split_whitespace().collect();
     let ppid = fields.get(1)?.parse().ok()?;
     let utime: u64 = fields.get(11)?.parse().ok()?;
     let stime: u64 = fields.get(12)?.parse().ok()?;
-    Some(ProcStat { ppid, name, cpu_ticks: utime.saturating_add(stime) })
+    let start_ticks = fields.get(19)?.parse().ok()?;
+    Some(ProcStat { ppid, name, cpu_ticks: utime.saturating_add(stime), start_ticks })
+}
+
+/// The stat line of a process, from its file `path` (`/proc/<pid>/stat`).
+///
+/// The line is read as bytes. The system keeps 15 bytes of a program's name
+/// and can cut it inside a character, so the line is not always UTF-8. Each
+/// field after the name is ASCII, and the name's bytes that are no character
+/// become U+FFFD here. A reader of the line finds the fields after the last
+/// `)`.
+pub fn stat_line(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
+    let stat = std::fs::read(path)?;
+    Ok(String::from_utf8_lossy(&stat).into_owned())
 }
 
 /// Resident pages from `/proc/<pid>/statm` (the second field).
@@ -183,6 +199,114 @@ pub fn sample_process(pid: u32) -> Option<ProcessSample> {
     imp::sample_process(pid)
 }
 
+/// What a process did besides CPU and memory, cumulative since it started (macOS `proc_pid_rusage`): its wakeups
+/// (package idle exits plus interrupt wakeups: timers, polling, run-loop sources and watchers waking it) and the
+/// bytes it wrote to disk (store writes, logs, caches). `cmux app perf doctor` reads it twice and reports the
+/// per-second rates per process. `None` when the process is gone or on a platform that does not count these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessActivity {
+    pub wakeups: u64,
+    pub disk_written_bytes: u64,
+}
+
+/// [`ProcessActivity`] of one process, reading only that process.
+pub fn process_activity(pid: u32) -> Option<ProcessActivity> {
+    #[cfg(target_os = "macos")]
+    {
+        imp::activity(pid)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Name, CPU time and resident memory of a process another user runs (fseventsd runs as root), which
+/// `proc_pid_rusage` refuses to read: one `/bin/ps` (setuid root on macOS), so for a report, not a hot path.
+/// `memory_bytes` is the resident size here, not the footprint. `None` when the process is gone, or off macOS.
+pub fn sample_other_user(pid: u32) -> Option<ProcessSample> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("/bin/ps")
+            .args(["-o", "time=,rss=,comm=", "-p", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        parse_ps_line(std::str::from_utf8(&out.stdout).ok()?)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// One `ps -o time=,rss=,comm=` line: CPU time (`[[dd-]hh:]mm:ss[.ss]`), resident KiB, command path.
+pub fn parse_ps_line(line: &str) -> Option<ProcessSample> {
+    let mut fields = line.split_whitespace();
+    let time = fields.next()?;
+    let rss_kib: u64 = fields.next()?.parse().ok()?;
+    let command = fields.collect::<Vec<_>>().join(" ");
+    let (days, clock) = match time.split_once('-') {
+        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
+        None => (0, time),
+    };
+    let mut seconds = 0.0f64;
+    for part in clock.split(':') {
+        seconds = seconds * 60.0 + part.parse::<f64>().ok()?;
+    }
+    seconds += days as f64 * 86_400.0;
+    Some(ProcessSample {
+        name: executable_basename(&command).to_string(),
+        cpu_ns: (seconds * 1e9).round() as u64,
+        memory_bytes: rss_kib.saturating_mul(1024),
+    })
+}
+
+/// The pids of every process whose short name (`proc_name`) is one of `names`, ascending; empty on a platform
+/// that does not list processes here. One `proc_listallpids` and one name read per process.
+pub fn pids_named(names: &[&str]) -> Vec<(u32, String)> {
+    #[cfg(target_os = "macos")]
+    {
+        imp::pids_named(names)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = names;
+        Vec::new()
+    }
+}
+
+/// The parent of one process, reading only that process: `None` when the
+/// process is gone, or on a platform where this reads no process. The
+/// daemon's accept loop asks it for the leader of a client's process
+/// session (cmux-tui-core `diagnostics/terminal_seats.rs`), so it must not
+/// scan the processes ([`Sampler::new`] does on Linux).
+pub fn parent_process(pid: u32) -> Option<u32> {
+    imp::parent_process(pid)
+}
+
+/// When one process started, as the system keeps it for the process: on
+/// Linux the clock ticks since the boot (`/proc/<pid>/stat` field 22), on
+/// macOS the time of day in microseconds. It does not change while the
+/// process lives. Two values compare only when one process read both in one
+/// boot of one system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ProcessStart(pub u64);
+
+/// The start of one process, reading only that process: `None` when the
+/// process is gone or does not answer, or on a platform where this reads no
+/// process. A later process that has the same process id has another start
+/// (on macOS: while the time of day does not go back).
+pub fn process_start(pid: u32) -> Option<ProcessStart> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let started = imp::process_start(pid);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let started = None::<u64>.filter(|_| pid != 0);
+    started.map(ProcessStart)
+}
+
 impl Default for Sampler {
     fn default() -> Self {
         Self::new()
@@ -213,9 +337,17 @@ mod imp {
         Sampler { stats: HashMap::from([(pid, stat)]), ..Sampler::empty() }.sample(pid)
     }
 
+    pub(super) fn parent_process(pid: u32) -> Option<u32> {
+        read_stat(pid).map(|stat| stat.ppid)
+    }
+
+    pub(super) fn process_start(pid: u32) -> Option<u64> {
+        read_stat(pid).map(|stat| stat.start_ticks)
+    }
+
     /// One process's parsed `/proc/<pid>/stat`, or None when it is gone.
     fn read_stat(pid: u32) -> Option<ProcStat> {
-        parse_proc_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+        parse_proc_stat(&super::stat_line(format!("/proc/{pid}/stat")).ok()?)
     }
 
     pub(super) struct Sampler {
@@ -300,7 +432,11 @@ mod imp {
             else {
                 return false;
             };
-            own.0 == other.0 || (own.1.is_some() && own.1 == other.1)
+            if own.0 == other.0 || (own.1.is_some() && own.1 == other.1) {
+                return true;
+            }
+            // A terminal host on the slim sibling (host_exe/linux.rs) runs this daemon's build too.
+            crate::host_exe::linux_sibling_in_use().is_some_and(|sibling| other.0 == sibling)
         }
     }
 }
@@ -412,21 +548,7 @@ mod imp {
         }
 
         pub(super) fn parent(&self, pid: u32) -> Option<u32> {
-            let pid = c_int::try_from(pid).ok()?;
-            // SAFETY: proc_bsdinfo is plain old data; all-zero is valid.
-            let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-            let size = c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
-            // SAFETY: `info` is a writable buffer of `size` bytes for this flavor.
-            let written = unsafe {
-                libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
-            };
-            if written == size {
-                return Some(info.pbi_ppid);
-            }
-            // A login(1) PTY child runs setuid root, which proc_pidinfo does
-            // not answer for; the process table does.
-            let pid = u32::try_from(pid).ok()?;
-            crate::kinfo_proc::KinfoProc::read(pid).map(|process| process.parent())
+            parent_process(pid)
         }
 
         pub(super) fn sample(&self, pid: u32) -> Option<ProcessSample> {
@@ -462,6 +584,41 @@ mod imp {
         }
     }
 
+    pub(super) fn parent_process(pid: u32) -> Option<u32> {
+        let pid = c_int::try_from(pid).ok()?;
+        // SAFETY: proc_bsdinfo is plain old data; all-zero is valid.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+        // SAFETY: `info` is a writable buffer of `size` bytes for this flavor.
+        let written = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        if written == size {
+            return Some(info.pbi_ppid);
+        }
+        // A login(1) PTY child runs setuid root, which proc_pidinfo does
+        // not answer for; the process table does.
+        let pid = u32::try_from(pid).ok()?;
+        crate::kinfo_proc::KinfoProc::read(pid).map(|process| process.parent())
+    }
+
+    /// The start of a process that `proc_pidinfo` answers for (one of this
+    /// user). No other read is tried: a process that does not answer has no
+    /// start here.
+    pub(super) fn process_start(pid: u32) -> Option<u64> {
+        let pid = c_int::try_from(pid).ok()?;
+        // SAFETY: proc_bsdinfo is plain old data; all-zero is valid.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+        // SAFETY: `info` is a writable buffer of `size` bytes for this flavor.
+        let written = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        (written == size).then(|| {
+            info.pbi_start_tvsec.saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec)
+        })
+    }
+
     fn pid_path(pid: u32) -> Option<String> {
         let pid = c_int::try_from(pid).ok()?;
         let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
@@ -484,6 +641,55 @@ mod imp {
         let name = name.trim_end_matches('\0');
         (!name.is_empty()).then(|| name.to_string())
     }
+
+    /// `ri_diskio_byteswritten`: the tenth `uint64_t` after `ri_phys_footprint`.
+    const DISKIO_BYTES_WRITTEN: usize = 9;
+
+    pub(super) fn activity(pid: u32) -> Option<super::ProcessActivity> {
+        let raw_pid = c_int::try_from(pid).ok()?;
+        let mut usage = std::mem::MaybeUninit::<RusageInfoV4>::zeroed();
+        // SAFETY: `usage` is a writable buffer of sizeof(rusage_info_v4) bytes, the size the V4 flavor writes.
+        if unsafe { proc_pid_rusage(raw_pid, RUSAGE_INFO_V4, usage.as_mut_ptr().cast()) } != 0 {
+            return None;
+        }
+        // SAFETY: zero-initialized and then filled by the kernel; every field is a plain integer.
+        let usage = unsafe { usage.assume_init() };
+        Some(super::ProcessActivity {
+            wakeups: usage.pkg_idle_wkups.saturating_add(usage.interrupt_wkups),
+            disk_written_bytes: usage.rest[DISKIO_BYTES_WRITTEN],
+        })
+    }
+
+    pub(super) fn pids_named(names: &[&str]) -> Vec<(u32, String)> {
+        // SAFETY: a null buffer asks libproc for the process count only.
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        let Ok(count) = usize::try_from(count) else { return Vec::new() };
+        // Room for processes started between the two calls.
+        let mut pids = vec![0 as libc::pid_t; count + 64];
+        let Ok(bytes) = c_int::try_from(pids.len().saturating_mul(size_of::<libc::pid_t>())) else {
+            return Vec::new();
+        };
+        // SAFETY: `pids` owns a writable buffer of exactly `bytes` bytes.
+        let written = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        let Ok(written) = usize::try_from(written) else { return Vec::new() };
+        pids.truncate(written.min(pids.len()));
+        let mut out: Vec<(u32, String)> = pids
+            .into_iter()
+            .filter_map(|pid| {
+                let id = u32::try_from(pid).ok().filter(|id| *id > 0)?;
+                // The process table answers for every user's process (fseventsd runs as root;
+                // proc_name refuses it).
+                let entry = crate::kinfo_proc::KinfoProc::read(id)?;
+                let name = std::str::from_utf8(entry.command()).ok()?.to_string();
+                if !names.contains(&name.as_str()) {
+                    return None;
+                }
+                Some((id, name))
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
 }
 
 /// Windows: ToolHelp for the tree, and usage only of processes this daemon
@@ -493,6 +699,12 @@ mod imp {
     /// The full snapshot `Sampler::new` takes (no per-pid read here yet).
     pub(super) fn sample_process(pid: u32) -> Option<ProcessSample> {
         Sampler::new().sample(pid)
+    }
+
+    /// Not read: a client's process session is not known on Windows, so
+    /// nothing asks (a read here would be the full snapshot).
+    pub(super) fn parent_process(_pid: u32) -> Option<u32> {
+        None
     }
 
     use std::collections::HashMap;
@@ -554,6 +766,10 @@ mod imp {
         Sampler::new().sample(pid)
     }
 
+    pub(super) fn parent_process(_pid: u32) -> Option<u32> {
+        None
+    }
+
     use std::sync::OnceLock;
     use std::time::Instant;
 
@@ -595,4 +811,52 @@ mod imp {
 /// Whether this platform reads process trees for `terminal-resources`.
 pub const fn reads_process_trees() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos", windows))
+}
+
+#[cfg(test)]
+mod stat_line_tests;
+
+#[cfg(test)]
+mod ps_line_tests {
+    use super::parse_ps_line;
+
+    #[test]
+    fn ps_lines_give_cpu_time_and_resident_bytes() {
+        let sample =
+            parse_ps_line("1174:56.72 1357104 /System/Library/Frameworks/x/fseventsd\n").unwrap();
+        assert_eq!(sample.name, "fseventsd");
+        assert_eq!(sample.cpu_ns, 70_496_720_000_000);
+        assert_eq!(sample.memory_bytes, 1_357_104 * 1024);
+        assert_eq!(parse_ps_line("1-02:00:00 4 /a b").unwrap().cpu_ns, 93_600 * 1_000_000_000);
+        assert!(parse_ps_line("").is_none());
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod activity_tests {
+    use super::{pids_named, process_activity, sample_other_user};
+
+    #[test]
+    fn a_child_is_found_by_name_and_has_activity() {
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let found = pids_named(&["sleep"]);
+        let activity = process_activity(child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(found.iter().any(|(pid, name)| *pid == child.id() && name == "sleep"), "{found:?}");
+        assert!(activity.is_some());
+        // A fresh process may have no wakeups yet; it has a reading.
+        assert!(process_activity(std::process::id()).is_some());
+        assert!(pids_named(&["no-such-process-name"]).is_empty());
+    }
+
+    #[test]
+    fn a_root_process_is_found_and_sampled_through_ps() {
+        // launchd (pid 1) runs as root: proc_name and proc_pid_rusage refuse it, the process table and ps do not.
+        assert!(pids_named(&["launchd"]).iter().any(|(pid, _)| *pid == 1));
+        assert!(
+            sample_other_user(1)
+                .is_some_and(|sample| sample.name == "launchd" && sample.cpu_ns > 0)
+        );
+    }
 }
