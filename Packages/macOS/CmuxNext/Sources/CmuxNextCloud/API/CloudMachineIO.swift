@@ -2,7 +2,7 @@ public import CMUXAuthCore
 public import CmuxNextWakeups
 public import Foundation
 import CmuxNextCompat
-import CmuxNextDaemon
+public import CmuxNextDaemon
 import Darwin
 
 /// The bundled cmux-tui, through which the app's daemon Cloud calls go (`cmux cloud api`, cmux-tui
