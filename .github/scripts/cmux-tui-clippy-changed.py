@@ -802,7 +802,14 @@ def seed_selection(repo: Path, names: str, workspace: dict[str, str], dependents
     84 Checking for -p cmux-tui -p cmux-tui-lib); a selection the seed matched ran 36 s (141502761322). `cargo
     tree` on 86d8891710b3: 44 dependencies of -p cmux-tui -p cmux-tui-lib, and 34 of with_dependents(acpmux) (half
     of the sampled compile jobs), resolve other features than --workspace. Linting the common selections here puts
-    their units in the seed too: correctness never rests on it (a unit that does not match is rebuilt)."""
+    their units in the seed too: correctness never rests on it (a unit that does not match is rebuilt).
+
+    With the workspace-hack member (HACK), the selection names it too, as a seeded pull request's step does
+    (seeded_scope): the units this puts in the seed are the ones that step reads. Without it the selection built
+    every shared dependency under its own `-p` features, units no seeded step resolves: on 2026-12-01 each seed run
+    spent the step's whole 12 min on them (runs 46522920330, 46534989188, 46562322618), and the delta that carried
+    them grew to 16 GB, a 3.4 GB archive whose save hit its 6-min cap (run 46546384755), so the next seed built
+    cold (run 46552994179, 38 min)."""
     known = set(workspace.values())
     wanted = {name.strip() for name in names.split(",") if name.strip()}
     if missing := sorted(wanted - known):
@@ -810,6 +817,8 @@ def seed_selection(repo: Path, names: str, workspace: dict[str, str], dependents
     selected = sorted(with_dependents(wanted & known, dependents))
     if not selected:
         return 0
+    if HACK in known and HACK not in selected:
+        selected.append(HACK)
     command = ["cargo", "clippy", "--locked", "--keep-going", *[arg for name in selected for arg in ("-p", name)],
                *args_for_lint]
     print(f"cmux-tui-clippy-changed: seeding the selection {', '.join(selected)}", flush=True)

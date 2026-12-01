@@ -1054,6 +1054,13 @@ jobs:
               # No verdict is not a pass where it lands: the dispatch (the landing verdict) fails, and post's
               # cmux-next/fast-gates with it, so the merge waits for a verdict; a push's run warns.
               if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                if [[ "$word" == down ]]; then
+                  # infra, not a compile red: the controller never answered (base-red-watch and land-judge read the
+                  # "infra: build fleet down" text as a flake, never a deterministic compile red); still no pass.
+                  echo "::error title=Swift compile (infra)::infra: build fleet down, no compile verdict at $HEAD_SHA (the controller did not answer; this is not a compile error). Re-dispatch the fast gates once it is back, or \`cmux-ci compile-check --ref $HEAD_SHA --app\`"
+                  echo "- infra: build fleet down at \`$HEAD_SHA\`; no compile verdict (not a compile error)" >> "$GITHUB_STEP_SUMMARY"
+                  exit 1
+                fi
                 echo "::error title=Swift compile::no fleet verdict ($word) at $HEAD_SHA; the landing verdict needs one. Dispatch again, or \`cmux-ci compile-check --ref $HEAD_SHA --app\`"
                 exit 1
               fi
@@ -1163,6 +1170,11 @@ jobs:
               # No verdict is not a pass where it lands: the dispatch (the landing verdict) fails, and post's
               # cmux-next/fast-gates with it, so the merge waits for a verdict; a push's run warns, as before.
               if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                if [[ "$word" == down ]]; then
+                  echo "::error title=Swift test compile (infra)::infra: build fleet down, no compile verdict at $HEAD_SHA (the controller did not answer; this is not a compile error). Re-dispatch the fast gates once it is back, or \`cmux-ci compile-check --ref $HEAD_SHA --package ${PACKAGES%%,*}\`"
+                  echo "- infra: build fleet down at \`$HEAD_SHA\`; no compile verdict (not a compile error)" >> "$GITHUB_STEP_SUMMARY"
+                  exit 1
+                fi
                 echo "::error title=Swift test compile::no fleet verdict ($word${why:+: $why}) at $HEAD_SHA; the landing verdict needs one. Dispatch again, or \`cmux-ci compile-check --ref $HEAD_SHA --package ${PACKAGES%%,*}\`"
                 exit 1
               fi
@@ -1236,6 +1248,23 @@ jobs:
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
+
+      # A land-tier label event (ready-to-land, full-ci) starts this job again while the push's run is still compiling
+      # the same head; the lookup below then missed (nothing saved yet) and the same crates compiled twice. #70747
+      # (2026-12-01): 01:36-01:55Z for the push, 01:53-02:14Z again for ready-to-land, with `pr pipeline / linux` (the
+      # landing tier) queued behind the second. Wait for an OLDER run's compile of this head first (at most 15 min;
+      # never two runs on each other), so the lookup finds its green result. Any unread answer is no wait.
+      # CI_COMPILE_SAME_HEAD_WAIT=0 turns it off. (scripts/ci/same_head_compile_wait.py, tests/test_ci_same_head_compile_wait.py)
+      - name: Wait for an older run's compile of this head
+        if: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_SAME_HEAD_WAIT) != '0' }}
+        timeout-minutes: 17
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: python3 scripts/ci/same_head_compile_wait.py --repo "$REPO" --sha "$HEAD_SHA" --run-id "$RUN_ID" --max-wait 900
 
       # A green compile of the same merged tree is this job's verdict again: label events (full-ci, ready-to-land) and
       # reruns start a fresh run on an unchanged head, and 1,539 of 8,350 compile minutes in 6 h (08-14Z 2026-11-30,
