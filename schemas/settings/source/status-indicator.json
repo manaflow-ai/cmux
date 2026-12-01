@@ -121,6 +121,49 @@
           ]
         },
         {
+          "key": "appearance.statusIndicator.pulse",
+          "note": "Default off: smooth keeps today's eased 1.2 s fade. A look sets stepped to hold full, fall to half in 6 even steps, hold and rise again over 2 s, as its reference app's working pulse does.",
+          "title": {
+            "key": "settings.statusIndicator.pulse",
+            "text": "Pulse"
+          },
+          "help": {
+            "key": "settings.statusIndicator.pulse.help",
+            "text": "How a pulsing status dot fades. Stepped holds, then dims in even steps."
+          },
+          "kind": "choice",
+          "swift_enum": {
+            "name": "StatusIndicatorPulse",
+            "generated": false,
+            "module": "CmuxNextDesign"
+          },
+          "choices": [
+            {
+              "value": "smooth",
+              "title": {
+                "key": "settings.choice.smooth",
+                "text": "Smooth"
+              }
+            },
+            {
+              "value": "stepped",
+              "title": {
+                "key": "settings.choice.stepped",
+                "text": "Stepped"
+              }
+            }
+          ],
+          "default": "smooth",
+          "keywords": [
+            "pulse",
+            "dot",
+            "working",
+            "fade",
+            "steps",
+            "animation"
+          ]
+        },
+        {
           "key": "appearance.statusIndicator.iconSet",
           "title": {
             "key": "settings.statusIndicator.iconSet",

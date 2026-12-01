@@ -107,7 +107,25 @@ def judge(loop: dict) -> dict:
         "target": loop.get("target"),
         "graph": graph,
         **({"crates_p50_s": crates} if (crates := crate_p50s(loop)) else {}),
+        **({"swap_parts_p50_ms": parts} if (parts := swap_part_p50s(loop)) else {}),
+        **({"first_exec": loop["first_exec"]} if loop.get("first_exec") else {}),
+        **({"reload_uncovered_p50_ms": unc} if (unc := (loop.get("summary_p50_ms") or {}).get("reload_uncovered_by_process"))
+           else {}),
     }
+
+
+def swap_part_p50s(loop: dict) -> dict:
+    """The swap stage split by the swapper's own marks (detail.rounds[].swap.trace, seconds), p50 ms per part, plus
+    the swapped binary's p50 size: the swap's floor runs a build already started once, the real one a new file."""
+    seen: dict[str, list[float]] = {}
+    for r in (loop.get("detail") or {}).get("rounds") or []:
+        swap = r.get("swap") or {}
+        for k, v in (swap.get("trace") or {}).items():
+            if isinstance(v, (int, float)):
+                seen.setdefault(k, []).append(float(v) * 1000)
+        if isinstance(swap.get("cmux-tui_bytes"), int):
+            seen.setdefault("binary_bytes", []).append(float(swap["cmux-tui_bytes"]))
+    return {k: round(statistics.median(v), 1) for k, v in seen.items()}
 
 
 def crate_p50s(loop: dict) -> dict:
@@ -158,6 +176,22 @@ def main(argv: list[str]) -> int:
         if r["measured"]:
             print(f"DLC {n}: p50 {r['end_to_end_p50_ms']:.0f} ms, bound {r['simulated_bound_p50_ms']:.0f} ms, "
                   f"ratio {r['ratio']}x, biggest gap {r['biggest_gap']}")
+            # Each stage's p50 over its floor p50, in the log: a step that keeps no artifact still shows which stage
+            # moved the bound (step 541da26f: daemon bound 2.2 s -> 13.0 s with no per-stage numbers left anywhere).
+            print(f"DLC-STAGES {n}: " + ", ".join(f"{s} {v['p50_ms']}/{v['floor_p50_ms']}"
+                                                  for s, v in r["stages"].items()))
+            # The swap split by the swapper's marks and the new binary's first exec: the stage a 4.85x daemon
+            # ratio blamed (step d00331fd, swap) kept no artifact, so its parts went unread.
+            if r.get("swap_parts_p50_ms"):
+                print(f"DLC-SWAP {n}: " + json.dumps(r["swap_parts_p50_ms"], separators=(",", ":")))
+            # startup_loop's unattributed reload time by the process (and script) running it: the 32 s of step
+            # 4d20a89e named only "Python 12.6 s, git 4.1 s, grep 3.2 s", and its per-round detail kept no artifact.
+            if r.get("reload_uncovered_p50_ms"):
+                print(f"DLC-UNCOVERED {n}: " + json.dumps(dict(list(r["reload_uncovered_p50_ms"].items())[:16]),
+                                                          separators=(",", ":")))
+            if r.get("first_exec"):
+                fe = {k: v for k, v in r["first_exec"].items() if k != "segments"}
+                print(f"DLC-FIRST-EXEC {n}: " + json.dumps(fe, separators=(",", ":")))
         else:
             print(f"DLC {n}: UNMEASURED ({r['why']})")
     print(f"DLC-WORST-RATIO {report['worst_ratio'] if complete else 'UNMEASURED'}")

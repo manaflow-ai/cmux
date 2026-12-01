@@ -21,6 +21,12 @@ name: git mirror bundle
 # It writes at most every BUNDLE_INTERVAL_HOURS: a push between finds the newest
 # bundle fresh and stops after one HEAD request. Measured 2026-10-27 on Blacksmith
 # Linux: full fetch 36 s, bundle 8 s, 2.36 GB.
+#
+# feat-cmux-next's tip blob pack (cmux-next-blobs.pack) is the exception: the
+# next-blobs job republishes it on every push between bundles, from a depth-1
+# fetch of the tip alone, so a new blobless wt mirror's first checkout takes
+# almost no blobs from GitHub (a 12 h old pack left thousands to fetch).
+# Repository variable NEXT_BLOBS_EVERY_PUSH=off turns that job off.
 on:
   push:
     branches: [feat-cmux-next]
@@ -29,8 +35,8 @@ on:
 permissions: {}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   BUNDLE_INTERVAL_HOURS: "12"
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
@@ -54,6 +60,7 @@ jobs:
     permissions: {}
     outputs:
       due: ${{ steps.due.outputs.due }}
+      next_blobs: ${{ steps.due.outputs.next_blobs }}
     steps:
       - name: Is a bundle due
         id: due
@@ -72,6 +79,10 @@ jobs:
             echo "newest bundle: ${key:-none}"
           fi
           echo "due=$due" >> "$GITHUB_OUTPUT"
+          # The bundle job republishes the tip blob pack itself; between bundles, the next-blobs job does.
+          next_blobs=false
+          if [[ "$due" == false && "${{ vars.NEXT_BLOBS_EVERY_PUSH }}" != off ]]; then next_blobs=true; fi
+          echo "next_blobs=$next_blobs" >> "$GITHUB_OUTPUT"
 
   bundle:
     needs: probe
@@ -116,6 +127,14 @@ jobs:
             | awk '$1 == "blob" { print substr($0, 6) }' \
             | git -C "$repo" pack-objects --quiet --stdout > "$RUNNER_TEMP/guest/cmux-main-blobs.pack"
           echo "main tip blob pack in $((SECONDS - started)) s: $(du -m "$RUNNER_TEMP/guest/cmux-main-blobs.pack" | cut -f1) MB"
+          # The same for feat-cmux-next, the base wt checks cmux out on: main's pack holds 22,908 of its 78,562 tip
+          # blobs, so a new mirror's first feat-cmux-next checkout still took the other 73,652 (1.34 GB) from GitHub.
+          # Published at its own key; the wt manifest names it (bundle.next_blobs) and a client takes it behind a flag.
+          started=$SECONDS
+          git -C "$repo" ls-tree -r --format='%(objecttype) %(objectname) %(path)' refs/heads/feat-cmux-next \
+            | awk '$1 == "blob" { print substr($0, 6) }' \
+            | git -C "$repo" pack-objects --quiet --stdout > "$RUNNER_TEMP/guest/cmux-next-blobs.pack"
+          echo "feat-cmux-next tip blob pack in $((SECONDS - started)) s: $(du -m "$RUNNER_TEMP/guest/cmux-next-blobs.pack" | cut -f1) MB"
 
       # The local cache-save action and the r2-cache.sh it runs.
       - name: Checkout the cache tooling
@@ -146,6 +165,7 @@ jobs:
       #   v1/any/git-bundle/cmux-full.list, cmux-blobless.list  one-entry bundle lists naming them
       #   v1/any/git-bundle/cmux-main-blobs.pack  every blob of main's tip tree, a bare pack (not a bundle): a new
       #                                           blobless wt mirror indexes it before its first checkout
+      #   v1/any/git-bundle/cmux-next-blobs.pack  the same for feat-cmux-next's tip tree (about 730 MB)
       # Never pair the full bundle with --filter=blob:none: git 2.56 then repacks the whole
       # bundle into a second promisor pack (measured 2026-11-23: 177 s, 6.2 GB .git). A filtered
       # bundle without --filter leaves a clone with no blobs. These two lists carry no
@@ -169,7 +189,8 @@ jobs:
               "$flavor" "$flavor" > "$guest/cmux-$flavor.list"
           done
           put() { # <file> <content type> <cache control>
-            local url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/v1/$CI_CACHE_R2_NAMESPACE/git-bundle/$(basename "$1")"
+            local url
+            url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/v1/$CI_CACHE_R2_NAMESPACE/git-bundle/$(basename "$1")"
             local status
             status="$(printf 'user = "%s:%s"\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" \
               | curl --config - --silent --show-error --retry 3 --retry-delay 2 \
@@ -194,3 +215,48 @@ jobs:
           done
           # Last, so its failure never holds back a list. No list names it: the wt manifest's bundle.blobs does.
           put "$guest/cmux-main-blobs.pack" application/octet-stream no-cache
+          put "$guest/cmux-next-blobs.pack" application/octet-stream no-cache
+
+  next-blobs:
+    needs: probe
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.probe.outputs.next_blobs == 'true' }}
+    name: Republish feat-cmux-next's tip blob pack
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 15
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Pack the tip's blobs
+        run: |
+          set -euo pipefail
+          repo="$RUNNER_TEMP/tip.git"
+          git init --quiet --bare "$repo"
+          started=$SECONDS
+          # Depth 1 brings exactly the tip's tree: no history, no other branch.
+          git -C "$repo" -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
+            fetch --quiet --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
+            "+$GITHUB_SHA:refs/heads/feat-cmux-next"
+          echo "fetched the tip in $((SECONDS - started)) s"
+          started=$SECONDS
+          git -C "$repo" ls-tree -r --format='%(objecttype) %(objectname) %(path)' refs/heads/feat-cmux-next \
+            | awk '$1 == "blob" { print substr($0, 6) }' \
+            | git -C "$repo" pack-objects --quiet --stdout > "$RUNNER_TEMP/cmux-next-blobs.pack"
+          echo "feat-cmux-next tip blob pack in $((SECONDS - started)) s: $(du -m "$RUNNER_TEMP/cmux-next-blobs.pack" | cut -f1) MB"
+
+      - name: Publish it
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/cmux-next-blobs.pack"
+          url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/v1/$CI_CACHE_R2_NAMESPACE/git-bundle/$(basename "$f")"
+          status="$(printf 'user = "%s:%s"\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" \
+            | curl --config - --silent --show-error --retry 3 --retry-delay 2 \
+                --connect-timeout 15 --max-time 900 --aws-sigv4 "aws:amz:auto:s3" \
+                -H "x-amz-content-sha256: UNSIGNED-PAYLOAD" -H "content-type: application/octet-stream" -H "cache-control: no-cache" \
+                -o /dev/null -w '%{http_code}' -T "$f" "$url")"
+          [[ "$status" == 200 ]] || { echo "::error::upload of $(basename "$f") failed (HTTP $status)"; exit 1; }
+          echo "published $CI_CACHE_R2_PUBLIC_URL/v1/$CI_CACHE_R2_NAMESPACE/git-bundle/$(basename "$f") for ${GITHUB_SHA:0:12}"

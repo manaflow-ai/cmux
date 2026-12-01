@@ -3,16 +3,15 @@
 .cv-subagent-done-row[data-report-look="compact"] > .cv-subagent-done {
   color: var(--agent-muted);
 }
-.cv-subagent-done-row[data-report-look="compact"] .cv-subagent-done .cv-agent-tag {
-  padding-inline: 0;
-  border-radius: 0;
-  color: inherit;
-  background: transparent;
-  box-shadow: none;
+/* Its name is the same chip every subagent name is (AgentTag.css), at rest and lit, never a square
+   box: its pad hangs into the gaps, so the words sit on the text column. */
+.cv-subagent-done .cv-agent-activity__sentence > .cv-agent-tag.is-open {
+  margin-inline: calc(-1 * var(--ds-space-1));
 }
-.cv-subagent-done-row[data-report-look="compact"] .cv-subagent-done button.cv-agent-tag:is(:hover, :focus-visible, :active) {
-  color: var(--cv-text);
-  background: var(--ds-color-hover);
+/* A line that ends on its name (ar "انتهى {name}") widens its clip box past that name's pad. */
+.cv-subagent-done-row[data-name-ends] .cv-agent-activity__sentence {
+  padding-inline-end: var(--ds-space-1);
+  margin-inline-end: calc(-1 * var(--ds-space-1));
 }
 .cv-subagent-done-row[data-report-look="compact"] .cv-subagent-done__time {
   opacity: 0;

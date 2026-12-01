@@ -30,7 +30,12 @@ path = "src/bin/cas-dedup.rs"
 name = "cas-seed"
 path = "src/bin/cas-seed.rs"
 
+[[bin]]
+name = "cas-publish"
+path = "src/bin/cas-publish.rs"
+
 [dependencies]
+base64.workspace = true
 blake3 = "1"
 cmux-process.workspace = true
 cmux-signed-envelope = { path = "../cmux-signed-envelope" }
@@ -42,7 +47,6 @@ tar.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
 ring.workspace = true
 tempfile = "3"
 sha2.workspace = true

@@ -1126,6 +1126,289 @@
           ]
         },
         {
+          "key": "agentPane.display.sessionInfo.sections.environment",
+          "name": "sessionInfoShowsEnvironment",
+          "note": "Whether Session Info (the chat's thread details) shows its Environment section (webviews/src/agent-session/acpmux/session-info/shownSections.ts). On by default: off, the section is not drawn at all.",
+          "title": {
+            "key": "settings.agentPane.display.sessionInfo.sections.environment",
+            "text": "Session Info: Environment"
+          },
+          "help": {
+            "key": "settings.agentPane.display.sessionInfo.sections.environment.help",
+            "text": "Where the chat runs: this Mac or Cloud, its folder and branch."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "session",
+            "info",
+            "thread",
+            "details",
+            "section",
+            "show",
+            "hide",
+            "machine",
+            "folder",
+            "branch",
+            "cloud"
+          ]
+        },
+        {
+          "key": "agentPane.display.sessionInfo.sections.context",
+          "name": "sessionInfoShowsContext",
+          "note": "Whether Session Info (the chat's thread details) shows its Context section (webviews/src/agent-session/acpmux/session-info/shownSections.ts). On by default: off, the section is not drawn at all.",
+          "title": {
+            "key": "settings.agentPane.display.sessionInfo.sections.context",
+            "text": "Session Info: Context"
+          },
+          "help": {
+            "key": "settings.agentPane.display.sessionInfo.sections.context.help",
+            "text": "How full the context window is, and what fills it."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "session",
+            "info",
+            "thread",
+            "details",
+            "section",
+            "show",
+            "hide",
+            "context",
+            "tokens",
+            "window"
+          ]
+        },
+        {
+          "key": "agentPane.display.sessionInfo.sections.subagents",
+          "name": "sessionInfoShowsSubagents",
+          "note": "Whether Session Info (the chat's thread details) shows its Subagents section (webviews/src/agent-session/acpmux/session-info/shownSections.ts). On by default: off, the section is not drawn at all.",
+          "title": {
+            "key": "settings.agentPane.display.sessionInfo.sections.subagents",
+            "text": "Session Info: Subagents"
+          },
+          "help": {
+            "key": "settings.agentPane.display.sessionInfo.sections.subagents.help",
+            "text": "The subagents and chats this chat started."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "session",
+            "info",
+            "thread",
+            "details",
+            "section",
+            "show",
+            "hide",
+            "subagents",
+            "agents",
+            "children"
+          ]
+        },
+        {
+          "key": "agentPane.display.sessionInfo.sections.tasks",
+          "name": "sessionInfoShowsTasks",
+          "note": "Whether Session Info (the chat's thread details) shows its Background Tasks section (webviews/src/agent-session/acpmux/session-info/shownSections.ts). On by default: off, the section is not drawn at all.",
+          "title": {
+            "key": "settings.agentPane.display.sessionInfo.sections.tasks",
+            "text": "Session Info: Background Tasks"
+          },
+          "help": {
+            "key": "settings.agentPane.display.sessionInfo.sections.tasks.help",
+            "text": "The commands, servers and scheduled jobs the chat runs."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "session",
+            "info",
+            "thread",
+            "details",
+            "section",
+            "show",
+            "hide",
+            "tasks",
+            "background",
+            "commands",
+            "servers"
+          ]
+        },
+        {
+          "key": "agentPane.display.sessionInfo.sections.sources",
+          "name": "sessionInfoShowsSources",
+          "note": "Whether Session Info (the chat's thread details) shows its Sources section (webviews/src/agent-session/acpmux/session-info/shownSections.ts). On by default: off, the section is not drawn at all.",
+          "title": {
+            "key": "settings.agentPane.display.sessionInfo.sections.sources",
+            "text": "Session Info: Sources"
+          },
+          "help": {
+            "key": "settings.agentPane.display.sessionInfo.sections.sources.help",
+            "text": "The files and pages the agent read."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "session",
+            "info",
+            "thread",
+            "details",
+            "section",
+            "show",
+            "hide",
+            "sources",
+            "files",
+            "read"
+          ]
+        },
+        {
+          "key": "agentPane.display.sessionInfo.sections.outputs",
+          "name": "sessionInfoShowsOutputs",
+          "note": "Whether Session Info (the chat's thread details) shows its Outputs section (webviews/src/agent-session/acpmux/session-info/shownSections.ts). On by default: off, the section is not drawn at all.",
+          "title": {
+            "key": "settings.agentPane.display.sessionInfo.sections.outputs",
+            "text": "Session Info: Outputs"
+          },
+          "help": {
+            "key": "settings.agentPane.display.sessionInfo.sections.outputs.help",
+            "text": "The documents and files the chat made for you."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "session",
+            "info",
+            "thread",
+            "details",
+            "section",
+            "show",
+            "hide",
+            "outputs",
+            "files",
+            "documents"
+          ]
+        },
+        {
+          "key": "agentPane.display.sessionInfo.sections.changes",
+          "name": "sessionInfoShowsChanges",
+          "note": "Whether Session Info (the chat's thread details) shows its Pull Requests section (webviews/src/agent-session/acpmux/session-info/shownSections.ts). On by default: off, the section is not drawn at all.",
+          "title": {
+            "key": "settings.agentPane.display.sessionInfo.sections.changes",
+            "text": "Session Info: Pull Requests"
+          },
+          "help": {
+            "key": "settings.agentPane.display.sessionInfo.sections.changes.help",
+            "text": "The chat's pull requests and their checks."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "session",
+            "info",
+            "thread",
+            "details",
+            "section",
+            "show",
+            "hide",
+            "changes",
+            "pull request",
+            "pr",
+            "checks"
+          ]
+        },
+        {
+          "key": "agentPane.display.sessionInfo.sections.usage",
+          "name": "sessionInfoShowsUsage",
+          "note": "Whether Session Info (the chat's thread details) shows its Usage section (webviews/src/agent-session/acpmux/session-info/shownSections.ts). On by default: off, the section is not drawn at all.",
+          "title": {
+            "key": "settings.agentPane.display.sessionInfo.sections.usage",
+            "text": "Session Info: Usage"
+          },
+          "help": {
+            "key": "settings.agentPane.display.sessionInfo.sections.usage.help",
+            "text": "Tokens, cost and time this chat used."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "session",
+            "info",
+            "thread",
+            "details",
+            "section",
+            "show",
+            "hide",
+            "usage",
+            "tokens",
+            "cost",
+            "time"
+          ]
+        },
+        {
+          "key": "agentPane.display.sessionInfo.sections.connectors",
+          "name": "sessionInfoShowsConnectors",
+          "note": "Whether Session Info (the chat's thread details) shows its Connectors section (webviews/src/agent-session/acpmux/session-info/shownSections.ts). On by default: off, the section is not drawn at all.",
+          "title": {
+            "key": "settings.agentPane.display.sessionInfo.sections.connectors",
+            "text": "Session Info: Connectors"
+          },
+          "help": {
+            "key": "settings.agentPane.display.sessionInfo.sections.connectors.help",
+            "text": "The MCP servers and connectors the chat has."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "session",
+            "info",
+            "thread",
+            "details",
+            "section",
+            "show",
+            "hide",
+            "connectors",
+            "mcp",
+            "servers"
+          ]
+        },
+        {
           "key": "agentPane.display.environment.placement",
           "name": "environmentPlacement",
           "note": "The machine and folder chip below the tab row (webviews/.../header/EnvironmentLine.tsx).",
@@ -1562,6 +1845,57 @@
           ]
         },
         {
+          "key": "agentPane.display.liveLineTokens",
+          "name": "liveLineTokens",
+          "note": "The running turn's tokens after the live line's time (conversation/Thinking.tsx, conversation/liveLineTokens.ts). The count is direct.ts `turnTokens`, the output acpmux's per-call usage reports (claude_stdio/prompt_cache.rs). Off is the default line, which left tokens out since cmux#42247; One count is \"47.4K out\", the reference desktop app's live line (parity: hq docs/findings/2026-11-27-look-app-parity.md C2); Out and in is \"↓ 47.4K out ↑ 2.7M in\". Leo, 2026-11-27: \"and likewise i hope y'all looked at allll the featuresets and animations and whatnot of those apps to go...\"",
+          "title": {
+            "key": "settings.agentPane.display.liveLineTokens",
+            "text": "Tokens on the Working Line"
+          },
+          "help": {
+            "key": "settings.agentPane.display.liveLineTokens.help",
+            "text": "Show how many tokens a running turn has written so far, after its time."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.choice.agentChatLiveLineTokensOff",
+                "text": "Off"
+              }
+            },
+            {
+              "value": "total",
+              "title": {
+                "key": "settings.choice.agentChatLiveLineTokensTotal",
+                "text": "One count"
+              }
+            },
+            {
+              "value": "split",
+              "title": {
+                "key": "settings.choice.agentChatLiveLineTokensSplit",
+                "text": "Out and in"
+              }
+            }
+          ],
+          "default": "off",
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "status",
+            "working",
+            "live",
+            "tokens",
+            "usage",
+            "count",
+            "output"
+          ]
+        },
+        {
           "key": "agentPane.display.statusVerbs.custom",
           "name": "statusVerbsCustom",
           "title": {
@@ -1586,6 +1920,57 @@
             "custom",
             "comma",
             "thinking"
+          ]
+        },
+        {
+          "key": "agentPane.display.streaming",
+          "note": "How an agent reply's text shows while it streams (webviews conversation/streamingStyle.ts). Words is today's whole-word reveal with its newest words fading in; Lines ends the reveal at a whole line; Instant shows text as it arrives with no fade, as Reduce Motion does. A theme or profile file may set it.",
+          "title": {
+            "key": "settings.agentPane.display.streaming",
+            "text": "Reply Streaming"
+          },
+          "help": {
+            "key": "settings.agentPane.display.streaming.help",
+            "text": "How an agent's reply text appears as it arrives."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "words",
+              "title": {
+                "key": "settings.choice.streamingWords",
+                "text": "Word by Word"
+              }
+            },
+            {
+              "value": "lines",
+              "title": {
+                "key": "settings.choice.streamingLines",
+                "text": "Line by Line"
+              }
+            },
+            {
+              "value": "instant",
+              "title": {
+                "key": "settings.choice.streamingInstant",
+                "text": "Instant"
+              }
+            }
+          ],
+          "default": "words",
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "streaming",
+            "reveal",
+            "fade",
+            "words",
+            "lines",
+            "instant",
+            "animation",
+            "typing"
           ]
         },
         {
@@ -1698,6 +2083,38 @@
             "width",
             "animation",
             "claude"
+          ]
+        },
+        {
+          "key": "agentPane.display.thinking.shimmerSteps",
+          "name": "thinkingShimmerSteps",
+          "note": "Default off: 0 keeps today's eased continuous band. A look sets it to step the band in that many even jumps a pass, as its reference app does.",
+          "title": {
+            "key": "settings.agentPane.display.thinking.shimmerSteps",
+            "text": "Shimmer Steps"
+          },
+          "help": {
+            "key": "settings.agentPane.display.thinking.shimmerSteps.help",
+            "text": "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly."
+          },
+          "kind": "number",
+          "range": {
+            "min": 0,
+            "max": 120,
+            "step": 1,
+            "unit": "count",
+            "placeholder": 0
+          },
+          "default": 0,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "thinking",
+            "shimmer",
+            "steps",
+            "animation"
           ]
         },
         {
@@ -1964,6 +2381,103 @@
           ]
         },
         {
+          "key": "agentPane.display.ownHarnessUpdatesOnly",
+          "note": "Whether the model menus' update footer (webviews harnessUpdateList.ts, HarnessUpdates.tsx) offers only the chat's own agent CLI. Off, the default: every outdated agent CLI on this Mac (Leo 2026-11-12, ask-3fdf0982ec). On: the chat's own update alone, as a one-agent app's model menu (customize-app-profiles: the Claude Code app lists no Codex update in a Claude chat). A look turns it on.",
+          "title": {
+            "key": "settings.agentPane.display.ownHarnessUpdatesOnly",
+            "text": "Only This Chat's Agent Updates"
+          },
+          "help": {
+            "key": "settings.agentPane.display.ownHarnessUpdatesOnly.help",
+            "text": "The model menu offers an update for this chat's agent only, not for every agent on this Mac."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "agent",
+            "chat",
+            "model",
+            "picker",
+            "menu",
+            "update",
+            "updates",
+            "harness",
+            "codex",
+            "claude"
+          ]
+        },
+        {
+          "key": "agentPane.display.modelMenu.searchField",
+          "note": "When the compact model menu (Model Picker Style menu, webviews QuickModelMenu.tsx searchField) shows its search field. always, the default: on top from the moment it opens. typed: only once a key is typed, so the menu opens as a plain model list with a check on the current one (customize-app-profiles, the codex-app reference's model menu). long: when the list holds more than 8 models, or once typed. Typing filters in place either way. A look sets it.",
+          "title": {
+            "key": "settings.agentPane.display.modelMenu.searchField",
+            "text": "Model Menu Search Field"
+          },
+          "help": {
+            "key": "settings.agentPane.display.modelMenu.searchField.help",
+            "text": "When the compact model menu shows its search field. Typing a model's name filters the list whichever you pick."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "always",
+              "title": {
+                "key": "settings.choice.always",
+                "text": "Always"
+              }
+            },
+            {
+              "value": "typed",
+              "title": {
+                "key": "settings.choice.typed",
+                "text": "When Typing"
+              }
+            },
+            {
+              "value": "long",
+              "title": {
+                "key": "settings.choice.long",
+                "text": "Long Lists"
+              }
+            }
+          ],
+          "default": "always",
+          "keywords": [
+            "agent",
+            "chat",
+            "model",
+            "picker",
+            "menu",
+            "search",
+            "filter",
+            "codex"
+          ]
+        },
+        {
+          "key": "agentPane.display.modelMenu.accountRow",
+          "note": "Whether the compact model menu (webviews QuickModelMenu.tsx, ComposerPickers.tsx quickAccount) draws its Account row, which switches the chat's account route. On, the default. Off: the menu lists models, Effort and Fast mode only, as the codex-app reference's model menu does; accounts stay in the sidebar's account menu and Settings > Accounts. A look turns it off.",
+          "title": {
+            "key": "settings.agentPane.display.modelMenu.accountRow",
+            "text": "Account Row in Model Menu"
+          },
+          "help": {
+            "key": "settings.agentPane.display.modelMenu.accountRow.help",
+            "text": "The compact model menu offers the chat's account. Off, switch accounts from the sidebar's account menu or Settings."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "agent",
+            "chat",
+            "model",
+            "picker",
+            "menu",
+            "account",
+            "route",
+            "codex"
+          ]
+        },
+        {
           "key": "agentPane.display.queueing",
           "note": "Whether a prompt sent while a turn runs waits in the queue (webviews queueing.ts; Leo, 2026-10-21, after ChatGPT's and Codex's \"Turn off queueing\"). A queued row's menu and the composer's button row write it; the agent pages' storage ends with the launch, so the pick lives here.",
           "title": {
@@ -2188,6 +2702,26 @@
             "shell"
           ],
           "page_hidden": "a list of preset names and rule objects, edited in cmux-next.json"
+        },
+        {
+          "key": "experiments.chat_render_pipeline",
+          "name": "chatRenderPipeline",
+          "title": {
+            "key": "settings.experiments.chat_render_pipeline",
+            "text": "Chat Render Pipeline"
+          },
+          "help": {
+            "key": "settings.experiments.chat_render_pipeline.help",
+            "text": "Skip rendering offscreen rows from completed turns while keeping their place in the chat."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiment",
+            "chat",
+            "render",
+            "scroll"
+          ]
         },
         {
           "key": "agentPane.display.layout.messages",

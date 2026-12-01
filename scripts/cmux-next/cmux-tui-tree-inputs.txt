@@ -39,6 +39,11 @@ tree scripts/ci/macos-stubs
 # tree, never reuse one built with the old profile (cmux#42622 had to touch
 # cargo-groups.sh to move the key; handbook reuse-key-leaves-out-an-input).
 blob .github/workflows/cmux-tui-build-package.yml
+# The root .cargo/config.toml carries target rustflags every cmux-tui build reads
+# (the Apple targets' compact unwind, cmux#65040: -7.5 MB of bin/cmux). A
+# flag-only change must build a new tree: 2ac7cc56 kept its parent's key, so
+# the NIGHTLY kept the old binary until the next Rust change moved it.
+blob .cargo/config.toml
 # What each cmux-tui-artifacts.yml build call builds (lto, target_set,
 # artifact_prefix, the Windows legs) is read from this file, not written in
 # that workflow, which is not an input: a publishing-only edit there must not
@@ -60,8 +65,10 @@ tree workers/cmux-vm/cli
 # 2026-10-08). scripts/ci/check_cmux_tui_tree_inputs.py fails when a crate
 # embeds a file this list does not cover and prints the line to add. A blob a
 # revision lacks is left out of its key.
+blob Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h
 blob Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
 tree Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d
+blob Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h
 blob Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json
 blob Resources/cmux-cli-path/fish/vendor_conf.d/cmux-cli-path.fish
 blob Resources/cmux-cli-path/zsh/.zshenv
@@ -86,13 +93,19 @@ blob schemas/theme/slots.json
 blob Resources/theme-files/charcoal.json
 blob Resources/theme-files/classic-desktop.json
 blob Resources/theme-files/claude-desktop.json
+blob Resources/theme-files/earthly-delights.json
+blob Resources/theme-files/frutiger-aero-2027.json
 blob Resources/theme-files/harbor.json
 blob Resources/theme-files/lily-pond.json
 blob Resources/theme-files/meadow.json
 blob Resources/theme-files/miku.json
 blob Resources/theme-files/minimal-sessions.json
 blob Resources/theme-files/moss.json
+blob Resources/theme-files/one-bit.json
 blob Resources/theme-files/phosphor.json
+blob Resources/theme-files/sakura.json
+blob Resources/theme-files/sakura-yoru.json
+blob Resources/theme-files/sumi.json
 blob Resources/theme-files/teal.json
 # cmux-config checks a theme file's `slots` against the shipped slots
 # (theme_file::slots, theme.slots.resolve).
@@ -100,6 +113,7 @@ blob schemas/theme/slots.json
 # cmux-config embeds the shipped sidebar looks (sidebar_look::shipped).
 blob Resources/sidebar-looks/claude.json
 blob Resources/sidebar-looks/codex.json
+blob Resources/sidebar-looks/rex.json
 blob Resources/sidebar-looks/studio.json
 blob schemas/chief-home/vectors.json
 blob schemas/defaults/cmux-next.json
@@ -128,6 +142,7 @@ blob schemas/terminal-sizing/fixtures.json
 blob schemas/settings/retired-keys.json
 blob schemas/settings/source/updates.json
 blob schemas/settings/source/agent-cache.json
+blob schemas/settings/source/agent-settle.json
 blob schemas/settings/source/agent-retry.json
 blob schemas/settings/source/mcp-servers.json
 blob schemas/settings/source/subsessions.json
@@ -165,6 +180,9 @@ blob skills/cmux-customization/references/local-app-views.md
 blob skills/cmux-customization/references/viewer-types.md
 blob skills/cmux/SKILL.md
 blob skills/cmux-ui-preview/SKILL.md
+# cmux customize docs and prompts embed the extension recipes and the copy-paste prompts.
+tree skills/cmux-extension-author
+blob schemas/motion-scale/motion-scale.json
 # cmux-customize-recipes embeds the recipes guide and the widget templates it installs.
 blob docs/cmux-next/customize-recipes.md
 blob skills/cmux-customization/templates/clock-weather/cmux-app.json
@@ -216,3 +234,11 @@ blob examples/looks/leader/keybindings.json
 blob examples/looks/review-desk/cmux-setup.json
 blob examples/looks/review-desk/keybindings.json
 blob examples/looks/workspace-tabs/cmux-setup.json
+# cmux-config embeds the MDM examples and reference (docs/mdm) it checks managed settings against.
+blob docs/mdm/cmux-example.mobileconfig
+blob docs/mdm/com.manaflow.cmux.intune.plist
+blob docs/mdm/com.manaflow.cmux.json
+blob docs/mdm/com.manaflow.cmux.plist
+blob docs/mdm/managed-preferences.md
+# cmux-rd-core's screen_kit FFI test reads the CmuxScreenKit C header (#57716).
+blob Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h

@@ -100,11 +100,16 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         self.state = state
         self.services = services
         let sidebar = SidebarBridge(services: services, state: state)
-        self.sidebar = sidebar
-        SidebarProfileControl(services: services, state: state).install(model: sidebar.model, sidebar: sidebar.container.sidebarView)
-        // The footer's Search button runs the one palette.open path (plans/cmux-next/sidebar-search.md).
+        self.sidebar = sidebar; DebugTimings.markLaunch("window.sidebar_bridge_made") // startup-tti: window.make_start to window.sidebar_made split
+        SidebarProfileControl(services: services, state: state).install(model: sidebar.model, sidebar: sidebar.container.sidebarView); DebugTimings.markLaunch("window.profile_control_made")
+        // The footer's Search button opens the Command Palette (Lawrence 2026-11-23: "we need some mechanism to
+        // educate user about cmd shift p"): the press runs the same action as the shortcut, and the tooltip
+        // shows its bound key (plans/cmux-next/sidebar-search.md).
         sidebar.container.sidebarView.onSearch = { [weak registry = services.registry] _ in
-            _ = registry?.perform("palette.open", invocation: ActionInvocation(arguments: ["scope": .string("search")], origin: .user))
+            _ = registry?.perform("commandPalette", invocation: ActionInvocation(origin: .user))
+        }
+        sidebar.container.sidebarView.followSearchShortcut { [registry = services.registry] in
+            registry.shortcutDisplay(for: "commandPalette")
         }
         DebugTimings.markLaunch("window.sidebar_made"); root = WindowRootView(sidebar: sidebar.container, activeLook: services.activeLook) // startup-tti sub-marks
         services.wallpaperBadge.add(root.backdropView) // a live wallpaper's badge shows the signed-in account
@@ -319,7 +324,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
             controller.unpark()
         } else {
             kept?.teardown()
-            controller = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state)
+            controller = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state); controller.layoutView.holdAttention() // cold: its rings wait too (cmux#59901)
         }
         content = controller
         // Panes pan and spring per display frame: shortcut chips over them follow.
@@ -330,7 +335,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         DebugWorkspaceSwitch.mark(self, "content")
         sidebar.sameTurn.syncNow(rows: sidebar.sameTurn.listsAnotherSpace(than: state.profileID.rawValue) || ((controller !== kept || controller === reserved) && !sidebar.model.lists(SidebarWorkspaceID(workspace.id))))
         DebugWorkspaceSwitch.mark(self, "sidebar")
-        root.show(controller.contentView)
+        root.show(controller.contentView); controller.layoutView.releaseHeldAttention { [hold = root.paintHold, view = controller.contentView] release in hold.kept.map { $0 !== view && hold.afterHold(of: $0, release) } ?? false } // never on the kept workspace
         DebugWorkspaceSwitch.mark(self, "root")
         arrangeOnScreen() // with `sidebar.multiView`, the workspaces shown beside it
         // The workspace's theme first, so the chrome repaints once: only the room's own views (sidebar,
@@ -371,7 +376,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     // MARK: NSWindowDelegate
 
     func windowDidBecomeKey(_ notification: Notification) {
-        services.windows.didActivate(self)
+        DebugTimings.markLaunch("window.present.did_become_key_start"); defer { DebugTimings.markLaunch("window.present.did_become_key_done") }; services.windows.didActivate(self) // startup-tti split (first only)
         services.hoverCards.windowOrderChanged() // this window came front: the card's cached top window may be under it
         reservedContent.fill { [weak self] in self?.services.windows.controllers.map(\.reservedContent) ?? [] } // follows the key main window
         let snapshots = services.sidebarSnapshots, id = state.id
@@ -503,6 +508,21 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     override var isZoomed: Bool { zoomState.isZoomingIn ?? super.isZoomed }
     func windowZoomFinished(_ generation: Int) { zoomState.end(generation) }
 
+    /// Setting the window's minimum also sets the full-screen tile sizes AppKit asks for, so it never measures for them.
+    /// Unset, AppKit derives both (one cache) from the content's Auto Layout constraints after each change of the
+    /// window's views (`_doUpdateTilingConstraintsImmediately`, a run loop observer in the background or full screen),
+    /// walking every view in the window: about 3 ms of the main thread after each new tab, workspace or pane in a fleet
+    /// sample (CMUX NEXT Stable perf gate, 2026-11-27). Answering only the minimum moves that walk to the maximum's getter.
+    /// The tile minimum is the window's own (`minSize`); the content's constraints ask less at shipping settings (the
+    /// widest sidebar, 360 pt at 125%, is about 470 pt). The maximum is AppKit's own answer, read once here: set at init,
+    /// before the content, that is its unconstrained maximum.
+    override var minSize: NSSize {
+        didSet {
+            minFullScreenContentSize = contentRect(forFrameRect: NSRect(origin: .zero, size: minSize)).size
+            maxFullScreenContentSize = super.maxFullScreenContentSize
+        }
+    }
+
     /// Every frame stays on the test screen in an agent screenshot launch, whichever path sets it
     /// (`WindowPlacement.containedOnTestScreen`), and is kept as given with no display (`constrainsToScreen`).
     override func setFrame(_ frameRect: NSRect, display flag: Bool) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) }
@@ -555,7 +575,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         #endif
         let layouts = LayoutPassGuard.shared.viewLayoutCalls // AppKit runs this pass before every display (each key): one that laid out no view moved no traffic light
         overlayLayer.windowWillLayout()
-        super.layoutIfNeeded()
+        DebugTimings.markLaunch("window.present.layout_start"); LayoutPassGuard.shared.timingFirstPass { super.layoutIfNeeded() }; DebugTimings.markLaunch("window.present.layout_done") // startup-tti: the first layout pass (markLaunch keeps the first only), its view classes timed once (LayoutPassGuard.onFirstPass)
         // The outermost pass only, and before the overlay layer's own after-pass work, so an occluder change it causes joins that work.
         if overlayLayer.layoutDepth == 1 {
             (contentView as? WindowRootView)?.windowDidLayout(placesTrafficLights: !LayoutPassGuard.shared.isInstalled || LayoutPassGuard.shared.viewLayoutCalls != layouts)
@@ -601,7 +621,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let gate = ResponderMoveGate(window: self, log: focusLog, inInputEvent: (NSApp as? CmuxApplication)?.isHandlingSendEvent() == true, focusModelApplies: focus?.isApplying == true, route: routeInFlight)
         if gate.refuses(responder, or: { if let controller = windowController as? WindowController, AgentPaneView.refusesSelfFocus(responder, inInputEvent: gate.inInputEvent, focusModelApplies: controller.focus.isApplying, focusedPane: { controller.focus.currentState().pane }, pane: { if case .content(let pane) = FocusResponderClassifier.classify($0, in: controller) { pane } else { nil } }) { true } else { false } }) { return false }
-        let accepted = holdingResponderReports { () -> Bool in let moved = BenchSpans.measure("window.makeFirstResponder") { super.makeFirstResponder(responder) }; editTeardown.pending = editTeardown.pending || moved; return moved }
+        let accepted = holdingResponderReports { () -> Bool in DebugTimings.markLaunch("window.present.first_responder_start"); let moved = BenchSpans.measure("window.makeFirstResponder") { super.makeFirstResponder(responder) }; DebugTimings.markLaunch("window.present.first_responder_done"); editTeardown.pending = editTeardown.pending || moved; return moved }
         if accepted { cursorRectHold?.firstResponderDidChange(in: self); (windowController as? WindowController)?.chiefPanelView?.firstResponderDidChange(); gate.moved(to: firstResponder) }
         return accepted
     }

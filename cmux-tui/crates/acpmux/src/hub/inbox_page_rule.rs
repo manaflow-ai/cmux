@@ -138,7 +138,7 @@ impl Hub {
         let sender = crate::prompt_provenance::sender_record(Some(provenance), None, None);
         let fresh = {
             let mut inbox = session.inbox();
-            if session.meta().status == SessionStatus::Closed {
+            if session.read_meta(|m| m.status) == SessionStatus::Closed {
                 return false;
             }
             let known = inbox.items.iter().any(|i| i.prompt_id == prompt_id)
@@ -156,12 +156,17 @@ impl Hub {
                     from: from.to_owned(),
                     from_session: None,
                     asker: None,
-                    sender: sender.clone(),
+                    sender: sender.clone().into(),
                     class: PromptClass::Result,
                     report: false,
                     waited: false,
+                    gather: false,
+                    supersede: None,
+                    watch_due: false,
                     at: now_ms(),
-                    within: None,
+                    // Every exit-0 task end waits seconds (`bg_notify.rs` `end_hold`), a
+                    // coordinator's and an orphan's too; longer only in a loop.
+                    within: crate::prompt_provenance::within(Some(provenance)),
                     text: text.to_owned(),
                     details: None,
                     fire: false,

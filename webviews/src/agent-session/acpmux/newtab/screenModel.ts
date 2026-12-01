@@ -1,6 +1,5 @@
-// The new tab screen's pure state (variant B, plans/cmux-next/new-tab.md sections 3-4): the
-// rows under the field for the typed text, the `!` conversion and the chat cards. No React, no
-// host: NewTabScreen renders what these return.
+// The new tab screen's pure state (variant B, plans/cmux-next/new-tab.md sections 3-4): field
+// rows for the typed text, the `!` conversion and chat cards. No React, no host.
 import { withoutInlineTokens } from "../attachments";
 import type { AcpmuxSnapshot } from "../model";
 import { ageLabel, recentSessions } from "../newTabModel";
@@ -29,9 +28,8 @@ import { type FolderListing, launchRows, type LaunchAgent, type LaunchRow } from
 
 export type ScreenAgent = { id: string; name: string };
 
-/// A row in the field's popover. The omnibar (Leo 2026-10-12, over cx-e2aa's addresses-only rows):
-/// URL completions from visited pages and top sites, the open tabs and workspaces that match,
-/// "Search the web for …" and "Ask <agent>". The top row is Return's.
+/// A row in the field's popover (omnibar, Leo 2026-10-12, over cx-e2aa's addresses-only rows): URL
+/// completions, matching tabs and workspaces, "Search the web for …", "Ask <agent>". The top row is Return's.
 export type ScreenRow =
   /// Search the web for `text` (the browser's search engine).
   | { type: "search"; text: string }
@@ -62,9 +60,8 @@ export type ScreenRow =
   /// session id, `claude --resume <id>`. It runs `/resume <ref>`, the chat composer's command.
   | { type: "resume"; ref: string };
 
-/// The omnibar's agent sources: the folders and agents to start, and the disk's answer for a typed
-/// path (``FolderListing``). All optional: without them the rows are as before. No chats: the
-/// field starts things, the sidebar and All chats find chats (Lucas 2026-11-18).
+/// The omnibar's optional agent sources: folders and agents to start, and the disk's answer for a
+/// typed path (``FolderListing``). No chats: the sidebar and All chats find them (Lucas 2026-11-18).
 export type ScreenAgentSources = {
   translate?: NewTabTranslate;
   create?: readonly ("terminal" | "browser" | "chat")[];
@@ -97,15 +94,25 @@ export function rowSection(row: ScreenRow): ScreenSection {
   }
 }
 
-/// The web search row searches the draft's words, as `words` reads them: never an attachment's
-/// token, whose id is no text the person wrote, which a pasted image's search row showed and
-/// searched for (#41016). A draft of attachments alone searches nothing.
+/// The web search row searches the draft's words as `words` reads them, never an attachment's token
+/// (#41016). A draft of attachments alone searches nothing.
 export function searchWords(rows: readonly ScreenRow[], words: (text: string) => string): ScreenRow[] {
   return rows.flatMap((row): ScreenRow[] => {
     if (row.type !== "search") return [row];
     const text = words(row.text).trim();
     return text ? [{ ...row, text }] : [];
   });
+}
+
+/// Rows for a draft with staged files: Ask rows only (Lucas 2026-11-26); a file goes to an agent.
+export function attachedRows(rows: readonly ScreenRow[]): ScreenRow[] {
+  return rows.filter((row) => row.type === "ask");
+}
+
+/// Rows for a draft using a skill or command: Ask rows (Lucas 2026-11-26) and the chat `/resume <ref>`
+/// names. The draft is for an agent, so no file, address, search, tab or shell rows.
+export function commandRows(rows: readonly ScreenRow[]): ScreenRow[] {
+  return rows.filter((row) => row.type === "ask" || row.type === "resume");
 }
 
 /// The agent the Ask row names.
@@ -117,25 +124,24 @@ export const MAX_MATCH_ROWS = 4;
 export const MAX_SUGGESTIONS = 8;
 /// Addresses that complete the typed word ("reddit" to reddit.com).
 export const MAX_COMPLETIONS = 3;
-/// The shortest word an address completes: "go" or "no" stays a prompt, not google.com or notion.so.
+/// Shortest word an address completes: "go" or "no" stays a prompt.
 const MIN_COMPLETION_LENGTH = 3;
-/// Agent starts listed for text that names no agent (a path, a folder's name): the best two; named
-/// ("codex cmux") they lead, up to launchRows' own cap.
+/// Agent starts for text naming no agent (a path, a folder): the best two; named ("codex cmux")
+/// they lead, up to launchRows' cap.
 export const MAX_UNNAMED_LAUNCH_ROWS = 2;
 /// Commands palette actions shown under the matches.
 export const MAX_ACTION_ROWS = 3;
 /// Chat cards under the field.
 export const CHAT_CARD_COUNT = 3;
 
-/// The catalog's agents in its order, the remembered one first.
+/// The catalog's agents in order, the remembered one first.
 export function orderedAgents(agents: readonly ScreenAgent[], lastAgent?: string): ScreenAgent[] {
   const remembered = agents.find((agent) => agent.id === lastAgent);
   const rest = agents.filter((agent) => agent !== remembered);
   return remembered ? [remembered, ...rest] : rest;
 }
 
-/// The agent a prompt goes to before the user picks one: the remembered one, else the first
-/// installed.
+/// The agent a prompt goes to before the user picks: the remembered one, else the first installed.
 export function defaultHarness(agents: readonly ScreenAgent[], lastAgent?: string): string | undefined {
   return orderedAgents(agents, lastAgent)[0]?.id;
 }
@@ -145,7 +151,7 @@ export const MINIMAL_MATCH_ROWS = 3;
 /// Shorter text matches a name only at its start or a word's ("ff" is not "diffviewer").
 const SUBSTRING_MATCH_LENGTH = 3;
 
-/// Suggestions for the typed text, including creation commands only when their names match.
+/// Suggestions for the typed text; creation commands only when their names match.
 export function screenRows(
   text: string,
   context: {
@@ -158,9 +164,8 @@ export function screenRows(
   return withProfileRows(navigationRows(text, context), text, context);
 }
 
-/// A typed web address gets Open in Profile… (with more than one profile to pick from) and Open in
-/// New Profile right under the row that opens it, when the host names its profiles. A local file,
-/// a search or a prompt has no browser profile to pick.
+/// A typed web address gets Open in Profile… (with several profiles) and Open in New Profile under
+/// its open row, when the host names profiles. Files, searches and prompts get none.
 function withProfileRows(rows: ScreenRow[], text: string, context: { omnibar: OmnibarContext; home?: string }) {
   const profiles = context.omnibar.profiles;
   if (!profiles || !rows.length) return rows;
@@ -169,7 +174,7 @@ function withProfileRows(rows: ScreenRow[], text: string, context: { omnibar: Om
   if (intent.kind !== "url" || !/^https?:/i.test(intent.url)) return rows;
   const url = intent.url;
   const address = canonicalAddress(url);
-  // Under the address's own row: its open row, or the open tab that shows that page.
+  // Under the address's own row: its open row, or the open tab showing that page.
   const at = rows.findIndex(
     (row) => (row.type === "open" && row.url === url) || (row.type === "tab" && row.url === address),
   );
@@ -181,10 +186,9 @@ function withProfileRows(rows: ScreenRow[], text: string, context: { omnibar: Om
   return [...rows.slice(0, after), ...extra, ...rows.slice(after)];
 }
 
-/// The profile search's rows for `query` (Open in Profile…): every profile whose name matches, best
-/// first (a prefix, then a word start, then letters inside a word or in order: "pnl" finds
-/// "Personal"), the profiles' own order breaking ties; the empty search lists them all. Last, a new
-/// profile for `url`: named `query` when no profile has that name, else the host's default name.
+/// Rows for `query` (Open in Profile…): profiles whose name matches, best first (prefix, word start,
+/// inside or in-order letters: "pnl" finds "Personal"), ties in the profiles' order; empty lists all.
+/// Last, a new profile for `url`: named `query` if unused, else the host's default name.
 export function profileRows(query: string, url: string, profiles: readonly OmnibarProfile[]): ScreenRow[] {
   const needle = query.trim();
   const matched = profiles
@@ -203,8 +207,8 @@ export function profileRows(query: string, url: string, profiles: readonly Omnib
   return [...matched, { type: "newProfile", url, ...(needle && !taken ? { name: needle } : {}) }];
 }
 
-/// How well `needle` names a profile called `name`: the omnibar's match (3 a prefix, 2 a word start,
-/// 1 inside a word), else 0.5 for its letters in order ("wrk" for "Work"), else 0.
+/// How well `needle` names profile `name`: 3 prefix, 2 word start, 1 inside a word, 0.5 letters in
+/// order ("wrk" for "Work"), else 0.
 function profileScore(needle: string, name: string): number {
   const score = matchScore(needle, name);
   if (score > 0) return score;
@@ -218,9 +222,8 @@ function profileScore(needle: string, name: string): number {
   return 0.5;
 }
 
-/// An address with its port still to come (`localhost:`, `example.com:`): the address it was a key
-/// ago, so its row stays put while the port is typed instead of leaving for one key and coming
-/// back (the rows under it jumped 28 px down, up and down again; agent-pane.new-tab#create-strip-narrow).
+/// An address with its port still to come (`localhost:`): keeps the row it had a key ago so rows
+/// don't jump while the port is typed (28 px down, up, down; agent-pane.new-tab#create-strip-narrow).
 function typingPort(text: string, home?: string): { kind: "url"; url: string } | undefined {
   const trimmed = text.trim();
   if (!trimmed.endsWith(":") || trimmed.endsWith("::")) return undefined;
@@ -234,17 +237,17 @@ function navigationRows(
 ): ScreenRow[] {
   const intent =
     typingPort(text, context.home) ?? classifyNewTabInput(text, context.home ? { home: context.home } : {});
-  // A pairing link offers nothing: no search, no Ask, no address, no create row (they carry the text).
+  // A pairing link offers nothing: no search, Ask, address or create row.
   if (intent.kind === "none" || intent.kind === "terminal" || intent.kind === "refused") return [];
   // A chat to resume leads (user 2026-11-20: "resuming claude sessions needs to 'just work'"). Typed
-  // as `/resume <ref>` it is the one row: Ask would run the same command, and it is no web search.
+  // as `/resume <ref>` it is the one row: Ask would run the same command.
   const resumeRef = resumeReference(text);
   const resume: ScreenRow[] = resumeRef ? [{ type: "resume", ref: resumeRef }] : [];
   if (resume.length && text.trim().startsWith("/")) return resume;
   return [...resume, ...typedRows(text, intent, context)].slice(0, resume.length ? MAX_SUGGESTIONS : undefined);
 }
 
-/// The rows for typed text that is not only a chat to resume.
+/// Rows for typed text that is not only a chat to resume.
 function typedRows(
   text: string,
   intent: Exclude<NewTabIntent, { kind: "none" | "terminal" | "refused" }>,
@@ -253,10 +256,10 @@ function typedRows(
   const order = context.order ?? DEFAULT_SUGGESTION_ORDER;
   const query = text.trim();
   const ask: ScreenRow[] = context.ask ? [{ type: "ask", text: query, ...context.ask }] : [];
-  // Many lines are a prompt (Lucas 2026-11-17): Ask alone, no matches, starts, search or actions.
+  // Many lines are a prompt (Lucas 2026-11-17): Ask alone.
   if (intent.kind === "prompt" && isMultiline(query)) return ask;
   // A shell command gets a Run row: first when it reads as one (`ls`, `git status`), second when
-  // it may be words too (`open the settings`), after an agent's starts for its bare name (`claude`).
+  // it may be words (`open the settings`), after an agent's starts for its bare name (`claude`).
   const likeness =
     intent.kind === "prompt"
       ? commandLikeness(query, {
@@ -295,23 +298,20 @@ function typedRows(
   const open: ScreenRow[] = intent.kind === "url" ? [{ type: "open", url: intent.url, text: query }] : [];
   const completed = completions(query, context.omnibar);
   const found = suggestions([...open, ...completed, ...matches(query, context.omnibar)], context.omnibar);
-  // What leads above Ask: the address, the page a site's whole name or a host-like word completes
+  // Leads above Ask: the address, the page a site's whole name or host-like word completes
   // ("reddit", "reddit.c"; "reddi" or "app" ask), or a tab or workspace named exactly that.
   const addressTop = open.length > 0 || namesSite(query, completed[0]);
   const top = addressTop ? found[0] : exactMatch(query, found, context.omnibar);
   const rest = found.filter((row) => row !== top);
   const cap = order === "minimal" ? MINIMAL_MATCH_ROWS : MAX_MATCH_ROWS;
-  // The open tabs and workspaces, then the agents to start, then the visited pages:
-  // each section ranked inside itself (`ranked` keeps tabs, workspaces, pages in that order).
-  // An agent named with a folder ("codex ~/fun/cmux") leads: what Return starts. Never over an
-  // address or an exact name ("claude" completing to claude.ai, a workspace named "codex"): those
-  // keep Return and the starts list under them.
+  // Open tabs and workspaces, then agent starts, then visited pages, each ranked inside itself.
+  // An agent named with a folder ("codex ~/fun/cmux") leads, but never over an address or exact name
+  // ("claude" completing to claude.ai, a workspace named "codex").
   const agentFound = agentRows(query, context);
   const agent = top && agentFound.named ? { ...agentFound, named: false } : agentFound;
   const named = agent.named ? agent.launch : [];
-  // What Return takes and what follows it, before the sections: a sure command first, then the
-  // named starts, then the lead (an address or exact name, Ask; the web search with no agent). An
-  // agent's folder start and a tab or workspace named exactly the text keep Return over Run.
+  // Order before the sections: a sure command, named starts, then the lead (address or exact name,
+  // Ask; web search with no agent). An agent's folder start and an exact tab or workspace keep Return over Run.
   const searchLeads = !ask.length && !top;
   const lead = searchLeads
     ? search
@@ -328,9 +328,8 @@ function typedRows(
     : named.length
       ? [...named, ...run, ...lead]
       : [...lead.slice(0, 1), ...run, ...lead.slice(1)];
-  // The rows under the head share what is left of MAX_SUGGESTIONS (the web search counts): one row
-  // per section in turn, so each section the text finds keeps a row and no section's many push the
-  // others out; each keeps its own order. The tabs, workspaces and pages keep their cap together.
+  // The rows below share what is left of MAX_SUGGESTIONS (search counts): one per section in turn so
+  // no section pushes out the others, each in its own order. Tabs, workspaces and pages share one cap.
   const kept = ranked(rest, context.omnibar.uses).slice(0, cap);
   const below = share(
     [
@@ -340,11 +339,11 @@ function typedRows(
     ],
     MAX_SUGGESTIONS - head.length - search.length,
   );
-  // No agent to ask: a question or a word is searched, an address still opens first.
+  // No agent to ask: a question or word is searched; an address still opens first.
   return [...head, ...below, ...actions, ...(searchLeads ? [] : search)];
 }
 
-/// Up to `room` rows from `sections`, taken one per section in turn, listed section by section.
+/// Up to `room` rows from `sections`, one per section in turn, listed section by section.
 function share(sections: readonly (readonly ScreenRow[])[], room: number): ScreenRow[] {
   const counts = sections.map(() => 0);
   for (let taken = 0, more = true; more && taken < room;) {
@@ -359,8 +358,7 @@ function share(sections: readonly (readonly ScreenRow[])[], room: number): Scree
   return sections.flatMap((rows, index) => rows.slice(0, counts[index]));
 }
 
-/// The agent starts the text names (launchRows.ts); `named` when the text named an agent, so its
-/// starts lead.
+/// The agent starts the text names (launchRows.ts); `named` when it named an agent, so they lead.
 function agentRows(
   query: string,
   context: ScreenAgentSources & { home?: string },
@@ -376,15 +374,14 @@ function agentRows(
   return { launch: launch.rows, named: launch.named && launch.rows.length > 0 };
 }
 
-/// The Commands palette actions the text names, best match first (the palette's order breaks
-/// ties): a title or keyword starting with it, or for 3+ characters containing it.
+/// Commands palette actions the text names, best first (palette order breaks ties): a title or
+/// keyword starting with it, or for 3+ characters containing it.
 export function actionRows(query: string, omnibar: OmnibarContext, limit = MAX_ACTION_ROWS): ScreenRow[] {
   const actions = omnibar.actions ?? [];
   if (!actions.length || !query) return [];
   const uses = omnibar.uses ?? {};
   const needle = query.trim().toLowerCase();
-  // Every palette action's title and keywords lowercased once per list, not on every key (2,000 of
-  // them: the keystroke's largest pass, foldedTexts).
+  // Titles and keywords lowercased once per list, not per key (2,000 actions: foldedTexts).
   const folded = foldedTexts(actions, "actions", (list) =>
     list.map((action) => [action.title, ...action.keywords].map((text) => text.toLowerCase())),
   );
@@ -415,16 +412,15 @@ export function actionRows(query: string, omnibar: OmnibarContext, limit = MAX_A
   );
 }
 
-/// Whether `query` is a site's whole first name or reads as a host, for the completion `row`.
+/// Whether `query` is a site's whole first name or reads as a host, for completion `row`.
 function namesSite(query: string, row: ScreenRow | undefined): boolean {
   if (!row || (row.type !== "open" && row.type !== "history")) return false;
   const needle = bareAddress(query.toLowerCase());
   return needle.includes(".") || canonicalAddress(row.url).toLowerCase().startsWith(`${needle}.`);
 }
 
-/// The row named exactly what was typed, any case: a workspace by its name first ("app-efficiency"),
-/// then a tab by its title as the host sent it (before the row cleaned it), then a tab in a
-/// workspace of that name (a terminal tab titled "~" lists under its workspace's name).
+/// The row named exactly what was typed, any case: a workspace name first, then a tab by its title
+/// as the host sent it, then a tab in a workspace of that name (a terminal tab titled "~").
 export function exactMatch(query: string, rows: readonly ScreenRow[], omnibar: OmnibarContext): ScreenRow | undefined {
   const needle = query.toLocaleLowerCase();
   const named = (name: string | undefined) => name?.trim().toLocaleLowerCase() === needle;
@@ -437,18 +433,16 @@ export function exactMatch(query: string, rows: readonly ScreenRow[], omnibar: O
   );
 }
 
-/// The row Return takes before Down or Ctrl-N: the top one, what the text reads as. A question
-/// with no agent to ask has the web search on top, and Return takes it.
+/// The row Return takes before Down or Ctrl-N: the top one. A question with no agent has the web
+/// search on top.
 export function defaultSelection(rows: readonly ScreenRow[]): number {
   return rows[0] ? 0 : -1;
 }
 
-/// The row Return takes for the text, the one path Return, Send and the composer's Return hint
-/// read: the highlighted row (`current`) of the shown `rows`; with the list closed, the top of
-/// `suggested` (closed suggestions still answer Return: "reddit" opens reddit.com); with no row
-/// highlighted (↑ from the top row), the top one when the text is an address, since an address is
-/// never sent as a prompt. Staged files make Return send a prompt unless the row asks or creates
-/// (navigation keeps them in the chat). Undefined: Return sends the text as a prompt.
+/// The row Return takes, the one path Return, Send and the composer's hint read: the highlighted
+/// `current` of `rows`; list closed, the top of `suggested` ("reddit" opens reddit.com); none
+/// highlighted, the top one if the text is an address. Staged files make Return send a prompt
+/// unless the row asks (``attachedRows``). Undefined: send the text as a prompt.
 export function returnRow(
   rows: readonly ScreenRow[],
   suggested: readonly ScreenRow[],
@@ -458,15 +452,14 @@ export function returnRow(
   const list = rows.length ? rows : suggested;
   const opensTop = !rows.length || (current < 0 && context.address);
   const row = opensTop ? list[defaultSelection(list)] : rows[current];
-  const takes = !!row && (context.attachments === 0 || row.type === "ask" || row.type === "create");
+  const takes = !!row && (context.attachments === 0 || row.type === "ask");
   return { row, takes };
 }
 
-/// The inline address completion accepted by Right or End. Only a top row that is an address and
-/// extends the typed prefix qualifies: an open result (the typed address or a top site) or a visited
-/// page (history, as Chrome's omnibox completes it). Prompt, search, tab and workspace rows stay
-/// explicit picks. Accepting only fills the field; Enter or Send still opens it. Keeping this pure
-/// lets the New Tab field and its tests share the same safety rule.
+/// The inline address completion accepted by Right or End. Only a top row that is an address
+/// extending the typed prefix qualifies: an open result or a visited page (as Chrome's omnibox).
+/// Other rows stay explicit picks. Accepting only fills the field. Pure, so the field and tests
+/// share the rule.
 export function inlineCompletion(text: string, rows: readonly ScreenRow[]): string | undefined {
   const query = text.trim();
   const row = rows[0];
@@ -483,20 +476,21 @@ export function inlineCompletion(text: string, rows: readonly ScreenRow[]): stri
   return completion;
 }
 
-/// Whether Return on `text` with no row is an address (it never becomes a prompt).
-export function isAddress(text: string, home?: string): boolean {
-  return classifyNewTabInput(text, home ? { home } : {}).kind === "url";
+/// Whether Return on `text` with no row is an address (never a prompt). A `/name` naming one of
+/// the agent's `commands` is a prompt (newTabIntent.ts `commands`).
+export function isAddress(text: string, home?: string, commands?: ReadonlySet<string>): boolean {
+  return classifyNewTabInput(text, { ...(home ? { home } : {}), ...(commands ? { commands } : {}) }).kind === "url";
 }
 
-/// Whether `text` is refused outright (an old pairing link): it never becomes a prompt, a search
-/// or an address, and Return hands it to the host only to show the refusal.
+/// Whether `text` is refused outright (an old pairing link): never a prompt, search or address;
+/// Return only shows the refusal.
 export function pairingLinkRefused(text: string): boolean {
   return classifyNewTabInput(text).kind === "refused";
 }
 
 function matches(query: string, omnibar: OmnibarContext): ScreenRow[] {
-  // Tabs, workspaces and pages compete for the rows (no chat, folder or command). A tab or visit
-  // still on a blank page is nowhere to go: it showed as "about:blank workspace-N".
+  // Tabs, workspaces and pages compete for rows (no chat, folder or command). A blank-page tab or
+  // visit is nowhere to go (it showed as "about:blank workspace-N").
   const navigable: OmnibarContext = {
     ...EMPTY_OMNIBAR,
     tabs: omnibar.tabs.filter((tab) => !blankPage(tab.title) && !blankPage(tab.detail)),
@@ -543,9 +537,9 @@ function bareAddress(url: string): string {
     .replace(/\/$/, "");
 }
 
-/// `reddit.com` for `https://www.reddit.com/?solution=<token>&utm_source=x#top`: what two pages
-/// compare by and what a row shows. The scheme, `www.`, the fragment, a trailing slash and the
-/// parameters that only track or carry a one-off token go; the ones that name the page stay.
+/// `reddit.com` for `https://www.reddit.com/?solution=<token>&utm_source=x#top`: what pages compare
+/// by and rows show. Scheme, `www.`, fragment, trailing slash and tracking or one-off token
+/// parameters go; parameters naming the page stay.
 export function canonicalAddress(url: string): string {
   const text = url.trim();
   let parsed: URL;
@@ -566,15 +560,13 @@ export function canonicalAddress(url: string): string {
 }
 
 /// Parameters that only track the click or carry a bot check's one-off answer (reddit's
-/// `?solution=…&js_challenge=1`). An id, a list, a query, a commit or a page token names the page:
-/// it stays.
+/// `?solution=…&js_challenge=1`). An id, list, query, commit or page token names the page: it stays.
 const NOISE_PARAMETER =
   /^(utm_\w+|fbclid|gclid|dclid|gbraid|wbraid|msclkid|yclid|twclid|igshid|mc_[ce]id|_ga|_gl|_hsenc|_hsmi|mkt_tok|ref_src|ref_url|si|spm|\w*_challenge|__cf_chl_\w+)$/i;
 /// A bot check's answer, noise only beside the check's own parameter.
 const CHALLENGE_ANSWER = /^(solution|token)$/i;
 
-/// The host a row shows for a page: `reddit.com`.
-/// A page not on the web shows its path.
+/// The host a row shows for a page: `reddit.com`; a non-web page shows its path.
 export function shortHost(address: string): string {
   if (/^file:/i.test(address.trim())) return address.trim().replace(/^file:\/\//i, "");
   return canonicalAddress(address).split(/[/?]/)[0] ?? address;
@@ -582,9 +574,8 @@ export function shortHost(address: string): string {
 
 const TITLE_SEPARATOR = /\s+[-|·—–]\s+/g;
 
-/// A page's title without its site's tagline on its front page ("Reddit - The heart of the
-/// internet" is "Reddit"; off it, "GitHub - owner/repo" names the page) or its trailing site name
-/// ("Borrowing in loops : r/rust - Reddit"): the row shows the host.
+/// A page's title minus its site's front-page tagline ("Reddit - The heart of the internet" is
+/// "Reddit"; off it, "GitHub - owner/repo" stays) or trailing site name ("… : r/rust - Reddit").
 export function cleanTitle(title: string, url: string): string {
   const labels = shortHost(url).split(":")[0]!.split(".");
   const site = labels.length > 1 ? labels[labels.length - 2] : labels[0];
@@ -601,8 +592,7 @@ export function cleanTitle(title: string, url: string): string {
   return title;
 }
 
-/// One row per page and per tab or workspace, the first one staying, where a page an open browser
-/// tab shows is that tab.
+/// One row per page and per tab or workspace, the first staying; a page an open tab shows is that tab.
 function suggestions(rows: ScreenRow[], omnibar: OmnibarContext): ScreenRow[] {
   const tabs = new Map<string, ScreenRow>();
   for (const tab of omnibar.tabs) {
@@ -634,9 +624,8 @@ function rowKeys(row: ScreenRow): string[] {
   }
 }
 
-/// Open tabs, then workspaces, then pages to open. Inside each kind, the palette's pick history
-/// (`uses`, the Commands palette's FrecencyStore): what the person picks often and lately first, then
-/// the order the rows came in.
+/// Open tabs, then workspaces, then pages. Inside each kind, the palette's pick history (`uses`,
+/// the Commands palette's FrecencyStore) first, then arrival order.
 function ranked(rows: ScreenRow[], uses: Record<string, number> = {}): ScreenRow[] {
   const rank = (row: ScreenRow) => (row.type === "tab" ? 0 : row.type === "workspace" ? 1 : 2);
   const used = (row: ScreenRow) =>
@@ -651,7 +640,7 @@ function ranked(rows: ScreenRow[], uses: Record<string, number> = {}): ScreenRow
     .map((entry) => entry.row);
 }
 
-/// A browser tab by its page (a clean title, the host); another tab by its workspace and detail.
+/// A browser tab by its page (clean title, host); another tab by its workspace and detail.
 function tabRow(tab: OmnibarContext["tabs"][number]): Extract<ScreenRow, { type: "tab" }> {
   const icon = tab.icon ? { icon: tab.icon } : {};
   if (tab.kind === "browser") {
@@ -688,9 +677,8 @@ function screenRow(row: OmnibarRow, omnibar: OmnibarContext): ScreenRow[] {
   }
 }
 
-/// `!` typed into an empty field (or over a wholly selected one, a location the page put
-/// there): shell mode, with the rest of the edit as the command typed so far. Anything else
-/// stays as typed.
+/// `!` typed into an empty field (or over a wholly selected one, a location the page put there):
+/// shell mode, the rest of the edit as the command. Anything else stays as typed.
 export function shellEntry(
   previous: string,
   next: string,
@@ -703,11 +691,11 @@ export function shellEntry(
 
 export type ChatCard = {
   sessionId: string;
-  /// A device chat from the acpmux chat index (`harness:sessionId`): opens through the host's
-  /// shared Open Chat path (`chats.open`), not as an acpmux session.
+  /// A device chat from the acpmux chat index (`harness:sessionId`): opens through the host's shared
+  /// Open Chat path (`chats.open`), not as an acpmux session.
   chatKey?: string;
   /// The harness chat's own id (a session's agent session id, a device chat key's `harness:` tail):
-  /// the same chat under either source, so a session replacing its device row is not a new row.
+  /// the same under either source, so a session replacing its device row is not a new row.
   chatId?: string;
   title: string;
   harness?: string;
@@ -715,23 +703,21 @@ export type ChatCard = {
   icon?: HarnessIconSpec;
   age: string;
   message?: string;
-  /// `failed`: its last turn failed (the chat itself is fine); `error`: it lost its agent.
+  /// `failed`: last turn failed (chat fine); `error`: it lost its agent.
   state: "idle" | "input" | "running" | "failed" | "error" | "unread";
-  /// Its log is in acpmux's cold archive: the card is drawn from the preview alone (its last
-  /// message), badged Compressed; opening it brings the log back.
+  /// Its log is in acpmux's cold archive: drawn from the preview alone, badged Compressed; opening
+  /// it restores the log.
   archived?: true;
-  /// The chats its agent started (acpmux `spawnedBy`, a device chat's `parent`), newest first:
-  /// listed under it, never on their own.
+  /// Chats its agent started (acpmux `spawnedBy`, a device chat's `parent`), newest first, listed
+  /// under it only.
   children?: ChatCard[];
 };
 
-/// The newest chats, the ones waiting on the user first; a dropped chat is an error card. acpmux's
-/// own sessions come first (they carry live state, and the name the user gave); the device chat
-/// index (the sidebar's All chats source) fills the rest, newest first, without a chat a session
-/// card shows: the same harness chat (its `harness:id` key holds the session's agent session id,
-/// Leo 2026-10-13: each lane showed twice, once by name and once by its first prompt), or the
-/// same title. With `fold` (the list layout) a chat another chat's agent started lists under that
-/// chat's card (`children`); the card grid has no room for that, so there every chat has a card.
+/// The newest chats, waiting-on-user first; a dropped chat is an error card. acpmux sessions come
+/// first (live state, user-given name); the device chat index (All chats source) fills the rest,
+/// newest first, skipping a chat a session card shows: same harness chat (`harness:id` holds the
+/// session's agent session id; Leo 2026-10-13: each lane showed twice) or same title. With `fold`
+/// (list layout) a chat another chat's agent started lists under it (`children`); the grid gives every chat a card.
 export function recentChatCards(
   sessions: AcpmuxSnapshot["sessions"],
   now = Date.now(),
@@ -742,7 +728,7 @@ export function recentChatCards(
 ): ChatCard[] {
   const live = liveChatCards(sessions, now, t, count, fold);
   const shown = new Set(live.map((card) => card.title.trim().toLowerCase()));
-  // Every session's, an archived one's too: its transcript must not come back as a device chat.
+  // Every session's, archived too: its transcript must not return as a device chat.
   const agents = new Set(
     sessions.flatMap((session) => {
       const id = normalizedSessionEntry(session as Parameters<typeof normalizedSessionEntry>[0]).agentSessionId;
@@ -770,9 +756,9 @@ export function recentChatCards(
   return cards.map((card) => withChildren(card, children));
 }
 
-/// The cards a template's page draws (`sections`): none, with no pass over the chats, on a page
-/// that lists none (Minimal, the default, and Composer). Leo 2026-11-18, on New Tab sorting every
-/// chat and carding about 2,500 child chats behind Minimal: "We literally don't even have that as
+/// The cards a template's page draws (`sections`): none, with no pass over the chats, when the page
+/// lists none (Minimal, the default, and Composer). Leo 2026-11-18, on New Tab carding about 2,500
+/// child chats behind Minimal: "We literally don't even have that as
 /// a visible option at all anymore".
 export function pageChatCards(
   sections: ScreenSections,
@@ -790,17 +776,16 @@ const NO_CHAT_CARDS: ChatCard[] = [];
 /// The stage layout's needs-you rows (NewTabScreen's suggestions card).
 export const MAX_NEEDS_YOU = 3;
 
-/// The chats waiting on the user (asking for input, or hit an error or lost their agent), newest
-/// first, picked from every chat before the cap: an older one is never hidden behind newer idle
-/// chats, as `recentChatCards`' trimmed list would hide it.
+/// Chats waiting on the user (input, error or lost agent), newest first, picked from every chat
+/// before the cap so newer idle chats never hide them (as `recentChatCards`' trimmed list would).
 export function needsYouCards(
   sessions: AcpmuxSnapshot["sessions"],
   now: number,
   t: Translate,
   count = MAX_NEEDS_YOU,
 ): ChatCard[] {
-  // One pass keeps the waiting chats (sessionCard's state, read without building a card); only
-  // those few are sorted and carded, never the whole list (greptile on #22119).
+  // One pass keeps waiting chats (sessionCard's state, without building a card); only those are
+  // sorted and carded (greptile on #22119).
   const waiting = sessions.filter((raw) => {
     const session = normalizedSessionEntry(raw as Parameters<typeof normalizedSessionEntry>[0]);
     if (session.indicator === "failed") return true;
@@ -821,7 +806,7 @@ function liveChatCards(
 }
 
 function sessionCard(session: AcpmuxSessionEntry, now: number, t: Translate): ChatCard {
-  // An archived chat's card reads its cold preview only: its last message.
+  // Archived chat card shows only its cold preview: the last message.
   const cold = session.coldArchive;
   const message = cold ? (cold.last.at(-1)?.text ?? session.preview) : session.preview;
   return {
@@ -837,11 +822,10 @@ function sessionCard(session: AcpmuxSessionEntry, now: number, t: Translate): Ch
   };
 }
 
-/// Child rows indexed once per snapshot, so each visible card does not rescan every session.
+/// Child rows indexed once per snapshot so cards don't rescan all sessions.
 type ChildCard = { parent: string; at: number; card: ChatCard };
 
-/// Only the shown cards' children (`parents`) get a card: thousands of child chats under parents
-/// past the cut cost one pass, not a card each.
+/// Builds cards only for children of shown `parents`; child chats under cut parents cost one pass.
 function indexChildren(
   sessions: AcpmuxSnapshot["sessions"],
   device: DeviceChat[],

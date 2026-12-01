@@ -180,6 +180,11 @@ REPO = "manaflow-ai/cmux"
 NEXT = "refs/heads/feat-cmux-next"
 
 
+def live_labels(labels):
+    """path_route's labels output: the pull request's live labels, comma-fenced (cmux#57329)."""
+    return "," + "".join(label + "," for label in labels)
+
+
 def route_ctx(event, ref, generated, swift, targets, daemon, tree, marker, labels=(), linux="0"):
     """path_route's own expression context: its route step, the tree probes and the marker upload.
     linux is vars.CI_GENERATED_FILES_LINUX: "0" is the Mac fallback mode the fold cases below cover."""
@@ -199,6 +204,7 @@ class GeneratedFoldTest(unittest.TestCase):
         cls.swift = cls.jobs["swift-test"]
         cls.generated = cls.jobs["generated-files"]
         cls.verdict = cls.jobs["generated-verdict"]
+        cls.fast = cls.jobs["fast-tier"]
         cls.route = cls.jobs["path_route"]
 
     def steps(self, job):
@@ -228,8 +234,17 @@ class GeneratedFoldTest(unittest.TestCase):
         # The Mac job alone also waits on its own deciders (the base-red excuse and the Linux run it falls back from).
         own = {"generated-files-base-red", "generated-files-linux"}
         shared = [job for job in self.generated["needs"] if job not in own]
-        self.assertEqual(self.daemon["needs"], shared)
-        self.assertEqual(self.swift["needs"], shared)
+        # The daemon test likewise waits on its own decider: the build-fleet step it skips behind on a pass or fail
+        # verdict (daemon-test-fleet, #67655), so the shared list is exactly the rest.
+        self.assertEqual([job for job in self.daemon["needs"] if job != "daemon-test-fleet"], shared)
+        self.assertIn("needs.daemon-test-fleet.outputs.verdict", self.daemon["if"])
+        self.assertEqual(self.builders(self.jobs["daemon-test-fleet"]), [])
+        # The Mac swift test also waits on its own decider: the build-fleet step it skips behind on a pass or fail
+        # verdict (swift-test-fleet, #67294). It runs no test build and folds no generated files, so the shared
+        # list is still exactly the rest.
+        self.assertEqual([job for job in self.swift["needs"] if job != "swift-test-fleet"], shared)
+        self.assertIn("needs.swift-test-fleet.outputs.verdict", self.swift["if"])
+        self.assertEqual(self.builders(self.jobs["swift-test-fleet"]), [])
 
     def test_every_routed_run_builds_once_for_its_generated_files(self):
         """Evaluates path_route's generated_host and the four jobs' conditions over events, routes,
@@ -276,7 +291,8 @@ class GeneratedFoldTest(unittest.TestCase):
             ctx["needs"]["daemon-test"] = {"result": "success" if runs["daemon-test"] else "skipped"}
             verdict = truthy(Expr(self.verdict["if"], ctx).value())
             # The generated-files job's condition before generated_host: its shared prerequisites.
-            gen_routed = (generated == "true" and web == "success" and current == "true"
+            # A pull request skips push-head-preflight and counts as current.
+            gen_routed = (generated == "true" and web == "success" and (current == "true" or event == "pull_request")
                           and not (event == "pull_request" and fork and not labels))
             with self.subTest(event=event, ref=ref, generated=generated, swift=swift, targets=targets, daemon=daemon,
                               tree=tree, marker=marker, web=web, current=current, fork=fork, labels=labels, host=host):
@@ -458,6 +474,8 @@ class GeneratedFoldTest(unittest.TestCase):
         for name in ("Record this pass for the same inputs", "Save the pass"):
             self.assertIn("(env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh')",
                           self.step(self.daemon, name)["if"])
+        key = self.step(self.fast, "Fingerprint this job's inputs")["run"]
+        self.assertIn('--extra "generated_base="', key)
 
     def test_the_exports_cache_accepts_a_folded_push(self):
         cache = self.jobs["swift-exports-cache"]

@@ -30,8 +30,9 @@ on:
   # 89% of them on pull requests, at a 3% miss rate (cmuxterm-hq#16094). Nor on each push to feat-cmux-next
   # (2026-11-21, the post-merge batch tier, RFD 0023 in cmuxterm-hq): the post-merge batch
   # (cmux-next-post-merge.yml, suite gallery-health) calls it with the tip once a window, when the commits
-  # since the last batch touched a path the render reads, and renders every entry with no base (as the
-  # nightly dispatch does), so a red there fails and the batch bisects it to the merge that made it. The
+  # since the last batch touched a path the render reads, and renders the entries those commits touch (the
+  # plan job), judged against the last batch's head, so a new red fails and the batch bisects it to the merge
+  # that made it; the nightly dispatch renders every entry with no base. The
   # paths list lives in that suite of .github/post-merge-batch.json: what a gallery render reads, and nothing
   # else (2026-11-05 CI audit, cmuxterm-hq plans/ci/baggage-2026-11-05.md): the webviews UI sources and the
   # gallery's own build, the files outside webviews/ they import or read (galleryHost.ts, gen-strings.mjs),
@@ -48,8 +49,16 @@ on:
         description: "The one job id to run (a bisect probe): health. Empty: every job."
         type: string
         default: ""
+      job:
+        description: "The red job a bisect probe judges, by its full name ('gallery-health / health (8)'): only that matrix leg renders, at the same split. Empty, or a name with no leg: every leg."
+        type: string
+        default: ""
       base:
         description: "The commit the red states are judged against (the post-merge batch's last judged batch head, or a bisect probe's known-good commit): a state red there too is a standing red, listed by name and not failed. Empty: no base, every red state fails."
+        type: string
+        default: ""
+      states:
+        description: "A bisect probe's states (entry#variant, comma-joined): the states red on its origin batch run, the only ones it renders. Empty: the whole render."
         type: string
         default: ""
   workflow_dispatch:
@@ -65,12 +74,14 @@ permissions:
 concurrency:
   # The nightly dispatch and a post-merge batch run (or bisect probe) of the same commit must not cancel
   # each other: under the batch caller github.sha is the caller's tip, so the batch keys on inputs.sha.
-  group: gallery-health-${{ github.event.pull_request.number || format('{0}-{1}', inputs.sha && format('batch-{0}', inputs.only) || github.event_name, inputs.sha || github.sha) }}
+  # A post-merge call (inputs.sha set) is keyed by its caller's run too: same-commit calls (a confirm round's red-1/red-2,
+  # back-to-back probes) evicted or cancelled each other, and each lost call was dispatched again (cmux runs 45988834788, 45997396504).
+  group: gallery-health-${{ github.event.pull_request.number || format('{0}-{1}', inputs.sha && format('batch-{0}', inputs.only) || github.event_name, inputs.sha || github.sha) }}${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # The base gallery, built once a run while the shards render the head (~5 minutes, so it is ready before any
@@ -107,10 +118,12 @@ jobs:
             /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
             /examples/gallery/
             /examples/looks/
+            /examples/setups/
             /scripts/
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -122,6 +135,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -146,15 +160,28 @@ jobs:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
 
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
 
       - name: Build the base gallery
         run: |
@@ -175,7 +202,7 @@ jobs:
         with:
           name: gallery-base-build
           path: ${{ runner.temp }}/base-gallery
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           if-no-files-found: error
           # A whole-workflow rerun runs this job again under the same run, where the first attempt's artifact
           # of this name already exists: without this the upload fails and the rerun goes red.
@@ -221,10 +248,12 @@ jobs:
             /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
             /examples/gallery/
             /examples/looks/
+            /examples/setups/
             /scripts/
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -236,6 +265,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -260,23 +290,57 @@ jobs:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
 
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
 
       - name: Choose the entries to render
         id: entries
         env:
           EVENT: ${{ inputs.sha != '' && 'workflow_dispatch' || github.event_name }}
           BEFORE: ${{ github.event.before }}
+          # A post-merge batch run or bisect probe names the commit it is judged against (inputs.base): it renders
+          # the entries the commits since then touch, as a pull request renders the ones its change touches
+          # (2026-11-27, CI time map: every batch rendered all 22 shards, ~1,600 runner-minutes an hour, the
+          # largest gcp-pool cluster). A red in an entry those commits do not reach is not theirs to judge; a
+          # global file, the checker or this workflow still renders everything (unplaced.py, below).
+          BATCH_BASE: ${{ inputs.sha != '' && inputs.base || '' }}
+          STATES: ${{ inputs.states }}
         run: |
           set -euo pipefail
+          # A bisect probe renders only the states red on its origin batch run (post_merge_batch.py red_states):
+          # its verdict is whether those are red at this commit, and the whole gallery over ~22 shards gave the
+          # same answer for ~16k runner-min a day (11-27). The entries are the states' own; the size and render
+          # steps keep only the states themselves (manifest --entries matches by prefix).
+          if [ -n "${STATES:-}" ]; then
+            if ! [[ "$STATES" =~ ^[^,#[:space:]]+#[^,[:space:]]*(,[^,#[:space:]]+#[^,[:space:]]*)*$ ]]; then
+              echo "::error::inputs.states is not a list of entry#variant states: $STATES"
+              exit 1
+            fi
+            echo 'all=false' >> "$GITHUB_OUTPUT"
+            echo "ids=$(tr ',' '\n' <<<"$STATES" | sed 's/#[^#]*$//' | sort -u | paste -sd, -)" >> "$GITHUB_OUTPUT"
+            echo "a bisect probe: $(tr ',' '\n' <<<"$STATES" | grep -c .) red states of its origin run"
+            exit 0
+          fi
           # Each part in its own log group, so its time shows in the log and in the controller's
           # /v1/github/job-groups: the step takes ~45 s a shard while bun install (~1.5 s) and touched.ts
           # alone (~1.5 s on Linux) explain little of it (2026-11-11). Find the cost before cutting it.
@@ -288,6 +352,12 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             # The merge's first parent is the base it was merged with: the diff is the pull request's change.
             git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          elif [ -n "$BATCH_BASE" ] && [[ "$BATCH_BASE" =~ ^[0-9a-f]{40}$ ]] \
+              && { git cat-file -e "$BATCH_BASE^{commit}" 2>/dev/null \
+                || timeout 120 git fetch --no-recurse-submodules --quiet --no-tags --depth=1 --filter=blob:none origin "$BATCH_BASE"; } \
+              && git diff --name-only "$BATCH_BASE" HEAD > "$RUNNER_TEMP/changed.txt"; then
+            # The batch's commits since its base. A base that cannot be read falls through to render everything.
+            echo "changes since the batch base ${BATCH_BASE:0:12}"
           elif [ "$EVENT" = workflow_dispatch ]; then
             # The nightly full render of the base, or a post-merge batch run: render everything.
             echo .github/workflows/gallery-health.yml > "$RUNNER_TEMP/changed.txt"
@@ -325,6 +395,7 @@ jobs:
         env:
           ALL: ${{ steps.entries.outputs.all }}
           IDS: ${{ steps.entries.outputs.ids }}
+          STATES: ${{ inputs.states }}
           # Held in step with "Hold each shard within its time budget" (tests/test_ci_gallery_health_merge_ref.py).
           MAX_CASES_PER_SHARD: "800"
           MAX_SHARDS: "32"
@@ -339,6 +410,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           PUSH_FULL_SHARDS: ${{ vars.GALLERY_HEALTH_PUSH_FULL_SHARDS || '2' }}
           RUN_NUMBER: ${{ github.run_number }}
+          # A bisect probe of one red leg renders that leg alone (2026-11-27, Leo: "de facto, im asking for 99% fewer
+          # minutes of ci time, period."): its judge reads only the red job's verdict (post_merge_batch.py
+          # probe_verdict), yet every probe rendered all 22 legs, ~21 runner-minutes each, ~440 a probe. health.ts
+          # splits by state (shardStates), so leg N holds the same states at the probe's commit as at the batch's
+          # while the split is the same. The repository variable GALLERY_HEALTH_PROBE_ALL_LEGS=1 renders every leg again.
+          PROBE_JOB: ${{ inputs.job }}
+          PROBE_ALL_LEGS: ${{ vars.GALLERY_HEALTH_PROBE_ALL_LEGS }}
         run: |
           set -euo pipefail
           cd webviews
@@ -349,6 +427,13 @@ jobs:
           else
             echo '[]' > "$RUNNER_TEMP/manifest.json"
           fi
+          if [ -n "${STATES:-}" ]; then
+            # Every case (theme, width) of each named state and nothing else, as the render step keeps.
+            jq --arg states "$STATES" '($states | split(",")) as $red
+              | map(select(((.params.entry // "") + "#" + (.params.variant // "")) as $state | any($red[]; . == $state)))' \
+              "$RUNNER_TEMP/manifest.json" > "$RUNNER_TEMP/states-manifest.json"
+            mv "$RUNNER_TEMP/states-manifest.json" "$RUNNER_TEMP/manifest.json"
+          fi
           cases=$(jq length "$RUNNER_TEMP/manifest.json")
           shards=$(( (cases + MAX_CASES_PER_SHARD - 1) / MAX_CASES_PER_SHARD ))
           [ "$shards" -le "$MAX_SHARDS" ] || shards=$MAX_SHARDS
@@ -356,7 +441,11 @@ jobs:
           echo "split=$shards" >> "$GITHUB_OUTPUT"
           echo "$cases cases to render: $shards shard(s) of at most $MAX_CASES_PER_SHARD (at most $MAX_SHARDS shards)"
           slice=${PUSH_FULL_SHARDS:-all}
-          if [ "${EVENT:-}" = push ] && [ "$ALL" = true ] && [[ "$slice" =~ ^[0-9]+$ ]] && [ "$slice" -gt 0 ] \
+          leg=$(sed -n 's/.*[ /]health (\([0-9][0-9]*\))$/\1/p' <<<"${PROBE_JOB:-}")
+          if [ -n "$leg" ] && [ "${PROBE_ALL_LEGS:-}" != 1 ] && [ "$leg" -lt "$shards" ]; then
+            echo "shards=[$leg]" >> "$GITHUB_OUTPUT"
+            echo "a bisect probe of '$PROBE_JOB': leg $leg of the $shards alone (GALLERY_HEALTH_PROBE_ALL_LEGS=1 renders every leg)"
+          elif [ "${EVENT:-}" = push ] && [ "$ALL" = true ] && [[ "$slice" =~ ^[0-9]+$ ]] && [ "$slice" -gt 0 ] \
               && [ "$slice" -lt "$shards" ]; then
             # Consecutive runs take consecutive slices, wrapping, so ceil(shards / slice) full-render pushes cover all.
             start=$(( (${RUN_NUMBER:-0} * slice) % shards ))
@@ -382,7 +471,7 @@ jobs:
     # From the numbers above, 8 vCPU renders the 73 cases in 17.3 s against 13.4 s, at 138 vCPU-seconds
     # against 214: a shard takes about a third longer and the run 35% fewer vCPU-seconds, at half the peak.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 45
+    timeout-minutes: 50
     # As many shards as the run's cases need (the plan job): at most MAX_CASES_PER_SHARD each, so a shard runs in
     # under 10 minutes as the gallery grows. At eight fixed shards, with three cases at once, a shard's render took
     # 9 to 13 minutes and its job 11 to 17 (run 42946512341, 2026-11-11); a full render is ~17 shards now.
@@ -416,10 +505,12 @@ jobs:
             /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
             /examples/gallery/
             /examples/looks/
+            /examples/setups/
             /scripts/
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -431,6 +522,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -474,7 +566,7 @@ jobs:
             # then fails, so the batch's bisect hunts the merge that made a new red, not an old one.
             [[ "$BATCH_BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::inputs.base is not a commit sha: $BATCH_BASE"; exit 1; }
             git cat-file -e "$BATCH_BASE^{commit}" 2>/dev/null \
-              || timeout 120 git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$BATCH_BASE" \
+              || timeout 120 git fetch --no-recurse-submodules --quiet --no-tags --depth=1 --filter=blob:none origin "$BATCH_BASE" \
               || { echo "::error::could not fetch the batch base $BATCH_BASE"; exit 1; }
             head=$merge
             base=$BATCH_BASE
@@ -498,15 +590,26 @@ jobs:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
 
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
 
       - name: Cache Playwright's apt packages
         continue-on-error: true
@@ -568,11 +671,15 @@ jobs:
         if: ${{ needs.plan.outputs.all == 'true' || needs.plan.outputs.ids != '' }}
         continue-on-error: true
         # A render that stalls stops here with time left for the judge and the upload, instead of the job's
-        # 45 minutes cancelling it with no verdict. With sixteen shards a render takes about 5 minutes.
-        timeout-minutes: 20
+        # 50 minutes cancelling it with no verdict. A shard of up to 800 cases on a slot with a whole host takes
+        # about 12 minutes; on a pool host it shares (2 CPUs, 2 workers) the gallery build takes ~4 and the render
+        # ~16: batch run 46515698998 (2026-11-30, group:gallery-health-reds) cut 7 of 10 red shards at 20 minutes
+        # with no health.json, one 793 cases in. 30 minutes holds that; the judge's 15 still fits.
+        timeout-minutes: 30
         env:
           ALL: ${{ needs.plan.outputs.all }}
           IDS: ${{ needs.plan.outputs.ids }}
+          STATES: ${{ inputs.states }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.plan.outputs.split || strategy.job-total }}
           CMUX_GALLERY_IN_VM: "1"
@@ -584,6 +691,13 @@ jobs:
             subset=""
           else
             bun scripts/gallery/manifest.ts --frame component --entries "$IDS" --out "$RUNNER_TEMP/manifest.json"
+            if [ -n "${STATES:-}" ]; then
+              # A bisect probe: only the named states, as the plan job sized the matrix for.
+              jq --arg states "$STATES" '($states | split(",")) as $red
+                | map(select(((.params.entry // "") + "#" + (.params.variant // "")) as $state | any($red[]; . == $state)))' \
+                "$RUNNER_TEMP/manifest.json" > "$RUNNER_TEMP/states-manifest.json"
+              mv "$RUNNER_TEMP/states-manifest.json" "$RUNNER_TEMP/manifest.json"
+            fi
             # Build only the entries this render reads (galleryEntrySubset in webviews/dev-server/galleryHost.ts),
             # as the base replay below does: each of 16 shards built all ~3,200 gallery modules (~55-85 s) to
             # render a handful of touched entries. The ids come from the manifest, not $IDS: --entries matches
@@ -595,8 +709,39 @@ jobs:
           cd "$GITHUB_WORKSPACE/scripts/gallery-matrix"
           # Three workers per four vCPUs past 8: two threads share each core there, and 12 workers on 16
           # vCPU rendered as fast as 16 with a lower p90 (3.0 s against 4.3) and less ready-CPU drift.
-          cpus=$(nproc)
+          # The CPUs are this job's share of the host: a pool host runs two runners (runner, runner2) on one OS,
+          # and nproc counts both. Two shards on one host each sized to the whole host (batch runs 2026-11-29
+          # to 11-30: 8 of 8 shards that shared a host with another took past 950 s, mean 1105 s, against
+          # 10 of 124 alone, mean 711 s, under a 1200 s step limit) ran into the step timeout or the ready-time
+          # budget. Every running job has one Runner.Worker process, whichever user runs it.
+          jobs_here=$(pgrep -c -f 'Runner\.Worker' 2>/dev/null || true)
+          [ "${jobs_here:-0}" -ge 1 ] 2>/dev/null || jobs_here=1
+          cpus=$(( $(nproc) / jobs_here ))
+          [ "$cpus" -ge 2 ] || cpus=2
+          # A cgroup CPU quota below that share (a fleet host's runner slot sees every host core) is the real count.
+          if read -r quota period 2>/dev/null < /sys/fs/cgroup/cpu.max && [ "$quota" != max ] && [ "${period:-0}" -gt 0 ]; then
+            q=$(( (quota + period - 1) / period ))
+            [ "$q" -ge 1 ] && [ "$q" -lt "$cpus" ] && cpus=$q
+          fi
           workers=$(( cpus > 8 ? cpus * 3 / 4 : cpus ))
+          # Memory caps the workers too: each holds a Chromium renderer. Sized by cores alone, shards on the shared
+          # fleet hosts (ovh-2-6, ovh-3-6: many runner slots, every host core in nproc, no memory.max) were SIGKILLed
+          # mid-render with no health.json, 4 of the 11 batch reds in run 46408258276 and again in run 46442974296
+          # (2026-11-30, group:gallery-health-reds). The budget is the lower of memory.max and MemAvailable, less
+          # GALLERY_RESERVE_MIB for the browser process and bun, at GALLERY_WORKER_MIB a worker.
+          # MemAvailable is the host's, shared like nproc: this job's share is it over jobs_here.
+          avail_mib=$(awk -v n="$jobs_here" '$1 == "MemAvailable:" { print int($2 / 1024 / n); exit }' /proc/meminfo 2>/dev/null || true)
+          cap=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+          if [ "$cap" != max ] && [ -n "$cap" ]; then
+            cap_mib=$(( cap / 1048576 ))
+            if [ -z "$avail_mib" ] || [ "$cap_mib" -lt "$avail_mib" ]; then avail_mib=$cap_mib; fi
+          fi
+          if [ -n "$avail_mib" ]; then
+            by_mem=$(( (avail_mib - ${GALLERY_RESERVE_MIB:-2048}) / ${GALLERY_WORKER_MIB:-768} ))
+            [ "$by_mem" -ge 1 ] || by_mem=1
+            [ "$by_mem" -lt "$workers" ] && workers=$by_mem
+          fi
+          echo "gallery render: $jobs_here job(s) on this host, $cpus CPUs for this one, memory budget ${avail_mib:-?} MiB: $workers workers"
           bun health.ts --manifest "$RUNNER_TEMP/manifest.json" --gallery-dir "$RUNNER_TEMP/gallery" \
             --output-dir "$RUNNER_TEMP/health" --shard-count "$SHARDS" --shard-index "$SHARD" --concurrency "$workers"
 
@@ -709,16 +854,50 @@ jobs:
             bases+=(--base "$RUNNER_TEMP/health/base/$pass/health.json")
           done
           rc=0
-          python3 "$classify" gallery --head "$head" "${bases[@]}" \
+          python3 "$classify" gallery --head "$head" ${bases[@]+"${bases[@]}"} \
             --base-name "base ${BASE_SHA:0:12}" --annotate | tee "$RUNNER_TEMP/verdict.txt" || rc=$?
           grep -v '^::' "$RUNNER_TEMP/verdict.txt" >> "$GITHUB_STEP_SUMMARY" || true
           # Every standing red (red on the base too) by name, so a red this run excuses is never hidden.
-          standing=$(python3 "$classify" gallery --head "$head" "${bases[@]}" --json | jq -r '.shared[]' 2>/dev/null) || true
+          standing=$(python3 "$classify" gallery --head "$head" ${bases[@]+"${bases[@]}"} --json | jq -r '.shared[]' 2>/dev/null) || true
           if [ -n "$standing" ]; then
             { echo; echo "Standing reds (red on base ${BASE_SHA:0:12} too, not failed here): $(grep -c . <<<"$standing")"
               sed 's/^/- /' <<<"$standing"; } >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$rc"
+
+      # A post-merge call's red states, for the batch judge: a bisect probe of this red renders only these
+      # (post_merge_batch.py red_states). WHOLE when the shard gave no list (a crash, a cut-short or missing
+      # health.json): the probe then renders everything, as before. A shard with no file reads as WHOLE too.
+      - name: Name the red states for a bisect probe
+        if: ${{ !cancelled() && inputs.sha != '' && steps.render.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/reds"
+          out="$RUNNER_TEMP/reds/reds-$SHARD.txt"
+          # The judge step's copy: it put the tree back to the base, test_reds.py included.
+          classify="$RUNNER_TEMP/test_reds.py"
+          [ -f "$classify" ] || classify=scripts/ci/test_reds.py
+          rc=0
+          states=$(python3 "$classify" gallery --head "$RUNNER_TEMP/health/health.json" --states) || rc=$?
+          if [ "$rc" = 0 ] && [ -n "$states" ]; then
+            tr ',' '\n' <<<"$states" > "$out"
+          else
+            echo WHOLE > "$out"
+          fi
+          echo "$(grep -c . "$out") line(s) in reds-$SHARD.txt"
+
+      - name: Upload the red states for a bisect probe
+        if: ${{ !cancelled() && inputs.sha != '' && steps.render.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gallery-reds-${{ matrix.shard }}
+          path: ${{ runner.temp }}/reds
+          if-no-files-found: ignore
+          retention-days: 3  # retention-class: report
 
       - name: Fail past the case budget
         if: ${{ !cancelled() && steps.cap.outcome == 'failure' }}
@@ -758,4 +937,4 @@ jobs:
           name: gallery-health-${{ matrix.shard }}
           path: ${{ runner.temp }}/health
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 7  # retention-class: publish

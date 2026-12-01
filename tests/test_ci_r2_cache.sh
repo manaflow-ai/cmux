@@ -69,6 +69,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("ETag", '"' + hashlib.md5(data).hexdigest() + '"')
         self.send_header("x-amz-meta-generation", metadata.get(self.target(), "0"))
         self.end_headers()
+        # A download that stalls once mid-body (the bucket or the path to it going quiet) holds the socket open.
+        control = os.path.join(store, "stall-archive")
+        if with_body and "/objects/" in self.target() and os.path.exists(control):
+            os.unlink(control)
+            self.wfile.write(data[:len(data) // 2]); self.wfile.flush()
+            threading.Event().wait(30)
+            return
         if with_body: self.wfile.write(data)
     def do_GET(self): self.serve(True)
     def do_HEAD(self): self.serve(False)
@@ -155,6 +162,22 @@ if command -v zstd >/dev/null 2>&1; then
   diff -r "$WORK/src" "$WORK/dst" >/dev/null || fail "padded archive contents differ"
   echo "PASS: padded archives restore without decompressor SIGPIPE"
 fi
+
+# A stalled download is cut after R2_CACHE_STALL_S quiet seconds and retried, well inside the caller's bound.
+head -c 2000000 /dev/urandom > "$WORK/src/big.bin"
+output_of save "$WORK/src" stall-one >/dev/null
+rm -f "$WORK/src/big.bin"
+rm -rf "$WORK/dst"
+: > "$WORK/store/stall-archive"
+started=$SECONDS
+out="$(R2_CACHE_STALL_S=2 output_of restore "$WORK/dst" stall-one)"
+elapsed=$((SECONDS - started))
+grep -q '^cache-hit=true$' <<<"$out" || fail "a download that stalled once must restore on its retry, got: $out, log: $(cat "$WORK/log")"
+[[ -f "$WORK/dst/big.bin" ]] || fail "the retried restore must hold the whole archive"
+((elapsed < 20)) || fail "a stall must be cut in seconds, not waited out (${elapsed} s)"
+[[ ! -e "$WORK/store/stall-archive" ]] || fail "the stall was never served"
+rm -rf "$WORK/dst"
+echo "PASS: a stalled download is cut and retried (${elapsed} s)"
 
 before="$(ls -l "$NS/objects/")"
 output_of save "$WORK/src" family-tool-one >/dev/null
@@ -303,6 +326,13 @@ out="$(PATH="$lan_shim:$PATH" output_of restore "$WORK/dst" lan-one)"
 kill "$LAN_PID" 2>/dev/null || true; wait "$LAN_PID" 2>/dev/null || true
 rm -rf "$lan_dir"; unset CMUX_LAN_CACHE_SOCKET
 echo "PASS: archives come from the LAN cache host first and fall back to the bucket"
+
+CI_CACHE_R2_SAVE_HEADROOM_KIB=$((1 << 40)) output_of save "$WORK/src" no-room-one >/dev/null \
+  || fail "a save without disk room must not fail the job"
+ls "$NS/objects/" | grep -q '^no-room-one' && fail "a save without disk room must upload nothing"
+grep -q '::warning::r2-cache: no-room-one not saved' "$WORK/log" || fail "a save without disk room must warn, log: $(cat "$WORK/log")"
+ls "$NS/latest/" | grep -q '^no-room-' && fail "a skipped save must publish no pointer"
+echo "PASS: a save whose disk lacks room for its archive warns and uploads nothing"
 
 unset AWS_SECRET_ACCESS_KEY
 output_of save "$WORK/src" family-tool-four >/dev/null || fail "a save without credentials must not fail the job"

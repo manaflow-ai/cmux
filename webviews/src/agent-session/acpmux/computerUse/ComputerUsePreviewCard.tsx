@@ -13,10 +13,11 @@
 // COMPUTER_USE_PREVIEW_DRAG_SLOP is still the click that enlarges it); it stays inside the pane at any
 // size, and the daemon remembers where it was for the session (computerUsePreview.ts). The button on the
 // window's top right corner makes it fill the pane and back (Leo, 2026-10-29: "And why can't I full
-// screen this picture?"). Hidden, a small "Show Preview" chip stays at the card's place and brings it
-// back. Moved, larger or hidden, the column takes back the room it kept for the card. Moving, full size
-// and the chip are behind Labs > Show Preview Features (off by default, `useComputerUsePreviewControls`):
-// off, the card is the top right card a click enlarges and the close button hides.
+// screen this picture?"). Closed, it is dismissed for the session with nothing left in its place. Moved
+// or larger, the column takes back the room it kept for the card. Small, its width is a share of the
+// pane's (computerUsePreview.ts computerUsePreviewWidth); enlarged, a larger share of the pane. Moving and
+// full size are behind `useComputerUsePreviewControls`: off, the card is the top right card a click
+// enlarges and the close button hides.
 // With Session Info open, the card sits directly under it (session-info/underSessionInfo.ts) and keeps
 // its own room there.
 // While it runs, the agent's cursor shows where the helper draws it on screen (the window stream
@@ -25,10 +26,9 @@
 // same window shows as a second telepointer (PersonPointerArt): a neutral arrow labelled "You",
 // hidden while it is outside the window and dimmed once it stays still. Both are metadata from the
 // host, drawn over the frame; neither is in the frame's pixels.
-import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { memo, useState, type CSSProperties, useRef, type PointerEvent } from "react";
 import { useT } from "../i18n";
 import { Check, Close, Expand } from "../conversation/icons";
-import { Icon } from "../icons/Icon";
 import { useUnderSessionInfoRoom } from "../session-info/underSessionInfo";
 import { useLeavingCard, useLoadedFrame } from "./cardMotion";
 import { AgentCursorArt, PersonPointerArt } from "./cursorArt";
@@ -36,16 +36,15 @@ import { cursorStyle, personPointerStyle } from "./cursorArtModel";
 import { usePaneView } from "../paneViewStore";
 import {
   closeComputerUsePreview,
+  computerUsePreviewTitle,
+  type ComputerUsePreview,
   COMPUTER_USE_PREVIEW_DRAG_SLOP,
   computerUsePreviewDocked,
   computerUsePreviewPlace,
-  computerUsePreviewTitle,
   dragFraction,
   moveComputerUsePreview,
-  showComputerUsePreview,
   useComputerUsePreviewControls,
   useComputerUsePreviewMoves,
-  type ComputerUsePreview,
   type ComputerUsePreviewMove,
 } from "./computerUsePreview";
 import "./computerUsePreview.css";
@@ -60,24 +59,24 @@ type Press = {
   moved: boolean;
 };
 
-export function ComputerUsePreviewCard({
+function ComputerUsePreviewCardView({
   preview,
   onClose,
   onMove,
-  onShow,
 }: {
   preview: ComputerUsePreview | null;
   onClose(session: string): void;
   /// The person moved or resized the card (the host remembers it).
   onMove?(session: string, move: ComputerUsePreviewMove): void;
-  /// The person brought back the card they hid.
-  onShow?(session: string): void;
 }) {
   const t = useT();
   const view = usePaneView();
   const [card, setCard] = useState<HTMLDivElement | null>(null);
   // The place while a drag runs (fractions): drawn at once, sent to the host when the drag ends.
   const [dragging, setDragging] = useState<{ x: number; y: number } | null>(null);
+  // Pointer events can arrive before React commits the state update from the preceding move. Keep
+  // the latest place in a ref so a fast release still sends the position the person saw.
+  const draggingRef = useRef<{ x: number; y: number } | null>(null);
   const press = useRef<Press | null>(null);
   // A drag just ended: the click it fires is the drag's, not an enlarge.
   const dragged = useRef(false);
@@ -113,31 +112,6 @@ export function ComputerUsePreviewCard({
     ? t(shown.done ? "computerUse.preview.doneLabel" : "computerUse.preview.runningLabel", { app: title })
     : t(shown.done ? "computerUse.preview.doneLabelNoApp" : "computerUse.preview.runningLabelNoApp");
   const placeStyle = docked || full ? undefined : ({ "--cu-x": at.x, "--cu-y": at.y } as CSSProperties);
-  if (shown.hidden) {
-    return (
-      <div
-        ref={setCard}
-        className="acpmux-cu-preview"
-        data-hidden=""
-        data-placed={docked ? undefined : ""}
-        data-leaving={leaving ? "" : undefined}
-        inert={leaving || undefined}
-        style={placeStyle}
-      >
-        <button
-          type="button"
-          className="acpmux-cu-preview__chip"
-          onClick={() => {
-            showComputerUsePreview(session, view);
-            onShow?.(session);
-          }}
-        >
-          <Icon name="computeruse.observe" size={12} />
-          <span>{t("computerUse.preview.show")}</span>
-        </button>
-      </div>
-    );
-  }
   // A press on the card: a drag once it moves past the slop, else the click that enlarges it.
   const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
     if (!movable || event.button !== 0 || full || !card) return;
@@ -156,6 +130,7 @@ export function ComputerUsePreviewCard({
       },
       moved: false,
     };
+    draggingRef.current = null;
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const onPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
@@ -165,15 +140,19 @@ export function ComputerUsePreviewCard({
     const dy = event.clientY - start.y;
     if (!start.moved && Math.hypot(dx, dy) < COMPUTER_USE_PREVIEW_DRAG_SLOP) return;
     start.moved = true;
-    setDragging({ x: dragFraction(start.from.x, dx, start.room.w), y: dragFraction(start.from.y, dy, start.room.h) });
+    const next = { x: dragFraction(start.from.x, dx, start.room.w), y: dragFraction(start.from.y, dy, start.room.h) };
+    draggingRef.current = next;
+    setDragging(next);
   };
   const onPointerUp = (event: PointerEvent<HTMLButtonElement>) => {
     const start = press.current;
     if (!start || start.id !== event.pointerId) return;
     press.current = null;
     dragged.current = start.moved;
-    if (!start.moved || !dragging) return;
-    move({ x: dragging.x, y: dragging.y });
+    const next = draggingRef.current;
+    draggingRef.current = null;
+    if (!start.moved || !next) return;
+    move({ x: next.x, y: next.y });
     setDragging(null);
   };
   return (
@@ -199,6 +178,7 @@ export function ComputerUsePreviewCard({
         onPointerUp={onPointerUp}
         onPointerCancel={() => {
           press.current = null;
+          draggingRef.current = null;
           setDragging(null);
         }}
         onClick={() => {
@@ -268,3 +248,7 @@ function headerTop(card: HTMLElement): number {
   const header = Number.parseFloat(getComputedStyle(card).getPropertyValue("--acpmux-header-height"));
   return (Number.isFinite(header) ? header : 44) + 8;
 }
+
+/// Drawn again only when its props change: the pane renders on every streamed token and hands it
+/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
+export const ComputerUsePreviewCard = memo(ComputerUsePreviewCardView);
