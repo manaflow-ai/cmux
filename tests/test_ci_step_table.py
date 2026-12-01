@@ -560,15 +560,18 @@ class NightlyGateTest(unittest.TestCase):
         # Cargo.lock reaches the iOS FFI too: the ios fast verdict starts the pipeline and the reason names both.
         self.assertIn("nightly gate", why["pr-pipeline.yml"])
         self.assertEqual(jobs, ["linux"])
+        # Cargo.lock is spelled by a shell guard: shell-guards-reading-changes (land_gate, #70777) joins.
         # page.tsx routes web-typecheck and the web test shards (#67105), `land_gate` steps; a plain web step
         # (web-lint) stays off.
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
         # The iPhone link's key-to-echo budget (ios-link-echo-budget, #68345) is land_gate and reads the cmux-tui crates.
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "ios-link-echo-budget", "phone-speed-icount"])
+                                "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
         self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
-        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
+        # A shell guard spells the notices script too (ci/shell-guard-reads.txt): shell-guards-reading-changes joins.
+        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices",
+                                                    "shell-guards-reading-changes"]))
 
     def test_a_webviews_only_landing_head_runs_the_webviews_checks(self) -> None:
         # cmux#57668's files (2026-11-28 00:10Z): a webviews-only landing head on the affected tier. Before, it routed
@@ -673,12 +676,14 @@ class NightlyGateTest(unittest.TestCase):
                 # Cargo.lock but are tier B: post-merge. The .rs also reaches the privacy and egress registries
                 # (egress-scan-guards) and the spawn-owner ratchet (next-spawn-owner-ratchet, #64665), both land_gate.
                 # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file.
+                # shell-guards-reading-changes (inputs_from ci/shell-guard-reads.txt, #70777) joins when a shell guard
+                # spells it (Cargo.lock).
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
                                 ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
-                                                    "phone-speed-icount"]
+                                                    "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -2499,7 +2504,10 @@ class PipelineTest(unittest.TestCase):
 
             def ran(red: str, route: str) -> str:
                 env = dict(os.environ, TOOLING_TESTS_BASE_RED=red, ROUTE=route, TIER="pr")
-                env.pop("PATHS_FILE", None)
+                # The linux job's own env leaks in on CI: a landing head's ROUTER_ONLY (the nightly gate) took the
+                # other branch of the script under test (#70923's red, run 46580508536).
+                for leaked in ("PATHS_FILE", "ROUTER_ONLY", "CI_PR_PIPELINE_LINUX_PR_SCOPE"):
+                    env.pop(leaked, None)
                 return subprocess.run(["bash", "-e", "-c", run["run"]], cwd=tmp, env=env, capture_output=True,
                                       text=True, check=True).stdout
 
@@ -2756,8 +2764,18 @@ class MacJobTest(unittest.TestCase):
                          "cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}")
 
     def test_each_step_asks_the_router_first(self) -> None:
-        steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
-        self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
+        mac = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        # A fleet walk step (lifecycle-accounts-walk, #70592) is routed only by its own files: its inputs are its own
+        # steps.d table and its own scripts, no tree-wide glob, so no other change starts it on a Mac.
+        for step in mac:
+            if step.name == "mac-fast-tier":
+                continue
+            with self.subTest(walk=step.name):
+                self.assertIn(f"ci/steps.d/{step.name}.toml", step.inputs)
+                self.assertFalse([i for i in step.inputs if "**" in i or i.endswith("/")], step.inputs)
+                self.assertTrue(step.alone)
+        steps = [s for s in mac if s.name == "mac-fast-tier"]
+        self.assertEqual(len(steps), 1)
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
@@ -2913,7 +2931,8 @@ class PrChecksAdvisoryJobTest(unittest.TestCase):
 
     def test_it_runs_the_picked_steps_from_the_base_checkout(self) -> None:
         checkout = self.steps["Check out the advisory steps from the base"]
-        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
+        # The dispatched run reads the pull request into steps.ev (tests/test_ci_advisory_off_head.py).
+        self.assertEqual(checkout["with"]["ref"], "${{ steps.ev.outputs.base_sha }}")
         sparse = checkout["with"]["sparse-checkout"].split()
         for path in ("ci/steps.toml", "scripts/ci/ci_steps.py", "scripts/cmux-next/check-pr-split.py"):
             self.assertIn(path, sparse)

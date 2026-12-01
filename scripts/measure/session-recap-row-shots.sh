@@ -34,7 +34,8 @@ report="$root/.build/session-recap-row-shots"
 mkdir -p "$report/shots"
 tmp="$(mktemp -d)"
 finish() {
-  tar -czf "$report/report.tgz" -C "$report" --exclude report.tgz . 2>/dev/null || true
+  # ${report:-}: the trap may run before report is set (mktemp-trap.test.py runs this block alone, under set -u).
+  [[ -z "${report:-}" ]] || tar -czf "$report/report.tgz" -C "$report" --exclude report.tgz . 2>/dev/null || true
   measure_remove_scratch "$tmp"
 }
 trap finish EXIT
