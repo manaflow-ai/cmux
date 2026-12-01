@@ -119,7 +119,12 @@ public final class LaunchShell {
         let layoutCache = LayoutCacheLaunch.read(support: support, build: build)
         mark(layoutCache == nil ? "layout_cache.none" : "layout_cache.read")
         let cachedFrame = layoutCache?.front.flatMap { layoutCache?.frame(for: $0.id) }
-        let restoredFrame = read && plan.pins_frame ? CGRect(x: plan.frame_x, y: plan.frame_y, width: plan.frame_width, height: plan.frame_height) : nil
+        // No stage-0 window, but a restored frame is still known: the real window takes it first.
+        // Not across a display change (the saved frame may be off every screen) or into full screen
+        // (cmux-launch-shell `Reason` 4 LayoutDiffers, 9 FullScreen): there the real window places itself.
+        let trustsFrame = read && plan.reason != 4 && plan.reason != 9
+        let restoredFrame: CGRect? = !trustsFrame ? nil : plan.uses_default_frame ? cachedFrame
+            : CGRect(x: plan.frame_x, y: plan.frame_y, width: plan.frame_width, height: plan.frame_height)
         guard read, plan.shows_window else {
             return LaunchShell(prepared: nil, plannedFrame: restoredFrame, layoutCache: layoutCache, mark: mark)
         }
@@ -226,7 +231,7 @@ public final class LaunchShell {
             // still takes the planned frame before its first commit, so it never draws at its own
             // initial frame and moves after (relaunch-shift window_moves 1 at 673ea3fe; Leo,
             // 2026-11-27: "look like as it was asap").
-            if let plannedFrame, real.frame != plannedFrame {
+            if let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0, real.frame != plannedFrame {
                 real.setFrame(plannedFrame, display: false)
                 mark("launch_shell.frame_pinned")
             }
