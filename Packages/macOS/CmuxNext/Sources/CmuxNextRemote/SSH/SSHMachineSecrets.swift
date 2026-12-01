@@ -192,6 +192,7 @@ final class SSHPTYRun: Sendable {
         do {
             try running.withLock { running in
                 running.process.terminationHandler = ended
+                ChildLaunches.shared.note(running.process)
                 try running.process.run()
             }
         } catch {

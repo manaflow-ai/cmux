@@ -376,6 +376,16 @@ def daemon_socket_for_home(home: str | None, rows=None, read_env=None) -> str | 
     return None
 
 
+def dev_reapers(bundle: str, rows=None) -> list:
+    """The pids of the bundle's `cmux-tui __dev-reaper` processes. A tagged DEV build starts one at launch unless
+    CMUX_DEV_KEEP_HELPERS=1 is in its environment (DevBuildReaper.swift); once the app's process is gone it ends every
+    process of the bundle: the acpmux daemon, the terminal owner, the agents. A run that quits the app and measures
+    what the next launch finds still running then measures the reaper, which no shipped build has. `rows` stands in
+    for the process table in tests."""
+    return [pid for pid, _ppid, cmd in (process_table() if rows is None else rows)
+            if in_bundle(cmd, bundle) is not None and " __dev-reaper" in cmd]
+
+
 STAGED_BIND = re.compile(r"^(?P<dir>/.*)/\.b[0-9a-f]+/s$")
 
 
@@ -1394,7 +1404,10 @@ class FakeChats:
     chat, as one is after its reply. Its sessions stay in that acpmux's
     store (the app's tag under ~/.acpmux)."""
 
-    def __init__(self, app: App, bundle: str, script: str):
+    def __init__(self, app: App, bundle: str, script: str, home: str | None = None):
+        # `home`: the ACPMUX_HOME the caller launched the app with, when it gave one. Without it the socket is a guess
+        # from the bundle id and from lsof names, and a daemon in the caller's own home is found by neither: the
+        # relaunch bench then waited 90 s beside a daemon that was up (step fad038902d09, 2026-11-29).
         self.app = app
         # The app splits `args` into words like a shell: a fleet step's checkout is under
         # "/Library/Application Support/...", so the path is quoted or the agent never starts.
@@ -1410,7 +1423,7 @@ class FakeChats:
             added = {}  # five timeouts: the work went on in the app; a missing harness fails `acp new` below
         if added.get("error") or added.get("code"):
             raise SystemExit(f"bench-memory: agent.harness.add: {added.get('message') or added.get('error')}")
-        self.env = acpmux_cli_env(self.acpmux_socket(bundle))
+        self.env = acpmux_cli_env(self.acpmux_socket(bundle, home), home=home)
 
     @staticmethod
     def acpmux_socket(bundle: str, home: str | None = None) -> str:
@@ -1775,7 +1788,55 @@ def js_heaps(app: App) -> dict:
         counters = dict(pool.map(read_counters, first_of.items()))
     summary = heap_summary(own, replies)
     summary["dom"] = dom_summary(own, facts, counters)
+    summary["page_map"] = page_map(own, renderer_clients_by_pid())
     return summary
+
+
+CEF_STATE_KEYS = ("state", "unavailable", "fallback", "runtime", "spare_window", "spare_page", "spare_pages_taken",
+                  "spare_release", "likely", "default_engine")
+
+
+def cef_state(reply) -> dict:
+    """--js-heap (pure): the `debug.cef` fields that say which engine pages ran in and what Chromium holds besides
+    pages: why it is unavailable (`unavailable`: notBundled, downloading, downloadFailed, startFailed, shutDown),
+    the WebKit fallbacks so far, and the spare window/page cmux keeps for the next web tab (each is a renderer no
+    cmux page claims, so the page map's unclaimed renderers can be told apart from a lingering chat renderer)."""
+    if not isinstance(reply, dict):
+        return {"error": "no debug.cef reply"}
+    return {k: reply[k] for k in CEF_STATE_KEYS if k in reply}
+
+
+def renderer_clients_by_pid() -> dict:
+    """Each live Chromium renderer helper's `--renderer-client-id=`, by pid (`ps`), so the page map can name
+    the renderer a page with no reported clients runs in (the one no page claims)."""
+    try:
+        out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    found = {}
+    for line in out.splitlines():
+        if "--type=renderer" not in line:
+            continue
+        match = re.search(r"--renderer-client-id=(\d+)", line)
+        pid = line.strip().split(" ", 1)[0]
+        if match and pid.isdigit():
+            found[int(pid)] = int(match.group(1))
+    return found
+
+
+def page_map(pages: list, clients_by_pid: dict) -> dict:
+    """--js-heap (pure): which renderer each cmux page runs in (`debug.cef_pages`: path, hidden, on screen,
+    renderer clients), and the renderer helpers no page claims (by client id and pid)."""
+    rows, claimed = [], set()
+    for page in pages:
+        clients = sorted(int(c) for c in (page.get("renderer_clients") or []) if isinstance(c, (int, float)))
+        claimed.update(clients)
+        rows.append({"browser": page.get("browser"), "path": str(page.get("path") or "/"),
+                     "origin": str(page.get("origin", "")), "hidden": bool(page.get("hidden")),
+                     "on_screen": bool(page.get("on_screen")), "clients": clients})
+    unclaimed = sorted(({"client": client, "pid": pid} for pid, client in clients_by_pid.items() if client not in claimed),
+                       key=lambda r: r["client"])
+    return {"pages": rows, "unclaimed_renderers": unclaimed}
 
 
 def percentile(values: list[float], share: float) -> float | None:
@@ -2995,11 +3056,15 @@ def main():
             result["attribution"] = attribution.finish()
             print_attribution(label, result["attribution"])
         if args.js_heap:
+            result["cef"] = cef_state(app.call("debug.cef", timeout=30))
+            print(f"   cef: {json.dumps(result['cef'])[:900]}", flush=True)
             result["js_heap"] = js_heaps(app)
             heap = result["js_heap"]
             print(f"   JS heap: {heap.get('pages', 0)} cmux pages ({heap.get('hidden_pages', 0)} hidden) in "
                   f"{heap.get('renderers', 0)} renderers, used {heap.get('used_mb', 0)} MB, total {heap.get('total_mb', 0)} MB "
                   f"{json.dumps(heap.get('by_renderer') or heap.get('error'))[:600]}", flush=True)
+            if isinstance(heap.get("page_map"), dict):
+                print(f"   page map: {json.dumps(heap['page_map'])[:1500]}", flush=True)
             dom = heap.get("dom")
             if isinstance(dom, dict):
                 print(f"   DOM: {dom.get('nodes', 0)} nodes, {dom.get('decoded_images', 0)} decoded images "

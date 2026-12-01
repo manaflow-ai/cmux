@@ -261,6 +261,16 @@ pub enum Command {
     /// gh's output and exits with its code (`cli/gh_write.rs`).
     #[command(name = "gh-write")]
     GhWrite(crate::cli::gh_write::GhWriteArgs),
+    /// Which content write `gh ARGS` is (pr-create, receipt, merge, status, comment, census),
+    /// or with `--empty-out FILE` why the write gh ran made nothing. No daemon: the PATH shim's
+    /// stand-in for gh_quota.py content-kind and content-empty (`cli/gh_content.rs`).
+    #[command(name = "gh-content")]
+    GhContent(crate::cli::gh_content::GhContentArgs),
+    /// After a merge `gh ARGS` ran and exited 0: the merge line on stderr, `merged OWNER/REPO#N
+    /// at <oid> (head <oid>)`, or nothing; a `gh pr merge N` reads the pull request once through
+    /// the daemon. Always exits 0 (`cli/gh_merged.rs`).
+    #[command(name = "gh-merged")]
+    GhMerged(crate::cli::gh_merged::GhMergedArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).
@@ -645,6 +655,12 @@ pub enum Command {
         /// 60 for an FYI (a block or a question wakes it at once). This only tightens that.
         #[arg(long, value_name = "DURATION", value_parser = crate::prompt_class::parse_within)]
         within: Option<u64>,
+        /// Send the same text to more than 8 sessions on other machines from outside any chat
+        /// on purpose. Without it, a script's ninth such send of one text in 10 minutes is
+        /// refused: that is a loop over `acpmux ls --json`, which lists every machine, when
+        /// `--machine local` was meant (`server/script_fanout.rs`). `--tag` sends pass it.
+        #[arg(long)]
+        fanout_ok: bool,
     },
     /// Team-scoped durable messages. Needs a team hub (`meshRelay`); on there by default.
     #[command(aliases = aliases::INBOX)]
