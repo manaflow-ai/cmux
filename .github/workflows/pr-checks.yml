@@ -412,7 +412,7 @@ jobs:
           PATHS_LISTED: ${{ steps.paths.outputs.listed }}
           TREE_LISTED: ${{ steps.tree.outputs.listed }}
           CAPTURE_LISTED: ${{ steps.renames.outputs.listed }}
-          FEED_URL: https://cmux-lawrences-mac-mini.tail137216.ts.net:18443/feed/
+          FEED_URL: ${{ vars.CMUX_TEAM_FEED_URL }}
           CHECKOUT: ${{ steps.checkout.outcome }}
           PICKED: ${{ steps.pick.outputs.steps }}
         run: |

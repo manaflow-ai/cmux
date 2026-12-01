@@ -39,7 +39,7 @@ let gatewayOutage = "(turn failed on claude: API Error: 503 no non-exhausted cla
 
     @Test func kindsOfModelErrors() {
         let cases: [(String, ChiefTurnFailure.Kind)] = [
-            ("API Error: 502 Bad Gateway. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (cmux-lawrences-mac-mini.tail137216.ts.net:31415).", .modelUnreachable),
+            ("API Error: 502 Bad Gateway. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (team-mini.example.ts.net:31415).", .modelUnreachable),
             ("API Error: Connection error. (ECONNREFUSED 127.0.0.1:1)", .modelUnreachable),
             ("fetch failed", .modelUnreachable),
             ("Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary. Try again in a moment.", .modelBusy),

@@ -596,7 +596,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         ("http://[::1]:8000", .macLoopback),
         ("file:///Users/me/index.html", .macOnly),
         ("view-source:https://example.com", .macOnly),
-        ("http://mac-mini.tail137216.ts.net:3000", .privateNetwork),
+        ("http://mac-mini.example.ts.net:3000", .privateNetwork),
         ("http://100.70.231.80:8080", .privateNetwork),
         ("http://192.168.1.20", .privateNetwork),
         ("http://studio.local:5000", .privateNetwork),

@@ -20307,7 +20307,7 @@ class OtherPrSetupRed(unittest.TestCase):
     # into such a step, with the line that step prints (scripts/e2e/backend-up.sh:104, mobile-dev-launch.sh:396-399,
     # `bun install --frozen-lockfile`).
     HEALTH = ("##[error][infra-preflight] backend health: iroh-v2 never answered at "
-              "https://cmux-e2e-backend.tail137216.ts.net:8443/health")
+              "https://cmux-e2e-backend.example.ts.net:8443/health")
     SIGN_IN = ("error: dev.cmux.ios.ci-e2e never published a signed-in app receipt for profile agent (waited 120 "
                "seconds)")
     LOCKFILE = "error: lockfile had changes, but lockfile is frozen"

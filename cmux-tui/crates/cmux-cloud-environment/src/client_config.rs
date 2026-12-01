@@ -294,15 +294,15 @@ pub(crate) fn is_loopback_origin(value: &str) -> bool {
     })
 }
 
-/// A tailnet backend: `https://<machine>.tail137216.ts.net[:port]` ([`TEAM_TAILNET_SUFFIX`]), the
+/// A tailnet backend: `https://<machine>.<tailnet>.ts.net[:port]` ([`team_tailnet_suffix`]), the
 /// name Tailscale Serve gives a dev VM's per-tag stack on the team's tailnet. HTTPS only (Serve's
 /// certificate); another tailnet's name, a bare `ts.net` or an IP never matches.
 pub(crate) fn is_tailnet_origin(value: &str) -> bool {
     url::Url::parse(value).is_ok_and(|url| {
         url.scheme() == "https"
             && matches!(url.host(), Some(url::Host::Domain(_)))
-            && url.host_str().is_some_and(|host| {
-                host.strip_suffix(TEAM_TAILNET_SUFFIX).is_some_and(|machine| {
+            && url.host_str().zip(team_tailnet_suffix()).is_some_and(|(host, suffix)| {
+                host.strip_suffix(suffix).is_some_and(|machine| {
                     !machine.is_empty()
                         && machine.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 })
@@ -310,10 +310,18 @@ pub(crate) fn is_tailnet_origin(value: &str) -> bool {
     })
 }
 
-/// The team's tailnet (its MagicDNS suffix): a tailnet origin is one machine of it,
-/// `https://<machine>.tail137216.ts.net[:port]`. Any other `*.ts.net` name is refused: a Tailscale
-/// Funnel name of another tailnet is public, so it is no dev stack of ours.
-pub(crate) const TEAM_TAILNET_SUFFIX: &str = ".tail137216.ts.net";
+/// The team's tailnet (its MagicDNS suffix, `.<tailnet>.ts.net`): a tailnet origin is one machine of
+/// it, `https://<machine>.<tailnet>.ts.net[:port]`. Any other `*.ts.net` name is refused: a Tailscale
+/// Funnel name of another tailnet is public, so it is no dev stack of ours. The suffix is private, so
+/// it is not in source: a dev build reads `CMUX_TEAM_TAILNET_SUFFIX` at compile time; a build without
+/// it accepts no tailnet origin. Tests use `.example.ts.net`.
+pub(crate) fn team_tailnet_suffix() -> Option<&'static str> {
+    if cfg!(test) {
+        return Some(".example.ts.net");
+    }
+    option_env!("CMUX_TEAM_TAILNET_SUFFIX")
+        .filter(|suffix| suffix.starts_with('.') && suffix.ends_with(".ts.net") && suffix.len() > 7)
+}
 
 /// The public suffix of a tag stack's origins (scripts/cmux-next/cloud-dev-stack/gateway).
 const PUBLIC_STACK_SUFFIX: &str = ".wdev.cmux.dev";
@@ -845,23 +853,21 @@ mod tests {
 
     #[test]
     fn a_tailnet_stack_may_name_its_own_host_only_and_no_one_else_may_name_a_tailnet_host() {
-        let stack = "https://cmux-dev-backend-1.tail137216.ts.net:3850";
+        let stack = "https://dev-backend.example.ts.net:3850";
         let mut own = config(stack);
-        own.configuration.platform_origin =
-            "https://cmux-dev-backend-1.tail137216.ts.net:3851".into();
+        own.configuration.platform_origin = "https://dev-backend.example.ts.net:3851".into();
         validate(&own, stack).unwrap();
         let mut other = config(stack);
-        other.configuration.platform_origin = "https://other-host.tail137216.ts.net".into();
+        other.configuration.platform_origin = "https://other-host.example.ts.net".into();
         assert!(validate(&other, stack).is_err());
         let mut from_dev = config(crate::DEVELOPMENT_API);
-        from_dev.configuration.platform_origin =
-            "https://cmux-dev-backend-1.tail137216.ts.net:3851".into();
+        from_dev.configuration.platform_origin = "https://dev-backend.example.ts.net:3851".into();
         assert!(validate(&from_dev, crate::DEVELOPMENT_API).is_err());
     }
 
     #[test]
     fn a_tailnet_launch_fetches_the_stacks_own_services_once_and_an_outage_never_uses_dev() {
-        let stack = "https://cmux-dev-backend-1.tail137216.ts.net:3850";
+        let stack = "https://dev-backend.example.ts.net:3850";
         let home = Home::new();
         let resolver = Resolver::new("com.cmuxterm.app.debug.cnx-tag", &home.0).unwrap();
         let selected = resolver.resolve(Some(stack)).unwrap();
@@ -870,10 +876,8 @@ mod tests {
         assert!(without_fetch(&resolver, selected.clone()).is_none());
         // Once fetched, every later launch reads the stack's services from the cache, no network.
         let mut served = config(stack);
-        served.configuration.mobile_origin =
-            "https://cmux-dev-backend-1.tail137216.ts.net:3851".into();
-        served.configuration.device_hub_origin =
-            "https://cmux-dev-backend-1.tail137216.ts.net:3852".into();
+        served.configuration.mobile_origin = "https://dev-backend.example.ts.net:3851".into();
+        served.configuration.device_hub_origin = "https://dev-backend.example.ts.net:3852".into();
         let path = cache_path(&resolver, stack).unwrap();
         atomic_cache(&path, &serde_json::to_vec(&served).unwrap()).unwrap();
         let launch = without_fetch(&resolver, selected.clone()).expect("cached: no fetch");
@@ -896,9 +900,7 @@ mod tests {
     /// refused, the launch's client-config fetch failed and the Mac app ran on the development table.
     #[test]
     fn the_egress_gate_passes_a_tailnet_stack() {
-        for origin in
-            ["https://cmux-dev-backend-1.tail137216.ts.net:4693", "https://api.s7.wdev.cmux.dev"]
-        {
+        for origin in ["https://dev-backend.example.ts.net:4693", "https://api.s7.wdev.cmux.dev"] {
             assert_ne!(cmux_egress::verdict(origin), cmux_egress::Verdict::Unlisted, "{origin}");
         }
     }

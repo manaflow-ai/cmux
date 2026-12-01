@@ -66,7 +66,7 @@
 # the stack is released. public-setup (an operator with the cmux Cloudflare login, once, and again to add slots)
 # deploys the gateway, makes the slots' custom domains and tells the VM which slots exist.
 #
-# Host: CMUX_DEV_STACK_HOST (default cmux-dev-backend-1, hq's dev-backend VM; any tailnet Linux host with
+# Host: CMUX_DEV_STACK_HOST (required; hq's dev-backend VM name, set by hq's dev environment; any tailnet Linux host with
 # sudo, systemd and Tailscale Serve works) or --host. The VM side is scripts/cmux-next/cloud-dev-stack/vm_stack.py.
 # Not Workers previews: those count against the account's ~400-Worker cap (cloud-dev-loop.sh deploys them).
 set -euo pipefail
@@ -79,7 +79,7 @@ router="$root/scripts/cmux-next/cloud-dev-stack/router.mjs"
 # CMUX_DEV_STACK_HELPER=merged|branch says which this checkout's copies are, instead of asking git.
 # An older checkout drives a newer vm_stack.py: keep its command line and JSON compatible with older callers.
 HELPER_GENERATION=2
-HOST="${CMUX_DEV_STACK_HOST:-cmux-dev-backend-1}"
+HOST="${CMUX_DEV_STACK_HOST:-}"
 VM_USER="${CMUX_DEV_STACK_USER:-ubuntu}"
 BASE="${CMUX_DEV_STACK_BASE:-/srv/cmux-dev/wrangler}"
 BASE_REF="${CMUX_DEV_STACK_BASE_REF:-origin/feat-cmux-next}"
@@ -122,6 +122,7 @@ case "$db_mode" in auto|shared|branch) ;; *) die "--db auto|shared|branch" ;; es
 case "$service" in api|mobile|hub) ;; *) die "--service api|mobile|hub" ;; esac
 case "$slots" in ""|*[!0-9]*) die "--slots N: a number" ;; esac
 
+[[ -n "$HOST" ]] || { echo "cloud-dev-stack: set CMUX_DEV_STACK_HOST (or --host) to the dev-backend VM name" >&2; exit 2; }
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 "$VM_USER@$HOST")
 vm() { "${SSH[@]}" python3 "$BASE/bin/vm_stack.py" "$@"; }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); $1"; }

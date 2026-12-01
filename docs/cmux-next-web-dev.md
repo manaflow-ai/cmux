@@ -84,7 +84,7 @@ scripts/gallery-deploy.sh --ref <sha>      # static exact-commit preview at /lat
 ```
 
 The host returns a `/dev/<name>/` or `/wt/<name>/` URL. The stable team gallery is
-`https://cmux-lawrences-mac-mini.tail137216.ts.net:18796/live/`; open an exact entry with
+`https://team-mini.example.ts.net:18796/live/`; open an exact entry with
 `#/entry.id/variant`. These routes publish the real gallery components and fixtures while keeping
 acpmux, file reads and editor operations private. They are tailnet/team previews, not anonymous
 Internet hosting; an Internet-public URL needs the separately designed Cloud publication path.

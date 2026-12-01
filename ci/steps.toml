@@ -2774,7 +2774,7 @@ if [ ! -f scripts/ci/pr_status.py ]; then
   echo "::notice title=link::the base has no scripts/ci/pr_status.py; skipped"
   exit 0
 fi
-feed_url="${FEED_URL:-https://cmux-lawrences-mac-mini.tail137216.ts.net:18443/feed/}"
+feed_url="${FEED_URL:-}"
 repo_url="$SERVER/$REPOSITORY"
 ref_query=$(jq -rn --arg q "branch:$HEAD_REF" '$q|@uri')
 # The branch keeps reload-build's cache warm; a name that is not shell-safe to paste falls back to the SHA.

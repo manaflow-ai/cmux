@@ -88,6 +88,10 @@ settings:
     # The Stack project of a non-DEBUG build (CmuxMobileStackEnvironment): empty is
     # production; "development" is the development project (staging).
     CMUX_MOBILE_STACK_ENVIRONMENT: ""
+    # The team tailnet's MagicDNS suffix (`.<tailnet>.ts.net`) a dev build may point
+    # CMUX_NEXT_CLOUD_BACKEND at (CloudBackendOverride). Private: set it in your
+    # environment or a local xcconfig, never here. Empty allows no tailnet backend.
+    CMUX_TEAM_TAILNET_SUFFIX: ""
     # User-facing version of every configuration but AppStore, which sets its
     # own (the App Store record's version, below). Must stay at or above the
     # highest version ever uploaded to cmux INTERNAL (TestFlight orders builds
@@ -353,6 +357,7 @@ targets:
         CmuxMobileAPIBase: $(CMUX_MOBILE_API_BASE)
         CmuxMobileCloudAPIBase: $(CMUX_MOBILE_CLOUD_API_BASE)
         CmuxMobileStackEnvironment: $(CMUX_MOBILE_STACK_ENVIRONMENT)
+        CMUXTeamTailnetSuffix: $(CMUX_TEAM_TAILNET_SUFFIX)
         # The commit an archive was built from (testflight-build.sh sets it;
         # --from-archive refuses an archive of another commit).
         CmuxMobileSourceCommit: $(CMUX_MOBILE_SOURCE_COMMIT)

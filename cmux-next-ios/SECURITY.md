@@ -1573,7 +1573,7 @@ The hand-off can point a tag's Mac and phone builds at that tag's own backend st
 token to that origin, so the origin is allowlisted in each app, not only in the script:
 
 - **Allowed:** the shared development deployment (`dev`, its API origin, `preview-N`), one machine
-  of the team's tailnet, `https://<machine>.tail137216.ts.net[:port]`, and one public slot's API host,
+  of the team's tailnet, `https://<machine>.example.ts.net[:port]`, and one public slot's API host,
   `https://api.s<N>.wdev.cmux.dev` (N is 1-3 digits; no port). All HTTPS only, with no path, user,
   query or IP. Anything else is refused and changes nothing: iOS `CloudBackendOverride`, Rust
   `cmux-cloud-environment` and `review_mac.py backend-check` hold the same three patterns.

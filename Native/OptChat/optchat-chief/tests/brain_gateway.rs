@@ -9,7 +9,8 @@ use optchat_chief::paths::Paths;
 use serde_json::json;
 
 /// The team hosts this product must never name on its own (cmux-chief TEAM_SUBROUTER_URLS).
-const TEAM_HOSTS: [&str; 3] = ["cmux-lawrences-mac-mini", "tail137216", "100.89.225.106"];
+/// (The team tailnet's MagicDNS label is private, so it is not listed here; check_team_hosts covers it.)
+const TEAM_HOSTS: [&str; 2] = ["cmux-lawrences-mac-mini", "100.89.225.106"];
 
 fn daemon_with_hermes() -> serde_json::Value {
     json!({

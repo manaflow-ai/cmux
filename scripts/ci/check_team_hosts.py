@@ -17,6 +17,7 @@ not a pattern: it is in hundreds of repository URLs.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -25,7 +26,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "scripts/ci/team-hosts-baseline.json"
 TREES = ("cmux-tui/", "Native/OptChat/")
-PATTERN = re.compile(r"cmux-lawrences-mac-mini|tail137216|100\.89\.225\.106")
+PATTERN = re.compile(r"cmux-lawrences-mac-mini|100\.89\.225\.106")
+# The team tailnet's MagicDNS label (`tail<digits>`) is private, so this guard does not spell it (nor
+# a hash of it: a short label is guessed from its hash). CI passes it as CMUX_TEAM_TAILNET_LABEL (a
+# repo variable); unset, only the other patterns are checked.
+TEAM_TAILNET_LABEL = os.environ.get("CMUX_TEAM_TAILNET_LABEL", "").strip().lower()
+
+
+def matches(text: str) -> int:
+    n = len(PATTERN.findall(text))
+    if TEAM_TAILNET_LABEL:
+        n += len(re.findall(rf"\b{re.escape(TEAM_TAILNET_LABEL)}\b", text))
+    return n
 EXEMPT = re.compile(
     r"(^|/)(tests?|fixtures?|testdata|evals?|measure|examples)/|_tests?\.(rs|py)$|(^|/)tests\.rs$|^cmux-tui/crates/cmux-egress/hosts\.txt$|(^|/)test_[^/]*\.py$|\.md$"
 )
@@ -42,7 +54,7 @@ def counts(root: Path = ROOT) -> dict[str, int]:
             text = (root / rel).read_text(errors="replace")
         except (OSError, UnicodeError):
             continue
-        n = len(PATTERN.findall(text))
+        n = matches(text)
         if n:
             found[rel] = n
     return found

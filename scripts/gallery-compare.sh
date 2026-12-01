@@ -9,7 +9,7 @@
 #   scripts/gallery-compare.sh --background busy   # states over a picture: none|light|dark|busy (env.ts BACKGROUNDS)
 #
 # It asks the gallery host (cmux-lawrence, manaflow-ai/cmux-gallery `gallery compare`) to build the branch
-# and its merge-base and prints https://cmux-lawrences-mac-mini.tail137216.ts.net:18796/compare/<name>/
+# and its merge-base and prints https://team-mini.example.ts.net:18796/compare/<name>/
 # (tailnet only). Open it right away: it says what is still building and fills in by itself, usually in
 # 1 to 2 minutes after the push. No Swift build and no browser run anywhere: the page loads each state's
 # gallery frame from both builds.

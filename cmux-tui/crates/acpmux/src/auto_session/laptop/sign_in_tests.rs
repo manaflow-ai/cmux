@@ -30,7 +30,7 @@ fn a_token_goes_only_to_the_api_that_issued_it() {
         assert!(parse(json.as_bytes(), now, true).answer.is_err(), "{other}");
     }
     // A tag's own stack on the dev VM: a DEV build's daemon only.
-    let stack = "https://cmux-dev-backend-1.tail137216.ts.net:4321";
+    let stack = "https://dev-backend.example.ts.net:4321";
     let at_stack = format!(r#"{{"access_token":"tok","api_origin":"{stack}/"}}"#);
     assert_eq!(parse(at_stack.as_bytes(), now, true).answer.unwrap().api, stack);
     assert!(parse(at_stack.as_bytes(), now, false).answer.is_err());

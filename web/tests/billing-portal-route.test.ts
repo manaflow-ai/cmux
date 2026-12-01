@@ -245,8 +245,8 @@ describe("billing portal route", () => {
     const previousOrigin = process.env.CMUX_WWW_ORIGIN;
     const previousHost = process.env.CMUX_DEV_BACKEND_TAILSCALE_HOST;
     process.env.CMUX_DEV_BACKEND_TRANSPORT = "direct";
-    process.env.CMUX_DEV_BACKEND_TAILSCALE_HOST = "cmux-dev-backend-1.tail137216.ts.net";
-    process.env.CMUX_WWW_ORIGIN = "https://cmux-dev-backend-1.tail137216.ts.net:3916/";
+    process.env.CMUX_DEV_BACKEND_TAILSCALE_HOST = "dev-backend.example.ts.net";
+    process.env.CMUX_WWW_ORIGIN = "https://dev-backend.example.ts.net:3916/";
     try {
       const response = await GET(
         new NextRequest(
@@ -256,7 +256,7 @@ describe("billing portal route", () => {
 
       expect(response.status).toBe(302);
       expect(response.headers.get("location")).toBe(
-        "https://cmux-dev-backend-1.tail137216.ts.net:3916/app-pricing?cmux_app=1&cmux_distribution=appstore&billing=unavailable&interval=year",
+        "https://dev-backend.example.ts.net:3916/app-pricing?cmux_app=1&cmux_distribution=appstore&billing=unavailable&interval=year",
       );
     } finally {
       if (previousTransport === undefined) delete process.env.CMUX_DEV_BACKEND_TRANSPORT;

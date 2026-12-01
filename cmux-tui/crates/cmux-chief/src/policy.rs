@@ -52,10 +52,15 @@ pub mod harness {
     pub const CLAUDE_STDIO: &str = "claude-stdio";
 
     /// The team subrouter's addresses (a `claude` profile with one of them as
-    /// `ANTHROPIC_BASE_URL` is the subrouter route too).
+    /// `ANTHROPIC_BASE_URL` is the subrouter route too). Its MagicDNS name is private: a build
+    /// reads it from `CMUX_TEAM_SUBROUTER_TAILNET_URL` at compile time (unset, the entry matches
+    /// no URL).
     pub const TEAM_SUBROUTER_URLS: [&str; 3] = [
         "http://cmux-lawrences-mac-mini:31415",
-        "http://cmux-lawrences-mac-mini.tail137216.ts.net:31415",
+        match option_env!("CMUX_TEAM_SUBROUTER_TAILNET_URL") {
+            Some(url) => url,
+            None => "unset:CMUX_TEAM_SUBROUTER_TAILNET_URL",
+        },
         "http://100.89.225.106:31415",
     ];
 

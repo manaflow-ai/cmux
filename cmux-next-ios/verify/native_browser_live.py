@@ -226,7 +226,7 @@ def main():  # noqa: C901 - one live scenario
         sim.ocr_find("documentation", timeout=45)
         sim.tap_el(page_menu("Open on iPhone"))
         wait_for(native_shown, 15)
-        address("https://no-such-host-cmux.tail137216.ts.net:3000")
+        address("https://no-such-host-cmux.example.ts.net:3000")
         card = wait_for(lambda: sim.find(contains="This iPhone can't reach"), 45)
         dump("unreachable")
         c["unreachable_card"] = bool(card) and bool(sim.find(contains="This iPhone can't reach"))

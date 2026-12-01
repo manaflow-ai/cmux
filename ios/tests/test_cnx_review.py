@@ -363,7 +363,7 @@ if phone_launch_and_check {PHONE} client-1 {session} "{focus_mac}"; then echo "P
         r, _, _ = self.launch('restored', {'paired_macs': []})
         self.assertIn('FAIL: restored launch: not on the tagged Mac yet (the phone has picked no Mac so far)', r.stdout)
 
-    STACK = 'https://cmux-dev-backend-1.tail137216.ts.net:3850'
+    STACK = 'https://dev-backend.example.ts.net:3850'
 
     def test_the_first_launch_names_the_tags_backend_and_the_relaunch_must_keep_it(self):
         r, _, env = self.launch('auto_login', {**self.linked, 'cloud_backend': self.STACK}, backend=self.STACK)
@@ -381,7 +381,7 @@ if phone_launch_and_check {PHONE} client-1 {session} "{focus_mac}"; then echo "P
         r, _, _ = self.launch('restored', {**self.linked, 'cloud_backend': ''}, backend=self.STACK)
         self.assertIn('FAIL: restored launch: the receipt names no cloud_backend', r.stdout)
 
-    STACK_MOBILE = 'https://cmux-dev-backend-1.tail137216.ts.net:3851'
+    STACK_MOBILE = 'https://dev-backend.example.ts.net:3851'
 
     def test_a_tag_stack_launch_must_use_the_stacks_own_mobile_worker(self):
         # The tag's Mac registers with the stack's mobile Worker: a phone on the shared one never finds it.
@@ -481,7 +481,7 @@ def load_review_mac():
 
 class BackendTests(unittest.TestCase):
     """--backend: the allowlist, the Mac's backend.json, the report and retry, and the Mac's own answer."""
-    STACK = 'https://cmux-dev-backend-1.tail137216.ts.net:3850'
+    STACK = 'https://dev-backend.example.ts.net:3850'
 
     def test_only_the_shared_dev_deployment_and_tailnet_origins_are_allowed(self):
         m = load_review_mac()
@@ -489,18 +489,18 @@ class BackendTests(unittest.TestCase):
                             (m.DEVELOPMENT_API + '/', m.DEVELOPMENT_API),
                             ('preview-7', 'https://cmux-api-preview-7.debussy.workers.dev'),
                             (self.STACK + '/', self.STACK),
-                            ('https://cmux-dev-backend-1.tail137216.ts.net', 'https://cmux-dev-backend-1.tail137216.ts.net'),
+                            ('https://dev-backend.example.ts.net', 'https://dev-backend.example.ts.net'),
                             ('https://API.s7.wdev.cmux.dev/', 'https://api.s7.wdev.cmux.dev')]:
             self.assertEqual(m.backend_origin(value), want, value)
         for value in ['https://attacker.example', 'https://cloud-api.cmux.dev', 'prod', 'staging',
-                      'http://cmux-dev-backend-1.tail137216.ts.net:3850', 'https://ts.net', 'https://tail137216.ts.net',
-                      'https://cmux-dev-backend-1.tail137216.ts.net.attacker.example', self.STACK + '/v1',
-                      self.STACK + '?x=1', 'https://user@cmux-dev-backend-1.tail137216.ts.net', 'https://a_b.tail.ts.net',
+                      'http://dev-backend.example.ts.net:3850', 'https://ts.net', 'https://example.ts.net',
+                      'https://dev-backend.example.ts.net.attacker.example', self.STACK + '/v1',
+                      self.STACK + '?x=1', 'https://user@dev-backend.example.ts.net', 'https://a_b.tail.ts.net',
                       'https://100.70.231.80', 'preview-0', 'http://localhost:8787', '',
                       'https://mobile.s7.wdev.cmux.dev', 'https://api.s7.wdev.cmux.dev:8443', 'http://api.s7.wdev.cmux.dev',
                       'https://api.s7777.wdev.cmux.dev', 'https://api.s7.wdev.cmux.dev.attacker.example', 'https://wdev.cmux.dev',
                       # another tailnet's machine (a Funnel name is public), or a name under ours that is no machine
-                      'https://cmux-dev-backend-1.tail9999.ts.net:3850', 'https://evil.ts.net', 'https://a.b.tail137216.ts.net',
+                      'https://dev-backend.tail9999.ts.net:3850', 'https://evil.ts.net', 'https://a.b.example.ts.net',
                       'https://api.s7.other.cmux.dev', 'https://cmux.dev']:
             with self.assertRaises(ValueError, msg=value):
                 m.backend_origin(value)
@@ -547,7 +547,7 @@ class BackendTests(unittest.TestCase):
         self.assertIn(f'URL={self.STACK}\n', r.stdout, r.stderr)
         self.assertIn(f'--backend {self.STACK}/', r.stdout)
         public = self.resolve('tag-stack', '#!/bin/sh\ncase "$*" in *--public*--service*) echo https://mobile.s7.wdev.cmux.dev ;; '
-                              '*--public*) echo https://api.s7.wdev.cmux.dev ;; *--service*) echo https://cmux-dev-backend-1.tail137216.ts.net:3851 ;; '
+                              '*--public*) echo https://api.s7.wdev.cmux.dev ;; *--service*) echo https://dev-backend.example.ts.net:3851 ;; '
                               f'*) echo {self.STACK} ;; esac\n')
         self.assertIn(f'URL={self.STACK}\n', public.stdout, public.stderr)
         self.assertIn("the phone: https://api.s7.wdev.cmux.dev (its public origin)", public.stdout)
@@ -589,25 +589,25 @@ class BackendTests(unittest.TestCase):
 
     def test_the_default_brings_the_tags_stack_up_and_points_both_apps_at_it(self):
         body = ('case "$*" in up*) echo "== up in 31 s" ;; *--public*--service*) echo https://mobile.s7.wdev.cmux.dev ;; '
-                '*--public*) echo https://api.s7.wdev.cmux.dev ;; *--service*) echo https://cmux-dev-backend-1.tail137216.ts.net:3851 ;; '
+                '*--public*) echo https://api.s7.wdev.cmux.dev ;; *--service*) echo https://dev-backend.example.ts.net:3851 ;; '
                 f'*) echo {self.STACK} ;; esac\n')
         r, calls = self.default(body)
         self.assertEqual(calls.splitlines()[0], f'up --tag {TAG}', calls)
         self.assertIn(f'URL={self.STACK}\n', r.stdout, r.stderr)  # the Mac: the tailnet origin
         self.assertIn('PHONE=https://api.s7.wdev.cmux.dev\n', r.stdout)  # the phone: the public one
         self.assertIn('LAUNCH=https://api.s7.wdev.cmux.dev\n', r.stdout)
-        self.assertIn('MOBILE=https://cmux-dev-backend-1.tail137216.ts.net:3851\n', r.stdout)
+        self.assertIn('MOBILE=https://dev-backend.example.ts.net:3851\n', r.stdout)
         self.assertIn("this tag's stack: API, mobile Worker and device hub, default)", r.stdout)
 
     def test_a_stack_that_does_not_come_up_falls_back_to_the_shared_workers_and_says_why(self):
-        r, calls = self.default('case "$*" in up*) echo "cloud-dev-stack: ssh: connect to host cmux-dev-backend-1: timed out" >&2; exit 1 ;; '
+        r, calls = self.default('case "$*" in up*) echo "cloud-dev-stack: ssh: connect to host dev-backend: timed out" >&2; exit 1 ;; '
                                 f'*) echo {self.STACK} ;; esac\n')
         self.assertEqual(r.returncode, 0, r.stderr)  # the hand-off still finishes
         self.assertEqual(calls.splitlines(), [f'up --tag {TAG}'], 'no url read after a failed up')
         self.assertIn('URL=\n', r.stdout)
         self.assertIn('LAUNCH=default\n', r.stdout)  # the phone's kept override is cleared
         self.assertIn('REPORT=shared dev Workers (FALLBACK: this tag\'s stack did not come up: cloud-dev-stack: ssh: connect to host '
-                      'cmux-dev-backend-1: timed out', r.stdout)
+                      'dev-backend: timed out', r.stdout)
         # An up that passed but names an origin outside the allowlist falls back too.
         r, _ = self.default('case "$*" in up*) exit 0 ;; *) echo https://attacker.example ;; esac\n')
         self.assertIn('URL=\n', r.stdout, r.stderr)

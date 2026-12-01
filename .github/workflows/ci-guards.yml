@@ -154,7 +154,9 @@ jobs:
 
       - name: No new hard-coded team host in cmux-tui or OptChat product code
         if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_check_team_hosts.py
+        env:
+          CMUX_TEAM_TAILNET_LABEL: ${{ vars.CMUX_TEAM_TAILNET_LABEL }}
+        run: python3 tests/test_check_team_hosts.py && python3 scripts/ci/check_team_hosts.py
 
       # A `use` re-export wider than its item (rustc E0364/E0365) stops the crate compiling. cmux#67401 merged one
       # (`pub(super) use chat_name::ChatName` of a `pub(super)` struct) and cmux-tui was red on feat-cmux-next until

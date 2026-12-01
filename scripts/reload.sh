@@ -2324,7 +2324,8 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       if [[ -n "${CMUX_DEV_BACKEND_URL:-}" ]]; then
         set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_URL "$CMUX_DEV_BACKEND_URL"
         set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_TRANSPORT direct
-        set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_TAILSCALE_HOST cmux-dev-backend-1.tail137216.ts.net
+        dev_backend_host="${CMUX_DEV_BACKEND_TAILSCALE_HOST:-${CMUX_DEV_BACKEND_URL#https://}}"
+        set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_TAILSCALE_HOST "${dev_backend_host%%[:/]*}"
       fi
       set_plist_env "$INFO_PLIST" CMUX_API_BASE_URL "$CMUX_DEV_API_BASE_URL_VALUE"
       set_plist_env "$INFO_PLIST" CMUX_VM_API_BASE_URL "$CMUX_DEV_API_BASE_URL_VALUE"

@@ -75,8 +75,8 @@ const ECHO_TRACE = process.env.CMUX_GALLERY_ECHO_TRACE === "1";
 const INPUT_KEYS_PATH = process.env.CMUX_GALLERY_INPUT_KEYS;
 const INPUT_KEYS = INPUT_KEYS_PATH && existsSync(INPUT_KEYS_PATH) ? JSON.parse(readFileSync(INPUT_KEYS_PATH, "utf8")) as Record<string, unknown> : undefined;
 const LEDGER_PATH = process.env.CMUX_GALLERY_FREESTYLE_LEDGER ?? "/Users/lawrence/fun/cmuxterm-hq/.cmux-scratch/pane-protocol/gallery/freestyle-ledger.json";
-/** Published matrix runs (tailnet, every member): https://cmux-lawrences-mac-mini.tail137216.ts.net:18796/matrix/<run>/ */
-const PUBLISH_URL = "https://cmux-lawrences-mac-mini.tail137216.ts.net:18796/matrix";
+/** Published matrix runs (tailnet, every member): CMUX_GALLERY_PUBLISH_URL, e.g. https://team-mini.example.ts.net:18796/matrix (private; unset, runs are not linked). */
+const PUBLISH_URL = process.env.CMUX_GALLERY_PUBLISH_URL ?? "";
 const engines: Record<Engine, BrowserType> = { chromium, webkit };
 
 export function parseManifest(value: unknown): MatrixCase[] {
@@ -705,7 +705,7 @@ export function publishRun(outputDir: string, run: string, host = "cmux-lawrence
   if (made.status !== 0) throw new Error(`could not create the run folder on ${host}`);
   const copied = spawnSync("rsync", ["-a", "--delete", "--exclude", ".*", `${resolve(outputDir)}/`, `${host}:cmux-gallery/matrix/${run}/`], { stdio: "inherit" });
   if (copied.status !== 0) throw new Error(`rsync to ${host} failed`);
-  return `${PUBLISH_URL}/${run}/`;
+  return PUBLISH_URL ? `${PUBLISH_URL}/${run}/` : `${host}:cmux-gallery/matrix/${run}/`;
 }
 
 async function main(): Promise<void> {

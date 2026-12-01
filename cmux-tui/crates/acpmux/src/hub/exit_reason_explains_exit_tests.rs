@@ -14,7 +14,7 @@ fn the_sr2_route_banner_does_not_explain_the_exit() {
     let tail = [
         "claude2: read rotation: context deadline exceeded",
         "sr2 route: profile settings name http://127.0.0.1:1; managed settings override it with the sr2 gateway",
-        "sr2 route: gateway http://sr2-gateway.tail137216.ts.net:4016",
+        "sr2 route: gateway http://sr2-gateway.example.ts.net:4016",
     ];
     let last = tail.iter().rev().map(|l| l.trim()).find(|l| explains_exit(l));
     assert_eq!(last, Some("claude2: read rotation: context deadline exceeded"));
