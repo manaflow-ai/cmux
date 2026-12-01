@@ -5,12 +5,13 @@ import Testing
 /// A sparse `ObservedMap`: reads of keys with no value make no slot (NIGHTLY a4a8e83: every tab's
 /// title read `SubagentTabTitles`, 152 ms of `_AccessList.addAccess` on the main thread), yet a
 /// reader of an absent key still hears it get a value, and a reader of a present key hears only it.
-/// File-scope, so it is not main-actor-isolated: `withObservationTracking`'s `onChange` is a
-/// `@Sendable` closure and may not mutate a main-actor property.
-private final class Flag: @unchecked Sendable { var fired = false }
-
 @MainActor
 struct ObservedMapSparseTests {
+    /// `nonisolated`: the package's default isolation is the main actor, and
+    /// `withObservationTracking`'s `onChange` is a `@Sendable` closure that may not set a
+    /// main-actor property.
+    nonisolated final class Flag: @unchecked Sendable { var fired = false }
+
     private func observe(_ read: @escaping () -> Void) -> Flag {
         let flag = Flag()
         withObservationTracking(read, onChange: { flag.fired = true })
