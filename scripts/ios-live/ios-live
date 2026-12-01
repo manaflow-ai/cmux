@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # ios-live: the always-on cmux NEXT iOS simulator, from any checkout (README.md beside this file).
 #
+#   ios-live pair                    THE DEFAULT: a Mac and an iPhone, paired and signed in (yours, else a free pair):
+#                                    both screenshots to ./ios-live-pair/. `ios-live pair help` for swap, up, tap, video
+#   ios-live signin HOST             HOST gets the staging agent account's session (no password on HOST; needs gh)
 #   ios-live status                  what runs: base, patch, owner, last timings; who holds the lease
 #   ios-live shot [OUT.png]          screenshot of the live sim (default ./ios-live.png)
 #   ios-live lease take [MIN]        become the one driver (default 20 min, at most 120); beat to extend
@@ -176,7 +179,16 @@ need_slot() { [[ -n "$host" && -n "$slot" ]] || die "you hold no slot: ios-live 
 quiet() { grep -v -e '^mux_client_request_session' -e '^ControlSocket .* already exists' >&2 || true; }
 # REACH_AUTO_LEASE=0: a slot command needs no whole-host fleet lease (the slot lease in host.sh admits it; the lane-gh
 # broker relays the host_sh form on an ios pool host without one), so reach must never take the host to run it.
-on_host() { REACH_AUTO_LEASE=0 reach "$host" "$@" 2> >(quiet); }
+# A preview host is held for this work (pool tip-preview): reach runs it there when the call names the pool
+# (leo-workspace reach --for-pool); a reach without the flag refuses a held host as before.
+pool_flag() {
+  [[ ",${preview_hosts:-aws-m4pro-1,cmux10s-mac-mini,cmux11s-mac-mini}," == *",$host,"* ]] || return 0
+  local r
+  for r in "$(command -v reach)" "$HOME/.local/share/ws-sync/deploy/tools/reach" "$HOME/Projects/leo-workspace/tools/reach"; do
+    grep -q -- '"--for-pool"' "$r" 2>/dev/null && { echo "--for-pool tip-preview"; return 0; }
+  done
+}
+on_host() { local f; f="$(pool_flag)"; REACH_AUTO_LEASE=0 reach $f "$host" "$@" 2> >(quiet); }
 
 # The lane-gh broker relay a lane VM reaches the slot Macs through takes a command of at most 16384 bytes and carries
 # no stdin. So the command never carries host.sh: it names a commit on origin, and the host reads host.sh at that
@@ -387,7 +399,7 @@ signin_host() {
 
 # --- pairs: an always-on Mac and iPhone, paired and signed in -------------------------------------------------------
 # IOS_LIVE_PAIRS (default below): HOST/N, the pairs in the order a take tries them. Each is one GUI user's pair.
-pairs_default="aws-m4pro-7/1,aws-m4pro-8/1"
+pairs_default="aws-m4pro-7/1"
 pair=""
 pair_held_file="${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/pair-held-$(printf '%s' "$owner" | tr -c 'A-Za-z0-9._-' '_')"
 pair_list() { IFS=', ' read -r -a pairs <<<"${IOS_LIVE_PAIRS:-$pairs_default}"; }

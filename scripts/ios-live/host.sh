@@ -107,6 +107,19 @@ die() { echo "ios-live: $*" >&2; exit 1; }
 # two pairs on the shared agent account never see each other's Mac.
 pair_tag() { local h; h="$(hostname -s | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-' | sed 's/--*/-/g; s/^-//; s/-$//')"; echo "livepair-$h-$1"; }
 signin_file="$base_root/signin/agent.json"
+# tui_client_env: in a cmux checkout (cwd), CMUX_TUI_CLIENT_LOCAL for reload.sh when no cmux-tui is published for this
+# tree, built here as cmux-next-pair-e2e-vm.yml does (a lane branch's tree never has a published client).
+tui_client_env() {
+  [[ -x scripts/cmux-next/pin-cmux-tui.sh && -x scripts/cmux-next/build-cmux-tui-client.sh ]] || return 0
+  scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready (' && return 0
+  [[ -e ghostty-next/.git ]] || git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true
+  local z=/Users/Shared/cmux-build-fleet/tools/bin/zig client
+  # Cargo runs only on a build host: a fleet Mac (its build-fleet tools) says so with the fleet build tag.
+  [[ -d /Users/Shared/cmux-build-fleet/tools ]] || return 0
+  client="$( { [[ -x "$z" ]] && export ZIG="$z"; CMUX_FLEET_BUILD_TAG="${CMUX_FLEET_BUILD_TAG:-ios-live}" \
+    nice -n 5 scripts/cmux-next/build-cmux-tui-client.sh --print-path; } | tail -n 1)" || return 0
+  [[ -x "$client" ]] && export CMUX_TUI_CLIENT_LOCAL="$client"
+}
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
 simctl() { xcrun simctl --set "$sims" "$@"; }
 state_get() { python3 -c 'import json,sys
@@ -881,6 +894,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$
     rc=0
     signin_env=()  # pair-e2e signs both apps in with the host's agent session (cmux-ci run --sign-in agent's file)
     [[ "${1:-}" != pair-e2e || ! -f "$signin_file" ]] || signin_env=("CMUX_CI_SIGNIN_FILE=$signin_file")
+    [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
+    [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
     (cd "$src" && env ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
       CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
     for f in SUMMARY.md evidence.zip; do cp "$src/artifacts/ios-sim/$f" "$tdir/" 2>/dev/null || true; done
@@ -1058,6 +1073,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       done
       [[ -f GhosttyKit.xcframework/Info.plist ]] || ./scripts/download-prebuilt-ghosttykit.sh || exit 1
       ./scripts/ensure-metal-toolchain.sh || exit 1
+      tui_client_env
       zig=/Users/Shared/cmux-build-fleet/tools/bin/zig; [[ -x "$zig" ]] || zig="${ZIG:-}"
       ZIG="$zig" CMUX_FLEET_BUILD_TAG="$tag" ./scripts/reload.sh --tag "$tag" --derived-data "$root/mac-dd" --no-global-cli-links
     } >"$root/logs/mac-build.log" 2>&1 ;;
@@ -1124,7 +1140,7 @@ last = r.get("since", 0)
 try:
     for line in open(log):
         e = json.loads(line)
-        if e.get("slot") == label and str(e.get("owner", "")).split("/")[0] == name: last = max(last, e.get("until", e.get("ts", 0)))
+        if e.get("slot") == label and str(e.get("owner", "")).split("/")[0] == name: last = max(last, e.get("ts", 0))
 except OSError: pass
 idle = (time.time() - last) / 3600
 if idle >= idle_h: sys.exit(0)
