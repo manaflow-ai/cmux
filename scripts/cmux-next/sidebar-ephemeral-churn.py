@@ -125,7 +125,12 @@ def main():
     cli_dir = os.path.join(opts.out, "cli")
     os.makedirs(cli_dir, exist_ok=True)
     acp_env = {"ACPMUX_HOME": acp_home, "ACPMUX_SOCKET": acp_sock, "ACPMUX_LOGIN_ENV": "0",
-               "ACPMUX_REGISTRY_FETCH": "0", "ACPMUX_HEALTH_FETCH": "0", "ACPMUX_PROBE_HARNESSES": "fake"}
+               "ACPMUX_REGISTRY_FETCH": "0", "ACPMUX_HEALTH_FETCH": "0", "ACPMUX_PROBE_HARNESSES": "fake",
+               # Run from a checkout, acpmux wraps the prompt in the folder's instructions (<cmux-folder-context>),
+               # so the fake agent's exact `text == "until-cancel"` match missed and every turn ended at once:
+               # 25 CLIs exited 0 and the sidebar never had a running session (step 0a3900eb). A prompt that
+               # contains the marker holds the turn whatever acpmux adds around it (fake_agent.py).
+               "FAKE_UNTIL_CANCEL_IN": "until-cancel"}
     # BASE_ENV's ACPMUX_AGENT_LAUNCH=deny refuses every agent (None drops it); the only harness here is the fake one.
     # BASE_ENV's CMUX_NEXT_AGENT_PANE_MOCK=1 gives the app a mock agent host and no acpmux at all
     # (AcpmuxEnvironment.app returns nil): the sidebar then never sees a session and every counter reads 0.
@@ -163,7 +168,7 @@ def main():
                     # Each CLI's output is kept: a run where no session ever runs says why.
                     with open(os.path.join(cli_dir, f"{started:03d}.log"), "wb") as log:
                         proc = subprocess.Popen([acpmux, "run", "--ephemeral", "until-cancel"],
-                                                env=cli_env, stdout=log, stderr=subprocess.STDOUT,
+                                                env=cli_env, stdout=log, stderr=subprocess.STDOUT, cwd=bench.scratch,
                                                 start_new_session=True)
                     live.append((now + opts.hold, proc, started))
                     started += 1
