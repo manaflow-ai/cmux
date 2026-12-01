@@ -27,8 +27,8 @@ const ACTING_ACTIONS = new Set([
   "batch",
 ]);
 
-/// Selectors or opaque numeric/UUID ids that should not appear as an app or window name.
-const OPAQUE_TARGET = /^(?:current|focused|\d+|[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9A-HJKMNP-TV-Z]{26})$/i;
+/// Selectors or opaque numeric/workspace/UUID ids that should not appear as an app or window name.
+const OPAQUE_TARGET = /^(?:current|focused|ws_[\w-]+|\d+|[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9A-HJKMNP-TV-Z]{26})$/i;
 const TARGET_KEYS = ["window_id", "app", "app_name", "name", "title"] as const;
 
 /// Whether a single MCP call (direct or via `cmux_exec`) invokes Computer Use.
@@ -138,7 +138,7 @@ export function computerUseTitle(
     if (answer) {
       const complete = !answer.truncated && answer.callLog.length >= answer.calls;
       const cuEntries = answer.callLog.filter((entry) => COMPUTER_USE_TOOL.test(entry.name));
-      if (complete && cuEntries.length > 0) {
+      if (cuEntries.length > 0) {
         const counts = new Map<string, { action: string; count: number; ok: number }>();
         for (const entry of cuEntries) {
           const action = normalizeAction(entry.name);
@@ -152,11 +152,23 @@ export function computerUseTitle(
         }
         const steps = [...counts.values()].map(({ action, count, ok }) => ({ action, count: ok || count }));
         const picked = pickMainStep(steps);
-        if (picked) return formatLine(t, false, picked.main.action, target, picked.main.count, picked.others);
+        if (picked) {
+          return formatLine(
+            t,
+            false,
+            picked.main.action,
+            target,
+            complete ? picked.main.count : 1,
+            complete ? picked.others : Math.max(answer.calls - 1, picked.others),
+          );
+        }
       }
-      const firstCu = cuEntries[0]?.name ?? view.scriptCalls.find((name) => COMPUTER_USE_TOOL.test(name));
-      if (firstCu) {
-        return formatLine(t, false, normalizeAction(firstCu), target, 1, Math.max(answer.calls - 1, 0));
+      const scriptSteps = view.scriptCalls
+        .filter((name) => COMPUTER_USE_TOOL.test(name))
+        .map((name) => ({ action: normalizeAction(name), count: 1 }));
+      const picked = pickMainStep(scriptSteps);
+      if (picked) {
+        return formatLine(t, false, picked.main.action, target, 1, Math.max(answer.calls - 1, picked.others));
       }
     }
     const scriptSteps = view.scriptCalls

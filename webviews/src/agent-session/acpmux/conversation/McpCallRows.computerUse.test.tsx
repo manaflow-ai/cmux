@@ -115,18 +115,51 @@ test("multi-step Computer Use script highlights acting step and counts other ste
   expect(container.textContent).toBe("Used Computer Use: click Notes and 2 more steps");
 });
 
-test("direct cmux-computer-use MCP tool calls render Using/Used Computer Use labels and omit numeric window_id", async () => {
+test("truncated Computer Use call_log still headlines the acting step", async () => {
+  const output = JSON.stringify({
+    calls: 5,
+    call_log_truncated: true,
+    call_log: [
+      { name: "cu_get_ui_tree", ok: true },
+      { name: "cu_click", ok: true },
+    ],
+    logs: [],
+    result: { ok: true },
+  });
+  const container = await render(
+    <McpCallRow
+      item={mcpItem(
+        "cu-trunc",
+        "mcp__cmux__cmux_exec",
+        { script: 'await cu.get_ui_tree({ window_id: "Safari" });' },
+        output,
+      )}
+    />,
+  );
+  expect(container.textContent).toBe("Used Computer Use: click Safari and 4 more steps");
+});
+
+test("direct cmux-computer-use MCP tool call renders Using Computer Use label", async () => {
   const running = await render(
     <McpCallRow item={mcpItem("cu-3", "mcp__cmux-computer-use__screenshot", { window_id: "Chrome" })} />,
   );
   const img = running.querySelector(".cv-tool__icon img") as HTMLImageElement | null;
   expect(img?.getAttribute("src")).toBe(COMPUTER_USE_TILE);
   expect(running.textContent).toBe("Using Computer Use: screenshot Chrome");
+});
 
+test("direct cmux-computer-use MCP tool call omits numeric window_id", async () => {
   const finishedNumeric = await render(
     <McpCallRow item={mcpItem("cu-4", "mcp__cmux-computer-use__get_ui_tree", { window_id: "12345" }, '{"ok":true}')} />,
   );
   expect(finishedNumeric.textContent).toBe("Used Computer Use: get UI tree");
+});
+
+test("direct cmux-computer-use MCP tool call omits ws_ opaque window_id", async () => {
+  const finishedWorkspaceId = await render(
+    <McpCallRow item={mcpItem("cu-4b", "mcp__cmux-computer-use__click", { window_id: "ws_4f2a" }, '{"ok":true}')} />,
+  );
+  expect(finishedWorkspaceId.textContent).toBe("Used Computer Use: click");
 });
 
 test("direct cmux cu_* tools and grouped Computer Use calls render Computer Use labels", async () => {
@@ -151,4 +184,27 @@ test("cu.* inside comments or string literals is ignored", async () => {
   const container = await render(<McpCallRow item={mcpItem("ws-2", "mcp__cmux__cmux_exec", { script })} />);
   expect(container.querySelector(".cv-tool__icon img")).toBeNull();
   expect(container.textContent).not.toContain("Computer Use");
+});
+
+test("Antigravity Run mcp_cmux_cmux_exec calls parse and render Computer Use icon and label", async () => {
+  const item = mcpItem("agy-cu-1", "Run mcp_cmux_cmux_exec", {
+    script: 'await cu.click({ window_id: "Calculator" });',
+    toolSummary: "Click calculator",
+  });
+  const container = await render(<McpCallRow item={item} />);
+  const img = container.querySelector(".cv-tool__icon img") as HTMLImageElement | null;
+  expect(img?.getAttribute("src")).toBe(COMPUTER_USE_TILE);
+  expect(container.textContent).toBe("Using Computer Use: click Calculator");
+  expect(toolLabel(item.tool!, item.text, (cmd) => cmd)).toBe("Using Computer Use: click Calculator");
+});
+
+test("Antigravity Run mcp_cmux_cmux_exec docs call renders cmux search title", async () => {
+  const output = JSON.stringify({ calls: 0, call_log: [], logs: [], result: { tools: [] } });
+  const container = await render(
+    <McpCallRow
+      item={mcpItem("agy-docs-1", "Run mcp_cmux_cmux_exec", { script: 'return await cmux.docs("cu");' }, output)}
+    />,
+  );
+  expect(container.querySelector(".cv-tool__icon img")).toBeNull();
+  expect(container.textContent).toBe("Searched cmux tools for cu");
 });
