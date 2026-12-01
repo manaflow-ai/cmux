@@ -3,7 +3,7 @@ public import Foundation
 
 /// A navigation attempt. Engines assign one per started navigation so that
 /// late callbacks for a superseded navigation are ignored.
-public nonisolated struct BrowserNavigationID: Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct BrowserNavigationID: Hashable, Sendable, Codable, CustomStringConvertible {
     public let rawValue: UInt64
 
     public init(rawValue: UInt64) {
@@ -14,7 +14,7 @@ public nonisolated struct BrowserNavigationID: Hashable, Sendable, CustomStringC
 }
 
 /// A load failure reported by an engine.
-public nonisolated struct BrowserLoadError: Error, Hashable, Sendable {
+public nonisolated struct BrowserLoadError: Error, Hashable, Sendable, Codable {
     public var domain: String
     public var code: Int
     public var message: String

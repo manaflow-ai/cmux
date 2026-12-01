@@ -2,7 +2,7 @@ public import Foundation
 
 /// Input to `BrowserTabStateMachine`. Engines translate their native
 /// callbacks (WKNavigationDelegate, KVO, CEF handlers) into these events.
-public nonisolated enum BrowserNavigationEvent: Hashable, Sendable {
+public nonisolated enum BrowserNavigationEvent: Hashable, Sendable, Codable {
     case started(BrowserNavigationID, url: URL?)
     /// The address a page will load once its engine has a page for it (a Chromium tab no pane showed yet): the
     /// address shows, and nothing loads or commits until the engine starts the load (`.started`).
@@ -38,7 +38,10 @@ public nonisolated enum BrowserNavigationEvent: Hashable, Sendable {
     case pageScrolled(Double)
 }
 
-/// Pure reducer from engine events to `BrowserTabState`.
+/// Pure reducer from engine events to `BrowserTabState`, answered by the app's Rust library
+/// (cmux-tui/crates/cmux-browser-rules `tab_state.rs`, with its tests) over the app FFI's JSON
+/// channel (ops `browser_rules_tab_state_*`). Swift holds the machine as the Rust side writes it
+/// and hands it back with each event; the wire is these types' synthesized `Codable`.
 ///
 /// Rules that every engine gets for free:
 /// - Callbacks for a navigation other than the active one are ignored, so a
@@ -49,210 +52,84 @@ public nonisolated enum BrowserNavigationEvent: Hashable, Sendable {
 /// - Committing to another host clears the favicon and title.
 /// - A process exit ends any load and marks the page gone; the next
 ///   navigation (Reload) clears it. A gone page is never unresponsive.
+/// - Each frame keeps its own media report (`MediaFrames`): one frame's null
+///   never erases another frame's paused video.
 public nonisolated struct BrowserTabStateMachine: Sendable {
     /// Progress shown as soon as a navigation starts, so the bar is visible.
     public static let initialProgress = 0.1
 
-    public private(set) var state: BrowserTabState
+    public var state: BrowserTabState { machine.state }
 
-    /// URL of the last committed document. A load stopped before it commits
-    /// reverts the address to this.
-    private var committedURL: URL?
-    /// The error page showing when the current navigation started: a load
-    /// cancelled before it commits shows it again (Chromium retries a
-    /// network error on its own and may cancel that retry).
-    private var errorBeforeStart: BrowserLoadError?
-    /// The active navigation's own address (its start, then its redirects).
-    /// The address moving off it before the load commits is a newer load's.
-    private var startedURL: URL?
-    /// Each frame's latest media report; `state.media` is the one the tab shows.
-    private var mediaFrames = BrowserMediaFrames()
+    private var machine: Wire
 
     public init(state: BrowserTabState = BrowserTabState()) {
-        self.state = state
-        self.committedURL = state.phase == .idle ? nil : state.url
+        machine = BrowserLinkRulesFFI.call(op: "browser_rules_tab_state_new", ["state": state], as: Wire.self)
+            ?? Wire(state: state)
     }
 
-    /// Applies one event. Returns true when the state changed.
+    /// Applies one event. Returns true when the state changed. An event JSON cannot carry (a NaN)
+    /// changes nothing.
     @discardableResult
     public mutating func apply(_ event: BrowserNavigationEvent) -> Bool {
-        let before = state
-        reduce(event)
-        if before.isLoading, !state.isLoading { state.hasEndedLoad = true }
-        return state != before
-    }
-
-    private mutating func reduce(_ event: BrowserNavigationEvent) {
-        switch event {
-        case .started(let id, let url):
-            errorBeforeStart = state.loadError
-            state.processExit = nil
-            state.isUnresponsive = false
-            state.activeNavigation = id
-            state.phase = .provisional
-            state.progress = Self.initialProgress
-            if let url { state.url = url }
-            startedURL = state.url
-
-        case .addressPending(let url):
-            // Not a navigation: no phase, progress or committed address moves (an unloaded tab is not loading).
-            guard !state.isLoading else { return }
-            state.url = url
-
-        case .redirected(let id, let url):
-            guard id == state.activeNavigation, let url else { return }
-            state.url = url
-            startedURL = url
-
-        case .committed(let id, let url):
-            guard id == state.activeNavigation else { return }
-            let previousHost = committedURL?.host()
-            if let url { state.url = url }
-            if state.url?.host() != previousHost {
-                state.faviconURL = nil
-            }
-            state.title = nil
-            errorBeforeStart = nil
-            // A new document plays nothing until its script reports.
-            state.media = nil
-            mediaFrames = BrowserMediaFrames()
-            state.phase = .committed
-            state.security = Self.security(for: state.url)
-            committedURL = state.url
-
-        case .finished(let id):
-            guard id == state.activeNavigation else { return }
-            state.phase = .finished
-            state.progress = 1
-            state.activeNavigation = nil
-
-        case .failed(let id, let error):
-            guard id == state.activeNavigation else { return }
-            if error.isBenignInterruption {
-                // Only a cancelled retry of the failed address shows its error
-                // again; a cancelled load replaced by another does not. A load
-                // whose replacement's address already arrived (WebKit's URL KVO
-                // before the cancellation) keeps that address; one WebKit already
-                // moved back to the committed page is not a replacement.
-                let replaced = state.url != startedURL && state.url != committedURL
-                endWithoutError(restoresError: !replaced && error.failingURL == errorBeforeStart?.failingURL, keepsAddress: replaced)
-            } else {
-                state.phase = .failed(error)
-                state.progress = 0
-                state.activeNavigation = nil
-            }
-
-        case .stopped:
-            guard state.isLoading else { return }
-            endWithoutError(restoresError: true)
-
-        case .progress(let value):
-            guard state.isLoading else { return }
-            let clamped = min(max(value, 0), 1)
-            state.progress = max(state.progress, clamped)
-
-        case .urlChanged(let url):
-            guard let url else { return }
-            let previous = state.url
-            state.url = url
-            if state.phase != .provisional {
-                committedURL = url
-            }
-            // A same-document change (pushState, a fragment) cannot change
-            // the origin and keeps the engine's refinement (mixed content, a
-            // certificate error, a dangerous site); only a new origin resets
-            // the indicator to the scheme level.
-            if !state.isLoading, !Self.sameOrigin(previous, url) {
-                state.security = Self.security(for: url)
-            }
-
-        case .titleChanged(let title):
-            let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-            state.title = (trimmed?.isEmpty ?? true) ? nil : trimmed
-
-        case .historyChanged(let back, let forward):
-            state.canGoBack = back
-            state.canGoForward = forward
-
-        case .historyListed(let back, let forward):
-            state.backURLs = back
-            state.forwardURLs = forward
-
-        case .faviconChanged(let url):
-            state.faviconURL = url
-
-        case .zoomChanged(let zoom):
-            state.zoom = BrowserZoom.clamp(zoom)
-
-        case .contentFullscreenChanged(let on):
-            state.isContentFullscreen = on
-
-        case .securityChanged(let security):
-            state.security = security
-
-        case .processExited(let exit):
-            // Keeps the URL even when the load had not committed, so Reload
-            // opens what the user asked for.
-            state.processExit = exit
-            state.isUnresponsive = false
-            state.media = nil
-            mediaFrames = BrowserMediaFrames()
-            state.progress = 0
-            state.activeNavigation = nil
-            if state.phase != .finished { state.phase = state.url == nil ? .idle : .finished }
-
-        case .unresponsiveChanged(let unresponsive):
-            guard state.processExit == nil else { return }
-            state.isUnresponsive = unresponsive
-
-        case .mediaChanged(let media, let frame):
-            state.media = BrowserMediaState.settled(state.media, mediaFrames.apply(media, from: frame))
-
-        case .audioMutedChanged(let muted):
-            state.isAudioMuted = muted
-
-        case .pageScrolled(let y):
-            guard let url = state.url else { return }
-            state.scrollReport = BrowserScrollReport(url: url, y: y)
-        }
-    }
-
-    private mutating func endWithoutError(restoresError: Bool, keepsAddress: Bool = false) {
-        if state.phase == .provisional {
-            if !keepsAddress { state.url = committedURL }
-            let restored = restoresError ? errorBeforeStart : nil
-            state.phase = restored.map { .failed($0) } ?? (committedURL == nil ? .idle : .finished)
-        } else {
-            state.phase = .finished
-        }
-        state.progress = 0
-        state.activeNavigation = nil
-    }
-
-    static func sameOrigin(_ a: URL?, _ b: URL?) -> Bool {
-        guard let a, let b else { return false }
-        return a.scheme?.lowercased() == b.scheme?.lowercased() && a.host()?.lowercased() == b.host()?.lowercased()
-            && a.port == b.port
+        guard let reply = BrowserLinkRulesFFI.call(
+            op: "browser_rules_tab_state_apply", Apply(machine: machine, event: event), as: Applied.self
+        ) else { return false }
+        machine = reply.machine
+        return reply.changed
     }
 
     /// Scheme-level security. Engines refine it with `.securityChanged` when
     /// they know about mixed content or certificate problems.
     public static func security(for url: URL?) -> BrowserSecurityState {
-        switch url?.scheme?.lowercased() {
-        case "https": .secure
-        case "http": .insecure
-        case "file", "about", "data", "blob": .local
-        default: .none
-        }
+        BrowserLinkRulesFFI.call(op: "browser_rules_tab_state_security", Security(url: url), as: BrowserSecurityState.self)
+            ?? .none
     }
 
     /// The security of a committed page from what the engine knows: mixed
     /// content, and a page loaded past an untrusted certificate the user
     /// proceeded through, which is broken ("Not secure"), as in Chrome.
     public static func security(for url: URL?, hasOnlySecureContent: Bool, certificateBypassed: Bool) -> BrowserSecurityState {
-        let security = Self.security(for: url)
-        guard security == .secure else { return security }
-        if certificateBypassed { return .broken }
-        return hasOnlySecureContent ? .secure : .mixedContent
+        BrowserLinkRulesFFI.call(
+            op: "browser_rules_tab_state_committed_security",
+            Security(url: url, hasOnlySecureContent: hasOnlySecureContent, certificateBypassed: certificateBypassed),
+            as: BrowserSecurityState.self
+        ) ?? .none
+    }
+
+    /// The Rust machine as it writes itself: the state, and its own fields (the last committed
+    /// address, the error page showing when the load started, the load's own address, and each
+    /// frame's media report), which only the Rust side reads.
+    private struct Wire: Codable, Sendable {
+        var state: BrowserTabState
+        var committedURL: URL?
+        var errorBeforeStart: BrowserLoadError?
+        var startedURL: URL?
+        var mediaFrames: MediaFrames?
+    }
+
+    private struct MediaFrames: Codable, Sendable {
+        struct Entry: Codable, Sendable {
+            var media: BrowserMediaState
+            var order: UInt64
+        }
+
+        var entries: [String: Entry]
+        var counter: UInt64
+    }
+
+    private struct Apply: Encodable {
+        var machine: Wire
+        var event: BrowserNavigationEvent
+    }
+
+    private struct Applied: Decodable {
+        var machine: Wire
+        var changed: Bool
+    }
+
+    private struct Security: Encodable {
+        var url: URL?
+        var hasOnlySecureContent = false
+        var certificateBypassed = false
     }
 }

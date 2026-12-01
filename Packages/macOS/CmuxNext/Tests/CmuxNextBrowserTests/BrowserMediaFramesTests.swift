@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 /// Every frame of a page reports media on its own (`BrowserMediaState+Scripts`), and the tab keeps
-/// one report per frame (`BrowserMediaFrames`, in `BrowserTabStateMachine`). Before, one slot took
+/// one report per frame (the Rust machine's `MediaFrames`, behind `BrowserTabStateMachine`). Before, one slot took
 /// every frame's report: an ad iframe that stopped and reported null erased the main frame's paused
 /// video, whose card (and Play button) came back only with that frame's next media event once the
 /// observer's idle 3 s re-send was gone.
@@ -23,10 +23,10 @@ import Testing
     }
 
     @Test func theFrameThatStartedPlayingLastShowsAndAHeartbeatDoesNotFlip() {
-        var frames = BrowserMediaFrames()
+        var frames = Frames()
         _ = frames.apply(BrowserMediaState(title: "A", isPlaying: true), from: "a")
         _ = frames.apply(BrowserMediaState(title: "B", isPlaying: true), from: "b")
-        #expect(frames.current?.title == "B")
+        #expect(frames.machine.state.media?.title == "B")
         // A's heartbeat (same state, later position) does not take the card back.
         #expect(frames.apply(BrowserMediaState(title: "A", isPlaying: true, position: 3), from: "a")?.title == "B")
         #expect(frames.apply(BrowserMediaState(title: "B", isPlaying: false), from: "b")?.title == "A")
@@ -37,7 +37,7 @@ import Testing
     /// from another frame's video, playing or paused; it lends the shown report its speaker.
     @Test func soundWithNoElementNeverHidesAnotherFramesVideo() {
         let sound = BrowserMediaState(title: "Game", isPlaying: true, isSoundOnly: true, isOtherSound: true)
-        var frames = BrowserMediaFrames()
+        var frames = Frames()
         _ = frames.apply(BrowserMediaState(title: "Talk", isPlaying: true, isVideo: true), from: "main")
         #expect(frames.apply(sound, from: "ad")?.title == "Talk", "a later Web Audio frame took the playing video's place")
         let shown = frames.apply(Self.paused, from: "main")
@@ -60,5 +60,15 @@ import Testing
         #expect(machine.state.media == nil)
         machine.apply(.mediaChanged(nil, frame: "new"))
         #expect(machine.state.media == nil, "a frame of the old document came back")
+    }
+
+    /// Media reports through a machine, as the engines send them.
+    private struct Frames {
+        var machine = BrowserTabStateMachine()
+
+        mutating func apply(_ media: BrowserMediaState?, from frame: String) -> BrowserMediaState? {
+            machine.apply(.mediaChanged(media, frame: frame))
+            return machine.state.media
+        }
     }
 }

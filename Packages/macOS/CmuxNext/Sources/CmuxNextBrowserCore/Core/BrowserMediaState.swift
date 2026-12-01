@@ -4,7 +4,7 @@ public import Foundation
 /// `navigator.mediaSession` metadata when the page sets it, else the page
 /// title, and the playing element's state. Both engines report it from the
 /// same page script (`BrowserMediaState+Scripts`); nil when the page plays nothing.
-public nonisolated struct BrowserMediaState: Hashable, Sendable {
+public nonisolated struct BrowserMediaState: Hashable, Sendable, Codable {
     public var title: String
     public var artist: String
     public var album: String
@@ -132,7 +132,7 @@ public nonisolated struct BrowserMediaState: Hashable, Sendable {
 }
 
 /// A `navigator.mediaSession` action a page can handle.
-public nonisolated enum BrowserMediaAction: String, CaseIterable, Hashable, Sendable {
+public nonisolated enum BrowserMediaAction: String, CaseIterable, Hashable, Sendable, Codable {
     case play
     case pause
     case previoustrack

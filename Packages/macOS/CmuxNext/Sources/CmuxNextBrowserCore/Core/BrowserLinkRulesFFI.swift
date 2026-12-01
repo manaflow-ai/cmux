@@ -13,6 +13,14 @@ package nonisolated struct BrowserLinkRulesFFI {
         return try? JSONSerialization.jsonObject(with: reply, options: [.fragmentsAllowed])
     }
 
+    /// Calls `operation` (a full `browser_rules_*` op name) with an encoded request and decodes its
+    /// reply; nil when the request does not encode (JSON has no NaN), the library does not answer or
+    /// the reply does not decode.
+    package static func call<Reply: Decodable>(op operation: String, _ request: some Encodable, as _: Reply.Type) -> Reply? {
+        guard let data = try? JSONEncoder().encode(request), let reply = callData(operation, data) else { return nil }
+        return try? JSONDecoder().decode(Reply.self, from: reply)
+    }
+
     /// One `cmux_layout_reducer_json` call, retried once at the size it asks for.
     private static func callData(_ operation: String, _ data: Data) -> Data? {
         var capacity = 512

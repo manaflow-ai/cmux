@@ -617,7 +617,8 @@ fn events_and_state_take_swifts_codable_shape() {
     assert_eq!(
         serde_json::to_value(&failed).unwrap(),
         json!({"failed": {"_0": {"rawValue": 2}, "_1": {"domain": "NSURLErrorDomain", "code": -1009,
-                 "message": "offline", "failingURL": "https://down.example/", "engineShowsPage": false}}})
+                 "message": "offline", "failingURL": "https://down.example/", "engineShowsPage": false,
+                 "sentForm": false}}})
     );
     let exit = json!({"processExited": {"_0": {"reason": "outOfMemory", "engine": "cef"}}});
     let exit: NavigationEvent = serde_json::from_value(exit).unwrap();
@@ -682,4 +683,20 @@ fn the_ops_make_and_drive_a_machine() {
     );
     assert!(ops::call("browser_rules_tab_state_apply", json!({})).is_err());
     assert!(ops::call("browser_rules_tab_state_apply", json!({"event": {"wave": {}}})).is_err());
+}
+
+#[test]
+fn a_failure_that_sent_a_form_keeps_saying_so() {
+    // Swift's `BrowserLoadError.sentForm` crosses the machine: the error page asks before a retry
+    // sends the form again, so a round trip must not drop it.
+    let mut machine = TabStateMachine::default();
+    machine.apply(started(A, "https://shop.example/pay"));
+    let failed = json!({"failed": {"_0": {"rawValue": 1}, "_1": {"domain": "NSURLErrorDomain",
+        "code": -1009, "message": "offline", "engineShowsPage": false, "sentForm": true}}});
+    machine.apply(serde_json::from_value(failed).unwrap());
+    let state = serde_json::to_value(machine.state()).unwrap();
+    assert_eq!(state["phase"]["failed"]["_0"]["sentForm"], true);
+    let old = json!({"domain": "d", "code": 1, "message": "m"});
+    let old: LoadError = serde_json::from_value(old).unwrap();
+    assert!(!old.sent_form, "a report without the key sent no form");
 }

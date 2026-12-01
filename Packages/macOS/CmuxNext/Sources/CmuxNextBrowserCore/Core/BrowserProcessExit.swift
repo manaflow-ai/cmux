@@ -3,8 +3,8 @@ public import Foundation
 /// Why a tab's content process ended while the page was open (the "sad
 /// tab" case). The tab keeps its URL and history; Reload starts a new
 /// process.
-public nonisolated struct BrowserProcessExit: Hashable, Sendable {
-    public enum Reason: String, Hashable, Sendable, CaseIterable {
+public nonisolated struct BrowserProcessExit: Hashable, Sendable, Codable {
+    public enum Reason: String, Hashable, Sendable, CaseIterable, Codable {
         /// The process crashed (a signal such as SIGSEGV, or a CHECK).
         case crashed
         /// Something outside the page ended it (`kill`, Activity Monitor,
