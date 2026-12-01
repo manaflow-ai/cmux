@@ -429,55 +429,8 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
             }
             Ok(Request::Design { files, widget, system })
         }
-        "preview" => {
-            let mut dirs = Vec::new();
-            let mut out = None;
-            let mut check = false;
-            let mut words = rest.iter();
-            while let Some(word) = words.next() {
-                match word.as_str() {
-                    "--check" => check = true,
-                    "--out" => {
-                        out = Some(PathBuf::from(
-                            words.next().ok_or_else(|| usage("--out needs a FILE"))?,
-                        ));
-                    }
-                    flag if flag.starts_with('-') => {
-                        return Err(usage(&format!("unknown option {flag}")));
-                    }
-                    _ => dirs.push(PathBuf::from(word)),
-                }
-            }
-            if dirs.is_empty() {
-                return Err(usage("ext preview needs a widget folder DIR"));
-            }
-            if check && out.is_none() {
-                return Err(usage("ext preview --check needs --out FILE"));
-            }
-            Ok(Request::Preview(preview::PreviewOptions { dirs, out, check }))
-        }
-        "pack" => {
-            let mut options = pack::PackOptions { dir: PathBuf::from("."), out: None };
-            let mut dir = None;
-            let mut words = rest.iter();
-            while let Some(word) = words.next() {
-                match word.as_str() {
-                    "--out" => {
-                        let out = words.next().ok_or_else(|| usage("--out needs a folder"))?;
-                        options.out = Some(PathBuf::from(out));
-                    }
-                    flag if flag.starts_with('-') => {
-                        return Err(usage(&format!("unknown option {flag}")));
-                    }
-                    _ if dir.is_some() => return Err(usage("ext pack takes one DIR")),
-                    _ => dir = Some(PathBuf::from(word)),
-                }
-            }
-            if let Some(dir) = dir {
-                options.dir = dir;
-            }
-            Ok(Request::Pack(options))
-        }
+        "preview" => preview::parse(rest, &usage).map(Request::Preview),
+        "pack" => pack::parse(rest, &usage).map(Request::Pack),
         "publish" => {
             let mut options =
                 publish::PublishOptions { dir: PathBuf::from("."), repo: None, write_badge: false };

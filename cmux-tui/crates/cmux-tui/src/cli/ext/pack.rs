@@ -30,6 +30,33 @@ pub(in crate::cli) struct PackOptions {
     pub out: Option<PathBuf>,
 }
 
+/// `ext pack [DIR] [--out DIR]`'s words, after the verb.
+pub(super) fn parse(
+    rest: &[String],
+    usage: &dyn Fn(&str) -> String,
+) -> Result<PackOptions, String> {
+    let mut options = PackOptions { dir: PathBuf::from("."), out: None };
+    let mut dir = None;
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--out" => {
+                let out = words.next().ok_or_else(|| usage("--out needs a folder"))?;
+                options.out = Some(PathBuf::from(out));
+            }
+            flag if flag.starts_with('-') => {
+                return Err(usage(&format!("unknown option {flag}")));
+            }
+            _ if dir.is_some() => return Err(usage("ext pack takes one DIR")),
+            _ => dir = Some(PathBuf::from(word)),
+        }
+    }
+    if let Some(dir) = dir {
+        options.dir = dir;
+    }
+    Ok(options)
+}
+
 /// What `ext pack` wrote.
 #[derive(Debug, Clone)]
 pub(super) struct Packed {

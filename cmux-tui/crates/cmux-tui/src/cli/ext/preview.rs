@@ -73,6 +73,36 @@ pub(in crate::cli) struct PreviewOptions {
     pub check: bool,
 }
 
+/// `ext preview DIR... [--out FILE] [--check]`'s words, after the verb.
+pub(super) fn parse(
+    rest: &[String],
+    usage: &dyn Fn(&str) -> String,
+) -> Result<PreviewOptions, String> {
+    let mut dirs = Vec::new();
+    let mut out = None;
+    let mut check = false;
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--check" => check = true,
+            "--out" => {
+                out = Some(PathBuf::from(words.next().ok_or_else(|| usage("--out needs a FILE"))?));
+            }
+            flag if flag.starts_with('-') => {
+                return Err(usage(&format!("unknown option {flag}")));
+            }
+            _ => dirs.push(PathBuf::from(word)),
+        }
+    }
+    if dirs.is_empty() {
+        return Err(usage("ext preview needs a widget folder DIR"));
+    }
+    if check && out.is_none() {
+        return Err(usage("ext preview --check needs --out FILE"));
+    }
+    Ok(PreviewOptions { dirs, out, check })
+}
+
 /// What a state shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
