@@ -508,6 +508,21 @@ fn disk_floor_comes_from_the_registry_lanes_entry() {
     }
 }
 
+#[test]
+fn disk_floor_is_lane_places_min_free_gb_first() {
+    let reg = json!({"lane_place": {"min_free_gb": 20}, "machines": {
+        "plain": {"lanes": {}},
+        "own": {"lanes": {"min_free_gb": 30}},
+        "legacy": {"lanes": {"free_gb_floor": 40}}}});
+    assert_eq!(disk_floor(Some(&reg), "plain"), 20_000_000_000, "the fleet floor lane-place holds");
+    assert_eq!(disk_floor(Some(&reg), "own"), 30_000_000_000, "a host's own min_free_gb wins");
+    assert_eq!(
+        disk_floor(Some(&reg), "legacy"),
+        20_000_000_000,
+        "the fleet floor beats a legacy key"
+    );
+}
+
 /// A registry with a Freestyle lane VM, a GCP lane VM, an owned host and a placement_preference.
 fn tiered() -> Value {
     let lanes = json!({"rank": 1, "build": false, "free_gb_floor": 20, "reserved_gb": 4,

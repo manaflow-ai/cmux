@@ -684,16 +684,25 @@ pub fn registry_lanes(hosts: &[(Vec<String>, Value)], name: &str) -> Option<Valu
     hosts.iter().find(|(names, _)| names.contains(&short)).map(|(_, l)| l.clone())
 }
 
-/// The disk `name` (by name or alias) keeps free, in bytes: its registry `lanes.free_gb_floor`,
-/// else the default every lane host is sized with. `session move --host auto` passes over a
-/// host whose free disk, less the move's size, is under it.
+/// The disk `name` (by name or alias) keeps free, in bytes. It is the same floor lane-place holds
+/// (`disk_floor_why`): the host's `lanes.min_free_gb`, else the registry's
+/// `lane_place.min_free_gb`, else a legacy `lanes.free_gb_floor`, else the default every lane
+/// host is sized with. The registry rejects `free_gb_floor` now, so reading only it left every
+/// host at the 10 GB default while lane-place held 20: the daemon took starts lane-place refused.
+/// `session move --host auto` passes over a host whose free disk, less the move's size, is under it.
 pub fn disk_floor(registry: Option<&Value>, name: &str) -> u64 {
-    let lanes = lane_hosts(registry)
+    let raw = lane_hosts(registry)
         .and_then(|hosts| registry_lanes(&hosts, name))
-        .filter(Value::is_object)
-        .map(|l| Lanes::from_registry(&l))
-        .unwrap_or_default();
-    (lanes.free_gb_floor * GB) as u64
+        .filter(Value::is_object);
+    let gb = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|n| n.is_finite() && *n >= 0.0);
+    let host_min = gb(raw.as_ref().and_then(|l| l.get("min_free_gb")));
+    let fleet_min =
+        gb(registry.and_then(|r| r.get("lane_place")).and_then(|lp| lp.get("min_free_gb")));
+    let legacy = raw.as_ref().and_then(|l| gb(l.get("free_gb_floor")));
+    let floor = host_min.or(fleet_min).or(legacy).unwrap_or_else(|| {
+        raw.as_ref().map(Lanes::from_registry).unwrap_or_default().free_gb_floor
+    });
+    (floor * GB) as u64
 }
 
 /// fleet-registry.json: `FLEET_REGISTRY`, else the copy `reach --install`
