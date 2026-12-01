@@ -16,6 +16,7 @@ fn resolve(online: bool, quiet: Option<i64>, connection: Option<L>, failure: Opt
         failure,
         live: true,
         phone_offline: false,
+        signed_out: false,
     })
 }
 
@@ -95,6 +96,7 @@ fn auth_and_pairing_and_phone_network() {
             failure: None,
             live: true,
             phone_offline: true,
+            signed_out: false,
         })
     };
     assert_eq!(phone(None), K::PhoneOffline);
@@ -117,6 +119,7 @@ fn mock_mode_follows_presence() {
             failure,
             live: false,
             phone_offline: false,
+            signed_out: false,
         })
     };
     assert_eq!(mock(true, None), K::Connected);
@@ -202,4 +205,27 @@ fn tailscale_only_failure_says_why_until_the_link_is_back() {
         let next = mac_recovery_advanced(attempt(S::Mac), O::Failed { failure: F::Tailscale { problem } });
         assert_eq!(next, ended(S::Mac, failed(S::Mac)));
     }
+}
+
+/// Leo, 2026-11-30: a Mac whose app signed out read "offline" on the phone. Once it said it
+/// signed out, the phone says so, whatever the service lists or a dial says, until a link is up.
+#[test]
+fn a_signed_out_mac_reads_signed_out_until_it_links_again() {
+    let signed_out = |online, connection, failure| {
+        mac_reachability_resolve(MacReachabilityInput {
+            is_online: online,
+            quiet_ms: None,
+            connection,
+            failure,
+            live: true,
+            phone_offline: false,
+            signed_out: true,
+        })
+    };
+    assert_eq!(signed_out(false, None, None), K::SignedOut);
+    assert_eq!(signed_out(true, None, None), K::SignedOut);
+    assert_eq!(signed_out(false, Some(L::Failed), Some(F::HostUnreachable)), K::SignedOut);
+    assert_eq!(signed_out(false, Some(L::Connecting), None), K::SignedOut);
+    assert_eq!(signed_out(true, Some(L::Connected), None), K::Connected);
+    assert_eq!(mac_reachability_action(K::SignedOut), Some(MacRecoveryActionKind::Retry));
 }

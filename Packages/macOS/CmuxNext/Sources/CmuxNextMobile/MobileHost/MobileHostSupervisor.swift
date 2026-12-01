@@ -174,6 +174,17 @@ public actor MobileHostSupervisor {
         process?.send(Data("{\"type\":\"network_changed\"}\n".utf8))
     }
 
+    /// The app's session ended while hostd runs (the person's sign-out, a refused refresh, an
+    /// expired session): hostd tells each linked phone and the service, so phones say "This Mac
+    /// is signed out of cmux" rather than "offline" (Leo, 2026-11-30). Waits `grace` for that before
+    /// the caller stops hostd; returns at once with no hostd.
+    public func signedOut(grace: Duration = .milliseconds(1500)) async {
+        guard let process else { return }
+        process.send(MobileHostLaunch.signedOutLine)
+        // concurrency-allow: an async wait of at most `grace` so hostd's last word reaches the phones before the stop; nothing blocks.
+        try? await ContinuousClock().sleep(for: grace)
+    }
+
     /// Ends the live links of a phone the owner removed (hostd closes them at once).
     public func drop(phoneDeviceIDs: [String]) {
         for id in phoneDeviceIDs { process?.send(MobileHostLaunch.dropPhoneLine(id)) }

@@ -597,6 +597,23 @@ hole punching alone ends on TURN.
   is not asked again until either changes.
 - `CMUX_MOBILE_PORTMAP=0` in hostd's environment turns it off.
 
+### Signed-out Macs (`signed_out`, added 2026-12-01)
+
+When the Mac app's session ends while its phone service runs (the person signs out, the sign-in
+service refuses the refresh token, the session expires), the app sends hostd
+`{"type":"signed_out"}` on stdin and stops it a moment later. Before it stops, hostd:
+
+- adds `"signedOut": true` to every linked phone's `needs-you` stream (`{"items":[...],"signedOut":true}`),
+  so a phone on a link with no route to the service still hears it;
+- sends `{"type":"signed_out"}` on its signaling socket. The hub keeps the time on the Mac's row
+  and puts `"signedOut": true` in its presence (frames, `hello`, the Mac lists) until the Mac
+  connects again. Only a Mac socket may send it (`bad_request` otherwise). A Worker that predates
+  the frame answers `unknown frame type`, which changes nothing.
+
+The phone resolves such a Mac to `SignedOut` (`mac_reachability_resolve`) unless a link to it is up,
+and says "This Mac is signed out of cmux. Sign in on the Mac." A Mac launched with no session never
+starts hostd, so it cannot say this; the phone reads it offline.
+
 ### Peer relays (`peer_relay`, `peer-relay-v1`; RFD 0142 T-d, added 2026-11-30, off by default)
 
 A machine of the user's own (a Cloud VM, a Mac with a mapped port) can relay

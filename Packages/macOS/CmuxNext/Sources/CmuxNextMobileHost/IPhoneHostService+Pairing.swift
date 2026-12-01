@@ -55,6 +55,10 @@ extension IPhoneHostService {
     /// by itself (a refused refresh token, a Keychain that would not hand back the tokens) keeps
     /// them: signing in again must not ask the person to allow every phone again.
     public func signOutStarted() {
+        // hostd tells its linked phones and the service first, while the list still trusts them.
+        let supervisor = supervisor
+        // task-owner: one control line to the running hostd; the stop follows with the account change
+        Task { await supervisor.signedOut(grace: .zero) }
         pairedStore.forgetForSignOut()
         // A prompt still open would allow its phone after the forget.
         resetPrompts()

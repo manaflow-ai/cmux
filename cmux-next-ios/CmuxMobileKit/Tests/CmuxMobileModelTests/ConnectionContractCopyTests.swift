@@ -28,13 +28,14 @@ import Testing
         case "AuthRequired": .authRequired
         case "NotAllowed": .notAllowed
         case "PhoneOffline": .phoneOffline
+        case "SignedOut": .signedOut
         default: nil
         }
     }
 
     @Test func everyKindRustResolvesIsOneTheMacViewHas() throws {
         let kinds = try #require(Self.contract()["reachability_kinds"] as? [String])
-        #expect(kinds.count == 10)
+        #expect(kinds.count == 11)
         for kind in kinds {
             #expect(Self.reachability(kind: kind, expect: [:]) != nil, "\(kind): a state Rust resolves and iOS cannot show")
         }
@@ -56,5 +57,14 @@ import Testing
             checked += 1
         }
         #expect(checked > 0)
+    }
+
+    /// Leo, 2026-11-30: a Mac whose app signed out read "offline". It says signed out, and the fix.
+    @Test func aSignedOutMacSaysSoAndHowToFixIt() {
+        let state = MacReachability.signedOut
+        #expect(state.message(macName: "Studio", now: Date()) == "This Mac is signed out of cmux. Sign in on the Mac.")
+        #expect(state.title(macName: "Studio") == "Studio is signed out")
+        #expect(state.shortStatus == "Signed out")
+        #expect(!ComputerDots.isUp(state, listedOnline: true))
     }
 }

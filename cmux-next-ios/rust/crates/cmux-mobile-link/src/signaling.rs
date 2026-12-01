@@ -977,6 +977,13 @@ impl SignalingClient {
         self.shared.out.push_signal(Signal::Text(text))
     }
 
+    /// Say this Mac's app signed out (`signed_out`, PROTOCOL.md "Signed-out Macs"): the service
+    /// lists the Mac signed out, not just offline, until it registers again. A Worker that predates
+    /// the frame answers `unknown frame type`, which changes nothing.
+    pub fn send_signed_out(&self) -> Result<(), SignalingError> {
+        self.shared.out.push_signal(Signal::Text(r#"{"type":"signed_out"}"#.to_owned()))
+    }
+
     /// Send one `link_stat` frame (PROTOCOL.md "Link stats"), already serialized. Refused (no
     /// send) once this socket's Worker said it does not know the frame ([`Self::sends_link_stats`]).
     pub fn send_link_stat(&self, text: String) -> Result<(), SignalingError> {

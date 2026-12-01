@@ -113,8 +113,21 @@ extension LiveCoordinator {
         let known = current[index]
         current[index] = MacDevice(id: mac.deviceId, name: mac.name, isOnline: mac.online,
                                    lastSeenAt: mac.lastSeenDate ?? known.lastSeenAt, ownerUserID: known.ownerUserID,
-                                   machineID: mac.machineId ?? known.machineID, quietMs: mac.quietMs)
+                                   machineID: mac.machineId ?? known.machineID, quietMs: mac.quietMs,
+                                   deviceKind: known.deviceKind, signedOut: mac.signedOut ?? false)
         if current[index] != known { store.setMacs(current, teamID: teamID) }
+    }
+
+    /// The Mac said on its live link that its app signed out, before it dropped the link: its view
+    /// says so even when the cmux service cannot be reached (a LAN-only link). The service's next
+    /// presence for it replaces this (it lists the Mac signed out until it registers again).
+    func macSignedOut(_ macID: String) {
+        for team in store.teams {
+            var current = team.macs
+            guard let index = current.firstIndex(where: { $0.id == macID }), !current[index].signedOut else { continue }
+            current[index].signedOut = true
+            store.setMacs(current, teamID: team.id)
+        }
     }
 
     /// Why a dial failed, from the link's display reason (``LinkController/reason(_:)``).

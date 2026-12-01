@@ -185,6 +185,10 @@ public struct MobileHostLaunch: Sendable, Equatable {
               "public_key": MobileHostMacIdentity.hex(identity.publicKey)])
     }
 
+    /// The control line that says the app's session ended: hostd tells its linked phones and the
+    /// service before the app stops it (PROTOCOL.md "Signed-out Macs").
+    public static let signedOutLine = line(["type": "signed_out"])
+
     /// The control line that ends a removed phone's live links.
     public static func dropPhoneLine(_ phoneDeviceID: String) -> Data {
         line(["type": "drop_phone", "phone_device_id": phoneDeviceID])

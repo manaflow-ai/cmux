@@ -52,10 +52,15 @@ public final class MacNeedsYouFeed {
     /// The Feed item id of request `id` of `macID`.
     public static func itemID(macID: String, request id: String) -> String { "macreq-\(macID)-\(id)" }
 
-    /// One `needs-you` message: the Mac's whole set of open requests.
+    /// Called with the Mac's id when its host says its app signed out (`{"signedOut":true}` on this
+    /// stream, sent just before it drops the link; cmux-mobile-host `needs_you.rs`).
+    public var onMacSignedOut: (@MainActor (String) -> Void)?
+
+    /// One `needs-you` message: the Mac's whole set of open requests, or its app's sign-out.
     public func apply(_ message: Data, macID: String) {
-        guard let object = try? JSONSerialization.jsonObject(with: message) as? [String: Any],
-              let rows = object["items"] as? [[String: Any]] else { return }
+        guard let object = try? JSONSerialization.jsonObject(with: message) as? [String: Any] else { return }
+        if object["signedOut"] as? Bool == true { onMacSignedOut?(macID) }
+        guard let rows = object["items"] as? [[String: Any]] else { return }
         apply(rows.compactMap(Request.init(json:)), macID: macID)
     }
 

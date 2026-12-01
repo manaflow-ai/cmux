@@ -167,6 +167,9 @@ public final class IPhoneHostService {
     /// the setting off and on, or signing in again. Then it registers as a new device.
     public private(set) var removed = false
     @ObservationIgnored private var signedOutSinceRemoval = false
+    /// The signed-in account just went away (sign-out, a refused refresh, an expired session): the
+    /// next reconcile lets hostd tell its phones and the service before it stops it.
+    @ObservationIgnored private var sessionEnded = false
     @ObservationIgnored var dependencies: Dependencies? {
         didSet {
             if let directory = dependencies?.stateDirectory { configurePairedFile(directory) }
@@ -395,6 +398,7 @@ public final class IPhoneHostService {
             clearRemoval()
         }
         self.account = account
+        if signedOut { sessionEnded = true }
         phonesKnown = false
         loadPaired(signedOut: signedOut)
         reconcile()
@@ -675,10 +679,14 @@ public final class IPhoneHostService {
         let dependencies = dependencies
         let supervisor = supervisor
         let allowed = allowed
+        let sessionEnded = sessionEnded && want == nil
+        self.sessionEnded = false
         // task-owner: stored in `applying`; each reconcile awaits the one before it
         applying = Task { [weak self, logger, loginKeychain] in
             await previous?.value
             guard let want, let dependencies else {
+                // The session ended under a running hostd: its last word first (no-op with none).
+                if sessionEnded { await supervisor.signedOut() }
                 await supervisor.stop(phase: .off)
                 if allowed, self?.account == nil { await supervisor.show(.unavailable(IPhoneHostStrings.signedOut)) }
                 return

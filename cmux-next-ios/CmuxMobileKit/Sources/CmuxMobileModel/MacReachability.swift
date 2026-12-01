@@ -56,6 +56,9 @@ public enum MacReachability: Equatable, Sendable {
     case tailscale(TailscaleProblem)
     /// This iPhone has no network: nothing about the Mac is known.
     case phoneOffline
+    /// cmux on the Mac signed out of its account (the person's sign-out, a refused refresh, an
+    /// expired session), so it serves no phone until someone signs in there (Leo, 2026-11-30).
+    case signedOut
 
     /// `quietMs` as ``MacDevice/quietMs`` keeps it: only past the service's freshness bound
     /// (`FRESH_MS` in backend/src/team-hub.ts, 18 s), rounded down to 10 s.
@@ -77,7 +80,7 @@ public enum MacReachability: Equatable, Sendable {
         #if os(iOS)
         let state = macReachabilityResolve(input: MacReachabilityInput(
             isOnline: mac.listedOnline, quietMs: mac.quietMs.map(Int64.init), connection: connection.map(\.ffi),
-            failure: failure.map(\.ffi), live: live, phoneOffline: phoneOffline))
+            failure: failure.map(\.ffi), live: live, phoneOffline: phoneOffline, signedOut: mac.signedOut))
         return MacReachability(state, lastSeenAt: mac.lastSeenAt)
         #else
         return mac.isOnline ? .connected : .offline(lastSeenAt: mac.lastSeenAt)
@@ -115,6 +118,7 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "person.crop.circle.badge.exclamationmark"
         case .notAllowed: "hand.raised"
         case .phoneOffline: "wifi.slash"
+        case .signedOut: "person.crop.circle.badge.xmark"
         case .tailscale: "network.slash"
         }
     }
@@ -133,6 +137,7 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "Signed out"
         case .notAllowed: "Didn't allow this iPhone"
         case .phoneOffline: "This iPhone is offline"
+        case .signedOut: Self.signedOutStatus
         case .tailscale(.phoneOff): "Tailscale is off on this iPhone"
         case .tailscale(.macOff): "Tailscale is off on the Mac"
         case .tailscale(.unreachable): "Not reachable on your tailnet"
@@ -155,6 +160,7 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "Sign in again"
         case .notAllowed: "\(macName) didn't allow this iPhone"
         case .phoneOffline: "This iPhone is offline"
+        case .signedOut: String(localized: "mobile.mac.signedOut.title", defaultValue: "\(macName) is signed out", bundle: .module)
         case .tailscale(.phoneOff): "Tailscale isn't connected"
         case .tailscale(.macOff): "Tailscale isn't running on \(macName)"
         case .tailscale(.unreachable): "\(macName) isn't reachable on your tailnet"
@@ -187,6 +193,7 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "The cmux service refused this iPhone's session. Sign in again to reach \(macName)."
         case .notAllowed: "Allow this iPhone on \(macName), then retry."
         case .phoneOffline: "Connect to Wi-Fi or cellular. \(macName) reconnects on its own when the network is back."
+        case .signedOut: Self.signedOutMessage
         case .tailscale(.phoneOff):
             "Connect Tailscale to reach \(macName), or turn on Fall back to WireGuard in Settings."
         case .tailscale(.macOff):
@@ -213,12 +220,22 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "Signed out"
         case .notAllowed: "Not allowed"
         case .phoneOffline: "iPhone offline"
+        case .signedOut: String(localized: "mobile.mac.signedOut.short", defaultValue: "Signed out", bundle: .module)
         case .tailscale(.phoneOff): "Tailscale off"
         case .tailscale(.macOff): "Tailscale off on Mac"
         case .tailscale(.unreachable): "Not on tailnet"
         case .tailscale(.noAnswer): "Mac needs cmux update"
         case .tailscale(.unsupported): "Tailscale unavailable"
         }
+    }
+
+    /// The Mac's view when its app signed out (Leo, 2026-11-30): what happened and the one fix.
+    public static var signedOutMessage: String {
+        String(localized: "mobile.mac.signedOut.message", defaultValue: "This Mac is signed out of cmux. Sign in on the Mac.", bundle: .module)
+    }
+
+    static var signedOutStatus: String {
+        String(localized: "mobile.mac.signedOut.status", defaultValue: "Signed out of cmux", bundle: .module)
     }
 
     /// "45 s", "3 min", "2 h".
@@ -396,6 +413,7 @@ extension MacReachability {
         case .notAllowed: .notAllowed
         case .tailscale(let problem): .tailscale(TailscaleProblem(problem))
         case .phoneOffline: .phoneOffline
+        case .signedOut: .signedOut
         }
     }
 
@@ -412,6 +430,7 @@ extension MacReachability {
         case .notAllowed: .notAllowed
         case .tailscale(let problem): .tailscale(problem: problem.ffi)
         case .phoneOffline: .phoneOffline
+        case .signedOut: .signedOut
         }
     }
 }

@@ -1004,7 +1004,7 @@ public final class LiveCoordinator {
             let owner = othersMacs.contains(mac.deviceId) ? known?.ownerUserID : (known?.ownerUserID ?? userID)
             let device = MacDevice(id: mac.deviceId, name: mac.name, isOnline: mac.online, lastSeenAt: mac.lastSeenDate,
                                    ownerUserID: owner, machineID: mac.machineId ?? known?.machineID, quietMs: mac.quietMs,
-                                   deviceKind: mac.kind ?? known?.deviceKind)
+                                   deviceKind: mac.kind ?? known?.deviceKind, signedOut: mac.signedOut ?? false)
             if let index = current.firstIndex(where: { $0.id == mac.deviceId }) { current[index] = device } else { current.append(device) }
             store.setMacs(current, teamID: teamID)
             let session = sessions[mac.deviceId]
@@ -1062,7 +1062,7 @@ public final class LiveCoordinator {
         }
         let devices = macs.map { MacDevice(id: $0.deviceId, name: $0.name, isOnline: $0.online, lastSeenAt: $0.lastSeenDate,
                                            ownerUserID: $0.ownerUserId, machineID: $0.machineId, quietMs: $0.quietMs,
-                                           deviceKind: $0.kind) }
+                                           deviceKind: $0.kind, signedOut: $0.signedOut ?? false) }
         store.setMacs(devices, teamID: teamID)
         terminalSizingPeers?.replace(teamID: teamID, devices: devices, accountID: userID)
         #if DEBUG

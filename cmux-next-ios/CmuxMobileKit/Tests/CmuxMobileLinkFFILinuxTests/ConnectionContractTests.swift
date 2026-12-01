@@ -53,6 +53,7 @@ private func name(_ kind: MacReachabilityKind) -> String {
     case .notAllowed: "NotAllowed"
     case .tailscale: "Tailscale"
     case .phoneOffline: "PhoneOffline"
+    case .signedOut: "SignedOut"
     }
 }
 
@@ -97,7 +98,8 @@ private func name(_ kind: MacReachabilityKind) -> String {
                 isOnline: i["is_online"] as? Bool ?? false,
                 quietMs: (i["quiet_ms"] as? NSNumber).map { $0.int64Value },
                 connection: connection, failure: failure,
-                live: i["live"] as? Bool ?? true, phoneOffline: i["phone_offline"] as? Bool ?? false)
+                live: i["live"] as? Bool ?? true, phoneOffline: i["phone_offline"] as? Bool ?? false,
+                signedOut: i["signed_out"] as? Bool ?? false)
             let kind = macReachabilityResolve(input: input)
             let expect = try #require(c["expect"] as? [String: Any])
             #expect(name(kind) == expect["kind"] as? String, "\(label)")

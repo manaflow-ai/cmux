@@ -2,8 +2,10 @@
   "about": "The phone's connection contract at the FFI boundary (cmux-next-ios/contract/README.md). Rust reads it in cmux-mobile-link-ffi/tests/connection_contract.rs; Swift reads the same file in CmuxMobileLinkFFILinuxTests/ConnectionContractTests.swift (through the real binding), CmuxMobileLiveTests/ConnectionContractScenarioTests.swift (LinkMachine) and CmuxMobileModelTests/ConnectionContractCopyTests.swift (the Mac view's words). A Rust change to an event, a resolution or a protocol version fails the Rust test until this file says what changed; the file's change then fails the Swift tests until iOS handles it.",
   "link_event_variants": ["Connecting", "Connected", "PathChanged", "Rtt", "Media", "Disconnected", "Suspect"],
   "media_state_variants": ["Off", "Connecting", "Up", "Failed"],
-  "reachability_kinds": ["Connected", "Connecting", "NotConnected", "Slow", "Offline", "NoAnswer", "ServiceDown", "AuthRequired", "NotAllowed", "PhoneOffline"],
+  "reachability_kinds": ["Connected", "Connecting", "NotConnected", "Slow", "Offline", "NoAnswer", "ServiceDown", "AuthRequired", "NotAllowed", "PhoneOffline", "SignedOut"],
   "reachability": [
+    {"name": "the Mac said its app signed out, then went offline", "input": {"is_online": false, "signed_out": true}, "expect": {"kind": "SignedOut"}, "action": "Retry", "status_text": "Signed out of cmux"},
+    {"name": "the Mac said its app signed out; the redial gets no answer", "input": {"is_online": false, "signed_out": true, "connection": "Failed", "failure": "HostUnreachable"}, "expect": {"kind": "SignedOut"}, "action": "Retry"},
     {"name": "mock mode, listed online", "input": {"is_online": true, "live": false}, "expect": {"kind": "Connected"}, "action": null, "status_text": "Online"},
     {"name": "mock mode, listed offline", "input": {"is_online": false, "live": false}, "expect": {"kind": "Offline"}, "action": "Retry"},
     {"name": "Mac asleep: listed offline, never dialed", "input": {"is_online": false}, "expect": {"kind": "Offline"}, "action": "Retry"},
