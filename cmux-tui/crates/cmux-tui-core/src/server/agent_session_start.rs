@@ -1393,12 +1393,23 @@ fn start_and_bind(
     timings.at("trust");
     let trust = ask_again(socket, link, until, "acp.trust.get", json!({"cwd": cwd}))?;
     // The caller's own Cloud VM's work folder reads trusted (no question).
+    let acpmux_decided = trust.get("decided").and_then(Value::as_bool) == Some(true);
     let trust = super::agent_session_trust::owner_cloud_trust(
         super::agent_session_trust::callers_own_cloud_vm(mux, &params.vm_kind),
         trust,
     );
     if !folder_trusted(&trust, params.harness.as_deref()) {
         return Err(Refusal::UntrustedFolder.into());
+    }
+    // The rule answered for acpmux, which does not know it: record it there, so acpmux's own
+    // gate on the chat's prompts agrees with this start. A phone's prompt is held to Web
+    // decisions (acpmux `trust_gate.rs` `for_web`), and the phone cannot answer the question
+    // (it may not send `agent-session-trust`), so without the record every phone chat on the
+    // owner's Cloud VM started and then refused its first prompt with `trust.pending` (the
+    // production start matrix's phone row, run 46595110034, 2026-12-01).
+    if let Some(record) = super::agent_session_trust::owner_cloud_record(acpmux_decided, &trust) {
+        timings.at("trust_record");
+        ask_again(socket, link, until, "acp.trust.set", record)?;
     }
     // The person's own pick on their own Cloud VM (module docs); never a phone's start, never
     // another host's. With no pick, the person's `agents.defaultPermissionMode`
