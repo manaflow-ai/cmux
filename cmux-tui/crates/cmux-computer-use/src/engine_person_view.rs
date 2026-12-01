@@ -29,6 +29,26 @@ impl Engine {
         }
     }
 
+    /// Refreshes the session's preview window frame before pointer events emit,
+    /// after policy authorization has succeeded, so cursor fractions use the
+    /// window's current bounds without restarting an unchanged stream.
+    pub(super) fn sync_preview_window(
+        &self,
+        ctx: &CallContext,
+        window: &Window,
+        app: &TargetApp,
+    ) {
+        if self.preview.enabled() {
+            self.preview.sync_window(
+                &ctx.session,
+                &ctx.label,
+                &window.id,
+                window.frame,
+                &app.name,
+            );
+        }
+    }
+
     /// One live preview frame of `window_id` ([`crate::preview_poll`]):
     /// its own pixels only, and only while its app is still allowed now
     /// (the deny list, protected apps, Never, mode off) and the screen is
