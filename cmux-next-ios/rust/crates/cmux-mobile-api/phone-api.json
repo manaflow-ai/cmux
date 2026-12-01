@@ -14198,6 +14198,10 @@
         "enforcement": {
           "$ref": "#/types/acpmux.Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -15188,6 +15192,10 @@
         },
         "enforcement": {
           "$ref": "#/types/acpmux.Enforcement"
+        },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
         },
         "eventCount": {
           "format": "uint64",
