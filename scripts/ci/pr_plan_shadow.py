@@ -226,14 +226,19 @@ def gh_json(path: str) -> object:
 
 
 def gh_text(path: str) -> str:
-    try:
-        done = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=False, timeout=120,
-                              errors="replace")
-    except subprocess.TimeoutExpired as why:
-        raise OSError(f"gh api {path}: timed out") from why
-    if done.returncode:
-        raise OSError(done.stderr.strip()[:200])
-    return done.stdout
+    # A job log holds terminal colour codes; some gh builds refuse to print them without --allow-escape-sequences
+    # (and an older gh does not know the flag): try with it, then without.
+    for extra in (["--allow-escape-sequences"], []):
+        try:
+            done = subprocess.run(["gh", "api", *extra, path], capture_output=True, text=True, check=False,
+                                  timeout=120, errors="replace")
+        except subprocess.TimeoutExpired as why:
+            raise OSError(f"gh api {path}: timed out") from why
+        if done.returncode == 0:
+            return re.sub(r"\x1b\[[0-9;]*m", "", done.stdout)
+        if "unknown flag" not in done.stderr:
+            break
+    raise OSError(done.stderr.strip()[:200])
 
 
 LABEL_ACTIONS = ("labeled", "unlabeled")
@@ -263,18 +268,26 @@ def pr_files(repo: str, pr: dict, squash: list[str] | None, read=gh_json) -> lis
     return squash
 
 
-def head_runs(repo: str, sha: str, read=gh_json) -> list[dict] | None:
-    try:
-        return read(f"repos/{repo}/actions/runs?head_sha={sha}&event=pull_request&per_page=100")["workflow_runs"]
-    except (OSError, KeyError, TypeError, ValueError):
-        return None
+def head_runs(repo: str, sha: str, read=gh_json, pages: int = 5) -> list[dict] | None:
+    """Every pull_request run at SHA, all pages (a landed head can have 180+: each label event starts a set), so the
+    earliest one (the push) is really the earliest. None when a page is unread."""
+    runs: list[dict] = []
+    for page in range(1, pages + 1):
+        try:
+            got = read(f"repos/{repo}/actions/runs?head_sha={sha}&event=pull_request&per_page=100&page={page}")
+            runs += got["workflow_runs"]
+            total = int(got.get("total_count") or 0)
+        except (OSError, KeyError, TypeError, ValueError):
+            return None
+        if len(runs) >= total or not got["workflow_runs"]:
+            break
+    return runs
 
 
 def started_at_head(repo: str, sha: str, outside: set[str], read=gh_json) -> set[str] | None:
     """The workflows outside the plan GitHub started on `pull_request` at SHA (None: unread)."""
-    try:
-        runs = read(f"repos/{repo}/actions/runs?head_sha={sha}&event=pull_request&per_page=100")["workflow_runs"]
-    except (OSError, KeyError, TypeError, ValueError):
+    runs = head_runs(repo, sha, read)
+    if runs is None:
         return None
     return {Path(r.get("path", "").split("@")[0]).name for r in runs} & outside
 
@@ -342,13 +355,21 @@ def steps_in_log(text: str, names) -> tuple[set[str], bool]:
     return ran, scope
 
 
+def excused_in_log(text: str, names) -> set[str]:
+    """The routed steps the job left out on purpose because the base is red on them (pr-pipeline.yml's base-red
+    skip of tooling-tests-N, scripts/ci/base_red_skip.py): excused by the lander, not left out by the plan."""
+    if not re.search(r"base-red skip: tooling-tests: .*red=True", text):
+        return set()
+    return {n for n in names if re.fullmatch(r"tooling-tests-\d+", n)}
+
+
 def compare_steps(count: int, ref: str, repo: str, read=gh_json, read_text=gh_text) -> dict:
     """The step table's plan against the steps the head's linux jobs ran, over the last COUNT squash merges of REF."""
     import ci_steps  # noqa: PLC0415
 
     log = subprocess.run(["git", "log", "--first-parent", f"-{count}", "--format=%H %s", ref], capture_output=True,
                          text=True, check=True, cwd=ROOT).stdout.splitlines()
-    heads, agree, missed, extra, rows, no_job = 0, 0, Counter(), Counter(), [], 0
+    heads, agree, missed, extra, rows, no_job, unread_heads, excused_heads = 0, 0, Counter(), Counter(), [], 0, 0, 0
     for line in log:
         commit, _, subject = line.partition(" ")
         number = re.search(r"\(#(\d+)\)$", subject)
@@ -363,38 +384,45 @@ def compare_steps(count: int, ref: str, repo: str, read=gh_json, read_text=gh_te
             continue
         runs = [r for r in head_runs(repo, head, read) or [] if r.get("path", "").endswith("/pr-router.yml")]
         if not runs:
+            unread_heads += 1
             continue
         run = max(runs, key=lambda r: (r.get("created_at") or "", r.get("run_attempt") or 0))
         try:
             jobs = read(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100&filter=latest")["jobs"]
         except (OSError, KeyError, TypeError, ValueError):
+            unread_heads += 1
             continue
         linux = [j for j in jobs if str(j.get("name", "")).startswith(STEP_JOB_PREFIX)
                  and j.get("conclusion") not in ("skipped", "cancelled", None)]
         if not linux:
             no_job += 1
             continue
-        ran, scope, unread = set(), False, False
+        ran, scope, unread, excused = set(), False, False, set()
         for job in linux:
             try:
-                got, job_scope = steps_in_log(read_text(f"repos/{repo}/actions/jobs/{job['id']}/logs"), table.steps)
+                text = read_text(f"repos/{repo}/actions/jobs/{job['id']}/logs")
             except OSError:
                 unread = True
                 break
+            got, job_scope = steps_in_log(text, table.steps)
             ran |= got
             scope |= job_scope
+            excused |= excused_in_log(text, table.steps)
         if unread:
+            unread_heads += 1
             continue
         files = pr_files(repo, pr, files, read)
         planned = set(ci_steps.route(table, files, pr_scope=scope, tier="pr").get(STEP_JOB, []))
-        result = agreement(planned, ran)
+        excused_heads += bool(planned & excused - ran)
+        result = agreement(planned - (excused - ran), ran)
         heads += 1
         agree += result["agree"]
         missed.update(result["missed"])
         extra.update(result["extra"])
         if not result["agree"]:
             rows.append({"pr": int(number.group(1)), "scope": scope, **{k: result[k] for k in ("missed", "extra")}})
-    return {"heads": heads, "agree": agree, "no_linux_job": no_job,
+    return {"heads": heads, "agree": agree, "no_linux_job": no_job, "unread": unread_heads,
+            "base_red_excused_heads": excused_heads,
             "missed_heads": sum(1 for r in rows if r["missed"]), "extra_heads": sum(1 for r in rows if r["extra"]),
             "missed": missed.most_common(), "extra": extra.most_common(), "disagreements": rows}
 

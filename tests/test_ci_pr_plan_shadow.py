@@ -73,8 +73,9 @@ class CompareTest(unittest.TestCase):
                          {"agree": False, "missed": ["c.yml"], "extra": ["b.yml"]})
 
     def test_it_reads_the_runs_at_the_head_and_keeps_only_those_outside_the_plan(self):
-        runs = {"workflow_runs": [{"path": ".github/workflows/a.yml"}, {"path": ".github/workflows/pr-router.yml"},
-                                  {"path": ".github/workflows/b.yml@refs/pull/1/merge"}]}
+        runs = {"total_count": 3, "workflow_runs": [
+            {"path": ".github/workflows/a.yml"}, {"path": ".github/workflows/pr-router.yml"},
+            {"path": ".github/workflows/b.yml@refs/pull/1/merge"}]}
         self.assertEqual(shadow.started_at_head("o/r", "abc", {"a.yml", "b.yml", "c.yml"}, read=lambda _p: runs),
                          {"a.yml", "b.yml"})
 
@@ -85,6 +86,21 @@ class CompareTest(unittest.TestCase):
 
     def test_a_landed_head_saw_its_push_and_its_merge(self):
         self.assertEqual(shadow.LANDED_HEAD_ACTIONS, ("synchronize", "closed"))
+
+    def test_every_page_of_runs_is_read(self):
+        pages = {1: {"total_count": 150, "workflow_runs": [{"created_at": "2026-12-01T05:00:00Z"}] * 100},
+                 2: {"total_count": 150, "workflow_runs": [{"created_at": "2026-12-01T01:00:00Z"}] * 50}}
+        seen = []
+
+        def read(path):
+            page = int(path.rsplit("page=", 1)[1])
+            seen.append(page)
+            return pages[page]
+
+        runs = shadow.head_runs("o/r", "abc", read)
+        self.assertEqual(len(runs), 150)
+        self.assertEqual(seen, [1, 2])
+        self.assertEqual(min(r["created_at"] for r in runs), "2026-12-01T01:00:00Z")
 
     def test_only_label_events_while_the_head_was_the_head_count(self):
         events = [{"event": "labeled", "created_at": "2026-12-01T01:00:00Z"},
@@ -113,6 +129,12 @@ class StepPlanTest(unittest.TestCase):
         self.assertEqual(ran, {"alpha", "beta"})
         self.assertTrue(scope)
         self.assertFalse(shadow.steps_in_log("##[group]alpha", {"alpha"})[1])
+
+    def test_a_base_red_skip_is_excused_not_a_plan_extra(self):
+        names = {"tooling-tests-1", "tooling-tests-2", "alpha"}
+        log = "base-red skip: tooling-tests: the base's saved verdict answered (red=True, https://x); no API read"
+        self.assertEqual(shadow.excused_in_log(log, names), {"tooling-tests-1", "tooling-tests-2"})
+        self.assertEqual(shadow.excused_in_log(log.replace("red=True", "red=False"), names), set())
 
     def test_the_per_push_step_plan_is_the_tables_route(self):
         import ci_steps
