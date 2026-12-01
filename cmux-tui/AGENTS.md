@@ -63,6 +63,11 @@ and Zig builds: warm your own box before the build. The workflows, `scripts/blac
 the `tests/test_testbox_*` guards live here. Team members start and stop boxes with the maintainer
 tooling in the private repo.
 
+While you iterate, `scripts/cmux-next/rust-loop.py` tests only what your change touches: the unit tests of each
+changed crate and the integration tests whose own file changed (`cargo test -p acpmux` alone links a few hundred
+test binaries). It prints the commands and how long the same selection took last time on this host; `--plan`
+runs nothing, `--dependents` also compiles the other crates CI would select.
+
 Outside contributors cannot dispatch the hosted verification from a fork. Run focused `cargo test`
 inside `cmux-tui/` locally (needs the Zig that `ghostty-next/build.zig.zon` sets as `minimum_zig_version`, and `git submodule update --init ghostty ghostty-next`; see
 `cmux-tui/README.md`) and say so in the PR; a maintainer runs the hosted verification on it.
