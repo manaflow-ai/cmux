@@ -221,7 +221,7 @@ struct MacScreenHubCardTests {
                                "too many requests; wait a minute"))
         #expect(said.contains("too many requests; wait a minute"))
         #expect(MacScreenCardView.refusedBody(.other(reason: nil), host: "Studio")
-            == L.t("macScreen.hub.otherBody", "The device hub could not start the session. Try again."))
+            == L.t("macScreen.hub.otherBody", "The device hub could not start the session."))
         // A known code keeps its own step.
         #expect(MacScreenCardView.refusedBody(.notFound, host: "Studio")
             == L.t("macScreen.hub.notFoundBody", "This device was removed from your devices."))
@@ -249,6 +249,10 @@ struct MacScreenHubCardTests {
         #expect(MacScreenEndReason("failed") == .failed)
         #expect(MacScreenEndReason("expired") == .expired)
         #expect(MacScreenEndReason("approve_failed") == .approveFailed)
+        #expect(MacScreenEndReason("approve_failed:relay") == .approveFailed)
+        #expect(MacScreenPages.hubReason(.revoked(reason: "approve_failed:relay")) == "approve_failed:relay")
+        #expect(MacScreenPages.hubReason(.ended(reason: "bye")) == "bye")
+        #expect(MacScreenPages.hubReason(.idle) == nil)
         #expect(MacScreenEndReason.approveFailed.text(host: "Mac mini 2").contains("Mac mini 2"))
         #expect(MacScreenEndReason("bye") == .other)
         #expect(MacScreenEndReason(nil) == .other)
@@ -304,8 +308,9 @@ struct MacScreenHubCardTests {
 @MainActor
 struct MacScreenViewOnlyTests {
     @Test func aViewOnlyScreenTakesNoInput() {
-        #expect(MacScreenPaneView.takesInput(gate: .open, card: nil))
-        #expect(!MacScreenPaneView.takesInput(gate: .open, card: nil, viewOnly: true))
+        #expect(MacScreenPaneView.takesInput(gate: .open, card: nil, hasFrame: true, sessionConnected: true))
+        #expect(!MacScreenPaneView.takesInput(gate: .open, card: nil, viewOnly: true,
+                                              hasFrame: true, sessionConnected: true))
     }
 
     @Test func theSessionsScopeDecidesViewOnly() {
@@ -366,14 +371,22 @@ struct MacScreenHubViewerTests {
     @Test func requestAnswersMoveThePhase() {
         let viewer = MacScreenHubViewer(deviceID: hostID) { nil }
         viewer.phase = .requesting(.full)
-        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full)), scope: .full, hub: nil)
+        #expect(viewer.hubApproval == nil)
+        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full, hubApproval: "requested")),
+                               scope: .full, hub: nil)
         #expect(viewer.phase == .waitingForApproval(sessionID: "s1", scope: .full))
+        #expect(viewer.hubApproval == "requested")
         viewer.phase = .requesting(.view)
-        viewer.requestAnswered(.success(HubSession(id: "s2", state: .approved, scope: .view)), scope: .view, hub: nil)
+        viewer.requestAnswered(.success(HubSession(id: "s2", state: .approved, scope: .view, hubApproval: "permission")),
+                               scope: .view, hub: nil)
         #expect(viewer.phase == .approved(sessionID: "s2", scope: .view))
+        // A stored permission approved it: mac-screens' hub_approval reads `permission`.
+        #expect(viewer.hubApproval == "permission")
         viewer.phase = .requesting(.full)
         viewer.requestAnswered(.failure(.server(status: 403, code: .permissionNone, message: "")), scope: .full, hub: nil)
         #expect(viewer.phase == .refused(.permissionNone, requested: .full))
+        // A refused request was not approved by anything.
+        #expect(viewer.hubApproval == nil)
     }
 
     /// A ticket can arrive before the request's answer: the answer then changes nothing.
@@ -523,6 +536,21 @@ struct MacScreenHubViewerTests {
     @Test func notFoundOffersNoRetry() {
         #expect(!MacScreenHubRefusal.notFound.canRetry)
         #expect(MacScreenHubRefusal.hostOffline.canRetry && MacScreenHubRefusal.notShared.canRetry)
+    }
+
+    /// The pane asks again on its own only after a failure, a drop or an outage, never after a person's own end, and
+    /// only while the host's permission grants the scope with no one asked (an Ask would prompt the host's person).
+    @Test func retriesOnItsOwnOnlyWhatNobodyMustAnswer() {
+        for reason: MacScreenEndReason in [.failed, .peerOffline, .signedOut, .approveFailed, .other] {
+            #expect(reason.retriesOnItsOwn, "\(reason)")
+        }
+        for reason: MacScreenEndReason in [.viewerDisconnected, .hostStopped, .sharingOff, .moved, .expired, .consentRequired,
+                                           .permissionRevoked, .accessChanged, .hostRemoved, .viewerRemoved, .deviceRemoved] {
+            #expect(!reason.retriesOnItsOwn, "\(reason)")
+        }
+        #expect(MacScreenPaneModel.grants(.full, .full) && MacScreenPaneModel.grants(.full, .view))
+        #expect(MacScreenPaneModel.grants(.view, .view) && !MacScreenPaneModel.grants(.view, .full))
+        #expect(!MacScreenPaneModel.grants(.ask, .view) && !MacScreenPaneModel.grants(.none, .view) && !MacScreenPaneModel.grants(nil, .view))
     }
 
     /// The host's reason wins over a stream that dropped a moment before it arrived (View scope too).

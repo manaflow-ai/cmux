@@ -245,6 +245,22 @@ pub struct Chat {
     /// person asks again.
     #[serde(default)]
     pub declined: bool,
+    /// When the person asked for the wish this holder was last told (the lease answer's
+    /// `moveAt`, or the view's `move.at` for a move asked from this daemon). A wish told with
+    /// another time is the person asking again: a new wish. None while no wish is told, and
+    /// from a store that does not say the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wish_at: Option<u64>,
+    /// The imports of this assignment that failed in a row (`Out::import_failed`). 0 for none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub import_failures: u32,
+    /// The earliest a failed import is tried again. None when nothing failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_retry_at: Option<u64>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl Chat {
@@ -270,6 +286,9 @@ impl Chat {
             copy: CopyState::Stored,
             copied_at: 0,
             declined: false,
+            wish_at: None,
+            import_failures: 0,
+            import_retry_at: None,
         }
     }
 

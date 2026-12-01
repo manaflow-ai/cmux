@@ -15,7 +15,10 @@ enum AgentPanePageHost {
         let chatRows = AgentPaneChatRows(model: chatModel)
         var routes = [PageRoute(prefix: AgentPageOps.namespace, provider: provider),
                       PageRoute(prefix: AgentPaneChatRows.prefix, provider: chatRows)]
-        if let panelProvider { routes.append(PageRoute(prefix: AppsPanelsPageProvider.namespace, provider: panelProvider)) }
+        // App panels add their mounts' visible slices (`cmux.page.visibleSlice`).
+        if let panels = panelProvider as? AppsPanelsPageProvider { routes += panels.routes } else if let panelProvider {
+            routes.append(PageRoute(prefix: AppsPanelsPageProvider.namespace, provider: panelProvider))
+        }
         // The Customize bar's verbs (`cmux.customize.run`): the bundled CLI's, on this Mac.
         routes.append(PageRoute(prefix: CustomizeChatPage.namespace, provider: CustomizeChatPage.shared))
         // The app sections' bundle images (`__appbundle/`), for this page's own mounts.
@@ -25,7 +28,7 @@ enum AgentPanePageHost {
         }
         let page = PageWebView(descriptor: .agent, root: root, testRoot: testRoot,
                                routes: routes,
-                               documentAttributes: AgentPaneTunables.documentAttributes,
+                               documentAttributes: AgentPaneTunables.pageDocument.attributes,
                                options: PageEngineOptions(fullFrameRate: renderRate != .capped,
                                                                   chromiumAgentChat: AgentPaneTunables.chromium.value),
                                // Granted video and audio, in byte ranges (`__media/`), and the
@@ -37,6 +40,9 @@ enum AgentPanePageHost {
         if let page { chatRows.watch(page) }
         // App health names a stuck chat by its tab's title and workspace.
         page?.healthTabKey = { [weak provider] in provider?.tabKey() }
+        // The chat page's setup, commit and paint as launch marks (`chat_page.*`); the first of each name is kept.
+        page?.onLaunchStep = { AgentPaneLaunchTimings.shared.mark($0) }
+        page?.whenPainted { AgentPaneLaunchTimings.shared.mark("chat_page.painted") }
         return page
     }
 
@@ -53,7 +59,6 @@ enum AgentPanePageHost {
         events.append(.shortcuts(view.shortcuts))
         events.append(.preview(view.previewFeatures))
         events.append(.liveTree(view.liveTree))
-        events.append(.sessionStatus(view.sessionStatus))
         events.append(AgentPaneSuggestedTasks.shared.event(for: view))
         events.append(.experiments(view.model.experiments))
         events.append(view.model.remoteControl?.event(for: view) ?? AgentPaneRemoteControl.event(nil))

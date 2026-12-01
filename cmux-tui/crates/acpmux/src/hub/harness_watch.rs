@@ -73,6 +73,9 @@ pub(crate) struct HarnessWatchState {
     reloader: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     /// Peer state notes and their own feed (`Hub::peer_states`).
     peer_states: std::sync::OnceLock<Arc<crate::peer_states::PeerStates>>,
+    /// The connection state the last `_acpmux/connections.changed` note sent
+    /// (`Hub::send_connections_note`).
+    last_connections: StdMutex<Option<Value>>,
 }
 
 impl Default for HarnessWatchState {
@@ -82,6 +85,7 @@ impl Default for HarnessWatchState {
             changes: broadcast::channel(64).0,
             reloader: StdMutex::new(None),
             peer_states: std::sync::OnceLock::new(),
+            last_connections: StdMutex::new(None),
         }
     }
 }
@@ -214,8 +218,20 @@ impl Hub {
 
     /// Sends a `_acpmux/connections.changed` note (`server/connections.rs` marks it) to the
     /// watchers, through the harness feed every watching connection hears.
-    pub(crate) fn send_watch_note(&self, payload: Value) {
+    /// With `only_changed`, nothing is sent when `payload` is the one the last note sent: a
+    /// credential read that fails again on a state nothing changed (a ChatGPT sign-in that needs
+    /// signing in again) announced it once per read, each note made the app read the credential
+    /// again, and the two looped at the request round trip (about 540 requests a minute). False
+    /// when it sent nothing.
+    pub(crate) fn send_connections_note(&self, payload: Value, only_changed: bool) -> bool {
+        let mut last =
+            self.harness_watch.last_connections.lock().unwrap_or_else(|p| p.into_inner());
+        if only_changed && last.as_ref() == Some(&payload) {
+            return false;
+        }
+        *last = Some(payload.clone());
         let _ = self.harness_watch.changes.send(payload);
+        true
     }
 
     /// Sends one `_acpmux/harnesses_changed` payload to the watchers.
@@ -243,6 +259,7 @@ impl Hub {
                     .harness_watch
                     .changes
                     .send(json!({"harnesses": reply["harnesses"], "diagnostics": diagnostics}));
+                crate::server::connections::announce_later(self);
                 true
             }
             Err(e) => {
@@ -555,20 +572,6 @@ fn run(
     }
 }
 
-#[cfg(test)]
-mod wake_slot_tests {
-    /// A task that is busy while its folder churns holds one wake however many signals come, and
-    /// its next wait ends once; a gone task is told (RFD 0124 R4).
-    #[test]
-    fn signals_to_a_busy_watch_task_hold_one_wake() {
-        let (signal, mut wakes) = super::wake_slot();
-        for _ in 0..10_000 {
-            assert!(super::wake(&signal), "the task is there");
-        }
-        assert_eq!(signal.capacity(), 0, "one wake waits");
-        assert!(wakes.try_recv().is_ok());
-        assert!(wakes.try_recv().is_err(), "and only one");
-        drop(wakes);
-        assert!(!super::wake(&signal), "a gone task is told");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "harness_watch_wake_slot_tests.rs"]
+mod wake_slot_tests;
