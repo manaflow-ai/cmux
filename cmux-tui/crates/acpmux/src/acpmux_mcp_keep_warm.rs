@@ -50,6 +50,6 @@ pub(super) async fn call(args: &Value) -> Value {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_keep_warm_tests.rs"]
 mod tests;

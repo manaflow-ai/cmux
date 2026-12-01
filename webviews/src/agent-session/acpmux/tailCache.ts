@@ -70,7 +70,7 @@ function tailThrough(tail: KeptTail): number {
 function noteShown(sessionId: string, tail: KeptTail): void {
   shownThrough.delete(sessionId);
   shownThrough.set(sessionId, { through: tailThrough(tail), generation: tail.summary?.createdAt });
-  // evicts oldest keys down to SHOWN_CHATS
+  // ends: each pass deletes the oldest key, down to SHOWN_CHATS
   while (shownThrough.size > SHOWN_CHATS) shownThrough.delete(shownThrough.keys().next().value!);
 }
 
@@ -99,7 +99,7 @@ export function rememberReadAhead(sessionId: string, tail: KeptTail): void {
   if (keptTails.has(sessionId)) return;
   readAheadTails.delete(sessionId);
   readAheadTails.set(sessionId, tail);
-  // evicts oldest keys down to READ_AHEAD_TAILS
+  // ends: each pass deletes the oldest key, down to READ_AHEAD_TAILS
   while (readAheadTails.size > READ_AHEAD_TAILS) readAheadTails.delete(readAheadTails.keys().next().value!);
 }
 
@@ -149,7 +149,7 @@ export function rememberTail(
     readAheadTails.delete(sessionId);
     keptTails.delete(sessionId);
     keptTails.set(sessionId, tail);
-    // evicts oldest keys down to KEPT_TAILS
+    // ends: each pass deletes the oldest key, down to KEPT_TAILS
     while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
   }
   // `toHost` false: the caller hands it over in its own request (`TailHandOver`).
@@ -257,7 +257,7 @@ export function keepHandedTail(sessionId: string, value: unknown): boolean {
   if (!tail) return false;
   readAheadTails.delete(sessionId);
   keptTails.set(sessionId, tail);
-  // evicts oldest keys down to KEPT_TAILS
+  // ends: each pass deletes the oldest key, down to KEPT_TAILS
   while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
   return true;
 }
@@ -276,7 +276,7 @@ function startHostRead(sessionId: string): Promise<KeptTail | undefined> {
       // chat's: `forgetTail` drops the entry, and an in-flight answer must not put it back.
       if (tail && !keptTails.has(sessionId) && reading.get(sessionId) === read) {
         keptTails.set(sessionId, tail);
-        // evicts oldest keys down to KEPT_TAILS
+        // ends: each pass deletes the oldest key, down to KEPT_TAILS
         while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
       }
       return tail;
