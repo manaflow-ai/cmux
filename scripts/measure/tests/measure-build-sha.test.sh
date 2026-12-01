@@ -6,16 +6,19 @@
 # script builds its own checkout as before.
 set -euo pipefail
 
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../cmux-next/tests/lib/git-fixture.sh"  # drops inherited GIT_DIR/GIT_CONFIG redirects; turns off background maintenance
 measure="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-root="$(mktemp -d)"
-trap 'rm -rf "$root"' EXIT
+# The physical path: macOS's mktemp answers /var/folders/..., and the scripts name /private/var/... (pwd -P).
+root="$(cd "$(mktemp -d)" && pwd -P)"
+git_fixture_trap_exit 'rm -rf "$root"'
 repo="$root/repo"
 mkdir -p "$repo/scripts/measure" "$repo/scripts/ci" "$repo/scripts/cmux-next" "$root/bin"
-git -C "$repo" init -q
+git_fixture_init "$repo"
 git -C "$repo" config user.email test@example.com
 git -C "$repo" config user.name test
 cp "$measure/relaunch-restore.sh" "$measure/instant-new-surfaces.sh" "$measure/app-at-commit.sh" \
-  "$measure/require-chromium.sh" "$repo/scripts/measure/"
+  "$measure/require-chromium.sh" "$measure/remove-scratch.sh" "$repo/scripts/measure/"
 # The host probes relaunch-restore.sh prints first (macOS tools).
 for tool in sysctl sw_vers launchctl; do
   printf '#!/usr/bin/env bash\necho stub\n' >"$root/bin/$tool"
