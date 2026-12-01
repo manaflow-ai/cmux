@@ -162,7 +162,7 @@ function bundledDevStableNamesPlugin(): Plugin {
 
 // Stamps index.html's title with the name branding.ts resolves once the app
 // loads, so a tab opens on the right channel instead of flashing another's.
-// Desktop swaps in its injected branding from an inline script in index.html.
+// Desktop swaps in its injected branding from public/boot.js.
 function bootstrapTitlePlugin(): Plugin {
   let development = false;
   return {
