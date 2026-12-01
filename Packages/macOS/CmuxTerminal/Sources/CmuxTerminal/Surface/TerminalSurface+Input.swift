@@ -787,7 +787,7 @@ extension TerminalSurface {
                 pendingRemoteOutput.removeFirst(pendingRemoteOutput.count - maxPendingRemoteOutputBytes)
             }
             if overflow { discardPendingRemoteReplayCompletions() }
-            return true
+            return !overflow
         }
         flushPendingRemoteOutput(to: surface)
         remoteOutputLane.enqueue(data, to: surface)
