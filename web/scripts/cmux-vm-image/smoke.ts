@@ -665,9 +665,21 @@ export function imageLatency(rows: Array<Record<string, number | string>>): Reco
   return { createDoneToFirstExec: s.createDoneToFirstExec, createDoneToListening: s.createDoneToListening, createDoneToReady: s.createDoneToReady, guestWait: s.guestWait };
 }
 
-/** Every clone the provider finished had its daemon listening and ready. */
+/**
+ * Every clone the provider finished had its daemon listening and ready. The ready probe
+ * (devboxDaemonReadyCondition) requires the daemon's :0539 listener too, and waits 60 s
+ * where the listen poll stops at 30 s, so a clone whose poll ran out but which came ready
+ * did listen, only late: rolls 46538391750 and 46562866885 failed on one such clone each
+ * (ready at 42 s) while the next roll on the same base passed. A late clone stays in
+ * imageLatency as -1 and is named by lateListeners; a daemon that never came ready fails.
+ */
 export function daemonListening(rows: Array<Record<string, number | string>>): boolean {
-  return rows.length > 0 && rows.every((r) => Number(r.createDoneToListeningMs) >= 0 && Number(r.createDoneToReadyMs) >= 0);
+  return rows.length > 0 && rows.every((r) => Number(r.createDoneToReadyMs) >= 0);
+}
+
+/** Clones whose daemon listened only after the 30 s listen poll, seen by the ready probe. */
+export function lateListeners(rows: Array<Record<string, number | string>>): string[] {
+  return rows.filter((r) => Number(r.createDoneToListeningMs) < 0 && Number(r.createDoneToReadyMs) >= 0).map((r) => `${r.vmId} ready at ${r.createDoneToReadyMs} ms`);
 }
 
 export async function smoke(options: { snapshotId: string; tag: string; clones: number; idleSeconds: number; outDir: string; lockPath: string; agentProbe?: boolean; resizeProbe?: boolean; browserProbe?: boolean; expectCapabilities?: readonly string[]; teamVm?: boolean; labsNpmHostCache?: boolean; edgeBaseline?: "live" | "none" }): Promise<Report> {
@@ -703,7 +715,9 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
     report.latency = summarize(rows);
     report.providerLatency = providerLatency(rows, budget.unfinished);
     console.log(`INFO provider-latency ${JSON.stringify(report.providerLatency)}`);
-    check(report, "daemon-listening", daemonListening(rows), JSON.stringify(imageLatency(rows)));
+    const late = lateListeners(rows);
+    check(report, "daemon-listening", daemonListening(rows), JSON.stringify({ ...imageLatency(rows), ...(late.length ? { lateListeners: late } : {}) }));
+    if (late.length) console.log(`::warning title=Image daemon slow to listen::${late.length} clone(s) listened after the 30 s poll: ${late.join("; ")}`);
     const ids = await Promise.all(kept.slice(0, 2).map((c) => run(c.vm, IDENTITY_PROBE, 60_000).then((r) => kv(r.stdout))));
     report.identity = ids.map((id) => ({ instance: id.instance, bound: id.bound, sshkey: id.sshkey, daemon: id.daemon?.slice(0, 12), machineid: id.machineid?.slice(0, 8), bootid: id.bootid?.slice(0, 8) }));
     check(report, "daemon-bound", ids.every((id) => id.instance && id.instance === id.bound && id["identity-present"] === "1"), JSON.stringify(report.identity));

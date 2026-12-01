@@ -33,6 +33,14 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
     public var hiddenToolCalls: Set<String> = []
 
+    /// The key the turn's rows were drawn under before the Mac named the turn: the bubble this phone
+    /// drew as it sent (`localSend`) keeps its rows when the Mac's turn takes its place, so the
+    /// bubble is never taken out and put in again.
+    public var localKey: String?
+
+    /// What the transcript keys the turn's own rows by (its prompt bubble, working line, footer).
+    public var rowKey: String { localKey ?? id }
+
     public init(id: String, prompt: String, promptID: String? = nil, attachments: [AgentAttachment] = [], promptAt: Date) {
         self.id = id
         self.prompt = prompt
@@ -679,6 +687,7 @@ public final class AgentChatStore {
         }
         resendable = nil
         let promptID = resend ?? UUID().uuidString.lowercased()
+        justSent = (promptID, ProcessInfo.processInfo.systemUptime)
         keepSent(attachments, promptID: promptID)
         if !attachments.isEmpty, !outgoing.contains(where: { $0.id == promptID }) {
             outgoing.append(OutgoingMessage(id: promptID, text: text, attachments: attachments))
@@ -690,6 +699,23 @@ public final class AgentChatStore {
         #endif
         source.send(.prompt(text: text, attachments: attachments, steer: steers,
                             promptID: promptID, resend: resend != nil))
+    }
+
+    /// The prompt id of the last send and when it was sent: the turn the Mac opens for it
+    /// settles in on the send's motion instead of fading in (cmux#69229), in every transcript
+    /// that shows it first within a moment.
+    @ObservationIgnored private var justSent: (promptID: String, at: TimeInterval)?
+
+    /// How long after a send its turn still glides in: a Mac's echo over a slow link.
+    static let justSentWindow: TimeInterval = 3
+
+    /// The row key of the turn opened for the prompt sent within ``justSentWindow`` (nil when
+    /// there is none, or the Mac has not shown it yet). Every transcript showing this store reads
+    /// it; each shows a row as new only once.
+    func justSentRowKey(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
+        guard let justSent, now - justSent.at < Self.justSentWindow,
+              let turn = turns.last, turn.promptID == justSent.promptID else { return nil }
+        return turn.rowKey
     }
 
     #if DEBUG && os(iOS)
