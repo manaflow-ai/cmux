@@ -8702,6 +8702,41 @@ a.cv-sha:focus-visible {
   outline-offset: 1px;
 }
 
+/* ---------- A move to another machine (MovedDivider.tsx) ----------
+   One line on the tool rows' 22 pitch: a hairline each side, the move's line centered between. */
+.cv-moved {
+  display: flex;
+  align-items: center;
+  gap: var(--cv-tool-gap);
+  min-height: var(--cv-tool-row-height);
+  line-height: var(--instrument-tool-row-line-height, 20px);
+  color: var(--cv-activity-text);
+}
+.cv-moved__rule {
+  flex: 1;
+  min-width: 16px;
+  height: 1px;
+  background: var(--agent-border);
+}
+.cv-moved__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 80%;
+}
+.cv-moved__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-moved__icon {
+  flex: none;
+}
+.cv-moved[data-failed] {
+  color: var(--agent-status-failure);
+}
+
 /* ---------- A compaction (CompactionNote.tsx) ---------- */
 .cv-compaction[data-state="failed"] .cv-tool__icon {
   color: var(--agent-status-failure);

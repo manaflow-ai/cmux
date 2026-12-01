@@ -52,6 +52,7 @@ import type {
   PromptDelivery,
   TurnTokenSplit,
   AcpmuxRecap,
+  AcpmuxMoved,
 } from "./model";
 import {
   PROMPT_PENDING_AFTER_MS,
@@ -10291,6 +10292,15 @@ export class AcpmuxDirectClient {
             failover: { from: msg.from, to: msg.to },
           });
         }
+      } else if (event.kind === "moved") {
+        // acpmux moved the chat to another machine (`place_set.rs`, `wake_move.rs`): one divider where
+        // the handoff happened, so the chat says it went on elsewhere (Leo, 2026-12-01, on a chat that
+        // reads "Handed off to cloud" between the turns: "thsi is the handoff state we need").
+        const moved = movedOf(msg);
+        if (moved) {
+          const id = `moved-${event.seq}`;
+          this.rows.set(id, { id, version: 1, at: event.at, kind: "moved", moved });
+        }
       } else if (event.kind === "inbox" || event.kind === "inbox_triaged") {
         // A held surge's snapshot (acpmux's receiver): one row on the hat, not a row per message.
         this.surge = newerSurge(this.surge, surgeOfEvent(event.kind, msg, event.seq, event.at));
@@ -18584,4 +18594,12 @@ function renumberedSegment(previous: string, next: string): boolean {
 /// prompt (Leo, 2026-11-25: "this is extremely strange").
 function opensTurn(row: AcpmuxRow): boolean {
   return (row.kind === "user" && !continuesTurn(row)) || row.kind === "backgroundTurn";
+}
+
+/// A `moved` record's line, or nothing when it carries none (`place_move.rs` `move_line`).
+export function movedOf(msg: Record<string, unknown>): AcpmuxMoved | undefined {
+  const text = typeof msg.text === "string" ? msg.text.trim() : "";
+  if (!text) return undefined;
+  const to = typeof msg.to === "string" && msg.to.trim() ? msg.to.trim() : undefined;
+  return { text, ...(to ? { to } : {}), ...(msg.failed === true ? { failed: true } : {}) };
 }

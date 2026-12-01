@@ -174,6 +174,9 @@ export type AcpmuxCompaction = {
 
 /// acpmux moved the chat to its fallback harness after a usage limit (`failover` record).
 export type AcpmuxFailover = { from: string; to: string };
+/// acpmux moved the chat to another machine (`moved` record, `place_move.rs` `move_line`): its own
+/// line ("Moved to Cloud · Mac went to sleep"), where it went, and whether the move failed.
+export type AcpmuxMoved = { text: string; to?: string; failed?: boolean };
 
 /// A session recap (acpmux `recap` record, `hub/away_recap.rs`), shown on return after 5+ minutes away.
 /// Never a prompt; the daemon decides when. `key`: chat and record seq, which the dismissal remembers
@@ -560,6 +563,8 @@ export type AcpmuxRow = {
   compaction?: AcpmuxCompaction;
   /// A failover row's harnesses.
   failover?: AcpmuxFailover;
+  /// A move row's line: the chat went to another machine (MovedDivider.tsx).
+  moved?: AcpmuxMoved;
   /// A recap row's recap.
   recap?: AcpmuxRecap;
   /// The "New since you looked" row's mark.
@@ -2769,6 +2774,7 @@ const isStatusKind = (row: AcpmuxRow) =>
   row.kind === SUBAGENT_STARTED ||
   row.kind === "compaction" ||
   row.kind === "failover" ||
+  row.kind === "moved" ||
   row.kind === "policyUnenforced" ||
   row.kind === "agentPair" ||
   row.kind === BACKGROUND_TURN ||
@@ -3211,6 +3217,8 @@ function fallbackRowHeight(
     row.kind === "backgroundTask" ||
     row.kind === "compaction" ||
     row.kind === "failover" ||
+    row.kind === "moved" ||
+    row.kind === "moved" ||
     row.kind === "policyUnenforced" ||
     row.kind === "typing" ||
     row.kind === BACKGROUND_TURN
