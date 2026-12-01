@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """One TURN Allocate over TLS against a live relay (RFD 0088), stdlib only, no UDP at all.
 
-    turn_tls_allocate.py HOST [--port 443] [--user U --credential C | --secret S] [--ca FILE] [--relay-check]
+    turn_tls_allocate.py HOST [--port 443] [--credentials-file F] [--ca FILE] [--relay-check] [--burst N]
 
 Connects TLS to HOST:PORT (SNI and certificate checked against HOST unless --insecure), sends an RFC 5766
 Allocate (REQUESTED-TRANSPORT UDP), answers the 401 with long-term credentials (key MD5(user:realm:pass),
 MESSAGE-INTEGRITY), and prints the relayed address the server gave. With --relay-check a second TLS allocation
 is opened, each permits the other's relayed address, and 1200 random bytes go A -> relay -> B and back: the
 relay carried data with no UDP leg on the client side. Then both deallocate (Refresh, lifetime 0).
-Credentials are either the pair `/v1/ice` hands out, or made from the shared secret exactly as the Worker makes
-them (username "<expiry>:cmux", password base64 HMAC-SHA1 of it under the secret). Exit 0 only on an allocation.
+Credentials are either the pair `/v1/ice` hands out (TURN_USER, TURN_CREDENTIAL), or minted from the shared secret
+(ETURNAL_SECRET or --credentials-file) exactly as the Worker mints them: username "<expiry>:cmux", password base64
+HMAC-SHA1 of it under the secret, living --ttl seconds. None of them is ever printed or taken from argv. Exit 0 only on an allocation.
 """
 from __future__ import annotations
 
@@ -143,27 +144,89 @@ class Session:
             self.s.close()
 
 
+def burst(a: argparse.Namespace, ctx: ssl.SSLContext, user: str, cred: str) -> tuple[list[float], list[str]]:
+    """A.burst allocations started together (TLS connect through Allocate success): their times in ms, and the
+    failures' reasons. All are held until every one finished, then released."""
+    import threading
+    gate, lock, ok, failed, held = threading.Barrier(a.burst), threading.Lock(), [], [], []
+
+    def one() -> None:
+        try:
+            gate.wait(30)
+            started = time.monotonic()
+            sess = Session(a, ctx, user, cred)
+            with lock:
+                held.append(sess)
+            sess.allocate()
+            with lock:
+                ok.append((time.monotonic() - started) * 1000)
+        except Exception as e:  # noqa: BLE001 - every failure is counted with its kind
+            with lock:
+                failed.append(f"{type(e).__name__}: {str(e)[:80]}")
+
+    threads = [threading.Thread(target=one) for _ in range(a.burst)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    for sess in held:
+        try:
+            sess.close()
+        except (OSError, ValueError, ConnectionError):
+            pass
+    return ok, failed
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("host")
     p.add_argument("--port", type=int, default=443)
-    p.add_argument("--user")
-    p.add_argument("--credential")
-    p.add_argument("--secret", default=os.environ.get("ETURNAL_SECRET"))
+    # Credentials never go on a command line (a CI job echoes its command into a public log; cmux#71255 leaked a
+    # 1-hour one that way) and are never printed: they come from the environment or a root-only file.
+    p.add_argument("--credentials-file", help="a file whose first line is the relay's shared secret "
+                   "(read, never echoed); else $ETURNAL_SECRET, or TURN_USER and TURN_CREDENTIAL from /v1/ice")
+    p.add_argument("--ttl", type=int, default=600, help="seconds a minted credential lives (default 600)")
+    p.add_argument("--challenge-only", action="store_true",
+                   help="no credentials: TLS, one unauthenticated Allocate, and the relay's 401 challenge (proves an "
+                   "off-box client reaches eturnal over TLS and leaves its address in eturnal's log)")
+    p.add_argument("--burst", type=int, default=0, metavar="N",
+                   help="also run N TLS allocations at once and report how many succeed and the p95 time")
     p.add_argument("--ca", help="a PEM CA file instead of the system roots")
     p.add_argument("--insecure", action="store_true", help="skip certificate checks (a loopback test only)")
     p.add_argument("--relay-check", action="store_true",
                    help="also open a second TLS allocation and send bytes between the two relayed addresses")
     a = p.parse_args(argv)
-    user, cred = a.user, a.credential
-    if not (user and cred):
-        if not a.secret:
-            p.error("give --user and --credential, or --secret (or ETURNAL_SECRET)")
-        user = f"{int(time.time()) + 3600}:cmux"
-        cred = base64.b64encode(hmac.new(a.secret.encode(), user.encode(), hashlib.sha1).digest()).decode()
+    user, cred = os.environ.get("TURN_USER"), os.environ.get("TURN_CREDENTIAL")
+    secret = os.environ.get("ETURNAL_SECRET")
+    if a.credentials_file:
+        with open(a.credentials_file, encoding="utf-8") as f:
+            secret = f.readline().strip()
+    if secret:
+        user = f"{int(time.time()) + a.ttl}:cmux"
+        cred = base64.b64encode(hmac.new(secret.encode(), user.encode(), hashlib.sha1).digest()).decode()
+    if not (user and cred) and not a.challenge_only:
+        p.error("set ETURNAL_SECRET or --credentials-file (the shared secret), or TURN_USER and TURN_CREDENTIAL")
     ctx = ssl.create_default_context(cafile=a.ca)
     if a.insecure:
         ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    if a.challenge_only:
+        started = time.monotonic()
+        with socket.create_connection((a.host, a.port), timeout=10) as raw, \
+                ctx.wrap_socket(raw, server_hostname=a.host) as s:
+            sess = Session.__new__(Session)
+            sess.a, sess.s = a, s
+            print(sess.tls_line())
+            s.sendall(message(ALLOCATE, [(A_REQ_TRANSPORT, bytes([17, 0, 0, 0]))]))
+            kind, attrs = read_message(s)
+            ms = (time.monotonic() - started) * 1000
+            if kind != 0x0113 or A_NONCE not in attrs:
+                print(f"FAIL: unauthenticated Allocate got {kind:#06x} {error(attrs)}, not a 401 challenge",
+                      file=sys.stderr)
+                return 1
+            print(f"PASS: TURN over TLS answered in {ms:.0f} ms: {error(attrs)} challenge, realm "
+                  f"{attrs.get(A_REALM, b'').decode()}, server {attrs.get(A_SOFTWARE, b'?').decode(errors='replace')} "
+                  "(no credentials used)")
+        return 0
     sessions: list[Session] = []
     try:
         started = time.monotonic()
@@ -195,6 +258,16 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             print(f"PASS: {len(payload)} bytes relayed {one.relayed} -> {two.relayed} and back over TLS "
                   f"only, round trip {ms:.0f} ms")
+        if a.burst:
+            ok, failed = burst(a, ctx, user, cred)
+            ok.sort()
+            p95 = ok[max(0, -(-len(ok) * 95 // 100) - 1)] if ok else 0
+            reasons = sorted({r for r in failed})
+            print(f"{'PASS' if not failed else 'FAIL'}: burst {len(ok)}/{a.burst} TLS allocations succeeded at once, "
+                  f"p50 {ok[len(ok) // 2] if ok else 0:.0f} ms, p95 {p95:.0f} ms, max {ok[-1] if ok else 0:.0f} ms"
+                  + (f"; failures: {', '.join(reasons)[:300]}" if failed else ""))
+            if failed:
+                return 1
     except (RuntimeError, OSError, ValueError, ConnectionError) as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1
