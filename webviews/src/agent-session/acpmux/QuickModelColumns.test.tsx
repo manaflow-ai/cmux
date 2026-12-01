@@ -1555,6 +1555,71 @@ test("account card hides uninstalled sibling routes like Gemini CLI under Other 
   expect(accountCard()!.textContent).not.toContain("Not installed");
 });
 
+test("account card hides unavailable and legacy Gemini CLI routes beside Antigravity while keeping logged-in profiles", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["medium"] })],
+    more: [],
+  };
+  const geminiUnavailable: QuickFamily = {
+    id: "gemini",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "gemini",
+    unavailable: true,
+    note: "Unavailable",
+    models: [],
+    more: [],
+  };
+  await openMenu([geminiUnavailable, antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    accounts: {
+      accounts: [{ id: "work", name: "Work", kind: "direct-subscription" }],
+      family: "antigravity",
+    },
+  });
+  await openCard();
+  const who = cardWho();
+  expect(who.name).toBe("CLI login");
+  expect(who.detail).toBe("Antigravity");
+  expect(who.rows).toContain("Work");
+  expect(who.rows).not.toContain("Antigravity");
+  expect(accountCard()!.textContent).not.toContain("Unavailable");
+});
+
+test("account card hides working legacy Gemini CLI route when Antigravity is available", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["medium"] })],
+    more: [],
+  };
+  const geminiWorking: QuickFamily = {
+    id: "gemini",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "gemini",
+    models: [model("gemini", "Gemini 4 Neon", { efforts: ["medium"] })],
+    more: [],
+  };
+  await openMenu([antigravity, geminiWorking, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    accounts: { accounts: [], family: "antigravity" },
+  });
+  await openCard();
+  const who = cardWho();
+  expect(who.name).toBe("CLI login");
+  expect(who.detail).toBe("Antigravity");
+  expect(who.rows).not.toContain("Antigravity");
+});
+
 test("harness install/setup strip sits in the models column, not above the left rail", async () => {
   await openMenu(undefined, "medium", undefined, {
     setup: { text: "Installing Gemini CLI…", detail: "npm i -g @google/gemini-cli", busy: true, actions: [] },
