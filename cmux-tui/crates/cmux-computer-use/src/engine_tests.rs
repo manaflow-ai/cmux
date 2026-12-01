@@ -919,6 +919,21 @@ fn launch_checks_what_would_really_start_not_the_agents_words() {
 }
 
 #[test]
+fn launch_answers_with_the_apps_windows_so_no_list_turn_follows() {
+    let e = engine(Arc::new(FakeDesktop::standard()), PolicyConfig::default());
+    // Already open (the task's setup started it): its window comes back to act on.
+    let out = e.call(&ctx(None), "launch_app", &json!({"app_id": "com.apple.Safari"}));
+    assert!(!out.is_error, "{:?}", out.body);
+    let windows = out.body["windows"].as_array().expect("windows");
+    assert_eq!(windows.len(), 1, "only Safari's: {windows:?}");
+    assert_eq!(windows[0]["window_id"], "1");
+    assert_eq!(windows[0]["app_name"], "Safari");
+    // A cold start whose window has not mapped yet answers an empty list.
+    let out = e.call(&ctx(None), "launch_app", &json!({"app_id": "com.example.New"}));
+    assert_eq!(out.body["windows"], json!([]));
+}
+
+#[test]
 fn never_apps_are_painted_out_and_marked_in_listings() {
     let d = Arc::new(FakeDesktop::standard());
     let config = PolicyConfig { denied_apps: vec![], ..PolicyConfig::default() };
@@ -1091,6 +1106,47 @@ fn pointer_input_waits_while_the_persons_pointer_is_over_the_window() {
     // Keys to that background app do not meet the pointer.
     let out = e.call(&ctx(None), "type_text", &json!({"window_id": "1", "text": "hi"}));
     assert!(!out.is_error, "{:?}", out.body);
+}
+
+#[test]
+fn pointer_input_to_a_window_covered_at_the_persons_pointer_does_not_wait() {
+    // Leo, 2026-11-29: "it's weird that computer use couldnt work in the
+    // background". His pointer sat over the app he worked in, which covered
+    // the browser the agent clicked; the browser's frame held the pointer, so
+    // the click waited 15 s and was refused person_in_control.
+    let d = Arc::new(FakeDesktop::standard());
+    // Inside Safari's frame (window 1), but 1Password (window 2) is in front there.
+    *d.pointer.lock().unwrap() = Some(Point { x: 300.0, y: 300.0 });
+    let mut parts = EngineParts::new(d.clone());
+    parts.takeover = Arc::new(Busy);
+    instant_time(&mut parts);
+    let e = Engine::new(parts);
+    for (tool, args) in [
+        ("scroll", json!({"window_id": "1", "dy": 3})),
+        ("click", json!({"window_id": "1", "x": 300, "y": 300})),
+    ] {
+        let out = e.call(&ctx(None), tool, &args);
+        assert_ne!(out.code.as_deref(), Some("person_in_control"), "{tool}: {:?}", out.body);
+        assert!(!out.is_error, "{tool}: {:?}", out.body);
+    }
+    // Once nothing covers Safari at the pointer, it waits again.
+    *d.pointer.lock().unwrap() = Some(Point { x: 150.0, y: 150.0 });
+    let out = e.call(&ctx(None), "scroll", &json!({"window_id": "1", "dy": 3}));
+    assert_eq!(out.code.as_deref(), Some("person_in_control"));
+}
+
+#[test]
+fn the_pointer_is_over_the_front_window_at_it() {
+    let d = FakeDesktop::standard();
+    let safari = d.windows.iter().find(|w| w.id == "1").unwrap().clone();
+    let onepassword = d.windows.iter().find(|w| w.id == "2").unwrap().clone();
+    assert!(!d.pointer_over(&safari), "no pointer known");
+    *d.pointer.lock().unwrap() = Some(Point { x: 150.0, y: 150.0 });
+    assert!(d.pointer_over(&safari));
+    assert!(!d.pointer_over(&onepassword), "outside its frame");
+    *d.pointer.lock().unwrap() = Some(Point { x: 300.0, y: 300.0 });
+    assert!(!d.pointer_over(&safari), "covered by 1Password there");
+    assert!(d.pointer_over(&onepassword));
 }
 
 #[test]

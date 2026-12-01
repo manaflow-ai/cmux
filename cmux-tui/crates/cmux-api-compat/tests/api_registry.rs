@@ -6,6 +6,8 @@ use std::path::Path;
 #[test]
 fn the_committed_api_registry_matches_every_spec() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The registry's specs and SCAN_DIRS, not the whole tree (scripts/ci/cargo_affected.py):
+    // affected-reads: cmux-tui cmux-next-ios/rust/crates
     let repo = crate_dir.join("../../..");
     let mut registry: serde_json::Value = serde_json::from_slice(
         &std::fs::read(crate_dir.join("../../spec/api-registry.json")).unwrap(),
