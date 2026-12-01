@@ -18,6 +18,16 @@ use std::path::{Path, PathBuf};
 
 use crate::app_identity::AppIdentity;
 
+/// [`state_root`] for a serve the hub runs in-process: its session's
+/// `CMUX_TUI_STATE_DIR` when `vars` names one (as the child's own
+/// [`state_root`] would read it), else the process's.
+pub(super) fn state_root_in(vars: super::Vars<'_>) -> Option<PathBuf> {
+    match vars("CMUX_TUI_STATE_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => state_root(),
+    }
+}
+
 /// `CMUX_TUI_STATE_DIR`, else the daemon state directory of this `cmux`'s
 /// own app ([`AppIdentity::daemon_state_dir_in`], macOS), else cmux-tui's
 /// default root.

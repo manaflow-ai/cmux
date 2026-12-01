@@ -18,7 +18,7 @@ class TailnetGoTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.capture = self.root / "capture.json"
-        for name in ["rm", "mkdir", "mv"]:
+        for name in ["rm", "mkdir", "mv", "cp", "sleep"]:
             (self.bin / name).symlink_to(Path("/bin") / name)
         self.tool("uname", '#!/bin/sh\ncase "$1" in -s) echo "${UNAME_S:-Darwin}";; -m) echo "${UNAME_M:-arm64}";; esac\n')
         self.tool("curl", '''#!/usr/bin/python3
@@ -50,7 +50,8 @@ go.chmod(0o755)
 
     def run_helper(self, **overrides):
         env = {**os.environ, "PATH": str(self.bin), "CAPTURE": str(self.capture),
-               "CHECKSUM": str(self.root / "checksum"), **overrides}
+               "CHECKSUM": str(self.root / "checksum"),
+               "CMUX_CI_CACHE_DIR": str(self.root / "cache"), "CMUX_CI_FETCH_BACKOFF_SECONDS": "0", **overrides}
         command = '''source "$1"
 ensure_tailnet_go "$2" || exit $?
 /usr/bin/python3 - <<'CHECK'
@@ -95,14 +96,26 @@ CHECK
         self.assertFalse((self.root / ".build/go-1.27.1").exists())
         self.assertFalse(self.capture.exists())
 
-    def test_existing_recent_go_uses_auto_without_downloading(self):
-        self.tool("go", '#!/bin/sh\necho "go version go1.26.10 darwin/arm64"\n')
-        result = self.run_helper()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((self.root / "checksum").exists())
-        env = json.loads(self.capture.read_text())
-        self.assertEqual(env["PATH"], str(self.bin))
-        self.assertEqual(env["GOTOOLCHAIN"], "auto")
+    def test_host_go_at_or_past_the_pin_is_used_without_downloading(self):
+        for version in ("go1.27.1", "go1.27.3", "go1.28"):
+            with self.subTest(version=version):
+                self.tool("go", f'#!/bin/sh\necho "go version {version} darwin/arm64"\n')
+                result = self.run_helper()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((self.root / "checksum").exists())
+                env = json.loads(self.capture.read_text())
+                self.assertEqual(env["PATH"], str(self.bin))
+                self.assertEqual(env["GOTOOLCHAIN"], "auto")
+
+    def test_host_go_older_than_the_pin_takes_the_pinned_release_not_a_toolchain_switch(self):
+        # A GOTOOLCHAIN=auto switch writes golang.org/toolchain read-only into .build/go-path, which broke
+        # the next job's actions/checkout on a reused runner (punch-pair-staging run 46468739474).
+        for version in ("go1.26.10", "go1.27.0", "go1.27"):
+            with self.subTest(version=version):
+                self.tool("go", f'#!/bin/sh\necho "go version {version} darwin/arm64"\n')
+                result = self.run_helper()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((self.root / ".build/go-1.27.1/go/bin/go").is_file())
 
     def test_old_go_without_toolchain_selection_uses_job_install(self):
         self.tool("go", '#!/bin/sh\necho "go version go1.20.1 darwin/arm64"\n')
@@ -133,6 +146,45 @@ CHECK
         want = (ROOT / "cmux-tui/crates/cmux-tailnet/go-version").read_text().strip()
         self.assertEqual((self.root / "checksum.url").read_text(), f"https://go.dev/dl/go{want}.darwin-arm64.tar.gz")
         self.assertTrue((self.root / f".build/go-{want}/go/bin/go").is_file())
+
+    def test_a_verified_download_is_cached_and_read_before_the_network(self):
+        self.assertEqual(self.run_helper().returncode, 0)
+        cached = self.root / "cache/go1.27.1.darwin-arm64.tar.gz"
+        self.assertTrue(cached.is_file())
+        self.assertEqual(list((self.root / "cache").glob("*.tmp.*")), [])
+        (self.root / "checksum.url").unlink()
+        (self.root / ".build/go-1.27.1").rename(self.root / "gone")
+        result = self.run_helper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("runner cache", result.stderr)
+        self.assertFalse((self.root / "checksum.url").exists())
+
+    def test_a_bad_checksum_is_never_cached(self):
+        self.assertEqual(self.run_helper(CHECKSUM_RC="1").returncode, 3)
+        self.assertFalse((self.root / "cache").exists() and any((self.root / "cache").iterdir()))
+
+    def test_a_curl_35_timeout_is_retried_with_backoff(self):
+        self.tool("curl", '''#!/usr/bin/python3
+import os, pathlib, sys
+n = pathlib.Path(os.environ["CHECKSUM"] + ".n")
+count = int(n.read_text()) + 1 if n.exists() else 1
+n.write_text(str(count))
+if count < 3:
+    sys.stderr.write("curl: (35) Recv failure: Operation timed out\\n")
+    sys.exit(35)
+pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).touch()
+''')
+        result = self.run_helper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "checksum.n").read_text(), "3")
+        self.assertIn("retrying", result.stderr)
+
+    def test_a_download_that_keeps_failing_ends_after_the_attempt_bound(self):
+        self.tool("curl", "#!/bin/sh\nexit 35\n")
+        result = self.run_helper(CMUX_CI_FETCH_ATTEMPTS="2")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("2 attempts", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

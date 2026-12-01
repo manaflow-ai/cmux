@@ -12,19 +12,11 @@ export type NotYet = { field: string; home: Home; builder: Builder; note: string
 
 export const NOT_YET: readonly NotYet[] = [
   {
-    field: "assistant.turnStartedAtMs",
-    home: "b",
-    builder: "2c",
-    note: "the group row's start, in ms (decision 231)",
-  },
-  {
     field: "turnSummary.turnStartedAtMs",
     home: "b",
     builder: "2c",
     note: "the group row's start, in ms (decision 231)",
   },
-  { field: "tool.startedAt", home: "a", builder: "2c", note: "in ms on tool rows (decision 231)" },
-  { field: "tool.endedAt", home: "a", builder: "2c", note: "in ms on tool rows (decision 231)" },
   {
     field: "tool.approved",
     home: "a",

@@ -8,7 +8,6 @@
 import { afterAll, afterEach, expect, jest, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
 // These tests drive the compact (Codex) rail; the default arm draws no minimap (layout.experiment.ts).
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
@@ -56,12 +55,24 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport, a pane `paneWidth` wide, and a scroll offset.
 const VIEWPORT = 600;
 let paneWidth = 1040;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => VIEWPORT });
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => paneWidth });
+// The scroller's content height is its spacer's (the transcript sizes it inline). jsdom reports 0, which
+// put every offset past the scroller's end: since #48114 that reads as the browser's spring back at the
+// end, never the reader's own scroll up, so the rail's browse, drag and jump paths never ran here.
+Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
+  configurable: true,
+  get(this: HTMLElement) {
+    const spacer = this.querySelector<HTMLElement>(":scope > .acpmux-spacer, :scope > * > .acpmux-spacer");
+    const height = spacer ? Number.parseFloat(spacer.style.height) : Number.NaN;
+    return Number.isFinite(height) ? Math.max(height, VIEWPORT) : VIEWPORT;
+  },
+});
 const offsets = new WeakMap<object, number>();
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
   configurable: true,
@@ -110,6 +121,13 @@ const chat = (count: number) =>
     { ...row(`t${index}-end`, "turnSummary"), status: "completed", durationMs: 1_000 },
   ]).flat();
 
+// The rail places its list in the frame after the commit that moved its band (#54847), so a check of the
+// list's offset waits that frame out too, as a browser would have painted it by then.
+const nextFrame = () =>
+  act(async () => {
+    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+  });
+
 async function mount(prompts: number) {
   const root = createRoot(document.getElementById("root")!);
   await act(async () =>
@@ -124,16 +142,19 @@ async function mount(prompts: number) {
   );
   const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
   // The minimap places its band in the frame after a scroll event, as a browser runs it.
-  const scrolled = () =>
-    act(async () => {
+  const scrolled = async () => {
+    await act(async () => {
       scroller.dispatchEvent(new dom.window.Event("scroll"));
       await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
     });
+    await nextFrame();
+  };
   await act(async () => {
     scroller.scrollTop = 0;
     scroller.dispatchEvent(new dom.window.Event("scroll"));
     await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
   });
+  await nextFrame();
   return { root, scroller, scrolled, unmount: () => act(async () => root.unmount()) };
 }
 
@@ -292,7 +313,7 @@ test("the tall initial rail does not make empty space a hit target", async () =>
     await pointer("pointermove", list, { clientY: 100 });
     expect(card()).toBeNull();
     await pointer("pointerdown", list, { clientY: 100, pointerId: 1 });
-    await pointer("pointermove", list, { clientY: 100, pointerId: 1 });
+    await pointer("pointermove", list, { clientY: 100, pointerId: 1, buttons: 1 });
     expect(list.closest("nav")!.hasAttribute("data-scrubbing")).toBe(false);
     await pointer("pointerup", list, { clientY: 100, pointerId: 1 });
   } finally {
@@ -631,6 +652,12 @@ test("a rail browsed in one chat follows the reader again in the next chat the t
       view.scroller.dispatchEvent(new dom.window.Event("scroll"));
       await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
     });
+    // Two jumps that far inside 120 ms read as a fling, whose rail catches up once at rest: wait for it.
+    await act(async () => {
+      // fixed-wait: the 120 ms fling-rest window is the behavior under test, on jsdom's real timers.
+      await new Promise((resolve) => setTimeout(resolve, 160));
+    });
+    await nextFrame();
     expect(list().scrollTop).toBe(0);
   } finally {
     await view.unmount();
@@ -662,11 +689,11 @@ test("dragging on the rail scrubs: each row crossed jumps the transcript to it, 
     const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
     // jsdom lays nothing out: the list's top is 0, so row n spans n*10 to n*10+10.
     await pointer("pointerdown", tick(1), { clientY: 15 });
-    await pointer("pointermove", list, { clientY: 45 });
+    await pointer("pointermove", list, { clientY: 45, buttons: 1 });
     await view.scrolled();
     expect(list.closest("nav")!.hasAttribute("data-scrubbing")).toBe(true);
     expect(view.scroller.scrollTop).toBe(landing(4));
-    await pointer("pointermove", list, { clientY: 75 });
+    await pointer("pointermove", list, { clientY: 75, buttons: 1 });
     await view.scrolled();
     expect(view.scroller.scrollTop).toBe(landing(7));
     expect(Math.round(length(7))).toBe(26);
@@ -697,6 +724,30 @@ test("a press released off the rail ends there: a later hover does not scrub", a
     await view.unmount();
   }
 });
+
+// A release the page never hears (over another window, or after the window lost focus mid-press;
+// the rail takes no capture before the slop) ends the press too: the window's own blur, or the first
+// move with no button down. Either way a later hover past the slop does not scrub.
+for (const missed of ["the window's blur", "a move with no button down"] as const)
+  test(`a press released where the page never hears it ends on ${missed}: a later move does not scrub`, async () => {
+    const view = await mount(12);
+    try {
+      const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
+      const before = view.scroller.scrollTop;
+      await pointer("pointerdown", tick(1), { clientY: 15 });
+      if (missed === "the window's blur") {
+        await act(async () => void dom.window.dispatchEvent(new dom.window.FocusEvent("blur")));
+        // A move with a button down: only the blur can have ended the press.
+        await pointer("pointermove", list, { clientY: 45, buttons: 1 });
+      } else await pointer("pointermove", list, { clientY: 45, buttons: 0 });
+      await pointer("pointermove", list, { clientY: 75, buttons: 1 });
+      await view.scrolled();
+      expect(list.closest("nav")!.hasAttribute("data-scrubbing")).toBe(false);
+      expect(view.scroller.scrollTop).toBe(before);
+    } finally {
+      await view.unmount();
+    }
+  });
 
 test("a bookmark shows as the tick's dot; the prompt row, dot and card share its state", async () => {
   const view = await mount(8);
