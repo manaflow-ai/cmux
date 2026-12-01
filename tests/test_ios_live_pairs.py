@@ -143,7 +143,7 @@ class StaleMirror(unittest.TestCase):
         text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
         body = text[text.index("checkout() {"):]
         body = body[:body.index("\n}\n")]
-        self.assertIn('git ls-remote "$repo_url" "refs/heads/$branch"', body)
+        self.assertIn('ls-remote "$repo_url" "refs/heads/$branch"', body)
         self.assertIn('fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch"', body)
 
 
