@@ -2132,6 +2132,7 @@ fn start(
     // The app watches only the default Chief's state/ (cx-oqnw3 review): another
     // Chief still hears a compactor fault as its message until the app watches its home.
     .with_compactor_messages(membership.participant != crate::chief_profile::DEFAULT_CHIEF)
+    .with_compactor_harness((route == CompactRoute::Acpmux).then(|| compactor_harness.clone()))
     .with_workspaces(workspaces)
     // Sign-ins that wait on the person go to the app's Feed (Needs you).
     .with_feed(
