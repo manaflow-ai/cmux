@@ -1,6 +1,6 @@
-public import CmuxHomeCore
-public import CmuxNextDaemon
+import CmuxHomeCore
 import CmuxNextCompat
+import CmuxNextDaemon
 
 /// The Home rows of the local owner's heads (`mapping.summary`), kept per conversation so an
 /// inbox read maps only the heads that changed (RFD 0226 slice 8: a `derived` op answered from a
@@ -10,7 +10,7 @@ import CmuxNextCompat
 /// name is compared with it, so a cached row is the row the rules answer for that input. An
 /// inbox read keeps only the conversations it lists, so the cache holds at most one row per
 /// conversation of the newest read and the single heads seen since.
-public nonisolated final class HomeSummaryCache: Sendable {
+nonisolated final class HomeSummaryCache: Sendable {
     private struct Entry {
         var head: CmuxNextDaemon.ConversationSummary
         var chiefName: String
@@ -29,7 +29,7 @@ public nonisolated final class HomeSummaryCache: Sendable {
     /// - Parameters:
     ///   - chiefName: The Chief's name the rules put on the Chief's head; a change maps every head again.
     ///   - map: One head as its Home row (`HomeCoreMapping.summary`: one Rust call).
-    public init(chiefName: @escaping @Sendable () -> String = { HomeStrings.chiefName },
+    init(chiefName: @escaping @Sendable () -> String = { HomeStrings.chiefName },
                 map: @escaping @Sendable (CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary
                     = HomeCoreMapping.summary) {
         self.chiefName = chiefName
@@ -38,11 +38,11 @@ public nonisolated final class HomeSummaryCache: Sendable {
 
     /// How many heads this cache has handed to the rules (one `cmux_home_call` each). An instance
     /// count, so a bench reads its own (HomeSummaryCacheTests).
-    public var bridgeCalls: Int { state.withLock { $0.bridgeCalls } }
+    var bridgeCalls: Int { state.withLock { $0.bridgeCalls } }
 
     /// Every head of an inbox read as its Home row, in order. Heads equal to the ones read before
     /// (same Chief name) make no Rust call; conversations the read no longer lists are dropped.
-    public func rows(_ heads: [CmuxNextDaemon.ConversationSummary]) -> [CmuxHomeCore.ConversationSummary] {
+    func rows(_ heads: [CmuxNextDaemon.ConversationSummary]) -> [CmuxHomeCore.ConversationSummary] {
         let chief = chiefName()
         let known = state.withLock { $0.rows }
         var next: [String: Entry] = [:]
@@ -66,7 +66,7 @@ public nonisolated final class HomeSummaryCache: Sendable {
     }
 
     /// One head (an owner event's) as its Home row; an unchanged head makes no Rust call.
-    public func row(_ head: CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary {
+    func row(_ head: CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary {
         let chief = chiefName()
         if let entry = state.withLock({ $0.rows[head.id] }), entry.chiefName == chief, entry.head == head {
             return entry.row

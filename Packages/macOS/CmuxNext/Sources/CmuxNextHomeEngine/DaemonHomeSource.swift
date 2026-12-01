@@ -21,7 +21,7 @@ public nonisolated final class DaemonHomeSource: HomeSource {
     }
     private let state = Mutex(State())
     /// The heads' Home rows, mapped once per changed head (RFD 0226 slice 8).
-    let summaries = HomeSummaryCache()
+    private let summaries = HomeSummaryCache()
     /// Per subscriber. A subscriber that falls this far behind loses the
     /// oldest events; the store sees the revision gap and refetches.
     private static let eventBuffer = 1024
