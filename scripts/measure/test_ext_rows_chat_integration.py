@@ -40,11 +40,37 @@ class ChatDrawingIntegrationTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         fixture.row_chat_widget_drawn.assert_called_once()
 
+    def test_experiment_off_reads_unproven_on_routes_never_passed(self):
+        # The user-only experiment is the person's gesture: an unattended run is unproven, not red, not green.
+        drawing = {"checks": {}, "unproven": "needs the person", "skipped_checks": {"drawn_capture": "x"}}
+        fixture = SimpleNamespace(row_chat_widget_drawn=Mock(return_value=drawing))
+        for route_ok, expected in ((True, None), (False, False)):
+            with self.subTest(route_ok=route_ok), \
+                    patch.object(driver, "row_chat_widget_routes", return_value={"checks": {"matched": route_ok}}), \
+                    patch.object(driver, "load", return_value=fixture), contextlib.redirect_stdout(io.StringIO()):
+                result = driver.run_rows(SimpleNamespace(control="isolated"), ["chat_widget"])["chat_widget"]
+                self.assertIs(result["ok"], expected)
+                self.assertEqual(result["skipped_checks"], {"drawn_capture": "x"})
+
     def test_headless_mode_is_skipped_not_proven(self):
         result, fixture = self.run_row({"drawn": True}, control=None)
         self.assertIsNone(result["ok"])
         self.assertIn("skipped", result)
         fixture.row_chat_widget_drawn.assert_not_called()
+
+
+class TypedSdkNpmTests(unittest.TestCase):
+    def test_unpublished_sdk_is_unproven_and_a_wrong_or_unread_version_still_fails(self):
+        package = {"version": "0.3.0"}
+        checks, extra = driver.npm_checks({"version": None, "error": "HTTP 404"}, package)
+        self.assertEqual(checks, {})
+        self.assertIn("on_npm_at_shipped_version", extra["skipped_checks"])
+        self.assertIn("unproven", extra)
+        for npm, ok in (({"version": "0.3.0"}, True), ({"version": "0.2.0"}, False),
+                        ({"version": None, "error": "HTTP 503"}, False),
+                        ({"version": None, "error": "URLError: timed out"}, False)):
+            with self.subTest(npm=npm):
+                self.assertEqual(driver.npm_checks(npm, package), ({"on_npm_at_shipped_version": ok}, {}))
 
 
 fixture = driver.load("chat_drawing_fixture_test", Path(__file__).with_name("ext-rows-chat-widget.py"))
@@ -66,6 +92,11 @@ class ChatFixtureEvidenceTests(unittest.TestCase):
                         returncode=0, stdout='{"sessionId":"fixture-session"}', stderr="")) as run:
                 ctx.rpc.side_effect = [{"ok": True}, {"created": ["ws_fixture"]}, {}, {"ok": True}]
                 self.assertTrue(fixture._start_transcript(ctx)["ok"])
+                opened = ctx.rpc.call_args_list[1].args[1]
+                self.assertEqual(opened["args"], {"session": "fixture-session"})
+                self.assertNotIn("session", opened)
+                shown = ctx.rpc.call_args_list[2].args[1]
+                self.assertEqual(shown["args"], {"workspace": "ws_fixture"})
                 argv = run.call_args.args[0]
                 self.assertEqual(argv[:2], [str(cli), "new"])
                 self.assertEqual(argv[argv.index("--machine") + 1], "local")
@@ -73,6 +104,40 @@ class ChatFixtureEvidenceTests(unittest.TestCase):
                 run.return_value.returncode = 1
                 self.assertFalse(fixture._start_transcript(ctx)["ok"])
                 completed.assert_called_once()
+
+    def test_config_check_never_writes_user_only_setting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cmux-next.json"
+            self.assertFalse(fixture.prepare_test_copy_config(path)["ok"])
+            self.assertFalse(path.exists())
+            for value in (False, True):
+                original = json.dumps({"experiments": {"chatWidgets": value}, "other": 42})
+                path.write_text(original)
+                self.assertEqual(fixture.prepare_test_copy_config(path)["ok"], value)
+                self.assertEqual(path.read_text(), original)
+
+    def test_unavailable_experiment_stops_without_mutation_or_fixture(self):
+        for reply in ({"value": False}, {"error": {"code": "setting_user_only"}},
+                      {"value": "true"}, {"value": True, "error": "denied"}):
+            with self.subTest(reply=reply):
+                ctx = SimpleNamespace(token="test12345", rpc=Mock(return_value=reply), ext=Mock())
+                base = SimpleNamespace(install_customize=Mock(), capture_marker=Mock())
+                with patch.object(fixture, "_start_transcript") as start:
+                    result = fixture.row_chat_widget_drawn(ctx, base)
+                self.assertEqual(result["checks"], {})
+                self.assertIn("user-only experiments.chatWidgets", result["unproven"])
+                self.assertIn("drawn_capture", result["skipped_checks"])
+                ctx.rpc.assert_called_once_with("settings.get", {"path": "experiments.chatWidgets"}, timeout=30)
+                ctx.ext.assert_not_called()
+                start.assert_not_called()
+                base.install_customize.assert_not_called()
+                base.capture_marker.assert_not_called()
+
+    def test_effective_true_setting_is_read_without_mutation(self):
+        ctx = SimpleNamespace(rpc=Mock(return_value={"value": True}), ext=Mock())
+        self.assertTrue(fixture._read_running_copy(ctx)["ok"])
+        ctx.rpc.assert_called_once_with("settings.get", {"path": "experiments.chatWidgets"}, timeout=30)
+        ctx.ext.assert_not_called()
 
     def event(self, kind, status, title="mcp__rowsprobe__get_thing", tool="widget-proof-tool"):
         return json.dumps({"dir": "in", "msg": {"method": "session/update", "params": {
@@ -97,7 +162,7 @@ class ChatFixtureEvidenceTests(unittest.TestCase):
         base = SimpleNamespace(install_customize=Mock(return_value={"installed": True}),
                                capture_marker=Mock(return_value={"drawn": False, "error": "computer_use_off"}))
         ctx = SimpleNamespace(token="test12345")
-        with patch.object(fixture, "_enable_running_copy", return_value={"ok": True}), \
+        with patch.object(fixture, "_read_running_copy", return_value={"ok": True}), \
                 patch.object(fixture, "_start_transcript", return_value={"ok": True}), \
                 patch.object(fixture, "_chat_views", return_value=[{"status": "ready"}]):
             result = fixture.row_chat_widget_drawn(ctx, base)

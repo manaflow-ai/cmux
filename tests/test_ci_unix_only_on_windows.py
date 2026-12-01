@@ -8,6 +8,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import sys
 import tempfile
 import textwrap
@@ -168,6 +169,35 @@ class Finds(unittest.TestCase):
             self.assertTrue(out.getvalue().startswith("::error file=crates/app/src/lib.rs,line=1,"), out.getvalue())
 
 
+    def test_crate_modules_and_items_behind_cfg_unix(self):
+        # The cmux-tui class (75 errors of the windows-gnu check): live code names a module or item of
+        # the crate that exists only under cfg(unix).
+        found = scan(
+            """
+            #[cfg(unix)]
+            mod hub;
+            #[cfg(unix)]
+            pub(crate) fn machines() {}
+            mod cli;
+            pub fn top() { hub::serve(); machines(); }
+            """,
+            {
+                "crates/app/src/hub.rs": "pub fn serve() {}\n",
+                "crates/app/src/cli.rs": textwrap.dedent("""
+                    use super::{hub, top};
+                    fn a() { crate::hub::serve(); super::machines(); }
+                    mod deeper {
+                        fn b() { super::super::hub::serve(); }
+                    }
+                """),
+            },
+        )
+        hub = "`hub` is declared only under a cfg Windows does not set (crates/app/src/lib.rs:3)"
+        machines = "`machines` is declared only under a cfg Windows does not set (crates/app/src/lib.rs:5)"
+        # cli.rs: `use super::{hub, ..}`, `crate::hub`, `super::machines`, `super::super::hub`; lib.rs:
+        # the bare `hub::` and `machines(` beside their declarations.
+        self.assertEqual(sorted(found), sorted([hub] * 4 + [machines] * 2))
+
 class Quiet(unittest.TestCase):
     def test_items_behind_cfg_unix(self):
         self.assertEqual(scan("""
@@ -237,6 +267,59 @@ class Quiet(unittest.TestCase):
             },
         ), [])
 
+    def test_crate_items_with_a_windows_arm(self):
+        self.assertEqual(scan(
+            """
+            #[cfg(unix)]
+            mod sock;
+            #[cfg(not(unix))]
+            mod sock { pub fn bind() {} }
+            #[cfg(unix)]
+            pub fn commit() -> Option<u8> { None }
+            #[cfg(not(unix))]
+            pub fn commit() -> Option<u8> { None }
+            #[cfg(unix)]
+            fn bind_unix() {}
+            #[cfg(not(unix))]
+            pub use stub::{bind_unix, serve_unix};
+            mod stub { pub fn bind_unix() {} pub fn serve_unix() {} }
+            #[cfg(unix)]
+            fn serve_unix() {}
+            mod time;
+            #[cfg(unix)]
+            mod only_unix_caller;
+            pub fn f() {
+                sock::bind(); commit(); bind_unix(); serve_unix();
+                let _ = time::now();
+                #[cfg(unix)]
+                only_unix_caller::go();
+                match 1 {
+                    #[cfg(unix)]
+                    1 if only_unix_caller::ready() => {}
+                    _ => {}
+                }
+            }
+            #[cfg(test)]
+            struct Fence<F>(F);
+            impl S {
+                #[cfg(test)]
+                fn spawn<W>(w: W) -> u8
+                where
+                    W: Send,
+                {
+                    let _ = Fence(w);
+                    0
+                }
+            }
+            struct S;
+            """,
+            {
+                "crates/app/src/sock.rs": "pub fn bind() {}\n",
+                "crates/app/src/time.rs": "pub fn now() {}\n",
+                "crates/app/src/only_unix_caller.rs": "pub fn go() {}\npub fn ready() -> bool { true }\n",
+            },
+        ), [])
+
     def test_comments_and_strings(self):
         self.assertEqual(scan(r'''
             // std::os::unix::fs, libc::kill
@@ -259,15 +342,47 @@ class Quiet(unittest.TestCase):
 
 class Speed(unittest.TestCase):
     def test_real_acpmux_under_budget(self):
-        # The gate's budget: it reads all of acpmux (about 2,700 files, 45 MB) in seconds.
+        # The gate's budget: it reads acpmux, cmux-fault, cmux-tui-core and cmux-tui (about 6,000 files, 80 MB; with cmux-host and cmux-browser-host, every crate cmux-tui-windows-check builds) in
+        # seconds. The budget is the gate's own CPU time, not wall time: base linux runs this step beside as many
+        # others as the runner has CPUs, and there the same scan took 31 s and 45 s of wall time on 14 s of CPU
+        # (feat-cmux-next afdbcbe95 and 1236db9c2, 11-29), so a wall-clock budget measured the runner's load.
+        # Reading cmux-host, cmux-browser-host and cmux-tui-lib too took it from 17 s to 20 s here; STRIP_RE's
+        # literal-first branches brought it to 15.5 s (11-29), so the budget stayed.
         import time
         crate = ROOT / "cmux-tui/crates/acpmux"
         if not (crate / "Cargo.toml").exists():
             self.skipTest("no acpmux in this checkout")
-        start = time.monotonic()
+        start = time.process_time()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             uow.main(["--root", str(ROOT)])
-        self.assertLess(time.monotonic() - start, 20.0)
+        self.assertLess(time.process_time() - start, 20.0)
+
+
+class Coverage(unittest.TestCase):
+    def test_scans_every_crate_the_windows_check_builds(self):
+        # 2026-11-27: cmux-host broke cmux-tui-windows-check after merge (std::os::unix in
+        # agent_home_pull.rs) while this gate stayed green, as it did not read cmux-host. Every
+        # `-p CRATE` the post-merge check compiles is read on the PR.
+        workflow = (ROOT / ".github/workflows/cmux-tui-windows-check.yml").read_text(encoding="utf-8")
+        loop = workflow.split("for targets in", 1)[1].split("; do", 1)[0]
+        checked = set(re.findall(r"-p ([A-Za-z0-9_-]+)", loop))
+        self.assertIn("cmux-host", checked)
+        scanned = {Path(d).name for d in uow.DEFAULT_CRATES}
+        self.assertEqual(sorted(checked - scanned), [], "add these to DEFAULT_CRATES")
+        steps = (ROOT / "ci/steps.toml").read_text(encoding="utf-8")
+        step = steps.split("[step.unix-only-on-windows]", 1)[1].split("\n[step.", 1)[0]
+        for crate_dir in uow.DEFAULT_CRATES:
+            self.assertIn(f'"{crate_dir}/**"', step, "ci/steps.toml inputs miss this crate")
+
+    def test_real_cmux_host_is_clean(self):
+        # The fixed red itself: agent_home_pull's spawn and tests sit behind cfg(unix).
+        crate = ROOT / "cmux-tui/crates/cmux-host"
+        if not (crate / "Cargo.toml").exists():
+            self.skipTest("no cmux-host in this checkout")
+        tree = uow.Tree(str(ROOT), None)
+        with open(uow.LIBC_LIST, encoding="utf-8") as f:
+            libc_ok = {ln.strip() for ln in f if ln.strip() and not ln.startswith("#")}
+        self.assertEqual(uow.scan(tree, "cmux-tui/crates/cmux-host", libc_ok), [])
 
 
 if __name__ == "__main__":
