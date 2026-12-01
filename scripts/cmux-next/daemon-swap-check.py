@@ -100,6 +100,17 @@ TARGET = "x86_64-unknown-linux-musl"
 # ---------------------------------------------------------------- utilities
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def now() -> float:
     return time.monotonic()
 
@@ -321,7 +332,7 @@ def stop(proc: subprocess.Popen) -> float:
                                     "-mayDie", "-file", str(out)],
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         # sample attaches before the signal: it prints "Sampling process PID ..." once it samples (best effort).
-        ready, _, _ = select.select([sampler.stdout], [], [], 10)
+        ready, _, _ = (_readable([sampler.stdout], 10), [], [])
         if not ready or not sampler.stdout.readline().startswith(b"Sampling"):
             safe_print(f"daemon-swap-check: sample of pid {proc.pid} did not say it started within 10 s", file=sys.stderr)
     start = now()
