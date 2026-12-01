@@ -4,6 +4,7 @@
 //! and a close deletes the browser's session history.
 
 use super::super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn writer_with_outbound() -> (MessageWriter, Arc<BoundedOutbound>) {
     let outbound = Arc::new(BoundedOutbound::default());
@@ -121,10 +122,10 @@ fn agent_session_tabs_downgrade_without_the_capability() {
 fn agent_session_capability_is_accepted_by_set_client_info() {
     let mux = test_mux("agent-tabs-wire-capability");
     let (writer, outbound) = writer_with_outbound();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let capabilities = vec!["conversation-tabs-v1".to_string(), "agent-session-tabs-v1".into()];
-    mux.control_clients.set_info(client, None, None, Some(capabilities)).unwrap();
-    assert!(mux.control_clients.supports_capability(client, "agent-session-tabs-v1"));
+    mux.control_clients().set_info(client, None, None, Some(capabilities)).unwrap();
+    assert!(mux.control_clients().supports_capability(client, "agent-session-tabs-v1"));
     crate::state::conversation_tabs_store::mark_conversation_tabs_present();
     let agent = json!({"agent_session":{"host":"install:a","session":null,"harness":null}});
     writer

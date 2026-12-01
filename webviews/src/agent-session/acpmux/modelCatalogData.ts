@@ -134,6 +134,7 @@ export type PickerHarness = {
   /** The installed harness's own model-menu order, separate from the full catalog. */
   topModels?: string[];
   id: string;
+  endpoint?: true;
   name: string;
   /** acpmux family, when this profile was reported (for family-specific picker behavior). */
   family?: string;
@@ -163,10 +164,69 @@ type AcpmuxHarness = AcpmuxCatalog[number];
 type AcpmuxModel = AcpmuxHarness["models"][number];
 type ConfigOptions = NonNullable<NonNullable<AcpmuxSnapshot["summary"]>["configOptions"]>;
 
+const providerHarnesses: CatalogHarness[] = [
+  {
+    id: "grok",
+    // l10n-allow: a product's name
+    name: "Grok Build",
+    brand: "grok",
+    families: ["grok"],
+    modelSource: "catalog",
+    defaultModel: "grok-build-0.1",
+    models: [
+      // l10n-allow: a product's name
+      { id: "grok-build-0.1", name: "Grok Build", shortName: "Grok Build" },
+      { id: "grok-4.7", name: "Grok 4.7", shortName: "4.7" },
+    ],
+  },
+  {
+    id: "github-copilot",
+    // l10n-allow: a product's name
+    name: "GitHub Copilot",
+    brand: "opencode",
+    families: ["github-copilot"],
+    modelSource: "catalog",
+    defaultModel: "github-copilot/gpt-5-mini",
+    models: [
+      { id: "github-copilot/gpt-5-mini", name: "GPT-5 mini", shortName: "GPT-5 mini" },
+      { id: "github-copilot/gpt-5.4", name: "GPT-5.4", shortName: "GPT-5.4" },
+    ],
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    brand: "opencode",
+    families: ["openrouter"],
+    modelSource: "catalog",
+    defaultModel: "openrouter/openai/gpt-5.4-mini",
+    models: [
+      { id: "openrouter/openai/gpt-5.4-mini", name: "GPT-5.4 mini", shortName: "GPT-5.4 mini" },
+      { id: "openrouter/google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", shortName: "3.1 Pro" },
+    ],
+  },
+];
+
+function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
+  const byId = new Map(harnesses.map((harness) => [harness.id, harness]));
+  for (const fallback of providerHarnesses) {
+    const harness = byId.get(fallback.id);
+    if (!harness) byId.set(fallback.id, fallback);
+    else if (!harness.models.length)
+      byId.set(harness.id, {
+        ...harness,
+        modelSource: fallback.modelSource,
+        defaultModel: harness.defaultModel ?? fallback.defaultModel,
+        models: fallback.models,
+      });
+  }
+  return [...byId.values()];
+}
+
 /** The catalog bundled with the page: what the picker shows before the host answers, and offline. */
 export const BUNDLED_MODEL_CATALOG: ModelCatalog = {
   ...(bundledCatalog as ModelCatalog),
   delivery: "bundled",
+  harnesses: withProviderHarnesses((bundledCatalog as ModelCatalog).harnesses),
 };
 
 const EFFORT_ORDER: readonly EffortValue[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
@@ -176,7 +236,7 @@ export function readModelCatalog(value: unknown): ModelCatalog | undefined {
   if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.harnesses)) return undefined;
   if (!isRecord(value.models) || !isRecord(value.providers)) return undefined;
   const harnesses = (value.harnesses as unknown[]).filter(isCatalogHarness).map(withoutDisabled);
-  return { ...(value as ModelCatalog), harnesses };
+  return { ...(value as ModelCatalog), harnesses: withProviderHarnesses(harnesses) };
 }
 
 /** Drops the models the catalog disabled, and a default model that is one of them. */
@@ -375,7 +435,7 @@ export function buildPickerCatalog({
   const hidden = hiddenHarnesses(user);
   const covered = new Set<string>();
   const harnesses = layered.harnesses.flatMap((harness) => {
-    const members = acpmux.filter((entry) => harness.families.includes(familyOf(entry)));
+    const members = acpmux.filter((entry) => !entry.endpoint && harness.families.includes(familyOf(entry)));
     for (const member of members) covered.add(member.id);
     if (hiddenProfiles.has(harness.id) && !members.some(entryPickable)) return [];
     return [catalogHarness(harness, members, join)];
@@ -383,7 +443,8 @@ export function buildPickerCatalog({
   // A profile whose family a hidden catalog harness covers stays hidden with it.
   for (const harness of catalog.harnesses)
     if (hidden.has(harness.id))
-      for (const entry of acpmux) if (harness.families.includes(familyOf(entry))) covered.add(entry.id);
+      for (const entry of acpmux)
+        if (!entry.endpoint && harness.families.includes(familyOf(entry))) covered.add(entry.id);
   for (const entry of acpmux) {
     if (!covered.has(entry.id) && !hidden.has(entry.id)) harnesses.push(uncataloguedHarness(entry, join));
   }
@@ -501,7 +562,7 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     if (hiddenReleases.has(probe.id)) continue;
     models.push(probedModel(probe, harness.id, join));
   }
-  addSessionModels(models, live, harness.id, listed, join, probed, runs, hiddenReleases);
+  addSessionModels(sessionMenu(live, chosen, runs), harness.id, listed, join, probed, runs, hiddenReleases, models);
   const releases = models.filter((model) => listed.some((pinned) => pinned.id === model.id));
   const offered = foldAliases(models, releases, runs, reported, join, (release, alias) =>
     aliasRow(listed, release, alias, harness.id, probed, join),
@@ -549,7 +610,8 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
   // name the release its session pins, and the aliases the agent names as one fold into it.
   const key = agentKey(familyOf(entry));
   const kin = join.catalog.harnesses.find(
-    (harness) => harness.modelSource === "catalog" && key !== undefined && harness.families.includes(key),
+    (harness) =>
+      !entry.endpoint && harness.modelSource === "catalog" && key !== undefined && harness.families.includes(key),
   );
   const reported = reportedNames(entry.models, live);
   const hiddenReleases = hiddenReleaseIds(entry.id, kin?.id, reported, join);
@@ -570,7 +632,17 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
       continue;
     if (!models.some((row) => row.id === model.id)) models.push(listedModel(model, entry.id, entry.models, join));
   }
-  addSessionModels(models, live, entry.id, listed, join, entry.models, runs, hiddenReleases, kin?.id);
+  addSessionModels(
+    sessionMenu(live, entry, runs),
+    entry.id,
+    listed,
+    join,
+    entry.models,
+    runs,
+    hiddenReleases,
+    models,
+    kin?.id,
+  );
   const releases = listed.map((model) => listedModel(model, entry.id, entry.models, join));
   const offered = kin
     ? foldAliases(models, releases, runs, reported, join, (release, alias) =>
@@ -581,6 +653,7 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
   const iconUrl = entry.icon && !declaredBrand && isIconFile(entry.icon) ? entry.icon : undefined;
   return {
     id: entry.id,
+    ...(entry.endpoint ? { endpoint: true as const } : {}),
     name: agentName(entry.id, entry.name),
     ...(entry.family ? { family: entry.family } : {}),
     brand: declaredBrand ?? agentBrand(entry.id) ?? null,
@@ -610,9 +683,15 @@ function menuModels(
   return [
     ...new Set(
       ids.flatMap((id) => {
+        // A 1M option of a release whose own context is 1M (Fable 5.2) is that release's row once
+        // `foldAliases` folds it into the release a session runs.
+        const wide = id.endsWith("[1m]") ? id.slice(0, -4) : undefined;
         const model =
           models.find((choice) => choice.id === id || choice.release === id) ??
-          models.find((choice) => namesRelease(reported.get(id), { ...choice, id: choice.release ?? choice.id }, join));
+          models.find((choice) =>
+            namesRelease(reported.get(id), { ...choice, id: choice.release ?? choice.id }, join),
+          ) ??
+          models.find((choice) => wide !== undefined && choice.id === wide && choice.contextWindow === 1_000_000);
         return model && !isDefaultChoice(model) ? [model.id] : [];
       }),
     ),
@@ -779,18 +858,44 @@ function aliasRow(
 }
 
 /**
+ * The session's options whose model menu the picker merges. Claude Code's session (acpmux's
+ * claude-stdio translator) lists a fixed menu, the one it offers until Claude Code's own list
+ * answers: its aliases ("Opus", "Opus · 1M context", "Opus plan · Sonnet execute") and every catalog
+ * release. Once that list answered (`topModels`: acpmux probed Claude Code's `list_models`), it is
+ * the menu, so a started chat lists what a New Tab's composer lists for the same harness, not that
+ * fallback too (the composer's four models turned into twenty-two once the chat started). Keeping
+ * only the choice matching the running model preserves its friendly name (e.g. `opusplan`) when a
+ * session already runs one of those aliases.
+ */
+function sessionMenu(
+  options: ConfigOptions | undefined,
+  entry: AcpmuxHarness | undefined,
+  current: string | undefined,
+): ConfigOptions | undefined {
+  if (!options || entry?.kind !== CLAUDE_STDIO_KIND || entry.topModels === undefined) return options;
+  return options.map((option) =>
+    option.category === "model" || option.id === "model"
+      ? {
+          ...option,
+          options: current ? (option.options ?? []).filter((choice) => choice.value === current) : [],
+        }
+      : option,
+  );
+}
+
+/**
  * The harness is the authority: every model the running session's own model option lists (and the
  * one it runs) is offered, also when neither the catalog nor acpmux's model list has it.
  */
 function addSessionModels(
-  models: PickerModel[],
   options: ConfigOptions | undefined,
   harnessId: string,
   listed: HarnessModel[],
   join: Join,
   probed: AcpmuxModel[],
   current: string | undefined,
-  hiddenReleases: Set<string> = new Set(),
+  hiddenReleases: Set<string>,
+  models: PickerModel[],
   identityHarnessId = harnessId,
 ): void {
   const option = options?.find((candidate) => candidate.category === "model" || candidate.id === "model");

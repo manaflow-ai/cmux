@@ -1,10 +1,9 @@
-// The composer status dot's data (composerStatusModel.ts) and its card's table (peekPin.ts over
-// schemas/composer-status/peek-pin.json): every row of the table, what shows when, one item per kind
-// worst first, and a words key this build does not know.
+// The composer status items (composerStatusModel.ts): what shows when, one item per kind worst first, and a words key this build does not know.
 import { describe, expect, test } from "bun:test";
 import {
   dedupe,
   hostRecoveryItem,
+  lightsDot,
   nextWake,
   readComposerStatus,
   readStatusItem,
@@ -16,55 +15,12 @@ import {
 } from "./composerStatusModel";
 import { CONNECTION_QUIET_MS } from "../../ui/lasting";
 import { readPeerLinkDetail } from "./linkState";
-import { PEEK_PIN_TABLE, peekPin, peekPinOpen } from "./peekPin";
 
 const item = (over: Partial<StatusItem>): StatusItem => ({
   kind: "machineLink",
   level: "info",
   words: "status.machineLink.reconnecting",
   ...over,
-});
-
-describe("peek-pin table", () => {
-  test("every row is what the reducer does", () => {
-    for (const row of PEEK_PIN_TABLE.transitions)
-      expect(peekPin(row.from, row.on)).toEqual({ state: row.to, effects: row.effects });
-  });
-
-  test("rows name only the table's states, events and effects, once each", () => {
-    const seen = new Set<string>();
-    for (const row of PEEK_PIN_TABLE.transitions) {
-      expect(PEEK_PIN_TABLE.states).toContain(row.from);
-      expect(PEEK_PIN_TABLE.states).toContain(row.to);
-      expect(PEEK_PIN_TABLE.events).toContain(row.on);
-      for (const effect of row.effects) expect(PEEK_PIN_TABLE.effects).toContain(effect);
-      expect(seen.has(`${row.from} ${row.on}`)).toBe(false);
-      seen.add(`${row.from} ${row.on}`);
-    }
-  });
-
-  test("a pair with no row stays and does nothing: pinned ignores hover", () => {
-    for (const state of PEEK_PIN_TABLE.states)
-      for (const event of PEEK_PIN_TABLE.events) {
-        if (PEEK_PIN_TABLE.transitions.some((row) => row.from === state && row.on === event)) continue;
-        expect(peekPin(state, event)).toEqual({ state, effects: [] });
-      }
-    expect(peekPin("pinned", "hoverIntent").state).toBe("pinned");
-    expect(peekPin("pinned", "hoverEnd").state).toBe("pinned");
-  });
-
-  test("the rules: hover peeks, a click pins, a click on a pin holds off the peek until the pointer leaves", () => {
-    expect(peekPin("closed", "hoverIntent").state).toBe("peek");
-    expect(peekPin("peek", "clickDot").state).toBe("pinned");
-    expect(peekPin("peek", "pressCard").state).toBe("pinned");
-    expect(peekPin("closed", "clickDot").state).toBe("pinned");
-    expect(peekPin("pinned", "clickDot").state).toBe("held");
-    expect(peekPin("held", "hoverIntent").state).toBe("held");
-    expect(peekPin("held", "pointerLeaveDot").state).toBe("closed");
-    expect(peekPin("pinned", "escape").effects).toContain("focusDot");
-    expect(peekPin("closed", "keyActivate").effects).toContain("focusCard");
-    expect(["closed", "peek", "pinned", "held"].filter((s) => peekPinOpen(s as never))).toEqual(["peek", "pinned"]);
-  });
 });
 
 describe("items", () => {
@@ -200,4 +156,14 @@ describe("withPauseReason", () => {
     expect(withPauseReason([paused], undefined)).toEqual([paused]);
     expect(withPauseReason([paused], "")).toEqual([paused]);
   });
+});
+
+test("a provider's rate limit or capacity does not light the dot; every other item does", () => {
+  expect(lightsDot({ kind: "rateLimited", words: "status.rateLimited.until" })).toBe(false);
+  expect(lightsDot({ kind: "rateLimited", words: "status.rateLimited.parked" })).toBe(false);
+  expect(lightsDot({ kind: "stuck", words: "status.stuck.capacity" })).toBe(false);
+  expect(lightsDot({ kind: "stuck", words: "status.stuck.auth" })).toBe(true);
+  expect(lightsDot({ kind: "stuck", words: "status.stuck.spawnFailed" })).toBe(true);
+  expect(lightsDot({ kind: "queuePaused", words: "status.queuePaused.paused" })).toBe(true);
+  expect(lightsDot({ kind: "machineLink", words: "status.machineLink.offline" })).toBe(true);
 });

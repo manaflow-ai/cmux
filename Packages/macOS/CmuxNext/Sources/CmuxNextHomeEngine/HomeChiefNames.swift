@@ -22,39 +22,33 @@ import Foundation
 /// names.settle("conv_1", record: "Mario")     // the record caught up: it decides from now on
 /// ```
 public nonisolated struct HomeChiefNames: Hashable, Sendable {
-    /// A rename being saved, and the record names it replaces (the record's when it began, and
-    /// an earlier rename's still being saved).
-    nonisolated struct Pending: Hashable, Sendable, Codable {
-        var name: String
-        var replaces: Set<String>
-    }
-
     /// The renames being saved by conversation id: the rules' `Names` (cmux-home-rules
     /// `chief_settings/chief_names.rs`), which `chief_settings.namesStep` / `namesOf` / `namesAll` read.
-    private nonisolated struct State: Hashable, Sendable, Codable {
-        var pending: [String: Pending] = [:]
-    }
-
-    private var state = State()
+    private var state = HomeRules.ChiefNamesState()
 
     public init() {}
 
     /// The name `conversation`'s Chief shows, given its record's name; nil when neither names it.
     /// Rust's `chief_settings.namesOf`.
     public func name(of conversation: ConversationID, record: String?) -> String? {
-        do {
-            let name: String? = try HomeRules.call("chief_settings.namesOf",
-                                                   OfRequest(state: state, conversation: conversation.rawValue, record: record))
-            return name
-        } catch {
-            return record.flatMap(Self.trimmed)
+        let request = HomeRules.ChiefNamesOfRequest(state: state, conversation: conversation.rawValue, record: record)
+        return Self.names.value(request) {
+            do {
+                let name: String? = try HomeRules.call("chief_settings.namesOf", request)
+                return name
+            } catch {
+                return record.flatMap(Self.trimmed)
+            }
         }
     }
+
+    /// `name(of:record:)` by its whole request (renames, id, record): every Chief row asks per draw.
+    private static let names = HomeRuleMemo<HomeRules.ChiefNamesOfRequest, String?>()
 
     /// Every named Chief conversation's name (the Home list's tiles), given each Chief's record name.
     /// Rust's `chief_settings.namesAll`.
     public func all(_ records: [ConversationID: String]) -> [ConversationID: String] {
-        let request = AllRequest(state: state, records: Dictionary(records.map { ($0.key.rawValue, $0.value) }, uniquingKeysWith: { first, _ in first }))
+        let request = HomeRules.ChiefNamesAllRequest(state: state, records: Dictionary(records.map { ($0.key.rawValue, $0.value) }, uniquingKeysWith: { first, _ in first }))
         let names: [String: String] = (try? HomeRules.call("chief_settings.namesAll", request)) ?? [:]
         return Dictionary(names.map { (ConversationID($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
     }
@@ -64,47 +58,25 @@ public nonisolated struct HomeChiefNames: Hashable, Sendable {
 
     /// Shows `name` for `conversation`, whose record is named `record`, while its save runs.
     public mutating func rename(_ conversation: ConversationID, to name: String, record: String?) {
-        step(.init(kind: "rename", conversation: conversation.rawValue, name: name, record: record))
+        step(.rename(conversation: conversation.rawValue, name: name, record: record))
     }
 
     /// The record of `conversation` is named `record` now: a rename it no longer waits on goes.
     public mutating func settle(_ conversation: ConversationID, record: String?) {
-        step(.init(kind: "settle", conversation: conversation.rawValue, record: record))
+        step(.settle(conversation: conversation.rawValue, record: record))
     }
 
     /// The save of `name` was refused: the record's name shows again. A newer rename stays.
     public mutating func rollBack(_ conversation: ConversationID, name: String) {
-        step(.init(kind: "rollBack", conversation: conversation.rawValue, name: name))
+        step(.rollBack(conversation: conversation.rawValue, name: name))
     }
 
     /// Rust's `chief_settings.namesStep`; a failed call leaves the renames as they are.
-    private mutating func step(_ event: Event) {
-        if let next: State = try? HomeRules.call("chief_settings.namesStep", StepRequest(state: state, event: event)) {
+    private mutating func step(_ event: HomeRules.ChiefNamesEvent) {
+        if let next: HomeRules.ChiefNamesState = try? HomeRules.call("chief_settings.namesStep",
+                                                                     HomeRules.ChiefNamesStepRequest(state: state, event: event)) {
             state = next
         }
-    }
-
-    private nonisolated struct Event: Encodable {
-        var kind: String
-        var conversation: String
-        var name: String?
-        var record: String?
-    }
-
-    private nonisolated struct StepRequest: Encodable {
-        var state: State
-        var event: Event
-    }
-
-    private nonisolated struct OfRequest: Encodable {
-        var state: State
-        var conversation: String
-        var record: String?
-    }
-
-    private nonisolated struct AllRequest: Encodable {
-        var state: State
-        var records: [String: String]
     }
 
     /// The registry name of this Mac's Chief whose conversation is `conversation`, from the owner's
@@ -118,14 +90,9 @@ public nonisolated struct HomeChiefNames: Hashable, Sendable {
     /// `chief_settings.localRecords`.
     public static func localRecords(_ rows: [HomeInboxRequest.Row]?) -> [ConversationID: String] {
         guard let rows, !rows.isEmpty else { return [:] }
-        let request = RowsRequest(rows: rows.map { .init(id: $0.id, kind: $0.kind, name: $0.name) })
+        let request = HomeRules.ChiefNamesRowsRequest(rows: rows.map { .init(id: $0.id, kind: $0.kind, name: $0.name) })
         let records: [String: String] = (try? HomeRules.call("chief_settings.localRecords", request)) ?? [:]
         return Dictionary(records.map { (ConversationID($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
-    }
-
-    private nonisolated struct RowsRequest: Encodable {
-        struct Row: Encodable { var id: String; var kind: String; var name: String }
-        var rows: [Row]
     }
 
     /// `name` without the spaces around it; nil when nothing is left.
@@ -215,34 +182,18 @@ public nonisolated struct HomeConversationRename: Hashable, Sendable {
 extension HomeChiefRenameFailure {
     /// The failure rule `op` names for `error` (no command error: no connection).
     nonisolated static func ruled(_ op: String, _ error: any Error) -> HomeChiefRenameFailure {
-        var wire = WireError(commandError: false, message: "", code: nil, details: nil)
+        var wire = HomeRules.ChiefRenameCommandError()
         if case DaemonError.command(_, let message, let code, let details, _) = error {
-            wire = WireError(commandError: true, message: message, code: code, details: details)
+            wire = .init(commandError: true, message: message, code: code, details: details)
         }
-        guard let reply: WireFailure = try? HomeRules.call(op, FailureRequest(error: wire)) else { return .noConnection }
-        switch reply.kind {
-        case "signedOut": return .signedOut
-        case "changedElsewhere": return .changedElsewhere
-        case "invalidName": return .invalidName
-        case "notFound": return .notFound
-        case "refused": return .refused(reply.message ?? "")
-        default: return .noConnection
+        let reply = try? HomeRules.call(op, HomeRules.ChiefRenameFailureRequest(error: wire)) as HomeRules.ChiefRenameFailure
+        switch reply {
+        case .signedOut: return .signedOut
+        case .changedElsewhere: return .changedElsewhere
+        case .invalidName: return .invalidName
+        case .notFound: return .notFound
+        case .refused(let message): return .refused(message)
+        case .noConnection, nil: return .noConnection
         }
-    }
-
-    private nonisolated struct WireError: Encodable {
-        var commandError: Bool
-        var message: String
-        var code: String?
-        var details: JSONValue?
-    }
-
-    private nonisolated struct FailureRequest: Encodable {
-        var error: WireError
-    }
-
-    private nonisolated struct WireFailure: Decodable {
-        var kind: String
-        var message: String?
     }
 }

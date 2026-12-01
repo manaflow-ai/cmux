@@ -187,6 +187,39 @@ export default agentPaneEntry({
       note: "Capacity after the turn did work (Lawrence 2026-10-29): Continue leads and resumes the turn with its context (Return on the focused card), Switch model beside it.",
       snapshot: failed("API Error: 529 overloaded_error"),
     },
+    "forked-from-claude": {
+      note: "A Claude chat that hit capacity, forked onto Antigravity: historical error cards above the fork divider still name Claude Code, never Antigravity.",
+      height: 460,
+      snapshot: chat(
+        [
+          user("Reduce the gray background flash when switching loading workspaces", 12),
+          assistant(
+            "The right branch is `feat-cmux-next`. I'll recreate the worktree off `feat-cmux-next` instead.",
+            11.5,
+          ),
+          summary(11, {
+            status: "failed",
+            durationMs: 1_481_000,
+            error: "API Error: 529 overloaded_error",
+          }),
+          row("notice", 10, {
+            id: "forked-from-42",
+            text: "Forked from another chat. Everything above is from that chat.",
+            forkFromHarness: "claude",
+          }),
+          row("notice", 9.9, {
+            id: "fork-note-42",
+            text: "This fork starts from the chat's transcript.",
+          }),
+          user("continue", 1),
+        ],
+        {
+          harness: "antigravity",
+          model: "gemini-4-neon",
+          catalog: [...CATALOG, { id: "antigravity", name: "Antigravity", models: [] }],
+        },
+      ),
+    },
     // Leo's coordinator looped on 429s for hours and every dead turn read "Worked for Ns", so the
     // chat looked busy while nothing ran (cmux#24312 gave the card; the time's own line still said
     // work). A run of dead turns has to read as dead at a glance, before anything is expanded.
@@ -216,7 +249,7 @@ export default agentPaneEntry({
     // c-763204aef8 (asks board: "API-error turn shows an empty 'Worked for Ns'"): the turn's only step
     // was an omitted thought, which draws nothing, and it folded under a line that opened to nothing.
     "rate-limited-after-omitted-thought": {
-      note: "A Codex turn that thought (omitted, nothing to read) and then hit a 429: the card stands alone, with no Worked for or Failed after line over nothing, and Retry leads since nothing ran.",
+      note: "A Codex turn that thought (omitted, nothing to read) and then hit a 429: Failed after 6s stays over the card as words alone (no chevron, nothing to open), and Retry leads since nothing ran.",
       snapshot: chat(
         [
           user(prompt, 6),

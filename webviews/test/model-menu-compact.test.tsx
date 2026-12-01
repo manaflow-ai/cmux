@@ -10,8 +10,12 @@ import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
 import type { UpdateOffer } from "../src/agent-session/acpmux/harnessHealthNoticeModel";
-import { DEFAULT_COMPOSER, setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { DEFAULT_COMPOSER, setComposerSettings } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composerSettings"),
+);
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -310,7 +314,8 @@ async function openCard() {
   const avatar = cols()!.querySelector<HTMLElement>("button.acpmux-cols-profile");
   expect(avatar, "the account avatar").not.toBeNull();
   await click(avatar!);
-  const card = cols()!.querySelector<HTMLElement>(".acpmux-cols-card");
+  // The card is its own popover beside the menu (cmux#66084), not inside it.
+  const card = doc().querySelector<HTMLElement>(".acpmux-cols-card");
   expect(card, "the account card").not.toBeNull();
   return card!;
 }
@@ -1129,4 +1134,22 @@ test("a search that names a level checks and lights that level in the Effort col
   expect(checked && nameOf(checked)).toBe("High");
   expect(checked?.hasAttribute("data-named")).toBe(true);
   expect(levels().filter((level) => level.hasAttribute("data-named"))).toHaveLength(1);
+});
+
+// Regression (2026-12-01): a chat running a newer Claude release with [1m] that the catalog does not
+// list drew "Fable 5.2 · 1M context" on the closed chip, then switched to the raw id
+// "claude-fable-5-2[1m]" once the menu opened. Both the chip and the open menu name it readably.
+test("an uncatalogued running Claude model is named readably in the open menu, never as its raw id", async () => {
+  await mount({ routes: [] }, { model: "claude-fable-5-9[1m]" });
+  expect(chipButton().textContent ?? "").toContain("Fable 5.9 · 1M context");
+  await open();
+  const names = modelNames(cols()!);
+  expect(
+    names.some((name) => name.includes("Fable 5.9 · 1M context")),
+    names.join(" | "),
+  ).toBe(true);
+  expect(
+    names.some((name) => name.includes("claude-fable-5-9")),
+    names.join(" | "),
+  ).toBe(false);
 });
