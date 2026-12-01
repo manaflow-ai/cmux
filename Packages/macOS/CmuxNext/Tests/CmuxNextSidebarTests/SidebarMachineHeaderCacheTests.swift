@@ -6,8 +6,8 @@ import Testing
 /// over machines whose inputs were seen before asks Rust nothing, and a cached answer is the one Rust gives.
 struct SidebarMachineHeaderCacheTests {
     @Test func aRepeatedPassOverTheSameMachinesAsksRustNoHeaders() {
-        let headers = RustReplyCache<SidebarBridgeRules.HeaderRequest, SidebarBridgeRules.HeaderAnswer>()
-        let rules = SidebarBridgeRules(headers: headers)
+        let cache = SidebarHeaderCache(), headers = cache.replies
+        let rules = SidebarBridgeRules(headers: cache)
         let connections = ["connected", "connecting", "disconnected", "failed"]
         // One pass of 400 machines over every connection and compatibility a header can have.
         func pass() -> [SidebarMachine.Status?] {
@@ -25,7 +25,7 @@ struct SidebarMachineHeaderCacheTests {
     }
 
     @Test func aCachedHeaderIsRustsAnswer() {
-        let rules = SidebarBridgeRules(headers: RustReplyCache())
+        let rules = SidebarBridgeRules(headers: SidebarHeaderCache())
         // A live connected remote machine on a limited build says Update Available and names its compatibility.
         let limited = rules.machineStatus(kind: .cloud, connection: "connected", live: true, compatibility: "limited", startupUnavailable: false)
         #expect(limited?.status == .updateAvailable && limited?.compatibilityDetail == true)

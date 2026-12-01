@@ -6,11 +6,12 @@ import Foundation
 /// Daemons cross as their identity (`AnyObject`), workspaces as indexes; a nil answer means the library did not
 /// answer, and the caller does the safe thing (a drop snaps back, a click does nothing).
 public nonisolated struct SidebarBridgeRules: Sendable {
-    /// The header answers this value reads through; every app caller shares ``sharedHeaders``.
-    let headers: RustReplyCache<HeaderRequest, HeaderAnswer>
+    /// The machine-header answers this value reads through, or nil to ask Rust each time.
+    let headers: SidebarHeaderCache?
 
-    public init() { headers = Self.sharedHeaders }
-    init(headers: RustReplyCache<HeaderRequest, HeaderAnswer>) { self.headers = headers }
+    public init() { headers = nil }
+    /// Rules whose machine headers are answered once per distinct input; the app's ``MachineRegistry`` owns one cache.
+    public init(headers: SidebarHeaderCache) { self.headers = headers }
 
     // MARK: Drops and pins (SidebarBridge+Intents)
 
@@ -140,28 +141,28 @@ public nonisolated struct SidebarBridgeRules: Sendable {
 
     /// A header from its daemon's connection (`connecting`, `connected`, `disconnected`, `failed`) and
     /// capability level (`current`, `limited`, `incompatible`); `compatibilityDetail`: the detail names it.
-    /// Answered once per distinct input (``sharedHeaders``): a sections pass reads every machine's header, and the rule is pure.
+    /// Answered once per distinct input when built with a ``SidebarHeaderCache``: a sections pass reads every machine's header, and the rule is pure.
     public func machineStatus(kind: SidebarMachine.Kind, connection: String, live: Bool, compatibility: String?,
                               startupUnavailable: Bool) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
         let request = HeaderRequest.machine(kind: kind.rawValue, connection: connection, live: live, compatibility: compatibility,
                                             startupUnavailable: startupUnavailable)
-        return headers.reply(request) {
+        let ask = {
             header("machine_status", ["kind": .string(kind.rawValue), "connection": .string(connection), "live": .bool(live),
                                       "compatibility": RuleJSON(compatibility), "startup_unavailable": .bool(startupUnavailable)]).map(HeaderAnswer.init)
-        }?.tuple
+        }
+        guard let headers else { return ask()?.tuple }
+        return headers.replies.reply(request, call: ask)?.tuple
     }
 
     /// An SSH header: its link's status, except a connected machine offered an update says Update Available.
     public func sshStatus(link: SidebarMachine.Status, updateOffered: Bool, compatibilityKnown: Bool) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
-        headers.reply(.ssh(link: link.rawValue, updateOffered: updateOffered, compatibilityKnown: compatibilityKnown)) {
+        let ask = {
             header("ssh_status", ["link": .string(link.rawValue), "update_offered": .bool(updateOffered), "compatibility": .bool(compatibilityKnown)])
                 .map(HeaderAnswer.init)
-        }?.tuple
+        }
+        guard let headers else { return ask()?.tuple }
+        return headers.replies.reply(.ssh(link: link.rawValue, updateOffered: updateOffered, compatibilityKnown: compatibilityKnown), call: ask)?.tuple
     }
-
-    /// The machine-header rules' answers by request (RFD 0226 migration row 5). Each sections pass asked Rust once per
-    /// machine for its header; the inputs are a few words and flags, so after the first pass a pass asks Rust none.
-    static let sharedHeaders = RustReplyCache<HeaderRequest, HeaderAnswer>()
 
     enum HeaderRequest: Hashable, Sendable {
         case machine(kind: String, connection: String, live: Bool, compatibility: String?, startupUnavailable: Bool)
@@ -339,4 +340,12 @@ private nonisolated struct LinkReply: Decodable {
     let link: String, reconnectsOnUse: Bool
 
     enum CodingKeys: String, CodingKey { case link, reconnectsOnUse = "reconnects_on_use" }
+}
+
+/// The machine-header rules' answers by request (RFD 0226 migration row 5). Each sections pass asked Rust once per
+/// machine for its header; the inputs are a few words and flags, so after the first pass a pass asks Rust none. One is
+/// owned by the app's machine registry and injected through ``SidebarBridgeRules/init(headers:)``.
+public nonisolated final class SidebarHeaderCache: Sendable {
+    let replies = RustReplyCache<SidebarBridgeRules.HeaderRequest, SidebarBridgeRules.HeaderAnswer>()
+    public init() {}
 }
