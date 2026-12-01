@@ -31,7 +31,7 @@ fn a_start_through_the_hub_answers_as_a_peers_start() {
     assert_eq!(crate::session_identity::routed_id(&v).unwrap(), "lane-17/s-1");
     let refused = started(receipt("refused", Some("no")), "lane-17", None, "k").unwrap_err();
     assert!(refused.message.contains("no"), "{}", refused.message);
-    let pending = started(receipt("leased", None), "lane-17", None, "key-1").unwrap_err();
+    let pending = started(receipt("leased", None), "lane-17", None, "stop-key-1").unwrap_err();
     assert!(pending.message.contains("msg_1"), "{}", pending.message);
 }
 
@@ -39,6 +39,27 @@ fn a_start_through_the_hub_answers_as_a_peers_start() {
 struct Flaky {
     fails: std::sync::atomic::AtomicUsize,
     then: crate::mesh::Receipt,
+    /// The idempotency key of each send it was asked.
+    keys: std::sync::Mutex<Vec<String>>,
+}
+
+impl Flaky {
+    fn new(fails: usize, then: crate::mesh::Receipt) -> Self {
+        Self { fails: fails.into(), then, keys: Default::default() }
+    }
+
+    fn answer(&self) -> Result<crate::mesh::Receipt, HubError> {
+        let left = self.fails.load(std::sync::atomic::Ordering::SeqCst);
+        if left > 0 {
+            self.fails.store(left - 1, std::sync::atomic::Ordering::SeqCst);
+            let mut e = HubError::unavailable("mesh hub answered 503");
+            e.refused = true;
+            e.status = Some(503);
+            e.code = Some("mesh.unavailable".into());
+            return Err(e);
+        }
+        Ok(self.then.clone())
+    }
 }
 
 impl crate::mesh::MeshHub for Flaky {
@@ -64,27 +85,16 @@ impl crate::mesh::MeshHub for Flaky {
     }
     fn send<'a>(
         &'a self,
-        _: &'a crate::mesh::OutMessage,
+        message: &'a crate::mesh::OutMessage,
     ) -> futures::future::BoxFuture<'a, Result<crate::mesh::Receipt, HubError>> {
-        unreachable!()
+        self.keys.lock().unwrap().push(message.idempotency_key.clone());
+        Box::pin(async move { self.answer() })
     }
     fn receipt<'a>(
         &'a self,
         _: &'a str,
     ) -> futures::future::BoxFuture<'a, Result<crate::mesh::Receipt, HubError>> {
-        let left = self.fails.load(std::sync::atomic::Ordering::SeqCst);
-        let then = self.then.clone();
-        Box::pin(async move {
-            if left > 0 {
-                self.fails.store(left - 1, std::sync::atomic::Ordering::SeqCst);
-                let mut e = HubError::unavailable("mesh hub answered 503");
-                e.refused = true;
-                e.status = Some(503);
-                e.code = Some("mesh.unavailable".into());
-                return Err(e);
-            }
-            Ok(then)
-        })
+        Box::pin(async move { self.answer() })
     }
 }
 
@@ -92,23 +102,37 @@ impl crate::mesh::MeshHub for Flaky {
 /// Before, the first 503 failed the `new` and a caller's retries started duplicates.
 #[tokio::test(start_paused = true)]
 async fn a_start_rides_out_a_hub_that_fails_to_answer() {
-    let hub = Flaky {
-        fails: std::sync::atomic::AtomicUsize::new(3),
-        then: receipt("delivered", Some("s-1")),
-    };
+    let hub = Flaky::new(3, receipt("delivered", Some("s-1")));
     let until = tokio::time::Instant::now() + START_WAIT;
     let answer = settled(&hub, receipt("leased", None), until, &named()).await.unwrap();
     assert_eq!(answer.state, "delivered");
     assert_eq!(answer.detail.as_deref(), Some("s-1"));
     // Out of time, it says the start is pending (with its message id), not unavailable.
-    let hub = Flaky {
-        fails: std::sync::atomic::AtomicUsize::new(usize::MAX),
-        then: receipt("delivered", Some("s-1")),
-    };
+    let hub = Flaky::new(usize::MAX, receipt("delivered", Some("s-1")));
     let until = tokio::time::Instant::now() + Duration::from_secs(10);
     let answer = settled(&hub, receipt("leased", None), until, &named()).await.unwrap();
     let pending = started(answer, "host-a", Some("w"), "k").unwrap_err();
     assert_eq!(pending.data.unwrap()["reason"], "mesh.start_pending");
+}
+
+/// A stop, resume or start control the hub answers one `503 mesh.unavailable` to is posted again
+/// with the same key and goes through. Before, the first 503 failed `acpmux session stop --mesh`
+/// and the CLI said to reuse the key by hand (2026-12-01 06:50Z: an offload probe's cleanup).
+#[tokio::test(start_paused = true)]
+async fn a_control_the_hub_fails_once_is_posted_again_with_its_key() {
+    let hub = std::sync::Arc::new(Flaky::new(1, receipt("queued", None)));
+    let relay = MeshControlRelay::new(hub.clone(), Sender::default());
+    let to = Recipient::Session { session_id: "s-1".into() };
+    let request = ControlRequest::new(to, Command::Stop, "stop-key-1".into()).unwrap();
+    let answer = post(&relay, &request).await.unwrap();
+    assert_eq!(answer.state, "queued");
+    assert_eq!(*hub.keys.lock().unwrap(), ["stop-key-1", "stop-key-1"]);
+    // A hub that stays down still fails it, bounded, with the hub's own answer.
+    let hub = std::sync::Arc::new(Flaky::new(usize::MAX, receipt("queued", None)));
+    let relay = MeshControlRelay::new(hub.clone(), Sender::default());
+    let e = post(&relay, &request).await.unwrap_err();
+    assert_eq!(e.status, Some(503));
+    assert_eq!(hub.keys.lock().unwrap().len(), crate::mesh_retry::ATTEMPTS);
 }
 
 /// A 503 from the hub is retryable, as `mesh_retry::transient` treats it.

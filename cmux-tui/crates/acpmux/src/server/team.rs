@@ -136,22 +136,24 @@ async fn send(
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
     let caller = conn.caller().filter(|_| !conn.is_person());
-    let receipt = mesh
-        .send(&OutMessage {
-            to: Target { team_address: Some(wire_address.clone()), ..Target::default() },
-            from: Sender {
-                name: caller.map(|id| hub.session_name(id)),
-                session_id: caller.map(str::to_owned),
-                host: Some(crate::pairing::mesh_host()),
-                ..Sender::default()
-            },
-            kind: Kind::Prompt,
-            op: None,
-            body,
-            // The hub alone decides whether this message may start work.
-            mode: Mode::TurnEnd,
-            idempotency_key: sender_key(conn, &id)?,
-        })
+    let message = OutMessage {
+        to: Target { team_address: Some(wire_address.clone()), ..Target::default() },
+        from: Sender {
+            name: caller.map(|id| hub.session_name(id)),
+            session_id: caller.map(str::to_owned),
+            host: Some(crate::pairing::mesh_host()),
+            ..Sender::default()
+        },
+        kind: Kind::Prompt,
+        op: None,
+        body,
+        // The hub alone decides whether this message may start work.
+        mode: Mode::TurnEnd,
+        idempotency_key: sender_key(conn, &id)?,
+    };
+    // Keyed, so a resend is the same message: a hub blip that passes is tried again
+    // (`mesh_retry::retry_send`), not handed back as a refusal.
+    let receipt = crate::mesh_retry::retry_send(|| mesh.send(&message))
         .await
         .map_err(|e| RpcError::invalid_params(format!("the mesh hub refused team message: {e}")))?;
     remember_sender(hub, conn, &receipt.message_id, &wire_address)?;
