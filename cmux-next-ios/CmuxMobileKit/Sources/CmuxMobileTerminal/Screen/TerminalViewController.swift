@@ -71,9 +71,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private let tuiHeaderRule = CALayer()
     /// Rows `tuiHeader` shows now (0: hidden).
     private(set) var tuiHeaderRows = 0
-    /// Points under the header rows it also covers: a body row cut by its edge.
-    private(set) var tuiHeaderCover: CGFloat = 0
-    private let tuiHeaderCoverLayer = CALayer()
     /// Clips the area's height (`tuiHost`): rows the surface shifts above it
     /// (the cursor row kept on screen while a taller grid is fed behind the
     /// held still) never show in the sub-row band over row 1. As wide as
@@ -613,7 +610,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         tuiHeader.layer.contentsGravity = .resize
         tuiHeader.layer.masksToBounds = true
         tuiHeaderRule.backgroundColor = UIColor.separator.cgColor
-        tuiHeader.layer.addSublayer(tuiHeaderCoverLayer)
         tuiHeader.layer.addSublayer(tuiHeaderRule)
         view.insertSubview(tuiHeader, aboveSubview: tuiClip)
         hostGridNote.font = UIFont.preferredFont(forTextStyle: .caption2)
@@ -2683,7 +2679,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // cursor row on screen.
         let areaRows = tuiGridHold.rows(page: tuiRows)
         if model.isTUI, tuiRowShift > 0 || (feedHostRows ?? 0) > areaRows
-            || tuiKeyboardLift > 0 || tuiClip.bounds.height < CGFloat(areaRows) * cell.height - 0.5 {
+            || tuiKeyboardLift != 0 || tuiClip.bounds.height < CGFloat(areaRows) * cell.height - 0.5 {
             applyTUIPlacement()
         }
         firstEcho.processed()
@@ -5116,7 +5112,6 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
                 tuiClip.bounds.origin.y = -placement.lift
             }
             tuiHeaderRows = placement.headerRows
-            tuiHeaderCover = placement.headerCover
             applyTUIHeader()
         }
         positionHostGridNote()
@@ -5145,10 +5140,9 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
             return
         }
         let width = max(0, tuiClip.frame.width - 2 * Self.sidePadding)
-        // The header's rows, then the visible part of a body row its edge cuts,
-        // painted over in the terminal's background (`tuiHeaderCover`).
-        let rowsHeight = CGFloat(rows) * cell.height
-        let height = rowsHeight + min(tuiHeaderCover, cell.height)
+        // Whole rows: the body meets the header on a row edge
+        // (`TerminalGridSizing.aligned`), so nothing is painted under it.
+        let height = CGFloat(rows) * cell.height
         let frame = CGRect(x: tuiClip.frame.minX + Self.sidePadding, y: tuiClip.frame.minY, width: width, height: height)
         // The host's first rows, where they would sit unclipped: host point
         // (x, y) is surface point (x, y) - surface.frame.origin, then the
@@ -5169,9 +5163,6 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         tuiHeader.layer.contents = contents
         tuiHeader.layer.contentsRect = unit
         let hairline = 1 / (view.window?.screen.scale ?? surface.renderScale)
-        tuiHeaderCoverLayer.frame = CGRect(x: 0, y: rowsHeight, width: width, height: height - rowsHeight)
-        tuiHeaderCoverLayer.backgroundColor = surface.backgroundColor?.cgColor
-        tuiHeaderCoverLayer.isHidden = height <= rowsHeight
         tuiHeaderRule.frame = CGRect(x: 0, y: height - hairline, width: width, height: hairline)
         CATransaction.commit()
         if tuiHeader.isHidden {
