@@ -87,8 +87,20 @@ pub(crate) fn read(dir: &Path, id: &str) -> Option<Record> {
 pub(crate) fn remove_if(dir: &Path, id: &str, pid: u32) {
     let Some(file) = path(dir, id) else { return };
     if read(dir, id).is_none_or(|record| record.pid == pid) {
-        let _ = std::fs::remove_file(file);
+        let _ = crate::home_fs::remove_file(file);
     }
+}
+
+/// The pid of every readable record, alive or not; nothing is removed.
+pub(crate) fn pids(dir: &Path) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            read(dir, name.strip_suffix(".json")?).map(|record| record.pid)
+        })
+        .collect()
 }
 
 /// Every record whose process runs (`alive`); the others are removed.
@@ -102,7 +114,7 @@ pub(crate) fn live(dir: &Path, alive: impl Fn(&Record) -> bool) -> Vec<Record> {
             Some(record) if record.session_id == id && alive(&record) => found.push(record),
             // Dead, unreadable, or naming another session: never adopted.
             _ => {
-                let _ = std::fs::remove_file(entry.path());
+                let _ = crate::home_fs::remove_file(entry.path());
             }
         }
     }

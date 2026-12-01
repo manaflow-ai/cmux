@@ -226,7 +226,7 @@ fn refusal_before_ready_maps_start_errors() {
         (
             "handshake",
             None,
-            LinkError::Failed { code: "handshake".to_owned(), message: String::new() },
+            LinkError::HelperRefused { code: "handshake".to_owned(), message: String::new() },
         ),
     ];
     for (code, detail, error) in cases {
@@ -844,4 +844,24 @@ fn p2_old_childs_refusal_does_not_end_new_link() {
     machine.reduce(ready_line(3, PATH));
     assert_eq!(machine.reduce(refusal_line(1, "socket", Some("accept failed"))), vec![]);
     assert_eq!(machine.refusal(), None);
+}
+
+/// 2026-11-29: a resumed `cloud-chats` (an image older than the carrier) was refused
+/// `409 cloud.carrier.image_unsupported` and the app reconnected every ~10 s for minutes, then showed
+/// "didn't connect". That refusal is final: it reads as the helper refusing (no retry), with the
+/// platform's reason; any other ticket failure stays a failed connect the app may retry.
+#[test]
+fn an_image_the_carrier_refuses_is_a_final_refusal_with_its_reason() {
+    let detail = "cmux-platform answered 409 cloud.carrier.image_unsupported: this machine runs an image older than the Cloud carrier, so it can never connect; delete it and start a new machine";
+    match LinkError::of_step("ticket", Some(detail)) {
+        LinkError::HelperRefused { code, message } => {
+            assert_eq!(code, "ticket");
+            assert!(message.contains("delete it and start a new machine"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        LinkError::of_step("ticket", Some("cmux-platform answered 503 http: ")),
+        LinkError::Failed { .. }
+    ));
 }

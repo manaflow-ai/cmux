@@ -34,6 +34,10 @@ pub struct Child {
     ended: bool,
     /// Why it outlives this handle ([`Child::detach`]).
     detached: Option<&'static str>,
+    /// Windows: the job a group leader runs in with what it starts
+    /// (`crate::job`); a kill or a drop ends the job.
+    #[cfg(windows)]
+    job: Option<crate::job::Job>,
 }
 
 /// How long a dropped child has between SIGTERM and SIGKILL.
@@ -65,6 +69,8 @@ impl Child {
             leads_group: false,
             ended: false,
             detached: None,
+            #[cfg(windows)]
+            job: None,
         }
     }
 
@@ -78,6 +84,8 @@ impl Child {
             leads_group: false,
             ended: false,
             detached: None,
+            #[cfg(windows)]
+            job: None,
         }
     }
 
@@ -85,6 +93,11 @@ impl Child {
     /// group or session.
     pub(crate) fn set_leads_group(&mut self, leads_group: bool) {
         self.leads_group = leads_group;
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_job(&mut self, job: Option<crate::job::Job>) {
+        self.job = job;
     }
 
     /// Let the child outlive this handle: dropping it then neither signals
@@ -117,7 +130,8 @@ impl Child {
         }
     }
 
-    /// Send SIGKILL (Windows: terminate). A child already reaped is no error.
+    /// Send SIGKILL (Windows: terminate; a group leader's whole job, so what
+    /// it started ends too). A child already reaped is no error.
     pub fn kill(&mut self) -> io::Result<()> {
         match &mut self.inner {
             #[cfg(target_vendor = "apple")]
@@ -133,7 +147,15 @@ impl Child {
                 Ok(())
             }
             #[cfg(not(target_vendor = "apple"))]
-            Inner::Std(child) => child.kill(),
+            Inner::Std(child) => {
+                #[cfg(windows)]
+                if let Some(job) = &self.job
+                    && job.terminate().is_ok()
+                {
+                    return Ok(());
+                }
+                child.kill()
+            }
         }
     }
 
@@ -253,6 +275,10 @@ impl Child {
     /// Wait at most `limit` for the child to end: its status, or `None` when
     /// it still runs. The wait is an event (macOS: kqueue `EVFILT_PROC`
     /// `NOTE_EXIT`; Linux: a pidfd), not a poll; `limit` only bounds it.
+    #[cfg_attr(
+        windows,
+        allow(unreachable_code, reason = "Windows' one arm returns wait-timeout's own answer")
+    )]
     pub fn wait_timeout(&mut self, limit: Duration) -> io::Result<Option<ExitStatus>> {
         drop(self.stdin.take());
         if let Some(status) = self.try_wait()? {
@@ -309,9 +335,9 @@ impl Drop for Child {
         }
         #[cfg(windows)]
         {
-            // No groups and no zombies: terminating it is the whole end.
-            let Inner::Std(child) = &mut self.inner;
-            let _ = child.kill();
+            // No zombies: terminating it (its job, when it leads a group) is
+            // the whole end.
+            let _ = self.kill();
         }
     }
 }
