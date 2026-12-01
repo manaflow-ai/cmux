@@ -247,7 +247,7 @@ mod personal;
 mod phone_carrier;
 #[cfg(unix)]
 mod remote_entry;
-mod remote_relay;
+pub mod remote_relay;
 mod remote_terminal_tabs_wire;
 #[cfg(test)]
 use remote_relay::handle_connection_message;

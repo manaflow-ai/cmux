@@ -22,9 +22,9 @@
 use crate::server::native_owner::MuxNativeOwnerExt;
 pub(super) mod conversations;
 pub(super) mod gate;
-pub(super) mod participants;
+pub mod participants;
 pub(super) mod project;
-pub(super) mod revocation;
+pub mod revocation;
 
 use std::sync::Arc;
 use std::sync::PoisonError;
