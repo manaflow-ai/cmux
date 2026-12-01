@@ -190,7 +190,7 @@ fn register_help_uses_the_invoking_cli_for_examples_and_inline_commands() {
         assert!(at("One step") < at("Two steps"), "{help}");
         // The code line is the last example: only a register a script ran needs it.
         assert!(help.ends_with(&format!("{program} register NAME --code CODE")), "{help}");
-        assert!(at("Examples:") < at(&format!("{program} register --list")), "{help}");
+        assert!(at("Two steps") < at("Examples:"), "{help}");
         assert_eq!(help.contains("`acpmux send"), !front_door, "{help}");
     }
 }
