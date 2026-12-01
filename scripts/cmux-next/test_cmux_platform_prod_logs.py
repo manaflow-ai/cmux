@@ -417,6 +417,36 @@ class GuardTests(unittest.TestCase):
         for leak in ("vpc_", "hunter2", "acme-secret-team", "slack-bot", "8.8.8.0"):
             self.assertNotIn(leak, text)
 
+    def test_platform_window_keeps_forum_failure_rows_with_leg_and_cause_words(self):
+        # cmux-platform src/server/forum/Forum.ts (#2946, #2965): msg-less, event-less rows the reader used to skip.
+        auth = event({"forum": "unavailable", "leg": "auth",
+                      "cause": "D1_ERROR: no such table: forum_tokens team_hunter2 deadbeefcafe0001"})
+        store = event({"forum": "unavailable", "leg": "store 503", "cause": None})
+        retry = event({"forum": "auth_retry", "cause": "Network connection lost."})
+        odd = event({"forum": "unavailable", "leg": "https://x/hunter2", "cause": "{\"secret\":\"hunter2\"}"})
+        path = event_file({"service": PROD, "id": "window", "needles": "forum"})
+        try:
+            code, out, query, upload = run_main(["--from", "2026-11-30T17:00:00Z", "--from-event", path],
+                                                response={"result": {"events": {"events": [auth, store, retry, odd]}}})
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, _, rows = upload.call_args.args
+        kept = [r["log"] for r in rows if "log" in r]
+        tag = logs.base.tag
+        self.assertIn({"forum": "unavailable", "leg": "auth", "cause": "D1_ERROR: no such table: forum_tokens",
+                       "cause_tag": tag("D1_ERROR: no such table: forum_tokens team_hunter2 deadbeefcafe0001")}, kept)
+        self.assertIn({"forum": "unavailable", "leg": "store 503", "cause": None}, kept)
+        self.assertIn({"forum": "auth_retry", "cause": "Network connection lost.",
+                       "cause_tag": tag("Network connection lost.")}, kept)
+        self.assertIn({"forum": "unavailable", "leg": "other", "cause_tag": tag("{\"secret\":\"hunter2\"}")}, kept)
+        text = json.dumps(rows) + out
+        for leak in ("hunter2", "deadbeefcafe0001", "team_"):
+            self.assertNotIn(leak, text)
+        self.assertEqual(logs.window_needle(["auth_retry"]), "auth_retry")
+        self.assertEqual(logs.window_needle(["unavailable"]), "unavailable")
+        self.assertTrue(logs.count_needle_ok("auth_retry"))
+
     def test_the_address_census_is_a_window_needle(self):
         self.assertEqual(logs.window_needle(["cmux_vm_address_census"]), "cmux_vm_address_census")
 
@@ -691,6 +721,17 @@ class ProjectionTests(unittest.TestCase):
             with self.subTest(image=image):
                 row = logs.line(event({"msg": "cloud.spare.promotion_failed", "step": "edge_dns", "image": image}))
                 self.assertNotIn("image_rev", row["log"])
+
+    def test_a_no_shape_create_counts_by_the_size_it_asked_never_whose(self):
+        # cmux-platform#2882: pre_no_shape was 0.29 of staging's create misses (2026-11-29) with no line naming the
+        # size; a window read groups them by cpu/memory/disk so the Scaler's spare shapes can follow the asks.
+        line = {"msg": "cloud.spare.no_shape", "cpu": 4, "memory_mb": 8192, "disk_mb": 20480, "named": 2,
+                "team": TEAM, "user": "user_secret"}
+        head, rows = logs.window_totals([event(line), event(line)], ["cloud.spare.no_shape"])
+        self.assertEqual([(r["log"], r["n"]) for r in rows],
+                         [({"msg": "cloud.spare.no_shape", "cpu": 4, "memory_mb": 8192, "disk_mb": 20480,
+                            "named": 2}, 2)])
+        self.assertNotIn("user_secret", json.dumps(rows))
 
     def test_the_spare_gateway_read_keeps_its_booleans_and_mode(self):
         # cmux-platform#1629: the 2026-11-22 09:13Z gateway claim's line was dropped unlisted (hq#18324).

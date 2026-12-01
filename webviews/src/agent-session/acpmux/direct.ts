@@ -125,10 +125,12 @@ import {
   SETTLED_ATTACH_CAPABILITY,
   USAGE_KIND,
   attachedDetail,
+  OPEN_PAGE_BYTES,
   forwardAttachRefused,
   plainAttach,
   settledAttachFailed,
 } from "./attachParams";
+import { initializeParams } from "./initializeParams";
 export { SETTLED_ATTACH_CAPABILITY, attachedDetail, settledAttachFailed } from "./attachParams";
 import { ChatSource, HOLD_ATTACH_CAPABILITY } from "./rows/chatSource";
 import { holdAttach, holdAttachRefused, holdReads } from "./rows/holdKinds";
@@ -468,31 +470,7 @@ export type { TrustRefusal, TrustRoute, HarnessBlock } from "./direct/refusals";
 export { normalizeFolderProfiles, catalogModel, normalizeCatalog } from "./direct/catalog";
 export { backgroundTask } from "./direct/sessionUpdates";
 
-/// `initialize` params; `schemas/agent-pane/initialize-params.json` ties them to the relay's
-/// `knownParams` (AcpmuxPaneMethods+Params.swift); an unknown key refuses all connections.
-/// `compression`: only the page's remote socket (`frameCompression`); the bridge's relay refuses it.
-export function initializeParams(options: { compression?: boolean } = {}) {
-  return {
-    protocolVersion: 1,
-    clientInfo: { name: "cmux-react-agent-pane", version: "1" },
-    clientCapabilities: {},
-    // Older acpmux ignores each key. Peer list: `_acpmux/peer_rows_changed`
-    // (`SessionPager.peerRowsChanged`). `chunkDeltas`/`sessionChangedDelta`: later ones as
-    // `_acpmux/chunk`/`_acpmux/session_patch`, expanded by `receive` (chatDeltas.ts).
-    // `compression`: messages >= 16 KiB as a zlib Binary frame (frame_compress.rs).
-    _meta: {
-      acpmux: {
-        peerRowBatches: true,
-        chunkDeltas: true,
-        sessionChangedDelta: true,
-        ...(options.compression ? { compression: [FRAME_CODEC] } : {}),
-      },
-    },
-  };
-}
-
-/// RFC 1950 (frame_compress.rs); DecompressionStream's "deflate".
-export const FRAME_CODEC = "zlib";
+export { initializeParams, FRAME_CODEC } from "./initializeParams";
 
 /// Cap above acpmux's largest message (31 MiB).
 const MAX_INFLATED_BYTES = 64 << 20;
@@ -688,9 +666,8 @@ const sentByChief = (msg: { promptId?: unknown }) =>
 /// `rebuildHeld`'s rows after a rail jump.
 const NO_ROWS: ReadonlyMap<string, AcpmuxRow> = new Map();
 
-/// acpmux maxBytes caps; 400-record pages were slow (Leo, 2026-11-10: "the infinite scrolling does kind
+/// acpmux maxBytes caps (`OPEN_PAGE_BYTES`, attachParams.ts); 400-record pages were slow (Leo, 2026-11-10: "the infinite scrolling does kind
 /// of work, but it's too slow. It needs to do more. It needs to do a lot").
-const OPEN_PAGE_BYTES = 128 * 1024;
 /// First paint: about a screenful, newest kept, so open cost is fixed at any chat size (refolding
 /// 400 records/73 KiB was most of attach_to_latest, goal chat-attach-p95). The rest comes back via
 /// `backfillOpen`; a reconnect's forward page still asks OPEN_PAGE_BYTES to get every missed record.
@@ -960,7 +937,7 @@ const knownCommands = new Map<string, SlashCommand[]>();
 function rememberCommands(sessionId: string, commands: SlashCommand[]) {
   knownCommands.delete(sessionId);
   knownCommands.set(sessionId, commands);
-  // Cap at 32, oldest out.
+  // ends: each pass deletes the oldest key, down to 32 (oldest out).
   while (knownCommands.size > 32) knownCommands.delete(knownCommands.keys().next().value!);
 }
 /// What a chat's last read left, so opening it again draws it on the frame the open lands instead
@@ -1638,6 +1615,9 @@ export class AcpmuxDirectClient {
   private untakenSends = 0;
   /// Retry refusals: "Still not sent".
   private retriedPrompts = new Set<string>();
+  /// "Not sent" lines a refused held send left in the transcript (`heldSendNotice`): the next send
+  /// acpmux takes clears them (Leo, 2026-11-30: "and this doesnt disappear").
+  private sendFailureNotices = new Set<string>();
   /// ``resendItself`` prompts by row: next delay and timer.
   private selfResends = new Map<string, { delay: number; timer?: ReturnType<typeof setTimeout> }>();
   /// Each sent prompt's progress and row.
@@ -3266,6 +3246,7 @@ export class AcpmuxDirectClient {
     if (forThisPage) {
       this.leftRows.delete(sessionId);
       this.leftRows.set(sessionId, new Map(this.rows));
+      // ends: each pass deletes the oldest key, down to LEFT_ROWS_KEPT.
       while (this.leftRows.size > LEFT_ROWS_KEPT) this.leftRows.delete(this.leftRows.keys().next().value!);
     }
     return { sessionId, tail };
@@ -4265,6 +4246,7 @@ export class AcpmuxDirectClient {
     held: ReadonlyMap<number, EventRecord>,
   ): Promise<void> {
     const current = () => this.readCurrent(sessionId, generation, epoch);
+    // ends: returns on a read, past LAG_RETRY_MS's last try, or once the read is no longer current.
     for (let attempt = 0; ; attempt++) {
       try {
         await this.readRewoundTail(sessionId, generation, end, epoch, held);
@@ -4448,6 +4430,12 @@ export class AcpmuxDirectClient {
     // `hostHidden`: host omits the stream, so a missing record isn't a stall; the page may read shown
     // first, and a reconnect would start hidden again.
     if (this.hostHidden) return done?.(false);
+    // A chat drawn from the row store: its attach is the hold, which streams no transcript record
+    // (rows/holdKinds.ts), so `lastSeq` stays where the attach left it and every record the turn
+    // writes reads as missed. Reconnecting rebuilt the whole chat, again each quiet check, show or
+    // slow send (Leo, 2026-11-30: "keeps bouncing fucking reloading the entire fucking stack ovf
+    // messages above"). The store's own sub says when it ends (`chatRows.fell`).
+    if (this.chatRows.holds(sessionId)) return done?.(false);
     const paneSeq = this.lastSeq;
     if (cause === "send" || cause === "stop") {
       const key = `${sessionId} ${paneSeq} ${cause}`;
@@ -4551,7 +4539,7 @@ export class AcpmuxDirectClient {
     // Draw once after all reads: per-read draws swapped rows and replayed live state onto stale
     // records (hours-old Thinking clock).
     const missed: EventRecord[] = [];
-    // Continued pages advance; final/window-cut stops; more-but-no-progress throws.
+    // ends: continued pages advance the cursor; a final or window-cut page breaks; more with no progress throws.
     for (let cursor = afterSeq; ;) {
       this.gapReads.set(key, { sessionId, seq: cursor });
       let result: any;
@@ -10568,6 +10556,8 @@ export class AcpmuxDirectClient {
         this.turnOpen = true;
         this.turnEndSeen = false;
         this.turnStartedAtMs = event.at;
+        // A turn's claim_checks mark its own reply: until it replies, there is none to mark.
+        this.lastReplyRow = undefined;
         if (startedTurnId !== undefined) this.runningTurnId = startedTurnId;
         else if (agentStarted) this.runningTurnId = undefined;
         this.turnTokens = event.seq >= this.usageFromSeq ? 0 : undefined;
@@ -11818,6 +11808,7 @@ export class AcpmuxDirectClient {
     // The running turn starts after the last ended one.
     const rows = this.rows.sorted();
     let start = rows.length;
+    // ends: `start` falls by one each pass, stopping at the last turn summary or 0.
     while (start > 0 && rows[start - 1]!.kind !== "turnSummary") start -= 1;
     const items = current?.items ?? new Map<string, number>();
     const changed: string[] = [];
@@ -12501,7 +12492,8 @@ export class AcpmuxDirectClient {
     // just start playing. we dont need to wait/get blocked by anything on rendering").
     if (this.asksBeforeSend(promptId, steer, emptyContinuation))
       this.drawSentAhead(this.selectedSessionId!, promptId, input, attachments, steer);
-    // Wait until the switched-to chat shows; each hold ends by its limit (holdSnapshots' timer) or close.
+    // Wait until the switched-to chat shows.
+    // ends: each hold ends by its limit (holdSnapshots' timer) or close.
     while (this.snapshotHold && this.shownSessionId !== this.selectedSessionId) await this.snapshotHold.released;
     // Read pending handoff; failure = connection problem, not a continuation.
     if (this.handoffSupported && this.selectedSessionId && !this.handoff.state.ready) {
@@ -12741,11 +12733,13 @@ export class AcpmuxDirectClient {
       taken = true;
       // acpmux has it, durably: not the host's to keep any more.
       this.forgetUnsent(promptId);
+      // A send went: an earlier one's "Not sent" line is stale.
+      const cleared = this.clearSendFailureNotices();
       // Taken: drop "Sending when ready" now.
       unhold?.();
       tookIt();
       if (workspace) this.host = { ...this.host, workspaceContext: undefined };
-      if (this.setDelivery(promptId, { state: "delivered", acceptedAt: Date.now() })) this.emit();
+      if (this.setDelivery(promptId, { state: "delivered", acceptedAt: Date.now() }) || cleared) this.emit();
       release();
       onTaken?.();
     };
@@ -12970,7 +12964,7 @@ export class AcpmuxDirectClient {
               ? translate("prompt.notSentAgain")
               : heldSendNotice(error, sendAttachments)
             : undefined;
-        if (line) this.notice(line);
+        if (line) this.sendFailureNotices.add(this.notice(line));
         else this.emit();
         throw error;
       }
@@ -13021,8 +13015,11 @@ export class AcpmuxDirectClient {
         // Stays on disk: survives relaunch with Retry.
         this.noteUnsentFailure(promptId);
         this.resendItself(rowId);
-        // Stays as this failed row: nothing back to composer; Trust re-sends this row.
-        if (error && typeof error === "object") Object.assign(error, { failedRow: rowId });
+        // Stays as this failed row: nothing back to composer; Trust re-sends this row. One that
+        // resends itself is on its way (`resending`): a question card's answer reads sent, not
+        // "Not sent. Send it again." (turnActions.ts answerThrough).
+        if (error && typeof error === "object")
+          Object.assign(error, { failedRow: rowId, resending: this.selfResends.has(rowId) });
       } else {
         this.deliveries.get(promptId)?.timers.forEach(clearTimeout);
         this.deliveries.delete(promptId);
@@ -15855,6 +15852,13 @@ export class AcpmuxDirectClient {
     if (this.toastSink) this.toastSink(text, kind);
     else this.notice(text);
   }
+  /// Drops the "Not sent" lines refused held sends left (`sendFailureNotices`); whether any went.
+  private clearSendFailureNotices(): boolean {
+    let cleared = false;
+    for (const id of this.sendFailureNotices) cleared = this.rows.delete(id) || cleared;
+    this.sendFailureNotices.clear();
+    return cleared;
+  }
   /// A line in the shown transcript (a pick the agent refused); its row id, for `dismissNotice`.
   notice(text: string, id = noticeId("notice")): string {
     const at = Date.now();
@@ -17070,7 +17074,22 @@ export class AcpmuxDirectClient {
     // next record shed it again (~7/s at 60 chunks, 2,000 lines/s: a third of the main thread). Scrolling
     // up stops following; `through` and `chat.history` still read.
     if (ahead && this.following && this.shedFollowingGeneration === this.selectionGeneration) return Promise.resolve();
-    if (this.loadingOlder) return this.loadingOlder;
+    // An ask while a page is still landing is for the page after it (the view asked with the rows that
+    // page brought): read it once that one settles. Handing back the in-flight read settled this ask
+    // with nothing, so the view waited out its recheck (VirtualTranscript.tsx OLDER_RECHECK_MS, 500 ms)
+    // and read the next page then: a god chat's read-ahead landed in the 5 s at rest after a switch
+    // (bench/chat-switch.bench.ts chat_switch.god.unread.idle_wakeups, 20 wakeups: the recheck, the
+    // page's commit and the frame budget's 12 frames).
+    const inFlight = this.loadingOlder;
+    if (inFlight) {
+      const generation = this.selectionGeneration;
+      const pagingEpoch = this.olderPagingEpoch;
+      const next = () =>
+        generation === this.selectionGeneration && this.canPageOlder(pagingEpoch)
+          ? this.loadOlder(through, fill, rising, ahead)
+          : undefined;
+      return inFlight.then(next, next);
+    }
     // Inside a failed page's back-off, wait then read: returning at once stranded a top-scrolled
     // 720-turn chat (Leo 2026-10-21).
     const wait = this.olderRetryAt - Date.now();
@@ -17563,6 +17582,8 @@ export class AcpmuxDirectClient {
       // Live `replySegment` survives the page.
       streamingSegment: this.streamingSegment,
       assistantCut: this.assistantCut,
+      // A turn's claim checks mark the live chat's last reply, never an older page's.
+      lastReplyRow: this.lastReplyRow,
       personCut: this.personCut,
       pausedReply: this.pausedReply,
       streamingActivity: this.streamingActivity,
