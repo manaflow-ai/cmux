@@ -3,13 +3,10 @@ import CmuxNextRemote
 import CmuxNextServer
 import Foundation
 
-/// Hosts the user entered that have not connected yet. The session registry
-/// needs the remote session id, so such a host waits in the home daemon's
-/// personal `ssh-hosts` projection (`SavedHostsStore`) and comes back at
-/// launch. Once the registry holds the machine (after its first connect)
-/// the entry is dropped: the registry is the only record from then on.
-/// Only the home daemon stores it; entries hold transport fields, never a
-/// secret.
+/// Hosts the user entered that have not connected yet. The session registry needs the remote session id, so
+/// such a host waits in the home daemon's personal `ssh-hosts` projection (`SavedHostsStore`) and comes back at
+/// launch. Once the registry holds the machine (after its first connect) the entry is dropped: the registry is
+/// the only record from then on. Only the home daemon stores it; entries hold transport fields, never a secret.
 extension SSHService {
     /// The store on the home daemon's current connection, or nil offline.
     private func savedHostsStore() -> SavedHostsStore? {
