@@ -59,7 +59,7 @@ struct MoveToAutoCloudImportTests {
         #expect(cli.calls.count == 2)
         let file = try #require(cli.calls.first?[4])
         #expect(cli.calls[0] == ["migrate", "plan", "laptop", "--out", file, "--preview", "--json"])
-        #expect(cli.calls[1] == ["migrate", "apply", file, "--json"])
+        #expect(cli.calls[1] == ["migrate", "apply", file, "--first-chat", "--json"])
         #expect(progress == [1])
         // The plan file is the run's own and goes with it.
         #expect(!FileManager.default.fileExists(atPath: file))

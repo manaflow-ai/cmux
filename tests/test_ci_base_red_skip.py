@@ -6,6 +6,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -86,12 +87,30 @@ class BaseRedSkip(unittest.TestCase):
                          ["base_red=false"])
 
     def test_workflows_pass_a_fallback_token(self):
-        for name in ("cmux-next-guards.yml", "cloud-journey-pr.yml", "cmux-next.yml"):
+        # name: (decide sites, of which mint the routing App as the 403 fallback while BASE_RED_READ_TOKEN is unset)
+        sites = {"cmux-next-guards.yml": (1, 1), "cloud-journey-pr.yml": (1, 1), "cmux-next.yml": (2, 2),
+                 "pr-pipeline.yml": (1, 0), "cmux-next-pr-pipeline-linux-batch.yml": (1, 0)}
+        for name, (count, mints) in sites.items():
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 text = fh.read()
-            # The App token reads first: its own quota keeps the base-red walk off GITHUB_TOKEN.
-            self.assertIn("GH_TOKEN: ${{ steps.base-red-token.outputs.token || github.token }}", text, name)
-            self.assertIn("GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token && github.token || '' }}", text, name)
+            # Their own App's pushed token reads first (leo-workspace quota-goblin-9021, actions_only): not
+            # GITHUB_TOKEN's bucket, and not the routing App installation the controller and 57 steps share.
+            self.assertEqual(text.count("GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}"), count, name)
+            # Unset, GITHUB_TOKEN reads first and the routing App answers only its 403 (#54723's order).
+            fallback = "steps.base-red-token.outputs.token || " if mints else ""
+            self.assertEqual(text.count(
+                "GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || " + fallback + "'' }}"),
+                count, name)
+            # the routing token step itself; its pool and mint inputs (base-red-token-pool, -mint) are not it
+            self.assertEqual(len(re.findall(r"^\s*id: base-red-token$", text, re.M)), mints, name)
+
+    def test_reusable_pipeline_declares_and_receives_the_read_token(self):
+        """A reusable workflow reads only the secrets it declares and its caller passes (actionlint refuses the rest)."""
+        with open(os.path.join(WORKFLOWS, "pr-pipeline.yml"), encoding="utf-8") as fh:
+            self.assertIn("      BASE_RED_READ_TOKEN:\n        required: false", fh.read())
+        for name, callers in (("pr-router.yml", 2), ("ios-fast-verdict-dispatch.yml", 1)):
+            with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
+                self.assertEqual(fh.read().count("BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}"), callers, name)
 
     def test_cmux_next_reads_the_base_only_when_cargo_is_routed(self):
         """The walk reads up to 61 pages on github.token; a PR run that does not route cargo (its only reader)

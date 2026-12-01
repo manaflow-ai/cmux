@@ -23,6 +23,10 @@
 //             anything a keypress causes. One render per event is a coalesced draw; more is a frame it will redraw.
 //             STREAM-SPANS lines carry that run's spans (perf.ts `span`), which name the work each streamed frame
 //             spends its time in (flush.scroll, flush.drawn, vt.body, row.renders) where a render count cannot.
+//   thought   with --modes thought: the same as stream, but the chat streams one thought (`loadRun` `stream_kind:
+//             "thought"`, no tool call), the stream Leo types under while an agent thinks. Its per-event run also reports
+//             the pane root's renders per thought chunk (pane_per_stream_event): a chunk under the running turn's closed
+//             "Working for" draws only the live line (liveThought.ts `thoughtOnly`), so it should render the pane 0 times.
 //   reply     with --modes reply: the same keys while one long reply streams, for each --reply-words length (default
 //             2000,20000 words): its first words arrive at once and reveal, then the stream appends to it with no tool
 //             call. frame_p50 / frame_p95 (every mode) are each display frame's work while the keys are typed, rAF to
@@ -68,7 +72,7 @@ const ENGINES = (flag("--engines") ?? flag("--engine") ?? "chromium").split(",")
 const STREAM = Number(flag("--stream") ?? 60);
 const TOOL_LINES = Number(flag("--tool-lines") ?? 2000);
 if (
-  MODES.some((mode) => !["idle", "stream", "reply", "L0", "L1", "L2", "L3"].includes(mode)) ||
+  MODES.some((mode) => !["idle", "stream", "thought", "reply", "L0", "L1", "L2", "L3"].includes(mode)) ||
   ENGINES.some((engine) => !["chromium", "webkit"].includes(engine)) ||
   !Number.isInteger(KEYS) ||
   KEYS < 1 ||
@@ -100,6 +104,9 @@ const FRAMES = argv.includes("--frames");
 const PHASES = argv.includes("--phases");
 /// --layout-watch: keep the layout watcher on, as perf alone would (off by default: it ships off).
 const LAYOUT_WATCH = argv.includes("--layout-watch");
+/// --tail-ms N: with --frames, keep the trace N ms past the last key, so the commit a stream's end lands (its turn end,
+/// which falls just after the keys in stream mode) is traced, named and, with --profile, sliced too. Default 0.
+const TAIL_MS = Number(flag("--tail-ms") ?? 0);
 /// With --probe FILE: a script the page runs before its own code, for a question no flag answers yet; after the keys,
 /// whatever its `window.__probe()` returns prints as one `PROBE` JSON line. The pane builds unminified, so the
 /// probe's stacks and function names read as source.
@@ -142,10 +149,16 @@ const ARM_METRICS = [
   "to_paint_p99",
   "to_work_p50",
   "to_work_p95",
+  "to_before_input_p95",
+  "to_edited_p95",
   "script_ms",
   "task_ms",
   "longest_task_ms",
   "long_tasks",
+  "pane",
+  "transcript",
+  "pane_per_stream_event",
+  "transcript_per_stream_event",
 ] as const;
 const PROMPT = ".acpmux-composer-prompt[contenteditable='true'], .acpmux-composer-prompt [contenteditable='true']";
 const METRICS = [
@@ -246,6 +259,29 @@ function printProfileSlice(label: string, profile: CpuProfile, task: { start: nu
   const ms = ((task.end - task.start) / 1000).toFixed(1);
   console.log(`LONG-PROFILE ${label} ${ms}ms task, inclusive:\n${top(inclusive, 45)}`);
   console.log(`LONG-PROFILE ${label} ${ms}ms task, self:\n${top(self, 20)}`);
+}
+
+/// The profile's runs of samples with no idle between them, `minMs` or longer: a long task read from the CPU profile
+/// alone, in its own clock, with no trace to map from.
+function profileBusyRuns(profile: CpuProfile, minMs: number): { start: number; end: number }[] {
+  const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+  const runs: { start: number; end: number }[] = [];
+  let at = profile.startTime;
+  let start: number | undefined;
+  let end = 0;
+  profile.samples.forEach((id, index) => {
+    at += profile.timeDeltas[index] ?? 0;
+    const idle = byId.get(id)?.callFrame.functionName === "(idle)";
+    if (!idle) {
+      start ??= at;
+      end = at + (profile.timeDeltas[index + 1] ?? 0);
+    } else if (start !== undefined) {
+      if (end - start >= minMs * 1000) runs.push({ start, end });
+      start = undefined;
+    }
+  });
+  if (start !== undefined && end - start >= minMs * 1000) runs.push({ start, end });
+  return runs;
 }
 
 /// Per key, ms: each function's inclusive time (once per sample however deep it recurses) and self time.
@@ -467,12 +503,19 @@ async function measure(
     // Stream mode: a reply streams in for the whole typing run (no scrolling), a tool call every 30 deltas.
     // Reply mode: one reply of `replyWords` words is on screen, and the same stream appends to it with no tool call
     // (a tool call would end the reply's row and start a short one), so each frame's cost reads against its length.
+    // Thought mode: the same stream as one thought, no tool call.
     const streaming =
-      mode === "stream"
+      mode === "stream" || mode === "thought"
         ? page.evaluate(
-            (seconds: number) =>
-              (window as any).cmuxAcpmuxDebug.loadRun({ seconds, chunk_ms: 16, tool_every: 30, scroll_speed: 0 }),
-            (KEYS * (GAP_MS + 20)) / 1000 + 1,
+            ([seconds, thought]) =>
+              (window as any).cmuxAcpmuxDebug.loadRun({
+                seconds,
+                chunk_ms: 16,
+                tool_every: thought ? 0 : 30,
+                scroll_speed: 0,
+                ...(thought && { stream_kind: "thought" }),
+              }),
+            [(KEYS * (GAP_MS + 20)) / 1000 + 1, mode === "thought"] as const,
           )
         : mode === "reply"
           ? page.evaluate(
@@ -511,7 +554,11 @@ async function measure(
     const typedEvents = TRACE
       ? await traceWindow(browser, page, typeKeys)
       : FRAMES
-        ? ((frameEvents = await traceFrames(browser, page, typeKeys)), undefined)
+        ? ((frameEvents = await traceFrames(browser, page, async () => {
+            await typeKeys();
+            if (TAIL_MS > 0) await page.waitForTimeout(TAIL_MS);
+          })),
+          undefined)
         : (await typeKeys(), undefined);
     const typedMs = performance.now() - typedAt;
     const frameWork = (await page.evaluate(() => (window as any).__frameWork.stop())) as number[];
@@ -551,10 +598,19 @@ async function measure(
       );
     }
     if (frameEvents) {
-      const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl);
+      const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl, TAIL_MS);
       // --profile --frames: each long task's own samples, the functions it spent its time in (inclusive and self).
       if (cpuProfile) for (const task of longTasks) printProfileSlice(`${mode} ${rows}rows`, cpuProfile, task);
     }
+    // --profile alone, or a long task the trace's window missed (a stream's turn end past the trace's buffer): the
+    // profile's own busy runs of 50 ms or more, each sliced the same way (`LONG-PROFILE ... busy-run`).
+    if (cpuProfile)
+      for (const run of profileBusyRuns(cpuProfile, 50))
+        printProfileSlice(
+          `${mode} ${rows}rows busy-run +${Math.round((run.start - cpuProfile.startTime) / 1000)}ms`,
+          cpuProfile,
+          run,
+        );
     if (TRACE && mode === "stream") {
       let run: Record<string, any> = {};
       const events = await traceWindow(browser, page, async () => {
@@ -578,9 +634,18 @@ async function measure(
     /// render per event is a coalesced draw; more than one is the stream drawing a frame it will redraw.
     let transcriptPerEvent: number | undefined;
     let rowsPerEvent: number | undefined;
-    if (mode === "stream") {
-      const run = (await page.evaluate(() =>
-        (window as any).cmuxAcpmuxDebug.loadRun({ seconds: 3, chunk_ms: 16, tool_every: 10, scroll_speed: 0 }),
+    let panePerEvent: number | undefined;
+    if (mode === "stream" || mode === "thought") {
+      const run = (await page.evaluate(
+        (thought) =>
+          (window as any).cmuxAcpmuxDebug.loadRun({
+            seconds: 3,
+            chunk_ms: 16,
+            tool_every: thought ? 0 : 10,
+            scroll_speed: 0,
+            ...(thought && { stream_kind: "thought" }),
+          }),
+        mode === "thought",
       )) as {
         renders: Record<string, number>;
         deltas: number;
@@ -595,10 +660,13 @@ async function measure(
       );
       composerPerEvent = Math.round(((run.renders.composer ?? 0) / runEvents) * 1000) / 1000;
       transcriptPerEvent = Math.round(((run.renders.transcript ?? 0) / runEvents) * 1000) / 1000;
+      panePerEvent = Math.round(((run.renders.pane ?? 0) / runEvents) * 1000) / 1000;
       const runRows = Object.entries(run.renders)
         .filter(([name]) => name.startsWith("row:") || name.startsWith("content:"))
         .reduce((total, [, value]) => total + value, 0);
       rowsPerEvent = Math.round((runRows / runEvents) * 1000) / 1000;
+    }
+    if (mode === "stream") {
       const tick = (await page.evaluate(() =>
         (window as any).cmuxAcpmuxDebug.loadTick({ seconds: 3, tick_ms: 50, sidebar_ms: 100, scroll_speed: 0 }),
       )) as { renders: Record<string, number>; ticks?: number; sidebar?: number };
@@ -637,8 +705,14 @@ async function measure(
       to_listener_p95: typing.to_listener?.p95_ms,
       to_work_p50: typing.to_work?.p50_ms,
       to_work_p95: typing.to_work?.p95_ms,
+      // #64641's split of to_work: the key's keydown/keypress handlers done, then the engine's edit done.
+      to_before_input_p95: typing.to_before_input?.p95_ms,
+      to_edited_p95: typing.to_edited?.p95_ms,
       to_frame_p50: typing.to_frame?.p50_ms,
       to_frame_p95: typing.to_frame?.p95_ms,
+      to_tick_p50: typing.to_tick?.p50_ms,
+      to_tick_p95: typing.to_tick?.p95_ms,
+      ahead_p95: typing.tick_to_callback?.p95_ms,
       to_frame_max: typing.to_frame?.max_ms,
       // Key to its painted frame (perf.ts's post-paint mark, what the perf watch's composer.key_paint judges), the
       // frames the keys dropped against the measured frame interval, and the longest prompt a key landed in.
@@ -653,6 +727,7 @@ async function measure(
       composer_per_stream_event: composerPerEvent,
       composer_per_tick_event: composerPerTick,
       transcript_per_stream_event: transcriptPerEvent,
+      pane_per_stream_event: panePerEvent,
       rows_per_stream_event: rowsPerEvent,
       nativePosts: JSON.stringify(typing.native_posts ?? {}),
       busiest: Object.entries(renders)

@@ -116,9 +116,10 @@ await requireBrowserLane("agent-pane-stream-renders.test.ts", async () => {
         return;
       }
       // The streaming row drew the stream. A thought streams under the running turn's closed "Working
-      // for" (the default, fold shut), where no row draws it and only the live line hears it (#60680,
-      // drawnRows.ts `hiddenUnderFold`): no row may draw it then, nor the pane past its structure.
-      if (kind === "thought") expect(busiest[1]).toBeLessThanOrEqual(STRUCTURAL);
+      // for" (liveTurnWork `folded`, the fold shut): no row draws its chunks, only the live line hears
+      // them (liveThought.ts `thoughtOnly`), so no row renders per chunk either.
+      if (kind === "thought")
+        expect(busiest[1], "a row rendered per hidden thought chunk").toBeLessThanOrEqual(STRUCTURAL);
       else expect(busiest[1]).toBeGreaterThan(20);
       // The transcript renders when a row's height changes (a new line, which the reply's reveal
       // moves frame by frame), never for the chunk itself: before, each chunk rendered it about twice

@@ -449,7 +449,6 @@ test/user-message-actions.test.tsx
 test/waiting-on-you-row-renders.test.tsx
 test/woken-turn-gap.test.ts
 src/agent-session/acpmux/AutoWhere.test.tsx
-src/agent-session/acpmux/ComposerStatusDot.test.tsx
 src/agent-session/acpmux/PaletteMenu.keyStyle.test.tsx
 src/agent-session/acpmux/PerfPanel.test.tsx
 src/agent-session/acpmux/SlashMenu.test.tsx
@@ -499,7 +498,6 @@ src/agent-session/acpmux/newtab/useSessionCommands.test.tsx
 src/agent-session/acpmux/noLayoutShift.test.tsx
 src/agent-session/acpmux/olderRelaySkew.test.ts
 src/agent-session/acpmux/openedRunEstimate.test.tsx
-src/agent-session/acpmux/overloadNoticeSetting.test.tsx
 src/agent-session/acpmux/paneViewStore.test.tsx
 src/agent-session/acpmux/place/AutoReserveControl.test.tsx
 src/agent-session/acpmux/place/place.test.tsx

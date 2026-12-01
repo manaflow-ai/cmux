@@ -75,9 +75,9 @@
 
 use crate::panic_free::JsonFields;
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::path::{Component, Path};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -95,8 +95,17 @@ use super::agent_session_attach::{close_chat_shares, export_transferred_chat_sha
 use super::remote_relay::gate::COMMAND_PARAMS;
 use super::responses::send_response_with_details;
 use super::{MessageWriter, Response, SurfaceId};
+pub use crate::agent_transfer_state::AgentTransferHost;
+use crate::agent_transfer_state::{
+    AgentTransfers, BundleFiles, Move, Moved, Prefix, Receive, Settled,
+};
 use crate::mux::Mux;
 use crate::resource::TabPublicId;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::agent_transfer::askable::MuxAskableExt;
+use crate::server::agent_transfer::landed::MuxLandedExt;
+use crate::server::native_owner::MuxNativeOwnerExt;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 
 mod bundle;
@@ -110,7 +119,7 @@ mod askable;
 /// `chat-folder-add-v1`: a folder put among a running chat's folders.
 pub mod chat_folders;
 mod history_later;
-mod landed;
+pub(super) mod landed;
 pub(super) mod state_file;
 
 pub const AGENT_TRANSFER_CAPABILITY: &str = "agent-transfer-v1";
@@ -195,78 +204,6 @@ const THREAD_STACK_BYTES: usize = 256 * 1024;
 /// Frame params refused on every verb (the guard is the daemon's own).
 const FORBIDDEN_PARAMS: &[&str] =
     &["guard", "roots", "control", "env", "mcpServers", "sessionId", "session_id", "preset"];
-
-/// What machine this daemon takes chats on, as the binary reads it at start
-/// (never from a request).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AgentTransferHost {
-    /// A cmux Cloud host (the `fs-v1` test): chats arrive under
-    /// `$HOME/work`, controlled by the peer that sent them.
-    pub cloud: bool,
-    /// This user's home.
-    pub home: PathBuf,
-}
-
-/// The host and the receives and moves running through this daemon.
-#[derive(Default)]
-pub(crate) struct AgentTransfers {
-    host: RwLock<Option<AgentTransferHost>>,
-    receives: Mutex<HashMap<String, Receive>>,
-    /// Receives a finish ended: only a receive-abort still names them.
-    settled: Mutex<HashMap<String, Settled>>,
-    moves: Mutex<HashMap<String, Move>>,
-    /// Serialize source RPCs and share settlement for a chat. In particular, an abort must
-    /// release its snapshot before a following begin can reserve a new one.
-    source_operations: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    /// Chats a finish here landed (`landed.rs`).
-    landed: landed::Landed,
-    /// Receives a receive-abort may still name after a restart (`askable.rs`).
-    askable: askable::Askable,
-    calls: AtomicUsize,
-    /// Update Everything's agent CLI updates (`agent_update.rs`).
-    updates: agent_update::AgentUpdates,
-    /// Tail-first moves' prepares, stages and owed histories (`history_later.rs`).
-    history_later: history_later::HistoryLater,
-}
-
-/// A guarded receive: what its finish uses.
-struct Receive {
-    cwd: String,
-    /// The move and chat its manifest names (what a forget drops).
-    moved: Moved,
-    epoch: u64,
-    touched: Instant,
-    /// A finish of it is running: whether the chat lands is not known yet.
-    finishing: bool,
-}
-
-/// A receive its finish ended (it landed, or it never can).
-struct Settled {
-    moved: Moved,
-    touched: Instant,
-}
-
-/// A move's id and its chat's session id, from a receive's manifest.
-#[derive(Clone)]
-struct Moved {
-    transfer_id: String,
-    session_id: String,
-}
-
-/// A move's listed bundle paths, each with the scrubbed bytes served for it
-/// (none: read from acpmux).
-type BundleFiles = HashMap<String, Option<Arc<Vec<u8>>>>;
-
-/// A move out begun through this daemon.
-struct Move {
-    /// Every bundle path its begin manifest listed, with the scrubbed bytes
-    /// served for `manifest.json` and `session.json`.
-    files: BundleFiles,
-    epoch: u64,
-    touched: Instant,
-    /// Set after begin freezes the source. A prepared prefix leaves its chat running.
-    moving_session: Option<String>,
-}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -415,22 +352,29 @@ impl AgentTransfers {
     }
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxAgentTransferExt {
     /// The machine this daemon takes moved chats on (the binary's Cloud host
     /// test and `$HOME`). Until it is set, the verbs answer
     /// `agent_transfer.unavailable` and `agent-transfer-v1` is not advertised.
-    pub fn set_agent_transfer_host(&self, host: Option<AgentTransferHost>) {
+    fn set_agent_transfer_host(&self, host: Option<AgentTransferHost>);
+    /// True on a cmux Cloud host, as the binary set it at start
+    /// (`access-request-v1` is served there only).
+    fn on_cloud_host(&self) -> bool;
+    /// True with an acpmux socket path and a host.
+    fn serves_agent_transfer(&self) -> bool;
+}
+
+impl MuxAgentTransferExt for Mux {
+    fn set_agent_transfer_host(&self, host: Option<AgentTransferHost>) {
         *self.agent_transfers.host.write().unwrap_or_else(|e| e.into_inner()) = host;
     }
 
-    /// True on a cmux Cloud host, as the binary set it at start
-    /// (`access-request-v1` is served there only).
-    pub(crate) fn on_cloud_host(&self) -> bool {
+    fn on_cloud_host(&self) -> bool {
         self.agent_transfers.host().is_some_and(|host| host.cloud)
     }
 
-    /// True with an acpmux socket path and a host.
-    pub(crate) fn serves_agent_transfer(&self) -> bool {
+    fn serves_agent_transfer(&self) -> bool {
         self.serves_agent_session_attach() && self.agent_transfers.host().is_some()
     }
 }
@@ -754,7 +698,7 @@ pub(super) fn try_handle(
     let Some(verb) = Verb::parse(&cmd, object) else {
         return Some(reply(writer, id, Err(Refusal::BadRequest.into())));
     };
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(reply(writer, id, Err(Refusal::Unavailable.into())));
     };
     // The call slot first: a prepared receive-abort has already taken its
@@ -830,7 +774,7 @@ enum Prepared {
         checks_shares: bool,
         begin_token: Option<String>,
         /// The prepare it begins from, with its id.
-        prefix: Option<(String, history_later::Prefix)>,
+        prefix: Option<(String, Prefix)>,
     },
     Read {
         transfer_id: String,
@@ -1305,7 +1249,7 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
             };
             // The chat is leaving this machine: no new tab of it may name it.
             mux.forget_landed_agent_session(&source_session);
-            mux.control_clients.agent_sessions.known_children.forget(&source_session);
+            mux.control_clients().agent_sessions.known_children.forget(&source_session);
             let mut answer = json!({"transfer_id": transfer_id, "source_session": source_session,
                                     "tab": tab, "manifest": manifest});
             if prefix.is_some() {
@@ -1356,7 +1300,7 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
             detach_transferred_chat_shares(mux, &session).map_err(|_| Refusal::Unavailable)?;
             lock(&transfers.moves).remove(&transfer_id);
             mux.forget_landed_agent_session(&session);
-            mux.control_clients.agent_sessions.known_children.forget(&session);
+            mux.control_clients().agent_sessions.known_children.forget(&session);
             Ok(json!({"committed": true}))
         }
         Prepared::Abort { session, transfer_id, epoch } => {
