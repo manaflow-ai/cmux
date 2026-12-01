@@ -216,7 +216,136 @@ await requireBrowserLane("agent-pane-switch-frame-wait.test.ts", async () => {
       .map(([k, ms]) => `${ms.toFixed(1).padStart(6)} ms  ${k}`);
   };
 
+  /// Hidden for real: another tab of the same window in front, so the engine itself hides the chat
+  /// (timers throttled, no frames), then shown again as the bench does (snappy-probe.js switchArm).
+  /// Long animation frames and timer tasks between the show and the first frame are printed.
+  async function realSwitches(engine: Browser, label: string) {
+    const context = await engine.newContext({ viewport: { width: 1280, height: 1000 } });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      const w = window as unknown as Record<string, unknown>;
+      const loaf: Record<string, unknown>[] = [];
+      w.chatnftLoaf = loaf;
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) loaf.push(entry.toJSON() as Record<string, unknown>);
+        }).observe({ type: "long-animation-frame", buffered: false });
+      } catch {}
+      const tasks: { what: string; at: number; ms: number }[] = [];
+      w.chatnftTasks = tasks;
+      const timeout = window.setTimeout.bind(window);
+      window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) => {
+        if (typeof run !== "function") return timeout(run, ms, ...rest);
+        const where = (new Error().stack ?? "")
+          .split("\n")
+          .slice(2, 4)
+          .join(" < ")
+          .replace(/https?:\/\/[^/]+\/(@fs\/[^ ]*\/src\/|src\/)?/g, "");
+        return timeout(
+          (...args: unknown[]) => {
+            const at = performance.now();
+            (run as (...a: unknown[]) => void)(...args);
+            const took = performance.now() - at;
+            if (took > 0.5) tasks.push({ what: `setTimeout(${ms ?? 0}) ${where}`, at, ms: took });
+            if (tasks.length > 2000) tasks.splice(0, 1000);
+          },
+          ms,
+          ...rest,
+        );
+      }) as typeof window.setTimeout;
+    });
+    const { port } = vite!.httpServer!.address() as { port: number };
+    const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
+    await page.goto(
+      `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`,
+    );
+    await page.getByText("Answer 40:", { exact: false }).waitFor({ timeout: 120_000 });
+    // fixed-wait: a settled page.
+    await page.waitForTimeout(1500);
+    await page.evaluate(await Bun.file(path.join(webviews, "bench/snappy-probe.js")).text());
+    const other = await context.newPage();
+    for (let i = 0; i < 8; i++) {
+      await other.bringToFront();
+      const hidden = await page.evaluate(() => document.visibilityState);
+      // fixed-wait: the bench's 0.6 s away (snappy-bench.py switch_once).
+      await page.waitForTimeout(600);
+      await page.evaluate(() =>
+        (window as unknown as { __snappyProbe: { switchArm(): void } }).__snappyProbe.switchArm(),
+      );
+      await page.evaluate(() => {
+        const w = window as unknown as { chatnftTasks: unknown[]; chatnftLoaf: unknown[] };
+        w.chatnftTasks.length = 0;
+        w.chatnftLoaf.length = 0;
+      });
+      await page.bringToFront();
+      await page.waitForFunction(
+        () =>
+          (
+            window as unknown as { __snappyProbe: { switchStatus(): { painted: boolean } } }
+          ).__snappyProbe.switchStatus().painted,
+        undefined,
+        { timeout: 5000 },
+      );
+      // fixed-wait: the long animation frame entry lands after its frame.
+      await page.waitForTimeout(300);
+      const out = await page.evaluate(() => {
+        const w = window as unknown as {
+          __snappyProbe: { switchResult(): Record<string, number> };
+          chatnftTasks: { what: string; at: number; ms: number }[];
+          chatnftLoaf: {
+            startTime: number;
+            duration: number;
+            renderStart: number;
+            styleAndLayoutStart: number;
+            blockingDuration: number;
+            scripts: {
+              invoker: string;
+              sourceFunctionName: string;
+              sourceURL: string;
+              sourceCharPosition: number;
+              startTime: number;
+              duration: number;
+              forcedStyleAndLayoutDuration: number;
+            }[];
+          }[];
+        };
+        const result = w.__snappyProbe.switchResult();
+        return {
+          result,
+          tasks: w.chatnftTasks.map((t) => `${t.what} ${t.ms.toFixed(1)}ms @${t.at.toFixed(0)}`),
+          loaf: w.chatnftLoaf.map(
+            (e) =>
+              `${e.duration.toFixed(0)}ms @${e.startTime.toFixed(0)} render+${(e.renderStart - e.startTime).toFixed(0)} layout+${(e.styleAndLayoutStart - e.startTime).toFixed(0)} [${e.scripts.map((s) => `${s.invoker} ${s.sourceFunctionName} ${s.sourceURL.replace(/^.*\/src\//, "src/").replace(/\?.*$/, "")}:${s.sourceCharPosition} @${s.startTime.toFixed(0)} ${s.duration.toFixed(0)}ms forced ${s.forcedStyleAndLayoutDuration.toFixed(0)}ms`).join(" | ")}]`,
+          ),
+          now: performance.now(),
+        };
+      });
+      console.log(`real ${label} switch ${i} (hidden read ${hidden}): ${JSON.stringify(out.result)}`);
+      for (const line of out.loaf) console.log(`real ${label} loaf: ${line}`);
+      for (const line of out.tasks.slice(0, 15)) console.log(`real ${label} task: ${line}`);
+      // fixed-wait: the deferred rows mount after the first frame back.
+      await page.waitForTimeout(800);
+    }
+    await context.close();
+  }
+
   describe("chat switch frame wait", () => {
+    test("hidden for real behind another tab: the bench's switch", async () => {
+      for (const channel of ["chromium", undefined]) {
+        let engine: Browser | undefined;
+        try {
+          engine = await chromium.launch({ headless: true, ...(channel ? { channel } : {}) });
+        } catch (error) {
+          console.log(`real ${channel ?? "shell"}: no launch (${String(error).slice(0, 120)})`);
+          continue;
+        }
+        try {
+          await realSwitches(engine, channel ?? "shell");
+        } finally {
+          await engine.close();
+        }
+      }
+    });
     test("what runs between the show's listeners and its first frame", async () => {
       const page = await open();
       const cdp = await page.context().newCDPSession(page);
