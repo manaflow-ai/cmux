@@ -52,16 +52,15 @@ public nonisolated struct ChiefAcpmuxHeal: Sendable {
             asked.withLock { $0 = pid }
             return pid != nil
         })
-        let wire: HomeRules.HandoffAction = switch action {
-        case .keep: .keep
-        case .waitForHost: .waitForHost
-        case .handOff: .handOff
+        let actionName = switch action {
+        case .keep: "keep"
+        case .waitForHost: "waitForHost"
+        case .handOff: "handOff"
         }
-        guard let plan: HomeRules.HealReply = try? HomeRules.chiefBrain("heal_plan", HomeRules.HealRequest(action: wire))
-        else { return false }
+        guard let plan: HealPlan = try? HomeRules.chiefBrain("heal_plan", HealRequest(action: actionName)) else { return false }
         for effect in plan.effects {
-            switch effect {
-            case .finishAfterTurn:
+            switch effect.kind {
+            case "finishAfterTurn":
                 let ensureHost = ensureHost
                 let host = asked.withLock { $0 }
                 // task-owner: one follow-up per stale daemon (the pane heals each pid once); it ends
@@ -76,10 +75,12 @@ public nonisolated struct ChiefAcpmuxHeal: Sendable {
                         stopHost: { await Self.stopHost(home: home) },
                         ensureHost: ensureHost)
                 }
-            case .stopHost:
+            case "stopHost":
                 await Self.stopHost(home: home)
-            case .ensureHost:
+            case "ensureHost":
                 await ensureHost()
+            default:
+                Self.logger.error("Chief acpmux heal: unknown effect \(effect.kind, privacy: .public)")
             }
         }
         return plan.healed
@@ -93,30 +94,32 @@ public nonisolated struct ChiefAcpmuxHeal: Sendable {
     /// everything as it is.
     static func finishAfterTurn(hostExited: () async -> Bool, handOff: () async -> Bool,
                                 stopHost: () async -> Void, ensureHost: () async -> Void) async {
-        var phase = HomeRules.FinishPhase.waitingForExit
-        var event: HomeRules.FinishEvent? = .hostExit(exited: await hostExited())
+        var phase: String?
+        var event: FinishEvent? = FinishEvent(kind: "hostExit", exited: await hostExited())
         while let next = event {
-            guard let reply: HomeRules.FinishReply = try? HomeRules.chiefBrain(
-                "heal_finish_step", HomeRules.FinishRequest(phase: phase, event: next))
+            guard let reply: FinishReply = try? HomeRules.chiefBrain("heal_finish_step", FinishRequest(phase: phase, event: next))
             else { return }
             phase = reply.phase
             event = nil
             for effect in reply.effects {
-                switch effect {
-                case .handOff:
-                    event = .handOff(handedOff: await handOff())
-                case .stopHost:
+                switch effect.kind {
+                case "handOff":
+                    event = FinishEvent(kind: "handOff", handedOff: await handOff())
+                case "stopHost":
                     await stopHost()
-                    event = .done
-                case .ensureHost:
+                    event = FinishEvent(kind: "done")
+                case "ensureHost":
                     await ensureHost()
-                    event = .done
-                case let .log(error, message):
-                    if error {
+                    event = FinishEvent(kind: "done")
+                case "log":
+                    let message = effect.message ?? ""
+                    if effect.error == true {
                         logger.error("\(message, privacy: .public)")
                     } else {
                         logger.info("\(message, privacy: .public)")
                     }
+                default:
+                    logger.error("Chief acpmux heal: unknown effect \(effect.kind, privacy: .public)")
                 }
             }
         }
@@ -128,4 +131,41 @@ public nonisolated struct ChiefAcpmuxHeal: Sendable {
         logger.info("Chief host \(pid) stopped after its acpmux handoff; the brain watch starts it again")
         _ = await AgentPaneProcessExit(pid: pid).event(within: .seconds(15))
     }
+}
+
+private nonisolated struct HealRequest: Encodable {
+    var action: String
+}
+
+/// `chief_brain::heal::HealReply`; effects flat, `kind` names the case.
+private nonisolated struct HealPlan: Decodable {
+    nonisolated struct Effect: Decodable {
+        var kind: String
+    }
+
+    var effects: [Effect]
+    var healed: Bool
+}
+
+private nonisolated struct FinishEvent: Encodable {
+    var kind: String
+    var exited: Bool?
+    var handedOff: Bool?
+}
+
+private nonisolated struct FinishRequest: Encodable {
+    var phase: String?
+    var event: FinishEvent
+}
+
+/// `chief_brain::heal::FinishReply`; effects flat.
+private nonisolated struct FinishReply: Decodable {
+    nonisolated struct Effect: Decodable {
+        var kind: String
+        var error: Bool?
+        var message: String?
+    }
+
+    var phase: String
+    var effects: [Effect]
 }

@@ -169,10 +169,6 @@ impl CursorSink for ShowCursor {
         drop(up);
         self.inner.show(event);
     }
-
-    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
-        self.inner.set_target_window(session, window_id);
-    }
 }
 
 #[cfg(test)]

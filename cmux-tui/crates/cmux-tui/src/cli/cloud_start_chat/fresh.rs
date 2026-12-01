@@ -141,13 +141,7 @@ enum Seen {
     /// ("last seen: deleting"), cutting off the app's own `route.unavailable` answer, which every other failed row
     /// that hour carried. So it waits for that answer, read again every [`BOOT_EVERY`], within the same cap.
     Deleting,
-    /// The list was not read (its read failed, it is not loaded yet, or it omits the machine and reports its own
-    /// last read failed): nothing says the machine is stuck. Production 2026-11-30 (cmux#69837, air-blue NIGHTLY
-    /// 0c52d57, 08:03Z to 14:06Z): the owner's Durable Object answered "overloaded", every read at the 90 s bound
-    /// came back unread, and each run deleted two machines still provisioning and answered `cloud.machine_stuck`
-    /// ("list unread"). It is read again every [`BOOT_EVERY`], within the same cap, like a machine still booting.
-    Unread,
-    /// Anything else (paused, failed, not listed): nothing to wait on.
+    /// Anything else (paused, failed, not listed, the list not read): nothing to wait on.
     Other,
 }
 
@@ -193,7 +187,7 @@ impl Boot {
                 self.upped = true;
                 now + UP_BOUND
             }
-            Seen::Deleting | Seen::Unread => now + BOOT_EVERY,
+            Seen::Deleting => now + BOOT_EVERY,
             Seen::Running | Seen::Linked | Seen::Other => return None,
         };
         let next = next.min(self.cap);
@@ -210,11 +204,11 @@ impl Boot {
             step_result(&runner.cmux_by(&words(&["cloud", "list-machines", "--json"]), until))
         else {
             "list unread".clone_into(&mut self.stage);
-            return Seen::Unread;
+            return Seen::Other;
         };
         if at(&listed, "loaded").as_bool() == Some(false) {
             "list unread".clone_into(&mut self.stage);
-            return Seen::Unread;
+            return Seen::Other;
         }
         let rows = |key: &str| at(&listed, key).as_array().cloned().unwrap_or_default();
         let named = |row: &Value, key: &str| at(row, key).as_str() == Some(self.name.as_str());
@@ -235,10 +229,6 @@ impl Boot {
         if creating {
             "creating".clone_into(&mut self.stage);
             Seen::Booting
-        } else if at(&listed, "last_error").as_str().is_some_and(|reason| !reason.is_empty()) {
-            // A list whose last read failed may omit the machine (see `release_once`): not read, not gone.
-            "list unread".clone_into(&mut self.stage);
-            Seen::Unread
         } else {
             "not listed".clone_into(&mut self.stage);
             Seen::Other

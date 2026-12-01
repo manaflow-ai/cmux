@@ -499,11 +499,6 @@ impl Engine {
         let watch = watched.and_then(|id| self.desktop.watch(id)).filter(|w| w.listening());
         let raising = self.foreground_begin(tool, &args);
         let mut guard = self.focus_begin(&ctx.session, tool, &args);
-        if let Some(window_id) = args_str(&args, "window_id") {
-            self.cursor.set_target_window(&ctx.session, Some(window_id));
-        } else if tool.acts() {
-            self.cursor.set_target_window(&ctx.session, None);
-        }
         let (mut out, app) = match self.dispatch(tool, ctx, &args) {
             Ok((out, app)) => (out, app),
             Err(out) => (out, None),

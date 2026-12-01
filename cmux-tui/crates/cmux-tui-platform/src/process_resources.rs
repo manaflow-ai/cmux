@@ -199,43 +199,6 @@ pub fn sample_process(pid: u32) -> Option<ProcessSample> {
     imp::sample_process(pid)
 }
 
-/// What a process did besides CPU and memory, cumulative since it started (macOS `proc_pid_rusage`): its wakeups
-/// (package idle exits plus interrupt wakeups: timers, polling, run-loop sources and watchers waking it) and the
-/// bytes it wrote to disk (store writes, logs, caches). `cmux app perf doctor` reads it twice and reports the
-/// per-second rates per process. `None` when the process is gone or on a platform that does not count these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProcessActivity {
-    pub wakeups: u64,
-    pub disk_written_bytes: u64,
-}
-
-/// [`ProcessActivity`] of one process, reading only that process.
-pub fn process_activity(pid: u32) -> Option<ProcessActivity> {
-    #[cfg(target_os = "macos")]
-    {
-        imp::activity(pid)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = pid;
-        None
-    }
-}
-
-/// The pids of every process whose short name (`proc_name`) is one of `names`, ascending; empty on a platform
-/// that does not list processes here. One `proc_listallpids` and one name read per process.
-pub fn pids_named(names: &[&str]) -> Vec<(u32, String)> {
-    #[cfg(target_os = "macos")]
-    {
-        imp::pids_named(names)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = names;
-        Vec::new()
-    }
-}
-
 /// The parent of one process, reading only that process: `None` when the
 /// process is gone, or on a platform where this reads no process. The
 /// daemon's accept loop asks it for the leader of a client's process
@@ -599,49 +562,6 @@ mod imp {
         let name = name.trim_end_matches('\0');
         (!name.is_empty()).then(|| name.to_string())
     }
-
-    /// `ri_diskio_byteswritten`: the tenth `uint64_t` after `ri_phys_footprint`.
-    const DISKIO_BYTES_WRITTEN: usize = 9;
-
-    pub(super) fn activity(pid: u32) -> Option<super::ProcessActivity> {
-        let raw_pid = c_int::try_from(pid).ok()?;
-        let mut usage = std::mem::MaybeUninit::<RusageInfoV4>::zeroed();
-        // SAFETY: `usage` is a writable buffer of sizeof(rusage_info_v4) bytes, the size the V4 flavor writes.
-        if unsafe { proc_pid_rusage(raw_pid, RUSAGE_INFO_V4, usage.as_mut_ptr().cast()) } != 0 {
-            return None;
-        }
-        // SAFETY: zero-initialized and then filled by the kernel; every field is a plain integer.
-        let usage = unsafe { usage.assume_init() };
-        Some(super::ProcessActivity {
-            wakeups: usage.pkg_idle_wkups.saturating_add(usage.interrupt_wkups),
-            disk_written_bytes: usage.rest[DISKIO_BYTES_WRITTEN],
-        })
-    }
-
-    pub(super) fn pids_named(names: &[&str]) -> Vec<(u32, String)> {
-        // SAFETY: a null buffer asks libproc for the process count only.
-        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-        let Ok(count) = usize::try_from(count) else { return Vec::new() };
-        // Room for processes started between the two calls.
-        let mut pids = vec![0 as libc::pid_t; count + 64];
-        let Ok(bytes) = c_int::try_from(pids.len().saturating_mul(size_of::<libc::pid_t>())) else {
-            return Vec::new();
-        };
-        // SAFETY: `pids` owns a writable buffer of exactly `bytes` bytes.
-        let written = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
-        let Ok(written) = usize::try_from(written) else { return Vec::new() };
-        pids.truncate(written.min(pids.len()));
-        let mut out: Vec<(u32, String)> = pids
-            .into_iter()
-            .filter_map(|pid| {
-                let id = u32::try_from(pid).ok().filter(|id| *id > 0)?;
-                let name = short_name(pid).filter(|name| names.contains(&name.as_str()))?;
-                Some((id, name))
-            })
-            .collect();
-        out.sort_unstable();
-        out
-    }
 }
 
 /// Windows: ToolHelp for the tree, and usage only of processes this daemon
@@ -767,15 +687,3 @@ pub const fn reads_process_trees() -> bool {
 
 #[cfg(test)]
 mod stat_line_tests;
-
-#[cfg(all(test, target_os = "macos"))]
-mod activity_tests {
-    use super::{pids_named, process_activity};
-
-    #[test]
-    fn this_process_has_activity_and_launchd_is_found_by_name() {
-        assert!(process_activity(std::process::id()).is_some());
-        assert!(pids_named(&["launchd"]).iter().any(|(pid, name)| *pid == 1 && name == "launchd"));
-        assert!(pids_named(&["no-such-process-name"]).is_empty());
-    }
-}

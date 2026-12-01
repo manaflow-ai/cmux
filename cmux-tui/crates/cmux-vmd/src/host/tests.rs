@@ -25,8 +25,6 @@ pub(super) fn machine(
         created_unix_ms: created,
         on_disk,
         state_since_ms: since,
-        dirty_base: false,
-        own_mem: false,
         lost: None,
     }
 }
@@ -324,8 +322,6 @@ async fn fake_machine_with(
         created_unix_ms: now_ms(),
         on_disk: false,
         state_since_ms: now_ms(),
-        dirty_base: false,
-        own_mem: false,
         lost: None,
     };
     host.lock_state().machines.insert(id.clone(), meta);
@@ -607,23 +603,6 @@ async fn an_oom_killed_command_says_so_over_raw_output() {
 #[test]
 fn ids_are_path_safe() {
     assert!(valid_name(&new_id("vm")));
-}
-
-#[test]
-fn meta_from_before_diff_pause_writes_its_next_pause_in_full() {
-    let old = json!({
-        "id": "vm-1", "name": "vm-1", "image": "default", "vcpus": 2, "mem_mib": 4096,
-        "slot": 3, "pid": 99, "state": "running", "created_unix_ms": 5, "from_snapshot": "s-1",
-    });
-    let m: MachineMeta = serde_json::from_value(old).unwrap();
-    assert!(!m.dirty_base, "no dirty log to diff against: full");
-    assert!(!m.own_mem, "still maps its snapshot: the collector holds s-1");
-    let snap = json!({
-        "id": "s-1", "source_machine": "vm-0", "image": "default", "vcpus": 2, "mem_mib": 4096,
-        "created_unix_ms": 7,
-    });
-    let s: SnapshotMeta = serde_json::from_value(snap).unwrap();
-    assert_eq!(s.last_used_unix_ms, 0);
 }
 
 /// P2: a model wait pauses a running machine in memory and its reply resumes it; the fake's

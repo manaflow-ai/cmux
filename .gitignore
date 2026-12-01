@@ -181,5 +181,3 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 /Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceGlyphKind.swift
 # Written at test time by TwoToneTests (cmux-config two_tone::fixture); never committed.
 /schemas/settings/two-tone-fixture.json
-# The CI reachability map: build output of scripts/ci/reach_map.py build.
-/ci/reach-map.json

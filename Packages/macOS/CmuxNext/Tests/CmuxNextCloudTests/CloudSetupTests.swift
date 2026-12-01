@@ -58,19 +58,6 @@ struct CloudSetupTests {
                 == .init(machine: "right", usesMachineLogin: true, environment: "env_b", bindsEnvironment: true))
     }
 
-    @Test func servedWithoutPinnedMachineNeverProbesRunningMachines() async {
-        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
-        setup.claudeMachines = { [CloudMachine(id: "vm_a"), CloudMachine(id: "vm_b")] }
-        var probed: [String] = []
-        setup.readMachineLogin = { id, agent in
-            probed.append("\(id):\(agent)")
-            return true
-        }
-        let state = await setup.served()
-        #expect(probed.isEmpty)
-        #expect(state.families["claude"] == false)
-    }
-
     @Test func aSavedClaudeTokenFromTheCLIServesACloudStart() async throws {
         let token = try #require(CloudSetup.Connection(json: [
             "id": "claude-token", "kind": "claude-token", "families": ["claude"], "serves_cloud": true,

@@ -937,7 +937,7 @@ const knownCommands = new Map<string, SlashCommand[]>();
 function rememberCommands(sessionId: string, commands: SlashCommand[]) {
   knownCommands.delete(sessionId);
   knownCommands.set(sessionId, commands);
-  // ends: each pass deletes the oldest key, down to 32 (oldest out).
+  // Cap at 32, oldest out.
   while (knownCommands.size > 32) knownCommands.delete(knownCommands.keys().next().value!);
 }
 /// What a chat's last read left, so opening it again draws it on the frame the open lands instead
@@ -3243,7 +3243,6 @@ export class AcpmuxDirectClient {
     if (forThisPage) {
       this.leftRows.delete(sessionId);
       this.leftRows.set(sessionId, new Map(this.rows));
-      // ends: each pass deletes the oldest key, down to LEFT_ROWS_KEPT.
       while (this.leftRows.size > LEFT_ROWS_KEPT) this.leftRows.delete(this.leftRows.keys().next().value!);
     }
     return { sessionId, tail };
@@ -4243,7 +4242,6 @@ export class AcpmuxDirectClient {
     held: ReadonlyMap<number, EventRecord>,
   ): Promise<void> {
     const current = () => this.readCurrent(sessionId, generation, epoch);
-    // ends: returns on a read, past LAG_RETRY_MS's last try, or once the read is no longer current.
     for (let attempt = 0; ; attempt++) {
       try {
         await this.readRewoundTail(sessionId, generation, end, epoch, held);
@@ -4530,7 +4528,7 @@ export class AcpmuxDirectClient {
     // Draw once after all reads: per-read draws swapped rows and replayed live state onto stale
     // records (hours-old Thinking clock).
     const missed: EventRecord[] = [];
-    // ends: continued pages advance the cursor; a final or window-cut page breaks; more with no progress throws.
+    // Continued pages advance; final/window-cut stops; more-but-no-progress throws.
     for (let cursor = afterSeq; ;) {
       this.gapReads.set(key, { sessionId, seq: cursor });
       let result: any;
@@ -11799,7 +11797,6 @@ export class AcpmuxDirectClient {
     // The running turn starts after the last ended one.
     const rows = this.rows.sorted();
     let start = rows.length;
-    // ends: `start` falls by one each pass, stopping at the last turn summary or 0.
     while (start > 0 && rows[start - 1]!.kind !== "turnSummary") start -= 1;
     const items = current?.items ?? new Map<string, number>();
     const changed: string[] = [];
@@ -12483,8 +12480,7 @@ export class AcpmuxDirectClient {
     // just start playing. we dont need to wait/get blocked by anything on rendering").
     if (this.asksBeforeSend(promptId, steer, emptyContinuation))
       this.drawSentAhead(this.selectedSessionId!, promptId, input, attachments, steer);
-    // Wait until the switched-to chat shows.
-    // ends: each hold ends by its limit (holdSnapshots' timer) or close.
+    // Wait until the switched-to chat shows; each hold ends by its limit (holdSnapshots' timer) or close.
     while (this.snapshotHold && this.shownSessionId !== this.selectedSessionId) await this.snapshotHold.released;
     // Read pending handoff; failure = connection problem, not a continuation.
     if (this.handoffSupported && this.selectedSessionId && !this.handoff.state.ready) {
