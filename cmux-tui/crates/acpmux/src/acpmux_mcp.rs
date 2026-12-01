@@ -239,7 +239,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "machine_info",
-            "description": "What this machine can do: identity, repo, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing ones name the next step.",
+            "description": "What this machine can do: identity (Cloud: size, idle pause), repo, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing ones name the next step.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -510,7 +510,8 @@ fn served_with(
 
 async fn machine_info(daemon: &Arc<Client>, session: &str) -> Value {
     match daemon.request(method::MUX_MACHINE_INFO, json!({"sessionId": session})).await {
-        Ok(result) => {
+        Ok(mut result) => {
+            machine_request::add_cloud_record(&mut result).await;
             ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()), result)
         }
         Err(error) => refusal(error),

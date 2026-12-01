@@ -312,6 +312,7 @@ pub(crate) use remote_host::confirm_allow_agents;
 pub(crate) fn remote_host_requested(raw_args: &[String]) -> bool {
     Surface::current() == Surface::Cmux && crate::remote_host::handles(raw_args)
 }
+mod agent_card_cmd;
 #[cfg(unix)]
 mod machine_doctor;
 #[cfg(unix)]
@@ -977,21 +978,6 @@ fn chief_write_refusal(_plan: &CommandPlan) -> Option<serde_json::Value> {
     None
 }
 
-fn agent_card_if_requested(args: &[String]) -> Option<i32> {
-    let (global, command) = parse_globals(args).ok()?;
-    let json_flag = command.iter().any(|w| w == "--json");
-    let words: Vec<&str> = command.iter().map(String::as_str).filter(|w| *w != "--json").collect();
-    let what = match words.as_slice() {
-        ["capabilities"] => "capabilities",
-        ["machine", "info"] => "machine",
-        _ => return None,
-    };
-    let json = json_flag || matches!(global.output, OutputMode::Json | OutputMode::JsonLines);
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    println!("{}", acpmux::agent_card::cli(what, json, &cwd));
-    Some(0)
-}
-
 pub fn run(args: &[String], startup_usage: &str) -> i32 {
     if let Ok((_, command)) = parse_globals(args) {
         vm_words::activate_for(&command);
@@ -1015,7 +1001,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     }
     // `cmux capabilities` and `cmux machine info`: what cmux lets an agent do in a chat here and
     // this machine's numbers, the card a new chat gets in its system context (acpmux agent_card.rs).
-    if let Some(code) = agent_card_if_requested(args) {
+    if let Some(code) = agent_card_cmd::run_if_requested(args) {
         return code;
     }
     #[cfg(unix)]

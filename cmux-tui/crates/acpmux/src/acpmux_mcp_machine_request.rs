@@ -79,6 +79,18 @@ pub(super) async fn call(args: &Value) -> Value {
     }
 }
 
+/// `machine_info` on a Cloud machine: its own Cloud record too (name, size, state, idle pause),
+/// read by the machine itself (`crate::machine_self`); nothing off a Cloud machine.
+pub(super) async fn add_cloud_record(result: &mut Value) {
+    let Some(socket) = crate::hosted_mcp::cloud_socket() else { return };
+    let reply = ask_socket(&socket, &crate::machine_self::ask_line()).await.unwrap_or_else(
+        |why| json!({"ok": false, "error": {"code": "machine.unreachable", "message": why}}),
+    );
+    if let Some(map) = result.as_object_mut() {
+        map.insert("cloud".to_owned(), crate::machine_self::part(&reply));
+    }
+}
+
 pub(super) async fn ask_socket(socket: &std::path::Path, line: &Value) -> Result<Value, String> {
     let unreachable = || "this machine's cmux Cloud agent is not reachable".to_owned();
     let exchange = async {

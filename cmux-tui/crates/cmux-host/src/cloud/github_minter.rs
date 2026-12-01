@@ -64,6 +64,8 @@ pub enum Ask {
     MachineRequest(Box<Result<super::machine_request::MachineAsk, String>>),
     /// `cmux machine keep-warm` as this machine (`keep_warm.rs`).
     MachineKeepWarm(Box<Result<super::keep_warm::KeepWarmAsk, String>>),
+    /// `cmux machine info`'s Cloud record of this machine (`machine_self.rs`).
+    MachineSelf(Result<(), String>),
     Handoff(Result<HandoffReport, String>),
     /// A fresh chat's agent home pull before its harness spawns (`agent_home_pull.rs`): the
     /// bearer is minted here, the pull runs on its own thread.
@@ -190,6 +192,9 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                         }
                         Ask::MachineKeepWarm(ask) => {
                             answer_keep_warm(client.as_deref_mut(), *ask, now())
+                        }
+                        Ask::MachineSelf(ask) => {
+                            answer_machine_self(client.as_deref_mut(), ask, now())
                         }
                         Ask::AppsListener(port, proc_root) => {
                             let peer = super::apps_call::peer_uid(&stream);
@@ -373,6 +378,21 @@ pub fn answer_keep_warm<H: Http>(
         return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
     };
     client.machine_keep_warm(&ask, now_wall_ms)
+}
+
+/// This machine's own Cloud record, read off the agent poll loop like the machine request.
+pub fn answer_machine_self<H: Http>(
+    client: Option<&mut CloudClient<H>>,
+    ask: Result<(), String>,
+    now_wall_ms: u64,
+) -> Value {
+    if let Err(why) = ask {
+        return github::refusal("request.invalid", &why);
+    }
+    let Some(client) = client else {
+        return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
+    };
+    super::machine_self::read(client, now_wall_ms)
 }
 
 /// One hosted MCP message, sent off the agent poll loop like the apps routes.

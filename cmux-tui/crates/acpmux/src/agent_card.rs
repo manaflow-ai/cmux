@@ -144,7 +144,7 @@ impl MachineFacts {
         }
         let ram = self.ram_bytes?;
         let mut text = format!(
-            "A build or test run needing more than {} RAM gets killed here: before a big one, resize this machine (`cmux vm resize`) or cap its jobs (e.g. `cargo build -j{}`, `make -j{}`).",
+            "A build or test run needing more than {} RAM gets killed here: before a big one, grow this machine from here (`cmux machine request --vcpu N --for \"why\"`) or cap its jobs (e.g. `cargo build -j{}`, `make -j{}`).",
             gb(ram),
             self.vcpus,
             self.vcpus
@@ -353,8 +353,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "grow",
         server: None,
         places: CLOUD,
-        line: "This machine grows on demand: when a build needs more CPU, RAM or disk, just run it, or have it resized (`cmux vm resize NAME --size small|medium|large|xlarge` or `--disk GIB`, up to 16 vCPU, 24 GB RAM, 256 GB disk; the person confirms). Never call it too small.",
-        detail: "Sizes: small 2 vCPU/4 GB, medium 4/8, large 8/16, xlarge 16/24; disk 4 to 256 GB in 4 GB steps.",
+        line: "This machine grows from inside, no sign-in: `cmux machine request --vcpu N [--mem GIB] --for \"why\"` (or machine_request) resizes it now within the person's plan, or names the plan's largest size; `cmux machine info` reads its Cloud record (name, size, idle pause). Never call it too small.",
+        detail: "The machine speaks for itself (its own Cloud install, never a person's token) and only for itself. Sizes: sm 2 vCPU/4 GiB, md 4/8, lg 8/16, lgx 12/24, xl 16/32, 2xl 32/64; past 32 vCPU the answer is a fan-out of machines. `cmux machine keep-warm --hours N --for \"why\"` keeps it awake past an idle pause.",
     },
     Capability {
         id: "folders",

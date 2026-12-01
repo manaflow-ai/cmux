@@ -24,7 +24,8 @@ fn a_cloud_card_says_what_its_ram_means_for_a_big_build_and_names_its_gpu() {
     let cloud = facts(Place::AutoCloud).line();
     assert!(cloud.contains("no GPU"), "{cloud}");
     assert!(cloud.contains("needing more than 8.2 GB RAM gets killed here"), "{cloud}");
-    assert!(cloud.contains("`cmux vm resize`") && cloud.contains("-j4"), "{cloud}");
+    assert!(cloud.contains("`cmux machine request --vcpu N") && cloud.contains("-j4"), "{cloud}");
+    assert!(!cloud.contains("cmux vm resize"), "{cloud}");
     assert!(cloud.contains("With no GPU"), "{cloud}");
     let with_gpu = MachineFacts { gpus: Some(vec!["NVIDIA L4".into()]), ..facts(Place::Cloud) };
     let line = with_gpu.line();
@@ -78,7 +79,13 @@ fn a_cloud_card_says_edits_sync_back_and_the_machine_grows_and_ends_with_its_num
     let text = render(&facts(Place::Cloud), &enabled(Place::Cloud, &all), &no_forks());
     assert!(text.starts_with("<where-you-are>\nYou're on cmux Cloud"), "{text}");
     assert!(text.contains("edits sync back to the Mac"), "{text}");
-    assert!(text.contains("This machine grows on demand"), "{text}");
+    assert!(text.contains("This machine grows from inside, no sign-in"), "{text}");
+    // From inside a Cloud machine the person's verb (`cmux vm resize NAME`) needs the app and
+    // the person's token; the machine's own is `cmux machine request` (cmux-host
+    // `cloud/machine_request.rs`), and the card never sends an agent to the one it cannot run.
+    assert!(text.contains("`cmux machine request --vcpu N"), "{text}");
+    assert!(text.contains("`cmux machine info` reads its Cloud record"), "{text}");
+    assert!(!text.contains("cmux vm resize"), "{text}");
     assert!(text.contains("Never call it too small"), "{text}");
     assert!(text.contains("`cmux link access request PATH`"), "{text}");
     assert!(text.contains("browser pane"), "{text}");
@@ -129,7 +136,7 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
     assert!(cloud.contains(&"helpers") && cloud.contains(&"machines"), "{cloud:?}");
     let local_card = render(&facts(Place::Local), &enabled(Place::Local, &[]), &no_forks());
     assert!(local_card.contains("on the person's own computer"), "{local_card}");
-    assert!(!local_card.contains("grows on demand"), "{local_card}");
+    assert!(!local_card.contains("grows from inside"), "{local_card}");
 }
 
 /// Every harness gets the card on its own rules channel with this machine's real numbers:

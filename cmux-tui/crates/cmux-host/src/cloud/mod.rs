@@ -92,6 +92,7 @@ pub mod hotplug;
 mod hotplug_tests;
 pub mod keep_warm;
 pub mod machine_request;
+pub mod machine_self;
 pub mod mcp_call;
 #[cfg(all(test, unix))]
 mod mcp_call_tests;
