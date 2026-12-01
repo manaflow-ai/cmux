@@ -259,7 +259,12 @@ jobs:
           # so neither the giant lock (#65281) nor a lone rerun fits it in a slot. A caller's linux_fat_runner names
           # another one-job VM for those legs: the machine channel's x86_64 build takes a highmem-8 (62-64 GB) so its two
           # giant crates compile at once (cmux-machine-channel.yml build-x86_64).
-          # The thin legs take cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
+          # 2026-12-01: the thin and fat legs take cmux-owned-build-x64, a slot on our own boxes whose slot memory is 24G or
+          # more (cmuxterm-hq pool.sh registers it from cmux-runner-pool-slot-mem-max).
+          # The tree legs had waited about 40 min for one of the 4 cmux-gcp-build-jit-x64 VMs (cmux-tui-artifacts run
+          # 46557752975, queued 02:01Z, started 02:40-02:46Z) while the nightly's signer waited on that tree. Leo: "STOP
+          # FUCKING CONSTANLY ROUTING TO FUCKINGGCP". vars.CMUX_TUI_FAT_RUNNER overrides the label without a pull request.
+          # Before: the thin legs took cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
           # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
           # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
           # Cloud machine channel fell 64 min behind (goal fix-running-cloud-channel, bound 60).
@@ -270,7 +275,7 @@ jobs:
           # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
           # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
           # tests/test_ci_tui_fat_legs_never_one_shot.py.
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || 'cmux-gcp-build-jit-x64') || '' }}
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || 'cmux-linux') }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
@@ -1023,6 +1028,17 @@ jobs:
           if [[ "$LTO" != thin ]]; then
             export CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone"
           fi
+          # lto=thin builds group 1's cmux-tui bins only: the machine channel ships cmux-tui and cmux-tui-hook
+          # alone (scripts/ci/cmux-machine-channel.py NAMES; cmux-machine-linux-bytes.sh reads no other file), and
+          # acpmux-standalone, the app host, both relays and the screen detector, which it never ships, ended
+          # every warm leg 49-93 s after the cmux-tui bins (runs 43984596960 to 44024715027). "Stage binary"
+          # stages the two for thin legs; the relay uploads are skipped.
+          if [[ "$LTO" == thin ]]; then
+            ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
+              "cmux-tui cmux-tui-hook cmux-tui-host" "$(zb 1) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
+              2>&1 | tee "$RUNNER_TEMP/cmux-tui-linux-cross.log"
+            exit 0
+          fi
           ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
             "$lead_bins" "$lead" \
             "cmux-app-host" "$(zb 2) -p cmux-app-host --bin cmux-app-host" \
@@ -1266,11 +1282,19 @@ jobs:
           BUILD_AGENT_PLUGIN: ${{ inputs.build_agent_plugin }}
           BUILD_CMUX_RD: ${{ inputs.build_cmux_rd }}
           STAGE_TARGET: ${{ matrix.target }}
+          LTO: ${{ inputs.lto }}
         shell: bash
         run: |
           mkdir -p dist
           binary="dist/cmux-tui-${{ matrix.target }}${{ matrix.ext }}"
           hook_binary="dist/cmux-tui-hook-${{ matrix.target }}${{ matrix.ext }}"
+          # lto=thin built the cmux-tui bins only: the binaries the machine channel reads.
+          if [[ "$LTO" == thin ]]; then
+            cp "cmux-tui/target/${{ matrix.target }}/release/cmux-tui${{ matrix.ext }}" "$binary"
+            cp "cmux-tui/target/${{ matrix.target }}/release/cmux-tui-hook${{ matrix.ext }}" "$hook_binary"
+            ls -la dist
+            exit 0
+          fi
           relay_binary="dist/cmux-relay-${{ matrix.target }}${{ matrix.ext }}"
           # Published as cmux-tui-app-host-<target> so it rides the cmux-tui
           # artifact, checksums and manifest; install it as cmux-app-host next
@@ -1458,6 +1482,8 @@ jobs:
           if-no-files-found: error
 
       - name: Upload relay binary artifact
+        # lto=thin builds no relays (Build cmux-tui (Linux cross)).
+        if: inputs.lto != 'thin'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           retention-days: ${{ inputs.retention_days }}
@@ -1466,6 +1492,8 @@ jobs:
           if-no-files-found: error
 
       - name: Upload chatmux relay binary artifact
+        # lto=thin builds no relays (Build cmux-tui (Linux cross)).
+        if: inputs.lto != 'thin'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           retention-days: ${{ inputs.retention_days }}
