@@ -90,7 +90,7 @@ form on the host Mac. The verbs are:
 | `build` | builds its host and viewer into `EVAL_BIN` |
 | `caps` (optional) | prints `window-only` for a target with no input path to time (`cu-png`, `rd-window`): the harness then skips its latency stage and judges it on its window rows alone. `latency-only` (`iphone-sim`) is the reverse: the latency stage, and no window or OCR repeats. A target without the verb runs both stages. `owes-ocr`, `owes-skips` and `owes-budget-bpp` lines name the numbers every run of it owes (`rd`: OCR error and encoder skips, plus budget bits per pixel with the ladder on, `rd-ladder`; `apple-*`: OCR error). A requested target that did not bring one (its scene did not start, its OCR calibration did not hold, a repeat lacks the number) makes the run exit 6, and its last line names the target and the field (`eval.py owed`); results.json is still written |
 | `host-start`, `host-stop` | starts its host on this Mac's main display at its defaults, and returns once the host is ready; stops it |
-| `latency-view INPUT SAMPLES RAW`, `latency-report INPUT RAW OUT` | INPUT `key` or `pointer`: SAMPLES inputs on the marker through its viewer; OUT gets `{"g2g_ms": {"n", "p50", "p95", ...}, "lost", "split": {"input_to_capture_ms", "encode_ms", "transport_ms", "decode_ms", "method"}}` (transport: what is left between encode and decode, by each target's own method; not comparable across targets). rd's split also has `input_to_capture_parts`: `{"render_ms", "sck_ms", "to_arrived_ms", "pickup_ms", "gate_ms", "arrived_to_release_ms", "encode_ms", "sck_all_frames_ms", "draw_ms", "commit_to_vsync_ms"}`, each `{"n", "p50", "p95"}`, from the host's per-frame timing log, plus `frame_before_commit` (a count) and `refresh_hz`. `draw_ms` and `commit_to_vsync_ms` come from the marker's `commit COUNTER T_US` lines (it logs them with `--verbose`). `sck_ms`, `sck_all_frames_ms` and `commit_to_vsync_ms` are signed: ScreenCaptureKit's display time is the vsync the frame is shown at, usually after the callback |
+| `latency-view INPUT SAMPLES RAW`, `latency-report INPUT RAW OUT` | INPUT `key` or `pointer`: SAMPLES inputs on the marker through its viewer; OUT gets `{"g2g_ms": {"n", "p50", "p95", ...}, "lost", "split": {"input_to_capture_ms", "encode_ms", "transport_ms", "decode_ms", "method"}}` (transport: what is left between encode and decode, by each target's own method; not comparable across targets). rd's split also has `input_to_capture_parts`: `{"render_ms", "sck_ms", "to_arrived_ms", "pickup_ms", "gate_ms", "arrived_to_release_ms", "encode_ms", "sck_all_frames_ms", "draw_ms", "commit_to_vsync_ms"}`, each `{"n", "p50", "p95"}`, from the host's per-frame timing log, plus `frame_before_commit` (a count), `refresh_hz` and `mode_hz` (the marker's `refresh-hz MAX mode-hz MODE` line; the gate's Screen row reads "render @ MODE Hz"). `draw_ms` and `commit_to_vsync_ms` come from the marker's `commit COUNTER T_US` lines (it logs them with `--verbose`). `sck_ms`, `sck_all_frames_ms` and `commit_to_vsync_ms` are signed: ScreenCaptureKit's display time is the vsync the frame is shown at, usually after the callback |
 | `window-view SECONDS FRAME GO RAW`, `window-report RAW OUT` | a viewer that sends nothing for SECONDS. It creates GO once its first frame shows, which starts the scene's timeline (the scene then holds its last screen until the harness stops it). FRAME gets the last decoded frame (PNG or PPM), and OUT gets `{"series": [{"unix_ms", "bytes", "frames", "decode_ms", "encode_ms"}], "extra"}`, one row a second, each row stamped at the end of its second |
 
 Today's targets:
@@ -378,6 +378,16 @@ from that record instead. A stage over budget fails the daily run with an error 
 that measured no stage fails too. The workflow's `budget` input (`STAGE=MS ...`) replaces budgets
 for one dispatched run, to prove the gate end to end; the daily run passes none.
 
+`gate.json` exists from the start of every run with `rd` in its targets: `budget_gate.py init` writes
+`{"verdict": "fail", "stage": "unknown", "last_stage_reached": null}` before the step reaches the
+fleet, `budget_gate.py follow` marks each stage the client's log names (submitted, queued N min, taken by a
+worker, eval started on HOST, each `SCREEN-STREAM-EVAL-STAGE`, each target reported, the step's exit) in
+`last_stage_reached` and `progress`, and `check` overwrites it with the verdict. A run killed, timed
+out or left without results.json uploads a fail naming the last stage it reached. `budget_gate.py`
+here is a shim over the shared runner `scripts/measure/budget_gate/budget_gate.py`; screen share is its
+`screen-share` probe (`probes/screen_share.py`: budgets, source mapping, markers, suspect commit), and
+another gate adds its own probe file.
+
 ## Linux, kernel netem jitter (no Mac)
 
 `rd-netem-linux.py` builds `cmux-rd` at each `--commit` and runs the Linux host (Xvfb,
@@ -592,3 +602,9 @@ the path check only guards against a wrong path, since that user can edit its ow
 That matches the boundary a measure mini already has: a dedicated console user with no personal
 data or secrets on screen, running only reviewed feat-cmux-next measurement steps, which run their
 own checkout's code. Do not install the launcher on a Mac where that is not true.
+
+**Another measure step under the same grants.** `granted-step=NAME granted-args=FILE` runs
+`scripts/measure/NAME.sh --granted FILE` in place of the targets, after the same grant check and, where the
+step's processes hold no grants, inside the launcher. It is for a measure step whose own tool captures
+windows and posts keys; NAME comes from the list in `screen-stream-eval.sh` (today
+`claude-code-key-latency`), never a path, and the trust line above is unchanged.
