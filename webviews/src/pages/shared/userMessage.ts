@@ -22,6 +22,7 @@ const SHARED: Readonly<Record<string, string>> = {
   disconnected: "error.disconnected",
   unreachable: "error.disconnected",
   timeout: "error.disconnected",
+  // retry-prompt-ok: error.unsupported asks the person to update cmux, which only they can do.
   "cmux.protocol.unknown_op": "error.unsupported",
   "cmux.agents.unavailable": "error.disconnected",
   "cmux.agents.unsupported": "error.unsupported",
@@ -56,5 +57,6 @@ export function userMessage(error: unknown, sentences: ErrorSentences = {}): str
   if (typeof own === "string") return own;
   const said = (error as { message?: unknown } | null)?.message;
   if (own === OWNER_SENTENCE && typeof said === "string" && said) return said;
+  // retry-prompt-ok: error.generic answers the person's own action (a save, a run, a change), which only they redo.
   return text(SHARED[code] ?? "error.generic");
 }
