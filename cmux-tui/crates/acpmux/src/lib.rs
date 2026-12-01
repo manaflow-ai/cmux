@@ -105,6 +105,7 @@ pub mod codex_dedupe;
 pub mod codex_desktop;
 pub mod codex_repo_gate;
 mod codex_signed_out;
+pub mod collate;
 pub mod complete;
 pub mod compose_wake;
 pub mod computer_use;
