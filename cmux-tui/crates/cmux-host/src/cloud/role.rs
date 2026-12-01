@@ -1600,6 +1600,9 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     if let Some(ask) = msg.get(super::apps_call::CALL_KEY) {
         return Some(Ask::AppsCall(Box::new(super::apps_call::check_call(ask))));
     }
+    if let Some(ask) = msg.get(super::keep_warm::REQUEST_KEY) {
+        return Some(Ask::MachineKeepWarm(Box::new(super::keep_warm::check_ask(ask))));
+    }
     if let Some(ask) = msg.get(super::machine_request::REQUEST_KEY) {
         let ask = super::machine_request::check_ask(ask);
         return Some(Ask::MachineRequest(Box::new(ask)));

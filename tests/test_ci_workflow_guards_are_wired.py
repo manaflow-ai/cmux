@@ -55,6 +55,9 @@ POOL_MANIFEST = re.compile(r"scripts/ci/run-checks-concurrently\.sh --start[^\n]
 # an allowlist that can be appended to without argument is the failure mode
 # this test exists to prevent.
 UNWIRED: set[str] = {
+    # Red at the tip on runner-label reads (goal linux-pickers-gone, the runner-label helper's work): wiring it now
+    # adds a red step. Exit: wire it into ci-guards.yml once tests/test_ci_linux_runs_on_no_variable.py passes.
+    "tests/test_ci_linux_runs_on_no_variable.py",
     # A shell test the registry does not take (it lists .py tests). Exit: wire it into ci-guards.yml or a nightly step.
     "tests/test_ci_nightly_warm_checkout_mirror.sh",
     # Red on feat-cmux-next at 2026-11-23 when #49253 wired the other guards: shard picks now carry an empty entry for

@@ -644,7 +644,21 @@ if (( acpmux_ir )) && [[ -f "$repo/cmux-tui/crates/acpmux/Cargo.toml" ]]; then
       done
     else
       git -C "$repo" checkout --quiet -- "${acpmux_ir_files[@]}" 2>/dev/null || true
-      echo "left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 (an ABI break needs a rule in $acpmux_spec/acpmux-abi.compat.json first): $(grep -m1 -E 'panicked at|^error' "$ir_log" || tail -n 1 "$ir_log")"
+      if ! grep -q 'panicked at' "$ir_log" && ! grep -q '^error: cargo .* ran past its [0-9]*s budget' "$ir_log" \
+        && grep -q '^error: could not compile' "$ir_log"; then
+        # A test library that never built is not an ABI break, and the one-line report hid why: run 46301641807
+        # (2026-11-29) said "could not compile `acpmux` (lib test)" with no rustc error, while its base built
+        # clean; the runner had lost contact with GitHub and its rustc was killed. The errors (or the signal)
+        # go to the job log, and the report says which it was.
+        awk '/^error(\[E[0-9]+\])?: /{show=1} show{print} /^$/{show=0}' "$ir_log" | head -n 200 >&2
+        if grep -qE '^error\[E[0-9]+\]' "$ir_log"; then
+          echo "left: acpmux lib test does not build, so $acpmux_spec was not blessed (see the job log): $(grep -m1 -E '^error\[E[0-9]+\]' "$ir_log")"
+        else
+          echo "left: acpmux lib test build stopped with no compile error, so $acpmux_spec was not blessed (killed or starved runner; the next run blesses it): $(grep -m1 -E 'signal: [0-9]+' "$ir_log" || grep -m1 '^error: could not compile' "$ir_log")"
+        fi
+      else
+        echo "left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 (an ABI break needs a rule in $acpmux_spec/acpmux-abi.compat.json first): $(grep -m1 -E 'panicked at|ran past its [0-9]+s budget' "$ir_log" || grep -m1 '^error' "$ir_log" || tail -n 1 "$ir_log")"
+      fi
     fi
     rm -f "$ir_log"
   fi
