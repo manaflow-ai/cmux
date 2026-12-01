@@ -1,4 +1,3 @@
-import AppKit
 import CmuxNextChecklist
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -6,6 +5,8 @@ import SwiftUI
 
 /// The Todo page: a field that adds an item, then the workspace's checklist.
 struct WorkspaceTodoPageView: View {
+    /// The page in the AppKit view a tab or a test window shows.
+    static func hosted(model: WorkspaceTodoPageModel) -> NSView { NSHostingView(rootView: Self(model: model)) }
     @Bindable var model: WorkspaceTodoPageModel
 
     var body: some View {
@@ -54,9 +55,4 @@ struct WorkspaceTodoPageView: View {
             attachImages: { model.attachImages($0) },
             remove: { model.remove($0) })
     }
-}
-
-extension WorkspaceTodoPageView {
-    /// The page in the AppKit view a tab or a test window shows.
-    static func hosted(model: WorkspaceTodoPageModel) -> NSView { NSHostingView(rootView: WorkspaceTodoPageView(model: model)) }
 }
