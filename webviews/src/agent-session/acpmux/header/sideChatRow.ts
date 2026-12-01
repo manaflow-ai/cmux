@@ -25,15 +25,22 @@ export function sideChatPlace(chat: {
 }
 
 /// Why a side chat cannot fork the chat now in `place`, as `forkRefusal` words it: a working chat
-/// forks as it is now (#38042); one with no finished turn has nothing to copy yet.
+/// forks as it is now (#38042); one with no finished turn has nothing to copy yet. `settledSeq`:
+/// the turn end of the settled view the chat opened from, which stands in until the rows hold one
+/// (cmuxterm-hq#9655), so `/side` and `/fork` fork a reopened chat from its first frame.
 export function sideChatRefusal(
   snapshot: AcpmuxSnapshot,
   place: SideChatPlace | undefined,
+  settledSeq?: number,
 ): "unavailable" | "nothingYet" | undefined {
-  if (place === "local") return forkRefusal(snapshot);
+  if (place === "local") {
+    const refusal = forkRefusal(snapshot);
+    return refusal === "nothingYet" && settledSeq !== undefined ? undefined : refusal;
+  }
   const connected = snapshot.connection !== "disconnected" && !snapshot.connection.startsWith("connecting");
   if (place !== "machine" || !connected) return "unavailable";
-  if (!snapshot.isWorking && latestForkSeq(snapshot.rows) === undefined) return "nothingYet";
+  if (!snapshot.isWorking && latestForkSeq(snapshot.rows) === undefined && settledSeq === undefined)
+    return "nothingYet";
   return undefined;
 }
 

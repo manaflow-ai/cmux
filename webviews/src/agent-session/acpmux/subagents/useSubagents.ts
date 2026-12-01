@@ -28,16 +28,24 @@ import { SubsessionStore, type Subsessions } from "./subsessions";
 
 /// The transcript's sub-session cards read each sub-session's state from one store, so a session
 /// changing never redraws a turn (subagents/subsessions.ts); a name opens its chat beside this one.
-/// One store for the pane's life, and one value while `notices` is the same.
+/// One store for the pane's life, and one value while `notices` is the same. The pane also hands the
+/// store newer lists (otherChatsLive) and releases it while hidden (hq#21290).
 export function useSubsessions(
   sessions: readonly AcpmuxSessionEntry[],
   notices: { senderMissing?: (name: string) => void },
-): Subsessions {
-  const [store] = useState(() => new SubsessionStore());
+): { subsessions: Subsessions; store: SubsessionStore } {
+  // Made holding the first snapshot's list: the effect runs after the first render, and a received
+  // line fixes its sender machine's slot when drawn (SenderChip, #50242), so an effect-filled store
+  // left lines drawn at open without their machine. Nothing reads it yet, so no notify.
+  const [store] = useState(() => {
+    const made = new SubsessionStore();
+    made.set(sessions);
+    return made;
+  });
   useLayoutEffect(() => {
     store.set(sessions);
   }, [store, sessions]);
-  return useMemo<Subsessions>(
+  const subsessions = useMemo<Subsessions>(
     () => ({
       store,
       open: openOfferChat,
@@ -47,12 +55,12 @@ export function useSubsessions(
     }),
     [store, notices],
   );
+  return { subsessions, store };
 }
 
 export type SubagentNavigationInput = {
   snapshot: Pick<AcpmuxSnapshot, "rows" | "subagentViews" | "clockOffsetMs" | "summary">;
   t: Translate;
-  chatName: string;
   shownSessionId: string | undefined;
   quick: boolean;
   /// The chat's subagents as its rows hold them now (subagentRows.ts `subagentsIn`).
@@ -74,7 +82,6 @@ export type SubagentNavigationInput = {
 export function useSubagentNavigation({
   snapshot,
   t,
-  chatName,
   shownSessionId,
   quick,
   freshAgents,
@@ -87,11 +94,11 @@ export function useSubagentNavigation({
   directClientRef,
   canBackground,
 }: SubagentNavigationInput) {
-  /// The name a subagent's pane tab shows (subagentPanes.ts subagentTabTitle): its own, else "Subagent of" the chat.
+  /// A subagent's pane tab name (subagentPanes.ts subagentTabTitle): its own, else its task, else "Subagent".
   const subagentTitle = (id: string) =>
     subagentTabTitle(
       freshAgents.find((agent) => agent.id === id),
-      `${t("subagents.of")} ${chatName}`,
+      t("tray.kind.subagent"),
     );
   // The mark its row draws, which its pane's tab draws too (subagentPanes.ts `subagentRowMark`).
   const senderBadge = useSenderIconLook().badge;
@@ -163,9 +170,7 @@ export function useSubagentNavigation({
     ? (freshAgents.find((agent) => agent.id === subagentView) ?? ownLoggedAgent)
     : undefined;
   const shownSubagentTitle =
-    ownSubagentPane && subagentView && shownAgent
-      ? subagentTabTitle(shownAgent, `${t("subagents.of")} ${chatName}`)
-      : undefined;
+    ownSubagentPane && subagentView && shownAgent ? subagentTabTitle(shownAgent, t("tray.kind.subagent")) : undefined;
   const shownFacts = useMemo(
     () => (shownAgent ? shownSubagentFacts(shownAgent, snapshot.clockOffsetMs ?? 0) : undefined),
     [shownAgent, snapshot.clockOffsetMs],
@@ -187,5 +192,13 @@ export function useSubagentNavigation({
     (id) => showSubagent(id, false),
     snapshot.clockOffsetMs ?? 0,
   );
-  return { stopSubagent, autoOpenSubagents, setAutoOpenSubagents, showSubagent, navigateSubagent };
+  return {
+    stopSubagent,
+    autoOpenSubagents,
+    setAutoOpenSubagents,
+    showSubagent,
+    navigateSubagent,
+    shownAgent,
+    shownSubagentTitle,
+  };
 }
