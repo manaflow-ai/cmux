@@ -21,7 +21,10 @@
   "amb": {"subs": {"show": {"args": ["id"], "flags": {"--field": "value", "--find": "value"}}, "get": {"args": ["id"]}, "list": {}}},
   "amb2": {"flags": {"--field": "value", "--find": "value"}, "args": ["id"]},
   "amb3": {"subs": {"remember": {"args": ["id"], "flags": {"--field": "value", "--find": "value"}}, "list": {}}},
+  "owner2": {"flags": {"--repo": "value"}, "subs": {"who": {"args": [{"name": "pr", "int": true}], "flags": {"--wait": "value", "--json": "switch"}}, "claim": {"args": [{"name": "pr", "int": true}], "flags": {"--as": "value"}}, "orphans": {"flags": {"--wait": "value"}}}},
   "flat": {"flags": {"--dry-run": "switch", "--reason": "value", "--force": "switch", "--wait": "int"}, "args": ["name"]},
+  "goalp": {"subs": {"show": {"args": ["name"]}, "done": {"args": ["name"]}}},
+  "acp": {"subs": {"machine": {"subs": {"ls": {}, "rm": {"args": ["name"]}}}, "last": {"args": ["session"]}, "session": {"subs": {"info": {"args": ["session"]}, "last-message": {"args": ["session"]}}}}},
   "seps": {"subs": {"who-else": {"flags": {"--topic": "value"}}, "send-note": {"args": ["text"]}}}
  },
  "vectors": [
@@ -68,6 +71,13 @@
   {"name": "two read-only meanings: the best runs (the other is named)", "parser": "amb", "argv": ["info", "x"], "outcome": "ran", "to": ["show", "x"]},
   {"name": "two close flags on a read: the best runs", "parser": "amb", "argv": ["show", "x", "--fild", "a"], "outcome": "ran", "to": ["show", "x", "--field", "a"]},
   {"name": "two meanings, one a write: listed, nothing runs", "parser": "amb2", "argv": ["x", "--fild", "a"], "outcome": "candidates", "to": [["x", "--field", "a"], ["x", "--find", "a"]]},
-  {"name": "two meanings under a write subcommand: listed", "parser": "amb3", "argv": ["remember", "x", "--fild", "a"], "outcome": "candidates", "to": [["remember", "x", "--field", "a"], ["remember", "x", "--find", "a"]]}
+  {"name": "two meanings under a write subcommand: listed", "parser": "amb3", "argv": ["remember", "x", "--fild", "a"], "outcome": "candidates", "to": [["remember", "x", "--field", "a"], ["remember", "x", "--find", "a"]]},
+  {"name": "a subcommand's flag and its value typed before it (pr-owner --wait 120 who N)", "parser": "owner2", "argv": ["--wait", "120", "who", "5"], "outcome": "ran", "to": ["who", "--wait", "120", "5"]},
+  {"name": "a sibling subcommand's flag under a write: the form without it is printed, nothing runs (pr-owner claim N --wait 120)", "parser": "owner2", "argv": ["claim", "5", "--wait", "120"], "cli": {"owner2": {"exact": ["claim"]}}, "outcome": "exact", "to": [["claim", "5"]]},
+  {"name": "a sibling subcommand's flag is never dropped to run, even with no exact entry", "parser": "owner2", "argv": ["--repo", "o/r", "claim", "5", "--wait", "1"], "outcome": "exact", "to": [["--repo", "o/r", "claim", "5"]]},
+  {"name": "table alias: goal check is goal show", "parser": "goalp", "argv": ["check", "g"], "cli": {"goalp": {"aliases": [{"from": ["check"], "to": ["show"]}]}}, "outcome": "ran", "to": ["show", "g"]},
+  {"name": "table alias: a tool-name plural is the machine list", "parser": "acp", "argv": ["machines"], "cli": {"acp": {"aliases": [{"from": ["machines"], "to": ["machine", "ls"]}]}}, "outcome": "ran", "to": ["machine", "ls"]},
+  {"name": "table alias: session last is session last-message", "parser": "acp", "argv": ["session", "last", "a/b"], "cli": {"acp": {"safe": ["last-message"], "aliases": [{"from": ["session", "last"], "to": ["session", "last-message"]}]}}, "outcome": "ran", "to": ["session", "last-message", "a/b"]},
+  {"name": "machine exec runs a command: refused, never aliased", "parser": "acp", "argv": ["machine", "exec", "h"], "outcome": "none"}
  ]
 }
