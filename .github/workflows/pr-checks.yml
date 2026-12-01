@@ -95,16 +95,57 @@ on:
   # docs-only-fallback.yml calls this in a pull request's own context when the docs-only `paths:` above could
   # have skipped it wrongly (over 300 changed files, or a full-ci/dev-build label): scripts/ci/docs_only_paths.py.
   workflow_call:
+  # The run that does the work: pr-router.yml's route job dispatches it on feat-cmux-next for each pull request event
+  # that used to start this job, so it runs off the pull request's head (its check runs sit on the base tip) and
+  # nothing advisory waits in a runner queue on the head. Leo, 2026-11-30: "why do we even have those advisory
+  # things as part of ci anyways" and "I thought we were either parallelizing advisory checks or not doing them
+  # anymore". Its results are the status comment lines and annotations, as before.
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request number
+        required: true
+        type: string
+      sha:
+        description: Its head commit (40 hex); a newer head makes this run do nothing
+        required: true
+        type: string
+      action:
+        description: The pull request event (opened, synchronize, reopened, ready_for_review, edited)
+        required: true
+        type: string
+      before:
+        description: The previous head on a synchronize (the base-only rule), else empty
+        required: false
+        type: string
+        default: ""
+      size_edit:
+        description: An edit added, changed or removed a Size line
+        required: false
+        type: string
+        default: "false"
+      ui_edit:
+        description: An edit added, changed or removed the UI review section or its Verdict line
+        required: false
+        type: string
+        default: "false"
+      draft:
+        description: The pull request was a draft at the event (its title says so; the base-only rule skips it)
+        required: false
+        type: string
+        default: "false"
 
 # The base-only step reads the previous head's run by this title, which names the pull
 # request (two pull requests can share a head commit): an `edited` run
 # (PR size or UI review alone), a held one (CI_QUOTA_HOLD) or a draft's does not
 # answer for that head's other checks.
-run-name: "#${{ github.event.pull_request.number }} ${{ github.event.action }}${{ vars.CI_QUOTA_HOLD == '1' && ' (held)' || '' }}${{ github.event.pull_request.draft && ' (draft)' || '' }}: ${{ github.event.pull_request.title }}"
+# A dispatched run's title is `#PR ACTION at HEAD_SHA`: its own commit is the base tip, so the head is in the title.
+run-name: "${{ github.event_name == 'workflow_dispatch' && format('#{0} {1} at {2}{3}{4}', inputs.pr, inputs.action, inputs.sha, vars.CI_QUOTA_HOLD == '1' && ' (held)' || '', inputs.draft == 'true' && ' (draft)' || '') || '' }}${{ github.event_name != 'workflow_dispatch' && format('#{0} {1}', github.event.pull_request.number, github.event.action) || '' }}${{ github.event_name != 'workflow_dispatch' && format('{0}{1}: {2}', vars.CI_QUOTA_HOLD == '1' && ' (held)' || '', github.event.pull_request.draft && ' (draft)' || '', github.event.pull_request.title) || '' }}"
 
 permissions: {}
 
-# A push supersedes the previous push's run, which then reads as cancelled, so
+# A pull_request run does nothing (its job is skipped, below) and takes a group of its own. A dispatched push's run
+# supersedes the previous push's, which then reads as cancelled, so
 # a base-only push after it runs every check rather than keep answers that never
 # finished. A description edit that adds, changes or removes a `Size:` line or the
 # UI review section (all that PR size and UI review read) has its own group and never
@@ -112,7 +153,7 @@ permissions: {}
 # starts no runner and takes a group of its own, so it cancels neither
 # (tests/test_ci_edit_events_start_no_runner.py).
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number }}-${{ github.event.action == 'edited' && ((github.event.changes.body && (contains(github.event.pull_request.body, 'Size:') || contains(github.event.changes.body.from, 'Size:'))) || (github.event.changes.body && (contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))) && 'edited' || github.event.action == 'edited' && format('edit-{0}', github.run_id) || 'push' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && format('pr-checks-dispatch-{0}-{1}', inputs.pr, inputs.action == 'edited' && 'edited' || 'push') || format('pr-checks-pr-{0}-{1}', github.event.pull_request.number, github.run_id) }}
   cancel-in-progress: true
 
 env:
@@ -122,11 +163,12 @@ env:
 jobs:
   advisory:
     name: PR checks (advisory)
-    # Every push-group event (each must answer for every check, since it can cancel another's run), and a
-    # description edit only when it added, changed or removed a `Size:` line, the UI review section or its
-    # `Verdict:` line (all PR size and UI review read) on a pull request that is not a draft, outside a
-    # CI_QUOTA_HOLD: any other edit starts no runner (tests/test_ci_edit_events_start_no_runner.py).
-    if: ${{ contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) || github.event.action == 'edited' && github.event.changes.body && (contains(github.event.pull_request.body, 'Size:') || contains(github.event.changes.body.from, 'Size:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')) && vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft }}
+    # Only the dispatched run works: the event's own run (a pull_request or docs-only-fallback.yml's call) is skipped,
+    # so it completes at once and never queues on the head. The route job dispatches it for every push-group event,
+    # and for a description edit only when it moved a `Size:` line, the UI review section or its `Verdict:` line, on
+    # a pull request that is not a draft, outside a CI_QUOTA_HOLD (the old conditions of this `if:`, moved there;
+    # tests/test_ci_edit_events_start_no_runner.py).
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     # It holds a pull-requests write token (the status comment lines), so a one-job VM only: a fork pull request
     # Blacksmith, any other run the CI_TRUSTED_RUNNER selector (as the old ui-review and swift-logic jobs), never
     # RUNNER_POOLS (its x64 pools lead with persistent machines). Not cmux-gcp-pr-control-jit-x64: on 2026-11-21 that
@@ -137,23 +179,70 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      # The pull request this dispatched run reports on, read once (its own event is the dispatch on the base tip).
+      # Every later step reads these outputs where it read the pull_request event. A head that moved on since the
+      # dispatch answers stale: the newer head's own run reports, and this one picks no step. The event file is
+      # rewritten in the pull_request event's shape for the steps that read it (PR size's fallback body).
+      - name: Read the pull request
+        id: ev
+        # A failed read leaves every output empty: the pick below then picks no step, and the run does nothing.
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+          ACTION: ${{ inputs.action }}
+          BEFORE: ${{ inputs.before }}
+        run: |
+          set -euo pipefail
+          case "$PR" in ""|*[!0-9]*) echo "::error::pr input is not a number"; exit 1;; esac
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha input is not a full commit id"; exit 1; }
+          case "$ACTION" in opened|synchronize|reopened|ready_for_review|edited) ;; *) echo "::error::unknown action $ACTION"; exit 1;; esac
+          [[ -z "$BEFORE" || "$BEFORE" =~ ^[0-9a-f]{40}$ ]] || BEFORE=""
+          pr="$RUNNER_TEMP/pull-request.json"
+          gh api "repos/$REPOSITORY/pulls/$PR" > "$pr"
+          python3 -I - "$pr" "$ACTION" "$BEFORE" "$SHA" "$GITHUB_OUTPUT" "$GITHUB_EVENT_PATH" <<'PY'
+          import json, sys, uuid
+          path, action, before, sha, out, event_path = sys.argv[1:]
+          pr = json.load(open(path, encoding="utf-8"))
+          fields = {
+              "number": str(pr["number"]), "head_sha": pr["head"]["sha"], "head_ref": pr["head"]["ref"],
+              "head_repo": ((pr["head"].get("repo") or {}).get("full_name") or ""),
+              "base_sha": pr["base"]["sha"], "base_ref": pr["base"]["ref"], "merge_sha": pr.get("merge_commit_sha") or "",
+              "title": pr.get("title") or "", "body": pr.get("body") or "", "draft": "true" if pr.get("draft") else "false",
+              "labels": ",".join(label["name"] for label in pr.get("labels") or []),
+              "additions": str(pr.get("additions") or 0), "deletions": str(pr.get("deletions") or 0),
+              "action": action, "before": before,
+              "stale": "false" if pr["head"]["sha"] == sha and pr.get("state") == "open" else "true",
+          }
+          with open(out, "a", encoding="utf-8") as f:
+              for name, value in fields.items():
+                  mark = f"EOF_{uuid.uuid4().hex}"
+                  f.write(f"{name}<<{mark}\n{value}\n{mark}\n")
+          json.dump({"action": action, "before": before, "number": pr["number"], "pull_request": pr},
+                    open(event_path, "w", encoding="utf-8"))
+          print(f"#{pr['number']} {action} at {sha}: head {pr['head']['sha']}, stale={fields['stale']}")
+          PY
+
       # Whether this push only merged the base, so the previous head's answers still hold. Any doubt
       # (another event, a force push, a failed fetch or read, a conflict resolved by hand, a previous run
       # that did not finish) answers false and every check runs. contents: read is all it needs: the
       # repository is public, so the one run read below needs no Actions scope; a refused read answers false.
       - name: Compare the new head with the previous one
         id: decide
-        if: github.event.action == 'synchronize'
+        if: steps.ev.outputs.action == 'synchronize' && steps.ev.outputs.stale != 'true'
         continue-on-error: true
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          ACTION: ${{ github.event.action }}
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.event.pull_request.head.sha }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ steps.ev.outputs.action }}
+          BEFORE: ${{ steps.ev.outputs.before }}
+          AFTER: ${{ steps.ev.outputs.head_sha }}
+          BASE_REF: ${{ steps.ev.outputs.base_ref }}
+          PR: ${{ steps.ev.outputs.number }}
           REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
         run: |
           set -uo pipefail
@@ -214,10 +303,12 @@ jobs:
           # the same commit does not count) finished green. One read, only for a base-only head.
           case "$PR" in ""|*[!0-9]*) decide false "No pull request number: every check runs.";; esac
           # gh's --jq takes no --arg: the number (digits only, checked above) goes in by substitution.
+          # A dispatched run sits on the base tip, so the previous head is in its title (`#PR ACTION at SHA`).
           filter='[.workflow_runs[] | select(.display_title | startswith("#@PR@ "))
-                  | select(.display_title | test("^#[0-9]+ (opened|synchronize|reopened|ready_for_review):"))]
+                  | select(.display_title | test("^#[0-9]+ (opened|synchronize|reopened|ready_for_review) at @BEFORE@$"))]
                   | sort_by(.run_number) | last | if . == null then "none" else "\(.status)/\(.conclusion)" end'
-          previous="$(gh api "repos/$REPOSITORY/actions/workflows/pr-checks.yml/runs?head_sha=$BEFORE&event=pull_request&per_page=30" \
+          filter="${filter//@BEFORE@/$BEFORE}"
+          previous="$(gh api "repos/$REPOSITORY/actions/workflows/pr-checks.yml/runs?event=workflow_dispatch&per_page=100" \
             --jq "${filter//@PR@/$PR}")" \
             || decide false "Could not read the previous head's run: every check runs."
           [ "$previous" = "completed/success" ] \
@@ -231,16 +322,22 @@ jobs:
       - name: Pick the steps
         id: pick
         env:
-          ACTION: ${{ github.event.action }}
-          DRAFT: ${{ github.event.pull_request.draft }}
+          ACTION: ${{ steps.ev.outputs.action }}
+          DRAFT: ${{ steps.ev.outputs.draft }}
           HOLD: ${{ vars.CI_QUOTA_HOLD }}
-          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          FORK: ${{ steps.ev.outputs.head_repo != github.repository }}
           BASE_ONLY: ${{ steps.decide.outputs.base_only }}
-          SIZE_EDIT: ${{ github.event.changes.body && (contains(github.event.pull_request.body, 'Size:') || contains(github.event.changes.body.from, 'Size:')) && 'true' || 'false' }}
-          UI_EDIT: ${{ github.event.changes.body && (contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')) && 'true' || 'false' }}
+          STALE: ${{ steps.ev.outputs.stale }}
+          SIZE_EDIT: ${{ inputs.size_edit }}
+          UI_EDIT: ${{ inputs.ui_edit }}
         run: |
           set -euo pipefail
           picked=()
+          if [ "${STALE:-false}" = true ]; then
+            echo "steps=" >> "$GITHUB_OUTPUT"
+            echo "The head moved on since this dispatch: the newer head's run reports." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           case "$ACTION" in
             opened|synchronize|reopened|ready_for_review)
               if [ "$BASE_ONLY" = true ]; then
@@ -292,7 +389,7 @@ jobs:
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ steps.ev.outputs.base_sha }}
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout: |
@@ -315,6 +412,7 @@ jobs:
             .github/design-surfaces.json
             scripts/ci/pr_perf_section_check.py
             scripts/ci/pr_cloud_backend_check.py
+            scripts/ci/intent_familiar_warning.py
             .github/cloud-backend-paths.json
             scripts/bench/cmux-bench
             scripts/bench/benchlib/
@@ -336,8 +434,8 @@ jobs:
         timeout-minutes: 2
         env:
           URL: ${{ github.server_url }}/${{ github.repository }}.git
-          MERGE_SHA: ${{ github.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ steps.ev.outputs.merge_sha }}
+          HEAD_SHA: ${{ steps.ev.outputs.head_sha }}
         run: |
           set -euo pipefail
           repo="$RUNNER_TEMP/body-paths"
@@ -355,7 +453,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
-          MERGE_SHA: ${{ github.sha }}
+          MERGE_SHA: ${{ steps.ev.outputs.merge_sha }}
         run: |
           set -euo pipefail
           repo="$RUNNER_TEMP/body-paths"
@@ -370,7 +468,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
-          MERGE_SHA: ${{ github.sha }}
+          MERGE_SHA: ${{ steps.ev.outputs.merge_sha }}
         run: |
           set -euo pipefail
           repo="$RUNNER_TEMP/body-paths"
@@ -383,7 +481,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/swift-logic/objects.git/cmux-arch-counts
-          key: swift-logic-facts-${{ hashFiles('scripts/cmux-next/arch_counts.py', 'scripts/cmux-next/swift-logic-lines.py') }}-pr${{ github.event.pull_request.number }}
+          key: swift-logic-facts-${{ hashFiles('scripts/cmux-next/arch_counts.py', 'scripts/cmux-next/swift-logic-lines.py') }}-pr${{ steps.ev.outputs.number }}
           restore-keys: swift-logic-facts-${{ hashFiles('scripts/cmux-next/arch_counts.py', 'scripts/cmux-next/swift-logic-lines.py') }}-
 
       # The picked steps of the step table, at once. Each one's failure or timeout is a warning annotation and
@@ -397,18 +495,18 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SERVER: ${{ github.server_url }}
           URL: ${{ github.server_url }}/${{ github.repository }}.git
-          PR: ${{ github.event.pull_request.number }}
-          ACTION: ${{ github.event.action }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          MERGE_SHA: ${{ github.sha }}
-          BODY: ${{ github.event.pull_request.body }}
-          TITLE: ${{ github.event.pull_request.title }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          ADDITIONS: ${{ github.event.pull_request.additions }}
-          DELETIONS: ${{ github.event.pull_request.deletions }}
+          PR: ${{ steps.ev.outputs.number }}
+          ACTION: ${{ steps.ev.outputs.action }}
+          HEAD_SHA: ${{ steps.ev.outputs.head_sha }}
+          HEAD_REF: ${{ steps.ev.outputs.head_ref }}
+          BASE_SHA: ${{ steps.ev.outputs.base_sha }}
+          BASE_REF: ${{ steps.ev.outputs.base_ref }}
+          MERGE_SHA: ${{ steps.ev.outputs.merge_sha }}
+          BODY: ${{ steps.ev.outputs.body }}
+          TITLE: ${{ steps.ev.outputs.title }}
+          LABELS: ${{ steps.ev.outputs.labels }}
+          ADDITIONS: ${{ steps.ev.outputs.additions }}
+          DELETIONS: ${{ steps.ev.outputs.deletions }}
           PATHS_LISTED: ${{ steps.paths.outputs.listed }}
           TREE_LISTED: ${{ steps.tree.outputs.listed }}
           CAPTURE_LISTED: ${{ steps.renames.outputs.listed }}
@@ -428,3 +526,44 @@ jobs:
             exit 0
           fi
           python3 scripts/ci/ci_steps.py run --job advisory --only "$PICKED"
+
+      # The familiar-intent warning, which was main's intent-familiar-review.yml `warn` job: a base-context job
+      # of its own on every head, queued up to 29 min for 0.1 min of work (2026-12-01, #70753). It runs here now, off
+      # the head, from the base's copy of the script, and still only comments: never a check, never a red.
+      - name: Familiar intent warning
+        if: steps.checkout.outcome == 'success' && steps.ev.outputs.stale != 'true' && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), steps.ev.outputs.action)
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR: ${{ steps.ev.outputs.number }}
+          BODY: ${{ steps.ev.outputs.body }}
+        run: |
+          set -euo pipefail
+          [ -f scripts/ci/intent_familiar_warning.py ] || { echo "the base has no familiar-intent check"; exit 0; }
+          printf '%s' "$BODY" > "$RUNNER_TEMP/intent-body.md"
+          gh api --paginate "repos/$REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | {filename, patch: (.patch // "")}' \
+            | python3 -I -c 'import json, sys; json.dump([json.loads(l) for l in sys.stdin if l.strip()], open(sys.argv[1], "w"))' "$RUNNER_TEMP/intent-files.json"
+          python3 scripts/ci/intent_familiar_warning.py --body-file "$RUNNER_TEMP/intent-body.md" \
+            --files-json "$RUNNER_TEMP/intent-files.json" --output "$RUNNER_TEMP/intent-result.json"
+          python3 -I - "$RUNNER_TEMP/intent-result.json" > "$RUNNER_TEMP/intent-comment.md" <<'PY'
+          import json, sys
+          warnings = json.load(open(sys.argv[1], encoding="utf-8")).get("warnings") or []
+          if warnings:
+              mentions = " ".join(dict.fromkeys(f"@{w['owner']}" for w in warnings))
+              paths = ", ".join(dict.fromkeys(f"`{w['path']}`" for w in warnings))
+              print("<!-- cmux-familiar-intent-warning -->\n\u26a0\ufe0f **CodeRabbit/cubic familiar-intent warning** "
+                    f"{mentions}\n\nThis PR changes a hunk marked `@intent ... stability=familiar` in {paths}. If the "
+                    "familiar behavior changes on purpose, an optional `Intent-Delta:` line in the description "
+                    "(preserved, modified, retired or new) records it. This is advisory and does not block the PR.")
+          PY
+          [ -s "$RUNNER_TEMP/intent-comment.md" ] || { echo "no familiar-intent hunk changed"; exit 0; }
+          prior="$(gh api --paginate "repos/$REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq '.[] | select(.body | contains("<!-- cmux-familiar-intent-warning -->")) | .id' | head -1)"
+          if [ -n "$prior" ]; then
+            gh api -X PATCH "repos/$REPOSITORY/issues/comments/$prior" -F body=@"$RUNNER_TEMP/intent-comment.md" >/dev/null
+          else
+            gh api -X POST "repos/$REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/intent-comment.md" >/dev/null
+          fi
+          echo "familiar-intent warning posted on #$PR"

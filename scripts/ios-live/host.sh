@@ -44,9 +44,23 @@ set -euo pipefail
 # the slot's launch env and its live Swift patches applied again; a wedged device is shut down and
 # booted (last resort: only that device's own launchd_sim tree is killed). Devices are never
 # erased, so the keychain sign-in survives. Each restart is in state.json `restarts`.
+#
+# Sign-in (`signin-key`, `signin-put`, `signin-status`): the shared staging agent account's session, kept on the
+# host in IOS_LIVE_ROOT/signin/agent.json (0600). The client mints it with no password anywhere near the host: the
+# host makes an RSA key, cloud-chat-proof.yml's signin job signs the account in and seals a new session to that
+# key, and only the host can open it. Every slot's phone then launches signed in (the DEBUG app adopts
+# CMUX_MOBILE_STACK_REFRESH_TOKEN while it holds no session), unless its launch.env names another stack.
+#
+# Pairs (IOS_LIVE_PAIR=N): an always-on Mac and iPhone, paired and signed in. IOS_LIVE_ROOT/pairs/N has a slot's
+# layout plus a tagged DEBUG cmux NEXT Mac app (mac-dd/, reload.sh --tag livepair-HOST-N) and an iPhone app of the
+# same tag, so the Mac's dev auto-approve pairs it with no person. A launchd agent (com.cmux.ios-live.pair-N,
+# KeepAlive) runs scripts/ci/cmux_next_pair_e2e.py --hold: it launches the Mac app signed in, pairs the phone,
+# writes pair.json and holds; when the Mac app exits it ends and launchd starts it again, so a crash or a reboot
+# heals with a fresh pairing. The supervisor keeps the phone's app running in between.
 base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
 slot="${IOS_LIVE_SLOT:-}"
 person="${IOS_LIVE_PERSON:-}"
+pair="${IOS_LIVE_PAIR:-}"
 # host.conf: what the last slot-take said about this host (its slot count, how many slots the warm keeper keeps
 # at the tip and how often), so the launchd supervisor, which has no client env, keeps the same numbers.
 host_conf() { sed -n "s/^$1=\([0-9]*\)\$/\1/p" "$base_root/host.conf" 2>/dev/null | tail -n 1 || true; }
@@ -67,6 +81,12 @@ if [[ -n "$person" ]]; then
   if [[ ! -f "$root/person.json" && "${1:-}" != person-create ]]; then
     echo "ios-live: no person slot $person on $(hostname -s) (ios-live person create $person)" >&2; exit 4
   fi
+elif [[ -n "$pair" ]]; then
+  [[ "$pair" =~ ^[1-9]$ ]] || { echo "ios-live: bad pair $pair" >&2; exit 1; }
+  [[ -z "$slot" ]] || { echo "ios-live: IOS_LIVE_PAIR and IOS_LIVE_SLOT are exclusive" >&2; exit 1; }
+  root="$base_root/pairs/$pair"
+  device_name="cmux-ios-live-pair-$pair"
+  pooled=1
 elif [[ -n "$slot" ]]; then
   [[ "$slot" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad slot $slot" >&2; exit 1; }
   root="$base_root/slots/$slot"
@@ -83,6 +103,40 @@ tools_root="${IOS_LIVE_TOOLS:-$base_root/tools}"
 mkdir -p "$root/logs" "$tools_root" "$sims" "$root/lease"
 
 die() { echo "ios-live: $*" >&2; exit 1; }
+# A pair's tag: its Mac app's and its phone app's, and so their build space (dev:TAG). Unique per host and pair, so
+# two pairs on the shared agent account never see each other's Mac.
+pair_tag() { local h; h="$(hostname -s | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-' | sed 's/--*/-/g; s/^-//; s/-$//')"; echo "livepair-$h-$1"; }
+signin_file="$base_root/signin/agent.json"
+# The Mac app's web bundles (pair-e2e, pair-up) need bun at webviews' pin, which a reach command's PATH lacks: the
+# fleet's newest (/Users/Shared/cmux-build-fleet/tools/bun-X.Y.Z), else the account's ~/.bun/bin. 2026-12-01: the
+# tagged Mac build stopped at "need bun 1.4.4 or newer" on aws-m4pro-7 (1.4.4 in ~/.bun, not on PATH) and on
+# cmux10s-mac-mini (~/.bun had 1.3.6; the fleet tools had 1.4.4).
+if [[ -x "$HOME/.bun/bin/bun" ]]; then export PATH="$HOME/.bun/bin:$PATH"; fi
+# No fleet tools folder (a laptop, the tests) must not stop the script: ls fails there and pipefail would end it.
+fleet_bun="$(ls -d /Users/Shared/cmux-build-fleet/tools/bun-[0-9]* 2>/dev/null | sort -t- -k2 -V | tail -n 1 || true)"
+if [[ -n "$fleet_bun" && -x "$fleet_bun/bun" ]]; then export PATH="$fleet_bun:$PATH"; fi
+
+# own_home DIR: a run's own HOME, as build-fleet gives each step one (HOME=<job>/home): pair-e2e's keychain refuses the
+# account's ("the rig's keychain needs the step's own HOME"), so a held pair and an ios-live pair-e2e run use DIR. The
+# toolchains stay the account's (CARGO_HOME, RUSTUP_HOME; bun is on PATH above).
+own_home() {
+  export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+  mkdir -p "$1/Library/Preferences" && chmod 700 "$1" && export HOME="$1"
+}
+
+# tui_client_env: in a cmux checkout (cwd), CMUX_TUI_CLIENT_LOCAL for reload.sh when no cmux-tui is published for this
+# tree, built here as cmux-next-pair-e2e-vm.yml does (a lane branch's tree never has a published client).
+tui_client_env() {
+  [[ -x scripts/cmux-next/pin-cmux-tui.sh && -x scripts/cmux-next/build-cmux-tui-client.sh ]] || return 0
+  scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready (' && return 0
+  [[ -e ghostty-next/.git ]] || git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true
+  local z=/Users/Shared/cmux-build-fleet/tools/bin/zig client
+  # Cargo runs only on a build host: a fleet Mac (its build-fleet tools) says so with the fleet build tag.
+  [[ -d /Users/Shared/cmux-build-fleet/tools ]] || return 0
+  client="$( { [[ -x "$z" ]] && export ZIG="$z"; CMUX_FLEET_BUILD_TAG="${CMUX_FLEET_BUILD_TAG:-ios-live}" \
+    nice -n 5 scripts/cmux-next/build-cmux-tui-client.sh --print-path; } | tail -n 1)" || return 0
+  [[ -x "$client" ]] && export CMUX_TUI_CLIENT_LOCAL="$client"
+}
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
 simctl() { xcrun simctl --set "$sims" "$@"; }
 state_get() { python3 -c 'import json,sys
@@ -150,7 +204,7 @@ elif sub == "release":
     print("{}")
 else:
     sys.exit("ios-live: lease show|take|beat|release")
-' "$root/lease" "$1" "${2:-}" "${3:-20}" "$base_root" "${slot:-${person:+person/$person}}"
+' "$root/lease" "$1" "${2:-}" "${3:-20}" "$base_root" "${slot:-${person:+person/$person}}${pair:+pair/$pair}"
 }
 
 # --- slots: take any free one, list them -----------------------------------------------------
@@ -231,6 +285,18 @@ checkout() {
       git clone -q --filter=blob:none --no-checkout "$repo_url" "$src"
     fi
   fi
+  # The tip by name (`origin/$branch`) is fetched first: the clone's last copy of it resolved without a fetch, so a
+  # pair at "the tip" was built at whatever the tip was days ago (aws-m4pro-7, 2026-12-01: 6470c206, before --hold).
+  if [[ "$ref" == "origin/$branch" ]]; then
+    git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
+    # A host mirror that stopped fetching still answers with its old tip (cmux11s-mac-mini, 2026-12-01: its LAN source
+    # was down from 14:40Z, and its pair rebuilt a tip that no longer compiled): when GitHub's tip differs, from GitHub.
+    local gh_tip
+    gh_tip="$(GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1)" || gh_tip=""
+    if [[ -n "$gh_tip" && "$gh_tip" != "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]]; then
+      GIT_TERMINAL_PROMPT=0 git -C "$src" fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch" || true
+    fi
+  fi
   if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.
@@ -306,8 +372,10 @@ gen_project() {
 has_live_code() { [[ -x "$src/scripts/live-code/ios-sim.sh" || -f "$src/scripts/live-code/ios-sim.sh" ]]; }
 
 build_app() {
-  local log="$root/logs/build-$(date -u +%Y%m%dT%H%M%SZ).log"
-  if has_live_code; then
+  local log="$root/logs/build-$(date -u +%Y%m%dT%H%M%SZ).log" tag_settings=()
+  # A pair's phone is its Mac's tag's app (dev.cmux.mobile.TAG), a plain build (the live code build takes no tag).
+  [[ -z "$pair" ]] || tag_settings=("CMUX_MOBILE_DEV_TAG=.$(pair_tag "$pair")" "CMUX_MOBILE_TAG=.$(pair_tag "$pair")")
+  if has_live_code && [[ -z "$pair" ]]; then
     build_kind=live-code
     (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" bash scripts/live-code/ios-sim.sh build "$root/live" Demo) >"$log" 2>&1 \
       || { tail -30 "$log"; die "live code build failed (log $log)"; }
@@ -318,7 +386,7 @@ build_app() {
       xcodebuild -project "$src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
         -destination 'generic/platform=iOS Simulator' -derivedDataPath "$root/dd" -jobs "$jobs" \
         CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-        COMPILER_INDEX_STORE_ENABLE=NO \
+        COMPILER_INDEX_STORE_ENABLE=NO ${tag_settings[@]+"${tag_settings[@]}"} \
         'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO' build >"$log" 2>&1
     }
     if ! plain_build; then
@@ -390,9 +458,24 @@ launch_env_args() {  # the app's launch environment, as KEY=VALUE words
   grep -v '^[[:space:]]*\(#\|$\)' "$root/launch.env" || true
 }
 
+# signin_export: the host's agent session as SIMCTL_CHILD_CMUX_MOBILE_STACK_REFRESH_TOKEN in this shell's environment
+# (never an argument: another user's ps can read arguments, not environments), unless the slot's launch.env names
+# a Stack project of its own (a person's production account). A pair's phone also gets its Mac to focus (pair.json).
+signin_export() {
+  local tok mac
+  if [[ -f "$signin_file" ]] && ! grep -q '^CMUX_MOBILE_STACK_' "$root/launch.env" 2>/dev/null; then
+    tok="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("refresh_token",""))' "$signin_file" 2>/dev/null || true)"
+    [[ -z "$tok" ]] || export SIMCTL_CHILD_CMUX_MOBILE_STACK_REFRESH_TOKEN="$tok"
+  fi
+  if [[ -n "$pair" && -f "$root/pair.json" ]]; then
+    mac="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mac_id",""))' "$root/pair.json" 2>/dev/null || true)"
+    [[ -z "$mac" ]] || export SIMCTL_CHILD_CMUX_MOBILE_FOCUS_MAC="$mac"
+  fi
+}
 launch_args=()
 install_and_launch() {
   local words=() w
+  signin_export
   while IFS= read -r w; do words+=("$w"); done < <(launch_env_args)
   if [[ "$build_kind" == live-code ]]; then
     IOS_SIM_SET="$sims" bash "$src/scripts/live-code/ios-sim.sh" run "$root/live" "$udid" ${words[@]+"${words[@]}"} >"$root/logs/run.log" 2>&1 \
@@ -573,6 +656,12 @@ supervise_all() {
     [[ -f "$d/person.json" ]] || continue
     n="$(basename "$d")"
     (IOS_LIVE_SLOT="" IOS_LIVE_PERSON="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
+  done
+  # A pair's phone, once its hold has paired it (pair.json): the hold owns the Mac app and the first launch.
+  for d in "$base_root"/pairs/*/; do
+    n="$(basename "$d")"
+    [[ "$n" =~ ^[1-9]$ && -f "$d/pair.json" ]] || continue
+    (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="" IOS_LIVE_PAIR="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   for d in "$base_root"/slots/*/; do
     n="$(basename "$d")"
@@ -802,7 +891,11 @@ except Exception: print(0)' "$root/state.json")" ;;
     if (( ${#args[@]} > 0 )) && [[ "${args[${#args[@]}-1]}" == ios-live/incoming/*.patch ]]; then
       patch="$(abs "${args[${#args[@]}-1]}")"; unset 'args[${#args[@]}-1]'
     fi
-    case "${args[0]:-}" in test|shots|build) ;; *) die "test runs cmux-next-ios-sim.sh test, shots or build (got ${args[0]:-nothing})" ;; esac
+    case "${args[0]:-}" in
+      test|shots|build) ;;
+      pair-e2e) [[ -f "$signin_file" ]] || die "pair-e2e needs this host's agent session: ios-live signin $(hostname -s)" ;;
+      *) die "test runs cmux-next-ios-sim.sh test, shots, build or pair-e2e (got ${args[0]:-nothing})" ;;
+    esac
     id="$(date -u +%Y%m%dT%H%M%SZ)-$$"; tdir="$root/tests/$id"; mkdir -p "$tdir"
     [[ -z "$patch" ]] || cp "$patch" "$tdir/patch"
     printf '%q ' "${args[@]}" >"$tdir/args"
@@ -828,8 +921,13 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$
     base="$(checkout "$(cat "$tdir/ref")" "$patch")"; echo "$base" >"$tdir/base"
     eval "set -- $(cat "$tdir/args")"
     rc=0
-    (cd "$src" && CMUX_DERIVED_DATA_SLOT="$root/test-dd" CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" \
-      bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
+    signin_env=()  # pair-e2e signs both apps in with the host's agent session (cmux-ci run --sign-in agent's file)
+    [[ "${1:-}" != pair-e2e || ! -f "$signin_file" ]] || signin_env=("CMUX_CI_SIGNIN_FILE=$signin_file")
+    [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
+    [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
+    [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
+    (cd "$src" && env ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
+      CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
     for f in SUMMARY.md evidence.zip; do cp "$src/artifacts/ios-sim/$f" "$tdir/" 2>/dev/null || true; done
     python3 -I -c 'import json,sys; t=[int(open(sys.argv[1]+"/"+n).read()) for n in ("queued_ms","start_ms")]
 json.dump({"wait_s": round((t[1]-t[0])/1000,1), "run_s": round((int(sys.argv[2])-t[1])/1000,1), "rc": int(sys.argv[3])}, open(sys.argv[1]+"/timing.json","w"))' \
@@ -888,14 +986,26 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     echo relaunched ;;
 
   shot)  # shot OUT.png (read-only)
-    out="${1:-$root/shot.png}"; ensure_device; simctl io "$udid" screenshot "$out" >/dev/null 2>&1; echo "$out" ;;
+    # A failed screenshot says why on stdout too: the lane-gh broker relay may drop stderr, and under set -e a bare
+    # failure here was an exit with no word at all (c-7ad32b0e51: `ios-live shot` printed nothing, wrote no file).
+    out="${1:-$root/shot.png}"; [[ "$out" == /* ]] || out="$HOME/$out"
+    ensure_device; mkdir -p "$(dirname "$out")"; rm -f "$out"
+    if ! err="$(simctl io "$udid" screenshot "$out" 2>&1)" || ! test -s "$out"; then
+      msg="ios-live: simctl screenshot of $device_name ($udid) wrote no $out: $(tail -n 3 <<<"$err" | tr '\n' ' ')"
+      echo "$msg"; echo "$msg" >&2; exit 1
+    fi
+    echo "$out" ;;
 
   pull-part)  # pull-part FILE OFFSET: up to 190000 bytes of FILE from OFFSET as one base64 line, then its size (read-only).
     # The lane-gh broker relay carries no stdin, so a lane VM's `rsync -e reach` pull of a shot or a test's evidence was
     # refused, and it keeps 262144 bytes of stdout: ios-live (pull_file) reads the file in parts of this size instead
     # (c-7ad32b0e51). Only those two kinds of file, under ~/ios-live.
     f="${1:?pull-part FILE OFFSET}"; off="${2:-0}"
-    case "$f" in *..*|/*) die "pull-part: $f is not under ios-live/" ;; ios-live/*/shot.png|ios-live/*/evidence.zip) ;; *) die "pull-part reads only a shot or a test's evidence.zip under ios-live/" ;; esac
+    case "$f" in
+      *..*|/*) die "pull-part: $f is not under ios-live/" ;;
+      ios-live/shot.png|ios-live/*/shot.png|ios-live/*/evidence.zip|ios-live/pairs/*/mac-shot.png|ios-live/pairs/*/video.mp4) ;;
+      *) die "pull-part reads only a shot, a pair's Mac shot or video, or a test's evidence.zip under ios-live/" ;;
+    esac
     [[ "$off" =~ ^[0-9]+$ ]] || die "pull-part: OFFSET must be a number"
     f="$HOME/$f"; test -s "$f" || die "no file at $f"
     tail -c "+$((off + 1))" "$f" | head -c 190000 | base64 | tr -d '\n'; echo; wc -c <"$f" | tr -d ' ' ;;
@@ -926,6 +1036,270 @@ except Exception: s = {"state": "not up"}
 s.pop("restarts", None); print(json.dumps(s, indent=1))' "$root/state.json"
     if [[ -n "$person" ]]; then echo "drivers: $person, $person/* (no lease)"; else echo "lease: $(lease show)"; fi
     status_extra ;;
+  signin-key)  # signin-key: this host's sign-in key (made once, 0600), its public half as one base64 line
+    d="$base_root/signin"; mkdir -p "$d"; chmod 700 "$d"
+    if [[ ! -s "$d/key.pem" ]]; then
+      (umask 077; openssl genrsa -out "$d/key.pem.tmp" 3072 2>/dev/null) && mv "$d/key.pem.tmp" "$d/key.pem"
+    fi
+    openssl rsa -in "$d/key.pem" -pubout 2>/dev/null | base64 | tr -d '\n'; echo ;;
+  signin-put)  # signin-put KEY_ENC_B64 SESSION_ENC_B64: open cloud-chat-proof.yml's sealed session with this host's key
+    d="$base_root/signin"; [[ -s "$d/key.pem" ]] || die "no sign-in key here (signin-key first)"
+    w="$(umask 077; mktemp -d "$d/put.XXXXXX")"
+    # shellcheck disable=SC2064  # the scratch's path, fixed now
+    trap "rm -rf '$w'" EXIT
+    printf '%s' "${1:?signin-put KEY SESSION}" | base64 -d >"$w/key.enc"; printf '%s' "${2:?}" | base64 -d >"$w/session.enc"
+    openssl pkeyutl -decrypt -pkeyopt rsa_padding_mode:oaep -inkey "$d/key.pem" -in "$w/key.enc" -out "$w/secret" 2>/dev/null \
+      || openssl rsautl -decrypt -oaep -inkey "$d/key.pem" -in "$w/key.enc" -out "$w/secret" 2>/dev/null \
+      || die "the sealed key does not open with this host's key (minted for another host?)"
+    openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 -pass "file:$w/secret" -in "$w/session.enc" -out "$w/session.json" \
+      || die "the sealed session does not decrypt"
+    python3 -I - "$w/session.json" "$signin_file" <<'PY'
+import json, os, sys, urllib.request
+s = json.load(open(sys.argv[1]))
+if not s.get("refreshToken") or not s.get("project"):
+    sys.exit("ios-live: the session has no refresh token")
+# The account's email (the rig's session file names it), from Stack with the session's own access token.
+email = ""
+try:
+    req = urllib.request.Request("https://api.stack-auth.com/api/v1/users/me", headers={
+        "x-stack-access-type": "client", "x-stack-project-id": s["project"],
+        "x-stack-publishable-client-key": "pck_xb63160bwe9699vtxfzfj6emmxpafg5mkjrtp6ehzxv5g",
+        "x-stack-access-token": s.get("accessToken", ""), "x-stack-refresh-token": s["refreshToken"]})
+    email = json.load(urllib.request.urlopen(req, timeout=20)).get("primary_email") or ""
+except Exception as error:
+    print(f"ios-live: no email from Stack ({type(error).__name__}); the session is kept", file=sys.stderr)
+doc = {"profile": "agent", "email": email or "agent@unknown.invalid", "project": s["project"],
+       "refresh_token": s["refreshToken"], "issued_at": s.get("issuedAt")}
+fd = os.open(sys.argv[2] + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump(doc, f)
+os.replace(sys.argv[2] + ".tmp", sys.argv[2])
+print(f"signed in: {email or '(email unknown)'} on project {s['project'][:8]}")
+PY
+    ;;
+  signin-status)  # signin-status: whether this host holds the agent session, and since when (no value printed)
+    python3 -I -c 'import json, os, sys, time
+try: d = json.load(open(sys.argv[1]))
+except Exception: print("signin: none"); sys.exit(3)
+age = int(time.time() - os.stat(sys.argv[1]).st_mtime)
+print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project"))[:8], age // 3600))' "$signin_file" ;;
+
+  pair-up)  # pair-up OWNER [REF]: build the pair at REF (default the tip), its phone app and its tagged Mac app, warm
+    # after the first; then (re)start its hold, which pairs them. Under the pair's drive lock.
+    [[ -n "$pair" ]] || die "pair-up needs IOS_LIVE_PAIR"
+    [[ -f "$signin_file" ]] || die "no agent session on $(hostname -s): ios-live signin $(hostname -s)"
+    owner="${1:?pair-up OWNER [REF] [PATCH]}"; ref="${2:-origin/$branch}"; patch="${3:-}"; [[ -z "$patch" ]] || patch="$(abs "$patch")"
+    # The holder rebuilds it; with no holder, anyone (the keeper puts it back at the tip that way).
+    holder="$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))')"
+    [[ -z "$holder" || "$holder" == "$owner" ]] || die "pair $pair is held by $holder"
+    if [[ "${IOS_LIVE_LOCKED:-}" != "$drive_lock" ]]; then with_lock wait "$drive_lock" bash "$self" pair-up "$@"; fi
+    t0=$(now_ms); tag="$(pair_tag "$pair")"
+    base="$(checkout "$ref" "$patch")"; pick_xcode; ensure_xcodegen
+    build_ffi; gen_project; build_app; ensure_device; t1=$(now_ms)
+    state_set base="$base" patch="${patch:+$(shasum -a 256 "$patch" | cut -c1-12)}" owner="$owner" udid="$udid" \
+      bundle_id="$bundle_id" app="$app" build_kind=plain last_kind=pair-up phone_build_ms=$((t1-t0)) >/dev/null
+    # A warm mac-dd from another tip can fail on its own stale modules ("cannot find 'AccountsModel' in scope" on
+    # cmux11s-mac-mini, 2026-12-01): one more build after clearing them, as cmux-next-ios-sim.sh does for dd-test.
+    # A tip that does not compile (2026-12-01: three base compile reds in four hours, each fixed forward within the
+    # hour) is built once more at the newer tip when there is one, phone app included; the base that failed is kept
+    # (failed_base) so the hold's keeper builds again only once the tip moves past it.
+    if ! bash "$self" _pair-mac-build "$tag"; then
+      mv "$root/logs/mac-build.log" "$root/logs/mac-build.first.log"
+      if [[ "$ref" == "origin/$branch" && -z "$patch" && -z "${IOS_LIVE_PAIR_UP_AGAIN:-}" ]]; then
+        git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
+        if [[ "$(git -C "$src" rev-parse -q --verify "origin/$branch^{commit}")" != "$base" ]]; then
+          echo "ios-live: the Mac app did not build at ${base:0:12}; once more at the newer tip" >&2
+          IOS_LIVE_PAIR_UP_AGAIN=1 exec bash "$self" pair-up "$@"
+        fi
+      fi
+      (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") >/dev/null 2>&1 || true
+      bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
+        die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
+    fi
+    state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= \
+      mac_build_ms=$(( $(now_ms) - t1 )) total_ms=$(( $(now_ms) - t0 )) >/dev/null
+    bash "$self" pair-install
+    cat "$root/state.json" ;;
+  _pair-mac-build)  # _pair-mac-build TAG: the tagged DEBUG Mac app into mac-dd/ (incremental after the first)
+    tag="${1:?}"; cd "$src"
+    {
+      for sub in ghostty ghostty-next; do
+        [[ -e "$sub/.git" ]] || git submodule update --init --depth 1 "$sub" || exit 1
+      done
+      [[ -f GhosttyKit.xcframework/Info.plist ]] || ./scripts/download-prebuilt-ghosttykit.sh || exit 1
+      ./scripts/ensure-metal-toolchain.sh || exit 1
+      tui_client_env
+      zig=/Users/Shared/cmux-build-fleet/tools/bin/zig; [[ -x "$zig" ]] || zig="${ZIG:-}"
+      ZIG="$zig" CMUX_FLEET_BUILD_TAG="$tag" ./scripts/reload.sh --tag "$tag" --derived-data "$root/mac-dd" --no-global-cli-links
+    } >"$root/logs/mac-build.log" 2>&1 ;;
+  pair-install)  # pair-install: the pair's launchd agent (KeepAlive) in this user's GUI session, (re)started
+    [[ -n "$pair" ]] || die "pair-install needs IOS_LIVE_PAIR"
+    [[ -d "$(state_get mac_app)" ]] || die "pair $pair has no Mac app yet (pair-up)"
+    label="com.cmux.ios-live.pair-$pair"; plist="$HOME/Library/LaunchAgents/$label.plist"
+    mkdir -p "$HOME/Library/LaunchAgents" "$base_root/bin"
+    cp "$self" "$base_root/bin/pair-host.sh.tmp" && mv "$base_root/bin/pair-host.sh.tmp" "$base_root/bin/pair-host.sh"
+    cat >"$plist.tmp" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>$base_root/bin/pair-host.sh</string><string>_pair-hold</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>IOS_LIVE_ROOT</key><string>$base_root</string>
+    <key>IOS_LIVE_PAIR</key><string>$pair</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>KeepAlive</key><true/>
+  <key>RunAtLoad</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>$root/logs/hold.log</string>
+  <key>StandardErrorPath</key><string>$root/logs/hold.log</string>
+</dict>
+</plist>
+PLIST
+    mv "$plist.tmp" "$plist"
+    domain="gui/$(id -u)"
+    launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
+    launchctl bootstrap "$domain" "$plist" || die "could not load $plist (is $(id -un) logged in to the GUI?)"
+    (supervise_install) >&2 || true
+    echo "pair $pair: $label loaded (log $root/logs/hold.log)" ;;
+  _pair-hold)  # launchd's: one hold of the pair (cmux_next_pair_e2e.py --hold); it returns when the Mac app exits
+    [[ -n "$pair" ]] || die "_pair-hold needs IOS_LIVE_PAIR"
+    mac_app="$(state_get mac_app)"; bundle_id="$(state_get bundle_id)"; app="$(state_get app)"
+    if [[ ! -d "$mac_app" || ! -d "$app" ]]; then
+      # Heal: a pair whose last build failed is built again at the tip once the tip moves past the base that failed,
+      # with no holder and no build running, so a broken tip does not leave it down until someone runs `pair setup`.
+      failed="$(state_get failed_base)"; holder="$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)"
+      if [[ -n "$failed" && -z "$holder" ]] && ! lock_busy "$drive_lock"; then
+        git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
+        tip="$(git -C "$src" rev-parse -q --verify "origin/$branch^{commit}" 2>/dev/null)"
+        if [[ -n "$tip" && "$tip" != "$failed" ]]; then
+          echo "$(date -u +%FT%TZ) pair $pair: not built (failed at ${failed:0:12}); building at the tip ${tip:0:12}"
+          bash "$self" pair-start
+        fi
+      fi
+      echo "$(date -u +%FT%TZ) pair $pair: not built; waiting"; sleep 300; exit 1
+    fi
+    ensure_device
+    echo "$(date -u +%FT%TZ) pair $pair: hold starts (Mac ${mac_app##*/}, phone $bundle_id)"
+    for f in "$root/pair.json" "$root/rig-work" "$root/rig-out.prev"; do [[ ! -e "$f" ]] || mv "$f" "$root/.gone.$$.$(basename "$f")"; done
+    [[ ! -d "$root/rig-out" ]] || mv "$root/rig-out" "$root/rig-out.prev"
+    find "$root" -maxdepth 1 -name '.gone.*' -exec rm -rf {} + 2>/dev/null || true
+    mkdir -p "$root/rig-work" "$root/rig-out"
+    cd "$src"
+    own_home "$root/home"
+    exec env CMUX_CI_SIGNIN_FILE="$signin_file" CMUX_PAIR_E2E_DISCOVERY=0 python3 -I scripts/ci/cmux_next_pair_e2e.py \
+      --hold "$root/pair.json" --mac-app "$mac_app" --ios-app "$app" --sims "$sims" --udid "$udid" --bundle-id "$bundle_id" \
+      --work "$root/rig-work" --out "$root/rig-out" --summary "$root/rig-out/SUMMARY.md" ;;
+  pair-take)  # pair-take OWNER [MIN]: the pair's lease (default 15 min), as `lease take`, but a reserved pair
+    # (pair-reserve) takes only its person and their agents (NAME, NAME/*) until NAME has left it idle IDLE_H hours;
+    # then anyone may, and NAME's next take still wins once that lease ends. Exit 3: held or reserved.
+    [[ -n "$pair" ]] || die "pair-take needs IOS_LIVE_PAIR"
+    owner="${1:?pair-take OWNER [MIN]}"
+    # A pair that is not up (building, or its hold failing) is skipped like a held one, so `ios-live pair` goes on to
+    # one that answers (2026-12-01: it took aws-m4pro-7/1 mid-build while two pairs were up); your own lease renews.
+    if [[ "${IOS_LIVE_PAIR_TAKE_DOWN:-}" != 1 && "$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)" != "$owner" ]] \
+      && ! bash "$self" pair-status 2>/dev/null | grep -q '"up": true'; then
+      echo "ios-live: pair $pair is not up (building or restarting; ios-live pair list)" >&2; exit 3
+    fi
+    if [[ -f "$root/reserved.json" ]]; then
+      python3 -I -c 'import json, os, sys, time
+r = json.load(open(sys.argv[1])); name, idle_h = r["for"], float(r.get("idle_h", 4))
+owner, log, label = sys.argv[2], sys.argv[3], sys.argv[4]
+if owner == name or owner.startswith(name + "/"): sys.exit(0)
+last = r.get("since", 0)
+try:
+    for line in open(log):
+        e = json.loads(line)
+        if e.get("slot") == label and str(e.get("owner", "")).split("/")[0] == name: last = max(last, e.get("ts", 0))
+except OSError: pass
+idle = (time.time() - last) / 3600
+if idle >= idle_h: sys.exit(0)
+print("ios-live: pair %s is reserved for %s (idle %.1f h of %.0f h before others may take it)" % (label, name, idle, idle_h), file=sys.stderr)
+sys.exit(3)' "$root/reserved.json" "$owner" "$base_root/leases.jsonl" "pair/$pair" || exit 3
+    fi
+    lease take "$owner" "${2:-15}" || exit 3 ;;
+  pair-reserve)  # pair-reserve NAME [IDLE_H] | pair-reserve --clear: keep the pair for NAME and NAME/* (default 4 h idle)
+    [[ -n "$pair" ]] || die "pair-reserve needs IOS_LIVE_PAIR"
+    if [[ "${1:-}" == --clear ]]; then [[ ! -f "$root/reserved.json" ]] || mv "$root/reserved.json" "$root/reserved.json.cleared"; echo "pair $pair: shared"; exit 0; fi
+    [[ "${1:-}" =~ ^[a-z0-9][a-z0-9._-]{0,31}$ ]] || die "pair-reserve NAME [IDLE_H]"
+    printf '{"for": "%s", "idle_h": %s, "since": %s}\n' "$1" "${2:-4}" "$(date +%s)" >"$root/reserved.json"
+    echo "pair $pair: reserved for $1 (others after ${2:-4} h idle)" ;;
+  pair-reset|pair-start)  # pair-reset: with no holder, the pair back at the tip with no patch; pair-start: build and
+    # start it at the tip whatever it runs now (`ios-live pair setup`). Both detached (pair-up ios-live-pair-keeper): a
+    # cold pair-up (both apps, the cmux-tui client) runs past reach's 1800 s command bound (2026-12-01, three hosts).
+    [[ -n "$pair" ]] || die "$cmd needs IOS_LIVE_PAIR"
+    [[ "$cmd" == pair-reset ]] && [[ "$(state_get patch)" == "" || "$(state_get patch)" == none ]] && [[ "$(state_get base)" == "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]] \
+      && { echo "pair $pair: already at the tip"; exit 0; }
+    mkdir -p "$root/logs"
+    python3 -I -c 'import os, sys
+if os.fork(): sys.exit(0)
+os.setsid()
+if os.fork(): sys.exit(0)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
+os.execvp("bash", ["bash"] + sys.argv[2:])' "$root/logs/reset.log" "$self" pair-up ios-live-pair-keeper
+    echo "pair $pair: building and starting at the tip, detached (log $root/logs/reset.log; \`ios-live pair list\` says up)" ;;
+  video)  # video SECONDS OUT.mp4: the device's screen for SECONDS (1-120), H.264 (read-only)
+    secs="${1:-10}"; [[ "$secs" =~ ^[0-9]+$ ]] && (( secs >= 1 && secs <= 120 )) || die "video SECONDS (1-120)"
+    out="$HOME/${2:?video SECONDS OUT}"; ensure_device
+    xcrun simctl --set "$sims" io "$udid" recordVideo --codec h264 --force "$out" >/dev/null 2>&1 & vp=$!
+    sleep "$secs"; kill -INT "$vp" 2>/dev/null; wait "$vp" 2>/dev/null || true
+    test -s "$out" || die "no video was written"; echo "$out" ;;
+  pair-grid)  # pair-grid: the Mac terminal's grid and the phone's, as text rows, and whether they match (read-only).
+    # Uses the pair's own scripts/ci/ios_grid_parity.py (the grid probe, cmux#70827); a base without it says so.
+    [[ -n "$pair" && -f "$root/pair.json" ]] || die "pair $pair is not up"
+    grep -q -- '"--dump"' "$src/scripts/ci/ios_grid_parity.py" 2>/dev/null \
+      || die "this pair's base ($(state_get base | cut -c1-12)) has no grid dump (scripts/ci/ios_grid_parity.py --dump, after cmux#70827)"
+    # The phone may be relaunched on the Mac's terminal with its grid probe on: with the host's session, as launch does.
+    signin_export
+    cd "$src" && python3 -I scripts/ci/ios_grid_parity.py --dump "$root/pair.json" ;;
+  pair-status)  # pair-status: one JSON line, up or not, since when, the Mac app's pid and the phone (read-only)
+    [[ -n "$pair" ]] || die "pair-status needs IOS_LIVE_PAIR"
+    python3 -I -c 'import json, os, sys, time
+root = sys.argv[1]
+def load(n):
+    try: return json.load(open(os.path.join(root, n)))
+    except Exception: return {}
+p, s, lease = load("pair.json"), load("state.json"), load("lease/owner.json")
+up = False
+if p:
+    try: os.kill(int(p["mac_pid"]), 0); up = True
+    except Exception: up = False
+held = lease if lease.get("until", 0) > time.time() else {}
+print(json.dumps({"pair": int(sys.argv[2]), "host": sys.argv[3], "up": up, "tag": s.get("tag"),
+    "base": (s.get("base") or "")[:12], "paired_at": p.get("paired_at"), "mac_pid": p.get("mac_pid"),
+    "mac_id": (p.get("mac_id") or "")[:8], "phone_bundle": s.get("bundle_id"), "udid": s.get("udid"),
+    "holder": held.get("owner"), "until": held.get("until"), "reserved_for": load("reserved.json").get("for"),
+    "now": int(time.time())}))' "$root" "$pair" "$(hostname -s)" ;;
+  pair-mac-shot)  # pair-mac-shot OUT.png: the pair's Mac app window (read-only)
+    [[ -n "$pair" && -f "$root/pair.json" ]] || die "pair $pair is not up"
+    out="${1:-$root/mac-shot.png}"; [[ "$out" == /* ]] || out="$PWD/$out"  # the app resolves --out from its own cwd
+    # The app's own capture (`cmux window screenshot`, over its control socket): no Screen Recording grant, and it works
+    # from a reach (ssh) session, where screencapture has no WindowServer ("could not create image from window",
+    # cmux10s-mac-mini, 2026-12-01). Private areas come back masked grey, as for any agent.
+    sock="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("socket",""))' "$root/pair.json")"
+    mac_app="$(state_get mac_app)"; rm -f "$out"
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin CMUX_NEXT_SOCKET_PATH="$sock" CMUX_QUIET=1 \
+      TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" "$mac_app/Contents/Resources/bin/cmux" window screenshot --out "$out" >/dev/null 2>&1 || true
+    if [[ ! -s "$out" ]]; then
+      pid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["mac_pid"])' "$root/pair.json")"
+      # Else the app's largest normal window (CGWindowList), else the whole screen (a GUI session's own shell).
+      wid="$(swift -e 'import CoreGraphics
+let pid = Int(CommandLine.arguments[1])!
+let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+func width(_ w: [String: Any]) -> Double { (w[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0 }
+let mine = all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
+print(mine.max { width($0) < width($1) }?[kCGWindowNumber as String] as? Int ?? 0)' "$pid" 2>/dev/null || echo 0)"
+      if [[ "$wid" =~ ^[1-9][0-9]*$ ]]; then screencapture -x -o -l "$wid" "$out"; else screencapture -x "$out"; fi
+    fi
+    [[ -s "$out" ]] || die "no Mac screenshot (the app's window screenshot and screencapture both failed)"
+    echo "$out" ;;
+
   measure-start)  # measure-start [MAX_PHONES] [MAC_COPIES] [SAMPLE_S] [--keep]: start measure-slots.py in the background; prints ID
     # How many warm phones this host holds by memory pressure (scripts/ios-live/measure-slots.py, at host.sh's own
     # commit). It runs in its own simulator set, so no slot's device is touched; one reach call cannot last the run,
