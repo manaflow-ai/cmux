@@ -172,6 +172,26 @@ in the app.",
         state: State::Works,
     },
     Verb {
+        id: "browser",
+        line: "Drive a browser on this machine: browser_repl_open, then browser_repl_eval runs \
+Playwright code on its page (browser_repl_list, browser_repl_close).",
+        cli: &[],
+        // The browser host's REPL tools (cmux-tui `cli/mcp/browser_tools.rs`, one per
+        // `browser.repl.*` operation of spec/browser-host-operations.json). The image's agent
+        // tools probe calls browser_repl_eval; without these rows every image roll failed it.
+        mcp: &[
+            "browser_repl_open",
+            "browser_repl_eval",
+            "browser_repl_close",
+            "browser_repl_reset",
+            "browser_repl_list",
+            "browser_repl_guide",
+        ],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
+    Verb {
         id: "apps",
         line: "Publish an app from this machine: `cmux app publish`, `versions`, `rollback`, `ls`.",
         cli: &["app publish", "app versions", "app rollback", "app ls"],
