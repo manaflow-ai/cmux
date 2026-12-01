@@ -24,8 +24,12 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
         /// A pause, resume or delete is on its way.
         public var isChanging: Bool { CloudMachineRules.statuses.changing.contains(self) }
 
-        /// Power actions wait until the current transition reaches its terminal state.
-        public func blocks(_ action: PowerAction) -> Bool { isChanging }
+        /// Pause and Resume wait until the current transition reaches its terminal state. Kill never waits: a delete
+        /// supersedes any pause or resume on its way, and sent again on a machine already `deleting` it is the retry of a
+        /// delete that stalled. Production 2026-12-01: a machine sat `starting` for 30 min and refused Kill the whole
+        /// time ("This machine is resuming. Try again once it is running."), and failed starts sat `deleting` 13 to 15 min
+        /// with no way to ask again (Leo: "normal cloud working is the gate to launch").
+        public func blocks(_ action: PowerAction) -> Bool { action != .kill && isChanging }
     }
 
     /// Pause, Resume and Kill Machine.
@@ -164,6 +168,7 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
     public var createdBy: String?
     /// The team that owns the machine (the cmux-next record's `team`); nil on a classic record.
     public var team: String?
+    public var environmentId: String?
     public var address: Address?
     public var size: Size?
     /// Server-declared provider operations; nil when the record carried none.
@@ -197,6 +202,9 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
     }
     /// Why the last pause, resume or resize failed; nil when it did not.
     public var lastChangeFailure: ChangeFailure?
+    /// A create the server still retries (the record's `pending_error`): its last provider error, `text` naming the
+    /// failed tries; nil once it binds or fails.
+    public var pendingError: ChangeFailure?
     /// The newest unresolved Pause, Resume or Kill sent from this app (``CloudMachineChanges``).
     public var pendingChange: Status?
     /// Local mutation identity; never read from a server record.
@@ -208,10 +216,11 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
 
     /// The crate's JSON names two fields as the classic record does.
     enum CodingKeys: String, CodingKey {
-        case id, provider, region, status, displayName, slug, kind, image, imageVersion, createdAt, createdBy, team, address, size
+        case id, provider, region, status, displayName, slug, kind, image, imageVersion, createdAt, createdBy, team, environmentId, address, size
         case declaredCapabilities = "capabilities"
         case pauseReason, idlePauseMinutes, idlePause, hourlyRateUsd, updatedAt, serverRevision, runningSince, evictAt, sizePick, disk
         case lastChangeFailure = "error"
+        case pendingError
         case pendingChange, pendingMutationID, failedMutationID, servesDesktop
     }
 

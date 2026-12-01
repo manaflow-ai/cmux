@@ -69,6 +69,13 @@ approval keys are unchanged, so a Mac keeps its approvals: it stores keys, not s
 - Devices: `deviceId` is a client-generated UUID persisted in Keychain;
   `kind` is `mac` or `phone`. A phone keeps one pair of ids (link, presence)
   per account and keeps them across sign-out (`verify/persistence.md`).
+- Model kind: optional `modelKind` on registration and device records says which
+  glyph to draw (`macbook`, `mac-mini`, `imac`, `mac-studio`, `mac-pro`, `iphone`,
+  `ipad`, or a future lowercase `word(-word)*` name, at most 32 characters).
+  It is separate from admission's `kind: mac|phone`. Omitted, null, or malformed strings
+  preserve the stored model; another non-string value is `400 bad_request`. Older rows
+  have a null model. Mac-only REST lists and signaling `hello`/`presence` expose
+  the model as optional `kind`; unknown or absent models keep the app's fallback.
 - Machine id (added 2026-10-21): each cmux build on a Mac is its own device
   (its own id in its own Application Support folder, its own identity key and
   paired phones), so a Mac running Stable and NIGHTLY, or a dev build, is on the
@@ -170,7 +177,7 @@ Worker was deployed before its database migration; the message names it), `membe
 | --- | --- |
 | `POST /v1/devices` | `{deviceId, kind, name, teamId, wgPublicKey?, machineId?, siblingDeviceIds?}` → `{device:{deviceId,ownerUserId,teamId,kind,name,wgPublicKey,machineId?,createdAt,updatedAt,lastSeenAt}}` (upsert; caller must be a team member; a deviceId owned by another user is `403 not_owner`). `machineId` (added 2026-10-21, "Machine id" above; every Mac list, `hello` and `presence` carries it, and omits the key for a Mac that has none) is a Mac's only: 32 lowercase hex digits, else `400`; omitted keeps the stored one. `siblingDeviceIds` (with `machineId`, at most 16 UUIDs) are the device ids of other cmux builds found on the same Mac (their `device-id` files): each that is a Mac of the caller with no machine id yet gets this one, so a deleted build's record is listed as that computer's; another owner's device, a phone or a Mac that reported its own machine id is never changed |
 | `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
-| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 4 s while its active team has no online Mac, else every 30 s) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
+| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
 | `GET /v1/teams/:teamId/prefs` | → `{color, emoji, transparent}` for the caller (per user per team; `transparent` added in 0.12.0, always `false` without an icon) |
 | `PUT /v1/teams/:teamId/prefs` | `{color?: "#RRGGBB", emoji?: string\|null, transparent?: boolean}`. `emoji` is the avatar glyph: `null` = automatic (team initial), `""` = none (color only), otherwise exactly one grapheme (letter, digit, symbol or emoji; not whitespace). `transparent` (0.12.0) draws that grapheme with no background; `true` needs one (`400` otherwise; `false` is always accepted), `color` stays stored as the fallback for clients that predate it, an `emoji` change to `null` or `""` turns it off, and a PUT that sets `color` without `transparent` (any older build) turns it off. Answers the stored `{color, emoji, transparent}` |
 | `POST /v1/teams` | `{name}` (1 to 64 characters, trimmed, no control characters; 3 a minute per user) → `{team:{id,name}}`: creates a Stack team with the caller as creator and first member, using the project's server key (Stack refuses client-side team creation), then grants the caller `team_admin` so the web team settings treat them as its admin. If that grant fails, the team is deleted again and the route answers `502 team_create_failed`. `503 team_creation_unavailable` when the Worker has no server key for the caller's project; `403`/`502 team_create_failed` when Stack refuses. New clients list, create, rename and delete teams through the web team API (`/api/teams`, docs/team-settings-and-invites.md); this route stays for older builds. |
@@ -184,7 +191,7 @@ Worker was deployed before its database migration; the message names it), `membe
 | `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through cmux's account deletion (`DELETE <cmux API>/api/account`, as the main cmux app) |
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -260,7 +267,10 @@ hub. The server selects
 subprotocol `cmux-mobile.v1` when offered (never the bearer entry). One socket per
 device: a newer connection closes the older with code 4000 `replaced` (no
 offline presence in between); a Mac re-registered into another team is
-closed with 4001 `moved`.
+closed with 4001 `moved`; a removed device with 4002 `removed`; a Mac socket
+not heard past `GONE_MS` with 4005 `silent` (reconnect: it is not a removal;
+hubs before 2026-11-29 sent 4002 `silent`, which hostd reads as a lost
+connection too).
 
 - server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below)
 - server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
@@ -305,6 +315,8 @@ closed with 4001 `moved`.
     relay because nothing it sent reached the peer otherwise; the peer
     joins too. Sent only to a peer whose `wg-init` / `wg-resp` carried
     `relay`.
+  - `tailnet-init` `{token, lanes?}`, `tailnet-resp` `{endpoints, lanes?}`
+    (added 2026-11-23): a Tailscale-only link ("Tailscale-only links" below).
   - `bye` `{reason}`
 - Relay frames (retired in API 0.9.0). Binary frames
   `[16 bytes sessionId][16 bytes to deviceId][wireguard datagram]` used to
@@ -523,6 +535,12 @@ is forwarded, and the service never answers it.
   keys whose echo took over 150 ms; `spikes`: the six slowest, each
   `[upS at the key, ack ms or -1 when the reply had not come, echo ms]`, so a
   periodic stall shows its period.
+- `outboxUs` (added 2026-11-27; absent when the phone wrote nothing): its
+  link's outbox wait since the last stat, in µs (n, p50, p95, p99, max): a
+  frame's time from entering the outbox to the flush that handed it to the
+  transport (`cmux-mobile-link/src/outbox_wait.rs`). `echo` slow with
+  `outboxUs` slow is the phone's own writer, not the network or the Mac.
+  Clamped to 600000000.
 - Bounded: every stat is under 768 bytes; ms values are clamped to 600000.
   It names no user, device, session or address.
 - `portmap` (optional, added 2026-11-24): `{"by":"pcp"|"nat-pmp"|"upnp"|"unknown","used":bool}`,
@@ -538,7 +556,7 @@ error fails every dial in flight) a frame over 2048 bytes, a malformed one, or
 one within 5 s of the socket's last (an `end` stat excepted). It writes one
 Workers Logs line, `{"event":"link_stat",...}`: the frame's fields checked
 against fixed words or clamped (`rtt` flattened to `rttN`, `rttP50`, `rttP95`,
-`rttMax`; `echo` and `ack` the same with `P99`; `spikes` at most six clamped
+`rttMax`; `echo`, `ack` and `outboxUs` the same with `P99`; `spikes` at most six clamped
 triples), plus `kind`, `ingressColo`, `country` and `continent` (where the
 socket's upgrade entered Cloudflare, `req.cf`) and `hubColo` (where the user's
 hub runs). No user or device id is logged. `scripts/cmux-next/link-stats.py`
@@ -578,6 +596,27 @@ hole punching alone ends on TURN.
   remembered per (gateway, local address), and a router that maps nothing
   is not asked again until either changes.
 - `CMUX_MOBILE_PORTMAP=0` in hostd's environment turns it off.
+
+### Peer relays (`peer_relay`, `peer-relay-v1`; RFD 0142 T-d, added 2026-11-30, off by default)
+
+A machine of the user's own (a Cloud VM, a Mac with a mapped port) can relay
+for that user's other devices with the same frame and sealing as the PoP
+relay; it carries only sealed datagrams it cannot open.
+
+- A Mac socket offers itself with `{"type":"peer_relay","url":"https://..."}`
+  (an https URL of at most 512 characters); `"url":""` withdraws it. Anything
+  else, or the frame from a phone, is answered `bad_request`.
+- The hub holds the offer on that socket, so it goes when the socket does,
+  and puts it in the Mac's `presence` and `hello` entry as
+  `peerRelay: {deviceId, userId, url, atMs}`. The hub is the user's own, so
+  only that user's devices hear it.
+- A device keeps the latest offer per Mac (`peer_relay::PeerRelayBook`):
+  only from an online Mac, and only an offer naming that Mac itself. A dial
+  uses a peer only when it is clearly nearer both ends than the PoP
+  (`peer_relay::choose`), and only while `CMUX_MOBILE_PEER_RELAY=1`.
+- Backward compatible both ways: an older device ignores `peerRelay`; an
+  older Worker refuses the frame (`unknown frame type`), which the client
+  swallows and stops sending on that socket.
 
 ## WebSocket relay (API 0.17.0)
 
@@ -796,6 +835,16 @@ split wins.
   `netcheck=<region>:<ms>,...` to its signal socket's URL (and may add it to
   a relay join). Entries that fail to parse are dropped. The hub keeps the
   value with the socket and never stores it.
+- **The Rust client (added 2026-11-25, off by default, no version change):**
+  `cmux-mobile-link` (`src/netcheck.rs`) measures every region in the
+  background after its signal socket connects (3 pings each, 3 s per region,
+  cached 30 min per service, build space and network, measured again on a
+  roam), and reports the cached value on its next signal socket and on every
+  relay join. It never waits on a measurement, so a join is no slower. It is
+  off unless `CMUX_MOBILE_NETCHECK=1`. On the wire this is only the optional
+  query parameter above: a Worker before netcheck reads only `deviceId` and
+  ignores it, and a client without it gets the geolocation estimate, so old
+  and new clients and Workers mix in both directions.
 - **Prewarm (added 2026-11-24, server-only, no version change):** when the
   hub forwards a session's first `wg-init`, it creates the session's relay
   object (the same name the relay route uses) without waiting for it, placed
@@ -1213,6 +1262,33 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   JSON never starts with `0x00`, and the lengths say where the envelope ends
   among the frames and bound its inflate (hostd `link_deflate.rs`, phone
   `DeflatedMessage.swift`). An older Mac ignores the argument and sends text.
+
+  **acpmux compression (`zstd-stream-v1`, added 2026-11-24, backward compatible).**
+  A phone that also sends `"compressions":"zstd-stream-v1,deflate"` (a JSON array
+  of names reads the same) gets every message from a Mac that lists
+  `zstd-stream-v1` (Capabilities), any size, through one zstd stream kept for
+  the channel's life: level 3, a 1 MiB window (window log 20), no checksum, no
+  dictionary, flushed after each message. Each message is one envelope:
+  `0x01`, the text length (u32 big-endian), the zstd length (u32 big-endian),
+  then the flushed zstd bytes. JSON never starts with `0x01`. The envelopes
+  decode only in order, each after every earlier one on the channel; the
+  phone's decoder refuses a window over 1 MiB, a text over 64 MiB and any
+  envelope that does not decode to exactly its text length, and a refusal
+  loses the context, so the phone closes the channel and opens a new one
+  (hostd `link_zstd.rs`, codec cmux-mobile-link `zstd_stream.rs`, phone
+  cmux-mobile-link-ffi `ZstdStreamDecoder`). A Mac before it reads only
+  `compression` and sends deflate envelopes or text; a phone that sends no
+  `compressions` gets those as before. Chat events are mostly under deflate's
+  16 KiB floor and crossed as text; through the stream they cost about 15 % of
+  their raw bytes (real acpmux session events, 2026-11-24).
+
+  Keeping context across messages is WebSocket permessage-deflate's context
+  takeover: a message that repeats something sent earlier on the channel comes
+  out smaller, so its size can hint that it repeats earlier content. Only the
+  link's endpoints see the plaintext; an observer of the WireGuard tunnel sees
+  encrypted datagram sizes, which deflate already made content-dependent per
+  message, and the phone never sends attacker-chosen text into the Mac's
+  stream (it compresses only the Mac's messages to the phone). See SECURITY.md.
   The phone watches its chats in pages: `_acpmux/watch {limit: 100}` is the
   newest page, and the phone is ready with it; the rest comes from
   `_acpmux/sessions {limit, cursor}` after (`AcpmuxHub+SessionPages.swift`).
@@ -1600,6 +1676,17 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   the chosen probe's round trip) and `last_total_ms` (the newest sample's total) and without
   `phone` (2026-11-23). A phone that wants it (the DEBUG paint-latency overlay) reads one
   line after its report, for at most 2 s; one that does not closes, and the answer is dropped.
+- `try-pr` (`try-pr-v1`, 2026-11-23): cmux Dev's Try a pull request picker (Settings >
+  Developer, DEBUG builds). hostd (`try_pr.rs`) runs `cmux-next-ios/scripts/try.sh` from a
+  checkout on the Mac, found at `$CMUX_MOBILE_TRY_SH` or `~/.config/cmux/try.sh`, through the
+  person's login shell; with neither the capability is not listed. Arguments: `{"op":"list"}`
+  answers one frame, `try.sh list`'s JSON (`{"schema":"cmux.ios-try.list.v1","prs":[{"number",
+  "title", "author", "head", "updated_at", "draft", "build": "ahead"|"building"|"failed"|"cached"|"none"}],
+  "error"?}`); `{"op":"install","pr":"N"}` runs `try.sh N` (or joins the run for N; `busy` while
+  another PR installs), sends `{"line"}` frames as it prints and `{"done":true,"pr","exit"}`.
+  Installing replaces cmux Dev on the phones attached to the Mac, so the channel usually ends
+  with the app; the install runs on, and `{"op":"status"}` answers `{"run":{"pr","started_ms",
+  "lines","exit"?}|null}`, the last one. Phones only.
 - `tabs` (`tab-snapshots-v1`, 2026-11-22): the tab overview's cards for every tab of this
   Mac (title, kind, favicon, thumbnail or terminal screen text), with deltas and
   content-addressed blobs. No open args; machines need the View grant. Both ways the
@@ -1761,6 +1848,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `removal-v1` | hostd `version` | After its owner removes it (signaling 4002 `removed`) the Mac stays off until iPhone connections are allowed again on the Mac; without it the Mac may add itself back. |
 | `file-preview-v1` | hostd `version` | `file-preview` sends a size metadata frame before the file bytes, so the phone can check free storage first. |
 | `localhost-forward-v1` | hostd `version` | (2026-10-30) The host serves `localhost`: a phone browser tab reaches a port on the Mac's loopback. |
+| `localhost-hosts-v1` | hostd `version` | (2026-11-24) The host also forwards a phone browser tab to a private, tailnet or loopback host named by the phone; public and link-local addresses are refused. |
 | `cloud-directory-v1` | hostd `version` | (2026-11-01) The host lists the owner's authenticated Cloud machines through the Mac carrier (`cloud-directory`). |
 | `cloud-acpmux-v1` | hostd `version` | (2026-11-01) The host drives an owned Cloud machine's agents through the Mac carrier (`cloud-acpmux`). |
 | `needs-you-v1` | hostd `version` | The host serves `needs-you`: the Mac app's own open Feed requests. |
@@ -1771,11 +1859,14 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `phone-page-v1` | hostd `version` | (2026-11-24) The host routes agents' `browser.page.*` calls to a tab the phone shows itself (`phone-page`, the phone opens it; RFD 0089). |
 | `mailbox-send-v1` | hostd `version` | (2026-11-24) The Mac's mailbox takes `send` (a chat message) and `compose` (a queue action) items, held up to 24 hours and applied once, in each phone's order: a phone routes a send to the mailbox only to a Mac that listed it on its last link. |
 | `bundle-v1` | hostd `version` | (2026-11-24) The host serves `bundle`: an attachment upload (`put`) or file open (`get`) as sealed content-defined chunks, so a file the far end already holds costs one round trip and its manifest. |
+| `zstd-stream-v1` | hostd `version` | (2026-11-24) An `acpmux` channel opened with `args.compressions` listing `zstd-stream-v1` carries every message through one zstd stream kept for the channel's life (`0x01` envelopes, PROTOCOL.md "acpmux compression"). |
+| `api-describe-v1` | hostd `version` | (2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api). |
 | `browser-stream-v1` | hostd `version` | The host streams browser tabs (`browser`); listed only when the Mac has a browser host. |
 | `browser-video-track-v1` | hostd `version` | With `browser-stream-v1`: `browser {"video":"track"}` carries the page's video on the media lane (WebRTC, and WireGuard since 2026-10-14). |
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
+| `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
 | `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: on Open on iPhone, the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |
 | `cloud-mobile-chat-v1` | cmux-tui daemon | On a `cloud-acpmux` carrier hostd requires the Cloud daemon's `identify` to list it before declaring it (phone prompt restrictions). |
 | `conversation-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: conversation tabs read as `conversation` with their record, not `browser`. |
@@ -1938,8 +2029,9 @@ Mac closed the first Mac's link).
 
 ## Transport switch
 
-The app exposes Settings → Connection → Transport: "WireGuard (recommended)"
-or "WebRTC only" (2026-10-19). Both produce the same `Link`; switching tears
+The app exposes Settings → Connection → Transport: "WireGuard (recommended)",
+"WebRTC only" (2026-10-19) or "Tailscale only" (2026-11-23, "Tailscale-only
+links"). Both produce the same `Link`; switching tears
 the link down and redials. WireGuard is the default for an install with no
 saved choice (it was WebRTC); a saved choice stays. With WireGuard the link
 rides the tunnel and browser video a WebRTC media session beside it ("Media
@@ -1974,6 +2066,37 @@ The phone's link line names the path: "WireGuard direct", "WireGuard relay
 (TURN)", "WireGuard relay (TURN over TLS)", "WireGuard relay (cmux, HTTPS)"
 (and the same for WebRTC's TURN). cmux-mobile-host reports the path as
 `direct`, `turn`, `turn-tls`, `hop`, `https-relay` or `none` (`phone_up`, `phone_path`).
+
+## Tailscale-only links (`tailnet`, `tailnet-v1`; added 2026-11-23, backward compatible)
+
+Settings → Transport → **Tailscale only**: the phone reaches its Macs at their
+tailnet addresses through the Tailscale app's VPN, and cmux's own WireGuard, STUN,
+TURN and ICE never run. The link frames, `auth` and every service are unchanged;
+only the byte stream underneath is plain TCP.
+
+- phone → Mac `tailnet-init {token, lanes?}`: `token` is 32 random bytes as 64
+  hex characters, one per session. The phone refuses to dial (error
+  `tailscale_off_phone`) when it has no tailnet address itself.
+- The Mac (hostd, `cmux-mobile-link` `dial/tailnet.rs`) admits it like any dial,
+  binds a TCP listener on port 0 of each of its tailnet addresses
+  (100.64.0.0/10 first, then fd7a:115c:a1e0::/48, at most 8) and answers
+  `tailnet-resp {endpoints:["ip:port"], lanes?}`. With no tailnet address it
+  answers `bye {reason:"transport: tailscale_off_mac"}`.
+- The phone connects to the endpoints in order, 150 ms apart (6 s each), and
+  writes the hello `"CMXTN1" | u8 lane | token` (39 bytes); lane 0 is the main
+  stream, lane 1 the input lane ("Lanes", when both listed `input`). The Mac
+  answers one byte `0x01` and the connection carries the link. A connection from
+  outside the tailnet, with another token, or silent for 5 s is closed; 16 bad
+  ones close the listener. The listener lives at most 30 s for the main stream,
+  then 10 s for the lane.
+- No media lane and no media session: browser video rides its reliable channel.
+  Pings are link frames (no liveness datagrams). The path is `direct`;
+  `link_stat` and `phone_up` name the transport `tailnet`.
+- Errors the app shows: `tailscale_off_phone`, `tailscale_off_mac`,
+  `tailscale_unreachable` (no endpoint answered), `tailscale_no_answer` (no
+  `tailnet-resp` within the answer timeout: an older Mac ignores the kind) and
+  `bad_request: unknown payload kind` from an older Worker. With Settings →
+  Transport → Fall back to WireGuard on, any of these dials WireGuard instead.
 
 ## Corporate networks
 
@@ -2254,6 +2377,48 @@ Compatibility: a daemon without the capability gets no
 history); a Mac app whose lane refuses the field gets the same attach without
 it; a phone that does not declare the capability keeps getting whole
 `resized` replays.
+
+## Hidden terminals stream nothing (phone; added 2026-11-14)
+
+Leo, 2026-11-14: "surely we don't need to stream the f***ing thing". A
+terminal page nobody looks at receives no output. The phone keeps up to 4
+warm pages (their Ghostty grids and last frames) as a cache, not as live
+streams. No wire change: the phone closes and reopens its own attach channel.
+
+- **When (phone, `terminal_stream_plan` in cmux-mobile-link-ffi,
+  `TerminalStreamGate`).** A page on screen and taking input in the
+  foreground app streams. Off screen (another tab, the tab grid, the
+  workspace list, mid-swipe) it streams for 3 s, then stops: a tab flip, a
+  peek at the grid or a swipe across tabs comes back inside it and finds the
+  page live. On screen when the app goes to the background it streams for
+  45 s (an app switch or a lock inside it changes nothing). The size claim
+  does not wait: it is released when the app leaves, so the Mac pane goes
+  back to its own size while the stream stays. Off screen and in the background: the 3 s from when it
+  left the screen.
+- **Stop (phone, `DaemonTerminalSession.setStreaming(false)`).** As a
+  session stop does: a claimed size is released (`release-surface-size`, at
+  most 2 s) before the attach channel closes, so the daemon never reads it as
+  a dropped link. The page keeps its grid and last frame and says nothing
+  (no "Reattaching…"); its grid card reads the Mac's screen (`read-screen`)
+  while the grid shows, as for a tab not started. A link that comes back
+  while stopped does not reattach it. Output with nobody watching costs the
+  phone 0 bytes. The terminal's Feed events and notifications ride other
+  channels and are unaffected.
+- **Shown again (phone, `setStreaming(true)`).** One attach, as a reattach
+  after a dropped link: sized when the page claims, the latest screen first
+  with the history the reader already had (`replay_history_rows`), the
+  mirror reset and replayed under the page's frozen last frame, and the
+  reader's place put back (`TerminalScrollRestore`). The daemon has no
+  "nothing changed since" answer for a bytes attach, so a quiet terminal is
+  replayed too (one screen); a release and a reclaim change the grid
+  generation anyway whenever the Mac shows the terminal at another size.
+
+| Path | Output stream |
+| --- | --- |
+| Tab flip, grid peek, swipe across tabs (< 3 s) | stays open: no attach, no replay |
+| Another tab, the grid or the workspace list for 3 s or more | closed; one attach and one replay when shown |
+| App in the background, the page on screen | open 45 s, then closed |
+| Tab cooled out of the warm set of 4 | session stopped (as before) |
 
 ## Push notifications (API 0.13.0)
 
@@ -2590,6 +2755,31 @@ Mac keeps the reply mailbox above as it is.
   Items not acked are sent again on the next socket.
 - `GET /v1/devices/:macId/mailbox/:id` adds `seq` and `expiresAt` for an item
   that has them; `expired` is reported once `expiresAt` passed unsettled.
+
+**Withdraw (Stop; `mailbox-withdraw-v1` in `/v1/health`, API 0.20.0).**
+
+- `DELETE /v1/devices/:macId/mailbox/:id?from=<phoneId>` takes back one held
+  item before the Mac has it. `from` must be the caller's own phone and the
+  phone that posted the item (`403 not_owner` otherwise; `404` for no such
+  item).
+- An item no Mac socket was sent: its blob is dropped, it is never delivered,
+  and the answer is `200 {state:"withdrawn"}`; a repeat answers the same, and
+  `GET` reports `withdrawn`. Its `seq` stays used: the Mac already allows the
+  gap.
+- An item already sent on a Mac socket (acked or not), applied or rejected:
+  `409 already_delivered`. The Mac has it or may have it; its outcome comes
+  from `GET` as before.
+
+**Limits per plan (API 0.20.0).** The Worker reads the bounds of held items
+(longer than 600 s) from one table keyed by the account's plan, the
+`MAILBOX_PLAN_LIMITS` setting (JSON: `{"<plan>": {holdMaxSec, holdItems,
+holdBytes, perDay}}`, each field optional). Absent, unreadable, or a plan not
+listed: the free limits, which every signed-in account gets: a hold up to
+86400 s, 64 items and 524288 sealed characters per (Mac, phone), 500 held
+posts a UTC day per account. `holdMaxSec` is capped at 86400 (the Mac refuses
+longer); a longer `hold` is cut to the plan's and `expiresAt` says so. Past
+the daily count: `429 rate_limited`. Clients never branch on a plan. Until the
+Worker learns an account's plan, every account is `free`.
 
 **Mac (hostd).**
 
