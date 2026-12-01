@@ -1,3 +1,4 @@
+import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextCodeRouter
 import CmuxNextSettings
@@ -5,8 +6,7 @@ import Foundation
 
 /// Accounts actions. Every entrypoint (palette, CLI `cmux accounts …`,
 /// Settings > Accounts buttons) acts through the one `AccountsModel`.
-/// Secrets never travel through an action: a provider that needs a pasted
-/// key opens Settings > Accounts at its paste field.
+/// Secrets never travel through an action: a provider that needs a pasted key opens Settings > Accounts at its paste field.
 enum AccountsHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
