@@ -270,7 +270,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod verdict_tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
