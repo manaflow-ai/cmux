@@ -28,7 +28,7 @@ starts, no signal goes to one). So this proves the script's own logic (the model
 forms), NOT the app, NOT what a Mac's keys do, NOT what LaunchServices does, and NOT that the system's sampler can
 read the app or what its real report has.
 Run: python3 -I scripts/measure/tests/held-new-tab.test.py"""
-import argparse, contextlib, importlib.util, io, itertools, json, os, select, shutil, signal, subprocess, sys, tarfile, tempfile
+import argparse, contextlib, importlib.util, io, itertools, json, os, shutil, signal, subprocess, sys, tarfile, tempfile
 import unittest
 from unittest import mock
 
@@ -439,11 +439,11 @@ class Sampler:
 
 
 def first_line(world):
-    """`select.select` for `take()`: the sampler's first line is there to read at once. With the fault
-    `sampler_says_nothing` no line comes in the wait. The fake app keeps the wait's bound."""
-    def wait(readers, writers, others, timeout=None):
+    """`_readable` for `take()` (its poll() wait, #41473): the sampler's first line is there to read at once. With the
+    fault `sampler_says_nothing` no line comes in the wait. The fake app keeps the wait's bound."""
+    def wait(readers, timeout=None):
         world.first_line_bound = timeout
-        return ([] if world.faults.get("sampler_says_nothing") else list(readers)), [], []
+        return [] if world.faults.get("sampler_says_nothing") else list(readers)
     return wait
 
 
@@ -556,7 +556,7 @@ class Case(unittest.TestCase):
                 stack.enter_context(mock.patch.object(M, name, fake))
             # No signal goes to a process: the fake app keeps each kill of a process group.
             stack.enter_context(mock.patch.object(M.os, "killpg", lambda group, sent: world.kills.append((group, sent))))
-            stack.enter_context(mock.patch.object(select, "select", first_line(world)))
+            stack.enter_context(mock.patch.object(M, "_readable", first_line(world)))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             yield
 

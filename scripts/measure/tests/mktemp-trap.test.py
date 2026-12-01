@@ -34,10 +34,24 @@ TRAP = re.compile(r"(^|[;&{(]|then|do)\s*trap\s+\S.*\bEXIT\b|\bgit_fixture_trap_
 EXEC = re.compile(r"^\s*(\w+=\S+\s+)*exec\s+[^\s<>&0-9-]")
 
 
+# `<<WORD` / `<<-'WORD'`, not a here-string (`<<<`).
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+
+
 def code_lines(text):
+    """The lines bash runs as this script: no comment, and no heredoc body (a wrapper the script writes out, with
+    its own `exec`, is another program; cloud-api-idle-spawns.sh's gh wrapper)."""
+    ending = None
     for number, line in enumerate(text.splitlines(), 1):
+        if ending is not None:
+            if line.strip() == ending:
+                ending = None
+            continue
         if not line.lstrip().startswith("#"):
             yield number, line
+            start = HEREDOC.search(line)
+            if start:
+                ending = start.group(2)
 
 
 def violations(name, text):
@@ -61,6 +75,8 @@ FIXTURES = {
     "ok": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT INT TERM\npython3 x.py\n', 0),
     "ok-no-mktemp": ("echo hi\nexec python3 x.py\n", 0),
     "ok-comment": ("# mktemp -d is described here\necho hi\n", 0),
+    "ok-exec-in-heredoc": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\ncat >w <<WRAP\nexec python3 x.py\nWRAP\n', 0),
+    "heredoc-then-exec": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\ncat >w <<\'WRAP\'\nexec a\nWRAP\nexec python3 x.py\n', 1),
 }
 
 

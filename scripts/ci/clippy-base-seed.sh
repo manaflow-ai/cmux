@@ -130,7 +130,8 @@ restore() {
   # falls back to copying every byte when that fails across filesystems. From $TMPDIR the 77,774-file delta was copied,
   # 54 s and 52 s of the 273 s and 194 s restores (compile jobs 142203384937, 142203935658, 2026-11-30).
   local beside
-  beside="$(dirname -- "$(realpath -m -- "$target")")"
+  # The mkdir above made $target, so plain realpath resolves it; GNU realpath -m is not on a Mac (gnu-only-realpath.test.sh).
+  beside="$(dirname -- "$(realpath -- "$target")")"
   sweep_stale_overlays "$beside"
   overlay="$(mktemp -d "$beside/.clippy-seed-ws.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/clippy-seed-ws.XXXXXX")" || return 0
   stamp="$overlay.stamp"
