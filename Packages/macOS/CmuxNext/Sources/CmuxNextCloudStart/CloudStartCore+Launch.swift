@@ -48,6 +48,14 @@ extension CloudStartCore {
         return call("cloud_launch_create_params", asked, as: Reply.self).map { ($0.op, $0.args, $0.options) }
     }
 
+    /// The op to ask instead when `op` was refused as unknown (`cloud.machine.place` on an older catalog, Cloud app
+    /// server or API: `cloud.machine.create`, same args and key); nil for any other refusal or when the FFI does not answer.
+    public func fallbackOp(for op: String, code: String, message: String) -> String? {
+        struct Request: Encodable { var op, code, message: String }
+        struct Reply: Decodable { var op: String? }
+        return call("cloud_launch_fallback_op", Request(op: op, code: code, message: message), as: Reply.self)?.op
+    }
+
     /// The pause before same-key call `attempt` after the approval: 250 ms, 500 ms, then 1 s.
     public func launchBackoff(_ attempt: Int) -> Duration {
         struct Request: Encodable { var attempt: Int }

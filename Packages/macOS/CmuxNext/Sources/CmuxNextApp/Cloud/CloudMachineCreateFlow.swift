@@ -112,9 +112,21 @@ struct CloudMachineCreateFlow {
         guard let (op, args, options) = CloudStartCore().createParams(name: machine.name, environment: environment, cpu: sized.cpu, memoryMb: sized.memoryMb,
                                                                        diskMb: sized.diskMb, request: request) else { throw Self.rulesUnavailable }
         try await validateOptions(options)
-        let answer = try await approvalLoop(op, args: args, key: key ?? newKey(), confirmed: true,
-                                            approved: key == nil ? nil : approved, onApproved: onApproved,
-                                            answering: key == nil ? nil : answering, onAnswering: onAnswering) { _ in true }
+        let earlier = key != nil, key = key ?? newKey() // an earlier attempt's approval only rides its own key
+        let attempt = { [self] (op: String) async throws -> JSONValue in
+            try await approvalLoop(op, args: args, key: key, confirmed: true,
+                                   approved: earlier ? approved : nil, onApproved: onApproved,
+                                   answering: earlier ? answering : nil, onAnswering: onAnswering) { _ in true }
+        }
+        let answer: JSONValue
+        do {
+            answer = try await attempt(op)
+        } catch let failure as CloudAppOpFailure {
+            // An older catalog, Cloud app server or API has no `cloud.machine.place`: nothing ran, so the
+            // same args and key go as `cloud.machine.create` (cmux-cloud-start-core `fallback_op`).
+            guard let fallback = CloudStartCore().fallbackOp(for: op, code: failure.code, message: failure.message) else { throw failure }
+            answer = try await attempt(fallback)
+        }
         if let room = CloudMachineCap.madeRoom(answer) { madeRoom(room) }
         answered(answer); return answer["machine"] ?? answer
     }
