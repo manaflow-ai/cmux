@@ -398,7 +398,8 @@ impl Artifacts {
     /// schema before treating one as a missing blob-reference capability.
     async fn legacy_create_schema(&self, token: &str) -> bool {
         let Ok(url) = self.url("/openapi.json", &[]) else { return false };
-        let Ok(spec) = self.json(token, "artifact schema", |http| http.get(url.clone())).await else {
+        let Ok(spec) = self.json(token, "artifact schema", |http| http.get(url.clone())).await
+        else {
             return false;
         };
         let file = spec.pointer("/components/schemas/ArtifactFile");
@@ -473,7 +474,9 @@ impl Artifacts {
         let mut first_conflict = true;
         loop {
             let body = json!({"title": title, "kind": kind, "files": body_files, "trailers": trailers, "expectedHeadSha": head});
-            match self.json(token, "artifact save", |http| http.post(create_url.clone()).json(&body)).await
+            match self
+                .json(token, "artifact save", |http| http.post(create_url.clone()).json(&body))
+                .await
             {
                 Ok(v) => {
                     created = Some(v);
