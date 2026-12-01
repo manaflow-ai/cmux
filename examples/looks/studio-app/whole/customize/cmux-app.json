@@ -6,7 +6,7 @@
     "en": "Thread workspace"
   },
   "version": "1.0.0",
-  "description": "Project rows beside a centered chat.",
+  "description": "Project and thread rows beside a 736-point chat column, with settlement, editor and project actions, attachments and a searchable model picker.",
   "engines": {
     "cmux": "^2.0"
   },
@@ -22,8 +22,7 @@
       "title": "Project picker",
       "symbol": "folder",
       "options": {
-        "defaultRegion": "top",
-        "showsTitle": false
+        "defaultRegion": "top"
       }
     },
     "cmux.session.info.section/1": {

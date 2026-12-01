@@ -6,7 +6,6 @@ import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextTerminal
 import CmuxNextFocus
-import CmuxNextPopups
 /// The one key dispatcher (plans/cmux-next/keybindings.md section 4,
 /// focus.md section 5). It decides every key-down of every cmux window in
 /// `CmuxApplication.sendEvent` (``interceptKeyDown(_:in:heldBefore:)``), before any
@@ -320,22 +319,27 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     /// binding table decides, with the popup's own context (a browser page,
     /// its omnibar while editing; no main-window focus), and the popup takes
     /// the keys that act on it. A close action (Cmd-W) closes the popup,
-    /// never the opener's tab; the popup runs Cmd-L, Back, Forward, Reload
-    /// (``BrowserPopupWindow/perform(command:)``; a sign-in window too). Other
-    /// keys (Opt-Cmd-F: Search All Windows) go on as before.
+    /// never the opener's tab; Focus Location Bar / Focus Address Bar
+    /// (Cmd-L) reach the popup's omnibar, never the opener's. Other keys
+    /// (Opt-Cmd-F: Search All Windows) go on as before.
     private func routesPopupKey(_ event: NSEvent, in window: NSWindow?) -> Bool {
-        guard let services, let popup = services.popups.window(containing: window) ?? BrowserPopupWindow.containing(window),
-              Self.isChord(event.modifierFlags) else { return false }
+        guard let services, let popup = services.popups.window(containing: window), Self.isChord(event.modifierFlags) else { return false }
         var bits = registry.context.subtracting(ActionContext.focusBits).union(.browserFocused)
         if popup.addressBar.isEditing { bits.insert(.omnibarFocused) }
         var context = KeyContext(bits: bits)
         context[KeyContext.windowKind] = .string(KeyContext.WindowKindValue.browserPopup)
         guard let winner = resolve(event, context: context) else { return false }
-        if WindowKeyTable.isClose(winner.command), services.popups.window(containing: window) != nil {
+        if WindowKeyTable.isClose(winner.command) {
             services.popups.close(popup.page)
             return true
         }
-        return popup.perform(command: winner.command.rawValue)
+        switch winner.command {
+        case "focusLocation", "focusBrowserAddressBar":
+            popup.focusAddressBar()
+            return true
+        default:
+            return false
+        }
     }
 
     /// Printable keys typed before a page could take them, and the page

@@ -131,7 +131,7 @@ pub fn fit(size: Size, cap: Option<i64>) -> Size {
 }
 
 /// The quality presets a viewer picks (`ScreenQuality`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Quality {
     Auto,

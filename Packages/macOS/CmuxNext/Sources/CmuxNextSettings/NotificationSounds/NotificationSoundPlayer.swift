@@ -17,32 +17,21 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
     private var maxSeconds: Double = 0
     private let clock: any Clock<Duration>
     private let load: Loader
-    private let alertSound: @MainActor () -> String?
 
     /// - Parameters:
     ///   - clock: The stop deadlines' clock; tests pass their own.
     ///   - load: Makes a sound; `NSSound` by default.
-    ///   - alertSound: The file of the person's alert sound, which `"default"` plays when no banner
-    ///     carries it; nil falls back to `NSSound.beep()`.
-    public init(clock: any Clock<Duration> = ContinuousClock(),
-                load: @escaping Loader = NotificationSoundPlayer.nsSound,
-                alertSound: @escaping @MainActor () -> String? = NotificationSoundPlayer.systemAlertSound) {
+    public init(clock: any Clock<Duration> = ContinuousClock(), load: @escaping Loader = NotificationSoundPlayer.nsSound) {
         self.clock = clock
-        self.alertSound = alertSound
         self.load = load
     }
 
     public func play(_ name: String, volume: Double, banner: Bool) {
         guard name != "none", !name.isEmpty else { return }
-        guard name == "default" else { return start(name, volume: volume) }
-        // A banner carries its own sound; without one the person's alert sound plays here, at
-        // `notifications.sounds.volume` like every other sound (#66101), or the beep stands in.
-        guard !banner else { return }
-        guard let alert = alertSound() else { return NSSound.beep() }
-        start(alert, volume: volume)
-    }
-
-    private func start(_ name: String, volume: Double) {
+        guard name != "default" else {
+            if !banner { NSSound.beep() }
+            return
+        }
         guard let sound = sound(named: name) else { return }
         sound.stop()
         sound.volume = Float(min(max(volume, 0), 1))
@@ -55,15 +44,6 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
         stops[name] = timer
         timer.schedule(after: .milliseconds(Int((maxSeconds * 1_000).rounded()))) { @MainActor [weak self] in
             self?.sounds[name]?.stop()
-        }
-    }
-
-    /// A sound still playing (or kept for its next play) follows the new master volume at once, keeping
-    /// its own share of it (https://github.com/manaflow-ai/cmux/issues/66101).
-    public func retune(from old: Double, to new: Double) {
-        for sound in sounds.values {
-            let share = old > 0 ? Double(sound.volume) / old : 1
-            sound.volume = Float(min(max(share * new, 0), 1))
         }
     }
 
@@ -81,12 +61,6 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
         let sound = load(name, files[name])
         if let sound { sounds[name] = sound }
         return sound
-    }
-
-    /// The person's alert sound file (System Settings > Sound > Alert sound), nil when they never
-    /// picked one.
-    public static func systemAlertSound() -> String? {
-        UserDefaults.standard.string(forKey: "com.apple.sound.beep.sound").flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The app's loader: a kept file or a path by reference (NSSound reads the file when it plays);

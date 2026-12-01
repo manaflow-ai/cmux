@@ -158,7 +158,6 @@ extension PageWebView {
     /// renderer); WebKit loads the document, which starts a new web content process (a `reload()`
     /// does nothing for a view whose process ended before its document committed: it has no URL).
     public func reloadAfterCrashes() {
-        if reloadCause == nil { reloadCause = .crashRetry }
         crashReloads = PageCrashReloads()
         holdsCrash = false
         guard chromiumSession == nil else { return reloadPage() }

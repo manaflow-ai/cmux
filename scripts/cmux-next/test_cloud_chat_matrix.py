@@ -150,18 +150,6 @@ class FixtureTests(unittest.TestCase):
                                            "didn't start: a machine named x may already exist."))
         self.assertFalse(matrix.list_unread("claude on x waits for your one-time OK to copy your Claude login"))
 
-    def test_a_failed_starts_machines_by_title_are_all_kept_for_the_sweep_agent_first(self):
-        # A chat's work machine has its agent machine's title and is made after it: the first row alone
-        # left the agent machine running whenever the work machine was listed first.
-        rows = [{"title": "other", "machine_id": "vm-x"},
-                {"title": "t", "machine_id": "vm-work", "createdAt": 1_800_000_100.0},
-                {"title": "t", "machine_id": "vm-agent", "createdAt": "2027-01-15T08:00:00Z"},
-                {"title": "t", "machine_id": "vm-undated"},
-                {"title": "t"}]
-        self.assertEqual([row["machine_id"] for row in matrix.titled_rows(rows, "t")],
-                         ["vm-agent", "vm-work", "vm-undated"])
-        self.assertEqual(matrix.titled_rows(None, "t"), [])
-
     def test_verdict_and_grid(self):
         cell = {"workspace": "secrets", "agent": "claude", "start_exit": 0, "hash_match": True,
                 "reply": {"form_ok": True, "word_ok": True, "canary_in_reply": False, "text": "MATRIX_OK"},
@@ -244,8 +232,7 @@ class GrantTests(unittest.TestCase):
             matrix.parse_args(["--cli", "/bin/true", "--out", "/tmp/x", "--cache-claude-login"])
         with patch.dict("os.environ", {"CLAUDE_CODE_OAUTH_TOKEN": "not-a-login"}), self.assertRaises(SystemExit):
             matrix.parse_args([*self.APP, "--cache-claude-login"])
-        with patch.dict("os.environ", {"CLAUDE_CODE_OAUTH_TOKEN": token}), \
-                patch.object(matrix.claude_login_cache, "probe", return_value=("ok", "HTTP 200")):
+        with patch.dict("os.environ", {"CLAUDE_CODE_OAUTH_TOKEN": token}):
             m = matrix.Matrix(matrix.parse_args([*self.APP, "--grant-claude-login", "--cache-claude-login",
                                                  "--login", "pass"]))
         # No CLI call inherits the token; it goes to `cloud secret set` on stdin only.

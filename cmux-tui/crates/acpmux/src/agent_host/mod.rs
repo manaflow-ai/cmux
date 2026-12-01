@@ -29,14 +29,14 @@ pub mod host {
 #[cfg(unix)]
 pub mod custody;
 pub mod link;
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod persisted_format_tests;
 #[cfg(unix)]
 pub(crate) mod proc_table;
 pub mod program_wait;
 #[cfg(unix)]
 pub(crate) mod record_watch;
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod record_write_tests;
 pub(crate) mod scope;
 pub(crate) mod scope_kill;
@@ -258,15 +258,15 @@ pub struct SpawnSpec {
     /// before its CODEX_PATH picks the binary, whatever that binary is named.
     #[serde(default)]
     pub codex_bridge: bool,
-    /// The daemon's effective prompt suggestion setting for this Codex start. A host has
-    /// its own environment and may not see the settings file selected by the daemon.
-    #[serde(default)]
-    pub codex_prompt_suggestions: bool,
     /// Directory for the record, socket fallback aside.
     pub hosts_dir: PathBuf,
     pub socket: PathBuf,
     /// Bytes of unacknowledged entries before back-pressure.
     pub buffer_cap: usize,
+    /// The local router's owner FIFO of the daemon's home; the host holds
+    /// a write end for its whole life (`daemon::router_owner_fifo`).
+    #[serde(default)]
+    pub router_owner_fifo: Option<PathBuf>,
     /// The folder the harness must exec in, by identity: a sub-session's checked folder
     /// (`cwd_pin.rs`). The host's harness spawn fails when `cwd` leads elsewhere by then.
     #[serde(default)]
@@ -445,7 +445,6 @@ impl SpawnSpec {
 /// The host's answer on the bootstrap pipe.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
-#[allow(clippy::large_enum_variant, reason = "one reply per host start, read once off its pipe")]
 pub enum BootstrapReply {
     Ready { record: HostRecord },
     SpawnFailed { message: String },

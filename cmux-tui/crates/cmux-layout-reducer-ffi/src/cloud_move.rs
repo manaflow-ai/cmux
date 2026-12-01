@@ -4,7 +4,7 @@
 
 use cmux_cloud_start_core::moves::{
     asks, autosize, chat_moves, cli, folder, handoff, ledger, machine_update, pin, place, priority,
-    progress, seed, session_transfer, settle, sync_back, targets, wait,
+    progress, seed, session_transfer, settle, targets, wait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -456,34 +456,6 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 json!({ "retries": to_value(ledger::retries(request.stored.as_deref()))? })
             }
         }
-        // RFD 0211: whether anything may come back into a folder here (Bring Back Local hides when
-        // not). The files are cmux-tui's (`cmux link project sync-back|read-only`, the policy).
-        b"cloud_move_sync_back" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Request {
-                state_dir: Option<std::path::PathBuf>,
-                folder: std::path::PathBuf,
-            }
-            let request: Request = read(request)?;
-            let state = request.state_dir.as_deref();
-            let text = |name: &str| {
-                state
-                    .and_then(|state| std::fs::read_to_string(state.join(name)).ok())
-                    .unwrap_or_default()
-            };
-            let policy_path = match std::env::var_os(sync_back::POLICY_ENV) {
-                Some(path) if !path.is_empty() => Some(std::path::PathBuf::from(path)),
-                _ => state.map(|state| state.join(sync_back::POLICY_FILE)),
-            };
-            let policy: Option<Value> = policy_path
-                .and_then(|path| std::fs::read(path).ok())
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-            let folder = std::fs::canonicalize(&request.folder).unwrap_or(request.folder);
-            let off = text(sync_back::SYNC_BACK_OFF_LIST);
-            let read_only = text(sync_back::READ_ONLY_LIST);
-            to_value(sync_back::answer(policy.as_ref(), &off, &read_only, &folder))?
-        }
         b"cloud_move_moved_chats" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -657,14 +629,6 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let failure: wait::StartFailure = read(request)?;
             json!({ "dropped": wait::link_dropped(&failure) })
         }
-        b"cloud_move_restart_pauses" => {
-            let failure: wait::StartFailure = read(request)?;
-            json!({ "pausesMs": wait::restart_pauses_ms(&failure) })
-        }
-        b"cloud_move_link_stale" => {
-            let failure: wait::StartFailure = read(request)?;
-            json!({ "stale": wait::link_stale(&failure) })
-        }
         b"cloud_move_outdated_refusal" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -824,37 +788,15 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             to_value(place::view(&request.flow, request.now_ms))?
         }
-        // The Auto rule on the daemon's host budget verdict (memory, battery, over budget) and
-        // the app's own sleep, disk and idle readings; `shadowLine`, when the verdict alone would
-        // move the chat, is the line the app appends to `auto-shadow.jsonl`.
         b"cloud_move_place_auto" => {
             #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
             struct Request {
                 mode: place::Mode,
                 chat: place::ChatState,
-                #[serde(default)]
-                session: String,
-                #[serde(default)]
-                now_ms: u64,
-                own: place::verdict::Own,
-                #[serde(default)]
-                verdict: Option<place::verdict::Verdict>,
+                signals: place::Signals,
             }
             let request: Request = read(request)?;
-            let judgment = place::verdict::judge(
-                request.mode,
-                &request.chat,
-                &request.own,
-                &request.session,
-                request.verdict.as_ref(),
-            );
-            let line = place::verdict::shadow_line(request.now_ms, &request.session, &judgment);
-            let mut answer = to_value(judgment)?;
-            if let (Some(line), Some(obj)) = (line, answer.as_object_mut()) {
-                obj.insert("shadowLine".into(), Value::String(line));
-            }
-            answer
+            to_value(place::auto(request.mode, &request.chat, &request.signals))?
         }
         b"cloud_move_place_evacuate" => {
             #[derive(Deserialize)]

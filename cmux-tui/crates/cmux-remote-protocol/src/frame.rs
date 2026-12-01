@@ -182,32 +182,15 @@ impl FrameFlags {
     /// Daemon response to a liveness probe on the control lane, stream zero.
     pub const HEARTBEAT_RESPONSE: Self = Self(1 << 8);
 
-    /// Every flag the decoder accepts, with its stable name for wire diagnostics.
-    pub const NAMED: &'static [(&'static str, Self)] = &[
-        ("reliable", Self::RELIABLE),
-        ("open", Self::OPEN),
-        ("fin", Self::FIN),
-        ("reset", Self::RESET),
-        ("ack-only", Self::ACK_ONLY),
-        ("replay", Self::REPLAY),
-        ("session-close", Self::SESSION_CLOSE),
-        ("heartbeat-request", Self::HEARTBEAT_REQUEST),
-        ("heartbeat-response", Self::HEARTBEAT_RESPONSE),
-    ];
-
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "const fn loop: i < NAMED.len() bounds the index, and iterators are not const"
-    )]
-    const KNOWN: u16 = {
-        let mut mask = 0;
-        let mut i = 0;
-        while i < Self::NAMED.len() {
-            mask |= Self::NAMED[i].1.0;
-            i += 1;
-        }
-        mask
-    };
+    const KNOWN: u16 = Self::RELIABLE.0
+        | Self::OPEN.0
+        | Self::FIN.0
+        | Self::RESET.0
+        | Self::ACK_ONLY.0
+        | Self::REPLAY.0
+        | Self::SESSION_CLOSE.0
+        | Self::HEARTBEAT_REQUEST.0
+        | Self::HEARTBEAT_RESPONSE.0;
 
     pub const fn empty() -> Self {
         Self(0)
@@ -284,7 +267,7 @@ impl WireFrame {
             return Err(FrameDecodeError::BadMagic);
         }
         let [version]: [u8; 1] = fields.take();
-        if !crate::ProtocolRange::ours().contains(version) {
+        if version != REMOTE_PROTOCOL_VERSION {
             return Err(FrameDecodeError::UnsupportedVersion(version));
         }
 
@@ -397,14 +380,6 @@ pub enum FrameDecodeError {
     InvalidHeartbeat,
 }
 
-impl FrameDecodeError {
-    /// The typed kind of a decode failure a peer should see: [`crate::VERSION_INCOMPATIBLE`] for a
-    /// frame whose version is outside this build's range, `None` for a malformed frame.
-    pub fn error_kind(&self) -> Option<&'static str> {
-        matches!(self, Self::UnsupportedVersion(_)).then_some(crate::VERSION_INCOMPATIBLE)
-    }
-}
-
 impl fmt::Display for FrameDecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -412,21 +387,9 @@ impl fmt::Display for FrameDecodeError {
                 write!(formatter, "frame needs at least {expected} bytes, got {actual}")
             }
             Self::BadMagic => formatter.write_str("frame has invalid magic"),
-            Self::UnsupportedVersion(version) => write!(
-                formatter,
-                "{}",
-                crate::ProtocolRange::ours()
-                    .negotiate(crate::ProtocolRange::exactly(*version))
-                    .err()
-                    .map_or_else(
-                        || format!("unsupported remote protocol version {version}"),
-                        |refusal| format!(
-                            "{}: {}",
-                            refusal.code(),
-                            refusal.message("the frame's sender", "this build")
-                        ),
-                    )
-            ),
+            Self::UnsupportedVersion(version) => {
+                write!(formatter, "unsupported remote protocol version {version}")
+            }
             Self::UnknownLane(lane) => write!(formatter, "frame has unknown lane {lane}"),
             Self::UnknownFlags(flags) => write!(formatter, "frame has unknown flags 0x{flags:04x}"),
             Self::PayloadTooLarge(size) => {

@@ -18,26 +18,13 @@ into numbers per window and for the whole launch:
                       or the window itself moved or resized
   pixel_frames        frames after the first in which at least PIXEL_SHARE of the cells changed by more than
                       PIXEL_DELTA (a region filling in, a flash, a fade; a caret or a ticking counter stays under it)
-  blank_frames        frames after the first that are flat (a flash to one color), or pane-blank
-  pane_blank_frames   frames after the first in which most of what the settled frame draws shows as empty: at least
-                      PANE_BLANK_SHARE of the settled frame's content cells (off its background by more than
-                      CONTENT_DELTA) read as that background (within EMPTY_DELTA). A chat pane gone all white (or all
-                      its ground color) while the sidebar and the tab row still draw: the whole window is not flat, so
-                      blank_frames alone missed it (relaunch-shift frames 857786b9 at d790eb02: 8 white frames, 0 blank)
+  blank_frames        frames after the first that are flat (a flash to one color)
   layout_passes       window layout passes after the first frame, the process's (every window's) while this one
                       records; the launch total is the largest of them, not their sum
                       (a lower bound: the passes before a window's first frame, and after its recording ends, are not counted)
   last_change_ms      when the last geometry or pixel change came, ms after the window's first frame (0: none)
   first_vs_final      the share of cells that differ between the first and the last frame (0: the first frame was final)
   views               the views that moved most often (name -> frames), from `movedViews`
-  blind_frames        frames in which a shown Chromium page gave the recorder no image (`pagesMissing` > 0,
-                      RecordedPageLayers): the window server's image leaves a Chromium page out, so those frames show
-                      its area as the window server's fill. Pixel changes into or out of a blind frame are not
-                      counted as pixel_frames
-  recorder_blind      the recording cannot see a Chromium page the window settled on: its last frame is blind, or (a
-                      recording without `pagesMissing`, made before the recorder painted pages, #65978) a hosted
-                      page view (CEFHostedPageView, CEFHostView) appeared and its area is flat in the last frame.
-                      Its pixel verdicts are unmeasured: first_frame_is_final is None, never False or True
   ended_by            `time`, or `closed` when the window closed while recorded (a launch window replaced by another)
 
 The perceived numbers, the headline (Leo, 2026-11-24: "you know i favour percieved speed and percieved interactivity
@@ -76,18 +63,11 @@ import re
 import sys
 
 FLAT = 4  # cells (0..255) within this of each other: one flat color
-CONTENT_DELTA = 24  # a settled cell draws content when it is off the settled background by more than this
-EMPTY_DELTA = 12  # a cell shows the background when within this of it (a white pane's cells: 244 to 255 on 252)
-PANE_BLANK_SHARE = 0.75  # a frame is pane-blank when this share of the settled content cells show the background
-PANE_BLANK_MIN_CELLS = 8  # a settled frame with fewer content cells than this has no pane to go blank
 PIXEL_DELTA = 8  # a cell changed when its luminance moved by more than this (of 255)
 PIXEL_SHARE = 0.03  # a frame changed when at least this share of its cells did (8 of 256)
 ROW_NAME = re.compile(r"^(\S+) ")
 SETTLE_MS = 500  # the last frame is the settled frame once nothing changed for this long before it
 ALPHA_DELTA = 0.01  # the window's alpha changed when it moved by more than this
-# Views that host a Chromium page window: the window server's image of the app's window leaves their pixels out.
-HOSTED_PAGE_VIEWS = ("CEFHostedPageView", "CEFHostView")
-APPEARED = re.compile(r"^(\S+) (?:appeared|shown) (-?[\d.]+),(-?[\d.]+),([\d.]+),([\d.]+)$")
 # The marks that say the app took a person's first input (LaunchInputMarks, HomeHostView, the agent pane): the
 # earliest that came. `first_key_down` (the first key AppKit gave the app) is the fallback: when a key came, not when
 # the app could take one.
@@ -109,28 +89,6 @@ def flat(cells):
     return cells is not None and max(cells) - min(cells) <= FLAT
 
 
-def background(cells):
-    """The most common cell luminance of a frame (to 8 levels): its ground color."""
-    return collections.Counter(v // 8 for v in cells).most_common(1)[0][0] * 8 + 4
-
-
-def content_cells(settled):
-    """(background, the settled frame's cells that draw content): see pane_blank."""
-    if settled is None:
-        return None, []
-    bg = background(settled)
-    return bg, [k for k, v in enumerate(settled) if abs(v - bg) > CONTENT_DELTA]
-
-
-def pane_blank(cells, bg, content):
-    """Whether most of what the settled frame draws (`content`, its cells off its background `bg`) shows as that
-    background in `cells`: a pane gone blank while the rest of the window draws."""
-    if cells is None or len(content) < PANE_BLANK_MIN_CELLS:
-        return False
-    empty = sum(1 for k in content if abs(cells[k] - bg) <= EMPTY_DELTA)
-    return empty >= PANE_BLANK_SHARE * len(content)
-
-
 def changed_share(a, b, delta=PIXEL_DELTA):
     if a is None or b is None:
         return 0.0
@@ -141,59 +99,21 @@ def at(values, index, default=None):
     return values[index] if isinstance(values, list) and index < len(values) else default
 
 
-def blind(frames):
-    """Per frame, whether a shown Chromium page gave the recorder no image (`pagesMissing` > 0); None for a recording
-    without the counts (made before the recorder painted pages)."""
-    missing = frames.get("pagesMissing")
-    n = len(frames.get("times") or [])
-    if not (isinstance(missing, list) and len(missing) == n):
-        return None
-    return [(m or 0) > 0 for m in missing]
-
-
-def hosted_page_flat_at_end(frames, cells):
-    """For a recording without page counts: whether a hosted page view appeared and its area is one flat color in
-    the last frame (the window server's fill where Chromium draws). Its rect is in window points, origin bottom left;
-    the cells are 16x16 over the window, rows top first. Only cells wholly inside the rect are read."""
-    if not cells or cells[-1] is None:
-        return False
-    win = _rect(at(frames.get("window") or [], len(cells) - 1))
-    if win is None or win[2] <= 0 or win[3] <= 0:
-        return False
-    for lines in frames.get("movedViews") or []:
-        for line in lines or []:
-            match = APPEARED.match(line)
-            if not match or match.group(1) not in HOSTED_PAGE_VIEWS:
-                continue
-            x, y, w, h = (float(v) for v in match.groups()[1:])
-            top = win[3] - (y + h)
-            cols = [c for c in range(16) if c * win[2] / 16 >= x and (c + 1) * win[2] / 16 <= x + w]
-            rows = [r for r in range(16) if r * win[3] / 16 >= top and (r + 1) * win[3] / 16 <= top + h]
-            area = [cells[-1][r * 16 + c] for r in rows for c in cols]
-            if len(area) >= 4 and max(area) - min(area) <= FLAT:
-                return True
-    return False
-
-
 def window(frames, name="window"):
     """The numbers of one window's frames.json (see the module doc)."""
     times = frames.get("times") or []
     n = len(times)
     out = {"window": name, "frames": n, "ended_by": frames.get("endedBy"), "first_paint_ms": None,
-           "blank_first": None, "geometry_frames": 0, "pixel_frames": 0, "blank_frames": 0, "pane_blank_frames": 0,
-           "layout_passes": 0,
-           "view_layouts": 0, "last_change_ms": 0, "first_vs_final": None, "window_moves": 0, "events": [], "views": {},
-           "blind_frames": 0, "recorder_blind": None}
+           "blank_first": None, "geometry_frames": 0, "pixel_frames": 0, "blank_frames": 0, "layout_passes": 0,
+           "view_layouts": 0, "last_change_ms": 0, "first_vs_final": None, "window_moves": 0, "events": [], "views": {}}
     if not n:
         return out
-    blinds = blind(frames)
     out["first_paint_ms"] = round(at(frames.get("processMs"), 0, 0) or 0)
     cells = [grid(c) for c in frames.get("cells") or []]
     has_cells = len(cells) == n and all(c is not None for c in cells)
     if has_cells:
         out["blank_first"] = flat(cells[0])
         out["first_vs_final"] = round(changed_share(cells[0], cells[-1]), 3)
-    bg, content = content_cells(cells[-1] if has_cells else None)
     views = collections.Counter()
     rects = frames.get("window") or []
     for i in range(1, n):
@@ -210,15 +130,11 @@ def window(frames, name="window"):
                 match = ROW_NAME.match(line)
                 if match:
                     views[match.group(1)] += 1
-        unseen = blinds is not None and (blinds[i] or blinds[i - 1])
-        share = changed_share(cells[i - 1], cells[i]) if has_cells and not unseen else 0.0
+        share = changed_share(cells[i - 1], cells[i]) if has_cells else 0.0
         if share >= PIXEL_SHARE:
             out["pixel_frames"] += 1
             kinds.append("pixels")
-        pane = has_cells and not (blinds is not None and blinds[i]) and pane_blank(cells[i], bg, content)
-        if pane:
-            out["pane_blank_frames"] += 1
-        if has_cells and flat(cells[i]) and not flat(cells[i - 1]) or pane:
+        if has_cells and flat(cells[i]) and not flat(cells[i - 1]):
             out["blank_frames"] += 1
             kinds.append("blank")
         out["layout_passes"] += at(frames.get("windowLayouts"), i, 0) or 0
@@ -234,15 +150,7 @@ def window(frames, name="window"):
                     event["views"] = lines
                 out["events"].append(event)
     out["views"] = dict(views.most_common(12))
-    if blinds is not None:
-        out["blind_frames"] = sum(1 for b in blinds[1:] if b)
-        out["recorder_blind"] = blinds[-1]
-    elif has_cells:
-        out["recorder_blind"] = hosted_page_flat_at_end(frames, cells)
     out.update(perceived(frames))
-    if out["recorder_blind"]:
-        # The settled frame shows a page the recording cannot see: no pixel verdict.
-        out["first_frame_is_final"] = None
     return out
 
 
@@ -363,7 +271,7 @@ def headline(numbers):
     def text(v):
         return "null" if v is None else str(v).lower() if isinstance(v, bool) else str(v)
     keys = ("settled_match_ms", "shift_score", "tti_ms", "first_frame_is_final", "tti_mark", "shift_score_approx",
-            "alpha_changes", "recorder_blind")
+            "alpha_changes")
     return "PERCEIVED " + " ".join(f"{k}={text(numbers.get(k))}" for k in keys)
 
 
@@ -403,8 +311,8 @@ def summarize(folder, marks=None):
     # A window that closed while recorded (the launch's own window, replaced by the restored ones) still counts:
     # it was on screen.
     total = {"windows": len(windows), "errors": len(windows) - len(ok)}
-    for key in ("geometry_frames", "pixel_frames", "blank_frames", "pane_blank_frames", "window_moves", "blind_frames"):
-        total[key] = sum(w.get(key) or 0 for w in ok)
+    for key in ("geometry_frames", "pixel_frames", "blank_frames", "window_moves"):
+        total[key] = sum(w[key] for w in ok)
     # The layout counters are the process's (LayoutPassGuard), not the window's: each window's recording counts every
     # window's layouts while it records, so the launch's total is the longest recording's, never their sum.
     for key in ("layout_passes", "view_layouts"):
@@ -424,9 +332,7 @@ def summarize(folder, marks=None):
     settled = [w["settled_match_ms"] for w in open_windows if w.get("settled_match_ms") is not None]
     total["settled_match_ms"] = max(settled) if settled else None
     finals = [w["first_frame_is_final"] for w in open_windows if w.get("first_frame_is_final") is not None]
-    total["recorder_blind"] = any(w.get("recorder_blind") for w in ok)
-    # A window the recording cannot see leaves the launch's verdict unmeasured, not the other windows' verdict.
-    total["first_frame_is_final"] = None if any(w.get("recorder_blind") for w in open_windows) or not finals else all(finals)
+    total["first_frame_is_final"] = all(finals) if finals else None
     total["settled"] = all(w.get("settled") for w in open_windows) if open_windows else None
     total["shift_score"] = round(sum(w.get("shift_score") or 0 for w in ok), 4)
     total["shift_score_approx"] = any(w.get("shift_score_approx") for w in ok)
@@ -444,8 +350,8 @@ def summarize(folder, marks=None):
 def table(summary):
     """A Markdown table: one row per window and a total."""
     keys = ["settled_match_ms", "first_frame_is_final", "shift_score", "alpha_changes", "first_paint_ms",
-            "blank_first", "geometry_frames", "pixel_frames", "blank_frames", "pane_blank_frames", "blind_frames", "layout_passes",
-            "last_change_ms", "first_vs_final", "recorder_blind", "ended_by"]
+            "blank_first", "geometry_frames", "pixel_frames", "blank_frames", "layout_passes", "last_change_ms",
+            "first_vs_final", "ended_by"]
     lines = [headline(summary["total"]), "", "| window | " + " | ".join(keys) + " |", "|" + "---|" * (len(keys) + 1)]
     for w in summary["windows"]:
         if "error" in w:
@@ -453,8 +359,7 @@ def table(summary):
             continue
         lines.append(f"| {w['window']} | " + " | ".join(str(w.get(k)) for k in keys) + " |")
     t = summary["total"]
-    # The total has no first-vs-final or end of its own.
-    lines.append("| total | " + " | ".join("" if k in ("first_vs_final", "ended_by") else str(t.get(k, "")) for k in keys) + " |")
+    lines.append("| total | " + " | ".join(str(t.get(k, "")) for k in keys[:-2]) + " | | |")
     if t.get("views"):
         lines.append("")
         lines.append("Views that moved after the first frame (frames): " +

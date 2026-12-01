@@ -12,7 +12,7 @@ use super::Mux;
 fn connection(mux: &Arc<Mux>, transport: ClientTransport, peer: &str) -> u64 {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound, control: None });
-    let client = mux.control_clients().register(transport, writer);
+    let client = mux.control_clients.register(transport, writer);
     set_peer_key_for_test(mux, client, peer);
     client
 }

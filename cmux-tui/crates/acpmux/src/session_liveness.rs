@@ -19,19 +19,6 @@ pub struct HarnessFailures {
     since: u64,
     reason: Option<StuckReason>,
     error: String,
-    /// Turn results whose agent process never answered: it exited or failed to spawn
-    /// (`agent.exited`, `spawn.failed`), or the prompt never reached one (`agentStarted: false`),
-    /// counted since this field was saved. Never reset.
-    #[serde(skip_serializing_if = "is_zero")]
-    no_agent_turns: u64,
-    /// Whether any turn result since this field was saved shows the agent ran (any other
-    /// outcome). Never reset: one such turn may have called its model.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    agent_ran: bool,
-}
-
-fn is_zero(n: &u64) -> bool {
-    *n == 0
 }
 
 /// Its harness's own command sandbox (`hub/harness_sandbox.rs`), projected from the mux
@@ -107,7 +94,7 @@ pub fn failure_error(summary: &Value) -> Value {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod blocked_reply_tests {
     use super::{blocked_reply, failure_error, sandbox_failed};
     use serde_json::json;
@@ -170,28 +157,8 @@ impl HarnessFailures {
         }
         self.through_seq = seq;
         let status = result["status"].as_str().unwrap_or_default();
-        let kind = result["errorKind"].as_str().unwrap_or_default();
-        // A turn whose prompt never reached an agent (`fail_unstarted_turn` writes
-        // `agentStarted: false`: a remote start refused, a host that did not answer) is one too,
-        // typed or not; its kind stays what it was, so `classify` reads it as before.
-        if status == "failed"
-            && (kind == crate::recovery::kind::AGENT_EXITED
-                || kind == crate::recovery::kind::SPAWN_FAILED
-                || result["agentStarted"] == false)
-        {
-            self.no_agent_turns = self.no_agent_turns.saturating_add(1);
-        } else {
-            self.agent_ran = true;
-        }
-        let kept = (self.no_agent_turns, self.agent_ran);
-        let reset = |seq| Self {
-            through_seq: seq,
-            no_agent_turns: kept.0,
-            agent_ran: kept.1,
-            ..Self::default()
-        };
         if status == "completed" && result["stopReason"] != "cancelled" {
-            *self = reset(seq);
+            *self = Self { through_seq: seq, ..Self::default() };
             return;
         }
         let error = result["errorText"].as_str().or_else(|| result["error"].as_str()).unwrap_or("");
@@ -207,28 +174,8 @@ impl HarnessFailures {
         } else if self.attempts < FAILED_ATTEMPTS {
             // A different failure or cancellation breaks a not-yet-stuck streak.
             // Once stuck, only a successful turn proves recovery.
-            *self = reset(seq);
+            *self = Self { through_seq: seq, ..Self::default() };
         }
-    }
-
-    /// No failures through `seq`, as when its agent shows work: it ran, whatever its turns'
-    /// results said ([`Self::agent_never_ran`] is false from here on).
-    pub fn ran_after(&self, seq: u64) -> Self {
-        Self {
-            through_seq: seq,
-            no_agent_turns: self.no_agent_turns,
-            agent_ran: true,
-            ..Self::default()
-        }
-    }
-
-    /// Whether every one of the chat's `turns` ended with its agent process gone before it
-    /// answered (`agent.exited`, `spawn.failed`), so its agent never made a model call: a
-    /// Claude Code or Codex chat writes its transcript before its first call. False when any
-    /// turn ran, when none was counted, and for a chat whose earlier turns predate this count
-    /// (fewer counted than `turns`): those may have run.
-    pub fn agent_never_ran(&self, turns: u64) -> bool {
-        !self.agent_ran && self.no_agent_turns > 0 && self.no_agent_turns >= turns
     }
 
     pub fn stuck(&self) -> Option<(StuckReason, u64, &str)> {
@@ -286,6 +233,6 @@ fn classify(result: &Value, error: &str) -> Option<StuckReason> {
     turn_errors::is_transport_error(error).then_some(HarnessUnavailable)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "session_liveness_tests.rs"]
 mod tests;

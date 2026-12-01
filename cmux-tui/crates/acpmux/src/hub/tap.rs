@@ -102,7 +102,7 @@ impl Hub {
         let reason = {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             let Some((reason, ..)) = m.harness_failures.stuck() else { return };
-            m.harness_failures = m.harness_failures.ran_after(m.last_seq);
+            m.harness_failures = crate::session_liveness::HarnessFailures::after(m.last_seq);
             reason
         };
         self.save_meta(session);
@@ -259,10 +259,6 @@ impl Hub {
                         .1;
                 }
                 (Direction::In, Message::Notification { method, params }) => {
-                    // A line the agent wrote: its start is no silent hang (`remote_start_bound.rs`).
-                    if method.starts_with("claude.") {
-                        tap_session.raw_line_tap.fetch_max(tap_number, Ordering::SeqCst);
-                    }
                     let mut kind = method.clone();
                     let timing = method == RAW_STREAM_EVENT
                         && params.as_ref().is_some_and(|p| times_request(p, &awaiting_first_delta));
@@ -382,8 +378,6 @@ impl Hub {
                         if let Some(retry) = retry {
                             // A sign-in the model API refuses ends the turn at its second retry.
                             tap_hub.end_sign_in_refused(&tap_session, &retry);
-                            // A route that never answered ends it at its fifth.
-                            tap_hub.end_route_unanswered(&tap_session, &retry);
                             tap_hub.turn_retrying(&tap_session, retry);
                         }
                         return logged;
@@ -646,11 +640,7 @@ impl Hub {
             }
             // A background shell, a subagent's too (`processes.rs`).
             if d == "in" && kind == "background_task_update" {
-                let ended = tap_hub.note_process(&tap_session, &rec, output.as_deref());
-                // An end its harness never brings back, to the chat (`harness_end_wake.rs`).
-                if let Some(ended) = ended {
-                    tap_hub.harness_end_wake(&tap_session, ended);
-                }
+                tap_hub.note_process(&tap_session, &rec, output.as_deref());
                 // A dev server's URL, from its output file (`process_preview.rs`).
                 tap_hub.watch_previews(&tap_session);
             }
@@ -710,10 +700,10 @@ fn note_live_tool(session: &Session, update: Option<&Value>) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "tap_bodies_tests.rs"]
 mod bodies_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "tap_unread_tests.rs"]
 mod unread_tests;

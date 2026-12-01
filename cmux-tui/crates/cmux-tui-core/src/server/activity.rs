@@ -28,13 +28,6 @@ pub(crate) const ECHO_CAPABILITY: &str = "vm-activity-echo-v1";
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
 /// `set-client-info` kinds a person drives; automation connections never count.
 const PERSON_KINDS: [&str; 4] = ["tui", "web", "mac", "frontend"];
-/// `set-client-info` kinds of a person's chat connection (`agent-session-attach-v1`), beside
-/// [`PERSON_KINDS`]: the app's chat client names itself by its command
-/// (`AgentSessionAttachClient.swift` `clientInfoKind`), the phone by `ios`. Observers
-/// (`agent-session-observe`), agents, timers and automation never count.
-const CHAT_PERSON_KINDS: [&str; 2] = ["agent-session-attach", "ios"];
-/// Marks a chat attachment's echo key in [`EchoMarks::armed`], apart from a terminal's runtime id + 1.
-const CHAT_ECHO_KEY: u64 = 1 << 63;
 
 #[derive(Default)]
 struct State {
@@ -71,8 +64,7 @@ struct Shared {
 #[derive(Default)]
 struct EchoMarks {
     attach_ms: AtomicU64,
-    /// The terminal runtime id + 1 the newest unanswered input went to, or a chat attachment's key
-    /// with [`CHAT_ECHO_KEY`] set (0: none armed).
+    /// The terminal runtime id + 1 the newest unanswered input went to (0: none armed).
     armed: AtomicU64,
     armed_at_ms: AtomicU64,
     input_ms: AtomicU64,
@@ -133,54 +125,18 @@ impl ActivityStream {
     /// A person's input went to terminal `runtime`: its next output is the echo, unless this attach already
     /// has one. The newest input before the output is the one timed.
     pub(crate) fn arm_echo(&self, runtime: u64) {
-        self.arm(runtime.wrapping_add(1) & !CHAT_ECHO_KEY);
-    }
-
-    /// Terminal `runtime` produced output: the echo of an armed input to it. One atomic load otherwise.
-    pub(crate) fn note_output(&self, runtime: u64) {
-        self.fire(runtime.wrapping_add(1) & !CHAT_ECHO_KEY);
-    }
-
-    /// A person's chat attachment (`agent-session-attach-v1`) opened: a new attach, like a person's
-    /// terminal attach, whose first echo is timed anew.
-    pub(crate) fn note_chat_attach(&self) {
-        self.note_person_attach();
-        self.update(|_| {});
-    }
-
-    /// A person sent a prompt on chat attachment `key`: the next record the daemon streams back to
-    /// that attachment is its echo, unless this attach already has one.
-    pub(crate) fn arm_chat_echo(&self, key: u64) {
-        self.arm(key | CHAT_ECHO_KEY);
-    }
-
-    /// acpmux never took the prompt armed on `key`: a later record is not its echo.
-    pub(crate) fn disarm_chat_echo(&self, key: u64) {
-        let _ = self.shared.echo.armed.compare_exchange(
-            key | CHAT_ECHO_KEY,
-            0,
-            Ordering::AcqRel,
-            Ordering::Relaxed,
-        );
-    }
-
-    /// The daemon streamed a record to chat attachment `key`: the first byte back to the person
-    /// after an armed prompt. One atomic load otherwise.
-    pub(crate) fn note_chat_output(&self, key: u64) {
-        self.fire(key | CHAT_ECHO_KEY);
-    }
-
-    fn arm(&self, armed: u64) {
         let echo = &self.shared.echo;
         if echo.echo_ms.load(Ordering::Relaxed) != 0 {
             return;
         }
         echo.armed_at_ms.store(now_ms(), Ordering::Relaxed);
-        echo.armed.store(armed, Ordering::Release);
+        echo.armed.store(runtime.wrapping_add(1), Ordering::Release);
     }
 
-    fn fire(&self, armed: u64) {
+    /// Terminal `runtime` produced output: the echo of an armed input to it. One atomic load otherwise.
+    pub(crate) fn note_output(&self, runtime: u64) {
         let echo = &self.shared.echo;
+        let armed = runtime.wrapping_add(1);
         if echo.armed.load(Ordering::Acquire) != armed
             || echo.armed.compare_exchange(armed, 0, Ordering::AcqRel, Ordering::Relaxed).is_err()
         {
@@ -299,24 +255,11 @@ impl ActivityStream {
 /// attached to a surface whose `set-client-info` kind is a person's client. Agents and
 /// automation (no attach, or another kind) never count, so they cannot keep a machine awake.
 fn is_person(mux: &Mux, client: u64) -> bool {
-    let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = mux.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
     state.clients.get(&client).is_some_and(|c| {
         c.origin.derive() == RequestOrigin::User
             || (!c.attached.is_empty()
                 && c.kind.as_deref().is_some_and(|k| PERSON_KINDS.contains(&k)))
-    })
-}
-
-/// A person's chat connection (`agent-session-attach-v1`): the verified app's main connection, or
-/// one whose `set-client-info` kind is a person's client or a person's chat client. An observer,
-/// an agent, a timer or automation (no kind, or another kind) never counts.
-pub(super) fn is_chat_person(mux: &Mux, client: u64) -> bool {
-    let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
-    state.clients.get(&client).is_some_and(|c| {
-        c.origin.derive() == RequestOrigin::User
-            || c.kind
-                .as_deref()
-                .is_some_and(|k| PERSON_KINDS.contains(&k) || CHAT_PERSON_KINDS.contains(&k))
     })
 }
 
@@ -363,7 +306,7 @@ fn snapshot(
     echo: &EchoMarks,
 ) -> Value {
     let attached_clients = {
-        let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = mux.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
         state
             .clients
             .values()

@@ -5,7 +5,6 @@ import { text } from "../strings";
 import { NumberField } from "./NumberField";
 import type { EditorProps } from "./types";
 import { rangeFill } from "../format";
-import { rangeDrag } from "../../../ui/rangeRelease";
 
 /**
  * Slider + field. While the slider moves the page sends `preview` (never written); releasing
@@ -74,10 +73,13 @@ export function NumberEditor({ row, value, disabled, labelId }: EditorProps) {
           setDrag(next);
           store.preview(row.key, next);
         }}
-        // No pointer capture (rangeRelease.ts): the native `change` above is the release wherever
-        // the pointer is; these end it too.
-        {...rangeDrag({ end: release })}
+        onPointerDown={(event) => {
+          // The release reaches the slider even when the pointer leaves it mid-drag.
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+        }}
+        onPointerUp={release}
         onKeyUp={release}
+        onBlur={release}
       />
       <NumberField
         value={drag ?? stored}

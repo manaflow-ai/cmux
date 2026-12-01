@@ -62,11 +62,6 @@ pub(crate) trait CarrierSession: Send + Sync {
     /// Kills every `route` carrier of the session: the session goes on over another one or
     /// ends. Answers how many it killed (0: the session has no such carrier).
     async fn kill(&self, route: Route) -> usize;
-    /// Waits, until `by`, for the session's ssh route to be able to take over at once (its
-    /// carrier key authorized); a session with no ssh route is ready.
-    async fn ssh_ready(&self, _by: Instant) -> Result<(), String> {
-        Ok(())
-    }
 }
 
 /// What the drill's dial needs: the machine, the cmux API and the signed-in app's credential
@@ -136,10 +131,6 @@ impl CarrierSession for Session {
 
     async fn kill(&self, route: Route) -> usize {
         self.routes.kill(route).await
-    }
-
-    async fn ssh_ready(&self, by: Instant) -> Result<(), String> {
-        self.routes.ssh_ready(by).await
     }
 }
 

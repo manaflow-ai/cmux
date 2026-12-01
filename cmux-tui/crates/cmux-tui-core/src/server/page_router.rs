@@ -133,9 +133,9 @@ fn run(
     };
     // The origin gate before any validation, as for catalog operations.
     let origin = {
-        let now_ms = mux.control_clients().origin_clock.monotonic_ms();
+        let now_ms = mux.control_clients.origin_clock.monotonic_ms();
         let mut state =
-            mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(record) = state.clients.get_mut(&client) else {
             return Err(forbidden(
                 "the connection is not registered",
@@ -164,7 +164,7 @@ fn run(
             ));
         }
     }
-    if !mux.control_clients().is_owner_client(client) {
+    if !mux.control_clients.is_owner_client(client) {
         return Err(ResourceError::operation_failed(
             operation,
             "operation requires a local or authenticated connection",
@@ -248,7 +248,7 @@ fn apps_store(
             json!({"code": "apps.unavailable"}),
         ));
     }
-    let supervisor = mux.apps.get_or_init(mux);
+    let supervisor = mux.control_clients.apps.get_or_init(mux);
     // The page offers the SDK examples to developers (apps/store.rs `Shelf`):
     // the settings owner says whether developer mode is on.
     let mut params = params;

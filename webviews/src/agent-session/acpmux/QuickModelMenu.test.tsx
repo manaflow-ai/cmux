@@ -1097,7 +1097,7 @@ test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemin
   const { familyTabs, leadRoute } = await import("./quickModelMenuModel");
   const gemini: QuickFamily = {
     id: "gemini",
-    name: "Antigravity",
+    name: "Gemini CLI",
     mark: "gemini",
     models: [{ id: "gemini-3.8-flash", name: "3.8 Flash", family: "gemini" }],
     more: [],
@@ -1112,7 +1112,7 @@ test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemin
   };
   const tabs = familyTabs([gemini, antigravity]);
   expect(tabs.map((tab) => [tab.key, tab.name, tab.mark, tab.routes.map((route) => route.id)])).toEqual([
-    ["gemini", "Antigravity", "gemini", ["gemini", "antigravity"]],
+    ["gemini", "Gemini", "gemini", ["gemini", "antigravity"]],
   ]);
   // The tab opens on the route that can start: Gemini CLI failed its probe (not signed in), even
   // when it is the new chat's harness.
@@ -1123,80 +1123,6 @@ test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemin
   expect(leadRoute(ready[0]!, "gemini").id).toBe("gemini");
   // One product's routes keep their own name and mark.
   expect(familyTabs(familyRail)[0]?.mark).toBeUndefined();
-});
-
-// Leo 2026-11-30 (ask-a0ed00f7cf): "it says gemini cli instead of antigravity cli". Neither installed:
-// the tab reads "Antigravity not installed", so its Install… is Antigravity's, not Gemini CLI's.
-test("leadRoute: a tab with nothing installed opens on the route it is named for", async () => {
-  const { familyTabs, leadRoute } = await import("./quickModelMenuModel");
-  const missing = (id: string, name: string, mark: string): QuickFamily => ({
-    id,
-    name,
-    mark,
-    models: [],
-    more: [],
-    note: "Not installed",
-    notInstalled: true,
-    setUp: () => undefined,
-  });
-  const tabs = familyTabs([
-    missing("gemini", "Gemini CLI", "gemini"),
-    missing("antigravity", "Antigravity", "antigravity"),
-  ]);
-  expect(tabs.map((tab) => [tab.name, tab.routes.map((route) => route.id)])).toEqual([
-    ["Antigravity", ["gemini", "antigravity"]],
-  ]);
-  expect(leadRoute(tabs[0]!, undefined).id).toBe("antigravity");
-  // Also when the new chat's harness is the missing Gemini CLI.
-  expect(leadRoute(tabs[0]!, "gemini").id).toBe("antigravity");
-  // An installed but signed-out Gemini CLI that runs the chat keeps its tab (its Log In).
-  const signedOut = familyTabs([
-    { ...missing("gemini", "Gemini CLI", "gemini"), notInstalled: undefined, setUp: undefined, note: "Signed out" },
-    missing("antigravity", "Antigravity", "antigravity"),
-  ]);
-  expect(leadRoute(signedOut[0]!, "gemini").id).toBe("gemini");
-  // Installed Antigravity with models still leads as before.
-  const installed = familyTabs([
-    missing("gemini", "Gemini CLI", "gemini"),
-    {
-      id: "antigravity",
-      name: "Antigravity",
-      mark: "antigravity",
-      models: [{ id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", family: "antigravity" }],
-      more: [],
-    },
-  ]);
-  expect(leadRoute(installed[0]!, "gemini").id).toBe("antigravity");
-});
-
-// cmux#57125: "lets move gemini above github copilot and on top of opencode as well.. under codex".
-test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot and OpenCode", async () => {
-  const { familyTabs } = await import("./quickModelMenuModel");
-  const rail = [
-    route("claude", "Claude Code", "claude"),
-    route("codex", "Codex", "openai"),
-    route("github-copilot", "GitHub Copilot", "copilot"),
-    route("opencode", "OpenCode", "opencode"),
-    route("pi", "Pi", "pi"),
-    route("gemini", "Antigravity", "", { group: undefined, mark: "gemini" }),
-    route("antigravity", "Antigravity", "", { group: undefined, mark: "antigravity" }),
-  ];
-  expect(familyTabs(rail).map((tab) => [tab.key, tab.mark ?? null])).toEqual([
-    ["claude", null],
-    ["openai", null],
-    ["gemini", "gemini"],
-    ["copilot", null],
-    ["opencode", null],
-    ["pi", null],
-  ]);
-  // Without a Codex tab the rail keeps its own order.
-  expect(familyTabs(rail.filter((entry) => entry.id !== "codex")).map((tab) => tab.key)).toEqual([
-    "claude",
-    "copilot",
-    "opencode",
-    "pi",
-    "gemini",
-  ]);
 });
 
 test("searchGroups: a family's routes share one heading and list a model once", async () => {
@@ -1323,11 +1249,7 @@ test("ordinary placement changes the open picker and resetting it restores the l
 // cmux#63167: with no route bound, the Account row named "CLI login" whatever the harness signs in
 // with (a chat on SR2). It names the sign-in acpmux reports; a bound route still names its account.
 for (const [why, routes, signIn, shown] of [
-  ["a reported sign-in", { accounts: [] }, "Claude subscription (keychain)", "Claude subscription"],
-  // cmux#66547: a launcher's pool is not an account of its own; the row names the default as a
-  // new chat on the harness does.
-  ["a launcher's sign-in", { accounts: [] }, "SR2 token (sr2 claude)", "CLI login"],
-  ["a launcher's renamed sign-in", { accounts: [] }, "SR2 account pool (sr2 claude)", "CLI login"],
+  ["a reported sign-in", { accounts: [] }, "SR2 token (sr2 claude)", "SR2 token"],
   ["no reported sign-in", { accounts: [] }, undefined, "CLI login"],
   [
     "a bound route",

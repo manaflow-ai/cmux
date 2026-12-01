@@ -200,7 +200,7 @@ impl SegmentTable {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::sync::atomic::Ordering;

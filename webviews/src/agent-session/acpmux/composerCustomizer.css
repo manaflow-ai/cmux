@@ -15,7 +15,7 @@
   height: var(--acpmux-context-control-size);
   padding: 0 var(--ds-space-2);
   border: 0;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: transparent;
   color: var(--acpmux-text-secondary, currentColor);
   font: inherit;
@@ -38,7 +38,7 @@
 .acpmux-composer-customize:hover,
 .acpmux-composer-customize[aria-expanded="true"] {
   opacity: 1;
-  background: var(--acpmux-hover-fill, var(--ds-color-selection));
+  background: var(--acpmux-hover-fill, color-mix(in srgb, currentColor 10%, transparent));
 }
 
 /* A narrow pane keeps its chips: the button would sit on them. */

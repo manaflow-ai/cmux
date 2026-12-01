@@ -24,8 +24,7 @@ presented_observer=0 presented_pid="" presented_window="" presented_marker_origi
 ocr_host_crop="" ocr_viewer_crop="" ocr_calibration=""
 video_path="" video_sha=""
 netem_rtt_ms="" netem_loss_pct=0 netem_seed=1
-stage_table="" stage_table_no_signin="" seed_grants=0
-granted_step="" granted_args=""
+stage_table="" seed_grants=0
 for arg in "$@"; do
   case "$arg" in
     targets=*) targets="${arg#targets=}" ;;
@@ -39,7 +38,6 @@ for arg in "$@"; do
     # stage-table=LEGS (two Macs): the stage ledger, screen-share-vs.py run --legs LEGS, in place of the targets
     # (README.md, "Stage table on two Macs"): lan= on the shared Mac, viewer-of= on the viewing Mac.
     stage-table=*) stage_table="${arg#stage-table=}" ;;
-    stage-table-no-signin=*) stage_table_no_signin="${arg#stage-table-no-signin=}" ;;
     # rig=ROOT (screen-share-vs-pair.sh): only the screen-share-vs.py rig at --root ROOT, in this Mac's grants
     # (inside the launcher app below), until the rig's quit or the step ends. No eval runs.
     rig=*) rig="${arg#rig=}" ;;
@@ -65,12 +63,6 @@ for arg in "$@"; do
     # lacks Screen Recording or Accessibility, write the two rows a person's console grant makes
     # (launcher/seed-grants.sh), so a new fleet Mac needs no console step. Printed, never silent.
     seed-grants=*) seed_grants="${arg#seed-grants=}" ;;
-    # granted-step=NAME granted-args=FILE: in place of the targets, run scripts/measure/NAME.sh --granted FILE under
-    # the same grant check and launcher, for a measure step whose own tool captures the screen and posts keys
-    # (claude-code-key-latency.sh: a step's processes hold neither grant on a fleet Mac). NAME is one of the list
-    # below, never a path.
-    granted-step=*) granted_step="${arg#granted-step=}" ;;
-    granted-args=*) granted_args="${arg#granted-args=}" ;;
     # tools-only=1: build the rd tools for prebuilt= into artifacts/screen-stream-eval/tools.tar.gz, and stop.
     tools-only=*) tools_only="${arg#tools-only=}" ;;
     # Apple always requires a fresh source marker. Other displayed viewers may
@@ -96,12 +88,6 @@ for arg in "$@"; do
   esac
 done
 [[ "$samples" =~ ^[0-9]+$ ]] || { echo "screen-stream-eval.sh: samples= is a number" >&2; exit 2; }
-case "$granted_step" in
-  "") [[ -z "$granted_args" ]] || { echo "screen-stream-eval.sh: granted-args= goes with granted-step=" >&2; exit 2; } ;;
-  claude-code-key-latency)
-    [[ "$granted_args" == /* && -f "$granted_args" ]] || { echo "screen-stream-eval.sh: granted-args= is the absolute path of a file" >&2; exit 2; } ;;
-  *) echo "screen-stream-eval.sh: granted-step= is claude-code-key-latency" >&2; exit 2 ;;
-esac
 [[ "$input_frame_now" =~ ^[01]$ ]] || { echo "screen-stream-eval.sh: input-frame-now= is 0 or 1" >&2; exit 2; }
 [[ "$ltr" =~ ^[01]$ ]] || { echo "screen-stream-eval.sh: ltr= is 0 or 1" >&2; exit 2; }
 [[ -z "$netem_rtt_ms" || "$netem_rtt_ms" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "screen-stream-eval.sh: netem-rtt-ms= is non-negative milliseconds" >&2; exit 2; }
@@ -222,13 +208,6 @@ if [[ "$ltr" == 1 ]] && ! grep -q 'flag("ltr")' cmux-tui/crates/cmux-rd-host/src
   exit 2
 fi
 here="$root/scripts/measure/screen-stream-eval"
-# A stage-table host half with no hub sign-in would run the whole table and leave cmux Present and Total null
-# (pair ss-stage-45a777e72f39-83147.3, 2026-11-29, held cmux19 about 47 min for it): refuse before any build.
-# stage-table-no-signin=ok keeps the old Apple-only-past-decode run.
-if [[ -n "$stage_table" && -n "$lan" && "$stage_table_no_signin" != ok ]]; then
-  source "$here/stage-signin-check.sh"
-  host_has_signin || { echo "screen-stream-eval.sh: stage-table host has no hub sign-in, so cmux Present and Total would be null: $no_signin (stage-table-no-signin=ok runs without)" >&2; exit 2; }
-fi
 if [[ -n "$peer_serve" ]]; then
   # The viewing Mac of a pair job: peer-serve starts the bench, whose UDP to the shared Mac's LAN address
   # macOS Local Network privacy refuses a launchd step's processes at once (`sends refused: No route to
@@ -587,13 +566,6 @@ if ! granted "$grants"; then
   finish "the step's processes lack Screen Recording or Accessibility on this worker ($grants)"
   exit 3
 fi
-# granted-step=: that step's own run in place of the targets, inside this process's grants.
-if [[ -n "$granted_step" ]]; then
-  status=0
-  bash "$root/scripts/measure/$granted_step.sh" --granted "$granted_args" || status=$?
-  finish "granted-step=$granted_step: its own report holds the numbers (exit $status)"
-  exit "$status"
-fi
 # stage-table=: the stage ledger in place of the targets, both halves inside this process's grants.
 if [[ -n "$stage_table" ]]; then
   printf '%s\n' "$peer_token" >"$work/peer-token"
@@ -653,33 +625,7 @@ except OSError as e:
   export EVAL_BIND="$lan"
 fi
 # view VERB ARG... RAW: a target's view verb, on this Mac or (two Macs) on the viewer Mac.
-# Its stderr (on two Macs, the viewer Mac's, which peer.py relays) is kept in EVAL_STATE/view.err as
-# well, so view_why can put the reason in the err line: under the launcher app only stdout and
-# results.json leave the worker, and a bare "window 1 failed" hid why (ssqc-1141, 2026-11-28).
 view() {
-  local errf="$EVAL_STATE/view.err" vrc=0
-  : >"$errf"
-  view_run "$@" 2>"$errf" || vrc=$?
-  cat "$errf" >&2
-  return "$vrc"
-}
-# view_why: ": REASON" from the last view's stderr (its last lines, at most 600 characters, with no
-# pairing link, QR code or vnc:// password), or nothing. Error lines come first: osascript's
-# "-:START:END: execution error: ... (-NNNN)" and the target's "apple-high: ...; next: ..." lines
-# are what name the cause, and a bare tail hid them behind lines of AppleScript source, as
-# "window 1 failed: end repeat end tell return missing value end quality_item_of OSA" did
-# (ssqc-0001, 2026-11-30). With no error-shaped line, the last 6 lines as before.
-view_why() {
-  local errf="$EVAL_STATE/view.err" why clean errs
-  [[ -s "$errf" ]] || return 0
-  clean=$(LC_ALL=en_US.UTF-8 grep -v -E 'cmux-vnc://|[█▀▄]' "$errf" | sed -E 's#(vnc://[^:/@[:space:]]*:)[^@[:space:]]*@#\1***@#g')
-  errs=$(printf '%s\n' "$clean" | grep -E -i '(execution|syntax|script) error|error:|\(-[0-9]{3,5}\)|; next:|refused|not allowed|not authori[sz]ed|denied' | tail -n 3 || true)
-  [[ -n "$errs" ]] || errs=$(printf '%s\n' "$clean" | tail -n 6)
-  why=$(printf '%s\n' "$errs" | sed -E 's/^[[:space:]]+//' | tr '\n' ' ' | sed -E 's/ +$//' | cut -c1-600)
-  [[ -n "$why" ]] && printf ': %s' "$why"
-  return 0
-}
-view_run() {
   if [[ -n "$lan" ]]; then
     EVAL_PEER_STREAM_TOKEN="$EVAL_STATE/token" \
       CMUX_VNC_STREAM_LINK="$(grep -m1 -o 'cmux-vnc://pair[^ ]*' "$EVAL_STATE/host.log" 2>/dev/null)" \
@@ -794,7 +740,7 @@ PY
     for input in pointer key; do
       raw="$EVAL_STATE/latency-$input.raw"
       rm -f "$raw" "$raw.first" "$raw.clock" "$raw.span"
-      view latency-view "$input" "$samples" "$raw" || err "latency $input failed$(view_why)"
+      view latency-view "$input" "$samples" "$raw" || err "latency $input failed"
       with_offsets "$raw" bash "$script" latency-report "$input" "$raw" "$dir/latency-$input.json" || err "latency $input: no report"
     done
   else
@@ -845,7 +791,7 @@ PY
     if why=$(host_start); then
       raw="$EVAL_STATE/window-$rep.raw"
       rm -f "$raw" "$raw.clock" "$raw.span"
-      view window-view "$window_s" "$dir/viewer-frame-$rep" "$go" "$raw" || err "window $rep failed$(view_why)"
+      view window-view "$window_s" "$dir/viewer-frame-$rep" "$go" "$raw" || err "window $rep failed"
       with_offsets "$raw" bash "$script" window-report "$raw" "$dir/window-$rep.json" || err "window $rep: no report"
     else
       err "host did not start for window $rep: $why"
@@ -891,10 +837,15 @@ print(f"{y} {x} {min(h, host[1] - y)} {min(w, host[0] - x)}")
 PY
       ); then
       # Same pixels on both sides, so no calibration: crop both to the text and compare them whole.
-      # screen-eval-ocr cuts the decoded pixels itself (not sips: ocr.swift, --cut-host).
       read -r cy cx ch cw <<<"$crop"
-      "$EVAL_BIN/screen-eval-ocr" "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$dir/truth.txt" \
-        --cut-host "$cx,$cy,$cw,$ch" --cut-viewer "$cx,$cy,$cw,$ch" >"$dir/ocr-$rep.json" || err "ocr $rep failed"
+      for side in host viewer; do
+        src="$dir/host-$rep.png"
+        [[ "$side" == viewer ]] && src="$dir/viewer-frame-$rep"
+        sips --cropOffset "$cy" "$cx" --cropToHeightWidth "$ch" "$cw" "$src" --out "$EVAL_STATE/ocr-$side-$rep.png" >/dev/null 2>&1 ||
+          err "ocr $rep: could not crop the $side image"
+      done
+      "$EVAL_BIN/screen-eval-ocr" "$EVAL_STATE/ocr-host-$rep.png" "$EVAL_STATE/ocr-viewer-$rep.png" "$dir/truth.txt" \
+        >"$dir/ocr-$rep.json" || err "ocr $rep failed"
       # The crop receipt: same pixels on both sides, sizes checked above.
       python3 -I "$here/same_pixels.py" "$dir/ocr-$rep.json" "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$cx,$cy,$cw,$ch" ||
         err "ocr $rep: same-pixel receipt failed"
@@ -927,11 +878,15 @@ PY
       if crops=$(python3 -I "$here/rd_marker_calibration.py" calibrate "$dir/source-scene-$rep.json" "$EVAL_SCENE_NONCE" \
         "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$dir/ocr-calibration-$rep.json" "$EVAL_STATE/ocr-viewer-$rep.ppm" \
         2>"$EVAL_STATE/ocr-calibration-$rep.err"); then
-        # The viewer crop is the PPM calibrate wrote; the host screenshot is cut by screen-eval-ocr on
-        # its decoded pixels (not sips: ocr.swift, --cut-host), and the receipt checks the size it read.
         read -r host_crop viewer_crop <<<"$crops"
-        "$EVAL_BIN/screen-eval-ocr" "$dir/host-$rep.png" "$EVAL_STATE/ocr-viewer-$rep.ppm" "$dir/truth.txt" \
-          --cut-host "$host_crop" >"$dir/ocr-$rep.json" || err "ocr $rep failed"
+        IFS=, read -r cx cy cw ch <<<"$host_crop"
+        if sips --cropOffset "$cy" "$cx" --cropToHeightWidth "$ch" "$cw" "$dir/host-$rep.png" \
+          --out "$EVAL_STATE/ocr-host-$rep.png" >/dev/null 2>&1; then
+          "$EVAL_BIN/screen-eval-ocr" "$EVAL_STATE/ocr-host-$rep.png" "$EVAL_STATE/ocr-viewer-$rep.ppm" "$dir/truth.txt" \
+            >"$dir/ocr-$rep.json" || err "ocr $rep failed"
+        else
+          err "ocr $rep: could not crop the host image"
+        fi
       fi
       # The receipt says not ready, and why, for every refusal above.
       python3 -I "$here/rd_marker_calibration.py" receipt "$dir/ocr-$rep.json" "$dir/ocr-calibration-$rep.json" ||

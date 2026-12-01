@@ -16,7 +16,6 @@ import type {
 } from "./ops";
 import { agentFamily } from "../shared/signIn/ProviderReadiness";
 import type { ReadinessFixtureCase } from "../shared/signIn/galleryFixtures";
-import type { WalkTraits } from "./walkLook";
 
 function svg(body: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${body}</svg>`)}`;
@@ -523,49 +522,37 @@ export interface WalkBundle {
   name: string;
   line: string;
   sets: string[];
-  traits: WalkTraits;
+  traits: { glass?: boolean; twoTone?: boolean; solid?: boolean; dense?: boolean };
 }
 
-/** The six bundles the walk's look step offers (House is the control: today's defaults). */
+/** The five bundles the walk's look step offers (House is the control: today's defaults). */
 export const WALK_BUNDLES: readonly WalkBundle[] = [
-  { id: "house", name: "House", line: "cmux as it ships.", sets: [], traits: {} },
-  {
-    id: "codex",
-    name: "Desktop Agent",
-    line: "One line per chat, round composer.",
-    sets: ["agentPane.display.presentation: messages", "agentPane.composerLook: studio", "sidebar.groupBy: folder"],
-    traits: { messages: true, round: true },
-  },
+  { id: "house", name: "House", line: "Today's cmux, as it ships.", sets: [], traits: {} },
   {
     id: "glasshouse",
     name: "Glasshouse",
-    line: "Clear glass over your desktop.",
+    line: "Glass panes over a painting that shows through.",
     sets: ["appearance.backgroundImage", "appearance.backgroundBlur: glass", "appearance.backgroundOpacity: 60%"],
     traits: { glass: true },
   },
   {
-    id: "studio",
-    name: "Studio",
-    line: "Dark sidebar, one round composer.",
-    sets: [
-      "agentPane.composerLook: studio",
-      "agentPane.emptyChatComposerPosition: center",
-      "sidebar.groupBy: folder",
-      "appearance.twoTone: auto",
-    ],
-    traits: { twoTone: true, round: true, centered: true },
+    id: "twoToneStudio",
+    name: "Two-Tone Studio",
+    line: "Sidebar and tab bar in a second color from your theme.",
+    sets: ["appearance.twoTone: auto"],
+    traits: { twoTone: true },
   },
   {
     id: "quietSolid",
     name: "Quiet Solid",
-    line: "Opaque and calm.",
+    line: "Opaque, no picture and no glass: the calmest window.",
     sets: ["appearance.backgroundImage: none", "appearance.backgroundBlur: none"],
     traits: { solid: true },
   },
   {
     id: "denseOperator",
     name: "Dense Operator",
-    line: "Compact rows.",
+    line: "Compact rows, so many sessions fit at once.",
     sets: ["appearance.density: compact"],
     traits: { dense: true },
   },

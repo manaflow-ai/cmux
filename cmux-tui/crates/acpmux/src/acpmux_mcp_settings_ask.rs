@@ -24,7 +24,7 @@ pub(super) const NAME: &str = "settings_ask";
 /// What every chat with the tool is told.
 /// The tool's description carries the targets; this only says to use it.
 pub(super) const STEER: &str = "To get a GitHub connection or any setting from the person, call \
-settings_ask (a card or a link opens that one control) instead of sending them to Settings.";
+settings_ask (a card or a link opens that one control) instead of telling them to open Settings.";
 /// The longest `why` the card draws.
 const MAX_WHY: usize = 160;
 
@@ -36,7 +36,7 @@ const LINKS: &str = "setting:SECTION or setting:SECTION/KEY (for example setting
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": format!("Ask the person for one connection: a small card under your answer with that one control, working in place. Targets: {TARGETS}. Then end your turn; their click connects and brings them back here. For any other setting, target {LINKS}: you get its link to write in your answer; a click opens that setting."),
+        "description": format!("Ask the person for one connection: the chat shows a small card under your answer with that one control, working in place (no Settings hunt). Targets: {TARGETS}. Then end your turn; the person's click connects, and they come back to this chat. For any other setting, target {LINKS}: you get back its link to write in your answer, and a click opens that exact setting."),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -159,8 +159,8 @@ fn setting_link(target: &str) -> Option<Result<String, String>> {
 
 pub(super) fn call(args: &Value) -> Value {
     match check(args) {
-        Ok(shown) if shown.get("kind").and_then(Value::as_str) == Some("link") => {
-            let link = shown.get("link").and_then(Value::as_str).unwrap_or_default().to_owned();
+        Ok(shown) if shown["kind"] == "link" => {
+            let link = shown["link"].as_str().unwrap_or_default().to_owned();
             ok(
                 format!(
                     "Write this link in your answer: {link}. The chat draws it as a link, and the person's click opens that exact setting in Settings."
@@ -169,10 +169,9 @@ pub(super) fn call(args: &Value) -> Value {
             )
         }
         Ok(shown) => {
-            let whom = shown
-                .get("repo")
-                .and_then(Value::as_str)
-                .or(shown.get("org").and_then(Value::as_str))
+            let whom = shown["repo"]
+                .as_str()
+                .or(shown["org"].as_str())
                 .map_or(String::new(), |s| format!(" for {s}"));
             ok(
                 format!(
@@ -185,6 +184,6 @@ pub(super) fn call(args: &Value) -> Value {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_settings_ask_tests.rs"]
 mod tests;

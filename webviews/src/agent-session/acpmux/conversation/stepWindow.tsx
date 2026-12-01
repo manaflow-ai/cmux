@@ -1,4 +1,11 @@
-// Steps of an opened run that are mounted (ToolGroupRow.tsx StepList, ToolRunSteps.tsx, McpCallRows.tsx McpGroupRow): those in view plus a view's height over and under. The rest are one box of their heights each side (measured once drawn, else the usual height), so the list keeps its full height and scrolls land correctly. The view is the run's scroll box (RunScroll.tsx, 224px) once it scrolls, else the transcript's. Cost per scroll is constant at any length: heights sit in a Fenwick tree (O(log N)), only mounted steps are measured via one size observer, and a scroll that keeps the same range draws nothing.
+// The steps of an opened run that are mounted (ToolGroupRow.tsx StepList, ToolRunSteps.tsx,
+// McpCallRows.tsx McpGroupRow): those in view and a view's worth over and under it. The rest are a
+// box of their heights each side (measured once drawn, the steps' usual height before), so the list
+// is as tall as it is with every step drawn and a scroll lands where it would. The view is the run's
+// own scroll box (RunScroll.tsx, 224px) once it scrolls, else the transcript's. What mounts and what
+// is read per scroll stay the same at any length: the heights sit in a Fenwick tree (the step at an
+// offset, a step's offset: O(log N)), only mounted steps are measured, through one size observer on
+// the list, and a scroll that keeps the same steps in range draws nothing.
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import type { AcpmuxActivity } from "../model";
@@ -6,14 +13,16 @@ import { FindReveal, revealsItem } from "./chatFind";
 import { markHeightFold } from "./fold";
 import { writeScrollBy } from "./scrollController";
 
-/// A step's height before measurement, in px: the one-line row (model.ts `toolRowHeight`) until drawn steps give the usual one.
+/// A step's height before it is measured, in px: the transcript's one-line row (model.ts
+/// `toolRowHeight`), until the first drawn steps give the usual one.
 const STEP_PX = 22;
-/// View height with no layout (a test DOM): the run box's cap (RunScroll.tsx, `.cv-run-scroll`).
+/// The view with no layout to read (a test DOM): the run box's cap (RunScroll.tsx, `.cv-run-scroll`).
 const BOX_PX = 224;
-/// How long rows under the list are placed before paint after its height is corrected (fold.ts).
-const SETTLE_MS = 200; // motion-allow: a watch window, not an animation
+/// How long the rows under the list are placed before paint after its height is corrected (fold.ts).
+const SETTLE_MS = 200; // motion-allow: a watch window after a measured correction, not an animation
 
-/// Step heights as a Fenwick tree: set, prefix sum and step-at-offset are O(log N); built in one pass only when the list's shape changes.
+/// Step heights as a Fenwick tree: setting one, the sum before one and the step at an offset are each
+/// O(log N); building it is one pass, done only when the list's shape changes.
 export class StepHeights {
   readonly size: number;
   private readonly values: Float64Array;
@@ -39,7 +48,7 @@ export class StepHeights {
     for (let node = at + 1; node <= this.size; node += node & -node) this.tree[node]! += delta;
     return delta;
   }
-  /// Sum of heights before `at`: its top in the list.
+  /// The heights of the steps before `at`: its top in the list.
   before(at: number): number {
     let sum = 0;
     for (let node = Math.min(at, this.size); node > 0; node -= node & -node) sum += this.tree[node]!;
@@ -48,7 +57,7 @@ export class StepHeights {
   total(): number {
     return this.before(this.size);
   }
-  /// The step whose box holds offset `y` (the first past empty ones); the last past the end.
+  /// The step whose box holds offset `y` (the first past a run of empty ones), the last past the end.
   at(y: number): number {
     if (!this.size || y <= 0) return 0;
     let at = 0;
@@ -64,12 +73,15 @@ export class StepHeights {
   }
 }
 
-/// A stretch of steps `from` to `to` (exclusive), mounted, or (`rest` set) one box that tall.
+/// A stretch of the list: steps `from` to `to` (exclusive), mounted, or (`rest` set) one box that tall.
 export type StepPiece = { from: number; to: number; rest?: number };
 
 type View = { top: number; height: number };
 
-/// What clips the list, plus the view's top (in list px) and height: the run's box while it scrolls, else the transcript's scroller, never more than the window shows. No layout (test DOM): the box's offset over its cap.
+/// What clips the list, and the view's top in the list's own px with its height: the run's box while
+/// it scrolls, else the transcript's scroller, and never more than the window shows (a box that does
+/// not scroll, with no transcript around it, is clipped by the window alone). No layout (a test DOM):
+/// the box's own offset over its cap.
 function readView(node: HTMLElement): View & { clip?: HTMLElement } {
   const box = node.closest<HTMLElement>(".cv-run-scroll") ?? undefined;
   const scroller = node.closest<HTMLElement>(".acpmux-scroll") ?? undefined;
@@ -88,38 +100,16 @@ function readView(node: HTMLElement): View & { clip?: HTMLElement } {
 
 /// The transcript row a list is drawn in (the list itself outside a transcript).
 const rowOf = (node: HTMLElement) => node.closest<HTMLElement>(".acpmux-row") ?? node;
-/// What a list's change of height shows as in its row: its run's box (capped at its own height), else
-/// the list.
-const boxOf = (node: HTMLElement) => node.closest<HTMLElement>(".cv-run-scroll") ?? node;
 
-/// Whether the list at `top` px into the view is this view's to hold: always in the run's own box; in the transcript's scroller, when its row (`drawn` px, as last drawn) reaches below the view's top. That is the row the transcript holds in place (`useStepWindow` measure), judged from the pre-change layout: a row shrinking off the top is still the list's to correct, one growing onto it is the transcript's. Reads only, before any write, so no layout.
+/// Whether a list whose view's top is `top` px into it (past its start) is this view's to hold: in the
+/// run's own box, always; in the transcript's scroller, when its row, `drawn` px high as its last
+/// draw left it, reached below the view's top. That is the row the transcript holds in place
+/// (`useStepWindow` measure), picked from the layout before the change: a row that shrinks off the
+/// view's top is still the list's to correct, and a row that grows onto it is still the transcript's.
+/// Reads two boxes after the steps' own reads and before any write, so it lays nothing out.
 function heldByView(node: HTMLElement, top: number, clip: HTMLElement | undefined, drawn: number): boolean {
   if (clip?.classList.contains("cv-run-scroll")) return true;
   return rowOf(node).getBoundingClientRect().top + drawn > node.getBoundingClientRect().top + top;
-}
-
-/// How far the view's offset moves for `moved` px of change above its top, `top` px into the list
-/// (#63367, over `heldByView`). In the run's own box, all of it. In the transcript's scroller, only
-/// while the list's row held the view's top before the change, the gap under it included (the
-/// transcript counts the gap as the row's, so a change while parked in it was corrected by nobody).
-/// The move stops just inside the row's old end: past it the offset is in the next row of that
-/// layout, which the transcript moves by the row's growth a second time. `boxDrawn` is the list's box
-/// as its last draw left it (`boxOf`), so the row's old end leaves out only the list's own change,
-/// not a sibling in the row that opened since. Reads boxes after the steps' own reads and before any
-/// write, so it lays nothing out.
-function viewShift(
-  node: HTMLElement,
-  top: number,
-  clip: HTMLElement | undefined,
-  boxDrawn: number,
-  moved: number,
-): number {
-  if (clip?.classList.contains("cv-run-scroll")) return moved;
-  const row = rowOf(node);
-  const gap = row.querySelector<HTMLElement>(":scope > .acpmux-row__gap")?.getBoundingClientRect().height ?? 0;
-  const oldEnd = row.getBoundingClientRect().bottom - (boxOf(node).getBoundingClientRect().height - boxDrawn) + gap;
-  const room = oldEnd - (node.getBoundingClientRect().top + top);
-  return room <= 0 ? 0 : Math.min(moved, room - 1);
 }
 
 /// The first and last step a view mounts: itself and a view's height over and under it.
@@ -127,7 +117,7 @@ function range(heights: StepHeights, view: View): [number, number] {
   return [heights.at(view.top - view.height), heights.at(view.top + 2 * view.height)];
 }
 
-/// A drawn step's height with margins (flex column, so they never collapse).
+/// A drawn step's height with its margins (a flex column, so they never collapse).
 function outerHeight(element: HTMLElement): number {
   const style = getComputedStyle(element);
   return (
@@ -135,7 +125,9 @@ function outerHeight(element: HTMLElement): number {
   );
 }
 
-/// Steps (one per item) holding Find's match in this row, mounted wherever the view is, so the match is drawn, counted in order (a step without one adds none) and scrolled to (RunScroll.tsx `toolId`, VirtualTranscript.tsx `scrollRangeInBoxes`). None without Find.
+/// The steps (one per item) that hold Find's match in this row, mounted wherever the view is, so the
+/// match is drawn, counted in its place among the row's matches (a step without one adds none) and
+/// scrolled to (RunScroll.tsx `toolId`, VirtualTranscript.tsx `scrollRangeInBoxes`). None without Find.
 export function useRevealPins(items: readonly AcpmuxActivity[]): readonly number[] | undefined {
   const reveal = useContext(FindReveal);
   return useMemo(
@@ -144,7 +136,15 @@ export function useRevealPins(items: readonly AcpmuxActivity[]): readonly number
   );
 }
 
-/// The window over `keys.length` steps, each an element with `data-step={key}` child of `list`. `keys` is new only when the shape changes. `quiet(at)`: a step that draws nothing, 0 tall until drawn. `pinned`: steps mounted wherever the view is (Find's match). The focused step stays mounted, and a selection touching the list keeps every step between its ends mounted (an end in a box or past the list means that edge), so drags and Select All copy every step in order, like lineWindow.ts. Returns the pieces in order: draw each mounted one's steps and a box per `rest`.
+/// The window over a list of `keys.length` steps, each drawn as an element carrying `data-step={key}`
+/// as a child of `list`. `keys` is a new array only when the list's shape changes (a step joins or one
+/// takes another's place). `quiet(at)`: a step that draws nothing, 0 tall until drawn. `pinned`: steps
+/// mounted wherever the view is (the steps Find's match is in). The step holding focus stays mounted
+/// too, and a selection that touches the list keeps every step between its ends mounted while it is
+/// held (an end in a box or past the list stands for that edge), so a drag across steps, or Select
+/// All, copies every step's text in order, as the transcript's line windows do (lineWindow.ts).
+/// Returns the list's pieces in order: the caller draws each mounted one's steps and a box for each
+/// `rest`.
 export function useStepWindow({
   list,
   keys,
@@ -156,7 +156,7 @@ export function useStepWindow({
   quiet?: (at: number) => boolean;
   pinned?: readonly number[];
 }): StepPiece[] {
-  /// Heights read so far, by step key; kept across shape changes.
+  /// Heights read so far, by step key: a step keeps its height through a change of shape.
   const measured = useRef(new Map<string, number>());
   /// The usual step's height, from the first steps drawn.
   const usual = useRef<number | undefined>(undefined);
@@ -181,9 +181,9 @@ export function useStepWindow({
   const { heights, index } = built.current!;
   const [view, setView] = useState<View>(() => ({ top: 0, height: BOX_PX }));
   const [, redraw] = useState(0);
-  // The focused step, by key (survives shape changes).
+  // The step holding focus, by key (so a change of shape keeps it).
   const [focused, setFocused] = useState<string | undefined>(undefined);
-  // Steps a held selection runs over, first and last (cleared when it collapses).
+  // The steps a held selection runs over, first and last (cleared when it collapses).
   const [span, setSpan] = useState<readonly [number, number] | null>(null);
   const [first, last] = range(heights, view);
   const wanted: [number, number][] = [[first, last + 1]];
@@ -211,22 +211,26 @@ export function useStepWindow({
   const drawn = useRef({ first, last, pieces });
   drawn.current = { first, last, pieces };
 
-  /// The list's row height as last drawn with no step changed (the row the transcript placed); undefined before first draw, which shows real heights, not the STEP_PX guess, so its correction moves nothing on screen.
+  /// The list's row height as the last draw that changed no step left it (the row the transcript
+  /// placed), undefined before the list has drawn: its first draw shows the steps at their real
+  /// heights, never at the guess (STEP_PX), so what that measure corrects moved nothing on screen.
   const rowDrawn = useRef<number | undefined>(undefined);
-  /// The list's box height (`boxOf`) as that same draw left it: `viewShift`'s row's old end.
-  const boxDrawn = useRef<number | undefined>(undefined);
 
-  /// Reads drawn steps' heights; a change above the view's top shifts its offset equally so the reader's view stays put. Returns whether a height changed.
-  /// In the transcript's scroller only a list whose row the view's top cuts through shifts it: the transcript keeps the top row and its offset as rows above change (preserveScrollAnchorTop). Correcting here too, each tool row mounting above a reader scrolling up pushed the view down by its guess (22 px a step vs 32 drawn), fighting the scroll.
+  /// Reads the drawn steps' heights; a change above the view's top moves its offset the same distance,
+  /// so what the reader sees stays where it is. Returns whether a height changed.
+  /// In the transcript's scroller, only a list whose row the view's top cuts through moves the offset:
+  /// the transcript keeps the row at the top of its view, and the offset into it, as rows above it
+  /// change height (preserveScrollAnchorTop), so a row wholly above the view is the transcript's to
+  /// correct. Corrected here too, each tool row mounting above a reader scrolling up pushed the view
+  /// down by its steps' guess (22 px a step against 32 drawn): the scroll fought the reader.
   const measure = useRef<() => boolean>(() => false);
   measure.current = () => {
     const node = list.current;
     if (!node || !node.getClientRects().length) return false;
     const now = built.current!;
     const { top, clip } = readView(node);
-    // The step at the view's top and the list's height, as last painted.
+    // The step at the view's top and the list's height, as the last paint drew them.
     const drawnRow = rowDrawn.current;
-    const drawnBox = boxDrawn.current;
     const anchor = drawnRow !== undefined && top > 0 ? now.heights.at(top) : -1;
     const was = anchor >= 0 ? now.heights.before(anchor) : 0;
     const total = now.heights.total();
@@ -250,7 +254,8 @@ export function useStepWindow({
             if (now.heights.set(at, 0)) changed = true;
           }
     if (usual.current === undefined && seen.size) {
-      // The usual step is the median drawn one, so a tall lead thought or failure doesn't set it; unmeasured steps take it.
+      // The usual step: the median drawn one, so a lead thought in full or a failure's taller row
+      // does not set it. The steps not measured yet take it.
       const sizes = [...seen].map((at) => now.heights.height(at)).filter((height) => height > 0);
       sizes.sort((a, b) => a - b);
       if (sizes.length) {
@@ -261,28 +266,23 @@ export function useStepWindow({
     }
     if (!changed) {
       rowDrawn.current = rowOf(node).getBoundingClientRect().height;
-      boxDrawn.current = boxOf(node).getBoundingClientRect().height;
       return false;
     }
     const heights = built.current!.heights;
-    // A view top past the list's end is under every step: the whole change is above it.
+    // A view's top past the list's end is under every step: the whole change is above it.
     const moved =
       anchor < 0 || !heldByView(node, top, clip, drawnRow!)
         ? 0
         : top >= total
           ? heights.total() - total
           : heights.before(anchor) - was;
-    // The change above the view's top whether or not `heldByView` holds it: `viewShift` decides how
-    // much of it this list corrects, the gap under its row included, stopping inside the row's old end.
-    const above = anchor < 0 ? 0 : top >= total ? heights.total() - total : heights.before(anchor) - was;
-    const shift = drawnBox === undefined || Math.abs(above) < 0.5 ? moved : viewShift(node, top, clip, drawnBox, above);
-    if (clip && Math.abs(shift) >= 0.5) writeScrollBy(clip, shift, "steps");
+    if (clip && Math.abs(moved) >= 0.5) writeScrollBy(clip, moved, "steps");
     // The transcript places the rows under this one before paint while its height settles.
     markHeightFold(node, SETTLE_MS);
     return true;
   };
 
-  /// Takes the view's new place; redraws only when other steps mount.
+  /// Takes the view's new place; draws again only when it mounts other steps.
   const follow = useRef<(sync: boolean) => void>(() => {});
   follow.current = (sync) => {
     const node = list.current;
@@ -303,7 +303,7 @@ export function useStepWindow({
     follow.current(false);
   });
 
-  // Scrolls, list and view sizes, focus and selection, for the list's life.
+  // The view's scrolls, the list's and the view's sizes, focus and the selection, for the list's life.
   useLayoutEffect(() => {
     const node = list.current;
     if (!node) return;
@@ -334,7 +334,8 @@ export function useStepWindow({
       if (!node.contains(event.relatedTarget as Node | null)) setFocused(undefined);
     };
     const doc = node.ownerDocument;
-    // One listener: the steps a selection spans, each end as its step, a box's first or last step, or the list's edge when outside it.
+    // One listener for the list's life: the steps a selection runs over, each end as the step it is
+    // in, a box's first or last step, or the list's edge when the end is outside it.
     const selection = () => {
       const now = doc.getSelection();
       const range = now && now.rangeCount > 0 && !now.isCollapsed ? now.getRangeAt(0) : null;
@@ -374,7 +375,11 @@ export function useStepWindow({
   return pieces;
 }
 
-/// The list's children for `pieces`, one flat list: keyed `draw(from, to)` steps per mounted stretch (so elements persist as the window moves) and a box as tall as its steps (`.cv-steps__rest`, aria-hidden) per rest. A box for an odd step count is padded by an empty one so zebra rows (`:nth-child(odd)`) stay aligned.
+/// The list's children for its `pieces`, one flat list: `draw(from, to)`'s keyed steps for each
+/// mounted stretch, so a step keeps its element (and React skips it) as the window moves, and a box as
+/// tall as the steps it stands for (`.cv-steps__rest`, aria-hidden, nothing to read or select) for each
+/// other. A box for an odd count of steps is padded by an empty one, so the zebra look's odd rows
+/// (`:nth-child(odd)`) stay the odd steps.
 export function windowedSteps(
   pieces: readonly StepPiece[],
   draw: (from: number, to: number) => ReactNode[],

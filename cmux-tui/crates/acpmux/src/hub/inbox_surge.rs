@@ -83,8 +83,6 @@ fn eligible(opts: &PromptOptions, blocks: &[Value]) -> Option<String> {
         || super::super::forum::slash_command(blocks).is_some()
         // The receiver's own batch must reach it. External tool notices have kind "notice".
         || provenance.and_then(|p| p["kind"].as_str()) == Some(super::NOTICE_KIND)
-        // The chat's own background task ends (`bg_notify.rs`): its waits must wake it.
-        || provenance.is_some_and(|p| p.get("bgTaskId").is_some())
     {
         return None;
     }
@@ -131,7 +129,7 @@ impl Hub {
         crate::surge_triage::set_key(&mut msg, "surge", next.json());
         // The caller retries a failed append. A parked copy must not be replayed behind it.
         let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.catch_up_locked(session, false);
+        self.catch_up_locked(session);
         let (event, stored) =
             self.append_at_locked(session, "mux", kind, msg, None, None, true, true);
         if !stored {
@@ -240,11 +238,7 @@ impl Hub {
         if !session.inbox().surge_rate.arrival(now, period) {
             return Ok(None);
         }
-        let receipt = self.hold_in_inbox(session, prompt_id, client, blocks, opts, from)?;
-        // The holder schedules the triage pass (`surge_triage.rs` module doc), so held messages
-        // are sorted as they come, not only after a restart.
-        super::super::surge_triage::resume_after_restore(session);
-        Ok(Some(receipt))
+        self.hold_in_inbox(session, prompt_id, client, blocks, opts, from).map(Some)
     }
 
     /// Keeps a prompt from `from` whole in `session`'s journal and inbox as a held message: no
@@ -310,14 +304,12 @@ impl Hub {
             from,
             from_session,
             asker: None,
-            sender: sender.into(),
+            sender,
             class,
             report: is_report(provenance),
             // A surge hold is the inbox's own pacing: it stands whether or not the message waited.
             waited: false,
             gather: false,
-            supersede: None,
-            watch_due: false,
             at: now,
             within: None,
             text,
@@ -340,6 +332,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "inbox_surge_tests.rs"]
 mod tests;

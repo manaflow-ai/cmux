@@ -51,8 +51,7 @@ fn input_pending_across_a_host_stall_is_not_a_hang() {
 }
 
 /// A chat that really hangs stays silent after the stall and is still reloaded, judged from the
-/// end of the stall: [`policy::PAGE_HUNG_MS`] of its own silence at most (its probe goes unanswered,
-/// and it is held as busy until then).
+/// end of the stall: [`policy::PAGE_STUCK_MS`] of its own silence at most.
 #[test]
 fn a_chat_that_really_hangs_is_still_reloaded_after_the_stall() {
     let mut h = model();
@@ -60,31 +59,31 @@ fn a_chat_that_really_hangs_is_still_reloaded_after_the_stall() {
     h.beat(CHAT, 2_000);
     let resumed = 67_000;
     assert_eq!(h.tick(resumed), vec![]);
-    let actions = run(&mut h, resumed + policy::PAGE_HUNG_MS + 1_000);
+    let actions = run(&mut h, resumed + 30_000);
     let (at, action, attempt) = *actions.first().expect("reloaded");
     assert_eq!((action, attempt), (ReloadPage, 1));
-    assert!(at > resumed && at <= resumed + policy::PAGE_HUNG_MS, "reloaded at {at}");
+    assert!(at > resumed && at <= resumed + policy::PAGE_STUCK_MS, "reloaded at {at}");
 }
 
 /// A timer on time (or a little late, under [`policy::OBSERVER_LATE_MS`]) forgives nothing: a
-/// silent chat is reloaded at [`policy::PAGE_HUNG_MS`] as before.
+/// silent chat is reloaded at [`policy::PAGE_STUCK_MS`] as before.
 #[test]
 fn an_on_time_timer_forgives_nothing() {
     let mut h = model();
     register(&mut h, CHAT, Kind::Page, "Agent chat", 0);
     h.beat(CHAT, 2_000);
     let mut actions = Vec::new();
-    for t in (2_000..=70_000).step_by(500) {
+    for t in (2_000..=20_000).step_by(500) {
         while let Some(at) = h.next_tick_ms().filter(|&at| at <= t) {
             // Every tick a little late, still under the bound.
             let late = at + policy::OBSERVER_LATE_MS - 1;
-            actions.extend(tick_hung(&mut h, late).into_iter().map(|a| (late, a.action)));
+            actions.extend(h.tick(late).into_iter().map(|a| (late, a.action)));
         }
     }
     assert_eq!(h.observer_stalls(), 0);
     let (at, action) = actions[0];
     assert_eq!(action, ReloadPage);
-    assert!(at < 2_000 + policy::PAGE_HUNG_MS + policy::OBSERVER_LATE_MS, "reloaded at {at}");
+    assert!(at < 2_000 + policy::PAGE_STUCK_MS + policy::OBSERVER_LATE_MS, "reloaded at {at}");
 }
 
 /// Two chats silent through the same host stall keep their order for the shared-stall check (the

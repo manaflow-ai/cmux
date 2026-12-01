@@ -1,10 +1,10 @@
 //! How the phone's Feed list changes from one store update to the next:
 //! which chats' runs fold into a stack ("3 earlier updates"), and the
-//! inserts and removals that turn the shown row order into the new one so
-//! the list applies them instead of rebuilding.
+//! inserts, removals and moves that turn the shown row order into the new
+//! one so the list animates them instead of rebuilding.
 //!
 //! These rules were a Swift copy in CmuxMobileFeed's `FeedListPlan.swift`
-//! (`FeedStacks`, `FeedSnapshotEdit`). Swift now hands the
+//! (`FeedStacks`, `FeedSnapshotEdit`, `FeedMoveEdit`). Swift now hands the
 //! row ids here and only applies the answer to its UIKit snapshot (Leo,
 //! 2026-11-25: "i was wondering why we even have swift at all"; Lawrence,
 //! 2026-11-02: "move as much from swift into rust as possible").
@@ -149,6 +149,76 @@ pub fn feed_snapshot_edit(old: Vec<String>, new: Vec<String>) -> Option<FeedInse
         }
     }
     Some(FeedInsertEdit { removed, groups, tail: buffer })
+}
+
+/// One step of a move edit: put `id` before `before` (none: after the last
+/// row). `moved`: a shown row moving; else a new row.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FeedMoveStep {
+    pub id: String,
+    pub before: Option<String>,
+    pub moved: bool,
+}
+
+/// One row order turned into another by moving a few rows.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FeedMovePlan {
+    pub removed: Vec<String>,
+    /// From the last row to the first: each step's `before` row is already in its place.
+    pub steps: Vec<FeedMoveStep>,
+}
+
+/// The edit that moves `movers` (an ask that was answered leaves the pinned
+/// group for its place in time, one that opened again goes back), with
+/// inserts and removals beside them; none when any other row changes place
+/// too (a re-sort), or when no mover or more than `limit` move at once.
+#[uniffi::export]
+pub fn feed_move_edit(
+    old: Vec<String>,
+    new: Vec<String>,
+    movers: Vec<String>,
+    limit: u32,
+) -> Option<FeedMovePlan> {
+    let old_set: HashSet<&str> = old.iter().map(String::as_str).collect();
+    let new_set: HashSet<&str> = new.iter().map(String::as_str).collect();
+    let moving: HashSet<&str> =
+        movers.iter().map(String::as_str).filter(|id| old_set.contains(id) && new_set.contains(id)).collect();
+    if moving.is_empty() || moving.len() > limit as usize {
+        return None;
+    }
+    let kept_old = old.iter().filter(|id| new_set.contains(id.as_str()) && !moving.contains(id.as_str()));
+    let kept_new = new.iter().filter(|id| old_set.contains(id.as_str()) && !moving.contains(id.as_str()));
+    if !kept_old.eq(kept_new) {
+        return None;
+    }
+    let removed = old.iter().filter(|id| !new_set.contains(id.as_str())).cloned().collect();
+    let mut steps = Vec::new();
+    let mut after: Option<&String> = None;
+    for id in new.iter().rev() {
+        let moved = moving.contains(id.as_str());
+        if moved || !old_set.contains(id.as_str()) {
+            steps.push(FeedMoveStep { id: id.clone(), before: after.cloned(), moved });
+        }
+        after = Some(id);
+    }
+    Some(FeedMovePlan { removed, steps })
+}
+
+/// The steps applied to `old` (what the list does to its snapshot).
+#[uniffi::export]
+pub fn feed_move_edit_applied(edit: FeedMovePlan, old: Vec<String>) -> Vec<String> {
+    let gone: HashSet<&str> = edit.removed.iter().map(String::as_str).collect();
+    let mut order: Vec<String> = old.into_iter().filter(|id| !gone.contains(id.as_str())).collect();
+    for step in edit.steps {
+        if step.moved {
+            order.retain(|id| *id != step.id);
+        }
+        match step.before.and_then(|b| order.iter().position(|id| *id == b)) {
+            Some(at) => order.insert(at, step.id),
+            None => order.push(step.id),
+        }
+    }
+    order
 }
 
 #[cfg(test)]

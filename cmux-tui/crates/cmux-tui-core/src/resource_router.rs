@@ -348,25 +348,6 @@ fn dispatch_resource_request(
                         .iter()
                         .take(limit)
                         .cloned()
-                        .map(|mut row| {
-                            let delivery = row
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .and_then(|id| NotificationPublicId::parse(id).ok())
-                                .and_then(|id| mux.notification_post(&id))
-                                .and_then(|post| post.delivery);
-                            if let Some(delivery) = delivery {
-                                row.set(
-                                    "delivery",
-                                    json!({
-                                        "desktop": delivery.desktop.as_str(),
-                                        "reason": delivery.reason,
-                                        "at_ms": WireDecimal::new(delivery.at_ms),
-                                    }),
-                                );
-                            }
-                            row
-                        })
                         .collect(),
                 ))
             }
@@ -1171,8 +1152,6 @@ pub(super) fn validation_error(message: &str, details: Value) -> ResourceError {
 }
 
 #[cfg(test)]
-mod browser_after_tests;
-#[cfg(test)]
 mod browser_engine_tests;
 #[cfg(test)]
 mod closed_content_tests;
@@ -1185,16 +1164,10 @@ mod pane_move_tests;
 #[cfg(test)]
 mod partial_create_tests;
 #[cfg(test)]
-mod sidebar_doc_catalog_tests;
-#[cfg(test)]
 mod split_fit_tests;
 #[cfg(test)]
 mod split_focus_tests;
 #[cfg(test)]
-mod terminal_after_tests;
-#[cfg(test)]
 mod terminal_get_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod version_skew_contract_tests;

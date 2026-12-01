@@ -7,7 +7,7 @@
 // until you pick it.
 {
   "name": "Plush Dark",
-  "description": "Dark blue-gray, raised panels.",
+  "description": "Dark: soft blue-gray, raised panels, one bright accent.",
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
   "colors": {

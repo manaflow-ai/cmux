@@ -19,8 +19,6 @@ fn chat(family: &str, condition: Option<&str>, status: Option<&str>) -> (Arc<Hub
         )
     });
     let session = hub.make_session(meta);
-    // The model has answered this turn's prompt (`FIRST_SIGN_PERIOD` bounds one it has not).
-    session.heard.store(1, Ordering::SeqCst);
     (hub, session)
 }
 

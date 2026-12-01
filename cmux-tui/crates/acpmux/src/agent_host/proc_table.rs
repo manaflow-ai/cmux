@@ -145,6 +145,6 @@ impl Shared {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "proc_table_tests.rs"]
 mod tests;

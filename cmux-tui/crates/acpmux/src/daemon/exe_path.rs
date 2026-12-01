@@ -375,6 +375,6 @@ pub fn peer_shutdown_refusal(
     )
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "exe_path_tests.rs"]
 mod tests;

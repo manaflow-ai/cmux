@@ -7,17 +7,12 @@ public import AppKit
 // an 8 pt + at 0.9 pt; both now draw the one + between them, and the chevron beside a + matches it.
 extension Metrics {
     /// How far the + reaches end to end: 9 pt at Compact, between the two it replaces.
-    public static var addGlyphExtent: CGFloat { addGlyph.extent }
+    public static var addGlyphExtent: CGFloat { (smallIconSize * 0.75 * 2).rounded() / 2 }
     /// The add controls' stroke in every interaction state.
-    public static var addGlyphLineWidth: CGFloat { addGlyph.lineWidth }
+    public static var addGlyphLineWidth: CGFloat { space1 * 0.6 }
     /// The tab row's pane-type chevron beside its +: an SF chevron at this point size spans about
     /// the +'s width. (The sidebar's chooser keeps its smaller menu-indicator chevron.)
-    public static var addMenuChevronPointSize: CGFloat { addGlyph.chevronPointSize }
-
-    /// The three, from `tokens.metrics_add_glyph` (three quarters of the small icon on the half-point grid).
-    private static var addGlyph: AddGlyphRule.Reply {
-        Metrics.memo.rules.answer(AddGlyphRule(smallIconSize: smallIconSize, space1: space1))
-    }
+    public static var addMenuChevronPointSize: CGFloat { (addGlyphExtent + space1 / 2).rounded() }
 }
 
 extension CGPath {
@@ -25,14 +20,14 @@ extension CGPath {
     /// ``PlusButtonLook`` (a + button) or ``PlusButtonLook/drawGlyph(in:center:ink:)``, never on its own: the
     /// `plus-button` guardrail refuses any other +.
     public static func addGlyph(center: CGPoint, scale: CGFloat) -> CGPath {
-        // `tokens.metrics_add_glyph_path`: the horizontal then the vertical stroke, the center on the pixel grid.
-        let strokes = Metrics.memo.rules.answer(AddGlyphPathRule(center: RulePoint(center), scale: scale,
-                                                           smallIconSize: Metrics.smallIconSize))
+        let arm = Metrics.addGlyphExtent / 2
+        let scale = max(scale, 1)
+        let center = CGPoint(x: (center.x * scale).rounded() / scale, y: (center.y * scale).rounded() / scale)
         let path = CGMutablePath()
-        for stroke in strokes {
-            path.move(to: stroke[0].point)
-            path.addLine(to: stroke[1].point)
-        }
+        path.move(to: CGPoint(x: center.x - arm, y: center.y))
+        path.addLine(to: CGPoint(x: center.x + arm, y: center.y))
+        path.move(to: CGPoint(x: center.x, y: center.y - arm))
+        path.addLine(to: CGPoint(x: center.x, y: center.y + arm))
         return path
     }
 }

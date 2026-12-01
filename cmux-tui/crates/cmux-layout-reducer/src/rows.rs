@@ -272,7 +272,7 @@ pub(crate) fn move_tab_to_row(
     check_height(op.height_permille)?;
     let source = state.pane_of(op.tab).ok_or(Reject::UnknownTab(op.tab))?;
     let anchor = state.locate(op.anchor)?;
-    let only = state.panes.get(&source).is_some_and(|tabs| tabs.len() == 1);
+    let only = state.panes[&source].len() == 1;
     if op.respawn.is_some() && !only {
         return Err(Reject::RespawnNotNeeded);
     }

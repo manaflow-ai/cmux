@@ -5,9 +5,7 @@
 use super::*;
 
 mod link_wait;
-mod prompt_order;
 pub(super) use link_wait::{PROMPT_LINK_WAIT, await_link};
-use prompt_order::gated;
 
 use link_wait::*;
 
@@ -126,7 +124,6 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_COMPUTER_USE_MACHINES,
     method::MUX_COMPUTER_USE_STATE,
     method::MUX_MACHINE_FILES_CALL,
-    method::MUX_MACHINE_PORTS_CALL,
     method::MUX_KEYS_MINT,
     // Names a peer machine, never a session (`vm_host.rs`).
     "_acpmux/vm_host",
@@ -137,6 +134,8 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     "_acpmux/host_health",
     // A peer admits this daemon's WireGuard key itself (`peer_wg_learn.rs`).
     crate::peer::wg_learn::ADMIT,
+    // This machine's own load and swap, for its app's warning (`host_overload.rs`).
+    "_acpmux/host_overload",
     "_acpmux/place",
     method::MUX_PLACE_CHAT,
     "_acpmux/move_targets",
@@ -177,7 +176,6 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_COMPUTER_USE_MACHINES,
     method::MUX_COMPUTER_USE_STATE,
     method::MUX_MACHINE_FILES_CALL,
-    method::MUX_MACHINE_PORTS_CALL,
 ];
 
 /// The requests a chat that moved to a peer still takes here, forwarded to its copy there
@@ -408,6 +406,54 @@ pub(super) async fn forward(
     reply
 }
 
+/// [`forward_inner`], for a prompt to a peer after its link's restores are decided: run first, it
+/// would take the seqs they need (`hub/peer_snapshot/restore.rs`). It goes on the link the
+/// decision was of, or not at all (review of #37284 at 4dcbe192, F2): a link that replaced it
+/// meanwhile refuses it, and it goes back through the gate, of the new link, a few times at most.
+async fn gated(
+    hub: &Arc<Hub>,
+    conn: &Arc<Conn>,
+    m: &str,
+    params: &Value,
+) -> Option<Result<Value, RpcError>> {
+    let remote = (m == method::SESSION_PROMPT)
+        .then(|| session_key(params).ok())
+        .flatten()
+        .and_then(|key| target(hub, m, key));
+    let Some((peer, id, _, _)) = remote else {
+        return forward_inner(hub, conn, m, params, None).await.transpose();
+    };
+    let mut hold = None;
+    'held: loop {
+        match wait_for_prompt_link(hub, conn, &peer, params, &mut hold).await {
+            Ok(Some(queued)) => return Some(Ok(queued)),
+            Ok(None) => {}
+            Err(e) => return Some(Err(e)),
+        }
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let link = match hub.peer_snapshots.restores_done(&peer, &id).await {
+                Ok(link) => link,
+                Err(e) if holds_again(conn, &peer, hold.as_ref(), &e) => continue 'held,
+                Err(e) => return Some(Err(e)),
+            };
+            let reply = forward_inner(hub, conn, m, params, link).await.transpose();
+            let moved = link.is_some_and(|l| (peer.generation, peer.link_epoch()) != l);
+            if tries < 4 && moved && matches!(&reply, Some(Err(e)) if unsent(e)) && peer.ready() {
+                continue;
+            }
+            // The link went again before the prompt left: it is held again, not refused.
+            if let Some(Err(e)) = &reply
+                && holds_again(conn, &peer, hold.as_ref(), e)
+            {
+                continue 'held;
+            }
+            return reply;
+        }
+    }
+}
+
 /// What a request refused because `peer`'s link is down asks of the peer: a message (from any
 /// connection) wakes it (`Peer::wake`), and so does a client's sign that a person is writing one
 /// ([`composing`]; typing reaches it from `forward_inner`, which answers typing itself), a
@@ -621,8 +667,8 @@ async fn forward_inner(
         // A prompt that waits for the owner, and the owner's answer to one, go only to a peer
         // that holds it (`hub/queue_approve.rs`): an older one would run it unapproved.
         // It goes on the link that listed the feature, never on one a reconnect brought since.
-        // With `cloud.autoCloud` on, every person's prompt is held too (`author::forward_hold`).
-        let (hold, held) = crate::author::forward_hold(m == method::SESSION_PROMPT, params)?;
+        let held = m == method::SESSION_PROMPT
+            && crate::author::author(params)?.is_some_and(|a| a.awaits_owner);
         let approval = held || matches!(m, method::MUX_QUEUE_APPROVE | method::MUX_QUEUE_DECLINE);
         if m == method::MUX_DETACH {
             super::view::detach_remote(hub, conn, &id);
@@ -749,11 +795,7 @@ async fn forward_inner(
             super::fork_through::name_to_meta(&mut p);
         }
         if let Some(obj) = p.as_object_mut() {
-            // An info read keeps the flag: the owner answers it with the chat's row, not the
-            // whole detail (`requests/info.rs`); an owner on an older build reads past it.
-            if m != method::MUX_INFO {
-                obj.remove(ROW_WILL_DO);
-            }
+            obj.remove(ROW_WILL_DO);
             obj.remove("session");
             obj.remove("name");
             obj.insert("sessionId".into(), Value::String(id.clone()));
@@ -773,7 +815,7 @@ async fn forward_inner(
             && let Some(author) =
                 p.pointer_mut("/_meta/acpmux/author").and_then(Value::as_object_mut)
         {
-            crate::author::mark_forward_hold(author, hold);
+            author.insert("approval".into(), json!(crate::author::APPROVAL_OWNER));
         }
         if m == method::SESSION_CANCEL {
             super::requests::person_stop::mark(conn, params, &peer, &mut p);
@@ -1366,15 +1408,15 @@ pub(super) fn strip_new_meta(p: &mut Value) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "peer_forward_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "peer_forward_message_identity_tests.rs"]
 mod message_identity_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "row_read_tests.rs"]
 mod row_read_tests;
 
@@ -1389,13 +1431,9 @@ fn peer_feature_unsupported(peer: &crate::peer::Peer, m: &str, features: &[&str]
     .with_data(json!({"reason": "peerFeature.unsupported", "peer": peer.name, "features": features}))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "peer_read_tests.rs"]
 mod peer_read_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "prompt_link_wait_tests.rs"]
 mod prompt_link_wait_tests;
-
-#[cfg(all(test, acpmux_tests_server))]
-#[path = "prompt_held_tests.rs"]
-mod prompt_held_tests;

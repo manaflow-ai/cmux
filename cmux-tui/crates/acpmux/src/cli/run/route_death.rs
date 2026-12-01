@@ -10,63 +10,6 @@ use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
 
 const HUB_READ_BUDGET: Duration = Duration::from_secs(3);
-/// How long the other-routes probe (`reach HOST true`) gets before the link's reading stands.
-const OTHER_ROUTES_BUDGET: Duration = Duration::from_secs(20);
-
-/// What the other routes said of a host this hub's link reads down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OtherRoutes {
-    /// It answered on some route (reach: tailnet, ssh, the carrier): up, whatever the link says.
-    Answered,
-    /// No route answered: the link's reading stands.
-    Silent,
-    /// The probe did not run (no `reach`, past its budget): the link's reading stands.
-    Unrun,
-}
-
-/// SEEN (the hub's facts) once every route has had its say: a host whose only "down" is this hub's
-/// link (the caller gave no `host_down` of its own) is asked over every other route by PROBE before
-/// that one route makes it dead. A host that answers anywhere is not down: no move, no successor.
-/// 2026-11-30 04:0xZ vm-a (108 sessions) drew three false deaths when only the hub's
-/// direct tailnet path failed and the carrier got through; 06:0xZ two more VMs answered
-/// reach at load 7 and 1 while their lanes were marked dead (cmuxterm-hq docs/handbook/
-/// host-unreachable-on-primary-route-while-a-tunnel-route-exists.md).
-fn every_route_says(seen: Value, given: &Value, probe: impl FnOnce(&str) -> OtherRoutes) -> Value {
-    if given.get("host_down").is_some() || seen.get("host_down") != Some(&json!(true)) {
-        return seen;
-    }
-    let host = seen.get("host").and_then(Value::as_str).unwrap_or_default().to_owned();
-    if host.is_empty() {
-        return seen;
-    }
-    let mut seen = seen;
-    if probe(&host) == OtherRoutes::Answered {
-        if let Some(m) = seen.as_object_mut() {
-            m.insert("host_down".to_owned(), json!(false));
-            m.remove("dead_seconds");
-            m.insert(
-                "host_down_why".to_owned(),
-                json!("this hub's link is down, but the host answered reach on another route"),
-            );
-        }
-    }
-    seen
-}
-
-/// `reach HOST true` within [`OTHER_ROUTES_BUDGET`]: every route reach knows, the carrier included.
-async fn reach_answers(host: &str) -> OtherRoutes {
-    let mut cmd = tokio::process::Command::new("reach");
-    cmd.args(["--timeout", &OTHER_ROUTES_BUDGET.as_secs().to_string(), host, "true"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    match tokio::time::timeout(OTHER_ROUTES_BUDGET + Duration::from_secs(5), cmd.status()).await {
-        Ok(Ok(st)) if st.success() => OtherRoutes::Answered,
-        Ok(Ok(_)) => OtherRoutes::Silent,
-        _ => OtherRoutes::Unrun,
-    }
-}
 
 /// Optional observations share one deadline, including the connection handshake. A silent
 /// hub must not keep the caller from deciding recovery from the facts it already has.
@@ -140,15 +83,6 @@ pub(super) async fn run(
         Some(k) => hub_facts(k).await,
         None => json!({}),
     };
-    let probed = match seen.get("host").and_then(Value::as_str) {
-        Some(h)
-            if given.get("host_down").is_none() && seen.get("host_down") == Some(&json!(true)) =>
-        {
-            Some(reach_answers(h).await)
-        }
-        _ => None,
-    };
-    let seen = every_route_says(seen, &given, |_| probed.unwrap_or(OtherRoutes::Unrun));
     let merged = crate::death_route::observe::merge(seen, given);
     let f: crate::death_route::Facts =
         serde_json::from_value(merged.clone()).context("facts are not the death-route JSON")?;
@@ -161,6 +95,6 @@ pub(super) async fn run(
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "route_death_tests.rs"]
 mod tests;

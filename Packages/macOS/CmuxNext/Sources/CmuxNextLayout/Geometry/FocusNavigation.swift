@@ -1,11 +1,7 @@
 public import CoreGraphics
 
 /// Directional pane navigation over computed frames, with focus history
-/// (plans/cmux-next/focus.md section 4a). The rule is Rust's
-/// (`layout_pane_neighbor` of `cmux_layout_reducer_json`, cmux-layout-reducer
-/// pane_focus.rs, with its tests and `schemas/pane-focus-neighbor/vectors.json`,
-/// the answers the Swift rule it replaces gave): this sends the rows and maps
-/// the answer back to a pane id.
+/// (plans/cmux-next/focus.md section 4a).
 public nonisolated enum FocusNavigation {
     /// The pane `direction` of `pane`.
     ///
@@ -26,22 +22,26 @@ public nonisolated enum FocusNavigation {
         recency: [PaneID] = [],
         columns: [[PaneID]] = []
     ) -> PaneID? {
-        guard frames[pane] != nil else { return nil }
-        // One row per pane with a frame or a column; `order` is its id's place among the ids in text order.
-        var ids = Set(frames.keys)
-        for column in columns { ids.formUnion(column) }
-        let sorted = ids.sorted { $0.rawValue < $1.rawValue }
-        guard let source = sorted.firstIndex(of: pane) else { return nil }
-        var recencyPlace: [PaneID: Int] = [:]
-        for (place, id) in recency.enumerated() where recencyPlace[id] == nil { recencyPlace[id] = place }
-        var columnOf: [PaneID: Int] = [:]
-        for (index, column) in columns.enumerated() { for id in column where columnOf[id] == nil { columnOf[id] = index } }
-        let rows = sorted.enumerated().map { order, id in
-            Row(frame: frames[id].map(Frame.init), column: columnOf[id], recency: recencyPlace[id], order: order)
+        guard let source = frames[pane] else { return nil }
+        let candidates = frames.compactMap { id, rect in
+            id == pane ? nil : Candidate(id: id, rect: rect, source: source, direction: direction)
         }
-        let reply: Reply? = LayoutRules.call("layout_pane_neighbor", Request(panes: rows, source: source, direction: direction.wire))
-        guard let index = reply?.index, sorted.indices.contains(index) else { return nil }
-        return sorted[index]
+        let overlapping = candidates.filter { $0.overlap > 0 }
+        let chosen: PaneID?
+        if let nearest = overlapping.map(\.distance).min() {
+            let adjacent = overlapping.filter { $0.distance <= nearest + epsilon }
+            chosen = mostRecent(adjacent.map(\.id), recency: recency)
+                ?? adjacent.min { $0.adjacentOrder < $1.adjacentOrder }?.id
+        } else {
+            chosen = candidates.min { $0.fallbackOrder < $1.fallbackOrder }?.id
+        }
+        guard let chosen else { return nil }
+        if direction == .left || direction == .right,
+           let column = columns.first(where: { $0.contains(chosen) }), !column.contains(pane),
+           let remembered = mostRecent(column, recency: recency) {
+            return remembered
+        }
+        return chosen
     }
 
     /// The member of `panes` that comes first in `recency` (newest first).
@@ -50,39 +50,52 @@ public nonisolated enum FocusNavigation {
         return recency.first { members.contains($0) }
     }
 
-    private struct Frame: Encodable {
-        let x, y, w, h: Double
-        init(_ rect: CGRect) {
-            let rect = rect.standardized
-            (x, y, w, h) = (rect.minX, rect.minY, rect.width, rect.height)
+    static let epsilon: CGFloat = 1.5
+
+    private struct Candidate {
+        let id: PaneID
+        let rect: CGRect
+        let distance: CGFloat
+        let overlap: CGFloat
+        let centerOffset: CGFloat
+
+        init?(id: PaneID, rect: CGRect, source: CGRect, direction: LayoutDirection) {
+            let epsilon = FocusNavigation.epsilon
+            switch direction {
+            case .left:
+                guard rect.maxX <= source.minX + epsilon else { return nil }
+                distance = source.minX - rect.maxX
+            case .right:
+                guard rect.minX >= source.maxX - epsilon else { return nil }
+                distance = rect.minX - source.maxX
+            case .up:
+                guard rect.maxY <= source.minY + epsilon else { return nil }
+                distance = source.minY - rect.maxY
+            case .down:
+                guard rect.minY >= source.maxY - epsilon else { return nil }
+                distance = rect.minY - source.maxY
+            }
+            switch direction {
+            case .left, .right:
+                overlap = min(rect.maxY, source.maxY) - max(rect.minY, source.minY)
+                centerOffset = abs(rect.midY - source.midY)
+            case .up, .down:
+                overlap = min(rect.maxX, source.maxX) - max(rect.minX, source.minX)
+                centerOffset = abs(rect.midX - source.midX)
+            }
+            self.id = id
+            self.rect = rect
         }
-    }
 
-    private struct Row: Encodable {
-        let frame: Frame?
-        let column: Int?
-        let recency: Int?
-        let order: Int
-    }
+        /// Adjacent panes without history: largest overlap, nearest center,
+        /// then top-left (deterministic, never dictionary order).
+        var adjacentOrder: (CGFloat, CGFloat, CGFloat, CGFloat, String) {
+            (-overlap.rounded(), centerOffset.rounded(), rect.minY, rect.minX, id.rawValue)
+        }
 
-    private struct Request: Encodable {
-        let panes: [Row]
-        let source: Int
-        let direction: String
-    }
-
-    private struct Reply: Decodable {
-        let index: Int?
-    }
-}
-
-private extension LayoutDirection {
-    nonisolated var wire: String {
-        switch self {
-        case .left: "left"
-        case .right: "right"
-        case .up: "up"
-        case .down: "down"
+        /// No overlapping pane: nearest edge, nearest center, top-left.
+        var fallbackOrder: (CGFloat, CGFloat, CGFloat, CGFloat, String) {
+            (distance.rounded(), centerOffset, rect.minY, rect.minX, id.rawValue)
         }
     }
 }

@@ -91,8 +91,9 @@ pub struct Replica<K: Ord, V> {
     /// What the home last said it covers: local dots past it are pending.
     acked: Vv,
     entries: BTreeMap<K, Entry<V>>,
-    /// The edits a replica whose vector is behind may lack, by dot: each key's winner only
-    /// ([`Replica::win`]), which is all a causal-gap receiver needs to catch up.
+    /// Every edit still needed by a replica whose vector is behind. The materialized map keeps
+    /// only the winner for each key, while this history lets a causal-gap receiver catch up after
+    /// an older edit was overwritten locally.
     history: BTreeMap<Dot, (K, Entry<V>)>,
 }
 
@@ -165,7 +166,8 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
         let dot = Dot { actor: actor.clone(), seq };
         self.vv.set(actor.clone(), seq);
         let entry = Entry { value, stamp, dot };
-        self.win(key.clone(), entry.clone());
+        self.entries.insert(key.clone(), entry.clone());
+        self.history.insert(entry.dot.clone(), (key.clone(), entry.clone()));
         let mut since = Vv::new();
         since.set(actor.clone(), seq - 1);
         let mut covers = Vv::new();
@@ -191,12 +193,13 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
         let mut ahead_ms = 0;
         for (key, theirs) in &delta.entries {
             ahead_ms = ahead_ms.max(self.clock.observe(&theirs.stamp, wall_ms));
+            self.history.entry(theirs.dot.clone()).or_insert_with(|| (key.clone(), theirs.clone()));
             let wins = match self.entries.get(key) {
                 Some(mine) => theirs.stamp > mine.stamp,
                 None => true,
             };
             if wins {
-                self.win(key.clone(), theirs.clone());
+                self.entries.insert(key.clone(), theirs.clone());
                 changed.push(key.clone());
             }
         }
@@ -207,18 +210,6 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
             self.vv.join(&delta.covers);
         }
         Applied { changed, gap, ahead_ms }
-    }
-
-    /// `entry` is `key`'s winner now: the edit it beat leaves the history with it. No replica needs
-    /// a beaten edit: one that lacks the winner's dot gets the winner, which beats it too, and one
-    /// that covers the winner's dot holds that key at the winner's stamp or later. Kept, every
-    /// overwrite grew the history for good (synced-state.json at 5.8 MB, 6.0 MB of it 17,835
-    /// beaten edits of 492 keys, rewritten whole on each change, 2026-11-29).
-    fn win(&mut self, key: K, entry: Entry<V>) {
-        if let Some(beaten) = self.entries.insert(key.clone(), entry.clone()) {
-            self.history.remove(&beaten.dot);
-        }
-        self.history.insert(entry.dot.clone(), (key, entry));
     }
 
     /// The home says it covers `home`: local edits it covers are no longer pending.
@@ -262,56 +253,23 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
         }
     }
 
-    /// A journal line: this replica's clock and vectors now, with `edits` (entries written or
-    /// merged since the last line) in `entries`. Constant size in the replica, unlike
-    /// [`snapshot`](Self::snapshot); [`replay`](Self::replay) puts it back.
-    pub fn journal_line(&self, edits: Vec<(K, Entry<V>)>) -> Snapshot<K, V> {
-        Snapshot {
-            clock: self.clock.clone(),
-            vv: self.vv.clone(),
-            acked: self.acked.clone(),
-            entries: edits,
-            history: Vec::new(),
-        }
-    }
-
-    /// Apply a [`journal_line`](Self::journal_line) over a restored snapshot. Idempotent: a line
-    /// the snapshot already holds (a crash between a compaction's save and the journal's removal)
-    /// changes nothing.
-    pub fn replay(&mut self, line: Snapshot<K, V>) {
-        // Held: in the history, or beaten by the key's winner (a beaten edit leaves the history).
-        let held = |(key, e): &(K, Entry<V>)| {
-            self.history.contains_key(&e.dot)
-                || self.entries.get(key).is_some_and(|mine| mine.stamp > e.stamp)
-        };
-        let known = line.entries.iter().all(held);
-        if known && self.vv.dominates(&line.vv) {
-            return;
-        }
-        // Each line's edit takes the key through `win`, as it did live: an edit a later line
-        // beats leaves the history with it, and one already beaten is not kept.
-        for (key, entry) in line.entries {
-            let wins = match self.entries.get(&key) {
-                Some(mine) => entry.stamp > mine.stamp,
-                None => true,
-            };
-            if wins {
-                self.win(key, entry);
-            }
-        }
-        self.vv.join(&line.vv);
-        self.acked.join(&line.acked);
-        self.clock = line.clock;
-    }
-
     pub fn restore(snapshot: Snapshot<K, V>) -> Self {
         let entries: BTreeMap<K, Entry<V>> = snapshot.entries.into_iter().collect();
-        // The history is each key's winner (`win`): a snapshot that kept beaten edits, or one from
-        // before the history was persisted, restores to the same.
-        let history: BTreeMap<Dot, (K, Entry<V>)> = entries
-            .iter()
-            .map(|(key, entry)| (entry.dot.clone(), (key.clone(), entry.clone())))
+        let mut history: BTreeMap<Dot, (K, Entry<V>)> = snapshot
+            .history
+            .into_iter()
+            .map(|(key, entry)| (entry.dot.clone(), (key, entry)))
             .collect();
+        // Snapshots written before edit history was persisted still have their current winners.
+        // They cannot recover overwritten edits, but retaining the winners keeps future deltas
+        // correct and lets those snapshots upgrade without data loss.
+        if history.is_empty() {
+            history.extend(
+                entries
+                    .iter()
+                    .map(|(key, entry)| (entry.dot.clone(), (key.clone(), entry.clone()))),
+            );
+        }
         Self { clock: snapshot.clock, vv: snapshot.vv, acked: snapshot.acked, entries, history }
     }
 }
@@ -386,75 +344,11 @@ mod tests {
         assert!(got.gap);
         assert_eq!(b.get(&k("x")), Some(&k("2")));
         let fill = a.delta_since(b.vv());
-        assert_eq!(fill.entries.len(), 1, "the beaten edit is not needed: {fill:?}");
+        assert_eq!(fill.entries.len(), 2);
         assert!(!b.apply(&fill, 4).gap);
         assert_eq!(b.vv(), a.vv());
         assert_eq!(b.get(&k("x")), Some(&k("2")));
         drop(first);
-    }
-
-    #[test]
-    fn a_key_overwritten_a_thousand_times_keeps_one_edit_in_its_snapshot() {
-        let (mut a, mut b, mut c) = (r("a"), r("b"), r("c"));
-        for i in 0..1000 {
-            let d = a.set(k("draft"), format!("v{i}"), i);
-            // b hears every other edit, each with a gap; c hears none until it pulls.
-            if i % 2 == 1 {
-                b.apply(&d, i);
-            }
-        }
-        let d = b.set(k("title"), k("t"), 2_000);
-        a.apply(&d, 2_000);
-        // Before: 1,000 edits of the one draft key in a's history and snapshot; after: 1.
-        assert_eq!(a.snapshot().history.len(), 2);
-        assert_eq!(b.snapshot().history.len(), 2);
-        b.apply(&a.delta_since(b.vv()), 2_001);
-        c.apply(&b.delta_since(c.vv()), 2_002);
-        a.apply(&b.delta_since(a.vv()), 2_003);
-        for x in [&a, &b, &c] {
-            assert_eq!(x.get(&k("draft")), Some(&k("v999")));
-            assert_eq!(x.get(&k("title")), Some(&k("t")));
-            assert_eq!(x.vv(), a.vv());
-        }
-        let old: R = Replica::restore(Snapshot {
-            history: (0..3)
-                .map(|i| {
-                    let mut e = a.entry(&k("draft")).unwrap().clone();
-                    e.dot.seq = i + 1;
-                    (k("draft"), e)
-                })
-                .collect(),
-            ..a.snapshot()
-        });
-        assert_eq!(old.snapshot().history.len(), 2, "a snapshot that kept beaten edits drops them");
-    }
-
-    /// A journal replayed over its base gives back the replica that wrote it, history too: an
-    /// edit a later line beats leaves the history as it did live (`win`, #66822). The replay kept
-    /// every edit it read, so each restart grew the history again (acpmux
-    /// hub::synced::tests::a_restart_gets_back_edits_kept_only_in_the_journal, run 46297576926).
-    #[test]
-    fn a_replayed_journal_keeps_only_each_keys_winner_as_the_writer_did() {
-        let mut a = r("a");
-        let base = a.snapshot();
-        let mut lines = Vec::new();
-        for (i, v) in ["typing", "typing more", "done"].into_iter().enumerate() {
-            let d = a.set(k("draft"), k(v), i as u64);
-            lines.push(a.journal_line(d.entries));
-        }
-        let d = a.set(k("title"), k("t"), 9);
-        lines.push(a.journal_line(d.entries));
-        let mut b: R = Replica::restore(base);
-        for line in lines.iter().cloned() {
-            b.replay(line);
-        }
-        assert_eq!(b.snapshot(), a.snapshot());
-        assert_eq!(b.snapshot().history.len(), 2, "{:?}", b.snapshot().history);
-        // Replayed again (a crash before the journal went), nothing changes.
-        for line in lines {
-            b.replay(line);
-        }
-        assert_eq!(b.snapshot(), a.snapshot());
     }
 
     #[test]

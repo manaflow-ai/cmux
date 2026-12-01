@@ -193,10 +193,6 @@ final class PromptBarView: NSView {
         case .noAppForScheme(let scheme):
             messageLabel.stringValue = Strings.externalAppNone(origin: prompt.origin, scheme: scheme)
             addButton(Strings.ok, prominent: true, response: .accept)
-        case .systemCaptureOff(let capture):
-            messageLabel.stringValue = Strings.systemCaptureOff(capture, origin: prompt.origin)
-            addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
-            addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
         case .savePassword(let username, let update):
             let question = update ? Strings.passwordUpdatePrompt(prompt.origin) : Strings.passwordSavePrompt(prompt.origin)
             messageLabel.stringValue = username.isEmpty ? question : "\(question)\n\(username)"

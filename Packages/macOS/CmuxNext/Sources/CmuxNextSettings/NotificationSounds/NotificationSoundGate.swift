@@ -44,12 +44,9 @@ public final class NotificationSoundGate {
     public private(set) var volume: Double = NotificationSoundPreferences.volumeDefault
 
     /// Applies the sound preferences the player and previews follow (`notifications.sounds.volume`
-    /// and `maxSeconds`). A new volume reaches a sound still playing too.
+    /// and `maxSeconds`).
     public func apply(_ sounds: NotificationSoundPreferences) {
-        if sounds.volume != volume {
-            player.retune(from: volume, to: sounds.volume)
-            volume = sounds.volume
-        }
+        volume = sounds.volume
         guard sounds.maxSeconds != maxSeconds else { return }
         maxSeconds = sounds.maxSeconds
         player.use(files: customFiles, maxSeconds: maxSeconds)
@@ -99,15 +96,6 @@ public final class NotificationSoundGate {
         var decision = decision
         guard admit(&decision, cooldownSeconds: cooldownSeconds), let sound = decision.sound else { return }
         player.play(sound, volume: decision.soundVolume, banner: banner)
-    }
-
-    /// Volume's release (`notifications.sounds.volume` written from the Settings page): what an agent
-    /// finishing plays under `prefs`, at the volume just set, so the person hears the level they
-    /// picked (https://github.com/manaflow-ai/cmux/issues/66101). Nothing plays when that sound is off.
-    public func previewVolume(_ prefs: NotificationPreferences) {
-        let reply = SettingsRust.answer("notifications.preview_choice", ["prefs": SettingsRust.json(prefs)])
-        guard let choice = SettingsRust.decode(reply["choice"], as: NotificationSoundChoice.self) else { return }
-        preview(choice.name, volume: choice.volume)
     }
 
     /// Plays `name` at `volume` now, past the cooldown: a preview the person asked for.

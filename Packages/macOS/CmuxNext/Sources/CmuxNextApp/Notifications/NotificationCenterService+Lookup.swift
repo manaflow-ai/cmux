@@ -44,15 +44,6 @@ extension NotificationCenterService {
         store.tab(id: id)
     }
 
-    /// This Mac's daemon notification `id`'s banner id, or `machine`'s (DesktopNotifier.tabBannerID).
-    func bannerID(of id: NotificationID, machine: String? = nil) -> String { DesktopNotifier.tabBannerID(id.rawValue, daemonPID: machine == nil ? services?.daemon.store.identity?.pid : nil, machine: machine) }
-    /// The machine a tab banner of another machine names (`cmux-notification-<id>@<machine>`, cmux#66086); nil: this Mac's.
-    static func bannerMachine(_ id: String?) -> String? { id.flatMap { $0.hasPrefix(DesktopNotifier.tabBannerPrefix) ? $0.split(separator: "@", maxSplits: 1).dropFirst().first.map(String.init) : nil } }
-    /// A tab's banners, by machine: tab ids are each daemon's (a forked machine shares them).
-    static func bannerKey(_ tab: String, machine: String?) -> String { machine.map { "\($0)/\(tab)" } ?? tab }
-    /// The store a banner's tab is in: its machine's (nil once that machine left), else this Mac's.
-    func store(ofBanner id: String?) -> DaemonStore? { Self.bannerMachine(id).map { services?.machines.daemon(machine: $0)?.store } ?? services?.daemon.store }
-
     func locate(surface: SurfaceID, in store: DaemonStore) -> LocatedTab? {
         guard let tab = store.tab(surface: surface), let pane = store.pane(containing: surface),
               let workspace = store.workspace(containing: pane.handle) else { return nil }
@@ -74,7 +65,7 @@ extension NotificationCenterService {
     /// The badge count now: the store's unread tabs and Home's unread conversations.
     func currentUnreadCount() -> Int {
         let home = services?.home.unreadConversations ?? []
-        return Self.unreadCount(services?.daemon.store, homeUnread: home.map(\.rawValue)) + (services?.machines.cloud.reduce(0) { $0 + $1.daemon.store.unreadBadge() } ?? 0) // and each Cloud machine's (cmux#66086)
+        return Self.unreadCount(services?.daemon.store, homeUnread: home.map(\.rawValue))
     }
 
     /// Sets the Dock tile's unread count (``DockBadge``: written only when it changes, and again

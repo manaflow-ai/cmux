@@ -273,88 +273,17 @@ extension CloudWait {
     /// Whether a start's failure is its link dropping under it, which a relink and one more try can help (``retriedOnce``'s
     /// `closed`): the connection closed (an EOF right after a resume), or the link socket was gone or refused while its
     /// carrier rebound it (`connect …/cmux-link-….sock failed: No such file or directory`, start matrix run 42125025387),
-    /// or a fresh connection's first request got no reply (Rust `wait::link_dropped` decides from the timed-out request),
-    /// or the machine's acpmux refused it as restarting (`daemon.restarting`, Cloud chat proof run 46167191461).
+    /// or a fresh connection's first request got no reply (Rust `wait::link_dropped` decides from the timed-out request).
     public nonisolated static func linkDropped(_ error: any Error) -> Bool {
+        struct Failure: Encodable { var kind: String, code: Int32?, what: String? }
         struct Reply: Decodable { var dropped: Bool }
-        return CloudMoveCore().call("link_dropped", StartFailure(error), as: Reply.self)?.dropped ?? false
-    }
-
-    /// Whether a start's failure says the link the app still holds is stale (Rust `wait::link_stale`): a fresh
-    /// connection's first request got no reply. A relink for it drops that link and waits for a new one, since a wait
-    /// for "a link is up" answers at once with the dead one (``retriedOnce(_:closed:relinkAfter:)``).
-    public nonisolated static func linkStale(_ error: any Error) -> Bool {
-        struct Reply: Decodable { var stale: Bool }
-        return CloudMoveCore().call("link_stale", StartFailure(error), as: Reply.self)?.stale ?? false
-    }
-
-    /// A start's relink after its failure (``retriedOnce(_:closed:relinkAfter:)``). A stale link (``linkStale(_:)``: a
-    /// fresh connection's first request got no reply) is still held as connected, so a wait for "a link is up" answered
-    /// at once and the one more try dialed the same dead link (cosmic-gray 2026-11-27, 2 AutoCloud starts: "started but
-    /// its agent didn't (timed out: identify (no progress for 10.0 s))"). That LINK is dropped (DROP, as after an update
-    /// that restarted the daemon) and this waits, up to ``relinkWait``, for the connection that replaces it (or a
-    /// REFUSED link) before UP, the usual wait. Any other failure: UP alone.
-    public static func relinked(after error: any Error, link: @escaping @MainActor @Sendable () -> AnyObject?,
-                                drop: () -> Void, refused: @escaping @MainActor @Sendable () -> Bool,
-                                up: () async -> Bool) async -> Bool {
-        if linkStale(error), let stale = link() {
-            drop()
-            _ = await holds(within: relinkWait) { refused() || link().map { $0 !== stale } ?? false }
+        let failure = switch error {
+        case DaemonError.connectionClosed: Failure(kind: "connectionClosed", code: nil, what: nil)
+        case DaemonError.connectFailed(_, let code): Failure(kind: "connectFailed", code: code, what: nil)
+        case DaemonError.timedOut(let what): Failure(kind: "timedOut", code: nil, what: what)
+        default: Failure(kind: "other", code: nil, what: nil)
         }
-        return await up()
-    }
-
-    /// The pauses before each try again of a start its machine's acpmux refused as restarting (Rust
-    /// `wait::restart_pauses_ms`), growing; none for any other failure.
-    public nonisolated static func restartPauses(_ error: any Error) -> [Duration] {
-        struct Reply: Decodable { var pausesMs: [Int] }
-        return CloudMoveCore().call("restart_pauses", StartFailure(error), as: Reply.self)?.pausesMs.map { .milliseconds($0) } ?? []
-    }
-
-    /// ``retriedOnce(_:closed:relinkAfter:)`` that waits out the machine's acpmux restarting: a start refused
-    /// `daemon.restarting` is tried again after each of ``restartPauses(_:)``'s growing pauses on `clock`, not once at
-    /// once. The app keys a machine's acpmux by restarting it, and the start sent right after that restart answered went
-    /// to the old acpmux while it stopped (Cloud chat proof run 46245954782, prod, 2026-11-29: the start 6 ms after
-    /// "remote approvals on" and its one more try were both refused, and the new machine was deleted). Any other dropped
-    /// link keeps its one relink and one more try; another failure, a cancellation or the pauses spent throws.
-    public static func retriedThroughRestart<T>(_ start: () async throws -> T, closed: (any Error) -> Bool,
-                                                relinkAfter relink: (any Error) async -> Bool,
-                                                clock: any Clock<Duration> = ContinuousClock()) async throws -> T {
-        func once() async throws -> T {
-            try await retriedOnce(start, closed: { closed($0) && restartPauses($0).isEmpty }, relinkAfter: relink)
-        }
-        do {
-            return try await once()
-        } catch where !Task.isCancelled {
-            var last = error
-            let pauses = restartPauses(error)
-            guard let first = pauses.first, let longest = pauses.max() else { throw error }
-            var backoff = Backoff(initial: first, maximum: longest, multiplier: 2, jitter: 0)
-            for _ in pauses {
-                try await backoff.wait(owner: "cloud.start.restarting", clock: clock)
-                do {
-                    return try await once()
-                } catch where !Task.isCancelled && !restartPauses(error).isEmpty {
-                    last = error
-                }
-            }
-            throw last
-        }
-    }
-
-    /// A start's failure as Rust's `wait::StartFailure` reads it.
-    struct StartFailure: Encodable {
-        var kind: String, code: Int32?, what: String?, reason: String?
-        init(_ error: any Error) {
-            reason = nil
-            switch error {
-            case DaemonError.connectionClosed: (kind, code, what) = ("connectionClosed", nil, nil)
-            case DaemonError.connectFailed(_, let errno): (kind, code, what) = ("connectFailed", errno, nil)
-            case DaemonError.timedOut(let request): (kind, code, what) = ("timedOut", nil, request)
-            case let refused as any DaemonRefusalReason: (kind, code, what, reason) = ("refused", nil, nil, refused.refusalReason)
-            default: (kind, code, what) = ("other", nil, nil)
-            }
-        }
+        return CloudMoveCore().call("link_dropped", failure, as: Reply.self)?.dropped ?? false
     }
 
     /// A refused start's machine `update`, then its new link: the update restarts the machine's daemon and its carrier
@@ -386,17 +315,10 @@ extension CloudWait {
 
     public static func retriedOnce<T>(_ start: () async throws -> T, closed: (any Error) -> Bool,
                                       relink: () async -> Bool) async throws -> T {
-        try await retriedOnce(start, closed: closed, relinkAfter: { _ in await relink() })
-    }
-
-    /// ``retriedOnce(_:closed:relink:)`` whose relink sees the failure: a stale link (``linkStale(_:)``) needs a new
-    /// link, not the one the app still holds.
-    public static func retriedOnce<T>(_ start: () async throws -> T, closed: (any Error) -> Bool,
-                                      relinkAfter relink: (any Error) async -> Bool) async throws -> T {
         do {
             return try await start()
         } catch where closed(error) && !Task.isCancelled {
-            guard await relink(error) else { throw error }
+            guard await relink() else { throw error }
             return try await start()
         }
     }

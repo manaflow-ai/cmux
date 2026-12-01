@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { graduatedClosure, graduatedPinnedNames } from "../scripts/cmux-vm-image/bake";
-import { DEFAULT_LOCK_PATH, parseInputsLock, ubuntuPins } from "../scripts/cmux-vm-image/lock";
+import { DEFAULT_LOCK_PATH } from "../scripts/cmux-vm-image/lock";
 import { GRADUATED_APT_CHECKS, GRADUATED_PATH, GRADUATED_REPO_PATH, NONE, graduate, graduatedCheckCommand, graduatedInstallCommand, parseGraduated, parseSummary, readGraduated } from "../scripts/cmux-vm-image/graduate";
 import { isBaseInput, layerKeys } from "../scripts/cmux-vm-image/layers";
 import { runChild } from "./helpers/run-child";
@@ -94,48 +93,5 @@ describe("graduated names and the layer keys", () => {
   test("graduated.json is the agents layer's input, not the system layer's", () => {
     expect(isBaseInput(GRADUATED_REPO_PATH)).toBe(false);
     expect(isBaseInput("images/cmux-vm/bake.ts")).toBe(true);
-  });
-});
-
-describe("graduated apt names install from the locked closure, not the live index (image roll 46259851140: the graduated step's apt update and install hit 542 s)", () => {
-  const lock = parseInputsLock(lockText);
-
-  test("names the lock pins skip apt update and the live install, and keep their wiring and checks", async () => {
-    const g = { apt: ["fd-find", "jq"], npm: [] };
-    const cmd = graduatedInstallCommand(g, "APT-UPDATE", new Set(["fd-find"]));
-    expect(cmd).toContain("APT-UPDATE; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends jq >");
-    expect(cmd).not.toContain("--no-install-recommends fd-find");
-    expect(cmd).toContain("/usr/local/bin/fd");
-    expect(cmd).toContain("graduated: 2 apt (1 pinned, 1 live), 0 npm");
-    const all = graduatedInstallCommand(g, "APT-UPDATE", new Set(g.apt));
-    expect(all).not.toContain("APT-UPDATE");
-    expect(all).not.toContain("apt-get install");
-    expect((await runChild("sh", ["-n"], { input: all, timeout: 10_000 })).status).toBe(0);
-  });
-
-  test("the checked-in lock pins every graduated.json apt name, each with a recorded .deb, so the bake reads no index", () => {
-    const g = readGraduated(GRADUATED_PATH);
-    const closure = graduatedClosure(lock, g);
-    expect(graduatedPinnedNames(lock, g)).toEqual(new Set(g.apt));
-    expect(Object.keys(closure).length).toBeGreaterThan(0);
-    const pins = new Set(ubuntuPins(lock.apt, lock.devTree));
-    for (const [name, version] of Object.entries(closure)) {
-      expect(pins.has(`${name}=${version}`)).toBe(true);
-      expect(lock.apt.ubuntu.debs[`${name}=${version}`]).toBeDefined();
-    }
-  });
-
-  test("a lock without the closure installs nothing by content and leaves every name live", () => {
-    const g = { apt: ["jq"], npm: [] };
-    const bare = { ...lock, apt: { ...lock.apt, ubuntu: { ...lock.apt.ubuntu, graduated: undefined } } };
-    expect(graduatedClosure(bare, g)).toEqual({});
-    expect(graduatedPinnedNames(bare, g).size).toBe(0);
-  });
-
-  test("the lock refuses a graduated pin that apt.ubuntu.packages also bakes", () => {
-    const raw = JSON.parse(lockText);
-    const [name, version] = Object.entries(raw.apt.ubuntu.packages)[0] as [string, string];
-    raw.apt.ubuntu.graduated = { ...raw.apt.ubuntu.graduated, [name]: version };
-    expect(() => parseInputsLock(JSON.stringify(raw))).toThrow(`apt.ubuntu.graduated: ${name} is also baked in apt.ubuntu.packages`);
   });
 });

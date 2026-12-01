@@ -102,8 +102,6 @@ round() {  # PHASE
   "$P" capture-hw "$WID" "$O/$ph-after-hw.png" | tagged "$ph-after"
   "$P" capture-sck "$WID" "$O/$ph-after-sck.png" | tagged "$ph-after"
   rm -f "$O/$ph-cua-state.json"  # holds the base64 screenshot already written as PNG
-  # cmux's own engine (cmux-rd __computer-use-worker), computerUse.whileLocked off then on.
-  /usr/bin/python3 -I "$D/engine.py" "$D" "$ph" "$TE" "$WID" >>"$R" 2>>"$O/engine-py.err"
 }
 
 round A-unlocked
@@ -159,8 +157,6 @@ for _ in $(seq 300); do
 done
 off_console || note switch-out "session still on the console 30 s after switch-out"
 round D-off-console
-# The locked rounds' engine markers, read back now that Accessibility answers (engine.py readback).
-/usr/bin/python3 -I "$D/engine.py" "$D" readback "$TE" >>"$R" 2>>"$O/engine-py.err"
 
 kill "$VPID" 2>/dev/null
 exec 3>&-

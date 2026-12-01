@@ -313,7 +313,6 @@ enum Judged {
 /// pass that writes no snapshot rebuilds nothing. Only a due snapshot reads
 /// a scratch rebuild, judged by the same look, so the stored digest is the
 /// one the next pass compares and that pass rebuilds nothing again.
-#[allow(clippy::type_complexity, reason = "a one-off tuple read where it is built")]
 fn capture_screen(
     surface: &Surface,
     log: &TerminalLog,

@@ -37,11 +37,6 @@ self-hosted-runner:
     # cmux-gcp-*-jit-x64 labels appear only inside expressions, which
     # actionlint does not check.
     - cmux-gcp-repair-jit-x64
-    # The nightly GCP JIT pool, named bare by nightly.yml's restore-historical-notes (#62726).
-    - cmux-gcp-nightly-jit-x64
-    # The fleet gateway runners (RFD 0185's unified mac-* labels, #61222): thin cmux-ci client jobs only;
-    # cmux-next-split-table.yml's measure-fleet names it bare (frozen-label: CI_EVAL_STEP_GATEWAY).
-    - mac-gateway
     - warp-ubuntu-latest-x64-4x
     # GitHub-hosted, not self-hosted (1.7.12 knows this label; the entry stays
     # for older local actionlint builds). actionlint 1.7.7 shipped a fixed list of

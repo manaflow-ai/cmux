@@ -80,11 +80,6 @@ struct MacScreenHubObservationTests {
         #expect(off["configured"]?.boolValue == true && off["running"]?.boolValue == false)
         #expect(off["startup_error"]?.stringValue == "device_identity_keychain_-25308")
         #expect(off["devices"] == nil)
-        // Why a hub-less device list draws Loading instead of Sign In: the restore and the hub start are both said.
-        #expect(off["restoring"]?.boolValue == false && off["connecting"]?.boolValue == false)
-        pages.hubRestoring = true
-        #expect(pages.stateAnswer([:]).objectValue?["hub"]?.objectValue?["restoring"]?.boolValue == true)
-        pages.hubRestoring = false
 
         let hub = testHub()
         pages.hubStartupError = nil

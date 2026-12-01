@@ -493,9 +493,6 @@ class SeedCacheTests(unittest.TestCase):
         def new_chat(self, text):
             return self._chat([text])
 
-        def read_chat(self, sid):  # the running daemon's checkpoint (idle_cost_load.PeerDaemon.read_chat)
-            return dict(self.chats[sid])
-
         # How the seeding daemon writes a subagents turn: what chat_open_agent.py's `subagents` sends, one stored
         # line each. `drop` names a child whose spawn the log lacks, as the bad 328 KB template of 2026-11-05 did
         # (its children's work drew as the chat's own); `bad` says how many turns write it so.

@@ -3,7 +3,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { RIDE_SLACK_MS } from "../../../pages/shared/slackTimers";
-import { chatSnapshotReport, noteChatTheme, watchChatSnapshot } from "./live";
+import { noteChatTheme, watchChatSnapshot } from "./live";
 import { TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "./shared";
 
 let clock = 0;
@@ -102,84 +102,6 @@ test("a resize with no markup change writes the copy again once it rests, inside
   win.dispatchEvent(new win.Event("resize"));
   advance(6_000);
   expect(writes).toHaveLength(2);
-});
-
-/// Hides the page (or shows it again), as a switch away (and back) does.
-function setVisibility(win: Window & typeof globalThis, state: "hidden" | "visible") {
-  Object.defineProperty(win.document, "visibilityState", { configurable: true, get: () => state });
-  win.document.dispatchEvent(new win.Event("visibilitychange"));
-}
-
-const settle = async () => {
-  for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => queueMicrotask(resolve));
-};
-
-// Leo, 2026-11-30: "when i click around on different workspaces there's just a massive queue of lag". Each hide
-// captured the whole transcript (layout of every element and a deep clone), so a click storm over long chats, and
-// CEF's hidden/visible flaps, paid it per pass with nothing new to keep.
-test("a hide whose copy is already kept captures nothing; a change, a resize or a theme writes again", async () => {
-  noteChatTheme("light");
-  clock = 0;
-  const { win, advance } = page();
-  const writes: Record<string, unknown>[] = [];
-  const stop = watchChatSnapshot(
-    "chat",
-    async (params) => {
-      writes.push(params);
-      return { kept: true };
-    },
-    win.document,
-  );
-  setVisibility(win, "hidden");
-  expect(writes).toHaveLength(1);
-  await settle();
-  // Away and back ten times with nothing changed: no capture.
-  for (let i = 0; i < 10; i++) {
-    setVisibility(win, "visible");
-    setVisibility(win, "hidden");
-  }
-  expect(writes).toHaveLength(1);
-  expect(chatSnapshotReport()).toMatchObject({ writes: { skipped: 10 } });
-  // A change not yet delivered to the observer still counts.
-  setVisibility(win, "visible");
-  win.document.getElementById("root")!.append(win.document.createElement("p"));
-  setVisibility(win, "hidden");
-  expect(writes).toHaveLength(2);
-  await settle();
-  // Another theme: the kept copy was drawn under the old one.
-  noteChatTheme("dark");
-  setVisibility(win, "visible");
-  setVisibility(win, "hidden");
-  expect(writes).toHaveLength(3);
-  await settle();
-  // Another size.
-  Object.defineProperty(win, "innerWidth", { configurable: true, value: 300 });
-  setVisibility(win, "visible");
-  setVisibility(win, "hidden");
-  expect(writes).toHaveLength(4);
-  advance(1_000);
-  stop();
-});
-
-test("a refused copy is written again at the next hide", async () => {
-  noteChatTheme("light");
-  clock = 0;
-  const { win } = page();
-  const writes: Record<string, unknown>[] = [];
-  const stop = watchChatSnapshot(
-    "chat",
-    async (params) => {
-      writes.push(params);
-      return { kept: false };
-    },
-    win.document,
-  );
-  setVisibility(win, "hidden");
-  await settle();
-  setVisibility(win, "visible");
-  setVisibility(win, "hidden");
-  expect(writes).toHaveLength(2);
-  stop();
 });
 
 test("a transcript a hidden page let go of writes no copy; the rows drawn again do", () => {

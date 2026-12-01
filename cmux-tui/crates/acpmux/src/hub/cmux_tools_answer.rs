@@ -82,6 +82,6 @@ pub fn inherited(
     env
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "cmux_tools_answer_tests.rs"]
 mod tests;

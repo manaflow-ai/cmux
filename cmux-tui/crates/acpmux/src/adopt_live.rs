@@ -92,12 +92,11 @@ fn claude_holder(config: &Path, id: &str) -> Option<LiveUse> {
             return None;
         }
         let record: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-        if record.get("sessionId").and_then(Value::as_str) != Some(id) {
+        if record["sessionId"].as_str() != Some(id) {
             return None;
         }
-        let pid = u32::try_from(record.get("pid").and_then(Value::as_u64)?).ok()?;
-        registered_runs(pid, record.get("startedAt").and_then(Value::as_u64))
-            .then_some(LiveUse::Registered { pid })
+        let pid = u32::try_from(record["pid"].as_u64()?).ok()?;
+        registered_runs(pid, record["startedAt"].as_u64()).then_some(LiveUse::Registered { pid })
     })
 }
 
@@ -332,6 +331,6 @@ fn acpmux_tree(procs: &[Proc]) -> HashSet<u32> {
     tree
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "adopt_live_tests.rs"]
 mod tests;

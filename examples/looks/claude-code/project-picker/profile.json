@@ -1,7 +1,7 @@
 {
   "cmuxProfile": 1,
   "name": "claude-code-project-picker",
-  "description": "Pick a chat's working folder.",
+  "description": "Choose the working folder from the focused chat and expose the workspace menu beside the sidebar’s plus button.",
   "settings": {
     "sidebar.showNewWorkspaceChooser": true
   },

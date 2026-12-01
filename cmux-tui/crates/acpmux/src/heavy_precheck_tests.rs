@@ -110,8 +110,7 @@ fn published_disk_minimums_warn_only_below_the_boundary() {
         for disk_free in [disk - 1, disk, disk + 1] {
             let shape = Shape { disk_free, ..big_vm() };
             let warning = precheck(command, &shape, &nowhere());
-            // At the minimum itself the build fills the disk to the last byte: short too (#61922).
-            assert_eq!(warning.is_some(), disk_free <= disk, "{command}: {disk_free}");
+            assert_eq!(warning.is_some(), disk_free < disk, "{command}: {disk_free}");
             if let Some(warning) = warning {
                 assert_eq!(warning.short, vec![Short::Disk]);
                 assert_eq!(warning.project, Some(project));

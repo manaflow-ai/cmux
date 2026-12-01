@@ -6,8 +6,8 @@ use crate::server::{BoundedOutbound, ClientTransport, QueuedSink};
 fn connection(mux: &Arc<Mux>, kind: Option<&str>, agent: bool) -> (u64, Arc<BoundedOutbound>) {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients().register(ClientTransport::Unix, writer);
-    mux.control_clients().state.lock().unwrap().clients.get_mut(&client).unwrap().kind =
+    let client = mux.control_clients.register(ClientTransport::Unix, writer);
+    mux.control_clients.state.lock().unwrap().clients.get_mut(&client).unwrap().kind =
         kind.map(str::to_string);
     if agent {
         mux.bind_conversation_principal(client, "agent:test".to_string()).unwrap();
@@ -23,7 +23,7 @@ fn error_code(
     outbound: &BoundedOutbound,
     request: Value,
 ) -> Option<String> {
-    let writer = mux.control_clients().state.lock().unwrap().clients[&client].writer.clone();
+    let writer = mux.control_clients.state.lock().unwrap().clients[&client].writer.clone();
     assert_eq!(try_handle(mux, client, &request.to_string(), &writer), Some(true));
     let reply: Value = serde_json::from_str(&outbound.try_pop().expect("reply")).unwrap();
     reply["error_code"].as_str().map(str::to_string)
@@ -134,7 +134,7 @@ fn page_calls_need_the_verified_app_connection() {
 fn capabilities_answer_the_manifest_without_an_app_host() {
     let mux = Mux::new_for_test("apps-capabilities", SurfaceOptions::default());
     let (cli, out) = connection(&mux, Some("cli"), false);
-    let writer = mux.control_clients().state.lock().unwrap().clients[&cli].writer.clone();
+    let writer = mux.control_clients.state.lock().unwrap().clients[&cli].writer.clone();
     let ask = |request: Value| -> Value {
         assert_eq!(try_handle(&mux, cli, &request.to_string(), &writer), Some(true));
         serde_json::from_str(&out.try_pop().expect("reply")).unwrap()
@@ -204,7 +204,7 @@ fn cmux_next_agent_inventory_invalidation_requires_a_verified_non_agent_local_co
     for transport in [ClientTransport::WebSocket, ClientTransport::Remote] {
         let outbound = Arc::new(BoundedOutbound::default());
         let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-        let client = mux.control_clients().register(transport, writer);
+        let client = mux.control_clients.register(transport, writer);
         verify(&mux, client);
         assert_eq!(error_code(&mux, client, &outbound, frame()).as_deref(), Some("apps.local"));
     }
@@ -327,7 +327,7 @@ fn requests_parse_with_origin_defaulting_to_cli() {
 fn error_replies_carry_details_and_retryable() {
     let mux = Mux::new_for_test("apps-error-details", SurfaceOptions::default());
     let (client, outbound) = connection(&mux, Some("app"), false);
-    let writer = mux.control_clients().state.lock().unwrap().clients[&client].writer.clone();
+    let writer = mux.control_clients.state.lock().unwrap().clients[&client].writer.clone();
     let mut error = crate::apps::ApiError::new("cmux.cloud.not_found", "no such machine");
     error.details = Some(json!({ "status": 404, "upstream_code": "vm_not_found" }));
     error.retryable = true;
@@ -352,7 +352,7 @@ fn error_replies_carry_details_and_retryable() {
 fn a_cancel_request_is_answered_on_the_apps_door() {
     let mux = Mux::new_for_test("apps-cancel-request", SurfaceOptions::default());
     let (cli, out) = connection(&mux, Some("cli"), false);
-    let writer = mux.control_clients().state.lock().unwrap().clients[&cli].writer.clone();
+    let writer = mux.control_clients.state.lock().unwrap().clients[&cli].writer.clone();
     let cancel =
         json!({ "id": "cancel-request-1", "cmd": "cancel-request", "target": "apps-run-1" });
     assert_eq!(try_handle(&mux, cli, &cancel.to_string(), &writer), Some(true));

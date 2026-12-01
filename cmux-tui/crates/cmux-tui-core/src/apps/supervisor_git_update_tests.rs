@@ -137,14 +137,8 @@ fn listing_installed_apps_starts_one_background_update_check_when_due() {
     let f = fixture();
     let git = with_git(&f);
 
-    // No git app: listing starts nothing, and an asked-for check answers at
-    // once that it ran, with no offer and no network read.
+    // No git app: listing starts nothing.
     call(&f, "cmux.apps.installed.list", json!({}), Origin::Cli).unwrap();
-    let plain = call(&f, "cmux.apps.updates.list", json!({}), Origin::Cli).unwrap();
-    assert!(plain["checked_at"].is_null());
-    let checked = call(&f, "cmux.apps.updates.list", json!({"check": true}), Origin::Cli).unwrap();
-    assert!(checked["checked_at"].as_u64().is_some());
-    assert_eq!(checked["updates"], json!([]));
     assert!(git.gets.lock().unwrap().is_empty());
 
     let v1 = app_tarball("octo/hello", "1.0.0", json!({"workspace:read": "r"}));

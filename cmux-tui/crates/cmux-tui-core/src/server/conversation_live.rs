@@ -30,7 +30,7 @@ pub(super) struct LiveParams {
 
 fn require_local(mux: &Mux, client: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
-        mux.control_clients().is_owner_client(client) && !mux.is_remote_client(client),
+        mux.control_clients.is_owner_client(client) && !mux.is_remote_client(client),
         "live runs require a trusted local connection"
     );
     Ok(())

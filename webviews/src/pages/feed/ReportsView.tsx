@@ -5,20 +5,14 @@ import { memo } from "react";
 import { sameJson } from "../../agent-session/acpmux/sameJson";
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/cx";
-import { VirtualList } from "../../ui/VirtualList";
 import { rowActions, type FeedProps } from "./context";
 import { FeedIcon } from "./icons";
 import { longDateTime, shortTime } from "./model";
 import type { FeedReport } from "./types";
 
-/** A report row's first guess before it is measured: 8 px padding twice, the sender line and a two-line body, and the
- * 4 px between rows (the slot's padding). */
-const REPORT_ROW_ESTIMATE = 64;
-
 export function ReportsView({ store, snap, strings }: FeedProps) {
   const { t } = strings;
-  const selectedIndex = snap.reports.findIndex((r) => r.id === snap.reportSelection);
-  const report = selectedIndex >= 0 ? snap.reports[selectedIndex] : undefined;
+  const report = snap.reports.find((r) => r.id === snap.reportSelection);
   return (
     <div className="feed-reports">
       <div className="feed-reports-column">
@@ -36,33 +30,15 @@ export function ReportsView({ store, snap, strings }: FeedProps) {
           </div>
         ) : (
           <div className="feed-reports-list">
-            {/* Only the reports near the viewport mount (the visible-only rule): a basket of thousands draws
-                the same rows as one of ten (test/feed-reports-visible-only.test.tsx). */}
-            <VirtualList
-              className="feed-reports-virtual"
-              count={snap.reports.length}
-              estimateSize={() => REPORT_ROW_ESTIMATE}
-              measureRows
-              itemKey={(index) => snap.reports[index]!.id}
-              scrollParent=".feed-reports-list"
-              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- VirtualList's role prop, its scroller is a div
-              role="list"
-              label={t("reports.title")}
-              activeIndex={selectedIndex >= 0 ? selectedIndex : undefined}
-              renderRow={(index, style, measure) => {
-                const item = snap.reports[index]!;
-                return (
-                  <div key={item.id} ref={measure} data-index={index} style={style} className="feed-report-slot">
-                    <ReportRow
-                      report={item}
-                      selected={item.id === snap.reportSelection}
-                      language={strings.language}
-                      onSelect={rowActions(store).selectReport}
-                    />
-                  </div>
-                );
-              }}
-            />
+            {snap.reports.map((item) => (
+              <ReportRow
+                key={item.id}
+                report={item}
+                selected={item.id === snap.reportSelection}
+                language={strings.language}
+                onSelect={rowActions(store).selectReport}
+              />
+            ))}
           </div>
         )}
       </div>

@@ -25,7 +25,7 @@ impl Viewer {
         capabilities: &[&str],
     ) -> (Self, Value) {
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
         let info = json!({"cmd": "set-client-info", "capabilities": capabilities});
         handle_command(mux, client, command(info), &writer).unwrap();
         let mut request = json!({"cmd": "attach-surface", "surface": surface.id});
@@ -81,7 +81,7 @@ fn mirror_rows(bytes: &[u8]) -> Vec<String> {
 fn replay_history_window_capability_is_advertised() {
     let mux = Mux::new_for_test("replay-history-window-identify", SurfaceOptions::default());
     let (writer, _outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let identity =
         handle_command(&mux, client, command(json!({"cmd": "identify"})), &writer).unwrap();
     let capabilities = identity["capabilities"].as_array().expect("capabilities");
@@ -251,7 +251,7 @@ fn viewport_window_bench() {
     let mut supported = true;
     loop {
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
         let request = json!({"cmd": "attach-surface", "surface": surface.id,
             "replay_history_rows": WINDOW, "replay_history_start": start});
         let started = Instant::now();

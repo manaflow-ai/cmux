@@ -69,7 +69,7 @@ fn is_app(mux: &Mux, client: u64) -> bool {
 /// Whether `client` is a WebSocket connection that authenticated with a
 /// pairing-store credential (`ws-cloud-conversations-v1`), never a Unix one.
 fn is_websocket_person(mux: &Mux, client: u64) -> bool {
-    mux.control_clients().is_websocket_person(client)
+    mux.control_clients.is_websocket_person(client)
 }
 
 /// Whether `client` acts as the person with the app's lease: the verified
@@ -279,7 +279,7 @@ pub(super) fn error_retryable(error: &anyhow::Error) -> Option<bool> {
 
 fn service(mux: &Mux, client: u64) -> anyhow::Result<&CloudConversations> {
     anyhow::ensure!(
-        mux.control_clients().is_unix(client) || is_websocket_person(mux, client),
+        mux.control_clients.is_unix(client) || is_websocket_person(mux, client),
         "cloud conversations require a trusted local connection or a paired page"
     );
     // The lease is the human's cloud authority. A connection that bound
@@ -328,7 +328,7 @@ pub(super) fn lease_user(mux: &Mux, client: u64) -> anyhow::Result<&CloudConvers
 /// Setting or clearing a lease stays on the Unix socket (local admin).
 fn lease_holder(mux: &Mux, client: u64) -> anyhow::Result<&CloudConversations> {
     anyhow::ensure!(
-        mux.control_clients().is_unix(client),
+        mux.control_clients.is_unix(client),
         "cloud-session-set and cloud-session-clear require a trusted local connection"
     );
     service(mux, client)
@@ -453,26 +453,6 @@ pub(super) fn environment(
         &params.platform_origin,
         &params.access_token,
     )?)
-}
-
-/// `vault-env`: the person's own vault, by the same gate and install token as
-/// [`environment`].
-pub(super) fn vault_env(
-    mux: &Mux,
-    client: u64,
-    params: EnvironmentParams,
-) -> anyhow::Result<Value> {
-    check_install_token_forwarder(mux, client)?;
-    let mut params = params;
-    let answer = service(mux, client)?.vault_env(
-        &params.action,
-        &params.params,
-        &params.platform_origin,
-        &params.access_token,
-    );
-    // `set` carried a value: wipe every copy of the request.
-    crate::cloud_conversations::wipe_value(&mut params.params);
-    Ok(answer?)
 }
 
 /// The Worker's user id for a Stack user of a Stack project (backend
@@ -618,7 +598,7 @@ pub(super) fn mux_ack(mux: &Mux, client: u64, params: MuxAckParams) -> anyhow::R
 /// events of another connection's lease.
 pub(super) fn delivers(mux: &Mux, client: u64) -> bool {
     mux.cloud_conversations().is_some_and(|service| {
-        if mux.control_clients().is_unix(client) {
+        if mux.control_clients.is_unix(client) {
             service.delivers_to(is_app(mux, client))
         } else {
             is_websocket_person(mux, client) && service.app_holds_lease()
@@ -643,7 +623,6 @@ pub(super) fn is_network(cmd: &Command) -> bool {
             | Command::CloudRequestsList(_)
             | Command::CloudSelfhostInfo(_)
             | Command::CloudEnvironment(_)
-            | Command::VaultEnv(_)
             | Command::CloudConversationSnapshot(_)
             | Command::CloudConversationHistory(_)
             | Command::CloudConversationThread(_)
@@ -703,7 +682,7 @@ pub(super) fn start(
     writer: &MessageWriter,
 ) -> bool {
     let precheck = || {
-        if matches!(&cmd, Command::CloudEnvironment(_) | Command::VaultEnv(_)) {
+        if matches!(&cmd, Command::CloudEnvironment(_)) {
             check_install_token_forwarder(mux, client)?;
             return Ok(service(mux, client)?.begin_request()?);
         }

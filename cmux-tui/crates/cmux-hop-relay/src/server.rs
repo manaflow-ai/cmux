@@ -8,16 +8,9 @@
 //! phone leg's egress drains through a token bucket at `leg_rate_kbit`, so a
 //! backlog builds in the leg's class queue (where R5 supersedes stale class-1
 //! records and coalesces the rest) and not in a router's FIFO downstream.
-//!
-//! With `handoff_socket` set (off by default), a successor process can take
-//! the PoP over without closing a socket: see [`crate::handoff`] (RFD 0142 M3).
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
-#[cfg(unix)]
-use std::os::fd::{AsFd, OwnedFd};
-#[cfg(unix)]
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -26,12 +19,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::mpsc;
-#[cfg(unix)]
-use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-#[cfg(unix)]
-use crate::handoff::{self, AllocationState};
 use crate::leg::{HopLeg, LegStats};
 use crate::ticket::TicketAuthority;
 use crate::wire;
@@ -40,12 +29,8 @@ use crate::wire;
 pub struct PopConfig {
     /// The control port phones BIND to and their leg runs on.
     pub bind: SocketAddr,
-    /// The address BIND_OK reports for relayed ports, and the one they bind on
-    /// unless `relay_bind_ip` names another.
+    /// The address relayed ports bind on and BIND_OK reports.
     pub public_ip: IpAddr,
-    /// The local address relayed ports bind on when the public one is not on
-    /// the box (a cloud VM behind 1:1 NAT: bind 0.0.0.0, report the public IP).
-    pub relay_bind_ip: Option<IpAddr>,
     pub authority: TicketAuthority,
     /// Phone-leg egress rate; 0 sends as fast as the leg offers.
     pub leg_rate_kbit: u64,
@@ -54,11 +39,6 @@ pub struct PopConfig {
     pub max_allocations: usize,
     /// How often each live allocation logs its stats line (0: never).
     pub stats_every: Duration,
-    /// RFD 0142 M3: where this PoP listens for a successor to hand its
-    /// sockets and allocations to. None (the default): no handoff; an upgrade
-    /// restarts the PoP and drops every allocation.
-    #[cfg(unix)]
-    pub handoff_socket: Option<PathBuf>,
 }
 
 impl PopConfig {
@@ -66,14 +46,11 @@ impl PopConfig {
         Self {
             bind,
             public_ip: bind.ip(),
-            relay_bind_ip: None,
             authority: TicketAuthority::open(),
             leg_rate_kbit: 0,
             lifetime: Duration::from_secs(600),
             max_allocations: 1024,
             stats_every: Duration::ZERO,
-            #[cfg(unix)]
-            handoff_socket: None,
         }
     }
 }
@@ -81,15 +58,7 @@ impl PopConfig {
 enum ToAlloc {
     Phone(Vec<u8>),
     Rebind(SocketAddr),
-    /// Stop, and give back this allocation's state and a duplicate of its
-    /// relayed socket for the successor.
-    #[cfg(unix)]
-    Handoff(oneshot::Sender<std::io::Result<(AllocationState, OwnedFd)>>),
 }
-
-/// How long the old PoP waits on each step of a handoff.
-#[cfg(unix)]
-const HANDOFF_STEP: Duration = Duration::from_secs(5);
 
 struct Handle {
     tx: mpsc::Sender<ToAlloc>,
@@ -115,105 +84,17 @@ pub struct Pop {
     reports: Reports,
     /// Owns every allocation task; dropped with the PoP.
     scope: Scope,
-    /// Where a successor connects to take over (RFD 0142 M3); None: off.
-    #[cfg(unix)]
-    handoff: Option<tokio::net::UnixListener>,
 }
 
 impl Pop {
     pub async fn bind(config: PopConfig) -> std::io::Result<Self> {
-        let control = Arc::new(UdpSocket::bind(config.bind).await?);
-        Self::with_control(config, control)
-    }
-
-    fn with_control(config: PopConfig, control: Arc<UdpSocket>) -> std::io::Result<Self> {
         Ok(Self {
-            control,
-            #[cfg(unix)]
-            handoff: match &config.handoff_socket {
-                Some(path) => Some(listen(path)?),
-                None => None,
-            },
+            control: Arc::new(UdpSocket::bind(config.bind).await?),
             config,
             registry: Arc::default(),
             reports: Arc::default(),
             scope: Scope::new("cmux-hop-relay pop"),
         })
-    }
-
-    /// RFD 0142 M3: take over the PoP listening for a successor at `from`:
-    /// its control socket, and every allocation with its relayed socket and
-    /// leg state. The old PoP stops reading once this connects and exits when
-    /// it has sent everything; this one reads both sockets from where it
-    /// stopped. `config.bind` is not used: the control socket is the old one.
-    /// With `config.handoff_socket` set, this PoP listens there for its own
-    /// successor once it holds everything.
-    #[cfg(unix)]
-    pub async fn take_over(config: PopConfig, from: &Path) -> std::io::Result<Self> {
-        let from = from.to_path_buf();
-        let (control, allocations) = tokio::task::spawn_blocking(move || receive_all(&from))
-            .await
-            .map_err(std::io::Error::other)??;
-        let control = Arc::new(UdpSocket::from_std(udp_from(control)?)?);
-        let listen_at = config.handoff_socket.clone();
-        let mut pop = Self::with_control(PopConfig { handoff_socket: None, ..config }, control)?;
-        for (state, relayed) in allocations {
-            match udp_from(relayed).and_then(UdpSocket::from_std) {
-                Ok(relayed) => pop.adopt(state, relayed),
-                Err(e) => eprintln!("cmux-hop-relay: could not adopt an allocation: {e}"),
-            }
-        }
-        // Listen for the next successor only once every session is served
-        // here, and serve them whether or not that works.
-        if let Some(path) = listen_at {
-            match listen(&path) {
-                Ok(listener) => pop.handoff = Some(listener),
-                Err(e) => eprintln!(
-                    "cmux-hop-relay: no handoff socket at {}: {e}; the next upgrade restarts",
-                    path.display()
-                ),
-            }
-            pop.config.handoff_socket = Some(path);
-        }
-        Ok(pop)
-    }
-
-    /// Serves one allocation a predecessor handed over.
-    #[cfg(unix)]
-    fn adopt(&self, state: AllocationState, relayed: UdpSocket) {
-        let now = Instant::now();
-        let (tx, rx) = mpsc::channel(4096);
-        {
-            let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
-            registry.next_generation = registry.next_generation.max(state.generation);
-            registry.by_addr.insert(state.phone, state.session.clone());
-            registry.by_session.insert(
-                state.session.clone(),
-                Handle {
-                    tx,
-                    phone: state.phone,
-                    relayed: state.relayed,
-                    generation: state.generation,
-                },
-            );
-        }
-        let alloc = Allocation {
-            session: state.session,
-            generation: state.generation,
-            phone: state.phone,
-            mac: state.mac,
-            control: Arc::clone(&self.control),
-            relayed: Arc::new(relayed),
-            relayed_addr: state.relayed,
-            phone_leg: HopLeg::resumed(now, state.phone_leg),
-            mac_leg: state.mac_leg.map(|r| HopLeg::resumed(now, r)),
-            bucket: Bucket::new(self.config.leg_rate_kbit),
-            counters: Counters::default(),
-            config: self.config.clone(),
-            registry: Arc::clone(&self.registry),
-            reports: Arc::clone(&self.reports),
-        };
-        self.scope.spawn_until_cancelled("hop-relay allocation", alloc.run(rx));
     }
 
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
@@ -224,37 +105,11 @@ impl Pop {
         Arc::clone(&self.reports)
     }
 
-    /// Serves until the control socket fails or, with `handoff_socket` set, a
-    /// successor has taken over (then Ok: the caller exits).
     pub async fn run(self) -> std::io::Result<()> {
         let mut buf = vec![0_u8; 65_536];
         loop {
-            #[cfg(unix)]
-            let got = tokio::select! {
-                got = self.control.recv_from(&mut buf) => Ok(got?),
-                accepted = accept(self.handoff.as_ref()) => Err(accepted?),
-            };
-            // A successor connected: hand everything over and end.
-            #[cfg(unix)]
-            let got = match got {
-                Ok(got) => got,
-                Err(successor) => return self.hand_off(successor).await,
-            };
-            #[cfg(not(unix))]
-            let got = self.control.recv_from(&mut buf).await?;
-            let (n, from) = got;
+            let (n, from) = self.control.recv_from(&mut buf).await?;
             let Some(datagram) = buf.get(..n) else { continue };
-            // A STUN binding request gets its sender's public address back
-            // (RFD 0223's regional broker: each PoP is the reflexive-address
-            // server for its region, so a direct race needs no third-party
-            // STUN). No ticket: the answer is what the sender's own packet
-            // shows, and at 32 or 44 bytes against a request of at least 20
-            // it is no amplifier worth having.
-            if let Some(transaction) = cmux_transport::stun::parse_binding_request(datagram) {
-                let reply = cmux_transport::stun::binding_success(transaction, from);
-                let _ = self.control.send_to(&reply, from).await;
-                continue;
-            }
             if let Some(ticket) = wire::decode_bind(datagram) {
                 let reply = self.bind_allocation(ticket, from).await;
                 let _ = self.control.send_to(&reply, from).await;
@@ -284,60 +139,6 @@ impl Pop {
         }
     }
 
-    /// The old side of a handoff: stop every allocation, then send the
-    /// control socket and each allocation to the successor on `stream`.
-    #[cfg(unix)]
-    async fn hand_off(self, stream: tokio::net::UnixStream) -> std::io::Result<()> {
-        let started = Instant::now();
-        if let Some(path) = &self.config.handoff_socket {
-            // The successor binds this path for its own successor.
-            let _ = std::fs::remove_file(path);
-        }
-        let senders: Vec<_> = {
-            let registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
-            registry.by_session.values().map(|h| h.tx.clone()).collect()
-        };
-        let mut replies = Vec::with_capacity(senders.len());
-        for tx in senders {
-            let (reply, answer) = oneshot::channel();
-            // An allocation that ended meanwhile has nothing to hand over.
-            if tokio::time::timeout(HANDOFF_STEP, tx.send(ToAlloc::Handoff(reply)))
-                .await
-                .is_ok_and(|sent| sent.is_ok())
-            {
-                replies.push(answer);
-            }
-        }
-        let mut allocations = Vec::with_capacity(replies.len());
-        for answer in replies {
-            match tokio::time::timeout(HANDOFF_STEP, answer).await {
-                Ok(Ok(handed)) => allocations.push(handed?),
-                // Ended before it read the request.
-                Ok(Err(_)) => {}
-                Err(_) => return Err(std::io::Error::other("handoff: an allocation did not stop")),
-            }
-        }
-        let control = self.control.as_fd().try_clone_to_owned()?;
-        let stream = stream.into_std()?;
-        stream.set_nonblocking(false)?;
-        stream.set_write_timeout(Some(HANDOFF_STEP))?;
-        let count = allocations.len();
-        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-            handoff::send_frame(&stream, &handoff::header(allocations.len()), &control)?;
-            for (state, relayed) in &allocations {
-                handoff::send_frame(&stream, &state.to_json(), relayed)?;
-            }
-            Ok(())
-        })
-        .await
-        .map_err(std::io::Error::other)??;
-        eprintln!(
-            "cmux-hop-relay handed {count} allocations to a successor in {} ms",
-            started.elapsed().as_millis()
-        );
-        Ok(())
-    }
-
     async fn bind_allocation(&self, ticket: &[u8], from: SocketAddr) -> Vec<u8> {
         let Ok(session) = self.config.authority.verify(ticket) else {
             return wire::encode_error(wire::E_BAD_TICKET);
@@ -360,16 +161,13 @@ impl Pop {
                 return wire::encode_error(wire::E_CAPACITY);
             }
         }
-        let local_ip = self.config.relay_bind_ip.unwrap_or(self.config.public_ip);
-        let relayed = match UdpSocket::bind(SocketAddr::new(local_ip, 0)).await {
+        let relayed = match UdpSocket::bind(SocketAddr::new(self.config.public_ip, 0)).await {
             Ok(s) => s,
             Err(_) => return wire::encode_error(wire::E_CAPACITY),
         };
         let Ok(relayed_addr) = relayed.local_addr() else {
             return wire::encode_error(wire::E_CAPACITY);
         };
-        // What the phone advertises: the public address, at the port bound here.
-        let relayed_addr = SocketAddr::new(self.config.public_ip, relayed_addr.port());
         let (tx, rx) = mpsc::channel(4096);
         let generation = {
             let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
@@ -405,55 +203,6 @@ impl Pop {
         self.scope.spawn_until_cancelled("hop-relay allocation", alloc.run(rx));
         wire::encode_bind_ok(relayed_addr, lifetime)
     }
-}
-
-/// Binds the handoff listener at `path`, replacing a socket file no PoP
-/// answers on (a predecessor that crashed), never a live one.
-#[cfg(unix)]
-fn listen(path: &Path) -> std::io::Result<tokio::net::UnixListener> {
-    match tokio::net::UnixListener::bind(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            if std::os::unix::net::UnixStream::connect(path).is_ok() {
-                return Err(e);
-            }
-            std::fs::remove_file(path)?;
-            tokio::net::UnixListener::bind(path)
-        }
-        other => other,
-    }
-}
-
-#[cfg(unix)]
-async fn accept(
-    listener: Option<&tokio::net::UnixListener>,
-) -> std::io::Result<tokio::net::UnixStream> {
-    match listener {
-        Some(l) => l.accept().await.map(|(stream, _)| stream),
-        None => std::future::pending().await,
-    }
-}
-
-#[cfg(unix)]
-fn udp_from(fd: OwnedFd) -> std::io::Result<std::net::UdpSocket> {
-    let socket = std::net::UdpSocket::from(fd);
-    socket.set_nonblocking(true)?;
-    Ok(socket)
-}
-
-/// The successor's side: connect to `from` and read every frame.
-#[cfg(unix)]
-#[allow(clippy::type_complexity)]
-fn receive_all(from: &Path) -> std::io::Result<(OwnedFd, Vec<(AllocationState, OwnedFd)>)> {
-    let stream = std::os::unix::net::UnixStream::connect(from)?;
-    stream.set_read_timeout(Some(HANDOFF_STEP))?;
-    let (header, control) = handoff::receive_frame(&stream)?;
-    let count = handoff::read_header(&header)?;
-    let mut allocations = Vec::with_capacity(count.min(65_536));
-    for _ in 0..count {
-        let (state, relayed) = handoff::receive_frame(&stream)?;
-        allocations.push((AllocationState::from_json(&state)?, relayed));
-    }
-    Ok((control, allocations))
 }
 
 /// Serves the reports as JSON on every connection (any request, one answer).
@@ -574,14 +323,6 @@ impl Allocation {
                             self.phone = addr;
                             self.counters.rebinds += 1;
                         }
-                        #[cfg(unix)]
-                        ToAlloc::Handoff(reply) => {
-                            // Send what the legs can, so less is left behind.
-                            self.flush(Instant::now()).await;
-                            let _ = reply.send(self.handed());
-                            // No release: the successor serves this session now.
-                            return;
-                        }
                     }
                 }
                 got = self.relayed.recv_from(&mut buf) => {
@@ -604,21 +345,6 @@ impl Allocation {
             }
         }
         self.release();
-    }
-
-    #[cfg(unix)]
-    fn handed(&self) -> std::io::Result<(AllocationState, OwnedFd)> {
-        let now = Instant::now();
-        let state = AllocationState {
-            session: self.session.clone(),
-            generation: self.generation,
-            phone: self.phone,
-            mac: self.mac,
-            relayed: self.relayed_addr,
-            phone_leg: self.phone_leg.resume_point(now),
-            mac_leg: self.mac_leg.as_ref().map(|l| l.resume_point(now)),
-        };
-        Ok((state, self.relayed.as_fd().try_clone_to_owned()?))
     }
 
     fn report_every(&self) -> Duration {

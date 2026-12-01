@@ -117,6 +117,6 @@ pub(super) fn render(leads: &[Value]) -> String {
     out
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "ls_leads_tests.rs"]
 mod tests;

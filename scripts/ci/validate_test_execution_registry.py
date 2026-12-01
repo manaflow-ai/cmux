@@ -150,8 +150,6 @@ def all_workflow_text(workflows: Path = WORKFLOWS) -> str:
     table = workflows.parents[1] / STEP_TABLE
     if table.is_file():
         texts.append(table.read_text(encoding="utf-8"))
-        entries = table.parent / "steps.d"  # one file per step (scripts/ci/ci_steps.py ENTRIES)
-        texts.extend(f.read_text(encoding="utf-8") for f in sorted(entries.glob("*.toml")))
     text = "\n".join(texts)
     # A step that runs a workload profile runs that profile's entrypoint and
     # everything the entrypoint names. An unresolvable profile adds nothing,
@@ -250,8 +248,7 @@ def workflow_running(path: str, workflows: Path = WORKFLOWS) -> str | None:
         if path in workflow.read_text(encoding="utf-8"):
             return workflow.name
     table = workflows.parents[1] / STEP_TABLE
-    if table.is_file() and any(path in f.read_text(encoding="utf-8")
-                               for f in (table, *sorted((table.parent / "steps.d").glob("*.toml")))):
+    if table.is_file() and path in table.read_text(encoding="utf-8"):
         return "pr-pipeline.yml"
     return None
 

@@ -1,5 +1,4 @@
-use super::{of_session, permission_modes};
-use crate::store::{META_SCHEMA, SessionMeta};
+use super::permission_modes;
 use serde_json::{Value, json};
 
 fn modes(ids: &[&str]) -> Value {
@@ -44,49 +43,4 @@ fn real_permission_modes_stay() {
     let empty = json!({"currentModeId": "x", "availableModes": []});
     assert_eq!(permission_modes(Some(&empty), Some(&collaboration)), Some(empty.clone()));
     assert_eq!(permission_modes(None, Some(&collaboration)), None);
-}
-
-#[test]
-fn of_session_augments_persisted_antigravity_modes_once() {
-    let mut meta: SessionMeta = serde_json::from_value(json!({
-        "schema": META_SCHEMA,
-        "id": "s-agy-old",
-        "name": "agy",
-        "harness": "antigravity",
-        "family": "antigravity",
-        "cwd": "/tmp",
-        "status": "idle",
-        "createdAt": 1,
-        "updatedAt": 1,
-        "modes": modes(&["default", "acceptEdits", "auto"]),
-    }))
-    .unwrap();
-    let got = of_session(&meta).expect("antigravity modes");
-    let ids: Vec<&str> =
-        got["availableModes"].as_array().unwrap().iter().filter_map(|m| m["id"].as_str()).collect();
-    assert_eq!(ids, vec!["default", "acceptEdits", "auto", "full-access"]);
-
-    // Idempotent when already augmented.
-    meta.modes = Some(got);
-    let again = of_session(&meta).expect("antigravity modes again");
-    let ids_again: Vec<&str> = again["availableModes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|m| m["id"].as_str())
-        .collect();
-    assert_eq!(ids_again, vec!["default", "acceptEdits", "auto", "full-access"]);
-
-    // Non-standin family with `auto` is untouched.
-    meta.harness = "claude".into();
-    meta.family = Some("claude".into());
-    meta.modes = Some(modes(&["default", "auto"]));
-    let claude = of_session(&meta).expect("claude modes");
-    let claude_ids: Vec<&str> = claude["availableModes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|m| m["id"].as_str())
-        .collect();
-    assert_eq!(claude_ids, vec!["default", "auto"]);
 }

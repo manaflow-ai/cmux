@@ -26,17 +26,16 @@ public nonisolated enum HomeChiefEngineError: Error, Equatable, Sendable {
     case cloudStopUnsupported
     case other(String)
 
-    /// Rust's `chief_brain.control_engine_error` (cx-tgf4h: the daemon's typed refusal while agents are off
-    /// is `agentsDisabled`).
     public init(_ error: ChiefControlError) {
-        nonisolated struct ControlRequest: Encodable { var error: Wire }
-        let control = error.wire
-        let given = Wire(kind: control.kind, reason: control.reason, message: control.message)
-        do {
-            self.init(wire: try HomeRules.call("chief_brain.control_engine_error", ControlRequest(error: given)))
-        } catch {
-            assertionFailure(String(describing: error))
-            self.init(wire: given)
+        switch error {
+        case .unreachable: self = .unreachable
+        case .forbidden: self = .forbidden
+        case .notConfigured: self = .notConfigured
+        case .unsupported: self = .unsupported
+        // cx-tgf4h: the daemon's typed refusal while agents are off.
+        case .refused(let reason, _) where reason == "agent_launch_disabled": self = .agentsDisabled
+        case .refused(let reason, let message): self = .refused(reason: reason, message: message)
+        case .other(let text): self = .other(text)
         }
     }
 

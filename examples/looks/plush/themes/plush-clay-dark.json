@@ -7,7 +7,7 @@
 // until you pick it.
 {
   "name": "Plush Clay Dark",
-  "description": "Dark warm sand, raised panels.",
+  "description": "Dark: warm sand, raised panels, one bright accent.",
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
   "colors": {

@@ -48,10 +48,6 @@
   --transient-surface-gap: var(--ds-space-2);
   --transient-action-fill: var(--ds-color-accent);
   --transient-action-ink: var(--ds-color-on-accent);
-  /* The image lightbox's dim (ImageViewer.tsx), and its solid dim under Reduce Transparency. Hand-written
-     here, outside the generated design-scale block, which the build rewrites from design-scale.json. */
-  --lightbox-scrim: color-mix(in srgb, black 45%, transparent); /* the lightbox's dim: the chat stays visible behind a viewed image */
-  --lightbox-scrim-solid: color-mix(in srgb, black 70%, transparent); /* the same dim with Reduce Transparency on */
   /* The one inset between a page's content and the pane edge: headers, scrollers and first-level
      rows start here. A row with a hover pill pads its list by less so its text still lands on it.
      The pane is the page's only container: no page wraps its content in another rounded box. */
@@ -100,15 +96,6 @@ body {
   --ds-space-40: 40px; /* layout gap */
   --ds-space-48: 48px; /* layout gap */
   --ds-space-56: 56px; /* layout gap */
-  --ds-space-fixed-1: 4px;
-  --ds-space-fixed-2: 8px;
-  --ds-space-fixed-3: 12px;
-  --ds-space-fixed-4: 16px;
-  --ds-space-fixed-5: 24px;
-  --ds-space-fixed-6: 32px;
-  --ds-space-fixed-40: 40px;
-  --ds-space-fixed-48: 48px;
-  --ds-space-fixed-56: 56px;
   --ds-control-icon: 20px; /* an icon-only control's box */
   --ds-control-compact: 24px; /* pills and compact controls */
   --ds-control-row: 28px; /* compact rows, menu rows, default buttons */
@@ -160,7 +147,7 @@ body {
   /* glass content: a card in the content layer (.ui-glass-content: a permission ask, a turn error, a Settings card): the theme surface at this share with no backdrop-filter, since it scrolls with the content; near-solid, under the glass rule's 90% cap, so a wallpaper behind a see-through page shows only faintly (design/glass-system.md, rule 2) */
   --ds-glass-content-tint: 88%;
   /* glass ink: the secondary ink on glass (design/glass-system.md, rule 5): the theme's text at this share over the glass, so a hint, a placeholder or a detail line keeps 3:1 over the glass laid on pure black, pure white and a busy wallpaper at every floating level, without raising the tint; every glass surface's secondary tokens (--cmux-text-secondary, --agent-muted, the composer placeholder) read it while glass draws; status is the share of a status hue (red, amber, green) in a status word on glass, the rest the theme's text, so the word keeps 3:1 under dark glass on a white page (the page's hues are fitted to the opaque page); chipStatus is that hue share inside a tooltip (a link, a diff count), whose tint the host fits so the text sits at 4.5:1, which leaves a status word no room for more hue; keycap is the ink share of a tooltip's shortcut hint (the keycap on its 10% plate), a step under the text and above the secondary ink so it keeps 3:1 on the fitted tint */
-  --ds-glass-ink-secondary: var(--cmux-glass-ink-secondary, 68%);
+  --ds-glass-ink-secondary: 68%;
   --ds-glass-ink-status: 65%;
   --ds-glass-ink-chip-status: 35%;
   --ds-glass-ink-keycap: 84%;
@@ -197,7 +184,6 @@ body {
   --ds-color-divider: var(--cmux-chrome-divider, var(--cmux-sidebar-line, var(--ds-color-separator))); /* a page's chrome line against the window chrome (WebTheme: the separator x the divider strength, the window's sidebar line and split lines); an older app's sidebar line, else the separator */
   --ds-color-focus: var(--cmux-focus-ring-color, currentColor); /* the keyboard focus ring (desktop.css: the host's ring at 48%) */
   --ds-color-accent: var(--cmux-accent, var(--cmux-app-accent, CanvasText)); /* the theme accent: the text colour unless the theme names a hue */
-  --ds-color-accent-text: var(--cmux-app-accent-text, var(--ds-color-accent)); /* links and accented labels: the theme's 4.5:1 accent text (appTheme accentText); --ds-color-accent is the 3:1 mark */
   --ds-color-on-accent: var(--cmux-on-accent, var(--cmux-app-on-accent, Canvas)); /* text and glyphs on the accent */
   --ds-color-attention: var(--cmux-app-warning, light-dark(#a15c00, #f0c674)); /* warnings and needs-you marks */
   --ds-color-danger: var(--cmux-app-danger, light-dark(#c0392b, #ff6b6b)); /* errors and destructive actions */
@@ -230,7 +216,7 @@ body {
     --ds-transient-web-tint: 72%;
     --ds-glass-edge-top: 24%;
     --ds-glass-content-tint: 86%;
-    --ds-glass-ink-secondary: var(--cmux-glass-ink-secondary, 68%);
+    --ds-glass-ink-secondary: 68%;
     --ds-glass-ink-status: 55%;
     --ds-glass-underlay: 57%;
   }
@@ -242,7 +228,7 @@ body {
   --ds-transient-web-tint: 72%;
   --ds-glass-edge-top: 24%;
   --ds-glass-content-tint: 86%;
-  --ds-glass-ink-secondary: var(--cmux-glass-ink-secondary, 68%);
+  --ds-glass-ink-secondary: 68%;
   --ds-glass-ink-status: 55%;
   --ds-glass-underlay: 57%;
 }
@@ -293,28 +279,6 @@ body {
   --role-dialog-radius: calc(var(--role-control-radius) + var(--role-dialog-inset)); /* 32px */
 }
 /* design-scale:end */
-
-/* FLOATING MATERIAL B1 (experiment floating-material, ui/glass/floatingMaterial.experiment.ts; off by default,
-   the default needs Leo's word; RFD 0207 "Floating material to B1"). design-system-decisions B1: one floating
-   material on the web, the theme surface at 88% in light and dark, blur 32, saturate 1. Under `b1` the
-   floating levels take it: popover 72/24 -> 88/32, menu 80/32 (72 dark) -> 88/32, chip 60/24 -> 88/32 (a
-   tooltip's host-fitted --cmux-tooltip-tint still wins over the chip fallback), the transient web tint
-   80 (72 dark) -> 88, and saturate 1.6 -> 1 on each. Chrome (docked, not floating), content, the lens and
-   the fisheye are not floating and stay. The blur is the menu level's 32 radius, so the levels stay the
-   design scale's. Reduce Transparency and Liquid Glass off keep their own (no blur, opaque): this block
-   never applies under them. */
-@media not (prefers-reduced-transparency: reduce) {
-  :root[data-floating-material="b1"]:not([data-reduce-transparency], [data-glass="off"]) {
-    --ds-glass-popover-tint: 88%;
-    --ds-glass-popover-blur: blur(var(--ds-glass-menu-radius)) saturate(1);
-    --ds-glass-menu-tint: 88%;
-    --ds-glass-menu-blur: blur(var(--ds-glass-menu-radius)) saturate(1);
-    --ds-glass-chip-tint: 88%;
-    --ds-glass-chip-blur: blur(var(--ds-glass-menu-radius)) saturate(1);
-    --ds-transient-web-tint: 88%;
-    --ds-transient-web-saturation: 1;
-  }
-}
 
 @media (min-resolution: 2dppx) {
   :root {
@@ -886,19 +850,6 @@ label:not([for]):has(:is(input, select, textarea):disabled):not(
      --agent-motion-in, which ui.animationSpeed scales; a look may set its own. */
   --cmux-motion-stream: initial;
   --cmux-ease-stream: initial;
-  /* The spatial (moves) and effects (colour, opacity, blur) springs: a duration and its linear(). */
-  --cmux-spring-spatial-fast-duration: 120ms;
-  --cmux-spring-spatial-fast: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
-  --cmux-spring-spatial-default-duration: 180ms;
-  --cmux-spring-spatial-default: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
-  --cmux-spring-spatial-slow-duration: 240ms;
-  --cmux-spring-spatial-slow: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
-  --cmux-spring-effects-fast-duration: 80ms;
-  --cmux-spring-effects-fast: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
-  --cmux-spring-effects-default-duration: 120ms;
-  --cmux-spring-effects-default: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
-  --cmux-spring-effects-slow-duration: 180ms;
-  --cmux-spring-effects-slow: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
   /* One turn of every spinner (`cmux-spin`); not a transition. */
   --cmux-spinner-period: 2000ms;
 }

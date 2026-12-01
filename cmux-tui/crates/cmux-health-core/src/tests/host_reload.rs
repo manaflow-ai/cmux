@@ -32,7 +32,7 @@ fn drive(
     for t in (from..=until).step_by(100) {
         feed(h, t);
         while let Some(at) = h.next_tick_ms().filter(|&at| at <= t) {
-            out.extend(tick_hung(h, at).into_iter().map(|a| (at, a.id, a.action, a.attempt)));
+            out.extend(h.tick(at).into_iter().map(|a| (at, a.id, a.action, a.attempt)));
         }
     }
     out
@@ -108,21 +108,21 @@ fn a_page_whose_load_never_ends_is_repaired_once_its_load_wait_passes() {
 fn a_repairs_own_reload_keeps_the_ladders_boot_wait() {
     let mut h = model();
     register(&mut h, A, Kind::Page, "Agent chat", 0);
-    assert_eq!(run(&mut h, 60_000), vec![(60_000, ReloadPage, 1)]);
-    h.event(A, "navigationStarted", 60_050, None);
-    assert_eq!(run(&mut h, 89_999), vec![]);
+    assert_eq!(run(&mut h, 10_000), vec![(10_000, ReloadPage, 1)]);
+    h.event(A, "navigationStarted", 10_050, None);
+    assert_eq!(run(&mut h, 39_999), vec![]);
     assert_eq!(part(&h, A).map(|p| (p.state, p.attempt)), Some((State::Repairing, 1)));
-    assert_eq!(run(&mut h, 90_000), vec![(90_000, RestartRenderer, 2)]);
+    assert_eq!(run(&mut h, 40_000), vec![(40_000, RestartRenderer, 2)]);
 }
 
 #[test]
 fn a_reload_that_loads_ends_the_episode() {
     let mut h = model();
     register(&mut h, A, Kind::Page, "Agent chat", 0);
-    assert_eq!(run(&mut h, 60_000), vec![(60_000, ReloadPage, 1)]);
-    h.event(A, "navigationStarted", 60_050, None);
-    h.event(A, "loaded", 102_000, None);
-    h.beat(A, 102_100);
+    assert_eq!(run(&mut h, 10_000), vec![(10_000, ReloadPage, 1)]);
+    h.event(A, "navigationStarted", 10_050, None);
+    h.event(A, "loaded", 52_000, None);
+    h.beat(A, 52_100);
     assert_eq!(h.snapshot().worst, State::Healthy);
     assert_eq!(receipts(&h, A), vec![(ReloadPage, Outcome::Started), (ReloadPage, Outcome::Ok)]);
 }
@@ -168,7 +168,7 @@ fn a_stall_restarts_its_renderer_at_most_max_repairs_times_with_backoff() {
             }
         }
         while let Some(at) = h.next_tick_ms().filter(|&at| at <= t) {
-            for a in tick_hung(&mut h, at) {
+            for a in h.tick(at) {
                 if a.action == RestartRenderer {
                     loads.push((at + 10_000, a.id.clone()));
                 }

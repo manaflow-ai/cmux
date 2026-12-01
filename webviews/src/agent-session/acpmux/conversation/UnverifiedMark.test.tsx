@@ -12,8 +12,7 @@ import { JSDOM } from "jsdom";
 import { translate } from "../i18n";
 import { IncomingMessageLine } from "./IncomingMessageCard";
 import { incomingPrompt } from "./incomingMessage";
-import { UnverifiedMark } from "./UnverifiedMark";
-import { programMarkText } from "./programMarkText";
+import { programMarkText, UnverifiedMark } from "./UnverifiedMark";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

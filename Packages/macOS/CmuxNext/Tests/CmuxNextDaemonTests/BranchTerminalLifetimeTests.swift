@@ -27,9 +27,8 @@ struct BranchTerminalLifetimeTests {
                 #expect(try await h.tab(created.surface)?.terminalID == terminal)
                 let output = try await h.run("printf 'S=[%s] W=[%s]\\n' \"$CMUX_SURFACE_ID\" \"$CMUX_WORKSPACE_ID\"",
                                              in: created.surface, until: "]\r\n")
-                let env = DaemonConnection.placementEnvironment(workspace: key, terminal: terminal)
-                #expect(output.contains("S=[\(env["CMUX_SURFACE_ID"] ?? "")]"), "\(output)")
-                #expect(output.contains("W=[\(env["CMUX_WORKSPACE_ID"] ?? "")]"), "\(output)")
+                #expect(output.contains("S=[\(DaemonConnection.uuidForm(terminal.rawValue))]"), "\(output)")
+                #expect(output.contains("W=[\(DaemonConnection.uuidForm(key.rawValue))]"), "\(output)")
             }
         }
     }

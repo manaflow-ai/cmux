@@ -11,9 +11,15 @@ public import CmuxNextDesign
 public nonisolated struct CornerFlushSetting: Sendable {
     public init() {}
 
-    /// Rust's `chrome_placement.parse` (cmux-config `app_ops/chrome_theme.rs`) reads it.
     static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> CornerFlush? {
-        chromePlacementRead(root, configPath, &diagnostics)?.stringValue.flatMap(CornerFlush.init(rawValue:))
+        guard let value = root.value(at: configPath) else { return nil }
+        guard let text = value.stringValue, let flush = CornerFlush(rawValue: text) else {
+            let choices = CornerFlush.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
+            diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: configPath.joined(separator: "."),
+                                                  message: "expected one of \(choices)"))
+            return nil
+        }
+        return flush
     }
 
     /// The corner `snapshot` picks, or nil for the default.

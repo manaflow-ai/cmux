@@ -23,7 +23,6 @@ pub struct ApprovedPlan {
 
 /// One line in the session event log.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(test, derive(Default))]
 #[serde(rename_all = "camelCase")]
 pub struct EventRecord {
     pub seq: u64,

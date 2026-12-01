@@ -144,9 +144,6 @@ pub(crate) struct LaneReports {
     inflight: StdMutex<HashMap<String, bool>>,
     /// What each running turn took in, by session and turn.
     turns: StdMutex<TurnKinds>,
-    /// Where the links are kept across daemon restarts (`lane_links_file.rs`); unset, in memory
-    /// only.
-    file: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 /// Which turns ran on lane reports only: a turn that started on reports, with no other prompt
@@ -286,15 +283,14 @@ impl Report {
     }
 
     pub(super) fn text(&self) -> String {
-        let headline = super::lane_report_text::headline(&self.reply);
-        let excerpt = super::lane_report_text::excerpt(&self.reply);
-        let mut t = format!("[{}] {headline} · turn {}, {}", self.name, self.turn, self.state);
-        // A reply of one sentence is its headline: the excerpt would only say it again (Leo, on a
-        // report that did: "idk what this output is supposed to be trying to do").
-        if !excerpt.is_empty() && excerpt.split_whitespace().ne(headline.split_whitespace()) {
-            t.push('\n');
-            t.push_str(&excerpt);
-        }
+        let mut t = format!(
+            "[{}] {} · turn {}, {}\n{}",
+            self.name,
+            super::lane_report_text::headline(&self.reply),
+            self.turn,
+            self.state,
+            super::lane_report_text::excerpt(&self.reply),
+        );
         if !self.prs.is_empty() {
             t.push_str(&format!("\nPull requests: {}", self.prs.join(" ")));
         }
@@ -448,35 +444,18 @@ fn state(summary: &Value) -> String {
     }
 }
 
-/// The last agent message among transcript events, oldest first: its words since its last
-/// tool call or thought. A steer written into the turn while those words streamed draws as a
-/// row between them (`transcript.rs`), but it is no break in the reply: the words on both sides
-/// of it are one reply, joined as they streamed. Before, only the part after the steer went, so
-/// the asker read the reply's tail with its start lost (2026-11-28: a ~1,300-character task
-/// arrived as its last sentence, a lane report steered in mid-stream).
+/// The last agent message among transcript events, oldest first.
 fn last_reply(events: &[Value]) -> Option<String> {
-    use crate::transcript::Item;
     let mut t = crate::transcript::Transcript::default();
     for e in events {
         t.apply_event(e);
     }
-    let mut end = t.items.len();
-    while end > 0
-        && !matches!(t.items.get(end - 1), Some(Item::Assistant { text }) if !text.trim().is_empty())
-    {
-        end -= 1;
-    }
-    let mut parts: Vec<&str> = Vec::new();
-    for item in t.items.get(..end).unwrap_or_default().iter().rev() {
-        match item {
-            Item::Assistant { text } => parts.push(text),
-            Item::User { steer: true, .. } => {}
-            _ => break,
+    t.items.iter().rev().find_map(|i| match i {
+        crate::transcript::Item::Assistant { text } if !text.trim().is_empty() => {
+            Some(text.trim().to_owned())
         }
-    }
-    let reply: String = parts.into_iter().rev().collect();
-    let reply = reply.trim();
-    (!reply.is_empty()).then(|| reply.to_owned())
+        _ => None,
+    })
 }
 
 /// A report's reply from its transcript read.
@@ -600,7 +579,6 @@ impl Hub {
         if !linked {
             return;
         }
-        self.lane_links_save();
         let set = serde_json::Map::from_iter([(TAG.to_owned(), json!(parent))]);
         self.set_tags(&s, Some(&set), &[], None);
     }
@@ -611,7 +589,7 @@ impl Hub {
         self.lane_turn_on(session, reports_only(provenance));
         self.lane_turn_asked(session, provenance);
         let parent = self.lane_report_parent(&session.id);
-        let turn = session.read_meta(|m| m.turn_count);
+        let turn = session.meta().turn_count;
         let kind = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str);
         if parent.is_some() && kind == Some(super::digest::DIGEST_KIND) {
             self.lane_report_turn_joined(&session.id, turn);
@@ -627,7 +605,7 @@ impl Hub {
         if let Some(sub) =
             super::lane_report_subagents::asking_subagent(parent.as_deref(), provenance)
         {
-            let turn = session.read_meta(|m| m.turn_count);
+            let turn = session.meta().turn_count;
             self.lane_turns().subagents.insert((session.id.clone(), turn), sub);
         }
     }
@@ -636,7 +614,7 @@ impl Hub {
     /// carried turn's steers, `carried_turn.rs`).
     pub(super) fn lane_turn_on(&self, session: &Session, reports: bool) {
         if reports {
-            let turn = session.read_meta(|m| m.turn_count);
+            let turn = session.meta().turn_count;
             self.lane_turns().report_only.insert((session.id.clone(), turn));
         }
     }
@@ -660,7 +638,7 @@ impl Hub {
         session: &'a Session,
         provenance: Option<&Value>,
     ) -> Option<SteerCount<'a, impl Fn() -> u64 + 'a>> {
-        let last = move || session.read_meta(|m| m.turn_count);
+        let last = move || session.meta().turn_count;
         (!reports_only(provenance))
             .then(|| SteerCount::new(&self.lane_reports.turns, &session.id, last))
     }
@@ -706,7 +684,7 @@ impl Hub {
         if !self.lane_links(|links| links.contains_key(&session.id)) {
             return;
         }
-        let turn = session.read_meta(|m| m.turn_count);
+        let turn = session.meta().turn_count;
         let report = self.capture_report(session, turn, false, None);
         self.lane_links(|links| {
             if let Some(l) = links.get_mut(&session.id) {
@@ -930,14 +908,7 @@ impl Hub {
     /// `id` was closed or purged: a link it is either end of is retired, so a lane no longer
     /// reports to a closed parent and nothing of a closed lane stays here.
     pub(super) fn lane_retire(&self, id: &str) {
-        let had = self.lane_links(|links| {
-            let before = links.len();
-            links.retain(|lane, l| lane != id && l.parent != id);
-            links.len() != before
-        });
-        if had {
-            self.lane_links_save();
-        }
+        self.lane_links(|links| links.retain(|lane, l| lane != id && l.parent != id));
         self.lane_turns().forget(id);
         self.lane_report_forget(id);
         // Reports left for its subagents (`lane_report_subagents.rs`): none of them runs now.
@@ -957,9 +928,9 @@ impl Hub {
         let local = self.session_get(parent);
         let Some(p) = local else {
             // The parent is gone: nobody to report to.
-            if self.lane_links(|links| links.remove(lane).is_some()) {
-                self.lane_links_save();
-            }
+            self.lane_links(|links| {
+                links.remove(lane);
+            });
             return Ok(());
         };
         // A lane that closed (or a parent that changed) since its report was taken has its link
@@ -1167,9 +1138,6 @@ fn replace_ready_seen(mut newer: Report, queued: Option<Report>, reported: &[Str
     newer
 }
 
-#[path = "lane_links_file.rs"]
-mod links_file;
-
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "lane_reports_tests.rs"]
 mod tests;

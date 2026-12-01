@@ -18,7 +18,6 @@ mod idle;
 mod input;
 mod key_focus;
 mod keymap;
-mod locked_keys;
 mod menus;
 pub mod overlay;
 mod readback;
@@ -377,9 +376,9 @@ pub(super) fn active_pid() -> Option<i32> {
     workspace::frontmost_pid()
 }
 
-/// How a press posted to `pid` right now is aimed ([`locked_keys::press_aiming_now`]).
+/// How a press posted to `pid` right now is aimed ([`roles::press_aiming`]).
 pub(super) fn press_aiming(pid: i32) -> roles::Aiming {
-    locked_keys::press_aiming_now(locked_keys::locked(), active_pid(), frontmost_pid(), pid)
+    roles::press_aiming(active_pid(), frontmost_pid(), pid)
 }
 
 /// The press aiming as the posting function takes it: addressed or not,
@@ -552,14 +551,6 @@ impl Desktop for MacDesktop {
         crate::locked::session_screen_locked()
     }
 
-    fn raise_window(&self, window_id: &str) -> DResult<u32> {
-        let t = self.target(window_id)?;
-        let (_, win) = self.ax_window(&t)?;
-        win.perform("AXRaise").map_err(|e| ax::ax_error(e, "raising the window"))?;
-        u32::try_from(t.window.pid)
-            .map_err(|_| DesktopError::TargetNotFound(format!("window {window_id}")))
-    }
-
     fn permissions(&self) -> Permissions {
         Permissions {
             accessibility: grant(ax::trusted()),
@@ -709,23 +700,6 @@ impl Desktop for MacDesktop {
         // SAFETY: event is a live CGEvent.
         let at = unsafe { sys::CGEventGetLocation(event.ptr()) };
         Some(Point { x: at.x, y: at.y })
-    }
-
-    /// The window server's on-screen windows front to back at the pointer:
-    /// the first of the target's app says over, the first normal window of
-    /// another app says covered. Windows above normal ones (the menu bar,
-    /// the Dock, this process's agent cursor, click-through overlays) are
-    /// passed over: most let the pointer through or sit outside the frame.
-    fn pointer_over(&self, window: &Window) -> bool {
-        let Some(p) = self.pointer() else { return false };
-        if !window.frame.contains(p) {
-            return false;
-        }
-        cgwindows::on_screen()
-            .into_iter()
-            .filter(|w| w.alpha > 0.0 && w.frame.contains(p))
-            .find(|w| w.pid == window.pid as i32 || w.is_app_window())
-            .is_none_or(|w| w.pid == window.pid as i32)
     }
 
     fn app_name(&self, window: &Window) -> Option<String> {

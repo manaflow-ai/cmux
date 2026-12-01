@@ -15,7 +15,7 @@ import Foundation
 // shows the answer in a sheet. Every failure names the machine and the port and says what to run.
 extension CloudHandlers {
     static func bindBrowserActions(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
-        bind("cloudOpenBrowser", registry, context, reason: reason) { original in
+        bind("cloudOpenBrowser", registry, reason: reason) { original in
             // Read before the origin is normalized, while the run's scope is bound.
             let mayChangeView = viewChange(original)
             let invocation = effective(original)
@@ -30,7 +30,7 @@ extension CloudHandlers {
                 try await openBrowser(session, port: port, path: path, names: names, viewChange: mayChangeView, invocation, context)
             }
         }
-        bind("cloudPortList", registry, context, reason: reason) { invocation in
+        bind("cloudPortList", registry, reason: reason) { invocation in
             let invocation = effective(invocation)
             let session = try machine(invocation, context), names = CloudPortNames(session, port: nil)
             answer("list machine ports", invocation, context, pendingAfter: answerWithin, pending: ["machine_id": .string(session.machineID)]) {
@@ -40,7 +40,7 @@ extension CloudHandlers {
                                    none: CloudPortStrings.none)
             }
         }
-        bind("cloudPortForward", registry, context, reason: reason) { invocation in
+        bind("cloudPortForward", registry, reason: reason) { invocation in
             let invocation = effective(invocation)
             let session = try machine(invocation, context), port = try port(invocation, session, verb: "port-forward"), names = CloudPortNames(session, port: port)
             answer("forward machine port", invocation, context, pendingAfter: answerWithin, pending: ["machine_id": .string(session.machineID), "port": .int(port)]) {
@@ -51,7 +51,7 @@ extension CloudHandlers {
                 return cloudAnswer(CloudPortStrings.title, CloudHandlerRules.answer(reply))
             }
         }
-        bind("cloudPortClose", registry, context, reason: reason) { invocation in
+        bind("cloudPortClose", registry, reason: reason) { invocation in
             let invocation = effective(invocation)
             let session = try machine(invocation, context), port = try port(invocation, session, verb: "port-close"), names = CloudPortNames(session, port: port)
             result("close machine port", context, pendingAfter: answerWithin, pending: ["machine_id": .string(session.machineID), "port": .int(port)]) {
@@ -61,7 +61,7 @@ extension CloudHandlers {
                 return ["machine_id": .string(session.machineID), "port": .int(port), "closed": .bool(true)]
             }
         }
-        bind("cloudPreviewShare", registry, context, reason: reason) { invocation in
+        bind("cloudPreviewShare", registry, reason: reason) { invocation in
             let invocation = effective(invocation)
             let session = try machine(invocation, context), port = try port(invocation, session, verb: "preview-share")
             let names = CloudPortNames(session, port: port)
@@ -76,7 +76,7 @@ extension CloudHandlers {
                 ])
             }
         }
-        bind("cloudPreviewRevoke", registry, context, reason: reason) { invocation in
+        bind("cloudPreviewRevoke", registry, reason: reason) { invocation in
             let invocation = effective(invocation)
             let session = try machine(invocation, context), port = try port(invocation, session, verb: "preview-revoke")
             let names = CloudPortNames(session, port: port)
@@ -92,7 +92,7 @@ extension CloudHandlers {
                 ])
             }
         }
-        bind("cloudMachineLink", registry, context, reason: reason) { invocation in
+        bind("cloudMachineLink", registry, reason: reason) { invocation in
             let invocation = effective(invocation)
             let session = try machine(invocation, context)
             let port = invocation["port"] == nil ? nil : try Self.port(invocation, session, verb: "machine-link")
@@ -100,7 +100,7 @@ extension CloudHandlers {
             answer("machine link", invocation, context, pendingAfter: answerWithin, pending: ["machine_id": .string(session.machineID)]) {
                 let rules = CloudHandlerRules()
                 var facts: [String: Any] = ["names": CloudHandlerRules.json(names), "ipv4": session.machine.address?.ipv4 as Any,
-                                            "allowsPorts": session.allows(.ports)]
+                                            "allowsPorts": session.machine.allows(.ports)]
                 if let port {
                     // A provider that opens no port links is refused before the platform makes one.
                     _ = try rules.checked("cloud_handler_machine_link_port", facts.compacted)

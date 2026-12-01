@@ -5,7 +5,7 @@
   "name": {
     "en": "Project picker"
   },
-  "description": "Search projects and start a chat there.",
+  "description": "Search available project folders and start a chat in the selected directory.",
   "version": "1.0.0",
   "engines": {
     "cmux": "^2.0"
@@ -19,8 +19,7 @@
       "title": "Project picker",
       "symbol": "folder",
       "options": {
-        "defaultRegion": "top",
-        "showsTitle": false
+        "defaultRegion": "top"
       }
     }
   },

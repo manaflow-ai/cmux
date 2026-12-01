@@ -5,9 +5,11 @@ import CmuxNextCompat
 extension DaemonService {
     /// Whether commands reach the daemon now: a connection whose link is up. `connection`
     /// alone stays set while a dropped link retries (a Cloud VM paused after it connected),
-    /// and is nil only until the first connect, so it misses a drop. It reads the store's flag, never the
-    /// state's identity payload: a per-machine check on every pass copied a whole identity (47 ms/s in Settings).
-    public var isLive: Bool { connection != nil && store.isConnected }
+    /// and is nil only until the first connect, so it misses a drop.
+    public var isLive: Bool {
+        guard connection != nil, case .connected = store.connectionState else { return false }
+        return true
+    }
 
     /// Returns once ``isLive`` holds (at once when it does), driven by observation, never by polling.
     public func untilLive() async {

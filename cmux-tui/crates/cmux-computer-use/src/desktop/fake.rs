@@ -548,13 +548,6 @@ impl Desktop for FakeDesktop {
     fn window(&self, id: &str) -> DResult<Option<Window>> {
         Ok(self.windows.iter().find(|w| w.id == id).cloned().map(|w| self.reframe(w)))
     }
-    fn raise_window(&self, window_id: &str) -> DResult<u32> {
-        self.windows
-            .iter()
-            .find(|w| w.id == window_id)
-            .map(|w| w.pid)
-            .ok_or_else(|| DesktopError::TargetNotFound(format!("window {window_id}")))
-    }
     fn watch(&self, _window_id: &str) -> Option<Box<dyn Watch>> {
         Some(Box::new(FakeWatch(self.signals.clone())))
     }

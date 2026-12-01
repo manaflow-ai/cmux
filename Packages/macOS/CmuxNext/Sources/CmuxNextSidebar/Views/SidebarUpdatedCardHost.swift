@@ -106,7 +106,7 @@ final class SidebarUpdatedCardHost: NSView {
             island.view.frame = bounds
             island.view.autoresizingMask = [.width, .height]
             // Undrawn until the page reports its words (``drawn``).
-            island.view.alphaValue = drawn || showsPicture ? 1 : 0
+            island.view.alphaValue = drawn ? 1 : 0
             // Over the glass and under the x: the page never covers it.
             addSubview(island.view, positioned: .above, relativeTo: glass)
             island.onHeightChange = { [weak self] in self?.pageDidReportHeight() }
@@ -114,19 +114,6 @@ final class SidebarUpdatedCardHost: NSView {
             island.onDrag = { [weak self] in self?.pageDragged($0) }
         }
     }
-
-    /// The kept picture of the card's look, drawn under its page until the page reports (``SidebarUpdatedCardHost+Picture``).
-    let pictureLayer = CALayer()
-    /// Where the card's picture is kept between launches.
-    var pictures = SidebarUpdatedCardPicture()
-    /// The kept picture shows now.
-    var showsPicture = false
-    /// This showing of the card looked for a kept picture already.
-    var pictureTried = false
-    /// The look this run kept a picture of last; the next settle of the same look keeps none.
-    var keptPictureKey: SidebarUpdatedCardPicture.Key?
-    /// The pending picture of a settle (``keepPictureSoon()``).
-    var pictureKeep: Task<Void, Never>?
 
     /// Where the card rests (``SidebarUpdatedCardHost+Drag``), kept across launches.
     var anchor = SidebarUpdatedCardHost.rememberedAnchor
@@ -285,9 +272,7 @@ final class SidebarUpdatedCardHost: NSView {
 
     /// Shows or hides the glass and the page for ``drawn``, together and without motion.
     private func showDrawn() {
-        // The page took over from the kept picture: drawn already, so its view shows no change.
-        if drawn, showsPicture { clearPicture() }
-        Motion.withoutAnimation { island?.view.alphaValue = drawn || showsPicture ? 1 : 0 }
+        Motion.withoutAnimation { island?.view.alphaValue = drawn ? 1 : 0 }
         needsLayout = true
         pointerHover?.refresh()
     }
@@ -305,7 +290,6 @@ final class SidebarUpdatedCardHost: NSView {
         // A preview that opens or closes changes no frame: the glass follows it in this view's layout.
         needsLayout = true
         onHeightChange?()
-        if island?.contentSettled == true { keepPictureSoon() }
     }
 
     /// The card's sizes at the sidebar's density (Lawrence 2026-11-01: "the card must reflect my
@@ -331,10 +315,6 @@ final class SidebarUpdatedCardHost: NSView {
         closeButton.isHidden = true
         closeButton.alphaValue = 0
         glass.isHidden = true
-        wantsLayer = true
-        pictureLayer.contentsGravity = .resize
-        pictureLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-        layer?.insertSublayer(pictureLayer, at: 0)
         addSubview(glass)
         let hover = PointerHover(self) { [weak self] hovering in self?.setHovered(hovering) }
         hover.region = { [weak self] _ in
@@ -356,7 +336,7 @@ final class SidebarUpdatedCardHost: NSView {
         guard card != self.card else { return }
         // A card that shows (at launch, after the update) takes its room at once.
         if card != nil, self.card == nil { (landsAtOnce, pageReported, heldHeight, holdArmed, pendingRememberedHeight) = (true, false, 0, false, nil) }
-        if card != nil, self.card == nil { previewMode = UpdatedCardPreviewMode.tunable.value; pictureTried = false }
+        if card != nil, self.card == nil { previewMode = UpdatedCardPreviewMode.tunable.value }
         self.card = card
         closeButton.label = card?.dismissLabel ?? ""
         if card != nil, island == nil { island = surfaces?.island(.updated) }
@@ -369,8 +349,6 @@ final class SidebarUpdatedCardHost: NSView {
             }
             (heldHeight, holdArmed, pendingRememberedHeight) = (0, false, nil)
             (heldOffset, heldBase, droppedAt) = (nil, .zero, nil)
-            clearPicture()
-            pictureKeep?.cancel()
             // Its page went with it: no late drag message of the old page will come.
             dropsHiddenDrag = false
             // A card that comes back starts at its rest, not on the way from an old drop.
@@ -483,7 +461,6 @@ final class SidebarUpdatedCardHost: NSView {
 
     override func layout() {
         super.layout()
-        showPictureIfKept()
         layoutGlass()
         // On the title line, at the corner's trailing inset (the glass laid out first: its corner follows the zoom).
         let corner = Metrics.cornerControl(outerRadius: glass.cornerRadius, side: Self.closeSide)

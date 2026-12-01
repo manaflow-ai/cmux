@@ -36,36 +36,3 @@ fn a_pushed_reading_keeps_what_the_hub_takes_and_nothing_else() {
     assert!(w.to_string().len() <= WIRE_BYTES);
     assert_eq!(wire(&json!({})), json!({}));
 }
-
-/// A peer's row keeps `signIn`, which the pick reads (`placement::claude_signin_refusal`).
-#[test]
-fn a_peer_row_keeps_what_its_host_cannot_sign_in() {
-    let v =
-        trim(serde_json::json!({"cpus": 4, "signIn": {"claude": {"remote": false}}, "junk": 1}));
-    assert_eq!(v["signIn"]["claude"]["remote"], false);
-    assert!(v.get("junk").is_none());
-}
-
-/// The hub heartbeat carries `signIn` too: a hub-listed lane host with no sign-in for a remote
-/// start is left out of a Claude pick (2026-11-29, fleet-arm helpers on two lane hosts).
-#[test]
-fn a_pushed_reading_says_its_host_cannot_sign_in_a_remote_claude() {
-    let w =
-        wire(&serde_json::json!({"cpus": 4, "signIn": {"claude": {"remote": false, "x": "y"}}}));
-    assert_eq!(w["signIn"], serde_json::json!({"claude": {"remote": false}}));
-    assert!(
-        wire(&serde_json::json!({"cpus": 4, "signIn": {"claude": {"remote": true}}}))
-            .get("signIn")
-            .is_none()
-    );
-    assert!(wire(&serde_json::json!({"cpus": 4})).get("signIn").is_none());
-    let host = crate::placement::Candidate {
-        name: "lane".into(),
-        local: false,
-        health: w,
-        health_at: None,
-        via_hub: true,
-        unreachable: None,
-    };
-    assert!(crate::placement::claude_signin_refusal(&host).is_some());
-}

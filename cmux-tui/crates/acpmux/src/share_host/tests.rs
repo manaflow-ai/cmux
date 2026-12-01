@@ -1464,22 +1464,6 @@ fn the_device_hub_tells_a_mesh_host_s_screen_by_its_name() {
     assert_eq!(shared.device_hub_of("mac"), Some(json!({"listed": false})));
 }
 
-/// A `peers` row's lookup keys its own name only, whatever the hub lists: keying every record per
-/// row was most of `_acpmux/status`'s CPU on a Mac whose hub listed a large fleet (2026-11-29).
-#[test]
-fn a_device_hub_lookup_keys_one_name_however_many_the_hub_lists() {
-    let home = tempfile::tempdir().unwrap();
-    let shared = shared(home.path());
-    let devices: Vec<Value> = (0..500)
-        .map(|n| json!({"id": format!("d{n}"), "name": format!("Lane {n}"), "platform": "linux"}))
-        .collect();
-    shared.set_devices(&json!({"devices": devices}));
-    let before = super::state::HOST_KEYS.with(std::cell::Cell::get);
-    assert_eq!(shared.device_hub_of("lane-499").unwrap()["id"], "d499");
-    assert_eq!(shared.device_hub_of("lane-500"), Some(json!({"listed": false})));
-    assert_eq!(super::state::HOST_KEYS.with(std::cell::Cell::get) - before, 2);
-}
-
 /// A Mac's screen host registers its computer name ("Studio One"); the mesh lists its host label
 /// (`studio-one`). Both name the same machine.
 #[test]
@@ -1654,49 +1638,4 @@ fn a_stopped_link_offers_no_account_so_the_app_keeps_its_own_device() {
     let (stopped, _) = ask(&shared, json!({"id": 2, "method": "device.identity"}));
     assert_eq!(stopped["ok"], true);
     assert!(stopped["result"].get("user_id").is_none());
-}
-
-/// An idle daemon on a machine not joined read the join every minute (daemon_idle on the fleet,
-/// 2026-11-29: `share-host-join-wait` ran at 60 s, a tokio worker and the stall watch with it, in
-/// a test that allows each thread one window of six). Watched, the check waits for a change of the
-/// join's files or a [`super::recheck`], with no timer.
-#[tokio::test(start_paused = true)]
-async fn idle_wake_a_watched_join_check_has_no_timer() {
-    // Its own wake: the daemon's RECHECK holds a wake any test's `share-host status` stored
-    // (feat-cmux-next run 46408231570 woke here at once).
-    let recheck = tokio::sync::Notify::new();
-    let waited =
-        tokio::time::timeout(Duration::from_secs(24 * 3600), super::join_check_on(&recheck, true))
-            .await;
-    assert!(waited.is_err(), "the watched join check woke on a timer");
-    recheck.notify_one();
-    let woke = tokio::time::timeout(Duration::from_secs(1), super::join_check_on(&recheck, true));
-    assert!(woke.await.is_ok(), "a recheck did not wake the watched join check");
-}
-
-/// A join written while the daemon runs (`acpmux machine join` writes the credential by rename)
-/// wakes the check; a write of another file in the home does not.
-#[cfg(target_os = "macos")]
-#[test]
-fn idle_wake_a_join_written_wakes_the_join_watch_and_other_files_do_not() {
-    let home = tempfile::tempdir().unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let _watch = super::watch_join(home.path(), move || {
-        let _ = tx.send(());
-    })
-    .expect("the join's files are watched");
-    std::fs::write(home.path().join("store.json"), b"{}").unwrap();
-    assert!(
-        rx.recv_timeout(Duration::from_millis(500)).is_err(),
-        "a write of another file woke the join check"
-    );
-    let staged = home.path().join("machine-credential.json.tmp");
-    std::fs::write(&staged, b"{}").unwrap();
-    std::fs::rename(&staged, home.path().join(crate::machine_record::CREDENTIAL_FILE)).unwrap();
-    assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "a new join did not wake the check");
-    std::fs::remove_file(home.path().join(crate::machine_record::CREDENTIAL_FILE)).unwrap();
-    assert!(
-        rx.recv_timeout(Duration::from_secs(5)).is_ok(),
-        "a removed join did not wake the check"
-    );
 }

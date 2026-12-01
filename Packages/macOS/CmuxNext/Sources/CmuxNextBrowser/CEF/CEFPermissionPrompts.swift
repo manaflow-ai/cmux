@@ -69,18 +69,7 @@ struct CEFPermissionPrompts {
         tab.pageInfoActivity.recordRequest(kind.siteKinds)
         Self.waiting.insert(token)
         let tab = tab
-        let gate = BrowserSystemCaptureGate.shared
-        let notify: BrowserSystemCaptureGate.Notify = { [weak tab] notice, answer in
-            guard let tab else { return answer(.cancel) }
-            tab.enqueuePrompt(notice, origin: site, completion: answer)
-        }
         if kind == .screenShare {
-            // Chromium captures in cmux's process: with Screen Recording off the capture fails
-            // after an Allow (#66672), so macOS is asked first and the page refused until it is on.
-            guard gate.allowsScreenShare(pending: tab.pendingPrompts, notify: notify) else {
-                Self.waiting.remove(token)
-                return runtime.permissionContinue(token, .deny)
-            }
             // Sharing the screen is asked every time and never remembered for the site.
             tab.enqueuePrompt(.permission(kind), origin: site) { response in
                 Self.waiting.remove(token)
@@ -92,16 +81,9 @@ struct CEFPermissionPrompts {
             guard Self.waiting.contains(token) else { return answer(.cancel) }
             tab.enqueuePrompt(kind, origin: origin, completion: answer)
         }
-        SitePermissionRequest(kind: kind, origin: site, store: tab.sitePermissions).decide(ask: ask) { [weak tab] outcome in
-            guard outcome == .grant, let tab else {
-                Self.waiting.remove(token)
-                return runtime.permissionContinue(token, outcome)
-            }
-            // A camera or microphone the site may use still needs macOS's grant for cmux.
-            gate.prepareDevices(for: kind, pending: { [weak tab] in tab?.pendingPrompts ?? [] }, notify: notify) {
-                Self.waiting.remove(token)
-                runtime.permissionContinue(token, outcome)
-            }
+        SitePermissionRequest(kind: kind, origin: site, store: tab.sitePermissions).decide(ask: ask) { outcome in
+            Self.waiting.remove(token)
+            runtime.permissionContinue(token, outcome)
         }
     }
 }

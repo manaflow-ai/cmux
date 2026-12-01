@@ -26,7 +26,7 @@ pub use assign::Machine;
 use cmux_auto_session::AutoCloud;
 use cmux_auto_session::wire::Holder;
 #[cfg(unix)]
-pub use transport::{MachineCloud, PAUSING_BOUND, SOCKET_ENV, socket_path};
+pub use transport::{MachineCloud, SOCKET_ENV, socket_path};
 
 use super::import::Importer;
 use super::{HolderHandle, HolderOptions, SessionImporter, spawn_holder_with};

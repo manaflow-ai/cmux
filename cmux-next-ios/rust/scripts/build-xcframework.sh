@@ -2,20 +2,6 @@
 # Builds CmuxMobileLinkFFI.xcframework (aarch64-apple-ios, aarch64-apple-ios-sim) and the
 # generated Swift bindings for cmux-mobile-link-ffi.
 #
-#   build-xcframework.sh [--simulator-only]
-#
-# --simulator-only: the aarch64-apple-ios-sim slice alone, for a consumer that only runs the iOS
-# simulator (scripts/ci/ios_link_ffi.sh --simulator-only: the ios fast verdict's Mac fallback). It
-# skips two of the four release builds, the device slice and the separate host library (run
-# 46454351608, which hit the job's 40 min limit: device 7m03s, simulator 5m30s, host library 4m57s,
-# bindgen binary 3m38s). The two left then compile what those shared, so it saves about 8 of the
-# 21 min, not their sum. The bindings come from the simulator slice's own static library: uniffi's
-# library mode reads the same metadata from it as from the host dylib (byte-identical bindings,
-# checked on two builds), and the uniffi-bindgen binary below compiles the host library once
-# anyway. That framework is not the one its input key names: its Info.plist lists the simulator
-# library alone (a device or archive build stops on it), and it holds a `simulator-only` file,
-# which scripts/ci/ios_link_ffi.sh and scripts/ci/ios_ffi_cache.py refuse as a full copy.
-#
 # Outputs (paths relative to cmux-next-ios/):
 #   CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework   static framework `CmuxMobileLinkFFIFFI` per slice
 #   CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift     generated Swift (module CmuxMobileLinkFFI)
@@ -43,17 +29,7 @@ jobs="${JOBS:-6}"
 target_dir="${CARGO_TARGET_DIR:-$rust_dir/target}"
 name=CmuxMobileLinkFFIFFI
 lib=libcmux_mobile_link_ffi.a
-simulator_only=0
-for arg in "$@"; do
-  case "$arg" in
-    --simulator-only) simulator_only=1 ;;
-    *) echo "usage: build-xcframework.sh [--simulator-only]" >&2; exit 2 ;;
-  esac
-done
 targets=(aarch64-apple-ios aarch64-apple-ios-sim)
-if [[ "$simulator_only" == 1 ]]; then
-  targets=(aarch64-apple-ios-sim)
-fi
 
 cd "$rust_dir"
 installed="$(rustup target list --installed)"
@@ -130,22 +106,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 ios_patch=(--config "patch.crates-io.nix.path=\"$patched\"")
 
-# Each build gets the SDK of its own target from the selected Xcode. An SDKROOT
-# from the runner's environment wins over rustc's own xcrun lookup, so a Mac whose
-# runner exports the Command Line Tools macOS SDK linked iOS cdylibs (boringtun)
-# against MacOSX27.2.sdk/usr/lib/libiconv.2.tbd and failed: "building for 'iOS',
-# but linking in dylib ... built for 'macOS'" (run 46144645271).
-sdk_for() {
-  case "$1" in
-    *-apple-ios-sim) env -u SDKROOT xcrun --sdk iphonesimulator --show-sdk-path ;;
-    *-apple-ios) env -u SDKROOT xcrun --sdk iphoneos --show-sdk-path ;;
-    *) env -u SDKROOT xcrun --sdk macosx --show-sdk-path ;;
-  esac
-}
 for target in "${targets[@]}"; do
-  sdk="$(sdk_for "$target")"
-  [[ -d "$sdk" ]] || { echo "error: xcrun named no SDK for $target under DEVELOPER_DIR=$DEVELOPER_DIR (got '$sdk')" >&2; exit 1; }
-  SDKROOT="$sdk" cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib --target "$target" "${ios_patch[@]}"
+  cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib --target "$target" "${ios_patch[@]}"
   exported="$(nm -g "$target_dir/$target/release/$lib" 2>/dev/null | grep -c ' T _uniffi_cmux_mobile_link_ffi_' || true)"
   echo "$target: $exported exported uniffi symbols"
   [[ "$exported" -gt 0 ]] || { echo "error: $lib for $target exports no uniffi symbols" >&2; exit 1; }
@@ -154,18 +116,12 @@ done
 restore_lock
 trap - EXIT HUP INT TERM
 
-# Bindings come from the host library (uniffi library mode). A simulator-only build reads the
-# simulator slice's static library instead (see --simulator-only above): no host library build.
-if [[ "$simulator_only" == 1 ]]; then
-  bindgen_library="$target_dir/aarch64-apple-ios-sim/release/$lib"
-else
-  SDKROOT="$(sdk_for host)" cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib
-  bindgen_library="$target_dir/release/libcmux_mobile_link_ffi.dylib"
-fi
+# Bindings come from the host library (uniffi library mode).
+cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib
 gen="$(mktemp -d)"
 trap 'rm -rf "$gen"' EXIT
-SDKROOT="$(sdk_for host)" cargo run --release -j "$jobs" -p cmux-mobile-link-ffi --features bindgen --bin uniffi-bindgen -- \
-  generate --library "$bindgen_library" --language swift --out-dir "$gen"
+cargo run --release -j "$jobs" -p cmux-mobile-link-ffi --features bindgen --bin uniffi-bindgen -- \
+  generate --library "$target_dir/release/libcmux_mobile_link_ffi.dylib" --language swift --out-dir "$gen"
 
 sources="$cmux_mobile_dir/CmuxMobileKit/Sources/CmuxMobileLinkFFI"
 mkdir -p "$sources"
@@ -206,9 +162,7 @@ PLIST
   [[ -z "$variant" ]] || variant_key="<key>SupportedPlatformVariant</key><string>$variant</string>"
   entries+="<dict><key>BinaryPath</key><string>$name.framework/$name</string><key>LibraryIdentifier</key><string>$slice</string><key>LibraryPath</key><string>$name.framework</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string>$variant_key</dict>"
 }
-if [[ "$simulator_only" != 1 ]]; then
-  add_slice ios-arm64 iPhoneOS "" aarch64-apple-ios
-fi
+add_slice ios-arm64 iPhoneOS "" aarch64-apple-ios
 add_slice ios-arm64-simulator iPhoneSimulator simulator aarch64-apple-ios-sim
 cat > "$xcf/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -220,10 +174,6 @@ cat > "$xcf/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$xcf/Info.plist" >/dev/null
-if [[ "$simulator_only" == 1 ]]; then
-  echo "ios-arm64-simulator only (build-xcframework.sh --simulator-only): not the full framework; never save or reuse it as one" \
-    > "$xcf/simulator-only"
-fi
 
 if [[ "${SKIP_VERIFY:-0}" != 1 ]]; then
   # Typecheck the bindings against the simulator slice and link a program

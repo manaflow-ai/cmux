@@ -4,30 +4,9 @@ import Foundation
 // (DaemonCommandScope). Handles and keys are mapped to public ids by the
 // control socket once the store applied the echo.
 
-/// The reply facts the `created` rule reads (op `workspace_creation_created_objects`).
-private struct CreatedReply: Encodable {
-    var key: String?
-    var surface: String?
-    var terminalId: String?
-    var screen: String?
-    var groupId: String?
-}
-
-extension DaemonCreatedObject {
-    /// What `command` made, as the Rust rule names it (cmux-app-workspace-creation `created_objects`).
-    fileprivate static func made(by command: String, askedWorkspace: Bool = false, _ reply: CreatedReply) -> [Self] {
-        struct Request: Encodable { var command: String, askedWorkspace: Bool, reply: CreatedReply }
-        struct Made: Decodable { var kind: String, id: String }
-        struct Reply: Decodable { var created: [Made] }
-        let answer = WorkspaceCreationFFI.call(
-            "created_objects", Request(command: command, askedWorkspace: askedWorkspace, reply: reply), as: Reply.self)
-        return (answer?.created ?? []).compactMap { made in Kind(rawValue: made.kind).map { Self($0, made.id) } }
-    }
-}
-
 extension SurfaceCreated {
     var createdObjects: [DaemonCreatedObject] {
-        DaemonCreatedObject.made(by: "surface", CreatedReply(surface: surface.description, terminalId: terminalID?.rawValue))
+        [DaemonCreatedObject(.tab, surface.description)] + (terminalID.map { [DaemonCreatedObject(.terminal, $0.rawValue)] } ?? [])
     }
 }
 
@@ -53,9 +32,8 @@ extension NewColumnRequest: DaemonCreatingRequest {
 
 extension NewScreenWithSpecRequest: DaemonCreatingRequest {
     public func createdObjects(in response: Response) -> [DaemonCreatedObject] {
-        DaemonCreatedObject.made(by: "screen-with-spec", CreatedReply(
-            surface: response.surface.description, terminalId: response.terminalID?.rawValue,
-            screen: response.screen?.description))
+        (response.screen.map { [DaemonCreatedObject(.screen, $0.description)] } ?? [])
+            + SurfaceCreated(surface: response.surface, terminalID: response.terminalID).createdObjects
     }
 }
 
@@ -66,29 +44,28 @@ extension CreateTerminalRequest: DaemonCreatingRequest {
     /// say if it made the workspace: it leaves a workspace that has the key as it is, and that workspace is named
     /// too. Each caller asks with a new key (`WorkspaceCreation.create`), so the named workspace is one the run made.
     public func createdObjects(in response: CreateTerminalResult) -> [DaemonCreatedObject] {
-        DaemonCreatedObject.made(by: "create-terminal", askedWorkspace: createWorkspace == true, CreatedReply(
-            key: response.key.rawValue, surface: response.surface?.description,
-            terminalId: response.terminalID.rawValue))
+        (createWorkspace == true ? [DaemonCreatedObject(.workspace, response.key.rawValue)] : [])
+            + (response.surface.map { [DaemonCreatedObject(.tab, $0.description)] } ?? [])
+            + [DaemonCreatedObject(.terminal, response.terminalID.rawValue)]
     }
 }
 
 extension NewFrontendBrowserTabRequest: DaemonCreatingRequest {
     public func createdObjects(in response: Response) -> [DaemonCreatedObject] {
-        DaemonCreatedObject.made(by: "browser-tab", CreatedReply(surface: response.surface.description))
+        [DaemonCreatedObject(.tab, response.surface.description)]
     }
 }
 
 extension CreateWorkspaceRequest: DaemonCreatingRequest {
     public func createdObjects(in response: WorkspaceMutationResult) -> [DaemonCreatedObject] {
         // The first tab a `create-workspace {first_tab}` made is created too (Open Desktop's `created` names it).
-        // The pinned rule names only the workspace; its first tab is the `surface` rule's tab.
-        DaemonCreatedObject.made(by: "create-workspace", CreatedReply(key: response.key.rawValue))
-            + (response.firstTab.map { DaemonCreatedObject.made(by: "surface", CreatedReply(surface: $0.surface.description)) } ?? [])
+        [DaemonCreatedObject(.workspace, response.key.rawValue)]
+            + (response.firstTab.map { [DaemonCreatedObject(.tab, $0.surface.description)] } ?? [])
     }
 }
 
 extension CreateTabGroupRequest: DaemonCreatingRequest {
     public func createdObjects(in response: TabGroupResult) -> [DaemonCreatedObject] {
-        DaemonCreatedObject.made(by: "create-tab-group", CreatedReply(groupId: (response.group?.id ?? response.groupID)?.rawValue))
+        (response.group?.id ?? response.groupID).map { [DaemonCreatedObject(.tabGroup, $0.rawValue)] } ?? []
     }
 }

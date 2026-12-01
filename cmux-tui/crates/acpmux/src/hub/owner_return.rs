@@ -241,7 +241,7 @@ pub(crate) async fn owner_return_loop(weak: std::sync::Weak<Hub>, mover: &dyn Mo
     let mut ticks: u32 = 0;
     loop {
         every.tick().await;
-        let enrolled = !ticks.is_multiple_of(ENROLL_EVERY) || {
+        let enrolled = ticks % ENROLL_EVERY != 0 || {
             tokio::task::spawn_blocking(|| crate::autocloud_enroll::Enrollment::read().enabled)
                 .await
                 .unwrap_or(true)
@@ -261,6 +261,6 @@ pub(crate) async fn owner_return_loop(weak: std::sync::Weak<Hub>, mover: &dyn Mo
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "owner_return_tests.rs"]
 mod tests;

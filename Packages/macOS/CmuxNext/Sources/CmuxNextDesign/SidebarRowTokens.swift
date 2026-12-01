@@ -8,7 +8,7 @@ public import CoreGraphics
 /// row and steps the inset from `space3` to `space4`. Pure, so a test lays out every density.
 public nonisolated struct SidebarRowTokens: Equatable, Sendable {
     /// The app density's tokens the sidebar builds on.
-    public struct Base: Equatable, Sendable, Encodable {
+    public struct Base: Equatable, Sendable {
         public var rowHeight: CGFloat
         public var space1: CGFloat
         public var space2: CGFloat
@@ -108,10 +108,15 @@ public nonisolated struct SidebarRowTokens: Equatable, Sendable {
 
     /// The sidebar's cards at this density: the rows' inset and text, a title line's room above and
     /// below it as a row gives its text, a button one row tall less the rows' gap, the rows' corner
-    /// on the button and that corner plus the padding on the card (nested radii; `tokens.chrome_sidebar_row`).
-    public var card: SidebarCardMetrics { row(pageZoom: 1)?.card ?? SidebarCardMetrics(paddingX: horizontalInset, paddingY: base.space2,
-        gap: base.space1, cornerRadius: base.cornerRadius, titleSize: titleSize, noteSize: captionSize, buttonHeight: rowHeight,
-        buttonPaddingX: horizontalInset, buttonRadius: base.cornerRadius, closeSide: rowHeight) } // radius-allow: the row's own corner
+    /// on the button and that corner plus the padding on the card (nested radii).
+    public var card: SidebarCardMetrics {
+        let paddingY = isComfortable ? base.space3 : base.space2
+        return SidebarCardMetrics(
+            paddingX: horizontalInset, paddingY: paddingY, gap: isComfortable ? base.space2 : base.space1,
+            cornerRadius: base.cornerRadius + paddingY, titleSize: titleSize, noteSize: captionSize,
+            buttonHeight: rowHeight - 2 * base.space1, buttonPaddingX: horizontalInset, buttonRadius: base.cornerRadius,
+            closeSide: rowHeight - 2 * base.space2)
+    }
 
     /// The gap between two list rows as the sidebar stacks them: ``rowGap`` at every density
     /// (`SidebarDensityTokens.rowSpacing`, plans/cmux-next/sidebar-owner.md "2 pt between list rows").
@@ -122,21 +127,15 @@ public nonisolated struct SidebarRowTokens: Equatable, Sendable {
     /// are the list row's (``listRowHeight``, ``listRowCornerRadius``, ``contentInset``, ``titleSize``,
     /// ``listRowGap``), so a page row is the sidebar's row at every density (Lucas 2026-11-13).
     public func rowCSSVariables(pageZoom: CGFloat) -> [String: String] {
-        Dictionary((row(pageZoom: pageZoom)?.rowCss ?? []).map { ($0[0], $0[1]) }) { own, _ in own }
+        let zoom = max(pageZoom, 0.01)
+        return [
+            "--cmux-sidebar-row-height": SidebarCardMetrics.px(listRowHeight / zoom),
+            "--cmux-sidebar-row-radius": SidebarCardMetrics.px(listRowCornerRadius / zoom),
+            "--cmux-sidebar-row-inset": SidebarCardMetrics.px(contentInset / zoom),
+            "--cmux-sidebar-row-font-size": SidebarCardMetrics.px(titleSize / zoom),
+            "--cmux-sidebar-row-gap": SidebarCardMetrics.px(listRowGap / zoom),
+        ]
     }
-
-    /// The `tokens.chrome_sidebar_*` request: these tokens (and the page zoom the row's CSS reads).
-    struct Ask: Encodable {
-        var density, textSize: String
-        var base: Base
-        var pageZoom: CGFloat = 1
-    }
-
-    func ask(pageZoom: CGFloat = 1) -> Ask { Ask(density: density.rawValue, textSize: textSize.rawValue, base: base, pageZoom: pageZoom) }
-
-    private struct Row: Decodable { var card: SidebarCardMetrics, rowCss: [[String]] }
-
-    private func row(pageZoom: CGFloat) -> Row? { DesignCore.value("tokens.chrome_sidebar_row", ask(pageZoom: pageZoom), as: Row?.self, else: nil) }
 
     /// The app's tokens now (`Metrics`, `Typography`) under the sidebar's settings.
     @MainActor public static var current: SidebarRowTokens { Metrics.memo.sidebarRow.value { uncachedCurrent } }
@@ -153,7 +152,7 @@ public nonisolated struct SidebarRowTokens: Equatable, Sendable {
 
 /// The sidebar's card sizes at one density (``SidebarRowTokens/card``), in points: the native host
 /// draws its glass and x with them, and the card's page reads them as `--cmux-sidebar-card-*`.
-public nonisolated struct SidebarCardMetrics: Equatable, Sendable, Decodable {
+public nonisolated struct SidebarCardMetrics: Equatable, Sendable {
     public var paddingX: CGFloat
     public var paddingY: CGFloat
     /// Between the title, the note and the button row.
@@ -196,8 +195,10 @@ public nonisolated struct SidebarCardMetrics: Equatable, Sendable, Decodable {
         return Dictionary(uniqueKeysWithValues: zip(Self.cssKeys, values.map { Self.px($0 / zoom) }))
     }
 
-    /// "6px", "10.5px": at most two decimals, no trailing zeros (`tokens.chrome_sidebar_px`).
+    /// "6px", "10.5px": at most two decimals, no trailing zeros.
     static func px(_ value: CGFloat) -> String {
-        DesignCore.value("tokens.chrome_sidebar_px", ["value": value], else: "\(value)px")
+        let rounded = (value * 100).rounded() / 100
+        let text = rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%g", Double(rounded))
+        return text + "px"
     }
 }

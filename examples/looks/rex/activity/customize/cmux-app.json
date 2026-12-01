@@ -6,7 +6,7 @@
     "en": "Activity"
   },
   "version": "1.0.0",
-  "description": "Chats by priority or project.",
+  "description": "Chat activity by priority or project, using cmux chat identities and native actions.",
   "engines": {
     "cmux": "^2.0"
   },

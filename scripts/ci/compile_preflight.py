@@ -225,9 +225,6 @@ def error_lines(log: str) -> list[str]:
 DEPTHS = (300, 2000, 20000)
 
 
-FETCH_DEADLINE_S = 180
-
-
 def git_run(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     cmd = ["git", "-C", str(root)]
     token = os.environ.get("GIT_AUTH_TOKEN", "")
@@ -235,16 +232,7 @@ def git_run(root: Path, *args: str, check: bool = True) -> subprocess.CompletedP
         import base64
         basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         cmd += ["-c", f"http.https://github.com/.extraheader=AUTHORIZATION: basic {basic}"]
-    if not (args and args[0] == "fetch"):
-        return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True)
-    # A fetch that stalls (under 1 KB/s for 60 s) aborts, and none runs past FETCH_DEADLINE_S, so a stuck link fails
-    # this step with its cause instead of holding the job until its timeout cancels it with no reason given.
-    cmd += ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"]
-    try:
-        return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True, timeout=FETCH_DEADLINE_S)
-    except subprocess.TimeoutExpired:
-        print(f"::error::git fetch ran past its {FETCH_DEADLINE_S} s deadline: {' '.join(args)}", file=sys.stderr)
-        raise SystemExit(1)
+    return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True)
 
 
 def cmd_merge_live_base(root: Path, base_ref: str, pr: str) -> int:
@@ -329,21 +317,8 @@ def cmd_artifact(mode: str, directory: Path, key: str) -> int:
         raise ValueError("web artifact has no outputs")
     if mode == "write":
         manifest.write_text(json.dumps(current, sort_keys=True) + "\n")
-    else:
-        recorded = json.loads(manifest.read_text())
-        if recorded != current:
-            # Name the side that differs: a key mismatch is the consumer's tree (an install or restore step
-            # that rewrote a key input), a file mismatch is the transport or the producer's bytes.
-            if recorded.get("source_key") != key:
-                print(f"::error title=web artifact::source key differs: producer {recorded.get('source_key')}, "
-                      f"this checkout {key} (a step before this one changed a file the key hashes: "
-                      f"git status --porcelain; scripts/cmux-next/web-bundle-key.py . --inputs)")
-            want, have = recorded.get("files", {}), current["files"]
-            for path in sorted(set(want) | set(have)):
-                if want.get(path) != have.get(path):
-                    side = "missing here" if path not in have else "not in the producer's" if path not in want else "bytes differ"
-                    print(f"::error title=web artifact::{path}: {side}")
-            raise ValueError("web artifact source key or output digest mismatch")
+    elif json.loads(manifest.read_text()) != current:
+        raise ValueError("web artifact source key or output digest mismatch")
     return 0
 
 

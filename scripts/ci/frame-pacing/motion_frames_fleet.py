@@ -3,14 +3,12 @@
 
     cmux-ci run --class exclusive --measurement --label measure --display \
       --script scripts/measure/split-spring.sh --ref SHA \
-      --arg=--suite=motion-frames --arg=--vdisplay=120 --artifact artifacts/motion-frames
+      --arg=--suite=motion-frames --arg=--vdisplay=120 --artifact artifacts/split-spring/report.json
 
 split-spring.sh builds the ref's app and brings up the 120 Hz virtual display, then
 split-spring-terminal.py hands over here with `--tag --app --out --json`. This runs golden.sh
 (GOLDEN_ONLY=motion_frames, GOLDEN_DISPLAY=given) on that app, judges it, and writes report.json:
 {verdict, exit, markdown}. Exit 1 only on a measured FAIL; not measured exits 0 (fail open).
-artifacts/motion-frames holds report.json and every recorded frame (PNGs, each strip's per-frame
-report), so a verdict can be read frame by frame; artifacts/split-spring also holds the app.
 The same check the `frames` suite of cmux-next-frame-pacing.yml runs on an owned Mac.
 """
 
@@ -19,7 +17,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -52,14 +49,6 @@ def main(argv: list[str] | None = None) -> int:
               "verdict": verdict, "markdown": judged.stdout}
     Path(args.json).parent.mkdir(parents=True, exist_ok=True)
     Path(args.json).write_text(json.dumps(report, indent=2) + "\n")
-    keep = Path(args.json).resolve().parent.parent / "motion-frames"
-    try:
-        keep.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(args.json, keep / "report.json")
-        if out.is_dir():
-            shutil.copytree(out, keep / "golden", dirs_exist_ok=True)
-    except OSError as error:  # the frames are for reading a verdict; their copy never changes it
-        print(f"motion-frames artifact: {error}", file=sys.stderr)
     print(judged.stdout)
     if judged.stderr:
         print(judged.stderr, file=sys.stderr)

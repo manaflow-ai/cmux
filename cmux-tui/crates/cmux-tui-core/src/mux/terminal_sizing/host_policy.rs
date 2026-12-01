@@ -153,7 +153,6 @@ impl Mux {
         runtime: SurfaceId,
     ) -> Vec<(String, String, bool, Option<String>)> {
         let Some(entry) = sizing.terminal_sizing.get(&runtime) else { return Vec::new() };
-        let is_this_mac = crate::server_hooks::server_hooks().is_this_mac_connection;
         entry
             .engine
             .state()
@@ -163,13 +162,13 @@ impl Mux {
                 let member = entry.members.get(&row.participant.id);
                 let mac = row.participant.device_kind.is_desktop()
                     && member.is_some_and(|member| {
-                        member.view.is_none() && (is_this_mac)(self, member.client)
+                        member.view.is_none() && self.is_this_mac_connection(member.client)
                     });
                 // A relay sub-view names a device only when this Mac relays
                 // it; a sub-view from any other connection is never ranked
                 // by a `device:` token.
                 let trusted_device = member.is_none_or(|member| {
-                    member.view.is_none() || (is_this_mac)(self, member.client)
+                    member.view.is_none() || self.is_this_mac_connection(member.client)
                 });
                 (
                     row.participant.id.clone(),

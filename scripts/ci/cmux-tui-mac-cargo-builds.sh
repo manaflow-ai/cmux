@@ -50,12 +50,9 @@ if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
   # The terminal holder (std and libc only) is its own invocation so its features do not unify
   # with the daemon's; the daemon starts every holder from a copy found beside its executable.
   # The app host runs each app's JS next to the daemon (cmux-tui-core::apps). Unix only.
-  # cmux-tui leads: group 1 gets the critical path's tokens, the others one each (the preread
-  # first left cmux-tui at one token, scripts/ci/macos-cross.sh's job 141196300186).
   ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
     ${preread_group[@]+"${preread_group[@]}"} \
     "cmux-tui cmux-tui-hook cmux-tui-host" "$(cb) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
-    ${preread_group[@]+"${preread_group[@]}"} \
     "cmux-holder" "$(cb) -p cmux-holder --bin cmux-holder" \
     "cmux-app-host" "$(cb) -p cmux-app-host --bin cmux-app-host" \
     "cmux-relay" "$(cb) -p cmux-relay --bin cmux-relay" \

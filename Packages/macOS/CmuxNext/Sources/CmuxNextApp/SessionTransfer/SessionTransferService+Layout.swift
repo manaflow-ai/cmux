@@ -1,4 +1,3 @@
-import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextSessionTransfer
 import CmuxNextSettings
@@ -7,30 +6,28 @@ import Foundation
 /// A classic workspace's split tree, the `layout` of `session.transfer.open`
 /// (scripts/cmux-next/classic-to-next.py): a pane lists indices into the
 /// workspace's `terminals`, in tab order; a split names `right` or `down` and
-/// the first child's share. Classic's selected tab is not kept. Read by
-/// cmux-cloud-start-core `moves::session_transfer::Layout` (op `cloud_move_transfer_layout`).
-nonisolated indirect enum TransferLayout: Equatable, Decodable {
+/// the first child's share. Classic's selected tab is not kept.
+nonisolated indirect enum TransferLayout: Equatable {
     case pane([Int])
     case split(CmuxNextDaemon.SplitDirection, ratio: Double, first: TransferLayout, second: TransferLayout)
 
     /// nil unless the tree names every index below `count` exactly once.
     init?(json: TransferJSONValue?, terminals count: Int) {
-        struct Request: Encodable { var layout: TransferJSONValue, terminals: Int }
-        struct Reply: Decodable { var layout: TransferLayout? }
-        guard let json, let layout = CloudMoveCore().call("transfer_layout", Request(layout: json, terminals: count), as: Reply.self)?.layout else { return nil }
+        guard let json, let layout = Self(node: json), layout.terminals.sorted() == Array(0..<count) else { return nil }
         self = layout
     }
 
-    private enum Keys: String, CodingKey { case kind, terminals, direction, ratio, first, second }
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: Keys.self)
-        if try fields.decode(String.self, forKey: .kind) == "pane" {
-            self = .pane(try fields.decode([Int].self, forKey: .terminals))
-        } else {
-            self = .split(try fields.decode(CmuxNextDaemon.SplitDirection.self, forKey: .direction), ratio: try fields.decode(Double.self, forKey: .ratio),
-                          first: try fields.decode(TransferLayout.self, forKey: .first), second: try fields.decode(TransferLayout.self, forKey: .second))
+    private init?(node: TransferJSONValue) {
+        if let indices = node["terminals"]?.arrayValue {
+            let terminals = indices.compactMap { $0.doubleValue.flatMap { Int(exactly: $0) } }
+            guard !terminals.isEmpty, terminals.count == indices.count else { return nil }
+            self = .pane(terminals)
+            return
         }
+        guard let direction = node["split"]?.stringValue.flatMap(CmuxNextDaemon.SplitDirection.init(rawValue:)),
+              let first = node["first"].flatMap(Self.init(node:)), let second = node["second"].flatMap(Self.init(node:)) else { return nil }
+        let ratio = node["ratio"]?.doubleValue ?? 0.5
+        self = .split(direction, ratio: ratio > 0 && ratio < 1 ? ratio : 0.5, first: first, second: second)
     }
 
     /// Terminal indices in pane order; the first one opens the workspace.

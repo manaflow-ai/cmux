@@ -633,10 +633,6 @@ def main():
             app.stop()
     with open(os.path.join(opts.out, "report.json"), "w") as f:
         json.dump(report, f, indent=1)
-    # One FAIL line per failure ahead of the long report line: perf-budgets carries a failed bench's FAIL lines in its
-    # uploaded JSON, and the report line alone is cut at 400 characters there, before its failures.
-    for failure in report["failures"]:
-        print(f"FAIL | {failure}"[:400], flush=True)
     print("BURST-BENCH " + json.dumps(report), flush=True)
     return 1 if report["failures"] else 0
 

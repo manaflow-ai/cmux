@@ -545,7 +545,7 @@ pub fn jamf_schema(entries: &[Entry]) -> String {
         p.insert("title".into(), Value::from(e.title.clone()));
         p.insert(
             "description".into(),
-            Value::from(if e.help.is_empty() { e.title.clone() } else { e.help.clone() }),
+            Value::from(if e.help.is_empty() { e.name.clone() } else { e.help.clone() }),
         );
         if let Some(Value::Object(rules)) = &e.shape {
             // A nested value: its own JSON Schema, as the daemon checks it.

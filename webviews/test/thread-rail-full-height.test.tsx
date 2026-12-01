@@ -90,12 +90,6 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-/// The rail places its list in the next frame's callback, never in the commit (#54847): a frame a person
-/// sees has run it. This runs that frame after a render's ticks are drawn (railFrame).
-const placed = () =>
-  act(async () => {
-    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
-  });
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
 afterAll(async () => {
@@ -228,8 +222,8 @@ test("a chat with more prompts than the rail holds keeps its latest tick at the 
   const earlier = prompts.slice(0, 68).map((entry) => ({ ...entry }));
   const root = createRoot(document.getElementById("root")!);
   const dock = document.getElementById("dock")!;
-  const render = async (props: { earlier?: AcpmuxRow[]; promptCount?: number }) => {
-    await withRail(
+  const render = (props: { earlier?: AcpmuxRow[]; promptCount?: number }) =>
+    withRail(
       act(async () =>
         root.render(
           <VirtualTranscript
@@ -244,8 +238,6 @@ test("a chat with more prompts than the rail holds keeps its latest tick at the 
         ),
       ),
     );
-    await placed();
-  };
   try {
     await render({ promptCount: 80 });
     // Twelve held and sixty-eight pending: already the rail's final box, with no empty rows.
@@ -305,7 +297,6 @@ for (const count of [45, 80])
         ),
       );
       await railFrame();
-      await placed();
       frames.push(frame());
     };
     try {

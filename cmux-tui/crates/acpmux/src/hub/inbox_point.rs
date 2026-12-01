@@ -86,7 +86,7 @@ impl InboxPoint {
 impl Hub {
     /// `session`'s inbox point, when it matches its log; none for a chat read whole.
     pub(super) fn read_inbox_point(&self, session: &Session) -> Option<InboxPoint> {
-        if session.read_meta(|m| m.fork_seq).is_some() {
+        if session.meta().fork_seq.is_some() {
             return None;
         }
         let bytes = self.store.inbox_point(&session.id)?;
@@ -101,7 +101,7 @@ impl Hub {
     /// Whether a restore of `session`'s inbox now may save a point: no fork, and no inbox
     /// record waits outside the journal (`kept_unstored`), past the seq the point would name.
     pub(super) fn inbox_point_saves(&self, session: &Session) -> bool {
-        session.read_meta(|m| m.fork_seq).is_none()
+        session.meta().fork_seq.is_none()
             && self.kept_unstored(session, Self::INBOX_KINDS).is_empty()
     }
 
@@ -135,6 +135,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "inbox_point_tests.rs"]
 mod tests;

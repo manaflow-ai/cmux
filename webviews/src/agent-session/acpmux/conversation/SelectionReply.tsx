@@ -16,7 +16,7 @@
 // agent-pane.selection-reply): `chip` (the default: quote glyph and "Reply"), `icon` (glyph only),
 // `none` (the right-click menu alone) and `row` (a Reply button on every message's action row,
 // kept to show why the chip won).
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Quote } from "./icons";
@@ -74,7 +74,7 @@ function watchTranscriptRows(view: Window & typeof globalThis, root: Element, pl
   };
 }
 
-function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
+export function SelectionReplyChip({ doc = document }: { doc?: Document }) {
   const t = useT();
   const current = useSelectionReplyLook();
   const enabled = current === "chip" || current === "icon";
@@ -199,7 +199,3 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
     doc.body,
   );
 }
-
-// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
-// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
-export const SelectionReplyChip = memo(SelectionReplyChipView);

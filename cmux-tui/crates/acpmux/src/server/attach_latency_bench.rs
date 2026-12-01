@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! Hello and attach latency at 50, 500 and 5,000 chats, with a long chat on disk and concurrent
 //! heavy opens running: the harness behind the numbers of the attach-scan fix (Leo, 2026-11-18,
 //! "Waiting for the agent service": `acpmux daemon status` answered in 4.9 to 11.8 s).
@@ -181,7 +180,7 @@ async fn run(chats: usize) -> String {
             json!({"status": "completed", "turnId": format!("t{n}"), "turnSeq": n}),
         );
     }
-    let tail = long.read_meta(|m| m.last_seq).saturating_sub(10);
+    let tail = long.meta().last_seq.saturating_sub(10);
 
     // The load: eight loops of heavy opens of the long chat.
     let stop = Arc::new(AtomicBool::new(false));

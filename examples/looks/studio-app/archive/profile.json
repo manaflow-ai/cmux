@@ -1,7 +1,7 @@
 {
   "cmuxProfile": 1,
   "name": "studio-app-archive",
-  "description": "Fold finished chats and archive them.",
+  "description": "Fold seen, finished chats until new activity and archive the settled group on demand.",
   "settings": {
     "sidebar.settleFinished": true
   },

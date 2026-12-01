@@ -12,7 +12,7 @@
 //   only the transcript knows (a peer's chat, whose end never arrived) does not pin the tray.
 // - The tray's lines are the summary card's Subagents rows: one component (AgentLine.tsx).
 import { PHASE_DWELL_MS } from "../src/agent-session/acpmux/subagents/hatStep";
-import { afterAll, beforeAll, describe, expect, setSystemTime, test, afterEach } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
 import type { trayFoldHeadLook } from "../src/agent-session/acpmux/subagents/trayFoldHead.experiment";
@@ -505,15 +505,8 @@ describe("the tray", () => {
       NONE,
       true,
     );
-    // The chat has a harness with no mark of its own: the hat draws no glyph while the harness is
-    // unknown (#62299), so each line's mark is the subagent fallback in its tone.
-    const { SubagentHarnessContext } = await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
     const shown = await render(
-      createElement(
-        SubagentHarnessContext.Provider,
-        { value: "fixture-harness" },
-        createElement(SubagentTray, { items: few, working: true, waiting: new Set<string>(), onOpen: () => {} }),
-      ),
+      createElement(SubagentTray, { items: few, working: true, waiting: new Set<string>(), onOpen: () => {} }),
     );
     try {
       const head = shown.root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
@@ -693,8 +686,7 @@ describe("the tray", () => {
     // Header totals and elapsed time need the running state; the folded header names only the faces
     // that fit its row (HatFaces.tsx faceLayout: at most FACE_CAP wide at FACE_MIN_STEP apart, #49824).
     // More reads than that prove the component constructed hidden AgentLine elements.
-    const { FACE_CAP } = await import("../src/agent-session/acpmux/subagents/HatFaces");
-    const { faceLayout } = await import("../src/agent-session/acpmux/subagents/hatFacesModel");
+    const { faceLayout, FACE_CAP } = await import("../src/agent-session/acpmux/subagents/HatFaces");
     const faceCap = faceLayout(300, 0, FACE_CAP).shown;
     for (const item of items) {
       if (item.kind !== "agent") continue;
@@ -891,11 +883,7 @@ describe("the tray", () => {
       expect(opened).toEqual(["agent:Watcher"]);
       for (const line of lines.slice(1))
         await act(async () =>
-          // A command's detail is the chat's Shell block (#53464), whose own Wrap and Copy come first.
-          (
-            line.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] .acpmux-running-tray__terminal") ??
-            line.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] button")!
-          ).click(),
+          line.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] button")!.click(),
         );
       expect(opened).toEqual(["agent:Watcher", "command:s/1", "chat:c1"]);
       await act(async () => lines[1]!.querySelector<HTMLButtonElement>(".acpmux-session-info-stop")!.click());
@@ -1036,12 +1024,7 @@ describe("a tray line says what it is and what a click does", () => {
       // It expands to its tail in place; the tail's button opens its terminal.
       await act(async () => button.click());
       expect(opened).toEqual([]);
-      await act(async () =>
-        line
-          .closest("li")!
-          .querySelector<HTMLButtonElement>("[data-line-detail] .acpmux-running-tray__terminal")!
-          .click(),
-      );
+      await act(async () => line.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] button")!.click());
       expect(opened).toEqual(["s/1"]);
       // One stop control on the line, and it says exactly what it stops.
       const stops = [...root.querySelectorAll<HTMLButtonElement>("button")].filter((each) =>
@@ -1978,60 +1961,6 @@ test("many live and finished commands share one terminal header mark without hid
   } finally {
     await shown.done();
   }
-});
-
-// The rim's drag (trayResize.ts) ends where its press does. With pointer capture the page hears most
-// releases, but one let go where it never does (the window lost focus mid-drag, the button came up
-// over another window) ends on the window's own blur or the next move with no button down: the
-// drag lands where it reached (hatDragEnd), and later moves size nothing.
-describe("the rim's drag ends on a release the page never hears", () => {
-  for (const release of ["the window's blur", "a move with no button down"] as const)
-    test(`${release} ends the drag at the height it reached`, async () => {
-      const { setHatHeight } = await import("../src/agent-session/acpmux/subagents/trayResize");
-      setHatHeight(undefined, true);
-      const items = trayItems([agent("Reviewer"), agent("Tester")], [], NONE, true);
-      const { root, done } = await render(
-        createElement(SubagentTray, { items, working: true, waiting: new Set<string>(), onOpen: () => {} }),
-        { open: true },
-      );
-      const proto = dom.window.HTMLElement.prototype as unknown as Record<string, unknown>;
-      const capture = proto.setPointerCapture;
-      proto.setPointerCapture = () => {};
-      // The rim measures the list with the page's own getComputedStyle.
-      const hadStyle = "getComputedStyle" in scope;
-      const style = scope.getComputedStyle;
-      scope.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
-      try {
-        const tray = root.querySelector<HTMLElement>(".acpmux-running-tray")!;
-        const rim = tray.querySelector<HTMLElement>(".acpmux-running-tray__rim")!;
-        const height = () => tray.style.getPropertyValue("--acpmux-tray-list-height");
-        const pointer = (target: EventTarget, type: string, clientY: number, buttons: number) =>
-          target.dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, button: 0, buttons, clientY }));
-        await act(async () => {
-          pointer(rim, "pointerdown", 500, 1);
-          pointer(rim, "pointermove", 400, 1);
-        });
-        expect(height()).not.toBe("");
-        expect(tray.hasAttribute("data-dragging")).toBe(true);
-        await act(async () => {
-          if (release === "the window's blur") dom.window.dispatchEvent(new dom.window.FocusEvent("blur"));
-          else pointer(dom.window.document.body, "pointermove", 400, 0);
-        });
-        expect(tray.hasAttribute("data-dragging")).toBe(false);
-        const landed = height();
-        expect(landed).not.toBe("");
-        // Over the rim again with a button down from elsewhere: no drag follows it.
-        await act(async () => void pointer(rim, "pointermove", 300, 1));
-        expect(height()).toBe(landed);
-        expect(tray.hasAttribute("data-dragging")).toBe(false);
-      } finally {
-        proto.setPointerCapture = capture;
-        if (hadStyle) scope.getComputedStyle = style;
-        else delete scope.getComputedStyle;
-        setHatHeight(undefined, true);
-        await done();
-      }
-    });
 });
 
 // The `tally` arm, the default (trayFoldHead.experiment.ts; Leo, 2026-11-23: "just listing the # of each

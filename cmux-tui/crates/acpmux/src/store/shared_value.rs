@@ -254,6 +254,6 @@ impl<'de> Deserialize<'de> for SharedValue {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "shared_value_tests.rs"]
 mod tests;

@@ -1,7 +1,4 @@
 public import Foundation
-import os
-
-private let gitHubCarryLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.github")
 
 /// Secrets sealed end to end to a Cloud machine (design/cloud-carrier.md, item 5):
 /// the bundled cmux (`cmux carrier secrets`, cmux-tui `carrier/secrets.rs`) dials the machine's
@@ -44,31 +41,18 @@ extension CloudDaemon {
     /// Carries this Mac's own gh login to machine `id` (Leo, 2026-11-25: "Convienient beats all. Just make good
     /// ui for it so people flow."). Bounded by `deadline`: a start never waits on it longer.
     /// nil, with nothing sent, when `on` is false (`cloud.useMyGitHubLogin` off).
-    /// `CMUX_GITHUB_LOGIN_SYNC=1` (RFD 0241): the bundled cmux decides (`sync-github-login`), `on` false too.
     public func carryGitHubLogin(_ id: String, if on: Bool, deadline: Duration = .seconds(25)) async -> GitHubLoginCarry? {
-        let sync = ProcessInfo.processInfo.environment["CMUX_GITHUB_LOGIN_SYNC"] == "1"
-        return on || sync ? await carryGitHubLogin(id, fields: sync ? ["op": "sync-github-login", "setting": on ? "on" : "off"] : ["op": "use-github-login"], deadline: deadline) : nil
+        on ? await carryGitHubLogin(id, deadline: deadline) : nil
     }
 
-    private func carryGitHubLogin(_ id: String, fields: [String: any Sendable], deadline: Duration) async -> GitHubLoginCarry? {
+    private func carryGitHubLogin(_ id: String, deadline: Duration) async -> GitHubLoginCarry {
         let answer: [String: Any]
-        do { answer = try await sealedLine(id, fields, deadline: deadline) } catch {
-            gitHubCarryLogger.warning("carryGitHubLogin(\(id, privacy: .public)): failed (transport: \(String(describing: error), privacy: .public))")
+        do { answer = try await sealedLine(id, ["op": "use-github-login"], deadline: deadline) } catch {
             return .failed(code: "transport")
         }
-        if let carry = answer["carry"] as? String { return carry == "forgotten" ? .forgotten : nil }
-        if answer["ok"] as? Bool == true {
-            let login = answer["login"] as? String
-            gitHubCarryLogger.info("carryGitHubLogin(\(id, privacy: .public)): carried (login: \(login ?? "unknown", privacy: .public))")
-            return .carried(login: login)
-        }
+        if answer["ok"] as? Bool == true { return .carried(login: answer["login"] as? String) }
         let code = answer["error_code"] as? String ?? "transport"
-        if code == "no_gh_login" {
-            gitHubCarryLogger.info("carryGitHubLogin(\(id, privacy: .public)): no local gh login")
-            return .noLogin
-        }
-        gitHubCarryLogger.warning("carryGitHubLogin(\(id, privacy: .public)): failed (\(code, privacy: .public))")
-        return .failed(code: code)
+        return code == "no_gh_login" ? .noLogin : .failed(code: code)
     }
 
     /// Removes the person's carried GitHub login from machine `id`.

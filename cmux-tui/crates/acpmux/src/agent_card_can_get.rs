@@ -26,16 +26,11 @@ use serde::Serialize;
 
 /// Whether this build's `cmux` has `cmux machine request`. The placer's PR that adds the command
 /// to `cmux machine --help` (cmux-tui `MACHINE_HELP`) flips it.
-pub const MACHINE_REQUEST_ON_THIS_BUILD: bool = true;
+pub const MACHINE_REQUEST_ON_THIS_BUILD: bool = false;
 
 /// How an agent asks for more than it has.
 pub const REQUEST_COMMAND: &str =
     "cmux machine request --vcpu N --mem M [--fanout K] [--kind mac|gpu] --for \"why\" --until ...";
-
-/// The break glass for an agent whose work must outlast an idle pause (cmux-host `keep_warm.rs`;
-/// Leo, 2026-11-29: "it has a few break in case of glass type things if it needs"). Billed at the
-/// machine's size while it runs; the platform's answer says the $/h.
-pub const KEEP_WARM_COMMAND: &str = "cmux machine keep-warm --hours N --for \"why\"";
 
 /// One Cloud machine size.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -129,13 +124,13 @@ fn priced(shape: Shape) -> Priced {
 }
 
 impl CanGet {
-    /// The catalog, with whether sub-sessions fork on this machine: the placement's own plan
-    /// for a working sub-agent (`sub_fork::start_plan`; a harness never starts on a work VM).
+    /// The catalog, with whether sub-sessions fork on this machine (the same test the
+    /// placement uses: AutoCloud's sub-fork switch on and a Cloud machine id).
     pub fn read() -> Self {
-        use crate::placement::sub_fork;
-        let machine = sub_fork::this_machine();
-        let plan = sub_fork::start_plan(sub_fork::enabled(), true, machine.as_deref());
-        Self::with_forks(plan != sub_fork::StartPlan::Today)
+        Self::with_forks(
+            crate::placement::sub_fork::enabled()
+                && crate::placement::sub_fork::this_machine().is_some(),
+        )
     }
 
     pub fn with_forks(sub_session_forks: bool) -> Self {
@@ -199,9 +194,6 @@ impl CanGet {
                 self.request.until_then
             ));
         }
-        out.push_str(&format!(
-            "- To keep this machine awake past an idle pause (billed at its size, at most 24 h; --hours 0 ends it): `{KEEP_WARM_COMMAND}`, or the machine_keep_warm tool.\n"
-        ));
         out
     }
 

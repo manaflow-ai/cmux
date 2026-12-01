@@ -581,29 +581,6 @@ void cmux_rd_view_free(CmuxRdView *view);
 int32_t cmux_rd_view_call(CmuxRdView *view, const uint8_t *json, size_t json_len,
                           const uint8_t **result, size_t *result_len);
 
-/* ---- Clipboard images and files (cap "clipboard.media", added to ABI 9) ---- */
-/* Kinds: 0 UTF-8 text, 1 PNG bytes, 2 files in a container of, per file, a
-   big-endian u16 name length, the UTF-8 name (one path component), a
-   big-endian u64 data length and the data. An image, or files together, is
-   at most 16 MiB (cmux-rd-proto MAX_CLIPBOARD_MEDIA). No new #define: the
-   header stays additive for the app's pinned FFI. */
-/* Cap "clipboard.media" (images and files, same control-only rule).
-   Turns media on when welcome lists "clipboard.media"; call once right after
-   cmux_rd_clipboard_new (it starts a fresh sync). CMUX_RD_OK. */
-int32_t cmux_rd_clipboard_set_media(CmuxRdClipboard *clipboard, bool media);
-/* The viewer's clipboard holds an item of kind (0 text, 1 PNG, 2 files): 1
-   queued, 0 the host has it, CMUX_RD_ERR_TOO_LARGE over its bound (counted),
-   CMUX_RD_ERR_INVALID for malformed bytes, an unknown kind, or media while off. */
-int32_t cmux_rd_clipboard_offer_item(CmuxRdClipboard *clipboard, uint32_t kind,
-                                     const uint8_t *bytes, size_t len);
-/* Like on_control, for any item: 1 when one completed, with *kind and
-   *bytes/*bytes_len set (valid until the next call on this handle); 0 for a
-   part or another message; CMUX_RD_ERR_TOO_LARGE or CMUX_RD_ERR_INVALID for a
-   refused part. on_control (text only) takes a completed image or files as
-   received and returns 0. */
-int32_t cmux_rd_clipboard_on_control_item(CmuxRdClipboard *clipboard, const uint8_t *json, size_t len,
-                                          uint32_t *kind, const uint8_t **bytes, size_t *bytes_len);
-
 #ifdef __cplusplus
 }
 #endif

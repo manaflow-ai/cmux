@@ -79,13 +79,6 @@ not_embedded="warning: cmux-remote-dev: NOT EMBEDDED (this Mac has no cached zip
 embed=(CMUX_NEXT_EMBED_CMUX_REMOTE_IN_RELEASE=1)
 # The opt-in of a Release build that is asked and may go out with no cmux Remote. No track sets it.
 allow=(CMUX_NEXT_ALLOW_NO_CMUX_REMOTE=1)
-# Opt-in for DEV and bench builds (which skip cmux Remote by default so they use cmux DEV Helper).
-dev_opt_in=(CMUX_NEXT_SKIP_CMUX_REMOTE=0)
-# A DEV or bench build with default settings: prints the one note line, embeds nothing, removes stale copies.
-dev_skipped_by_default() {
-  [[ "$result" == 0 && "$output" == "note: not embedding cmux Remote (dev): DEV/bench configuration"* &&
-    "$output" == *"CMUX_NEXT_SKIP_CMUX_REMOTE=0"* && "$output" != *$'\n'* ]] && gone
-}
 # The copy and the stamp of an earlier build: a build that embeds nothing removes both. Each case
 # that expects `gone` makes them first, so the check can fail.
 stale() { mkdir -p "$dest/Contents" "$scratch/temp"; echo stale > "$stamp"; }
@@ -159,55 +152,47 @@ if release_not_asked; then pass "$name"; else fail "$name"; fi
 name="Release with the opt-in and CMUX_NEXT_REQUIRE_CMUX_REMOTE=1 that is not asked to embed fails with one line that names the variable"
 run Release "${allow[@]}" CMUX_NEXT_REQUIRE_CMUX_REMOTE=1
 if require_not_asked; then pass "$name"; else fail "$name"; fi
-name="Debug by default skips cmux Remote so DEV uses Screen Sharing helper"
+name="Debug with no asset warns one time, embeds nothing and passes"
 stale
 run Debug
-if dev_skipped_by_default; then pass "$name"; else fail "$name"; fi
-name="a bench build by default skips cmux Remote"
+if optional_without_asset; then pass "$name"; else fail "$name"; fi
+name="Debug with the opt-in and no asset is a DEV build: it warns one time, embeds nothing and passes"
+stale
+run Debug "${allow[@]}"
+if optional_without_asset; then pass "$name"; else fail "$name"; fi
+name="Debug with the bench define and no asset warns one time, embeds nothing and passes"
+stale
+run Debug OTHER_SWIFT_FLAGS="$bench_flags"
+if optional_without_asset; then pass "$name"; else fail "$name"; fi
+name="a bench build with no asset warns one time, embeds nothing and passes"
 stale
 run Release OTHER_SWIFT_FLAGS="$bench_flags"
-if dev_skipped_by_default; then pass "$name"; else fail "$name"; fi
-name="Debug with opt-in and no asset warns one time, embeds nothing and passes"
-stale
-run Debug "${dev_opt_in[@]}"
-if optional_without_asset; then pass "$name"; else fail "$name"; fi
-name="Debug with opt-in, the Release allow-no-source opt-in, and no asset is a DEV build: it warns one time, embeds nothing and passes"
-stale
-run Debug "${dev_opt_in[@]}" "${allow[@]}"
-if optional_without_asset; then pass "$name"; else fail "$name"; fi
-name="Debug with opt-in, the bench define and no asset warns one time, embeds nothing and passes"
-stale
-run Debug "${dev_opt_in[@]}" OTHER_SWIFT_FLAGS="$bench_flags"
-if optional_without_asset; then pass "$name"; else fail "$name"; fi
-name="a bench build with opt-in and no asset warns one time, embeds nothing and passes"
-stale
-run Release "${dev_opt_in[@]}" OTHER_SWIFT_FLAGS="$bench_flags"
 if optional_without_asset; then pass "$name"; else fail "$name"; fi
 # The opt-in is for a Release build with no bench define only: a bench build with it gets the
 # warning of an optional build, not the NOT EMBEDDED line.
-name="a bench build with opt-in, the Release allow-no-source opt-in and no asset is a bench build: it warns one time, embeds nothing and passes"
+name="a bench build with the opt-in and no asset is a bench build: it warns one time, embeds nothing and passes"
 stale
-run Release "${dev_opt_in[@]}" OTHER_SWIFT_FLAGS="$bench_flags" "${allow[@]}"
+run Release OTHER_SWIFT_FLAGS="$bench_flags" "${allow[@]}"
 if optional_without_asset; then pass "$name"; else fail "$name"; fi
 # The variable that asks is for a Release build with no bench define only: a bench build and a DEV
 # build with it are as without it.
-name="a bench build with opt-in that is asked to embed, with no asset, is a bench build: it warns one time, embeds nothing and passes"
+name="a bench build that is asked to embed, with no asset, is a bench build: it warns one time, embeds nothing and passes"
 stale
-run Release "${dev_opt_in[@]}" OTHER_SWIFT_FLAGS="$bench_flags" "${embed[@]}"
+run Release OTHER_SWIFT_FLAGS="$bench_flags" "${embed[@]}"
 if optional_without_asset; then pass "$name"; else fail "$name"; fi
-name="Debug with opt-in that is asked to embed, with no asset, is a DEV build: it warns one time, embeds nothing and passes"
+name="Debug that is asked to embed, with no asset, is a DEV build: it warns one time, embeds nothing and passes"
 stale
-run Debug "${dev_opt_in[@]}" "${embed[@]}"
+run Debug "${embed[@]}"
 if optional_without_asset; then pass "$name"; else fail "$name"; fi
 # The embed script looks for the word -DCMUX_BENCH_HOOKS between spaces: also as the only flag and
 # as the last flag.
-name="a bench build with opt-in and the bench define as its only flag is a bench build"
+name="a bench build with the bench define as its only flag is a bench build"
 stale
-run Release "${dev_opt_in[@]}" OTHER_SWIFT_FLAGS="-DCMUX_BENCH_HOOKS"
+run Release OTHER_SWIFT_FLAGS="-DCMUX_BENCH_HOOKS"
 if optional_without_asset; then pass "$name"; else fail "$name"; fi
-name="a bench build with opt-in and the bench define as its last flag is a bench build"
+name="a bench build with the bench define as its last flag is a bench build"
 stale
-run Release "${dev_opt_in[@]}" OTHER_SWIFT_FLAGS="-DCMUX_BLOCKING_CHECKS -DCMUX_BENCH_HOOKS"
+run Release OTHER_SWIFT_FLAGS="-DCMUX_BLOCKING_CHECKS -DCMUX_BENCH_HOOKS"
 if optional_without_asset; then pass "$name"; else fail "$name"; fi
 name="a bench build with CMUX_NEXT_REQUIRE_CMUX_REMOTE=1 fails with no asset"
 run Release OTHER_SWIFT_FLAGS="$bench_flags" CMUX_NEXT_REQUIRE_CMUX_REMOTE=1
@@ -215,8 +200,8 @@ if [[ "$result" != 0 && "$output" == *"unavailable"* ]]; then pass "$name"; else
 # A local copy with other bytes than the pin's: a sha256 mismatch is an error in each build, also
 # where a missing asset is not.
 printf 'not the pinned bytes\n' > "$scratch/other.zip"
-name="a bench build with opt-in and a local copy of other bytes fails with a sha256 mismatch"
-run Release "${dev_opt_in[@]}" OTHER_SWIFT_FLAGS="$bench_flags" CMUX_CUA_ASSET_FILE="$scratch/other.zip"
+name="a bench build with a local copy of other bytes fails with a sha256 mismatch"
+run Release OTHER_SWIFT_FLAGS="$bench_flags" CMUX_CUA_ASSET_FILE="$scratch/other.zip"
 if [[ "$result" != 0 && "$output" == *"error: sha256 mismatch"* ]]; then pass "$name"; else fail "$name"; fi
 name="Release that is asked to embed, with the opt-in and a local copy of other bytes, fails with a sha256 mismatch"
 run Release "${embed[@]}" "${allow[@]}" CMUX_CUA_ASSET_FILE="$scratch/other.zip"
@@ -253,23 +238,13 @@ name="Release with CMUX_NEXT_REQUIRE_CMUX_REMOTE=1 that is not asked to embed, w
 : > "$scratch/ditto.calls"
 run Release CMUX_NEXT_REQUIRE_CMUX_REMOTE=1
 if require_not_asked && [[ ! -s "$scratch/ditto.calls" ]]; then pass "$name"; else fail "$name"; fi
-name="Debug by default, even with a cached asset, does not unpack it and removes any stale copy"
-stale
+name="Debug with a cached asset goes on to unpack it"
 : > "$scratch/ditto.calls"
 run Debug
-if dev_skipped_by_default && [[ ! -s "$scratch/ditto.calls" ]]; then pass "$name"; else fail "$name"; fi
-name="Debug with opt-in and a cached asset goes on to unpack it"
-: > "$scratch/ditto.calls"
-run Debug "${dev_opt_in[@]}"
 if unpacked; then pass "$name"; else fail "$name"; fi
-name="a bench build by default, even with a cached asset, does not unpack it"
-stale
+name="a bench build with a cached asset goes on to unpack it"
 : > "$scratch/ditto.calls"
 run Release OTHER_SWIFT_FLAGS="$bench_flags"
-if dev_skipped_by_default && [[ ! -s "$scratch/ditto.calls" ]]; then pass "$name"; else fail "$name"; fi
-name="a bench build with opt-in and a cached asset goes on to unpack it"
-: > "$scratch/ditto.calls"
-run Release "${dev_opt_in[@]}" OTHER_SWIFT_FLAGS="$bench_flags"
 if unpacked; then pass "$name"; else fail "$name"; fi
 
 # 4. Read credentials (stand-in values; the stand-in for curl is the only fetch): a Release build

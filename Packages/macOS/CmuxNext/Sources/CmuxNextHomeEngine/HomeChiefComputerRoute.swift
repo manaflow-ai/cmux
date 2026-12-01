@@ -94,27 +94,9 @@ public nonisolated struct HomeChiefComputerRoute: Sendable {
     }
 
     /// A screen file's bytes as the Cloud API answers them, decoded off the main thread; nil for anything else.
-    /// `@concurrent`: the base64 of a frame is a megabyte or more, and its decode ran on the caller's actor
-    /// (the main one) about once a second while the Computer tab showed.
-    @concurrent
     public static func image(base64: String) async -> CGImage? {
         guard let data = Data(base64Encoded: base64) else { return nil }
         return await decode(data)
-    }
-
-    /// What one ``machineScreenCommand`` run printed: its frame, decoded, and the pointer.
-    public struct MachineCapture: Sendable {
-        public var image: CGImage?
-        public var pointer: CGPoint?
-    }
-
-    /// Reads ``machineScreenCommand``'s output off the main thread: the split of a megabyte of text, the
-    /// base64 and the image decode never run on the caller's actor.
-    @concurrent
-    public static func machineCapture(_ output: String) async -> MachineCapture {
-        let pointer = machinePointer(output)
-        guard let frame = machineFrame(output) else { return MachineCapture(image: nil, pointer: pointer) }
-        return MachineCapture(image: await image(base64: frame), pointer: pointer)
     }
 
     @concurrent

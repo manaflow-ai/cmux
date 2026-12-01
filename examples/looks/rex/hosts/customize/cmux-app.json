@@ -6,7 +6,7 @@
     "en": "Hosts"
   },
   "version": "1.0.0",
-  "description": "Your chats grouped by host.",
+  "description": "Hosts using cmux chat identities and native actions.",
   "engines": {
     "cmux": "^2.0"
   },

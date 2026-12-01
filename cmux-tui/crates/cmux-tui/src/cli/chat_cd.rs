@@ -53,7 +53,7 @@ prompt goes to the session_id this answers.
 /// This command's flags that take the next word as their value.
 const TAKES_VALUE: &[&str] = &["--on", "--repo", "--ref", "--timeout"];
 
-pub(super) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// The pause between two asks whether the machine's clone ended.
 // timeout: not a deadline, the pause between two polls; the clone itself is bounded by --timeout.
@@ -210,7 +210,7 @@ pub(super) fn parse(words: &[String]) -> Result<Parsed, UsageError> {
 }
 
 /// One word for the machine: not empty, no flag, no space or control character.
-pub(super) fn plain(word: &str) -> bool {
+fn plain(word: &str) -> bool {
     !word.is_empty()
         && word.len() <= 1024
         && !word.starts_with('-')

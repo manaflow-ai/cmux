@@ -8,7 +8,7 @@
   flex: none;
   width: 6px;
   aspect-ratio: 1;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-faint);
 }
 .ah-dot[data-tone="danger"] {
@@ -67,7 +67,7 @@
   width: max-content;
   max-width: 100%;
   padding: var(--ds-space-1) var(--ds-space-1) var(--ds-space-1) var(--ds-space-2);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-hover);
 }
 .ah-indicator[data-treatment="pill"] .ah-indicator-open:hover {
@@ -128,7 +128,7 @@
   place-items: center;
   width: var(--ahf-avatar);
   aspect-ratio: 1;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-accent);
   color: var(--ds-color-on-accent);
   font-size: var(--text-detail);
@@ -150,7 +150,7 @@
 .ahf-space {
   width: 6px;
   aspect-ratio: 1;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-faint);
 }
 .ahf-space[data-active] {
@@ -165,7 +165,7 @@
   width: 14px;
   aspect-ratio: 1;
   border: 1.5px solid var(--ds-color-muted);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
 }
 .ahf-update {
   margin-inline-start: auto;
@@ -214,6 +214,6 @@
   place-items: center;
   width: var(--ahf-badge);
   aspect-ratio: 1;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-surface);
 }

@@ -60,11 +60,6 @@ CHECKS: tuple[Check, ...] = (
     Check("SDK generator tests", ("-m", "unittest", "discover", "-s", "cmux-tui/bindings/codegen/tests"),
           path=("cmux-tui/bindings",)),
     Check("phone lane field allowlist", ("scripts/cmux-next/gen-phone-lane-fields.py", "--check")),
-    # cmux-next.yml's `checks` job runs these two as well, but path routing skips that job on a feat-cmux-next pull
-    # request: #64654 (d99cda0b, 2026-11-29) added a capability the app gates on without listing it, merged green, and
-    # every fleet Debug app build failed the capability guard until #67481.
-    Check("daemon capabilities export is fresh", ("scripts/cmux-next/check-daemon-capabilities-fresh.py",)),
-    Check("app capability references are listed", ("scripts/cmux-next/check-app-capability-references.py",)),
 )
 
 # What CHECKS read (the read audit holds it), globs: `**` crosses folders, `*` does not. A change to none of these
@@ -96,24 +91,8 @@ INPUTS: tuple[str, ...] = (
     # The Swift clients of the daemon protocol the boundary check reads, and the phone lane allowlist.
     "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/**",
     "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/**",
-    # The app FFI wire types and op methods (codegen/swift_ffi): the Rust rule crate and the FFI dispatch arms
-    # they read, and the hand Swift they check.
-    "cmux-tui/crates/cmux-window-rules/src/**",
-    "cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*.rs",
-    "cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*/*.rs",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules/**",
     "webviews/src/pages/shared/generated/pageRouter.ts",
     "scripts/cmux-next/gen-phone-lane-fields.py",
-    # The two capability checks: every Swift source the app builds (what it gates on), every crate's Rust and
-    # manifest (what the daemon defines), the capability spec and its generated export.
-    "Packages/macOS/CmuxNext/**.swift",
-    "cmux-tui/Cargo.toml",
-    "cmux-tui/crates/**.rs",
-    "cmux-tui/crates/**/Cargo.toml",
-    "plans/cmux-next/daemon-capabilities.json",
-    "scripts/cmux-next/check-daemon-capabilities-fresh.py",
-    "scripts/cmux-next/check-app-capability-references.py",
-    "scripts/cmux-next/gen-daemon-capabilities.py",
     # This job.
     "scripts/ci/spec_checks.py",
     "tests/test_ci_spec_checks.py",
@@ -124,8 +103,6 @@ INPUTS: tuple[str, ...] = (
 TIMEOUT_SECONDS = 240
 # Where the checks' own code lives: an edit here may add a read, so a read outside INPUTS fails such a change.
 CODE_ROOTS = ("cmux-tui/scripts/", "cmux-tui/bindings/codegen/", "scripts/cmux-next/gen-phone-lane-fields.py",
-              "scripts/cmux-next/check-daemon-capabilities-fresh.py",
-              "scripts/cmux-next/check-app-capability-references.py", "scripts/cmux-next/gen-daemon-capabilities.py",
               "scripts/ci/spec_checks.py")
 
 

@@ -1317,9 +1317,9 @@ def main():
            "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": config,
            "CMUX_NEXT_GHOSTTY_CONFIG": os.path.join(SCRATCH, "ghostty"),
            "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,900",
-           # Model traffic only through the team account gateway (claude-sr).
+           # Model traffic only through the team subrouter (claude-sr).
            "MUX_HARNESS": os.environ.get("MUX_HARNESS", "claude-sr")}
-    # The account gateway route of this host's login shell (run the script under `zsh -lic`), so the
+    # The subrouter route of this host's login shell (run the script under `zsh -lic`), so the
     # app's Chief and its compactor sign in; values pass through, never printed.
     for name in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "SUBROUTER_URL"):
         if os.environ.get(name):

@@ -333,10 +333,13 @@ describe("recovering from a background or look change", () => {
     expect(resetItem("Reset Density and Motion")).toBeDefined();
     await click(resetItem("Reset Window Background")!);
     const rows = page.store.getSnapshot().rows;
-    for (const key of ["appearance.background", "appearance.backgroundLight", "appearance.backgroundSchedule"])
+    for (const key of [
+      "appearance.background",
+      "appearance.backgroundLight",
+      "appearance.backgroundSchedule",
+      "appearance.backgroundOpacity",
+    ])
       expect(rows.get(key)?.customized).toBe(false);
-    // Opacity is a Background Effects row (page-layout.json, since #66044), so this reset keeps it.
-    expect(rows.get("appearance.backgroundOpacity")?.value).toBe(0.5);
     expect(rows.get("appearance.accent")?.value).toBe("#ff0000");
     expect(rows.get("appearance.density")?.value).toBe("compact");
     expect(page.store.appearance.nextUndo?.label).toBe("Reset Window Background");

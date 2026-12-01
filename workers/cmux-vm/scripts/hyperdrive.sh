@@ -9,18 +9,13 @@
 #                                  Worker role's) and starts a new one; the config itself is unchanged
 #   hyperdrive.sh limit   <name>   sets only origin_connection_limit (PATCH, no origin check, so it works
 #                                  while the database is full); ensure runs it before its PUT
-#   hyperdrive.sh cap     <name>   limit, then restart, only when the config's limit is not the target already:
-#                                  migrate-production runs it first on every deploy (no restart when unchanged)
 #
 # ensure sets origin_connection_limit, the most connections Hyperdrive opens to the database. Unset, Cloudflare's
 # paid default is 60, and the staging branch has max_connections 25 (3 reserved): on 2026-11-09 the Worker's pool
 # took every slot from 21:49Z and every deploy stopped at the ordering gate with 53300 (cmux#39920 measured it:
 # 12 of 13 backends were Hyperdrive's). So staging gets 10 and preview 5, which leaves room for the gate,
 # migrate-staging, the preview pool and an admin. Hyperdrive's limit is soft, so it stays well under the slots.
-# Production gets 10 too: on 2026-11-28 it had no limit (default 60) and its database was full (53300) from 20:02Z,
-# so migrate-production and the deploy gate failed and the Worker's store reads 503'd (about 320 failed queries a
-# minute at 21:10Z). 10 carries staging's drill load (40 creates in 6 min, 0 503s). HYPERDRIVE_ORIGIN_CONNECTION_LIMIT
-# (5..100) overrides it; read db-connections-production's report before raising it.
+# Production keeps its current limit. HYPERDRIVE_ORIGIN_CONNECTION_LIMIT (5..100) overrides it.
 #
 # Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (and CMUX_VM_DATABASE_URL
 # for ensure). Never prints the token, the database URL or response bodies.
@@ -31,7 +26,7 @@ config_name="${2:-}"
 case "$config_name" in
   cmux-vm-staging) default_limit=10 ;;
   cmux-vm-preview) default_limit=5 ;;
-  cmux-vm-production) default_limit=10 ;;
+  cmux-vm-production) default_limit="" ;;
   *) echo "::error::config name must be cmux-vm-preview, cmux-vm-staging or cmux-vm-production" >&2; exit 2 ;;
 esac
 export HYPERDRIVE_ORIGIN_CONNECTION_LIMIT="${HYPERDRIVE_ORIGIN_CONNECTION_LIMIT:-$default_limit}"
@@ -155,30 +150,8 @@ case "$command" in
     [ -n "$HYPERDRIVE_ORIGIN_CONNECTION_LIMIT" ] || { echo "::error::no origin_connection_limit for $config_name" >&2; exit 1; }
     patch_limit "$id"
     ;;
-  cap)
-    # The deploy path's own way to apply a pool cap. migrate-production runs before deploy-production and
-    # needs a free slot, so a pool that holds every slot (53300) stopped the very deploy that would cap it:
-    # run 46202349281 (cmux#65722, 2026-11-28) failed in migrate with 53300 and the cap never applied.
-    # PATCH and restart reach only the Cloudflare API, never the database, so this works while it is full.
-    id="$(find_id)"
-    [ -n "$id" ] || { echo "::error::Hyperdrive config $config_name does not exist" >&2; exit 1; }
-    [ -n "$HYPERDRIVE_ORIGIN_CONNECTION_LIMIT" ] || { echo "Hyperdrive config $config_name: no target limit; unchanged"; exit 0; }
-    code="$(call GET "$api/$id")"
-    [ "$code" = 200 ] || fail "reading Hyperdrive config $config_name" "$code"
-    current="$(jq -r '.result.origin_connection_limit // "default"' "$work/body")"
-    if [ "$current" = "$HYPERDRIVE_ORIGIN_CONNECTION_LIMIT" ]; then
-      echo "Hyperdrive config $config_name: origin_connection_limit already $current; no restart"
-      exit 0
-    fi
-    echo "Hyperdrive config $config_name: origin_connection_limit $current, target $HYPERDRIVE_ORIGIN_CONNECTION_LIMIT"
-    patch_limit "$id"
-    # A lower limit takes effect for new connections; the restart drops the ones the old pool holds.
-    code="$(call POST "$api/$id/restart")"
-    [ "$code" = 200 ] || fail "restarting Hyperdrive config $config_name" "$code"
-    echo "Hyperdrive config $config_name: pool restarted to apply the cap"
-    ;;
   *)
-    echo "usage: hyperdrive.sh resolve|ensure|show|restart|limit|cap <cmux-vm-preview|cmux-vm-staging|cmux-vm-production>" >&2
+    echo "usage: hyperdrive.sh resolve|ensure|show|restart|limit <cmux-vm-preview|cmux-vm-staging|cmux-vm-production>" >&2
     exit 2
     ;;
 esac

@@ -11,7 +11,8 @@ use tokio::net::UnixStream;
 
 /// Send one request to the Firecracker API at `sock`; an error for any status of 300 or more.
 pub async fn call(sock: &Path, method: &str, path: &str, body: Option<&Value>) -> Result<Vec<u8>> {
-    let mut stream = crate::cmd::connect_owned(sock).await?;
+    let mut stream =
+        UnixStream::connect(sock).await.with_context(|| format!("connect {}", sock.display()))?;
     let body = body.map(serde_json::to_vec).transpose()?.unwrap_or_default();
     let head = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\n\
@@ -73,5 +74,28 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 #[cfg(test)]
-#[path = "fc_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+    use tokio::net::UnixListener;
+
+    #[tokio::test]
+    async fn parses_status_and_body() {
+        let dir = std::env::temp_dir().join(format!("cmux-vmd-fc-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("api.sock");
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut b = [0u8; 1024];
+            let _ = s.read(&mut b).await.unwrap();
+            s.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 13\r\n\r\n{\"fault\":\"x\"}")
+                .await
+                .unwrap();
+        });
+        let err = call(&sock, "PUT", "/actions", Some(&serde_json::json!({}))).await.unwrap_err();
+        assert!(err.to_string().contains("400"), "{err}");
+        assert!(err.to_string().contains("fault"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

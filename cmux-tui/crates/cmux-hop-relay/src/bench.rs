@@ -356,7 +356,6 @@ async fn frames(path: &mut Path, run: &PhoneRun) -> Value {
            "leg": path.leg_stats()})
 }
 
-#[derive(Debug, Clone, Default)]
 pub struct MacConfig {
     pub fps: u32,
     pub frame_bytes: usize,

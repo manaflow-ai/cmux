@@ -5,7 +5,7 @@
 //! heartbeat, and a parked one its backoff. Its users: cmux-remote's machine link
 //! (`network_watch::forward`) and acpmux's peer links (`peer_network.rs`).
 //!
-//! macOS reads its kernel network events (`PF_SYSTEM`), Linux its netlink route groups; both are kernel
+//! macOS reads the routing socket (`PF_ROUTE`), Linux its netlink route groups; both are kernel
 //! messages read on one thread, with no polling. A burst (an interface coming up adds several
 //! addresses) is one change, [`SETTLE`] after its first message, and only when it left this
 //! computer's usable addresses ([`Usable`]: each up and running interface's, loopback and
@@ -15,10 +15,7 @@
 //! of frames each). An address list that cannot be read counts as a change, as before. Changes
 //! that come fast are damped ([`HOLD`] doubling to [`MAX_HOLD`]): at most one per hold, and an
 //! address that comes and goes inside a hold is none, so the cost stays constant however fast
-//! addresses churn. Route messages (`RTM_MISS`, cloned routes) never count, and macOS never
-//! delivers them: the routing socket woke an idle daemon for each (1.4 a second on an idle Mac).
-//! Nor does the macOS kernel deliver network events of a subclass that is never a change (an IPv6
-//! router advertisement, link quality): each socket is filtered to one subclass that can be.
+//! addresses churn. Route messages (`RTM_MISS`, cloned routes) never count.
 //!
 //! Each change bumps a generation. A link phase that starts later (the first connect, a
 //! recovery) does not subscribe afresh, which would mark a change made in between as seen: the
@@ -36,7 +33,7 @@ use tokio::sync::watch;
 pub const SETTLE: Duration = Duration::from_millis(300);
 
 /// The network's change generation for one process. Dropping its last clone ends the watch
-/// thread at once: the thread waits on the kernel's socket and on a pipe this holds the write end
+/// thread at once: the thread waits on the routing socket and on a pipe this holds the write end
 /// of, with no timeout, so an idle watch never wakes (it checked for its owner every 2 s before,
 /// 0.5 wakes a second in every acpmux daemon, where the watch is a static nobody drops).
 #[derive(Debug, Clone)]
@@ -52,7 +49,7 @@ pub struct NetworkWatch {
 #[derive(Debug)]
 struct OwnerEnd(#[allow(dead_code)] std::os::fd::OwnedFd);
 
-/// The read end the watch thread polls beside the kernel's socket: hung up when its owner drops.
+/// The read end the watch thread polls beside the routing socket: hung up when its owner drops.
 #[cfg(unix)]
 #[derive(Debug)]
 struct Ended(std::os::fd::OwnedFd);
@@ -236,7 +233,7 @@ const IDLE_WAIT: Option<Duration> = None;
 /// changes is settled [`SETTLE`] after its first message, and `changed` is called when `usable`
 /// (read then) is not what was last reported, at once or when the hold ends ([`Seen`]). Only
 /// address and interface messages open a burst ([`imp::is_change`]): a route lookup miss
-/// (Linux; macOS reads only network events) or a cloned route wakes the
+/// (`RTM_MISS`, 8 a second on a Mac with several default routes) or a cloned route wakes the
 /// thread for one read and nothing else. With no burst open and nothing held it waits with no
 /// timeout; `woke_idle` is called for each wait that ends with nothing to read and nothing to
 /// decide (tests count them).
@@ -353,72 +350,22 @@ mod imp {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::time::Duration;
 
-    /// The kernel sockets the watch waits on: one on Linux, one per event subclass on macOS.
-    pub struct Socket(pub Vec<OwnedFd>);
+    pub struct Socket(pub OwnedFd);
 
-    /// macOS: the kernel's network events (`PF_SYSTEM`, the source configd watches addresses
-    /// with), filtered in the kernel to the subclasses that can be a change ([`subclasses`]), one
-    /// socket each: a kernel filter takes one subclass, and the whole network class also carries
-    /// IPv6 router advertisements, link quality and the rest, which woke the watch for nothing. Not the routing socket: it hands
-    /// every listener each route message of the machine, a failed lookup (`RTM_MISS`, 1.4 a
-    /// second on an idle Mac) or any process's route query, so an idle daemon's watch woke for
-    /// each (daemon_idle on the fleet, 2026-11-29: this thread ran in all 6 idle windows).
     #[cfg(target_os = "macos")]
     pub fn open() -> Option<Socket> {
-        let fds: Option<Vec<OwnedFd>> = subclasses().into_iter().map(open_subclass).collect();
-        fds.map(Socket)
-    }
-
-    /// One kernel event socket that the kernel filters to `subclass` of the network class.
-    #[cfg(target_os = "macos")]
-    fn open_subclass(subclass: u32) -> Option<OwnedFd> {
-        /// `struct kev_request` (`sys/kern_event.h`).
-        #[repr(C)]
-        struct KevRequest {
-            vendor_code: u32,
-            kev_class: u32,
-            kev_subclass: u32,
-        }
-        /// `_IOW('e', 2, struct kev_request)`.
-        const SIOCSKEVFILT: libc::c_ulong = 0x800c_6502;
         // SAFETY: plain socket(2); the fd is owned below.
-        let fd = unsafe { libc::socket(libc::PF_SYSTEM, libc::SOCK_RAW, libc::SYSPROTO_EVENT) };
+        let fd = unsafe { libc::socket(libc::PF_ROUTE, libc::SOCK_RAW, libc::AF_UNSPEC) };
         if fd < 0 {
             return None;
         }
         // SAFETY: a valid fd this function just opened and nothing else owns.
-        let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+        let socket = Socket(unsafe { OwnedFd::from_raw_fd(fd) });
         // No ssh this process starts inherits it.
         // SAFETY: fcntl(2) on an owned, open fd.
-        unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-        let filter = KevRequest {
-            vendor_code: KEV_VENDOR_APPLE,
-            kev_class: KEV_NETWORK_CLASS,
-            kev_subclass: subclass,
-        };
-        // SAFETY: SIOCSKEVFILT reads one kev_request.
-        let set = unsafe { libc::ioctl(socket.as_raw_fd(), SIOCSKEVFILT, &filter) };
-        (set == 0).then_some(socket)
+        unsafe { libc::fcntl(socket.0.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+        Some(socket)
     }
-
-    /// The kernel event subclasses the watch's sockets are filtered to (0: the whole class).
-    #[cfg(target_os = "macos")]
-    pub fn subclasses() -> Vec<u32> {
-        vec![super::KEV_INET_SUBCLASS, super::KEV_DL_SUBCLASS, super::KEV_INET6_SUBCLASS]
-    }
-
-    impl Socket {
-        /// The kernel sockets the watch waits on.
-        #[cfg(all(test, target_os = "macos"))]
-        pub fn fds(&self) -> Vec<&OwnedFd> {
-            self.0.iter().collect()
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    const KEV_VENDOR_APPLE: u32 = 1;
-    #[cfg(target_os = "macos")]
-    const KEV_NETWORK_CLASS: u32 = 1;
 
     #[cfg(target_os = "linux")]
     pub fn open() -> Option<Socket> {
@@ -430,7 +377,7 @@ mod imp {
             return None;
         }
         // SAFETY: a valid fd this function just opened and nothing else owns.
-        let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+        let socket = Socket(unsafe { OwnedFd::from_raw_fd(fd) });
         // SAFETY: a zeroed sockaddr_nl is valid; the fields set are plain integers.
         let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
         addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
@@ -439,12 +386,12 @@ mod imp {
         // SAFETY: `addr` is a sockaddr_nl of the size given.
         let bound = unsafe {
             libc::bind(
-                socket.as_raw_fd(),
+                socket.0.as_raw_fd(),
                 (&addr as *const libc::sockaddr_nl).cast(),
                 size_of::<libc::sockaddr_nl>() as libc::socklen_t,
             )
         };
-        (bound == 0).then(|| Socket(vec![socket]))
+        (bound == 0).then_some(socket)
     }
 
     /// One message, none within `wait` (None: no timeout), or the owner's end.
@@ -454,14 +401,14 @@ mod imp {
         buf: &mut [u8],
         wait: Option<Duration>,
     ) -> Read {
-        // The owner's pipe first, then each kernel socket.
-        let mut polls: Vec<libc::pollfd> = std::iter::once(ended.0.as_raw_fd())
-            .chain(socket.0.iter().map(AsRawFd::as_raw_fd))
-            .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
-            .collect();
+        let fd = socket.0.as_raw_fd();
+        let mut polls = [
+            libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: ended.0.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        ];
         let ms = wait.map_or(-1, |wait| wait.as_millis().clamp(1, i32::MAX as u128) as i32);
-        // SAFETY: `polls.len()` valid pollfds.
-        let ready = unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as libc::nfds_t, ms) };
+        // SAFETY: two valid pollfds.
+        let ready = unsafe { libc::poll(polls.as_mut_ptr(), 2, ms) };
         if ready == 0 {
             return Read::Quiet;
         }
@@ -471,21 +418,13 @@ mod imp {
                 _ => Read::Failed,
             };
         }
-        let Some((pipe, sockets)) = polls.split_first() else {
-            return Read::Failed;
-        };
         // Nothing is ever written to the pipe: any event on it is the write end closing.
-        if pipe.revents != 0 {
+        if polls[1].revents != 0 {
             return Read::Ended;
         }
-        let Some(ready) = sockets.iter().find(|poll| poll.revents & libc::POLLIN != 0) else {
-            return if sockets.iter().all(|poll| poll.revents == 0) {
-                Read::Quiet
-            } else {
-                Read::Failed
-            };
-        };
-        let fd = ready.fd;
+        if polls[0].revents & libc::POLLIN == 0 {
+            return if polls[0].revents == 0 { Read::Quiet } else { Read::Failed };
+        }
         // SAFETY: `buf` is valid for `buf.len()` bytes.
         let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
         if n > 0 {
@@ -503,34 +442,26 @@ mod imp {
         }
     }
 
-    /// Whether a message says the network changed: an address added or removed, or an
-    /// interface's state. Linux: a netlink message's type (route additions are left out). macOS:
-    /// a kernel network event's subclass and code ([`is_change_event`]). An overflow (no message)
-    /// counts.
+    /// Whether a routing message says the network changed: an address added or removed, or an
+    /// interface's state. Route additions are left out: macOS adds a cloned host route for many
+    /// new connections, which is no change of network. An overflow (no message) counts.
     pub fn is_change(message: &[u8]) -> bool {
         if message.is_empty() {
             return true;
         }
-        #[cfg(target_os = "macos")]
-        {
-            // `struct kern_event_msg`: u32 total_size, vendor_code, kev_class, kev_subclass, id,
-            // event_code.
-            let word = |at: usize| {
-                message
-                    .get(at..at + 4)
-                    .and_then(|b| <[u8; 4]>::try_from(b).ok())
-                    .map_or(0, u32::from_ne_bytes)
-            };
-            super::is_change_event(word(12), word(20))
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            // `nlmsghdr`'s `nlmsg_type`: a u16 at byte 4, after a u32 length.
-            let kind = message
+        super::is_change_type(message_type(message))
+    }
+
+    /// The message type: macOS `rt_msghdr`'s `rtm_type` (byte 3, after a u16 length and a u8
+    /// version), Linux `nlmsghdr`'s `nlmsg_type` (a u16 at byte 4, after a u32 length).
+    fn message_type(message: &[u8]) -> u16 {
+        if cfg!(target_os = "macos") {
+            message.get(3).copied().map_or(0, u16::from)
+        } else {
+            message
                 .get(4..6)
                 .and_then(|b| <[u8; 2]>::try_from(b).ok())
-                .map_or(0, u16::from_ne_bytes);
-            super::is_change_type(kind)
+                .map_or(0, u16::from_ne_bytes)
         }
     }
 }
@@ -555,30 +486,10 @@ mod imp {
     }
 }
 
-/// `KEV_INET_SUBCLASS` (`net/net_kev.h`): IPv4 addresses.
+/// The routing message types that are a change of network on this platform.
 #[cfg(target_os = "macos")]
-const KEV_INET_SUBCLASS: u32 = 1;
-/// `KEV_DL_SUBCLASS`: interfaces and links.
-#[cfg(target_os = "macos")]
-const KEV_DL_SUBCLASS: u32 = 2;
-/// `KEV_INET6_SUBCLASS`: IPv6 addresses.
-#[cfg(target_os = "macos")]
-const KEV_INET6_SUBCLASS: u32 = 6;
-
-/// A kernel network event (`net/net_kev.h`) that can change the usable addresses: an IPv4 or
-/// IPv6 address added, changed or removed, or an interface's flags, link or presence. Link
-/// quality, AWDL peers, ARP results and the rest are no change of network.
-#[cfg(target_os = "macos")]
-fn is_change_event(subclass: u32, code: u32) -> bool {
-    match subclass {
-        // NEW_ADDR, CHANGED_ADDR, ADDR_DELETED, SIFNETMASK.
-        KEV_INET_SUBCLASS => matches!(code, 1..=3 | 6),
-        // NEW_USER_ADDR, CHANGED_ADDR, ADDR_DELETED, NEW_LL_ADDR, NEW_RTADV_ADDR.
-        KEV_INET6_SUBCLASS => matches!(code, 1..=5),
-        // SIFFLAGS, IF_ATTACHED, IF_DETACHED, LINK_OFF, LINK_ON, LINK_ADDRESS_CHANGED.
-        KEV_DL_SUBCLASS => matches!(code, 1 | 9 | 11 | 12 | 13 | 16),
-        _ => false,
-    }
+fn is_change_type(kind: u16) -> bool {
+    [libc::RTM_IFINFO, libc::RTM_NEWADDR, libc::RTM_DELADDR].iter().any(|t| *t as u16 == kind)
 }
 
 #[cfg(target_os = "linux")]
@@ -591,12 +502,6 @@ fn is_change_type(kind: u16) -> bool {
 #[cfg(target_os = "linux")]
 #[path = "tests.rs"]
 mod tests;
-
-// The macOS watch: it wakes for network changes only.
-#[cfg(test)]
-#[cfg(target_os = "macos")]
-#[path = "macos_tests.rs"]
-mod macos_tests;
 
 /// Runs on every platform: what the watch decides of a settled burst.
 #[cfg(test)]

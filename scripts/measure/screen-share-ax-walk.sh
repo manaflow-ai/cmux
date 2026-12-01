@@ -71,10 +71,7 @@ pb() { [[ -f "$1/Contents/Info.plist" ]] || return 0; /usr/libexec/PlistBuddy -c
 echo "SSAX app $(basename "$app") version $(pb "$app" CFBundleShortVersionString) build $(pb "$app" CFBundleVersion) commit $(pb "$app" CMUXCommit)"
 
 drv="$work/ssax"
-# The fleet shared clang module cache is not writable by every GUI user (cmuxci-gui-03: Permission denied), so
-# compile with a cache of this run's own.
-mkdir -p "$work/module-cache"
-xcrun swiftc -O -module-cache-path "$work/module-cache" -o "$drv" scripts/measure/screen-share-ax-walk.swift 2>"$out/swiftc.log" || { cat "$out/swiftc.log" >&2; exit 3; }
+xcrun swiftc -O -o "$drv" scripts/measure/screen-share-ax-walk.swift 2>"$out/swiftc.log" || { cat "$out/swiftc.log" >&2; exit 3; }
 
 status=0
 results="$out/results.jsonl"
@@ -87,7 +84,6 @@ for probe in "${probes[@]}"; do
   "$side" make "$name" --from "$app" --label "cmux ssax" >"$log" 2>&1 || { echo "SSAX probe=$probe setup failed (make)"; status=1; continue; }
   copy="$("$side" path "$name")"
   bid="$(pb "$copy" CFBundleIdentifier)"
-  eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
   "$side" launch "$name" --front -- --skip-onboarding >>"$log" 2>&1 || { echo "SSAX probe=$probe setup failed (launch)"; status=1; continue; }
   sock="$("$side" socket "$name")"
   for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; done

@@ -224,7 +224,7 @@ impl Hub {
     /// from them. One `stat` when no transcript was ever offloaded here. A failure is logged and
     /// the start goes on (the agent then starts as it would with the file gone).
     pub(super) async fn restore_transcripts(&self, session: &Session) {
-        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return };
+        let Some(sid) = session.meta().agent_session_id.clone() else { return };
         mark_opening(&sid);
         let Some((home, state)) = folders() else { return };
         let result = tokio::task::spawn_blocking(move || -> anyhow::Result<usize> {
@@ -247,6 +247,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transcript_offload_tests.rs"]
 mod tests;

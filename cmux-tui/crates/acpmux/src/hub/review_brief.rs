@@ -16,7 +16,7 @@ impl Hub {
         let path = self.store.session_dir(&session.id).map(|dir| dir.join(FILE));
         let saved = path.as_ref().and_then(|p| std::fs::read(p).ok());
         let mut fold = saved.as_deref().map(Fold::read).unwrap_or_default();
-        let last = session.read_meta(|m| m.last_seq);
+        let last = session.meta().last_seq;
         let before = fold.seq;
         if fold.seq == 0 || fold.seq < last {
             let read = if fold.seq == 0 {
@@ -54,6 +54,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "review_brief_tests.rs"]
 mod tests;

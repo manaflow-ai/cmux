@@ -114,23 +114,16 @@ export const LEVEL_KEYS: Record<string, StringKey> = {
 };
 /// A model's name without its vendor, for the controls row: `short`, the catalog's own short
 /// name, when the name ends with it ("Claude Opus 5.5" -> "Opus 5.5"), else the name less a first
-/// word its harness's name starts with ("Claude" of "Claude Code"). Undefined when there is
-/// nothing to drop, or when what is left would not name the model: a version alone ("4 Neon" of
-/// "Gemini 4 Neon", cmux#68790; "4" of "Grok 4") keeps the vendor, whose word is the model's name.
+/// word its harness's name starts with ("Claude" of "Claude Code", "Gemini" of "Gemini CLI").
+/// Undefined when there is nothing to drop.
 export function shortModelName(name: string, short?: string, harnessName?: string): string | undefined {
   const trimmed = short?.trim();
-  if (trimmed && trimmed.length < name.length && name.endsWith(` ${trimmed}`) && namesModel(trimmed)) return trimmed;
+  if (trimmed && trimmed.length < name.length && name.endsWith(` ${trimmed}`)) return trimmed;
   const vendor = harnessName?.trim().split(/\s+/)[0];
   const space = name.indexOf(" ");
   if (!vendor || space <= 0) return undefined;
   const rest = name.slice(space + 1).trim();
-  return rest && namesModel(rest) && name.slice(0, space).toLowerCase() === vendor.toLowerCase() ? rest : undefined;
-}
-
-/// A shortened model name still names the model when it starts with a letter ("Opus 5.5", "o3"),
-/// not a version number.
-function namesModel(short: string): boolean {
-  return /^\p{L}/u.test(short);
+  return rest && name.slice(0, space).toLowerCase() === vendor.toLowerCase() ? rest : undefined;
 }
 
 /// The name an alias draws once the release it runs is known: the release's (`release`, "Opus 5.5")

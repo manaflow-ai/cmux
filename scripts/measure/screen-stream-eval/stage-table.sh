@@ -42,13 +42,23 @@ build_app() {
   [[ -n "$app" && -d "$app" ]] || return 1
   printf '%s\n' "$app"
 }
-source "$root/scripts/measure/screen-stream-eval/stage-signin-check.sh"  # auth_file, no_signin
+# The hub sign-in file of this Mac, or nothing.
+auth_file() {
+  local f="${CMUX_STAGE_TABLE_AUTH_FILE:-}" home
+  if [[ -n "$f" ]]; then [[ -f "$f" ]] && printf '%s\n' "$f"; return; fi
+  home=$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p')
+  for f in "$home/rd-hub-rig/private/creds.env" "$home/.secrets/cmuxterm-dev.env"; do
+    [[ -f "$f" ]] && { printf '%s\n' "$f"; return 0; }
+  done
+  return 1
+}
 # The step's agent session (cmux-ci run --sign-in agent) in the DEV app APP's own token store: the store's path on
 # stdout, an empty 0600 CMUX_AUTH_CREDENTIALS_FILE at $out/.signin-ROLE.env (the app then signs in from the store, not
 # from an ambient file), a refusal's reason in $out/signin-ROLE.log. The token is never in argv, environment or logs.
 session_signin() {
   python3 -I "$root/scripts/measure/screen-stream-eval/stage-signin.py" store "$2" "$out/.signin-$1.env" 2>"$out/signin-$1.log"
 }
+no_signin="no hub sign-in file (CMUX_STAGE_TABLE_AUTH_FILE, ~/rd-hub-rig/private/creds.env, ~/.secrets/cmuxterm-dev.env) and no step session (cmux-ci run --sign-in agent)"
 # Where the host half tells the viewer half its app (the peer server runs `cat`): per run, by the token, in the
 # host account's own cache folder (a guessed shared /tmp name could be another account's file or link).
 host_app_name="$(shasum -a 256 "$token_file" | cut -c1-16).host-app"

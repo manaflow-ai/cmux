@@ -28,7 +28,6 @@ import argparse
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 import json
-import os
 import re
 import subprocess
 import sys
@@ -355,8 +354,6 @@ def main() -> int:
     parser.add_argument("--url", required=True, help="release page for the build")
     parser.add_argument("--max", type=int, default=1000, help="comment on no PR when the span has more than this many")
     parser.add_argument("--pause", type=float, default=7.5, help="seconds between comment writes (500 an hour)")
-    parser.add_argument("--budget", type=float, default=float(os.environ.get("COMMENT_BUDGET_SECONDS") or 0),
-                        help="seconds after which no new PR is started (0: none); the run names the PRs left")
     parser.add_argument("--dry-run", action="store_true", help="print what would be posted")
     parser.add_argument("--feed", help="the appcast that serves --build: comment only once it does, with its time")
     parser.add_argument("--build", help="the build number the feed names (sparkle:version)")
@@ -398,13 +395,7 @@ def main() -> int:
     noted = [n for n in numbers if already_noted(existing.get(n, []), line)]
     numbers = [n for n in numbers if n not in noted]
     posted, skipped, failed = 0, len(noted), 0
-    started = time.monotonic()
     for index, number in enumerate(numbers):
-        if args.budget and time.monotonic() - started > args.budget:
-            left = numbers[index:]
-            print(f"published-in: past the {args.budget:.0f} s budget; {len(left)} PRs left uncommented: "
-                  + " ".join(f"#{n}" for n in left), file=sys.stderr)
-            break
         try:
             if args.dry_run:
                 print(f"#{number}: {line}")

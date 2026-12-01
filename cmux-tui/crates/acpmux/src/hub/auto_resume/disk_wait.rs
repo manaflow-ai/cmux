@@ -120,7 +120,7 @@ impl Hub {
         session: &Arc<Session>,
         wake: &Notify,
     ) {
-        let cwd = session.read_meta(|m| m.cwd.clone());
+        let cwd = session.meta().cwd.clone();
         let dir = if cwd.as_os_str().is_empty() { Path::new("/").to_path_buf() } else { cwd };
         loop {
             let (floor, recheck) = {
@@ -145,6 +145,6 @@ fn recheck_ms(delays: Option<&[u64]>) -> u64 {
     delays.and_then(|d| d.first().copied()).unwrap_or(RECHECK_MS).clamp(1, RECHECK_MS)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "disk_wait_tests.rs"]
 mod tests;

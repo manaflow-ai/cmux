@@ -75,7 +75,7 @@ def publish_tree(served: Served, *, cmux=b"cmux-adhoc", cloud=b"cloud-adhoc", ho
         binaries[f"cmux-tui-holder-{TARGET}"] = sha(holder)
         served.put(f"{OWNER}/cmux-tui-holder-{TARGET}", holder)
     served.put(f"{OWNER}/manifest.json", {"binaries": binaries})
-    return {"cmux": cmux, "cmux-cloud-plugin": cloud}
+    return {"cmux": cmux, "cmux-cloud": cloud}
 
 
 class TeamSignScript(unittest.TestCase):
@@ -116,7 +116,7 @@ class TeamSignScript(unittest.TestCase):
         bodies = publish_tree(self.served, holder=b"holder-adhoc")
         self.assertEqual(self.run_main("fetch", KEY, str(self.out))[0], 0)
         self.assertEqual((self.out / "cmux").read_bytes(), bodies["cmux"])
-        self.assertEqual((self.out / "cmux-cloud-plugin").read_bytes(), bodies["cmux-cloud-plugin"])
+        self.assertEqual((self.out / "cmux-cloud").read_bytes(), bodies["cmux-cloud"])
         self.assertEqual((self.out / "cmux-holder").read_bytes(), b"holder-adhoc")
         record = json.loads((self.out / "unsigned.json").read_text())
         self.assertEqual(record["commit"], OWNER)
@@ -165,31 +165,6 @@ class TeamSignScript(unittest.TestCase):
             self.assertIn("/team-signed/", line.split()[0])
         (self.out / "cmux").write_bytes(b"tampered")
         self.assertEqual(self.run_main("verify", str(self.out))[0], 1)
-
-    @unittest.skipUnless(__import__("shutil").which("zstd"), "no zstd")
-    def test_pack_names_a_zstd_copy_of_each_signed_file_uploaded_before_completion(self):
-        publish_tree(self.served)
-        self.run_main("fetch", KEY, str(self.out))
-        self.sign()
-        self.run_main("manifest", KEY, str(self.out), "--team", "7WLXT3NR37", "--commit", OWNER)
-        self.assertEqual(self.run_main("pack", str(self.out))[0], 0)
-        completion = json.loads((self.out / "completion.json").read_text())
-        entry = completion["files"]["cmux"]
-        zst = self.out / "cmux.zst"
-        self.assertEqual(entry["zst_size"], zst.stat().st_size)
-        unpacked = subprocess.run(["zstd", "-dc", str(zst)], check=True, capture_output=True).stdout
-        self.assertEqual(sha(unpacked), entry["sha256"])
-        self.assertEqual(self.run_main("verify", str(self.out))[0], 0)
-        lines = self.run_main("objects", str(self.out))[1].splitlines()
-        digest = sha(b"cmux-adhoc+signed")
-        self.assertIn(f"cmux-tui/tree/{KEY}/team-signed/{digest}/cmux.zst {zst}", lines)
-        self.assertTrue(lines[-1].endswith("completion.json"))
-
-    def test_the_publish_job_packs_after_it_checks_the_set(self):
-        steps = [step.get("name", "") for step in yaml.safe_load(WORKFLOW.read_text())["jobs"]["publish"]["steps"]]
-        self.assertLess(steps.index("Check the signed set"), steps.index("Pack the signed set (zstd copies)"))
-        self.assertLess(steps.index("Pack the signed set (zstd copies)"),
-                        steps.index("Upload the signed set, completion.json last"))
 
 
 class TeamSignedWorkflow(unittest.TestCase):

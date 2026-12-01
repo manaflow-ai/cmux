@@ -281,6 +281,6 @@ impl Wait {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "rearm_tests.rs"]
 mod tests;

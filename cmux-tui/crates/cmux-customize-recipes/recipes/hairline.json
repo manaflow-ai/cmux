@@ -1,7 +1,7 @@
 {
   "cmuxProfile": 1,
   "name": "hairline",
-  "description": "Flat grays with one-pixel lines.",
+  "description": "Flat and quiet: opaque neutral grays, one-pixel lines, one corner radius, a ring for focus, no glass and no shadows.",
   "settings": {
     "appearance.themeFile": "hairline",
     "layout.paneBorder": "subtle",

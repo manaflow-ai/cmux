@@ -153,7 +153,7 @@ fn append(path: &Path, line: &serde_json::Value) {
 
 #[cfg(unix)]
 fn build_identity() -> Option<&'static str> {
-    Some(crate::build_identity::identity())
+    Some(cmux_build_identity::BUILD_IDENTITY)
 }
 
 #[cfg(not(unix))]

@@ -10,7 +10,7 @@ fn stale_workspace_selectors_report_revision_conflicts_before_lookup() {
         mux.create_empty_workspace(Some("stale".into()), Some(key.into()), None).unwrap();
     mux.close_workspace_at_revision(workspace.workspace, Some(1)).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
 
     for command in [
         Command::CloseWorkspace {
@@ -54,7 +54,7 @@ fn stale_workspace_selectors_report_revision_conflicts_before_lookup() {
 fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
 
     // The packaged browser bootstraps its first workspace through the
     // receipted resource API (workspace.create, initial_content=empty).
@@ -133,7 +133,7 @@ fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
 fn resource_rename_and_move_keep_legacy_workspace_cas_consistent() {
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     mux.create_empty_workspace(
         Some("first".into()),
         Some("018f6e21-7b70-7e70-8000-0000000000b1".into()),
@@ -223,7 +223,7 @@ fn provider_managed_mux_is_locked_before_authority_handshake() {
         )
         .unwrap();
     let writer = test_writer();
-    let ordinary = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let ordinary = mux.control_clients.register(ClientTransport::Unix, writer.clone());
 
     let mutation_error = handle_command(
         &mux,
@@ -266,7 +266,7 @@ fn provider_managed_workspaces_reject_ordinary_server_mutations() {
         )
         .unwrap();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
 
     handle_command(
         &mux,
@@ -361,8 +361,8 @@ fn ordinary_control_client_cannot_forge_provider_workspace_commits() {
         )
         .unwrap();
     let writer = test_writer();
-    let provider = mux.control_clients().register(ClientTransport::Unix, writer.clone());
-    let ordinary = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let provider = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let ordinary = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         provider,

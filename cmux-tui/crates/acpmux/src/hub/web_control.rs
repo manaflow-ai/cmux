@@ -166,11 +166,7 @@ impl Hub {
                 && table.session_asks_as(&m, &self.trusted_mode_family(&m));
             for w in writes {
                 match w {
-                    ModeWrite::Modes(mut v) => {
-                        let family = crate::web_modes::family_of(&m);
-                        super::start_mode::augment_standin_modes(&family, &mut v);
-                        m.modes = Some(v);
-                    }
+                    ModeWrite::Modes(v) => m.modes = Some(v),
                     ModeWrite::CurrentMode(v) => {
                         let written = m
                             .modes
@@ -317,11 +313,10 @@ impl Hub {
         prompt_id: &str,
         turn_id: &str,
         client: &str,
-        provenance: Option<&Value>,
     ) -> Result<(), RpcError> {
         let refused = {
             let m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            self.web_control_verdict_as(session, &m, control, device, is_daemon_resume(provenance))
+            self.web_control_verdict(session, &m, control, device)
                 .and_then(|()| {
                     if cloud_mobile && control == Control::Web && !self.cloud_mobile_mode_asks(&m) {
                         return Err(RpcError::invalid_params(
@@ -353,7 +348,7 @@ impl Hub {
         // Decided and written under the shutdown's lock, which the shutdown begins under
         // (`start_shutdown`), as an unstarted turn's end is (`fail_unless_shutdown_settles`): the
         // refusal is written wholly before the shutdown began, or the shutdown is seen.
-        let _ends = self.settled_by_shutdown.read().unwrap_or_else(|e| e.into_inner());
+        let _ends = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
         if crate::server::trust_gate::is_pending(&e) && self.shutting_down() {
             tracing::info!(session = %session.id, "trust check ended by the shutdown: {e}");
             return Err(super::shutdown::shutting_down_error());
@@ -412,28 +407,10 @@ impl Hub {
         control: Control,
         device: Option<&str>,
     ) -> Result<(), RpcError> {
-        self.web_control_verdict_as(session, meta, control, device, false)
-    }
-
-    /// `web_control_verdict`; `daemon_resume`: the prompt is the daemon's own automatic
-    /// continuation of a turn it already admitted (`is_daemon_resume`). D13 judges
-    /// who sends a prompt, and no device sends this one: the continuation is acpmux's own words.
-    /// A cut turn that ran as Web (a paired phone's steer raised it, or its record is gone and
-    /// reads as Web) would otherwise be refused on a chat this machine started, and the chat sat
-    /// `stranded: agent exited` (one lane VM, 429 refusals in 48 h). Every other Web rule
-    /// (asking modes, Full access, the sandbox) still holds it.
-    pub(crate) fn web_control_verdict_as(
-        &self,
-        session: &Session,
-        meta: &crate::store::SessionMeta,
-        control: Control,
-        device: Option<&str>,
-        daemon_resume: bool,
-    ) -> Result<(), RpcError> {
         if control != Control::Web {
             return Ok(());
         }
-        if !daemon_resume && let Some(e) = self.local_claude_refusal(meta, device) {
+        if let Some(e) = self.local_claude_refusal(meta, device) {
             return Err(e);
         }
         // The rules below keep a remote device from steering a chat that acts without asking.
@@ -720,16 +697,6 @@ pub enum Control {
     Peer,
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "web_control_mode_write_tests.rs"]
 mod mode_write_tests;
-
-/// Whether a prompt's provenance is the daemon's own automatic continuation (`kind: auto_resume`),
-/// not a person's retry (`manual`). Only the daemon and the local socket can give a provenance
-/// (`prompt_provenance::of`), never a Web client or a peer.
-pub(crate) fn is_daemon_resume(provenance: Option<&Value>) -> bool {
-    provenance.is_some_and(|p| {
-        p.get("kind").and_then(Value::as_str) == Some("auto_resume")
-            && p.get("manual") != Some(&Value::Bool(true))
-    })
-}

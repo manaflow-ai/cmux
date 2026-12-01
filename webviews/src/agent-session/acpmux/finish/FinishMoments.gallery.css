@@ -2,14 +2,14 @@
 .acpmux-finish-stage {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-fixed-4);
-  padding: var(--ds-space-fixed-5);
+  gap: 16px;
+  padding: 24px;
   color: var(--agent-text);
 }
 .acpmux-finish-stage__header {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   height: 28px;
 }
 .acpmux-finish-stage__title {

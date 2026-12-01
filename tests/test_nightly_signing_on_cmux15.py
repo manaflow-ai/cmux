@@ -62,13 +62,6 @@ PREFIX = "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next'
 PIN = '["glaeda-trusted-next-signing","glaeda-runner-cmux15-glaeda-2"]'
 
 
-def off_signer(name: str, context: dict) -> bool:
-    """republish-nightly-deltas leaves the signer for the one-job JIT VM on every track but nightly-next, and on
-    nightly-next too unless vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER == 'on' (#69145; it only uploads to R2 and the feed)."""
-    return name in NIGHTLY_NEXT_ONLY_OWNED and (context.get("github.ref") != "refs/heads/nightly-next"
-                                                or context.get("vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER") != "on")
-
-
 def route(name: str, context: dict) -> object:
     source = manaflow_route(name).strip()
     return evaluate(parse_expression(source.removeprefix("${{").removesuffix("}}").strip()), context)
@@ -77,9 +70,8 @@ def route(name: str, context: dict) -> object:
 class SigningOnCmux15Test(unittest.TestCase):
     def test_a_nightly_next_push_takes_the_pick_then_the_signer(self) -> None:
         # Ten since #57000 moved post-feed deltas into their own signing job; nine since #62030 moved
-        # keep-published-dsyms off the signer to the one-job JIT VM;
-        # ten again since #63757 added nightly-next-hedge.
-        self.assertEqual(len(JOBS), 10)
+        # keep-published-dsyms off the signer to the one-job JIT VM.
+        self.assertEqual(len(JOBS), 9)
         rng = random.Random(15)
         for name in JOBS:
             source = manaflow_route(name)
@@ -88,9 +80,7 @@ class SigningOnCmux15Test(unittest.TestCase):
                 context = never_blacksmith.sample(source, rng)
                 context.update({"github.event_name": "push", "github.ref": "refs/heads/nightly-next",
                                 "github.ref_name": "nightly-next", "vars.CI_NIGHTLY_MINI": "",
-                                "vars.CI_NIGHTLY_SIGN_RUNNER": rng.choice((LABEL, "", *DRIFTED)), "github.run_attempt": 1,
-                                # The signer route behind republish's off-signer switch (off_signer).
-                                "vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER": "on"})
+                                "vars.CI_NIGHTLY_SIGN_RUNNER": rng.choice((LABEL, "", *DRIFTED)), "github.run_attempt": 1})
                 outputs = [ref for ref in context if ref.endswith((".outputs.sign_owned", ".outputs.sign_owned_pool",
                                                                    ".outputs.pin"))]
                 for ref in context:
@@ -131,7 +121,7 @@ class SigningOnCmux15Test(unittest.TestCase):
                     context.update({"vars.CI_NIGHTLY_SIGN_RUNNER": rng.choice((LABEL, "", *DRIFTED)),
                                     "vars.CI_NIGHTLY_MINI": "glaeda-nightly-mini"})
                     # Except a nightly-next-only job on another track: the one-job JIT VM (NIGHTLY_NEXT_ONLY_OWNED).
-                    other_track = off_signer(name, context)
+                    other_track = name in NIGHTLY_NEXT_ONLY_OWNED and ref != "refs/heads/nightly-next"
                     with self.subTest(job=name, event=event, ref=ref, mode="one-mini"):
                         expected = JIT_LABEL if other_track else LABEL
                         self.assertEqual(route(name, context), expected)
@@ -177,7 +167,7 @@ class SigningOnCmux15Test(unittest.TestCase):
                                 "vars.CI_SIDE_LANE_RUNNER": "glaeda-side-std-xcode-26.6",
                                 "vars.CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-only-m4pro"})
                 value = route(name, context)
-                if off_signer(name, context):
+                if name in NIGHTLY_NEXT_ONLY_OWNED and context["github.ref"] != "refs/heads/nightly-next":
                     # Classic and RC: the one-job JIT VM (deleted after the job, so not shared), never a shared mini,
                     # so their rate-limit waits never hold the signer (NIGHTLY_NEXT_ONLY_OWNED has the reason).
                     with self.subTest(job=name, context=context):

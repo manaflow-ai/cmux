@@ -106,20 +106,23 @@ fn dir(tag: &str) -> PathBuf {
 #[cfg(unix)]
 #[tokio::test]
 async fn claude_status_exposes_presence_and_key_precedence_only() {
+    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let program = root.path().join("claude");
     let store = root.path().join(".claude");
     std::fs::create_dir(&store).unwrap();
     std::fs::write(store.join("settings.json"), br#"{"env":{"ANTHROPIC_API_KEY":"fixture"}} "#)
         .unwrap();
-    crate::test_exec::write_executable(
+    std::fs::write(
         &program,
         r#"#!/bin/sh
 [ "$*" = "auth status --json" ] || exit 10
 printf '%s
 ' '{"loggedIn":true,"authMethod":"claude.ai","email":"fixture@example.com"}'
 "#,
-    );
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
     let cli = Cli {
         program: program.to_string_lossy().into_owned(),
         globals: Vec::new(),
@@ -546,8 +549,7 @@ fn agents_by_name_and_what_each_signs_in_with() {
     assert_eq!(Agent::parse("opencode-v2"), None);
     assert!(!Agent::OpenCode.signs_in_by_link() && Agent::OpenCode.takes_api_key());
     assert!(Agent::Cursor.signs_in_by_link() && !Agent::Cursor.takes_api_key());
-    assert!(Agent::Gemini.signs_in_by_link() && Agent::Gemini.takes_api_key());
-    assert!(Agent::Antigravity.signs_in_by_link() && Agent::Antigravity.takes_api_key());
+    assert!(!Agent::Gemini.signs_in_by_link() && Agent::Gemini.takes_api_key());
     assert!(Agent::Grok.signs_in_by_link() && !Agent::Grok.takes_api_key());
     assert!(Agent::Claude.signs_in_by_link() && Agent::Codex.takes_api_key());
 }
@@ -703,9 +705,7 @@ async fn unsupported_ways_and_team_machines_for_gemini_and_grok() {
     let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
     cli.env.insert("HOME".into(), root.join("home").display().to_string());
     let e = start(&m, &cli, Agent::Gemini, None).await.unwrap_err();
-    assert_eq!(e.reason, reason::CLI_MISSING);
-    let e = start(&m, &cli, Agent::Antigravity, None).await.unwrap_err();
-    assert_eq!(e.reason, reason::CLI_MISSING);
+    assert_eq!(e.reason, reason::UNSUPPORTED);
     let e = save_api_key(&m, &cli, Agent::Grok, "xai-test-1234").await.unwrap_err();
     assert_eq!(e.reason, reason::UNSUPPORTED);
     // An owner machine saves the Gemini key with no CLI run.
@@ -801,13 +801,14 @@ async fn cursor_takes_no_key_here() {
 #[cfg(unix)]
 #[tokio::test]
 async fn cursor_sign_in_end_to_end_against_a_stub_cli() {
+    use std::os::unix::fs::PermissionsExt;
     let root = dir("cursor-e2e");
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let approve = root.join("approve");
     let seen = root.join("seen-env");
     let program = root.join("cursor-agent");
-    crate::test_exec::write_executable(
+    std::fs::write(
         &program,
         format!(
             "#!/bin/sh\n\
@@ -822,7 +823,9 @@ async fn cursor_sign_in_end_to_end_against_a_stub_cli() {
             seen = seen.display(),
             approve = approve.display()
         ),
-    );
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
     let m = Machine { root: root.clone(), home: home.clone() };
     let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
     cli.env.insert("HOME".into(), home.display().to_string());
@@ -1041,10 +1044,10 @@ fn github_status_json() {
 /// A stand-in CLI at `root/<name>`: `body` after `#!/bin/sh`.
 #[cfg(unix)]
 fn stub(root: &Path, name: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
     let program = root.join(name);
-    // Never through a write descriptor of this process: a sibling test's fork would hold it until
-    // its exec, and running the stub then fails with ETXTBSY (`test_exec`).
-    crate::test_exec::write_executable(&program, format!("#!/bin/sh\n{body}"));
+    std::fs::write(&program, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
     program
 }
 

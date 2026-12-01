@@ -75,22 +75,3 @@ fn live_and_host_filter_the_rows() {
     assert!(!RowFilter::new(false, None, own()).unwrap().narrows());
     assert!(live.narrows() && peer.narrows());
 }
-
-/// A listing that names its machines reads only their down ssh peers (lw#15416's class).
-#[test]
-fn named_machines_scopes_the_far_ssh_reads() {
-    let p = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    let set = |v: &[&str]| Some(v.iter().map(|s| (*s).to_owned()).collect());
-    assert_eq!(named_machines(&p(&["Box-1/*"]), None), set(&["box-1"]));
-    assert_eq!(named_machines(&p(&["box-1/a", "box-2/b*"]), None), set(&["box-1", "box-2"]));
-    // A bare pattern or a glob host can match any machine's row.
-    assert_eq!(named_machines(&p(&["box-1/*", "review-*"]), None), None);
-    assert_eq!(named_machines(&p(&["box-*/x"]), None), None);
-    assert_eq!(named_machines(&p(&["/x"]), None), None);
-    assert_eq!(named_machines(&[], None), None);
-    assert_eq!(named_machines(&[], Some("Box-1")), set(&["box-1"]));
-    assert_eq!(named_machines(&p(&["review-*"]), Some("box-1")), set(&["box-1"]));
-    // `--machine` and the patterns together: only the machines both name.
-    assert_eq!(named_machines(&p(&["box-1/*", "box-2/*"]), Some("box-2")), set(&["box-2"]));
-    assert_eq!(named_machines(&p(&["box-1/*"]), Some("box-2")), set(&[]));
-}

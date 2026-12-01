@@ -179,35 +179,16 @@ function projectGroups(state: ActivityState): ActivityGroup[] {
 export function selectedEvents(state: ActivityState): ActivityEvent[] {
   return state.selectedSessionID ? (state.eventsBySession[state.selectedSessionID] ?? []) : [];
 }
-/** The index of the first event with `seq >= seq` (`events.length` when none is). A session's events are
- * seq-ascending (the `events` reducer appends only seqs past the last, sorted), so this is a binary search:
- * O(log n) per scrub step, where `findIndex` walked the whole session (TanStack Virtual's
- * findNearestBinarySearch over measured offsets is the same move). */
-export function seqLowerBound(events: readonly ActivityEvent[], seq: number): number {
-  let low = 0;
-  let high = events.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (events[middle]!.seq < seq) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-/** The index of the event whose seq is `seq`, -1 when none is. */
-export function seqIndex(events: readonly ActivityEvent[], seq: number): number {
-  const index = seqLowerBound(events, seq);
-  return events[index]?.seq === seq ? index : -1;
-}
 export function currentEvent(state: ActivityState): ActivityEvent | undefined {
   const events = selectedEvents(state);
   if (state.scrubSeq === undefined) return events.at(-1);
-  return events[seqIndex(events, state.scrubSeq)] ?? events.at(-1);
+  return events.find((event) => event.seq === state.scrubSeq) ?? events.at(-1);
 }
 export function currentFrameEvent(state: ActivityState): ActivityEvent | undefined {
   const events = selectedEvents(state);
   const current = currentEvent(state);
   if (!current) return undefined;
-  const index = seqIndex(events, current.seq);
+  const index = events.findIndex((event) => event.seq === current.seq);
   return events
     .slice(0, index + 1)
     .reverse()
@@ -284,15 +265,21 @@ export function step(state: ActivityState, delta: number, framesOnly = false): A
   const current = currentEvent(state);
   if (!current) return state;
   let target: number;
-  // One binary search: the first event at or after the current seq, then exact, next and previous from it.
-  const at = seqLowerBound(events, current.seq);
-  if (events[at]?.seq === current.seq) {
-    target = at + delta;
+  const currentIndex = events.findIndex((event) => event.seq === current.seq);
+  if (currentIndex >= 0) {
+    target = currentIndex + delta;
   } else if (delta > 0) {
-    if (at >= events.length) return state;
-    target = at + delta - 1;
+    const next = events.findIndex((event) => event.seq > current.seq);
+    if (next < 0) return state;
+    target = next + delta - 1;
   } else {
-    const previous = at - 1;
+    let previous = -1;
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      if (events[index].seq < current.seq) {
+        previous = index;
+        break;
+      }
+    }
     if (previous < 0) return state;
     target = previous + delta + 1;
   }
@@ -414,9 +401,7 @@ export function reduceActivity(state: ActivityState, action: any): ActivityState
   if (action.type === "events") {
     const current = state.eventsBySession[action.session] ?? [];
     const nextSeq = current.at(-1)?.seq === undefined ? 0 : current.at(-1)!.seq + 1;
-    const additions = action.events
-      .filter((event: ActivityEvent) => event.seq >= nextSeq)
-      .sort((a: ActivityEvent, b: ActivityEvent) => a.seq - b.seq);
+    const additions = action.events.filter((event: ActivityEvent) => event.seq >= nextSeq);
     next = {
       ...state,
       eventsBySession: {
@@ -449,7 +434,7 @@ export function reduceActivity(state: ActivityState, action: any): ActivityState
     next = {
       ...state,
       scrubSeq:
-        action.seq === undefined || action.seq === events.at(-1)?.seq || seqIndex(events, action.seq) < 0
+        action.seq === undefined || action.seq === events.at(-1)?.seq || !events.some((e) => e.seq === action.seq)
           ? undefined
           : action.seq,
     };

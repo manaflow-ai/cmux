@@ -186,7 +186,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         let rowContent = row?.fitsTabRow(room: room) == true ? row : nil, rowTools = rowContent?.tabRowWidth(room: room) ?? 0, rowNeed = rowContent?.tabRowNeedWidth(room: room) ?? 0, tools = toolbarWidth(shown: shown, sharing: rowTools > 0)
         // The strip shows at every tab count (#34327); a chat alone in its pane hides its tab only with tabs.hideLoneChatTab on.
         stripView.isHidden = shown <= 0 || rowTools > 0 && rowContent?.tabRowTakesLoneTab == true && stripView.model.hidesLoneTab
-        let (slot, accessoryRoom) = TabRowAccessoryFit.fit(base: TabRowSlotFit.base(kept: shown <= 0 ? 0 : toolbar?.view.stripSlot(tools + rowNeed, in: bounds.width, of: stripView.model, recording: !held && hostsContent && paintHold.kept == nil && !(rowContent is LaunchImageTabRowStandIn), sharer: onTop && !isBandActive ? content as? PaneTabRowSharing : nil) ?? tools + rowNeed, own: tools + rowNeed, width: bounds.width, tabs: stripView.isHidden ? 0 : stripView.naturalWidth), // crowded tabs take back room kept for other tabs' buttons (TabRowSlotFit)
+        let (slot, accessoryRoom) = TabRowAccessoryFit.fit(base: shown <= 0 ? 0 : toolbar?.view.stripSlot(tools + rowNeed, in: bounds.width, of: stripView.model, recording: !held && hostsContent && paintHold.kept == nil, sharer: onTop && !isBandActive ? content as? PaneTabRowSharing : nil) ?? tools + rowNeed,
                                                            accessory: rowTools - rowNeed, width: bounds.width, tabs: stripView.isHidden ? 0 : stripView.naturalWidth) // the summary: only what the tabs leave at full width (#53314)
         if !isBandActive {
             stripView.frame = NSRect(x: 0, y: onTop ? 0 : bounds.height - shown, width: bounds.width - slot, height: shown)
@@ -308,7 +308,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
 
     var paneMotionHoldArea: PaneContentAreaView? { contentHost.holdArea(for: content, drawsInTabRow: tabRowSharer?.drawsInTabRow(room: bounds.width - toolbarWidth(shown: shownStripHeight, sharing: true)) == true) } // a key resize holds nothing of the pane, a band browser and a tab-row chat too: the area tells the hold to the producers in it; the stated exception (the Home, `PaneKeyResizeHeld`) is the area's to decide
     /// The page shown now that may share the tab row: in the content area, under a strip on top, not in a browser's band.
-    private var tabRowSharer: PaneTabRowSharing? { barPosition == .top && !isBandActive && !hidesStrip && shownStripHeight > 0 ? (hostsContent ? content as? PaneTabRowSharing : nil) ?? (launchImageView == nil ? nil : LaunchImageTabRowStandIn().sharer(paneSize: bounds.size, imageSize: launchImageSizes.last)) : nil } // a restored chat's whole-pane last frame lays the row out as its view will (`LaunchImageTabRowStandIn`)
+    private var tabRowSharer: PaneTabRowSharing? { barPosition == .top && !isBandActive && !hidesStrip && hostsContent && shownStripHeight > 0 ? content as? PaneTabRowSharing : nil }
 
     func paneFrameInWindowDidChange() {
         stripView.updateWindowControlsAvoidance()

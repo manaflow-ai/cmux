@@ -108,9 +108,7 @@ public final class NewTabPlacesKept {
         let id = ObjectIdentifier(object)
         if let kept = icons[id] { return kept.text }
         if icons.count >= Self.maximumIcons { icons.removeAll(keepingCapacity: true) }
-        // A nil answer is not kept: an icon still encoding off the main thread (`PNGDataURLCache`) answers nil
-        // first, and the next build after it lands asks again.
-        guard let text = make() else { return nil }
+        let text = make()
         icons[id] = (object, text)
         return text
     }

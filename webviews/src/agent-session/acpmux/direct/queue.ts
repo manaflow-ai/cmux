@@ -505,26 +505,6 @@ export function sentPromptShape(
   return { blocks, inline, fileDisplay, text, pasted };
 }
 
-/// What the bubble of a prompt this pane sent draws before acpmux's echo: its text, its pastes'
-/// ranges, its placed parts, its images and the chips a Retry sends again. Every row drawn for a
-/// prompt on its way (the client's own send, a new chat's held prompt while its agent starts, a
-/// prompt queued offline or behind a starting chat) is this, so its first frame is the bubble the
-/// echo then draws: nothing in it pops in or lays out again (#66280: a held row of the text alone
-/// drew a paste only seconds later).
-export function sentRowContent(
-  input: string,
-  attachments: ComposerAttachment[],
-  options: Parameters<typeof promptBlocks>[2] = { dropped: () => false },
-): Pick<AcpmuxRow, "text" | "pasted" | "inlineParts" | "images" | "retryAttachments"> {
-  const { inline, text, pasted } = sentPromptShape(input, attachments, options);
-  return {
-    text,
-    ...(pasted.length ? { pasted } : {}),
-    ...(inline ? { inlineParts: inline.parts } : {}),
-    ...(attachments.length ? { images: attachedImages(attachments), retryAttachments: attachments } : {}),
-  };
-}
-
 export function settleOptimisticPrompt(
   rows: Map<string, AcpmuxRow>,
   promptRows: Map<string, string>,

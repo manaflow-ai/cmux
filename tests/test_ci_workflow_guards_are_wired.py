@@ -47,7 +47,6 @@ INVOKED_PATH = re.compile(r"(?:\./)?(tests(?:_v2)?/[A-Za-z0-9_.-]+\.(?:py|sh))")
 
 # A manifest can also run scripts/ci/tests/test_*.py, a different file from tests/test_*.py.
 MANIFEST_TEST = re.compile(r"^\s*(?:(?:python3|bash)(?:\s+-[A-Za-z]+)*\s+)?(?:\./)?(tests(?:_v2)?/[\w.-]+\.(?:py|sh))(?:\s|$)")
-STEP_SCRIPT = re.compile(r"(?<![\w/.-])(scripts/ci/[\w./-]+\.sh)\b")
 POOL_MANIFEST = re.compile(r"scripts/ci/run-checks-concurrently\.sh --start[^\n]*?<\s*(scripts/ci/[\w.-]+\.txt)")
 
 
@@ -55,9 +54,6 @@ POOL_MANIFEST = re.compile(r"scripts/ci/run-checks-concurrently\.sh --start[^\n]
 # an allowlist that can be appended to without argument is the failure mode
 # this test exists to prevent.
 UNWIRED: set[str] = {
-    # Red at the tip on runner-label reads (goal linux-pickers-gone, the runner-label helper's work): wiring it now
-    # adds a red step. Exit: wire it into ci-guards.yml once tests/test_ci_linux_runs_on_no_variable.py passes.
-    "tests/test_ci_linux_runs_on_no_variable.py",
     # A shell test the registry does not take (it lists .py tests). Exit: wire it into ci-guards.yml or a nightly step.
     "tests/test_ci_nightly_warm_checkout_mirror.sh",
     # Red on feat-cmux-next at 2026-11-23 when #49253 wired the other guards: shard picks now carry an empty entry for
@@ -371,15 +367,8 @@ def invoked_by_workflows() -> set[str]:
     commands = [line.split("#", 1)[0] for line in text.splitlines()]
     executable = "\n".join(commands).replace("\\\n", " ")
     invoked = set(INVOKED_PATH.findall(executable))
-    # A step's script can start the pool (cmux-next.yml runs scripts/ci/cmux-next-steps/start-slow-checks.sh,
-    # which feeds scripts/ci/cmux-next-slow-checks.txt): read each script a workflow runs for a pool start too.
-    pool_text = executable
-    for script in sorted(set(STEP_SCRIPT.findall(executable))):
-        if (ROOT / script).is_file():
-            body = (ROOT / script).read_text(encoding="utf-8", errors="ignore")
-            pool_text += "\n" + "\n".join(line.split("#", 1)[0] for line in body.splitlines()).replace("\\\n", " ")
     # Follow each background runner's manifest, including continued shell commands.
-    for manifest in POOL_MANIFEST.findall(pool_text):
+    for manifest in POOL_MANIFEST.findall(executable):
         for line in (ROOT / manifest).read_text().splitlines():
             if match := MANIFEST_TEST.match(line):
                 invoked.add(match[1])

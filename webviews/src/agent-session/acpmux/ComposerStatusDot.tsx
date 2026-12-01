@@ -14,8 +14,7 @@
 // it never blocks a send. design/composer-status-dot.md.
 import { useCallback, useEffect, useId, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { experimentArm } from "../../experiments/experiment";
-import { StatusCard } from "./composerStatusCard";
-import { HOVER_INTENT, HoverBridge, KeyHint, focusAfterEscape, tooltipsWarm } from "./composerStatusHover";
+import { HOVER_INTENT, HoverBridge, StatusCard, focusAfterEscape, tooltipsWarm, KeyHint } from "./composerStatusCard";
 import { composerFooterFacts } from "./composerFooterFacts.experiment";
 import { composerMachineAtRest } from "./composerMachineAtRest.experiment";
 import {
@@ -23,7 +22,6 @@ import {
   dedupe,
   folderTail,
   hostRecoveryItem,
-  lightsDot,
   nextWake,
   readComposerStatus,
   sendsHeldItem,
@@ -42,16 +40,13 @@ import { relativeTime } from "./conversation/relativeTime";
 import { waitedText } from "./hostErrorModel";
 import { useT, usePaneLanguage, type StringKey, type StringValues, type Translate } from "./i18n";
 import { Icon } from "./icons/Icon";
-import { MachineLinkStatus } from "./MachineLinkStatus";
-import { useLinkRedial } from "./useLinkRedial";
+import type { PeerLinkDetail } from "./linkState";
+import { MachineLinkStatus, useLinkRedial } from "./MachineLinkStatus";
 import { peekPin, peekPinOpen, type PeekPinEvent, type PeekPinState } from "./peekPin";
 import type { PeerLink } from "./peerLink";
 import { useNow } from "./subagents/subagentGroupModel";
-import { focusRingShown } from "../../ui/focusModality";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
-import { statusDotMounts, type StatusSnapshot } from "./composerStatusDotModel";
-import "../../ui/srOnly.css";
 import "./composerStatusDot.css";
 
 /// A focus move inside the footer never scrolls the pane.
@@ -64,6 +59,29 @@ export type MachineAtRestArm = "off" | "on";
 
 /// The gallery's alternates (not shipped): a count of items on the dot, or a warning glyph.
 export type DotLook = "dot" | "count" | "glyph";
+
+/// What the composer passes: the chat's snapshot pieces the dot reads.
+type StatusSnapshot = {
+  summary?: { peer?: string; composerStatus?: unknown } | undefined;
+  peerLinks?: Record<string, PeerLinkDetail> | undefined;
+};
+
+/// Whether the chat gets the dot: every chat but a remote one from an older acpmux, which says
+/// neither `composerStatus` nor a link `status` (MachineLinkStatus keeps that one's row).
+export function statusDotMounts(snapshot: StatusSnapshot): boolean {
+  const peer = snapshot.summary?.peer;
+  if (!peer) return true;
+  return readComposerStatus(snapshot.summary?.composerStatus) !== undefined || !!snapshot.peerLinks?.[peer]?.status;
+}
+
+/// Whether the dot says the chat's queue is paused (acpmux's `queuePaused` item, with its Resume):
+/// then the queue's own paused note stays out (ComposerQueue `pauseSaid`). An older acpmux sends no
+/// item and a remote chat from one gets no dot: the note says it as before.
+export function dotSaysQueuePaused(snapshot: StatusSnapshot): boolean {
+  if (!statusDotMounts(snapshot)) return false;
+  const items = readComposerStatus(snapshot.summary?.composerStatus)?.items ?? [];
+  return items.some((item) => item.kind === "queuePaused" && statusWordsKey(item) !== undefined);
+}
 
 /// The composer footer's status slot (Composer.tsx `chips`): the dot with the session's items, its
 /// machine link's item, and the pane's own (its connection to acpmux, a held send), or an older
@@ -142,7 +160,7 @@ const COUNTERS = [
 const STRIP_KINDS = ["machine", "folder", "branch", "context", "turn"] as const;
 
 /// An item's words, or undefined for a key this build does not know (never the raw key).
-function itemWords(item: StatusItem, t: Translate, lang: string): string | undefined {
+export function itemWords(item: StatusItem, t: Translate, lang: string): string | undefined {
   const key = statusWordsKey(item);
   if (!key) return undefined;
   const values: StringValues = {};
@@ -310,9 +328,7 @@ export function ComposerStatusDot({
   const now = open && fixedNow === undefined ? Math.max(clock, ticking) : clock;
 
   const visible = dedupe(shown(all, clock));
-  // A provider's rate limit or capacity neither shows nor tints the dot (`lightsDot`); the card
-  // still lists it when something else shows the dot.
-  const worst = worstLevel(visible.filter(lightsDot));
+  const worst = worstLevel(visible);
   const factsOn = arm !== "off" && facts.length > 0;
   const counters = arm === "pulse" || arm === "strip" ? facts : [];
   // The machine a chat on another machine runs on, when acpmux marks it worth its name at rest and the
@@ -321,18 +337,14 @@ export function ComposerStatusDot({
     machineAtRest === "on" && arm !== "strip"
       ? facts.find((fact) => fact.kind === "machine" && fact.atRest && fact.text)?.text
       : undefined;
-  // A link that is up is no news: alone it shows no dot and the card no "Connected to <machine>" row
-  // (Leo, 2026-11-30, on that card: "anyways this is weird to show"). It still tints a dot something else shows.
-  const shows = worst !== undefined || factsOn || restingMachine !== undefined;
+  const shows = worst !== undefined || connectedTo !== undefined || factsOn || restingMachine !== undefined;
   const tone = worst ?? (connectedTo !== undefined ? "connected" : "resting");
-  const first = visible.find(lightsDot) ?? visible[0];
+  const first = visible[0];
   const firstWords = first ? itemWords(first, t, lang) : undefined;
   const label = firstWords ?? t("composerStatus.details");
   const problem = visible.find((item) => item.level === "problem");
   const announce = problem ? itemWords(problem, t, lang) : undefined;
-  // The machine's name at rest (an opt-in switch) opens a card that names the link; nothing else does.
-  const linkRow = visible.length === 0 && connectedTo !== undefined && restingMachine !== undefined;
-  const statusRows = visible.length > 0 || linkRow;
+  const statusRows = visible.length > 0 || connectedTo !== undefined;
   const sessionRows = factsOn ? facts.flatMap((fact) => (factValue(fact, turn ? now : clock, lang) ? [fact] : [])) : [];
 
   // With nothing left to say, the card goes.
@@ -441,7 +453,7 @@ export function ComposerStatusDot({
         onPointerLeave={leaveDot}
         onClick={press}
         onFocus={(event) => {
-          if (focusRingShown(event.currentTarget)) driver.dispatch("focusVisible");
+          if (event.currentTarget.matches(":focus-visible")) driver.dispatch("focusVisible");
         }}
         onBlur={(event) => {
           const next = event.relatedTarget instanceof Node ? event.relatedTarget : null;
@@ -484,10 +496,7 @@ export function ComposerStatusDot({
           ))
         : null}
       {arm === "strip" && stripText ? <span className="acpmux-composer-status-strip">{stripText}</span> : null}
-      {/* The pane does not load ui.css's .ui-sr-only: the class here is its own (composerStatusDot.css).
-          With ui-sr-only these words drew in the footer beside the effort chip (Leo, 2026-11-29:
-          "don't show this"). */}
-      <span className="acpmux-composer-status-announce" aria-live="polite">
+      <span className="ui-sr-only" aria-live="polite">
         {announce ?? ""}
       </span>
       <StatusCard
@@ -506,7 +515,7 @@ export function ComposerStatusDot({
           ) : null}
           {statusRows ? (
             <ul className="acpmux-status-list">
-              {linkRow ? (
+              {visible.length === 0 && connectedTo !== undefined ? (
                 <li className="acpmux-status-row" data-tone="connected">
                   <span className="acpmux-status-row-dot" aria-hidden="true" />
                   <span className="acpmux-status-row-words">

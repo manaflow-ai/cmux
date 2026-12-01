@@ -49,24 +49,24 @@ struct CloudApprovalsPrepareTests {
         #expect(await starts.read() == 0)
     }
 
-    /// A start's early read beside its connect keeps its busy answer: the read after the connect (cmux's start used to ask
-    /// again, a second 1 to 3 s provider exec) reads nothing and starts unkeyed.
-    @Test func anEarlyBusyReadIsNotAskedAgainAfterTheConnect() async {
+    /// A start's early read beside its connect (`cacheBusy: false`) keeps no busy answer: the read after the connect asks
+    /// again and keys a daemon that went idle meanwhile, where a kept answer would start the chat unkeyed for a minute.
+    @Test func anEarlyBusyReadIsAskedAgainAfterTheConnect() async {
         let machine = "cloud-approvals-early-\(UUID().uuidString)"
         let starts = Counter(), reads = Counter()
         let early = await RemoteApprovalPreparations.shared.prepare(
             machine: machine, daemonSaidSafe: false, held: false,
             idle: { await reads.increment(); return false },
-            restart: { await starts.increment(); return true })
+            restart: { await starts.increment(); return true }, cacheBusy: false)
         let after = await RemoteApprovalPreparations.shared.prepare(
             machine: machine, daemonSaidSafe: false, held: false,
             idle: { await reads.increment(); return true },
             restart: { await starts.increment(); return true })
 
         #expect(!early)
-        #expect(!after)
-        #expect(await reads.read() == 1)
-        #expect(await starts.read() == 0)
+        #expect(after)
+        #expect(await reads.read() == 2)
+        #expect(await starts.read() == 1)
     }
 
     /// The kept answer (the default): a second start within the minute reads nothing and starts unkeyed.
@@ -228,8 +228,8 @@ struct CloudApprovalsPrepareTests {
         #expect(await later.read() == 0)
     }
 
-    /// The early prep's answer stands, its no too (the status is read once per start); only no early prep runs the later one beside the body.
-    @MainActor @Test(arguments: [true, false]) func theEarlyPrepsAnswerStands(earlyAnswer: Bool) async throws {
+    /// The early prep's yes stands; its no (or no early prep) runs the later one beside the body.
+    @MainActor @Test(arguments: [true, false]) func theLaterPrepRunsOnlyWhenTheEarlyOneSaidNo(earlyAnswer: Bool) async throws {
         let later = Counter(), order = Counter()
         let value = try await RemoteApprovalPreparations.owned(early: true, connect: { await Task.yield() }, prepare: { early in
             if early { await order.increment(); return earlyAnswer }
@@ -237,7 +237,7 @@ struct CloudApprovalsPrepareTests {
         }) { 7 }
         #expect(value == 7)
         #expect(await order.read() == 1)
-        #expect(await later.read() == 0)
+        #expect(await later.read() == (earlyAnswer ? 0 : 1))
         let none = Counter()
         _ = try await RemoteApprovalPreparations.owned(early: false, connect: {}, prepare: { early in #expect(!early); await none.increment(); return true }) { 0 }
         #expect(await none.read() == 1)

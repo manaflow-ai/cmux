@@ -1,6 +1,5 @@
 import AppKit
 @testable import CmuxNextBrowser
-import CmuxNextCompat
 import Foundation
 import Testing
 
@@ -140,7 +139,7 @@ import Testing
         defer { rig.close() }
         let tab = try rig.attachedTab()
         var done = false
-        let trim = CEFHiddenPageTrim(hostPressure: { .normal }, hiddenPages: { [tab, tab, tab] }) { await CEFHiddenPageTrim.notice($0) }
+        let trim = CEFHiddenPageTrim(hiddenPages: { [tab, tab, tab] }) { await CEFHiddenPageTrim.notice($0) }
         Task { await trim.trim(); done = true }
         var answered: Int32?
         await rig.until {
@@ -163,40 +162,13 @@ import Testing
         defer { rig.close() }
         let tab = try rig.attachedTab()
         var tries = 0
-        let trim = CEFHiddenPageTrim(hostPressure: { .normal }, hiddenPages: { [tab, tab, tab] }) { _ in
+        let trim = CEFHiddenPageTrim(hiddenPages: { [tab, tab, tab] }) { _ in
             tries += 1
             return tries == 2
         }
         await trim.trim()
         #expect(tries == 2, "the first page failed, the second took it, the third was not asked")
         #expect(trim.notices == 1)
-    }
-
-    /// Hang dc1c456234 (cosmic-gray 2026-11-29, 2.8 s and 8.1 s, both under the kernel's pressure warning with 16-17
-    /// GB swapped): the simulated purge ran on a swapping host. Under host pressure the round sends nothing.
-    @Test func aRoundUnderHostMemoryPressureSendsNoNotice() async throws {
-        let rig = try Rig()
-        defer { rig.close() }
-        let tab = try rig.attachedTab()
-        for level in [MemoryPressureLevel.warning, .critical] {
-            let trim = CEFHiddenPageTrim(hostPressure: { level }, hiddenPages: { [tab] }) { await CEFHiddenPageTrim.notice($0) }
-            await trim.trim()
-            #expect(trim.notices == 0)
-            #expect(trim.skippedUnderPressure == 1)
-        }
-        #expect(Recorder.sent(["Memory.simulatePressureNotification"]).isEmpty, "no purge under host pressure")
-    }
-
-    /// A round that held the main thread past ``CEFHiddenPageTrim/slowRound`` doubles the gap to the next one, up to
-    /// ``CEFHiddenPageTrim/longestGap``; a fast one keeps it.
-    @Test func aSlowRoundWidensTheGapToTheNext() async {
-        let trim = CEFHiddenPageTrim(hostPressure: { .normal }, hiddenPages: { [] }) { _ in true }
-        #expect(trim.gap == CEFHiddenPageTrim.minimumGap)
-        let start = ContinuousClock.now
-        #expect(CEFHiddenPageTrim.gap(after: .seconds(3), previous: .seconds(60)) == .seconds(120))
-        #expect(CEFHiddenPageTrim.gap(after: .milliseconds(20), previous: .seconds(120)) == .seconds(120))
-        #expect(CEFHiddenPageTrim.gap(after: .seconds(8), previous: .seconds(1500)) == CEFHiddenPageTrim.longestGap)
-        #expect(CEFHiddenPageTrim.nextDelay(since: start, now: start + .seconds(20), gap: .seconds(120)) == .seconds(100))
     }
 
     /// No timeout bounds the shim call: Chromium dispatches every DevTools message on the main thread, and a method

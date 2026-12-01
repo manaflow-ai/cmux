@@ -747,7 +747,7 @@ fn put_message_meta(provenance: &mut Value, taken: &Value) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod message_meta_tests {
     use super::{MESSAGE_META, marked, recorded};
     use serde_json::json;
@@ -1264,14 +1264,14 @@ pub fn sender_record_with_auth(
     record
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "prompt_provenance_sender_tests.rs"]
 mod sender_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "prompt_provenance_trigger_tests.rs"]
 mod trigger_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "prompt_provenance_notice_tests.rs"]
 mod notice_tests;

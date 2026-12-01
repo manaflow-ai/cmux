@@ -141,8 +141,9 @@ final class ControlSnapshotPublisher {
     /// topology publish or moves only the published sequences.
     private func observeSequences() {
         guard !isStopped else { return }
-        withObservationTracking { // one value per store (`sequenceFacts`), not its sequence, load and identity
-            for daemon in services.machines.daemons { _ = daemon.store.sequenceFacts }
+        withObservationTracking {
+            var probe = ControlTopology()
+            Self.applySequences(to: &probe, services)
         } onChange: { [weak self] in
             Task { @MainActor in self?.sequencesChanged() }
         }

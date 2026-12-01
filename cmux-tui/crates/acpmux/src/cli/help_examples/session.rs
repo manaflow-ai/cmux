@@ -298,30 +298,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
-        "session undelete",
-        &[(
-            "Bring back a chat deleted with --purge in the last 7 days",
-            "acpmux session undelete api-review",
-        )],
-    ),
-    (
-        "session deleted",
-        &[
-            (
-                "List the deleted chats that can still come back, and until when",
-                "acpmux session deleted",
-            ),
-            ("The same list as JSON", "acpmux --json session deleted"),
-        ],
-    ),
-    (
-        "session last-message",
-        &[
-            ("Print coord's last agent reply", "acpmux session last-message coord"),
-            ("Print its last three replies, newest last", "acpmux session last-message coord -n 3"),
-        ],
-    ),
-    (
         "session tail",
         &[
             ("Print coord's last 50 raw events", "acpmux session tail coord"),

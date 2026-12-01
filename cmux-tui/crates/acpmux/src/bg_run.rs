@@ -5,12 +5,6 @@
 //! that must outlive a hibernated agent runs here instead: the daemon starts this runner in a
 //! session of its own, never under the harness, and it outlives the harness and the daemon.
 //!
-//! Where it runs: a daemon that can reach its build's `__bg-supervisor` starts the task there
-//! (`bg_supervisor.rs`): one process and one event loop for every task of that build, so a task
-//! costs no process of its own. `__bg-run` is the fallback (no socket, `ACPMUX_BG_SUPERVISOR=0`,
-//! an older daemon) and runs the same engine for its one task. Everything below holds for both;
-//! "the runner" is whichever holds the task.
-//!
 //! The runner reads its [`Spec`] as one JSON line on stdin. Before the task starts it holds
 //! `<id>.lock` (the lock, not a pid, says it runs), opens its stop FIFO `<id>.ctl` and creates the
 //! task's first output segment. Then it starts `bash -c COMMAND` (`/bin/sh` where there is no
@@ -60,31 +54,41 @@ pub const SEGMENT: u64 = 4 << 20;
 pub const TASK_MARK: &str = "ACPMUX_BG_TASK";
 /// From SIGTERM to SIGKILL on a stop.
 pub const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
-/// Whether child `pid` exited, without reaping it (its pid keeps the group id the task's);
-/// `Err` when it cannot be waited for.
+/// How often a stop's grace looks whether the task already ended.
 #[cfg(unix)]
-pub(crate) fn leader_state(pid: u32) -> Result<bool, ()> {
+const GRACE_LOOK: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Sleeps until `ended` holds or `grace` passes, looking every [`GRACE_LOOK`]; whether it ended.
+#[cfg(unix)]
+fn ended_within(grace: std::time::Duration, mut ended: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + grace;
     loop {
-        // SAFETY: waitid into a zeroed siginfo this function owns; WNOWAIT leaves the child
-        // unreaped.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let r = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
-            )
-        };
-        if r != 0 {
-            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-                continue;
-            }
-            return Err(());
+        if ended() {
+            return true;
         }
-        // SAFETY: si_pid is set by waitid when a child changed state, else left zero.
-        return Ok(unsafe { info.si_pid() } != 0);
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep(GRACE_LOOK.min(deadline - now));
     }
+}
+
+/// Whether child `pid` exited, without reaping it (its pid keeps the group id the task's).
+#[cfg(unix)]
+fn leader_exited(pid: u32) -> bool {
+    // SAFETY: waitid into a zeroed siginfo this function owns; WNOWAIT leaves the child unreaped.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let r = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+        )
+    };
+    // SAFETY: si_pid is set by waitid when a child changed state, else left zero.
+    r == 0 && unsafe { info.si_pid() } != 0
 }
 
 /// What the daemon hands the runner.
@@ -124,10 +128,6 @@ pub struct Spec {
     /// `bg_hook.rs`): the process registry lists the task under that call (`hub/bg_registry.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
-    /// The task's shell waits for the daemon's `go` before it runs the command
-    /// (`bg_supervisor.rs`): the daemon places its pid in its scope first.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub gate: bool,
 }
 
 /// `<id>.json`, written whole (to a temporary file, then renamed) each time it changes.
@@ -184,7 +184,7 @@ pub fn ctl_path(dir: &Path, id: &str) -> PathBuf {
 pub fn notified_path(dir: &Path, id: &str) -> PathBuf {
     file(dir, id, "notified")
 }
-pub(crate) fn segment_path(dir: &Path, id: &str, start: u64) -> PathBuf {
+fn segment_path(dir: &Path, id: &str, start: u64) -> PathBuf {
     file(dir, id, &format!("out.{start}"))
 }
 
@@ -430,7 +430,7 @@ pub fn outcome(view: &serde_json::Value) -> (String, &'static str) {
 }
 
 /// The longest stop line a runner reads; a longer one is dropped, never kept growing.
-pub(crate) const STOP_LINE_MAX: usize = 128;
+const STOP_LINE_MAX: usize = 128;
 
 /// Asks the task's runner to stop it, for the folder's `generation` (a runner of another
 /// generation ignores it); false when no runner holds its FIFO (the task ended).
@@ -458,11 +458,339 @@ pub fn request_stop(_dir: &Path, _id: &str, _generation: &str) -> bool {
     false
 }
 
-/// The runner process: one task, on the same loop as the supervisor's (`bg_supervisor.rs`);
-/// never returns while the task runs.
+/// The runner process: never returns while the task runs.
 #[cfg(unix)]
 pub fn main() -> anyhow::Result<()> {
-    crate::bg_supervisor::run_one()
+    use std::io::{BufRead, Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::sync::{Arc, Mutex};
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    let spec: Spec = serde_json::from_str(&line)?;
+    // SAFETY: plain signal-mask calls before any thread starts; the signal thread takes them.
+    let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::sigemptyset(&mut set);
+        for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaddset(&mut set, s);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+    }
+    // A closed pipe is an error to see, never a death (the task gets SIGPIPE back, `setup`).
+    // SIGCHLD at its default, whatever the runner inherited: an ignored SIGCHLD would reap the
+    // leader by itself and free its group id while this runner still signals it.
+    // SAFETY: setting signal dispositions before any thread starts.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        libc::signal(libc::SIGCHLD, libc::SIG_DFL);
+    }
+    let (dir, id) = (spec.dir.clone(), spec.id.clone());
+    let mark = format!("{}-{}", std::process::id(), crate::store::now_ms());
+    // `signal` to every process of the task's tree outside its group: what still runs under this
+    // runner and what carries its mark (a process whose parent exited).
+    let signal_tree = {
+        let mark = mark.clone();
+        move |signal: libc::c_int| {
+            use crate::agent_host::tree;
+            let mut procs = tree::descendants(&[std::process::id()]);
+            for p in tree::marked(TASK_MARK, &mark) {
+                if !procs.contains(&p) {
+                    procs.push(p);
+                }
+            }
+            tree::signal_still_running(&procs, signal);
+        }
+    };
+    /// The task's pid once it runs, whether it was reaped (from then on its group id may be
+    /// another's), and its record: one lock, so a stop never interleaves with the start, the
+    /// reap or a record write.
+    struct Task {
+        pid: Option<u32>,
+        reaped: bool,
+        stopping: bool,
+        record: Record,
+    }
+    let task = Arc::new(Mutex::new(Task {
+        pid: None,
+        reaped: false,
+        stopping: false,
+        record: Record::default(),
+    }));
+    // What a stop that SIGKILLed the group sends when the pipe still has not ended.
+    // Made before any stop can run, so a stop never finds it missing.
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let give_up = Arc::new(Mutex::new(Some(done_tx.clone())));
+    // Set once a stop sent its SIGKILL: the reap waits for it, so the group id stays the task's
+    // until then.
+    let killed = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    // Set once the task's output pipe ended (every holder of it is gone).
+    let pipe_ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Whether no process carrying the task's mark still runs. Not `tree::descendants` of this
+    // runner: it lists by running `ps`, a child of this runner, so it is never empty. The
+    // leader itself stays, unreaped, until the reap: it is not a running process. A process
+    // that dropped the mark from its environment still gets the SIGKILL that follows.
+    let signal_tree_empty = {
+        let mark = mark.clone();
+        move |leader: u32| {
+            crate::agent_host::tree::marked(TASK_MARK, &mark).iter().all(|p| p.pid == leader)
+        }
+    };
+    let stop = {
+        let (task, dir, give_up, killed) =
+            (task.clone(), dir.clone(), give_up.clone(), killed.clone());
+        let signal_tree = signal_tree.clone();
+        let signal_tree_empty = signal_tree_empty.clone();
+        let pipe_ended = pipe_ended.clone();
+        let held_id = id.clone();
+        move || {
+            let mut held = task.lock().unwrap_or_else(|e| e.into_inner());
+            // Not started yet: nothing to stop, and nothing of the start stays.
+            let Some(pid) = held.pid else {
+                let _ = crate::home_fs::remove_file(ctl_path(&dir, &held_id));
+                let _ = crate::home_fs::remove_file(segment_path(&dir, &held_id, 0));
+                // crash-allow: the runner is its own process; a stop before the task starts ends it with nothing to keep
+                std::process::exit(1)
+            };
+            // Ended (or its group unknown): a stop changes nothing, its record included.
+            if held.reaped || std::mem::replace(&mut held.stopping, true) {
+                return;
+            }
+            held.record.stopped = true;
+            let _ = write_record(&dir, &held.record);
+            drop(held);
+            let (task, give_up, killed) = (task.clone(), give_up.clone(), killed.clone());
+            let signal_tree = signal_tree.clone();
+            let signal_tree_empty = signal_tree_empty.clone();
+            let pipe_ended = pipe_ended.clone();
+            std::thread::spawn(move || {
+                let sent = || {
+                    *killed.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    killed.1.notify_all();
+                };
+                for signal in [libc::SIGTERM, libc::SIGKILL] {
+                    let held = task.lock().unwrap_or_else(|e| e.into_inner());
+                    if held.reaped {
+                        break;
+                    }
+                    // SAFETY: the leader is unreaped (checked under the lock, and the reap waits
+                    // for the SIGKILL below), so the group is the task's.
+                    unsafe { libc::killpg(pid as i32, signal) };
+                    drop(held);
+                    // And what left the group (pid and start time checked, so after the reap too).
+                    signal_tree(signal);
+                    if signal == libc::SIGKILL {
+                        sent();
+                        // The pipe already ended: nothing is left for the grace to wait for.
+                        if pipe_ended.load(std::sync::atomic::Ordering::SeqCst) {
+                            break;
+                        }
+                        std::thread::sleep(GRACE);
+                    } else {
+                        // Up to the grace, and no longer than the task takes to end: once the
+                        // leader exited, the pipe ended and nothing of its tree still runs,
+                        // SIGKILL goes at once (to anything that left the group and the pipe
+                        // too). A stop took the whole 5 s grace for a task that ended on its
+                        // SIGTERM in milliseconds: bg_stop answered in 5.5 s at p50.
+                        ended_within(GRACE, || {
+                            pipe_ended.load(std::sync::atomic::Ordering::SeqCst)
+                                && leader_exited(pid)
+                                && signal_tree_empty(pid)
+                        });
+                    }
+                }
+                // Every way out lets the reap go on, and ends the wait for a pipe a process
+                // outside the group (or one this runner cannot signal) still holds.
+                sent();
+                if let Some(done) = give_up.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                    let _ = done.send(());
+                }
+            });
+        }
+    };
+    {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            loop {
+                let mut sig = 0;
+                // SAFETY: waits for a signal of the set every thread blocks.
+                if unsafe { libc::sigwait(&set, &mut sig) } == 0 && sig != libc::SIGHUP {
+                    stop();
+                }
+            }
+        });
+    }
+    let lock = crate::home_fs::create_file(lock_path(&dir, &id))?;
+    // SAFETY: flock on a descriptor this process owns (close-on-exec: the task never holds it).
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        anyhow::bail!("task {id} already runs");
+    }
+    let ctl = ctl_path(&dir, &id);
+    // A start that fails leaves nothing behind but the lock it held.
+    let undo = || {
+        let _ = crate::home_fs::remove_file(&ctl);
+        let _ = crate::home_fs::remove_file(segment_path(&dir, &id, 0));
+    };
+    let setup = || -> anyhow::Result<_> {
+        let _ = crate::home_fs::remove_file(&ctl);
+        let c = std::ffi::CString::new(ctl.as_os_str().as_encoded_bytes())?;
+        // SAFETY: mkfifo on a path this function owns.
+        if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        // Read and write: the FIFO never reads as closed, and a stop's open finds a reader.
+        let control = crate::home_fs::OpenOptions::new().read(true).write(true).open(&ctl)?;
+        let spool = Spool::create_with_retention(&dir, &id, spec.segment, spec.retain_all)?;
+        let (reader, writer) = std::io::pipe()?;
+        let shell = ["/bin/bash", "/bin/sh"].into_iter().find(|s| Path::new(s).exists());
+        let mut cmd = std::process::Command::new(shell.unwrap_or("/bin/sh"));
+        // Exactly the env the daemon built (the agent's), never this runner's own on top of it,
+        // plus the task's mark.
+        cmd.arg("-c").arg(&spec.command).current_dir(&spec.cwd).env_clear().envs(&spec.env);
+        cmd.env(TASK_MARK, &mark);
+        cmd.stdin(std::process::Stdio::null()).stdout(writer.try_clone()?).stderr(writer);
+        // SAFETY: setsid, signal and sigprocmask are async-signal-safe. The task leads its own
+        // session and group, with SIGPIPE back to its default and no signal blocked.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+                let empty: libc::sigset_t = std::mem::zeroed();
+                libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
+                Ok(())
+            });
+        }
+        let mut held = task.lock().unwrap_or_else(|e| e.into_inner());
+        let child = cmd.spawn()?;
+        let pid = child.id();
+        held.pid = Some(pid);
+        held.record = Record {
+            id: id.clone(),
+            session_id: spec.session_id.clone(),
+            command: spec.command.clone(),
+            cwd: spec.cwd.to_string_lossy().into_owned(),
+            pid,
+            started_at: crate::store::now_ms(),
+            generation: spec.generation.clone(),
+            description: spec.description.clone(),
+            notify: spec.notify,
+            result_line: spec.result_line,
+            subagent: spec.subagent.clone(),
+            tool_call_id: spec.tool_call_id.clone(),
+            ..Record::default()
+        };
+        // A closed answer pipe is an error here, never a SIGPIPE (ignored since the start).
+        let answered = write_record(&dir, &held.record).and_then(|()| {
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{}", serde_json::json!({"pid": pid}))?;
+            out.flush()
+        });
+        Ok((control, spool, reader, child, answered))
+    };
+    let (mut control, mut spool, mut reader, mut child, answered) = match setup() {
+        Ok(started) => started,
+        Err(e) => {
+            undo();
+            return Err(e);
+        }
+    };
+    // Unrecorded or unanswered, the task is stopped: nothing could find it.
+    if answered.is_err() {
+        stop();
+    }
+    let own = spec.generation.clone();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 256];
+        let mut line: Vec<u8> = Vec::new();
+        loop {
+            let n = match control.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            for &b in buf.get(..n).unwrap_or_default() {
+                if b != b'\n' {
+                    // Bounded: an overlong line is dropped whole.
+                    if line.len() <= STOP_LINE_MAX {
+                        line.push(b);
+                    }
+                    continue;
+                }
+                // Only a stop for this runner's own folder generation stops it.
+                if !own.is_empty() && line == own.as_bytes() {
+                    stop();
+                }
+                line.clear();
+            }
+        }
+    });
+    {
+        let (task, dir, pipe_ended) = (task.clone(), dir.clone(), pipe_ended.clone());
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 64 << 10];
+            let mut failed = false;
+            loop {
+                let n = match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
+                // A spool that fails is said in the record; the pipe is still read, so the
+                // task never blocks on it.
+                if !failed && let Err(e) = spool.write(buf.get(..n).unwrap_or_default()) {
+                    failed = true;
+                    let mut held = task.lock().unwrap_or_else(|e| e.into_inner());
+                    held.record.output_error = Some(e.to_string());
+                    let _ = write_record(&dir, &held.record);
+                }
+            }
+            pipe_ended.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = done_tx.send(());
+        });
+    }
+    let pid = child.id();
+    // The leader's exit, learned without reaping it: until the reap its pid keeps the group id
+    // the task's, so a stop still reaches what it left behind.
+    // SAFETY: waitid into a zeroed siginfo this function owns; WNOWAIT leaves the leader unreaped.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    while unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) } != 0 {
+        if std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            // The leader cannot be waited for, so its group id is not known to be the task's:
+            // nothing signals it from here on.
+            task.lock().unwrap_or_else(|e| e.into_inner()).reaped = true;
+            break;
+        }
+    }
+    // Then every byte: the pipe's EOF, when the last process holding it (a child the leader left)
+    // is gone, or a stop's end (its SIGKILL and grace) when one left the group and holds it.
+    let _ = done_rx.recv();
+    {
+        let mut held = task.lock().unwrap_or_else(|e| e.into_inner());
+        // A stop that began finishes first: its SIGKILL reaches what ignored SIGTERM.
+        if held.stopping {
+            drop(held);
+            let mut sent = killed.0.lock().unwrap_or_else(|e| e.into_inner());
+            while !*sent {
+                sent = killed.1.wait(sent).unwrap_or_else(|e| e.into_inner());
+            }
+            drop(sent);
+            held = task.lock().unwrap_or_else(|e| e.into_inner());
+        }
+        held.reaped = true;
+        let status = child.wait().ok();
+        held.record.ended_at = Some(crate::store::now_ms());
+        held.record.exit_code = status.and_then(|s| s.code());
+        held.record.signal = status.and_then(|s| s.signal());
+        let _ = write_record(&dir, &held.record);
+    }
+    let _ = crate::home_fs::remove_file(&ctl);
+    drop(lock);
+    // crash-allow: the runner process ends with its task; its stop and spool threads may still block in reads
+    std::process::exit(0)
 }
 
 #[cfg(not(unix))]
@@ -470,6 +798,6 @@ pub fn main() -> anyhow::Result<()> {
     Err(crate::platform::unsupported("background tasks"))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "bg_run_tests.rs"]
 mod tests;

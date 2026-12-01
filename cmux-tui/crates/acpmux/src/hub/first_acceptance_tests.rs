@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A resend of a client prompt id whose first run the chat's inbox took (`turns.rs`
 //! `first_acceptance`, `server/outbox.rs` `taken_without_turn`).
 //!

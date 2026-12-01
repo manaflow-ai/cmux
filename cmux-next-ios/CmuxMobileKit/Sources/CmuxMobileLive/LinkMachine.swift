@@ -179,21 +179,6 @@ public struct LinkMachine: Sendable {
     /// to the old 10, 15, 30. Leo, 11-25: "I feel like iOS doesn't retry
     /// connections aggressively enough." (`network_flaps` in the reliability matrix.)
     public var backoff: [Int] = [1, 2, 2, 3, 3] + Array(repeating: 5, count: 13) + [10, 15, 30]
-    /// With the app in the foreground, no retry waits longer than this (nil: the
-    /// backoff's own tail, 10, 15, 30 s). Leo, 11-30: "it doesnt stay healthy fast
-    /// enough". Off by default until a real-phone run (`fastForegroundRetry`).
-    public var foregroundRetryCap: Int?
-    /// Each retry waits its backoff step times a factor in `1 +- retryJitter`
-    /// (0: exact), so links that dropped together (several Macs, many phones on one
-    /// network) do not redial in step. Seeded, so tests replay.
-    public var retryJitter: Double = 0
-    /// The jitter's generator state (SplitMix64).
-    public var jitterSeed: UInt64 = 0x9E37_79B9_7F4A_7C15
-    /// The `UserDefaults` key that turns on the foreground cap and jitter.
-    public static let fastForegroundRetryKey = "cmuxMobile.settings.fastForegroundRetry"
-    /// The foreground cap and jitter `fastForegroundRetryKey` turns on.
-    public static let fastForegroundCap = 5
-    public static let fastJitter = 0.2
     /// A background shorter than this keeps the link: a quick probe, no redial.
     public static let shortSuspend: Duration = .seconds(30)
     /// Failed dials retried at once, before any failure shows.
@@ -479,32 +464,9 @@ public struct LinkMachine: Sendable {
     private mutating func wait(attempt: Int, reason: String) -> [Effect] {
         generation += 1
         media = .off
-        let after = retryDelay(attempt: attempt)
-        phase = .waiting(transport, attempt: attempt, reason: reason, retryIn: after)
-        return [.scheduleRetry(generation: generation, after: after)]
-    }
-
-    /// The backoff step for `attempt`, capped in the foreground and jittered.
-    private mutating func retryDelay(attempt: Int) -> Duration {
-        var seconds = backoff[min(max(attempt - 1 - Self.silentRetries, 0), backoff.count - 1)]
-        if !isBackgrounded, let cap = foregroundRetryCap { seconds = min(seconds, cap) }
-        guard retryJitter > 0 else { return .seconds(seconds) }
-        jitterSeed &+= 0x9E37_79B9_7F4A_7C15
-        var z = jitterSeed
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        z ^= z >> 31
-        let unit = Double(z >> 11) / Double(1 << 53) // [0, 1)
-        let factor = 1 + retryJitter * (2 * unit - 1)
-        return .milliseconds(Int64((Double(seconds) * 1000 * factor).rounded()))
-    }
-
-    /// Turns on the foreground cap and jitter (`fastForegroundRetryKey`), seeding
-    /// the jitter per device so phones on one network spread out.
-    public mutating func useFastForegroundRetry(seed: UInt64) {
-        foregroundRetryCap = Self.fastForegroundCap
-        retryJitter = Self.fastJitter
-        jitterSeed = seed
+        let seconds = backoff[min(max(attempt - 1 - Self.silentRetries, 0), backoff.count - 1)]
+        phase = .waiting(transport, attempt: attempt, reason: reason, retryIn: .seconds(seconds))
+        return [.scheduleRetry(generation: generation, after: .seconds(seconds))]
     }
 }
 
@@ -530,11 +492,16 @@ extension LinkMachine.Phase {
         }
     }
 
-    /// One short line for the Mac's section header and Settings. Transport,
-    /// path, latency, and daemon failures remain available to diagnostics;
-    /// the normal UI says what the person can do next. `block`: the network
-    /// blocks the link (``LinkMachine/networkBlock``): while it is down, the
-    /// line says so and what to do, and the quiet retries go on beneath it.
+    /// One short line for the Mac's section header and Settings, or nil for
+    /// nothing: a connected link and one redialing on its own say nothing
+    /// (the header keeps the Mac's name and its cached rows). "Signed out"
+    /// stays (the person signs in again); "Offline" is held by the caller
+    /// until the link has been down for the shared quiet bound
+    /// (`LiveCoordinator.statusLines`). Transport, path, latency, and daemon
+    /// failures remain available to diagnostics. `block`: the network blocks
+    /// the link (``LinkMachine/networkBlock``): while it is down, the line
+    /// says so and what to do (held by the same quiet bound), and the quiet
+    /// retries go on beneath it.
     public func statusLine(macName _: String, media _: VideoMediaState = .off, block: NetworkBlock? = nil) -> String? {
         if let block {
             switch self {
@@ -543,15 +510,11 @@ extension LinkMachine.Phase {
             }
         }
         return switch self {
-        case .idle: nil
+        case .idle, .connecting, .connected: nil
         case .macOffline: "Offline"
         case .signedOut: "Signed out"
-        case .connecting: "Reconnecting…"
-        case .connected: "Connected"
         case .waiting(_, _, let reason, _):
-            reason == LinkController.reason(LinkError(code: "offline", message: ""))
-                ? "Offline"
-                : "Reconnecting…"
+            reason == LinkController.reason(LinkError(code: "offline", message: "")) ? "Offline" : nil
         }
     }
 

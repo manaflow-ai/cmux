@@ -46,7 +46,6 @@ extension CEFSparePageSuites {
             runtime.usePageSpareWindow(profile: profile)
             let pages = try #require(runtime.pageSpareWindow)
             defer { pages.drop(runtime: runtime) }
-            defer { Self.closeBrowsers(runtime) }
             let needed = Count()
             runtime.spareWindow.onNeeded = { needed.value += 1 }
 
@@ -98,7 +97,6 @@ extension CEFSparePageSuites {
             runtime.usePageSpareWindow(profile: profile)
             let pages = try #require(runtime.pageSpareWindow)
             defer { pages.drop(runtime: runtime) }
-            defer { Self.closeBrowsers(runtime) }
 
             #expect(pages.prepare(runtime: runtime))
             let pageSpare = try #require(pages.host)
@@ -125,136 +123,6 @@ extension CEFSparePageSuites {
             #expect(pageHost.tabs.first?.browserID == 101)
         }
 
-        /// A second New Tab in one pane, as Command-T makes it: the first page builds its window, the second
-        /// takes the pages' spare and its frozen placeholder browser (`adoptPlaceholder`). Its id is `placeholder`.
-        static func secondNewTab(_ runtime: CEFRuntime, _ pages: CEFSpareWindow, _ profile: BrowserProfileID,
-                                 placeholder: Int32, commitBudget: Duration? = nil) throws -> CEFTab {
-            let (first, _) = openPage(runtime, profile)
-            try windowArrives(runtime, first, browser: placeholder - 1, window: 50)
-            #expect(pages.prepare(runtime: runtime))
-            let spare = try #require(pages.host)
-            try windowArrives(runtime, spare, browser: placeholder, window: 51)
-            if let commitBudget { spare.adoptedCommitBudget = commitBudget }
-            SpareSpy.clearRecords()
-            let (host, tab) = openPage(runtime, profile)
-            try #require(host === spare && tab.browserID == placeholder, "SETUP: the page took the placeholder")
-            return tab
-        }
-
-        /// Chromium answers the last thaw (`Page.setWebLifecycleState` active) sent to `browser`.
-        static func thawAnswers(_ runtime: CEFRuntime, _ browser: Int32) async {
-            let thaw = SpareSpy.devToolsSent.last {
-                $0.browser == browser && $0.method == "Page.setWebLifecycleState" && $0.params.contains("active")
-            }
-            #expect(thaw != nil, "SETUP: a thaw was sent to \(browser)")
-            if let thaw { runtime.handle(.devToolsResult(browser: browser, messageID: thaw.message, success: true, json: "{}")) }
-            for _ in 0..<50 { await Task.yield() }
-        }
-
-        /// Ends the test's browsers (its runtime outlives it): an adopted page's thaw wait ends now, never as a
-        /// late load in a later test's records.
-        static func closeBrowsers(_ runtime: CEFRuntime) {
-            for browser in Array(runtime.tabsByBrowser.keys) { runtime.handle(.beforeClose(browser: browser)) }
-        }
-
-        /// CMUX-1004 (Lawrence: "new tab page itself won't load??"): the second New Tab in a pane takes the spare's
-        /// placeholder, frozen through DevTools since it existed. Its address loads only after Chromium answered the
-        /// thaw: a load sent in the same turn reached the still-frozen page and the New Tab page stayed blank.
-        @Test func anAdoptedNewTabLoadsOnlyAfterTheThawLands() async throws {
-            let (runtime, root) = try Rig.runtime()
-            defer { Rig.tearDown(runtime, root) }
-            let profile = BrowserProfileID(rawValue: UUID())
-            runtime.usePageSpareWindow(profile: profile)
-            let pages = try #require(runtime.pageSpareWindow)
-            defer { pages.drop(runtime: runtime) }
-            defer { Self.closeBrowsers(runtime) }
-            let tab = try Self.secondNewTab(runtime, pages, profile, placeholder: 101)
-
-            #expect(SpareSpy.log.contains("thaw 101 devtools"), "the frozen placeholder is thawed")
-            #expect(SpareSpy.activated.contains(101), "and made Chromium's active tab")
-            for _ in 0..<50 { await Task.yield() }
-            #expect(SpareSpy.loads.isEmpty, "no load before Chromium answered the thaw")
-
-            await Self.thawAnswers(runtime, 101)
-            #expect(SpareSpy.loads.map(\.browser) == [101], "the address loads once, after the thaw's answer")
-            #expect(SpareSpy.loads.first?.url == BrowserNewTabPage.blankURL)
-            let thaw = try #require(SpareSpy.log.firstIndex(of: "thaw 101 devtools"))
-            let load = try #require(SpareSpy.log.firstIndex(of: "load 101"))
-            #expect(thaw < load)
-            #expect(tab.browserID == 101)
-        }
-
-        /// The 1.5 s safety net (`adoptedCommitBudget`) can never load a page twice: a page that committed is
-        /// left alone, one that never committed loads once more and only once, and a load the user started before
-        /// the thaw's answer is never replaced by the New Tab address.
-        @Test func theAdoptedNewTabsSafetyNetNeverLoadsTwice() async throws {
-            let budget = Duration.milliseconds(30)
-            func settle() async throws {
-                try await Task.sleep(for: .milliseconds(200))
-                for _ in 0..<50 { await Task.yield() }
-            }
-            let profile = BrowserProfileID(rawValue: UUID())
-
-            do { // committed: no second load
-                let (runtime, root) = try Rig.runtime()
-                defer { Rig.tearDown(runtime, root) }
-                runtime.usePageSpareWindow(profile: profile)
-                let pages = try #require(runtime.pageSpareWindow)
-                defer { pages.drop(runtime: runtime) }
-                defer { Self.closeBrowsers(runtime) }
-                _ = try Self.secondNewTab(runtime, pages, profile, placeholder: 101, commitBudget: budget)
-                await Self.thawAnswers(runtime, 101)
-                runtime.handle(.loadStart(browser: 101, url: BrowserNewTabPage.blankURL, fromPost: false))
-                try await settle()
-                #expect(SpareSpy.loads.count == 1, "a page that committed never loads again")
-            }
-            SpareSpy.reset()
-            do { // never committed: exactly one more load, thawed first
-                let (runtime, root) = try Rig.runtime()
-                defer { Rig.tearDown(runtime, root) }
-                runtime.usePageSpareWindow(profile: profile)
-                let pages = try #require(runtime.pageSpareWindow)
-                defer { pages.drop(runtime: runtime) }
-                defer { Self.closeBrowsers(runtime) }
-                _ = try Self.secondNewTab(runtime, pages, profile, placeholder: 101, commitBudget: budget)
-                await Self.thawAnswers(runtime, 101)
-                try await settle()
-                try await settle()
-                #expect(SpareSpy.loads.count == 2, "one more load when the first never committed, never more")
-                #expect(SpareSpy.log.filter { $0 == "thaw 101 devtools" }.count == 2, "thawed again before it")
-                #expect(SpareSpy.log.last == "load 101")
-            }
-            SpareSpy.reset()
-            do { // the user navigated before the thaw's answer: their page is never replaced
-                let (runtime, root) = try Rig.runtime()
-                defer { Rig.tearDown(runtime, root) }
-                runtime.usePageSpareWindow(profile: profile)
-                let pages = try #require(runtime.pageSpareWindow)
-                defer { pages.drop(runtime: runtime) }
-                defer { Self.closeBrowsers(runtime) }
-                let tab = try Self.secondNewTab(runtime, pages, profile, placeholder: 101, commitBudget: budget)
-                let other = try #require(URL(string: "https://example.com/typed"))
-                tab.load(other)
-                await Self.thawAnswers(runtime, 101)
-                try await settle()
-                #expect(SpareSpy.loads.map(\.url) == [other.absoluteString], "only the user's own load")
-            }
-            SpareSpy.reset()
-            do { // the browser closed before the thaw's answer: nothing loads into it, then or later
-                let (runtime, root) = try Rig.runtime()
-                defer { Rig.tearDown(runtime, root) }
-                runtime.usePageSpareWindow(profile: profile)
-                let pages = try #require(runtime.pageSpareWindow)
-                defer { pages.drop(runtime: runtime) }
-                defer { Self.closeBrowsers(runtime) }
-                _ = try Self.secondNewTab(runtime, pages, profile, placeholder: 101, commitBudget: budget)
-                runtime.handle(.beforeClose(browser: 101))
-                for _ in 0..<50 { await Task.yield() }
-                try await settle()
-                #expect(SpareSpy.loads.isEmpty, "a closed page loads nothing: \(SpareSpy.log)")
-            }
-        }
-
         /// A page whose open ended before it joined (it closed): the window is the pages' spare again,
         /// for the next page, as the web tabs' spare is given back (`giveBack`).
         @Test func aPageClosedBeforeItJoinedGivesTheSpareBack() throws {
@@ -264,7 +132,6 @@ extension CEFSparePageSuites {
             runtime.usePageSpareWindow(profile: profile)
             let pages = try #require(runtime.pageSpareWindow)
             defer { pages.drop(runtime: runtime) }
-            defer { Self.closeBrowsers(runtime) }
             #expect(pages.prepare(runtime: runtime))
             let spare = try #require(pages.host)
 

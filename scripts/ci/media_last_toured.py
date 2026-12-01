@@ -65,17 +65,6 @@ def choose(runs, run_id: int, jobs_of, is_ancestor, max_lookups: int = 15):
     return None
 
 
-def failure(exc: BaseException) -> str:
-    """What a failed read says: the exception, and for a failed `gh` its stderr (one line, at most 300
-    characters), which names the HTTP status or auth problem. Without it the 2026-11-28 nightly tours
-    logged only `CalledProcessError(1, [...])` on each API failure and fell back to the push's before."""
-    said = getattr(exc, "stderr", None)
-    if isinstance(said, bytes):
-        said = said.decode("utf-8", "replace")
-    said = " ".join(str(said or "").split())[:300]
-    return f"{exc!r}" + (f": {said}" if said else "")
-
-
 def gh_json(path: str):
     out = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True, timeout=30).stdout
     return json.loads(out)
@@ -110,7 +99,7 @@ def main(argv=None) -> int:
 
         found = choose(runs, args.run_id, jobs_of, is_ancestor)
     except Exception as exc:  # noqa: BLE001 - any API failure keeps the old base
-        print(f"media_last_toured: {failure(exc)}; touring from the push's before", file=sys.stderr)
+        print(f"media_last_toured: {exc!r}; touring from the push's before", file=sys.stderr)
         found = None
 
     if not found:

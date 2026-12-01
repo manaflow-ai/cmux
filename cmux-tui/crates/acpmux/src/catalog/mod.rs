@@ -409,10 +409,10 @@ impl CatalogService {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "log_lock_tests.rs"]
 mod log_lock_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "feed_tests.rs"]
 mod feed_tests;

@@ -195,6 +195,6 @@ impl ChatQuery {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "query_tests.rs"]
 mod tests;

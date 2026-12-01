@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+inline constexpr std::string_view kProtocolIrSha256 = "d2e58e7363ddeea75dced973d72229d390076f4ddefc62d7d2c13dba33084783";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -51,10 +51,6 @@ enum class CloseReason;
 struct CloseTerminalResult;
 struct CloudConversationPresenceParticipant;
 struct ColorHex;
-struct ColumnDock;
-enum class ColumnDockEdge;
-enum class ColumnDockMode;
-enum class ColumnDockRole;
 enum class ColumnMoveDirection;
 struct ColumnPin;
 enum class ColumnSide;
@@ -84,7 +80,6 @@ enum class DetachReason;
 struct EmptyResult;
 struct ExportLayoutResult;
 struct ExportedPane;
-struct FloatingPane;
 struct FocusDirectionResult;
 enum class FrontendFocusTarget;
 struct FrontendJournalEvent;
@@ -482,7 +477,6 @@ struct ListTerminalCommandsRequest;
 struct ListTerminalsRequest;
 struct ListWorkspaceGroupsRequest;
 struct ListWorkspacesRequest;
-struct LiveAutoRequest;
 struct MachineListeningTcpRequest;
 struct MachineUsageRequest;
 struct MarkWorkspacesProviderManagedRequest;
@@ -539,7 +533,6 @@ struct QuickTerminalRequest;
 struct ReadScreenRequest;
 struct ReadScrollbackRequest;
 struct ReattachViewRequest;
-struct RecordNotificationDeliveryRequest;
 struct RegisterBrowserProviderRequest;
 struct ReleaseAttachedViewSizeRequest;
 struct ReleaseSurfaceSizeRequest;
@@ -652,7 +645,6 @@ struct UrlOpenRequest;
 struct UrlOpenClaimRequest;
 struct UrlOpenResultRequest;
 struct UrlOpenSubscribeRequest;
-struct VaultEnvRequest;
 struct VtStateRequest;
 struct WaitForRequest;
 struct WsListenRequest;
@@ -2179,33 +2171,6 @@ struct ColorsChangedEvent {
     friend bool operator==(const ColorsChangedEvent&, const ColorsChangedEvent&) = default;
 };
 
-enum class ColumnDockEdge {
-    left,
-    right,
-    top,
-    bottom,
-};
-
-enum class ColumnDockMode {
-    docked,
-    overlay,
-};
-
-enum class ColumnDockRole {
-    agent_chat,
-};
-
-struct ColumnDock {
-    std::optional<bool> allow_tabs{};
-    ColumnDockEdge edge{};
-    ColumnDockMode mode{};
-    std::optional<bool> permanent{};
-    std::optional<bool> pinned{};
-    std::optional<ColumnDockRole> role{};
-    Json::Object additional_properties{};
-    friend bool operator==(const ColumnDock&, const ColumnDock&) = default;
-};
-
 enum class ColumnMoveDirection {
     left,
     right,
@@ -3226,15 +3191,6 @@ struct FloatPaneRequest {
     friend bool operator==(const FloatPaneRequest&, const FloatPaneRequest&) = default;
 };
 
-struct FloatingPane {
-    double h{};
-    Id pane{};
-    double w{};
-    double x{};
-    double y{};
-    friend bool operator==(const FloatingPane&, const FloatingPane&) = default;
-};
-
 struct FlushLaunchSnapshotRequest {
     friend bool operator==(const FlushLaunchSnapshotRequest&, const FlushLaunchSnapshotRequest&) = default;
 };
@@ -3802,7 +3758,7 @@ struct LayoutRowNode {
 };
 
 struct LayoutColumnNode {
-    std::optional<ColumnDock> dock{};
+    std::optional<JsonValue> dock{};
     Id id{};
     Layout layout{};
     std::optional<std::vector<LayoutRowNode>> rows{};
@@ -4042,12 +3998,6 @@ struct ListWorkspacesRequest {
     Field<std::uint64_t> limit{};
     Field<ListWorkspacesSince> since{};
     friend bool operator==(const ListWorkspacesRequest&, const ListWorkspacesRequest&) = default;
-};
-
-struct LiveAutoRequest {
-    std::string op{};
-    Field<std::string> worktree{};
-    friend bool operator==(const LiveAutoRequest&, const LiveAutoRequest&) = default;
 };
 
 enum class NotificationLevel {
@@ -4965,13 +4915,6 @@ struct ReattachViewResult {
     friend bool operator==(const ReattachViewResult&, const ReattachViewResult&) = default;
 };
 
-struct RecordNotificationDeliveryRequest {
-    std::string desktop{};
-    std::uint64_t notification{};
-    Field<std::string> reason{};
-    friend bool operator==(const RecordNotificationDeliveryRequest&, const RecordNotificationDeliveryRequest&) = default;
-};
-
 struct RegisterBrowserProviderRequest {
     BrowserProviderAuthentication authentication{};
     Field<std::string> bearer_token{};
@@ -5386,7 +5329,7 @@ struct Screen {
     Id active_pane{};
     Field<std::string> color{};
     std::optional<std::vector<LayoutColumnNode>> columns{};
-    std::optional<std::vector<FloatingPane>> floating{};
+    std::optional<JsonValue> floating{};
     Field<std::string> group{};
     std::optional<std::vector<Id>> hidden_dividers{};
     Field<std::string> icon{};
@@ -6941,14 +6884,6 @@ struct UrlOpenSubscribeRequest {
     friend bool operator==(const UrlOpenSubscribeRequest&, const UrlOpenSubscribeRequest&) = default;
 };
 
-struct VaultEnvRequest {
-    std::string access_token{};
-    std::string action{};
-    std::optional<JsonValue> params{};
-    std::string platform_origin{};
-    friend bool operator==(const VaultEnvRequest&, const VaultEnvRequest&) = default;
-};
-
 struct ViewportPaneWidthResult {
     float width{};
     friend bool operator==(const ViewportPaneWidthResult&, const ViewportPaneWidthResult&) = default;
@@ -7314,30 +7249,6 @@ struct Codec<ColorHex> {
 };
 
 template <>
-struct Codec<ColumnDock> {
-    static Result<Json> encode(const ColumnDock& value);
-    static Result<ColumnDock> decode(const Json& value);
-};
-
-template <>
-struct Codec<ColumnDockEdge> {
-    static Result<Json> encode(const ColumnDockEdge& value);
-    static Result<ColumnDockEdge> decode(const Json& value);
-};
-
-template <>
-struct Codec<ColumnDockMode> {
-    static Result<Json> encode(const ColumnDockMode& value);
-    static Result<ColumnDockMode> decode(const Json& value);
-};
-
-template <>
-struct Codec<ColumnDockRole> {
-    static Result<Json> encode(const ColumnDockRole& value);
-    static Result<ColumnDockRole> decode(const Json& value);
-};
-
-template <>
 struct Codec<ColumnMoveDirection> {
     static Result<Json> encode(const ColumnMoveDirection& value);
     static Result<ColumnMoveDirection> decode(const Json& value);
@@ -7509,12 +7420,6 @@ template <>
 struct Codec<ExportedPane> {
     static Result<Json> encode(const ExportedPane& value);
     static Result<ExportedPane> decode(const Json& value);
-};
-
-template <>
-struct Codec<FloatingPane> {
-    static Result<Json> encode(const FloatingPane& value);
-    static Result<FloatingPane> decode(const Json& value);
 };
 
 template <>
@@ -9900,12 +9805,6 @@ struct Codec<ListWorkspacesRequest> {
 };
 
 template <>
-struct Codec<LiveAutoRequest> {
-    static Result<Json> encode(const LiveAutoRequest& value);
-    static Result<LiveAutoRequest> decode(const Json& value);
-};
-
-template <>
 struct Codec<MachineListeningTcpRequest> {
     static Result<Json> encode(const MachineListeningTcpRequest& value);
     static Result<MachineListeningTcpRequest> decode(const Json& value);
@@ -10239,12 +10138,6 @@ template <>
 struct Codec<ReattachViewRequest> {
     static Result<Json> encode(const ReattachViewRequest& value);
     static Result<ReattachViewRequest> decode(const Json& value);
-};
-
-template <>
-struct Codec<RecordNotificationDeliveryRequest> {
-    static Result<Json> encode(const RecordNotificationDeliveryRequest& value);
-    static Result<RecordNotificationDeliveryRequest> decode(const Json& value);
 };
 
 template <>
@@ -10917,12 +10810,6 @@ template <>
 struct Codec<UrlOpenSubscribeRequest> {
     static Result<Json> encode(const UrlOpenSubscribeRequest& value);
     static Result<UrlOpenSubscribeRequest> decode(const Json& value);
-};
-
-template <>
-struct Codec<VaultEnvRequest> {
-    static Result<Json> encode(const VaultEnvRequest& value);
-    static Result<VaultEnvRequest> decode(const Json& value);
 };
 
 template <>

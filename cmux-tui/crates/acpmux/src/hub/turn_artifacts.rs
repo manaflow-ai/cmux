@@ -146,8 +146,8 @@ fn counts(output: &str) -> (Option<u64>, Option<u64>) {
     let last = |re: &Option<Regex>| {
         re.iter().flat_map(|re| re.captures_iter(output)).last().and_then(|c| c[1].parse().ok())
     };
-    let passed = last(&PASSED);
-    let failed = last(&FAILED);
+    let passed = last(&*PASSED);
+    let failed = last(&*FAILED);
     match (passed, failed) {
         (None, None) => (None, None),
         (p, f) => (p.or(Some(0)), f.or(Some(0))),
@@ -400,6 +400,6 @@ fn stamp_card(g: Gathering, msg: &mut Value) {
     super::harness_magic::add_counter(msg, FEATURE, "prs", prs);
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "turn_artifacts_tests.rs"]
 mod tests;

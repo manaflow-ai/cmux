@@ -186,6 +186,6 @@ pub fn observe(what: What<'_>, bytes: usize) -> bool {
     GLOBAL.observe(what, bytes)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "wire_size_tests.rs"]
 mod tests;

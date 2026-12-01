@@ -67,7 +67,7 @@ type Arm = (typeof ARMS)[number];
 const scenarios = pick(SCENARIOS, process.env.ONLY, "ONLY");
 const arms = pick(ARMS, process.env.ARMS, "ARMS");
 const TRACE = process.env.TRACE === "1";
-// PROFILE=1: unminified build, plus a CPU profile of each chat switch (top functions by self and total time).
+// PROFILE=1: an unminified build and a CPU profile of each chat switch, its top functions by self and total time.
 const PROFILE = process.env.PROFILE === "1";
 
 type CpuProfile = {
@@ -80,7 +80,7 @@ type CpuProfile = {
   samples: number[];
   timeDeltas: number[];
 };
-/// PROFILE report: first 150 ms of the switch's samples, top functions by self and total time.
+/// PROFILE's report: the switch's first 150 ms of samples, the top functions by self time and by total time.
 function printProfile(label: string, profile: CpuProfile) {
   const keep = process.env.FAST_CHECKS_OUT ?? process.env.PROFILE_OUT;
   if (keep) fs.writeFileSync(path.join(keep, `${label}-${Date.now()}.cpuprofile`), JSON.stringify(profile));
@@ -96,7 +96,8 @@ function printProfile(label: string, profile: CpuProfile) {
   };
   const self = new Map<string, number>();
   const total = new Map<string, number>();
-  // Window starts at the first busy sample, not the profile start: the first time delta includes the profiler's start offset, which alone overran the window and emptied the report.
+  // The window starts at the switch's first busy sample, not the profile's start: the first time delta carries the
+  // profiler's own start offset, which alone ran past the window and left the report empty.
   const idle = (id: number) => ["(idle)", "(program)"].includes(byId.get(id)!.callFrame.functionName);
   let t = 0;
   let from: number | undefined;
@@ -126,7 +127,7 @@ function printProfile(label: string, profile: CpuProfile) {
   console.log(`  ${label} profile, total:`);
   for (const line of top(total, 45)) console.log(line);
 }
-/// Read frames after the transition until nothing changed for QUIET_MS.
+/// Frames are read for this long after the transition, then the read stops once nothing changed for QUIET_MS.
 const MIN_WATCH_MS = 1_500;
 const QUIET_MS = 800;
 const MAX_WATCH_MS = 15_000;
@@ -138,13 +139,17 @@ const webviews = path.resolve(import.meta.dir, "..");
 const A = "0190a000-0000-7000-8000-00000000fd01";
 const B = "0190a000-0000-7000-8000-00000000fd02";
 const S = "0190a000-0000-7000-8000-00000000fd03";
-/// Each chat has its own words and row ids, numbered from its own base. No id is shared between chats: a shared id would read as one row moving across a switch, and identical chats as no change.
+/// Each chat's own words and row ids: B's answers read differently, and each chat's records number from its own base,
+/// so no row id is shared between chats (a shared id would read as one row moving across a switch, identical chats as
+/// no change at all) and a row id names its chat.
 const WORD = new Map([
   [A, "Answer"],
   [B, "Reply"],
   [S, "Answer"],
 ]);
-/// Text a painted page of `chat` shows at its end: its newest prompt. Each workspace_switch round adds a turn (`newTurn`), so after a dozen rounds the seed's last turn ("Answer 120:") is above the mounted rows and waiting for it hit the 60 s first-paint timeout (round 13, workspace_switch.stream).
+/// The text a painted page of `chat` shows at its end: its newest prompt. Each workspace_switch round adds a turn to its
+/// target (`newTurn`), so after a dozen rounds the seed's last turn ("Answer 120:") is above the rows a page mounts at
+/// the latest row, and a wait for it never ended (the 60 s first-paint timeout in round 13 of workspace_switch.stream).
 const newestMark = new Map<string, string>();
 const markOf = (chat: string) => newestMark.get(chat) ?? `${WORD.get(chat)} ${TURNS}:`;
 const SEQ_SPAN = 100_000;
@@ -153,7 +158,7 @@ const SEQ_BASE = new Map([
   [B, SEQ_SPAN],
   [S, 2 * SEQ_SPAN],
 ]);
-/** Whether a row id (`assistant-100479`, `working-user-481`) belongs to `chat`. */
+/** Whether a row id (`assistant-100479`, `working-user-481`) is one of `chat`'s rows. */
 const rowOf = (rowId: string, chat: string) => {
   const seq = Number(/(\d+)$/.exec(rowId)?.[1] ?? NaN);
   const base = SEQ_BASE.get(chat)!;
@@ -193,7 +198,7 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
   const chat = chats.get(String(params.sessionId)) ?? chats.get(A)!;
   switch (method) {
     case "initialize":
-      // As acpmux (capabilities.rs): it serves the settled attach, so the app asks for it as on a Mac.
+      // As acpmux (capabilities.rs): it serves the settled attach, so the app asks for it as it does on a person's Mac.
       return {
         protocolVersion: 1,
         _meta: { acpmux: { origin: "local", extensions: [], operations: [], capabilities: ["settled-attach-v1"] } },
@@ -203,7 +208,7 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
     case "_acpmux/attach": {
       const limit = Number(params.limit ?? 400);
       const events = chat.events.slice(-limit);
-      // As acpmux's attach (server/requests/turn_opener.rs): a page starting inside a turn carries that turn's prompt.
+      // As acpmux's attach (server/requests/turn_opener.rs): a page that starts inside a turn carries that turn's prompt.
       const first = events[0];
       const turnOpener =
         first && first.kind !== "user_message" && events.length < chat.events.length
@@ -217,14 +222,15 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
         events,
         hasMore: events.length < chat.events.length,
         turnOpener,
-        // As acpmux's settled attach (server/requests/settled_attach.rs): the view through the chat's last record.
+        // As acpmux's settled attach (server/requests/settled_attach.rs): the view written through the chat's last record.
         settled: params.settled === true ? { lastSeq: lastSeq(chat), forkSeqs: [] } : null,
       };
     }
     case "_acpmux/events": {
       if (params.beforeSeq !== undefined) {
         const before = Number(params.beforeSeq);
-        // acpmux reads only the kinds asked: without "transcript" (turn opener, prompt index) a read returns those records alone; with it, all records here are transcript ones.
+        // acpmux reads only the kinds asked: a read without "transcript" (the turn opener's, the prompt index's) is
+        // those records alone. With it, every record here is a transcript one.
         const kinds = Array.isArray(params.kinds) ? (params.kinds as string[]) : undefined;
         const asked = (event: { kind?: unknown }) =>
           !kinds || kinds.includes("transcript") || kinds.includes(String(event.kind));
@@ -238,7 +244,7 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
       return null;
   }
 };
-/// Appends a record to `sessionId`'s log and sends it to every page, like acpmux's `_acpmux/event`.
+/// Appends a record to `sessionId`'s log and sends it to every page, as acpmux's `_acpmux/event` does.
 const append = (sessionId: string, dir: string, kind: string, msg: Record<string, unknown>) => {
   const chat = chats.get(sessionId)!;
   const event = { sessionId, seq: lastSeq(chat) + 1, at: Date.now(), dir, kind, msg };
@@ -272,7 +278,9 @@ function stopStream() {
   if (streamTimer) clearInterval(streamTimer);
   streamTimer = undefined;
 }
-/// A turn arriving in `sessionId` while the page is hidden (workspace-switch arm). Idle: a finished turn. Running (stream arm): the running turn ends and a new one starts and stays open, so the following stream is its reply, as acpmux sends it; a chunk after a result opens no turn.
+/// A turn arriving in `sessionId` while the page is hidden (the workspace-switch arm). Idle: a finished turn. Running
+/// (the stream arm): the running turn ends and a new one starts and stays open, so the stream that follows is that
+/// turn's reply, as acpmux sends it; a chunk after a turn's result opens no turn there.
 let extraTurns = 0;
 const newTurn = (sessionId: string, running = false) => {
   extraTurns += 1;
@@ -313,14 +321,14 @@ function installFrameReader() {
     __hidden?: boolean;
   };
   if (w.__settle) return;
-  // Workspace-switch arm: the page reads hidden while its workspace is not shown.
+  // The workspace-switch arm's visibility: the page reads hidden while its workspace is not shown.
   w.__hidden = false;
   Object.defineProperty(Document.prototype, "visibilityState", {
     configurable: true,
     get: () => (w.__hidden ? "hidden" : "visible"),
   });
   Object.defineProperty(Document.prototype, "hidden", { configurable: true, get: () => !!w.__hidden });
-  // TRACE timeline: each socket message out and in (method, or the id it answers) and each long task.
+  // TRACE's timeline: each socket message out and in (its method, or the id it answers) and each long task.
   const marks: { t: number; what: string }[] = [];
   const mark = (what: string) => marks.push({ t: performance.now(), what });
   const Native = window.WebSocket;
@@ -342,7 +350,7 @@ function installFrameReader() {
       try {
         const msg = JSON.parse(String(data)) as { id?: unknown; method?: string; params?: Record<string, unknown> };
         if (msg.method) asked.set(msg.id, msg.method);
-        // A records read names its cursor, so a large catch-up shows which read asked for it.
+        // A read of records names its cursor, so a large catch-up says which read asked for it.
         const cursor = ["afterSeq", "beforeSeq", "limit", "kinds"]
           .filter((key) => msg.params?.[key] !== undefined)
           .map((key) => `${key}=${JSON.stringify(msg.params![key])}`)
@@ -368,7 +376,7 @@ function installFrameReader() {
   let running = false;
   let lastKey = "";
   let lastChange = 0;
-  // As firstLoadWatch.ts `readFrame`: the drawn copy's layer when shown, else the live page.
+  // As firstLoadWatch.ts `readFrame` reads a frame: the drawn copy's layer when it shows, else the live page.
   const read = (): Rec => {
     const drawn = document.querySelector<HTMLElement>("cmux-chat-snapshot");
     const host = drawn && drawn.style.visibility !== "hidden" && drawn.style.opacity !== "0" ? drawn : null;
@@ -395,7 +403,8 @@ function installFrameReader() {
       rows,
       composer: composer ? { top: composer.top, height: composer.height } : null,
       scrollTop: scroller && !rootHidden ? scroller.scrollTop : null,
-      // How far the thread is drawn from its place (follow glide's translate); a row's content place is its box less this, as VirtualTranscript's `drawnBy`.
+      // How far the thread is drawn from its place (the follow glide's translate): a row's place in the content is
+      // its box less this, as VirtualTranscript's own `drawnBy` reads it.
       drawnBy: (() => {
         const thread = scroller?.querySelector<HTMLElement>(".acpmux-thread");
         const translate = thread ? getComputedStyle(thread).translate : "none";
@@ -415,7 +424,11 @@ function installFrameReader() {
   };
   const tick = () => {
     if (!running) return;
-    // A ResizeObserver made in the frame callback is the last the frame delivers to (after layout), so it reads rows after the app's observers placed them, as painted. A task queued from the callback ran after an earlier task's commit and read its rows before the frame that placed them (growth read 432 px off, chat_switch stream later rounds).
+    // As this frame paints: a ResizeObserver made in the frame callback is the last one the frame delivers to (its
+    // first delivery comes in this frame's rendering steps, after layout), so it reads the rows after the app's own
+    // observers placed them, as the frame then paints them. A task queued from the frame callback ran after a commit
+    // that a task before it made: it read that commit's rows before the frame that placed them (a reply's measured
+    // growth read at its old place, 432 px off, in chat_switch stream's later rounds).
     const reader = new ResizeObserver(() => {
       reader.disconnect();
       if (!running) return;
@@ -458,11 +471,12 @@ type Read = {
   vt?: string[];
 };
 type Reader = { start(t0: number): void; peek(): { lastChange: number; now: number }; stop(): Read };
-/** Reads until the page painted `mark`, MIN_WATCH_MS passed and nothing changed for QUIET_MS (or MAX_WATCH_MS); returns all frames since the transition. */
+/** Reads until the page painted `mark`, MIN_WATCH_MS passed and nothing changed for QUIET_MS (or MAX_WATCH_MS); returns
+ * every frame read since the transition. */
 async function framesOf(page: Page, mark: string): Promise<Read> {
   const started = Date.now();
   while (Date.now() - started < MAX_WATCH_MS) {
-    // fixed-wait: the page's frame reader does the reading; this only decides when to stop.
+    // fixed-wait: the frame reader runs in the page; this only decides when to stop reading.
     await page.waitForTimeout(100);
     const state = await page.evaluate(
       (mark) => ({
@@ -476,14 +490,16 @@ async function framesOf(page: Page, mark: string): Promise<Read> {
   return page.evaluate(() => (window as unknown as { __settle: Reader }).__settle.stop());
 }
 
-/** A row's bottom edge, or its top when the frame has none. */
+/** A row's bottom edge in the frame, its top when the frame did not read one. */
 const bottomOfRow = (row: FrameRecord["rows"][number]) => (row as { bottom?: number }).bottom ?? row.top;
 
-/** How far a frame's thread was drawn from its place (follow glide); 0 if unread. */
+/** How far a frame's thread was drawn from its place (the follow glide), 0 when not read. */
 const drawnBy = (frame: FrameRecord) => (frame as { drawnBy?: number }).drawnBy ?? 0;
 
 /**
- * Stream arm's frame view: rows in content coordinates, streaming (bottom-most) row left out. The follow glide's translate is excluded from a row's place: the glide eases the view after the reply, and counting it crept rows ~1.6 px a frame for 2.5 s (109 "shifts" in workspace_switch stream).
+ * The stream arm's view of a frame: rows in content coordinates, the streaming (bottom-most) row left out. A row's
+ * place in the content leaves out the follow glide's translate: the glide eases the view after the reply, so with it
+ * counted every row above crept ~1.6 px a frame in the content for 2.5 s (109 "shifts" in workspace_switch stream).
  */
 function streamView(frame: FrameRecord): FrameRecord {
   const offset = (frame.scrollTop ?? 0) - drawnBy(frame);
@@ -496,15 +512,23 @@ function streamView(frame: FrameRecord): FrameRecord {
 }
 
 /**
- * Stream arm's judge. The view follows the growing reply, so rows leaving the top, and the reply row growing or changing identity (working row becomes the answer), are not shifts. A shift is a row (bottom-most excluded) seen in two consecutive frames that moved in both view and content: following moves the view only, and a height read above absorbed by the scroll offset moves content only. A moved composer is a shift too.
- * Settled: the first frame after which no such move happens and the final bottom row is shown.
+ * The stream arm's judge. The view follows the growing reply, so rows leave the top of the view and the reply's own
+ * row grows and may change identity (the working row becomes the answer): none of that is a shift. A shift is a row
+ * seen in two frames in a row (the bottom-most left out) that moved both in the view and in the content: following
+ * the reply moves rows in the view only, and a height read above that the scroll offset absorbs (the view held still)
+ * moves them in the content only, and neither is seen. A composer that moved is a shift too.
+ * Settled: the first frame from which no such move happens again and the final bottom row is already shown.
  */
 function judgeStream(frames: FrameRecord[], t0: number): Judged {
   const views = frames.map(streamView);
   const moved = (a: FrameRecord, b: FrameRecord): string | null => {
     const before = new Map(a.rows.map((row) => [row.id, row]));
     const offset = (frame: FrameRecord) => (frame.scrollTop ?? 0) - drawnBy(frame);
-    // The reply streaming above the live row: the bottom-most row after `streamView`. When it grew with its foot held, the view followed: it and every row above rose by its growth in the view only, which the content check already passes. But when history mounts above (every row's content top moves, the offset absorbs it), the same follow read as a shift of the reply and each row above.
+    // The reply streaming above the live row: the bottom-most row left after `streamView` took the live row out. When
+    // it grew with its foot held in the view, the view followed it: its top and every row above it rose by its growth
+    // in the view. In a frame where nothing above changed that is a view move only, which the content check below
+    // already passes; in the frame where the history mounts above (every row's content top moves, the offset absorbs
+    // it), the same follow read as a shift of the reply and each row above it.
     const reply = b.rows.reduce<FrameRecord["rows"][number] | undefined>(
       (best, row) => (!best || row.top >= best.top ? row : best),
       undefined,
@@ -561,7 +585,8 @@ function judgeStream(frames: FrameRecord[], t0: number): Judged {
 
 type Judged = { settledMs: number; shifts: number; why: string[]; frames: number };
 function judge(read: Read, arm: Arm, target: string): Judged {
-  // The previous chat stays until the target draws (no blank): judge from the first frame showing any target row. A frame mixing both chats is still judged.
+  // The chat on screen before the switch stays until the target draws (no blank between): judged from the first frame
+  // showing any of the target's rows. A frame mixing both chats is still judged (an oddity).
   const after = read.frames.filter((frame) => frame.t >= read.t0);
   const first = after.findIndex((frame) => frame.rows.some((row) => rowOf(row.id, target)));
   const frames = first < 0 ? after : after.slice(first);
@@ -637,7 +662,8 @@ function fromRestartBench(scenario: "open_recent" | "restart", arm: Arm): Round[
   const got = JSON.parse(line.slice("FIRST_LOAD_JSON ".length)) as Record<string, { rounds: Got[] }>;
   return got[mode]!.rounds.map((r) => {
     if (r.finalFirstPaintMs === null || r.boundMs === null) throw new Error(`MODE=${mode}: a round never settled`);
-    // Data can't be drawn before it exists: if the settled state came after acpmux answered the attach (running turn moved on since the copy), the bound starts from that answer.
+    // No page can draw data before it exists: when the settled state came after acpmux answered the attach (the
+    // running turn moved on since the copy was kept), the bound starts from that answer.
     const ready = r.attachAnsweredMs !== null && r.finalFirstPaintMs > r.attachAnsweredMs ? r.attachAnsweredMs : 0;
     const boundMs = ready + r.boundMs;
     return {
@@ -687,7 +713,7 @@ try {
     build: { outDir: out, emptyOutDir: true, ...(PROFILE ? { minify: false, sourcemap: true } : {}) },
     logLevel: "error",
   });
-  // PROFILE keeps source maps beside its profiles, to read lines back as source.
+  // PROFILE keeps the build's source maps beside its profiles, to read their lines back as source.
   const keepMaps = process.env.FAST_CHECKS_OUT ?? process.env.PROFILE_OUT;
   if (PROFILE && keepMaps)
     for (const file of fs.readdirSync(path.join(out, "assets")).filter((name) => name.endsWith(".js.map")))
@@ -703,7 +729,8 @@ try {
   });
   releases.push(() => statics.stop(true));
   const base = `http://127.0.0.1:${statics.port}`;
-  // `scheme=cmux` like every other bench: the default `cmux-dev` enables the dev-only layout-motion audit (devMotionAudit.ts), a per-frame box read that Release and NIGHTLY never pay.
+  // `scheme=cmux`, a shipped build's, as every other bench passes: the default `cmux-dev` turns on the dev-only
+  // layout-motion audit (devMotionAudit.ts), a box read every frame after each DOM change that Release and NIGHTLY never pay.
   const urlFor = (session: string) =>
     `${base}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&scheme=cmux&session=${session}`;
 
@@ -776,13 +803,6 @@ try {
         newTurn(target, arm === "stream");
         await settleIdle(page);
         if (arm === "stream") startStream();
-        if (PROFILE) {
-          // The show's own work: the long task from `visibilitychange` to the first frame showing the target.
-          profiler = await context.newCDPSession(page);
-          await profiler.send("Profiler.enable");
-          await profiler.send("Profiler.setSamplingInterval", { interval: 100 });
-          await profiler.send("Profiler.start");
-        }
         await page.evaluate(() => {
           (window as unknown as { __hidden: boolean }).__hidden = false;
           const w = window as unknown as { __settle: { start(t0: number): void } };
@@ -793,7 +813,7 @@ try {
       const read = await framesOf(page, markOf(target));
       stopStream();
       if (profiler) {
-        // CDP's Profile leaves samples and timeDeltas optional; one without samples prints empty.
+        // CDP's Profile leaves samples and timeDeltas optional; a profile with no samples prints as empty.
         const { profile } = await profiler.send("Profiler.stop");
         printProfile(`${scenario}.${arm}`, {
           ...profile,
@@ -803,7 +823,7 @@ try {
       }
       const judged = judge(read, arm, target);
       if (TRACE) {
-        // Timeline to the settled frame: socket traffic, long tasks, first frame showing the target.
+        // The timeline to the settled frame: socket traffic, long tasks, and the first frame showing the target.
         const first = read.frames.find(
           (frame) => frame.t >= read.t0 && frame.rows.some((row) => rowOf(row.id, target)),
         );
@@ -816,7 +836,7 @@ try {
           .sort((x, y) => x.t - y.t);
         console.log(`  ${scenario}.${arm} timeline:`);
         for (const one of lines) console.log(`    +${(one.t - read.t0).toFixed(1)}ms ${one.what}`);
-        // What held the settle back: the judge's moves, and each frame where the bottom-most row changed.
+        // What held the settle back: the moves the judge saw, and each frame where the bottom-most row changed.
         for (const reason of judged.why) console.log(`    moved ${reason}`);
         if (process.env.FRAMES === "1" && judged.shifts > 0)
           for (const line of read.vt ?? [])

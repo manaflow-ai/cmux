@@ -1,18 +1,15 @@
 #!/usr/bin/env bun
-/** Published-NIGHTLY recovery, with a Claude Code conversation in a fresh staging account.
- * Claude Code is real; its model is the shared model stub (tests/fixtures/model-stub), on the runner's loopback for
- * the Mac daemon and on the Cloud machine's loopback for the guest that takes over, with a made-up login whose SHA-256
- * each stub logs per request. No turn reaches Anthropic and the run needs no real-model secret.
+/** Published-NIGHTLY recovery, with a real Claude conversation in a fresh staging account.
  * No result is a pass until the guest's journal, native conversation and old-source fence agree.
  * owned.json and all raw journals stay private; evidence.json contains only measurements.
  */
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { Api, CHAT_START_SIZE, claudeStubSettingsProgram, credentialSeen, directExec, judgeStubCredentials, MODEL_STUB_PY, freshAccountSignUp, http, INSTALLER_SWIFT, listAllMachines, loginPrograms, passwordSignIn, resolveBackend, STACK, waitPreflight, waitRunning } from "./cloud-journey.ts";
+import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, INSTALLER_SWIFT, listAllMachines, loginPrograms, passwordSignIn, resolveBackend, STACK, waitPreflight, waitRunning } from "./cloud-journey.ts";
 import { mintInstallToken, Socket, type InstallState } from "./auto-journey.ts";
 
 const PRODUCT = "96ee46878c55c81ed64316b870a01cf6e3f2c71f";
@@ -55,7 +52,7 @@ export function validateProvenance(value: any): NightlyProvenance {
 }
 export function verifyRuntimeFiles(p: NightlyProvenance, binary: string) {
   check(realpathSync(binary) === realpathSync(p.binary_path), "launched binary differs from publication receipt");
-  for (const name of ["cmux-tui", "acpmux", "cmux-tui-host", "cmux-holder", "cmux-cloud", "cmux-cloud-plugin"]) {
+  for (const name of ["cmux-tui", "acpmux", "cmux-tui-host", "cmux-holder", "cmux-cloud"]) {
     check(!existsSync(path.join(path.dirname(binary), name)) || p.runtime_binaries[name], `published companion receipt missing: ${name}`);
   }
   for (const [name, entry] of Object.entries(p.runtime_binaries)) {
@@ -106,7 +103,7 @@ export function assertRecovered(events: EventTuple[], through: number, nonce: st
   check(ends.length === 1 && ends[0].msg?.status === "completed", "takeover turn did not finish successfully");
   check(!tail.some(e => e.kind === "tool_call"), "recovery launched a tool instead of answering from native history");
   const text = tail.filter(e => e.seq < ends[0].seq && e.kind === "agent_message_chunk").map(e => e.msg?.params?.update?.content?.text ?? e.msg?.text ?? "").join("");
-  check(text.trim() === `recovered ${nonce}`, "the agent did not answer the recovery prompt");
+  check(text.trim() === `recovered ${nonce}`, "real agent did not answer the recovery prompt");
 }
 
 /** Read all pages in one observed store range; never interpret a truncated page as completion. */
@@ -123,43 +120,10 @@ export async function storeEvents(read: (after: number) => Promise<any>, after: 
   }
   throw new Error("store journal page bound exceeded");
 }
-/** A made-up Claude setup-token login, shaped like a real one so every check of its form passes; only the stubs see it. */
-export function stubClaudeLogin(seed = randomBytes(24).toString("hex")) {
-  const token = `sk-ant-oat01-journeystub-${seed}`;
-  check(/^sk-ant-oat01-[\x21-\x7e]{20,}$/.test(token), "made-up login has the wrong form");
+export function claudeLoginFromEnv(env = process.env) {
+  const token = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+  check(token && /^sk-ant-oat01-[\x21-\x7e]{20,}$/.test(token), "Claude setup-token login required");
   return token;
-}
-/** The guest image's agent-auth folder (cloud-journey GUEST_AGENT_AUTH_DIR). */
-const GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth";
-export const STUB_LINE = "journal recovery retains the complete native conversation across a silent running tool";
-/**
- * The model stub's script for this test's three turns, as the real agent answered them: 700 numbered lines with no
- * tool; one foreground Bash call of silent.py with a 600000 ms timeout (Bash's own default of 120 s would end the
- * silent tool before the renewal snapshots), then `recovered NONCE` should its result ever come; and, after the
- * takeover, `recovered NONCE` with no tool. The takeover turn comes first: its message is matched before the others.
- */
-export function recoveryStubScript(nonce: string) {
-  const lines = Array.from({ length: 700 }, (_, i) => `${i + 1}. ${STUB_LINE}`).join("\n");
-  return {
-    version: 1,
-    steps: [{ text: `recovered ${nonce}` }],
-    turns: [
-      { match: TAKEOVER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), steps: [{ text: `recovered ${nonce}` }] },
-      { match: "output exactly 700 numbered lines", steps: [{ text: lines }] },
-      { match: "Execute 'python3 silent\\.py' once", steps: [
-        { tool: { name: "Bash", input: { command: "python3 silent.py", timeout: 600000, description: "Run silent.py once in the foreground" } } },
-        { text: `recovered ${nonce}` },
-      ] },
-    ],
-  };
-}
-/** One stub's log as the verdict needs it: its chat turns carried the made-up login (cloud-journey judgeStubCredentials). */
-export function stubLogVerdict(where: string, log: string, token: string) {
-  const rows = log.split("\n").filter(l => l.trim()).map(l => JSON.parse(l));
-  const want = hash(token);
-  const judged = judgeStubCredentials(rows, want, true);
-  check(!judged.error, `${where} model stub: ${judged.error}; ${credentialSeen(rows, want)}`);
-  return { requests: rows.length, detail: judged.detail };
 }
 export async function waitStore(api: Pick<Api, "origin" | "bearer">, id: string, after: number, timeoutMs = MAX_WAIT) {
   check(id && Number.isSafeInteger(after) && after >= 0, "non-negative integer store cursor required");
@@ -232,7 +196,7 @@ function runtimeProcesses(rows: ProcessIdentity[], receipt: NightlyProvenance) {
     const files = r.stdout.split("\n").filter(s => s.startsWith("n/")).map(s => s.slice(1));
     for (const file of files) {
       const name = path.basename(file);
-      if (!["cmux-tui", "acpmux", "cmux-tui-host", "cmux-holder", "cmux-cloud", "cmux-cloud-plugin"].includes(name)) continue;
+      if (!["cmux-tui", "acpmux", "cmux-tui-host", "cmux-holder", "cmux-cloud"].includes(name)) continue;
       check(receipt.runtime_binaries[name], `unbound running companion: ${name}`);
       const sha256 = fileHash(file);
       check(sha256 === receipt.runtime_binaries[name].sha256, `running companion differs from NIGHTLY: ${name}`);
@@ -364,25 +328,14 @@ async function main() {
   const keep = () => writeJson(path.join(out, "owned.json"), owned);
   keep();
   const evidence: any = { status: "fail", product_merge: PRODUCT, checks: {}, cleanup: false };
-  let stage = "publication", child: ChildProcess | undefined, stubChild: ChildProcess | undefined, sock: Socket | undefined;
+  let stage = "publication", child: ChildProcess | undefined, sock: Socket | undefined;
   const secrets: string[] = [];
   try {
     const binary = path.resolve(arg("--cmux-tui") ?? "");
     const provenance = validateProvenance(JSON.parse(readFileSync(arg("--provenance") ?? "", "utf8")));
     verifyRuntimeFiles(provenance, binary);
     evidence.publication = provenance;
-    const token = stubClaudeLogin(); secrets.push(token);
-    const nonce = randomUUID(), marker = "execution-marker.txt";
-    const stubScript = path.join(out, "model-stub.json"); writeJson(stubScript, recoveryStubScript(nonce));
-    stage = "model-stub";
-    const stubLog = path.join(out, "model-stub.log"), stubReady = path.join(out, "model-stub.ready");
-    const stubOut = openSync(path.join(out, "model-stub.out"), "a", 0o600);
-    stubChild = spawn("python3", [MODEL_STUB_PY, "--host", "127.0.0.1", "--port", "0", "--script", stubScript, "--nonce", nonce, "--log", stubLog, "--ready-file", stubReady], { stdio: ["ignore", stubOut, stubOut] });
-    closeSync(stubOut);
-    for (let i = 0; i < 100 && !existsSync(stubReady); i++) await new Promise(r => setTimeout(r, 200));
-    check(existsSync(stubReady), "the local model stub did not listen within 20 s");
-    const stubUrl = JSON.parse(readFileSync(stubReady, "utf8")).url as string;
-    check(/^http:\/\/127\.0\.0\.1:\d+$/.test(stubUrl), "the local model stub is not on loopback");
+    const token = claudeLoginFromEnv(); secrets.push(token);
     stage = "fresh-account";
     const account = await freshAccountSignUp(backend.stack); secrets.push(account.access, account.refresh, account.password);
     owned.access = account.access; owned.identity = { email: account.email, password: account.password }; keep();
@@ -411,31 +364,14 @@ async function main() {
     const transfer = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path: credential, dataBase64: Buffer.from(token).toString("base64"), mode: 0o600 });
     check(transfer.status >= 200 && transfer.status < 300 && transfer.body?.ok !== false, "guest login transfer failed");
     check((await exec(programs.install(credential))).code === 0, "guest login installer refused");
-    // The guest's stub, after the login copy (whose installer refuses a custom endpoint), so the takeover's Claude
-    // sends the made-up login nowhere but this machine's loopback (cloud-journey setUpModelStub).
-    stage = "guest-model-stub";
-    const guestStub = "/home/cmux/.cmux/rfd0080-model-stub";
-    for (const [p, data] of [[`${guestStub}.py`, readFileSync(MODEL_STUB_PY)], [`${guestStub}.json`, readFileSync(stubScript)]] as const) {
-      const w = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path: p, dataBase64: data.toString("base64"), mode: 0o644 });
-      check(w.status >= 200 && w.status < 300 && w.body?.ok !== false, `guest model stub write failed: ${path.basename(p)} HTTP ${w.status}`);
-    }
-    const g = (x: string) => shq(`${guestStub}.${x}`);
-    const started = await exec(
-      `rm -f ${g("log")} ${g("ready")}; (nohup python3 ${g("py")} --port 0 --script ${g("json")} --nonce ${shq(nonce)} --log ${g("log")} --ready-file ${g("ready")} >${g("out")} 2>&1 &); ` +
-      `for i in $(seq 50); do [ -s ${g("ready")} ] && break; sleep 0.2; done; ` +
-      `port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ${g("ready")} 2>/dev/null); ` +
-      `[ -n "$port" ] && curl -fsS -m 2 "http://127.0.0.1:$port/__stub/info" | grep -q ${shq(nonce)} || { echo stub-down; tail -5 ${g("out")}; exit 1; }; ` +
-      `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(false)}\nPY`, 60_000);
-    check(started.code === 0 && started.stdout.includes("stub-ready"), `guest model stub did not start: ${started.stdout.slice(-200)}`);
     stage = "published-daemon";
     const home = path.join(out, "home"), work = path.join(home, "work");
     mkdirSync(work, { recursive: true });
     // A plain folder is a supported snapshot source. No network clone or invented remote.
+    const nonce = randomUUID(), marker = "execution-marker.txt";
     writeFileSync(path.join(work, "silent.py"), `import os,time\nwith open(${JSON.stringify(marker)},'a') as f:\n f.write(${JSON.stringify(nonce + "\n")});f.flush();os.fsync(f.fileno())\ntime.sleep(600)\n`);
     const settings = path.join(home, ".config/cmux/cmux-next.json");
     writeJson(settings, { cloud: { autoCloud: true } });
-    // Claude Code's own settings name the local stub, as claudeStubSettingsProgram does on the guest.
-    writeJson(path.join(home, ".claude/settings.json"), { env: { ANTHROPIC_BASE_URL: stubUrl, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } });
     const stateFile = path.join(out, "install-state.json"); writeJson(stateFile, state);
     const stub = path.join(home, "bin/cmux"); mkdirSync(path.dirname(stub), { recursive: true });
     writeFileSync(stub, `#!/bin/sh\n[ "$1 $2 $3" = "--json auth token" ] || exit 2\nexec ${shq(process.execPath)} ${shq(path.join(path.dirname(fileURLToPath(import.meta.url)), "auto-journey.ts"))} --mint-token ${shq(stateFile)}\n`, { mode: 0o700 });
@@ -447,7 +383,7 @@ async function main() {
     for (const key of ["TMPDIR", "LANG", "LC_ALL", "SHELL", "USER", "LOGNAME", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
       if (process.env[key]) env[key] = process.env[key]!;
     }
-    Object.assign(env, { HOME: home, ACPMUX_HOME: daemonHome, CMUX_BIN: stub, ACPMUX_SOCKET: socket, CMUX_NEXT_CONFIG_FILE: settings, CLAUDE_CODE_OAUTH_TOKEN: token, ANTHROPIC_BASE_URL: stubUrl, PATH: `${path.dirname(stub)}:${process.env.PATH ?? "/usr/bin:/bin"}` });
+    Object.assign(env, { HOME: home, ACPMUX_HOME: daemonHome, CMUX_BIN: stub, ACPMUX_SOCKET: socket, CMUX_NEXT_CONFIG_FILE: settings, CLAUDE_CODE_OAUTH_TOKEN: token, PATH: `${path.dirname(stub)}:${process.env.PATH ?? "/usr/bin:/bin"}` });
     const fd = openSync(path.join(out, "daemon.log"), "a", 0o600);
     child = spawn(binary, ["acp", "daemon", "run"], { env, stdio: ["ignore", fd, fd], detached: true }); closeSync(fd);
     check(child.pid, "daemon did not spawn");
@@ -467,7 +403,7 @@ async function main() {
     stage = "substantial-native-history";
     await S.call("session/prompt", { sessionId: id, prompt: [{ type: "text", text: "This is an isolated recovery test. Without tools, output exactly 700 numbered lines. Every line must contain its number and the words 'journal recovery retains the complete native conversation across a silent running tool'. Do not summarize or use ellipses." }] }, 240_000);
     const info = await S.call("_acpmux/info", { sessionId: id });
-    const nativeId = info.agentSessionId; check(typeof nativeId === "string" && /^[a-zA-Z0-9_-]+$/.test(nativeId), "Claude native identity missing");
+    const nativeId = info.agentSessionId; check(typeof nativeId === "string" && /^[a-zA-Z0-9_-]+$/.test(nativeId), "real Claude native identity missing");
     const nativeFile = path.join(home, ".claude/projects", work.replace(/[^a-zA-Z0-9]/g, "-"), `${nativeId}.jsonl`);
     check(statSync(nativeFile).size >= 32768, "native history is not substantial");
     evidence.native = { id: nativeId, source_bytes: statSync(nativeFile).size };
@@ -552,10 +488,6 @@ async function main() {
     assertRecovered(restored, manifest.lastSeq, nonce); assertMarker(guest.marker, nonce);
     check(guest.nativeId === nativeId && guest.here === true, "guest native conversation/holder mismatch");
     evidence.native.guest_bytes = guest.nativeBytes; evidence.native.guest_sha256 = guest.nativeSha256;
-    stage = "model-stub-credentials";
-    const guestLog = await exec(`cat ${g("log")}`, 60_000);
-    check(guestLog.code === 0, "guest model stub log unread");
-    evidence.model_stub = { local: stubLogVerdict("local", readFileSync(stubLog, "utf8"), token), guest: stubLogVerdict("guest", guestLog.stdout, token) };
     stage = "old-source-fence";
     for (const p of owned.processes) signalOwned(p, "SIGCONT");
     await S.call("_acpmux/auto_session/wake", {});
@@ -563,7 +495,7 @@ async function main() {
     const fenced = await S.waitUntil(async () => (await S.call("_acpmux/info", { sessionId: id })).autoSession?.here === false, 60_000);
     check(fenced, "old source did not acknowledge here:false");
     assertMarker(readFileSync(path.join(work, marker), "utf8"), nonce);
-    evidence.checks = { model_stub_login: true, publication: true, silent_renewals: true, lease_expiry: true, native_resume: true, journal_prefix: true, exactly_one_continuation: true, no_shell_replay: true, old_source_fenced: true };
+    evidence.checks = { publication: true, silent_renewals: true, lease_expiry: true, native_resume: true, journal_prefix: true, exactly_one_continuation: true, no_shell_replay: true, old_source_fenced: true };
     evidence.status = "pass";
   } catch (error) {
     evidence.status = "fail"; evidence.stage = stage;
@@ -574,7 +506,6 @@ async function main() {
     evidence.error = `verification failed during ${stage}; details retained privately`;
   } finally {
     sock?.close();
-    stubChild?.kill("SIGTERM");
     try { if (child?.pid) {
       const root = owned.processes.find(p => p.pid === child!.pid);
       const live = processTable().find(p => p.pid === child!.pid);

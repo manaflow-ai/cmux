@@ -314,7 +314,7 @@ fn session_children_needs_an_attached_tab_of_a_trusted_connection() {
     assert!(remote_relay::gate::check_frame(&frame.to_string()).is_err());
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let websocket = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
+    let websocket = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
     let handled = agent_session_attach::try_handle(&mux, websocket, &frame.to_string(), &writer);
     assert_eq!(handled, Some(true));
     let reply: Value = serde_json::from_str(&outbound.try_pop().unwrap()).unwrap();

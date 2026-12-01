@@ -70,7 +70,6 @@ NOT_MERGE_GATES = {
     ("cmux-next-perf-budgets.yml", "report"): "a perf report, not a merge gate",
     ("cmux-next.yml", "compile-status-handoff"): "a status poster: cmux-next/compile carries the fallback's verdict; "
                                                  "no fallback run posts error with the no-verdict marker (exit 3)",
-    ("cmux-tui-artifacts.yml", "coalesce-failed"): "re-opens the coalescing window after a failed run; it passes publish-tree's result as `held`, never judges the change",
     ("cmux-next.yml", "generated-verdict"): "its own no-verdict line (base_red_excuse GENERATED_NO_VERDICT)",
     ("cmux-next.yml", "same-tree-status-daemon"): "a status poster: scripts/ci/cmux_next_same_tree_status.py judges "
                                                   "toJSON(needs) with needs_verdict.judge; no verdict posts error",
@@ -84,37 +83,6 @@ NOT_MERGE_GATES = {
     ("nightly.yml", "publish-nightly"): "nightly, not a merge gate",
     ("nightly.yml", "report-nightly-failure"): "nightly report, not a merge gate",
     ("stable-next.yml", "report"): "stable release report, not a merge gate",
-    ("billing-nightly.yml", "alert"): "a nightly's issue, not a merge gate",
-    ("cloudflare-relay.yml", "deploy-staging"): "a deploy: the migration approval's result picks a flag, after the merge",
-    ("cloudflare-relay.yml", "deploy-production"): "a deploy: the migration approval's result picks a flag, after the "
-                                                   "merge",
-    ("cmux-next-base-autofix.yml", "action-exports"): "a base autofix on push: the Linux result only says why the Mac "
-                                                      "makes the exports",
-    ("cmux-next-degenerate-lab.yml", "report"): "the merged LAB-FAIL status (steps.merge) decides; the run result only "
-                                                "explains a skipped matrix",
-    ("cmux-next-guards.yml", "tooling-tests-verdict"): "push-only verdict record on feat-cmux-next, after the merge",
-    ("cmux-next-ios-kit.yml", "kit-sim-pool"): "push of its own file and workflow_dispatch only; the kit result only "
-                                               "says whether the Mac's build is there",
-    ("cmux-next-pr-autofix.yml", "action-exports"): "a Mac fallback: the Linux results route it; its verdict is its own "
-                                                    "exporter steps' outcomes",
-    ("cmux-next-tab-switch.yml", "verdict"): "push-only after the merge (no pull_request trigger, #48515)",
-    ("cmux-next-web-bundle-publish.yml", "publish"): "a publish: the cas result picks the pointer's source, not a gate",
-    ("cmux-next.yml", "swift-canary"): "a Mac fallback: the fleet result only says why it runs; its verdict is its own",
-    ("cmux-next.yml", "generated-files"): "a Mac fallback: the Linux result is logged; its verdict is its own",
-    ("cmux-next.yml", "release-compile-fast"): "the compile status result routes a gateway runner; its verdict is its own",
-    ("cmux-next.yml", "release-compile"): "a Mac fallback: the fleet result only says why it runs; its verdict is its own",
-    ("cmux-next.yml", "cmux-scheme-compile"): "a Mac fallback: the fleet result picks the fleet's app or a Mac build; "
-                                              "its verdict is its own",
-    ("cmux-tui-artifacts.yml", "darwin-fallback-plan"): "a fallback plan for failed macOS legs, not a summary",
-    ("cmux-tui-artifacts.yml", "sign-nightly-linux-release"): "a nightly publish, not a merge gate",
-    ("cmux-tui-artifacts.yml", "point-machine-channel"): "a channel publish, not a merge gate",
-    ("ios-fast-verdict-dispatch.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error "
-                                                          "(no verdict), never failure",
-    ("pr-router.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error (no verdict), "
-                                          "never failure",
-    ("nightly.yml", "nightly-next-hedge-verdict"): "nightly, not a merge gate",
-    ("screen-share-remote-commands-timing.yml", "comment"): "a workflow_dispatch timing comment, not a gate",
-    ("screen-stream-eval.yml", "gate-fallback"): "a workflow_dispatch eval, not a merge gate",
 }
 
 
@@ -132,8 +100,6 @@ JOB_IF_READS = {
     ("backend-migrations.yml", "gate"): "skipped only when the plan succeeded with no migration change, the one result "
                                         "that is a pass; a failed or cancelled plan still runs it and fails (main's "
                                         "copy since #48999)",
-    ("cmux-next-size-budget.yml", "size-budget"): "skipped only when the plan job did not succeed, and the plan's own "
-                                                  "check is then red or carries no verdict",
 }
 
 
@@ -241,8 +207,6 @@ class Copies(unittest.TestCase):
                 left = [line.strip() for line in own.splitlines() if SUCCESS_TEST.search(line)]
                 self.assertEqual(left, [], "a step on the rule still compares a result with success itself: give the "
                                            "rule every result (and the jobs that may skip) instead")
-        # A reusable-workflow call has no steps: its `with:` is what reads the results.
-        listed |= {(w, j) for w, j, _ in summary_jobs() if (w, j) in NOT_MERGE_GATES}
         self.assertEqual(listed, set(NOT_MERGE_GATES), "a NOT_MERGE_GATES entry that no longer exists")
         self.assertEqual(marked, set(MARKER_STEPS), "a MARKER_STEPS entry that no longer exists")
 
@@ -292,9 +256,6 @@ WEB_SCOPE = {"result": "success", "outputs": {name: "true" for name in (
 MIXED = {
     ("ios-reliability-matrix.yml", "report", "Matrix table"): {"PROTOCOL_RESULT": "abandoned", "IOS_RESULT": "failure"},
     ("rust-workspaces.yml", "summary", "Every planned workspace passed"): {"PLAN": "abandoned", "WORKSPACES": "failure"},
-    ("cmux-next-size-budget.yml", "size-budget", "Check the size budget"): {
-        "TOOL": "true", "WEB": "true", "WEB_BASE_FROM_PLAN": "false", "WEB_BASE_RESULT": "abandoned",
-        "WEB_HEAD_RESULT": "failure"},
     ("ios-e2e.yml", "ios-e2e-status", "Aggregate"): {
         "IS_FORK": "false", "RUN_E2E": "", "RUN_CLIENTS": "", "BACKEND_TAG": "", "ROUTE_RESULT": "abandoned",
         "BACKEND_RESULT": "failure", "MAC_IOS_RESULT": "skipped"},
@@ -327,7 +288,6 @@ MIXED = {
 SINGLE_RESULT = {
     ("backend-migrations.yml", "gate", "Plan succeeded"): "the plan job alone",
     ("cmux-tui.yml", "valgrind-leak-check", "Require every Valgrind shard"): "the shard matrix's one result",
-    ("backend.yml", "test", "Fail on the API Worker shards"): "the api-workerd shard matrix's one result",
 }
 
 
@@ -489,8 +449,6 @@ class Superseded(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
             for job_id, name, read, carries in nv.push_queue_readers(jobs):
-                if (path.name, job_id) in NOT_MERGE_GATES and not carries:
-                    continue  # not a summary: the result only routes or explains (NOT_MERGE_GATES says why)
                 readers.add((path.name, job_id, name))
                 with self.subTest(workflow=path.name, job=job_id, step=name):
                     self.assertTrue(carries, f"reads the result of push-queue job(s) {sorted(read)}, which a newer push "

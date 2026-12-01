@@ -163,8 +163,6 @@ test("a spare holds the chat view hidden, and its adopt shows those nodes instea
   const builtScroller = host.querySelector(".acpmux-scroll");
   expect(builtScroller, "the spare built the transcript").not.toBeNull();
   expect(shown(builtDock), "the built chat view is hidden while New Tab shows").toBe(false);
-  // Nothing in it paints, also a part that sets `visibility: visible` (the composer's short effort, "Med").
-  expect(builtDock.style.opacity, "the parked chat view paints nothing").toBe("0");
   expect(shown(builtStage)).toBe(false);
   expect(rows()).toBe(0);
 
@@ -179,7 +177,6 @@ test("a spare holds the chat view hidden, and its adopt shows those nodes instea
   expect(dock(), "the adopt showed the dock the spare built").toBe(builtDock);
   expect(stage(), "the adopt showed the stage the spare built").toBe(builtStage);
   expect(shown(builtDock)).toBe(true);
-  expect(builtDock.style.opacity, "the adopted chat view paints again").toBe("");
   expect(shown(builtStage)).toBe(true);
   await until(() => rows() > 0, "the adopted chat draws its rows");
   expect(dock()).toBe(builtDock);
@@ -252,11 +249,6 @@ test("a spare's parked chat view has run its effects before the adopt, and its m
   expect(stage()?.style.visibility, "parked unseen").toBe("hidden");
   expect(stage()?.hasAttribute("inert"), "parked inert").toBe(true);
   expect(dock()?.hasAttribute("inert"), "the dock parked inert").toBe(true);
-  // The dock is `display: contents` unparked (bottomStack.css): parked, it is its own box out of the
-  // page's flow, or its hidden composer lays out under the New Tab page and moves when the page draws
-  // (gallery-health agent-pane.new-tab undeclared layout move, 406 px).
-  expect(dock()?.style.display, "the parked dock is a box").toBe("flex");
-  expect(dock()?.style.position, "the parked dock is out of the page's flow").toBe("absolute");
   // Its menus open from no palette pick or key: Cmd-Ctrl-M and every registered menu label go to
   // the New Tab page's own composer menus, and the parked dock stays as it was.
   await act(async () => {});

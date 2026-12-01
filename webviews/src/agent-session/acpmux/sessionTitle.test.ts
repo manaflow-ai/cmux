@@ -2,7 +2,7 @@
 // (`cloud-item-14`, `optchat-sub-6b68ac4a-a26`) yields to the chat's title (Leo 2026-11-02:
 // "that's the agents naming them like that").
 import { expect, test } from "bun:test";
-import { isOpaqueName, sessionEntry, sessionTitle } from "./sessionList";
+import { isOpaqueName, sessionTitle } from "./sessionList";
 
 test("names that read as ids or counters are opaque, task names are not", () => {
   for (const name of ["cloud-item-14", "optchat-sub-6b68ac4a-a26", "optchat-chief-h0me", "dispatch-019a3f2e"])
@@ -22,20 +22,6 @@ test("an opaque name yields to the chat's title, and still beats New chat withou
   expect(sessionTitle({ ...titled, name: "session-info-drag-handles" }, t)).toBe("session-info-drag-handles");
   // The harness's own default names are unchanged: the title reads.
   expect(sessionTitle({ ...titled, name: "codex-3" }, t)).toBe("Cloud attach retries");
-});
-
-// A fork's title is the name its chat showed (acpmux titles.rs `KEPT`). A model change forked the chat in
-// its tab and the tab read `antigravity-4-fork` or "<title> (fork)" (Lucas, 2026-11-28).
-test("a fork's kept title reads before its handle, whatever the handle is", () => {
-  const t = (key: string) => key;
-  const fork = { sessionId: "f", harness: "codex", title: "GitHub Screen Layout", titleSource: "kept" };
-  for (const name of ["antigravity-4-fork", "session-info-drag-handles-fork", "claude-3-fork", "review-42-fork"])
-    expect(sessionTitle({ ...fork, name }, t)).toBe("GitHub Screen Layout");
-  // A name given after the fork still reads first; a title from any other source keeps the old order.
-  expect(sessionTitle({ ...fork, name: "claude-3-fork", displayName: "Mango" }, t)).toBe("Mango");
-  expect(sessionTitle({ ...fork, name: "session-info-fork", titleSource: "generated" }, t)).toBe("session-info-fork");
-  expect(sessionEntry({ ...fork, name: "antigravity-4-fork" }).displayTitle).toBe("GitHub Screen Layout");
-  expect(sessionEntry({ ...fork, name: "antigravity-4-fork" }).titleSource).toBe("kept");
 });
 
 // Review of #37653: `lastPrompt` is a whole prompt on one line (acpmux hub/turns.rs, envelope

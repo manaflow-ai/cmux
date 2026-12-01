@@ -445,7 +445,7 @@ import Testing
         let daemon = FakeTerminalDaemon()
         daemon.hybridEvents = [v1Event(frame: 1, base: nil), v1Event(frame: 2, base: 9, data: Data([0, 0, 0, 0]))]
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7) {
+        let session = DaemonTerminalSession(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.agentCLIHybridDefaults = try defaults(hybrid: true)
@@ -474,7 +474,7 @@ import Testing
             daemon.hybridEvents = [v1Event(frame: 1, base: nil)]
             let link = MockMacLink { service, line in daemon.respond(service, line) }
             let channels = ChannelLog()
-            let session = DaemonTerminalSession.patient(surface: 7) {
+            let session = DaemonTerminalSession(surface: 7) {
                 let channel = try await link.openChannel(service: "daemon", args: [:])
                 channels.append(channel)
                 return DaemonClient(channel: channel)
@@ -519,7 +519,7 @@ import Testing
         }
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession.patient(surface: 7) {
+        let session = DaemonTerminalSession(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)

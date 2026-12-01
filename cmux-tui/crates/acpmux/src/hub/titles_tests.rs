@@ -1,80 +1,26 @@
 use super::*;
 
-fn meta(name: &str, harness: &str, title: Option<&str>, source: Option<&str>) -> SessionMeta {
-    serde_json::from_value(json!({
-        "schema": crate::store::META_SCHEMA, "id": "019a0000-0000-7000-8000-000000000001", "name": name,
-        "harness": harness, "family": harness, "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2,
-        "title": title, "titleSource": source,
-    }))
-    .unwrap()
-}
-
 #[test]
-fn a_fork_keeps_the_name_its_chat_showed() {
-    // Lucas, 2026-11-28: a model change that forks the chat in its tab showed `antigravity-4-fork`, and
-    // other forks "<title> (fork)". A fork shows the chat's own name.
-    let kept = |m: &SessionMeta| fork_title(m);
-    let title = "GitHub Screen Layout";
-    // An opaque or generated name: the chat showed its title.
-    for (name, harness) in [
-        ("antigravity-4", "claude"),
-        ("claude-3", "claude"),
-        ("codex-fork", "codex"),
-        ("optchat-sub-home", "claude"),
-    ] {
-        assert_eq!(
-            kept(&meta(name, harness, Some(title), Some(GENERATED))),
-            (Some(title.to_owned()), Some(KEPT.to_owned())),
-            "{name}"
-        );
-    }
-    // A readable name a person or launcher gave: the chat showed that name.
+fn a_fork_opens_under_its_parents_title_with_one_fork_mark() {
+    // #50024: forks opened untitled (`title: null`) until their first prompt.
     assert_eq!(
-        kept(&meta("session-info-drag-handles", "claude", Some(title), Some(GENERATED)))
-            .0
-            .as_deref(),
-        Some("session-info-drag-handles")
+        inherited_title(Some("Remember Codeword PELICAN-41")),
+        (Some("Remember Codeword PELICAN-41 (fork)".to_owned()), Some(INHERITED.to_owned()))
     );
-    // A given handle wins over both.
-    let mut given = meta("claude-3", "claude", Some(title), Some(GENERATED));
-    given.handle = Some("Mango".to_owned());
-    assert_eq!(kept(&given).0.as_deref(), Some("Mango"));
-    // A fork of a fork keeps the same name, and an older build's "(fork)" title stays as it showed.
+    // A fork of a fork is not "(fork) (fork)".
     assert_eq!(
-        kept(&meta("claude-3-fork", "claude", Some(title), Some(KEPT))).0.as_deref(),
-        Some(title)
+        inherited_title(Some("Remember Codeword PELICAN-41 (fork)")).0.as_deref(),
+        Some("Remember Codeword PELICAN-41 (fork)")
     );
-    let old = format!("{title}{FORK_MARK}");
-    assert_eq!(kept(&meta("claude-3-fork", "claude", Some(&old), Some(INHERITED))).0, Some(old));
-    // A chat that shows no name of its own gives the fork none: its first prompt titles it.
+    // An untitled parent, or one only a probe titled, gives the fork nothing to inherit.
     for none in [None, Some(""), Some("  "), Some("Reply with only: OK")] {
-        assert_eq!(kept(&meta("claude-3", "claude", none, Some(PROMPT))), (None, None), "{none:?}");
+        assert_eq!(inherited_title(none), (None, None), "{none:?}");
     }
 }
 
 #[test]
-fn a_kept_title_survives_the_forks_first_prompt_and_its_harness() {
-    let (mut title, mut source) = (Some("GitHub Screen Layout".to_owned()), Some(KEPT.to_owned()));
-    let mut prompt = None;
-    fallback_title_fields(
-        &mut title,
-        &mut source,
-        &mut prompt,
-        "Switch to the other model and go on.",
-    );
-    assert_eq!(title.as_deref(), Some("GitHub Screen Layout"));
-    assert_eq!(source.as_deref(), Some(KEPT));
-    assert_eq!(prompt, None, "no title request is queued");
-    assert!(!takes_harness_title(Some(KEPT)));
-    // A rename by hand still replaces it.
-    assert!(renamed_source(&mut source));
-    assert_eq!(source.as_deref(), Some(NAMED));
-}
-
-#[test]
-fn an_older_forks_first_prompt_refines_its_inherited_title_and_never_replaces_it_alone() {
-    let (mut title, mut source) =
-        (Some("Remember Codeword PELICAN-41 (fork)".to_owned()), Some(INHERITED.to_owned()));
+fn a_forks_first_prompt_refines_its_inherited_title_and_never_replaces_it_alone() {
+    let (mut title, mut source) = inherited_title(Some("Remember Codeword PELICAN-41"));
     let mut prompt = None;
     // A probe changes nothing.
     fallback_title_fields(&mut title, &mut source, &mut prompt, "Reply with only: OK");
@@ -107,14 +53,14 @@ fn a_forks_refined_title_keeps_the_mark_when_it_only_repeats_the_parent() {
 #[test]
 fn a_forks_title_is_not_its_harnesss_until_it_settles() {
     // #50098: a harness title from the fork's first prompt (acpmux's banner) does not win.
-    for held in [KEPT, INHERITED, FORK_PROMPT, FORK_ASKED] {
+    for held in [INHERITED, FORK_PROMPT, FORK_ASKED] {
         assert!(!takes_harness_title(Some(held)), "{held}");
     }
     for open in [None, Some(PROMPT), Some(ASKED), Some(GENERATED), Some(NAMED), Some(HARNESS)] {
         assert!(takes_harness_title(open), "{open:?}");
     }
     // A rename of a fork is final.
-    for unsettled in [KEPT, INHERITED, FORK_PROMPT, FORK_ASKED] {
+    for unsettled in [INHERITED, FORK_PROMPT, FORK_ASKED] {
         let mut source = Some(unsettled.to_owned());
         assert!(renamed_source(&mut source));
         assert_eq!(source.as_deref(), Some(NAMED));

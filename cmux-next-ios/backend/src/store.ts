@@ -15,7 +15,6 @@ const row = (r: typeof devices.$inferSelect): Device => ({
   name: r.name,
   wgPublicKey: r.wgPublicKey,
   machineId: r.machineId,
-  modelKind: r.modelKind,
   createdAt: r.createdAt.toISOString(),
   updatedAt: r.updatedAt.toISOString(),
   lastSeenAt: iso(r.lastSeenAt)
@@ -58,13 +57,12 @@ export const pgStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
         await db.update(devices).set({ space: d.space }).where(and(eq(devices.deviceId, d.deviceId), eq(devices.ownerUserId, d.ownerUserId), inSpace(movedFrom)))
       }
       const machine = d.machineId === undefined ? {} : { machineId: d.machineId }
-      const model = d.modelKind === undefined ? {} : { modelKind: d.modelKind }
       const [r] = await db
         .insert(devices)
-        .values({ ...d, machineId: d.machineId ?? null, modelKind: d.modelKind ?? null })
+        .values({ ...d, machineId: d.machineId ?? null })
         .onConflictDoUpdate({
           target: devices.deviceId,
-          set: { teamId: d.teamId, kind: d.kind, name: d.name, wgPublicKey: d.wgPublicKey, ...machine, ...model, updatedAt: sql`now()` },
+          set: { teamId: d.teamId, kind: d.kind, name: d.name, wgPublicKey: d.wgPublicKey, ...machine, updatedAt: sql`now()` },
           setWhere: and(eq(devices.ownerUserId, d.ownerUserId), inSpace(d.space))
         })
         .returning()
@@ -189,7 +187,6 @@ export const memoryStore = (): Store => ({
     const device: Device = {
       ...d,
       machineId: d.machineId === undefined ? (prev?.machineId ?? null) : d.machineId,
-      modelKind: d.modelKind === undefined ? (prev?.modelKind ?? null) : d.modelKind,
       createdAt: prev?.createdAt ?? now,
       updatedAt: now,
       lastSeenAt: prev?.lastSeenAt ?? null

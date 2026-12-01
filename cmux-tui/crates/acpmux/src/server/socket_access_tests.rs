@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! The daemon's unix socket admits this user only: bound owner-only, its own directory narrowed
 //! to 0700 when it already existed wider, and each peer's uid checked at accept.
 //!
@@ -7,7 +6,7 @@
 //! ```
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-use super::{bind_daemon_unix, bind_unix, peer_uid_allowed, stream_peer_uid, tighten_socket_dir};
+use super::{bind_daemon_unix, bind_unix, peer_uid_allowed, tighten_socket_dir};
 
 fn mode(path: &std::path::Path) -> u32 {
     std::fs::symlink_metadata(path)
@@ -28,27 +27,6 @@ fn only_this_user_or_root_is_a_peer() {
     assert!(!peer_uid_allowed(Some(502), 501));
     assert!(!peer_uid_allowed(Some(65534), 501));
     assert!(!peer_uid_allowed(None, 501), "a peer whose uid cannot be read");
-}
-
-/// A client that wrote its request and closed before the accept still reads as this user: on
-/// macOS tokio's `peer_cred` failed such a peer (`LOCAL_PEEREPID`, `ENOTCONN`) and the daemon
-/// refused it unread (customize-composer-nightly, walk 46193898742).
-#[tokio::test]
-async fn a_peer_that_closed_before_the_accept_is_still_this_user() {
-    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
-    let path = tmp.path().join("s.sock");
-    let listener = tokio::net::UnixListener::bind(&path).unwrap_or_else(|e| panic!("bind: {e}"));
-    {
-        use std::io::Write;
-        let mut client = std::os::unix::net::UnixStream::connect(&path)
-            .unwrap_or_else(|e| panic!("connect: {e}"));
-        client.write_all(b"{}\n").unwrap_or_else(|e| panic!("write: {e}"));
-    } // closed here, before the accept
-    let (stream, _) = listener.accept().await.unwrap_or_else(|e| panic!("accept: {e}"));
-    // SAFETY: geteuid has no preconditions.
-    let own = unsafe { libc::geteuid() };
-    assert_eq!(stream_peer_uid(&stream), Some(own));
-    assert!(peer_uid_allowed(stream_peer_uid(&stream), own));
 }
 
 #[test]

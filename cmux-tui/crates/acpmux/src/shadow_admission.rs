@@ -272,6 +272,6 @@ pub fn ls_lines(status: &Value) -> Vec<String> {
         .collect()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "shadow_admission_tests.rs"]
 mod tests;

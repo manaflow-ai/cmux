@@ -23,7 +23,7 @@ import Testing
     func firstInputTaken(_ outage: inout LinkOutageClock, phase: LinkMachine.Phase, at: ContinuousClock.Instant) -> Bool {
         let down = outage.follow(phase, at: at)
         let state = terminal(offline: LinkOutageClock.terminalsOffline(phase, down: down, teamStarted: true))
-        return state.composerNotSentNotice == nil && state.pillSubtitle != terminal(offline: true).pillSubtitle && state.keepsWarmFrame
+        return state.composerNotSentNotice == nil && state.pillSubtitle == nil && state.keepsWarmFrame
     }
 
     @Test func fiveMinutesAwayWithTheLinkLostIsNotOfflineOnReturn() {

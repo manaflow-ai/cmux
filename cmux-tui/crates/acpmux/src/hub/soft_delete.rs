@@ -96,7 +96,7 @@ impl Hub {
         let _ = self.events.send(HubEvent {
             session_id: session.id.clone(),
             record: Arc::new(EventRecord {
-                seq: session.read_meta(|m| m.last_seq) + 1,
+                seq: session.meta().last_seq + 1,
                 at: now_ms(),
                 dir: "mux".into(),
                 kind: "purged".into(),
@@ -281,6 +281,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "soft_delete_tests.rs"]
 mod tests;

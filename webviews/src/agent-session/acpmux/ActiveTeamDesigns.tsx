@@ -5,8 +5,7 @@
 // and the palette are native, so they are drawn here as their shape, with the real TeamTag for the
 // web surfaces. `list` is the one that ships.
 import { Icon } from "./icons/Icon";
-import { TeamTag } from "./TeamTag";
-import { teamIconName, type ActiveTeamTag } from "./teamTagModel";
+import { TeamTag, teamIconName, type ActiveTeamTag } from "./TeamTag";
 
 export type ActiveTeamDesign = "list" | "submenu" | "header" | "badge";
 

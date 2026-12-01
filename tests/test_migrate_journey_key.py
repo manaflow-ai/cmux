@@ -29,8 +29,7 @@ spec.loader.exec_module(mjk)
 def workflow_paths() -> list[str]:
     text = WORKFLOW.read_text()
     block = text.split("pull_request:", 1)[1].split("paths:", 1)[1].split("\n\n", 1)[0]
-    # A YAML comment may follow an item (`- a/**  # why`): GitHub reads the item, so does this.
-    return [m.group(1) for m in re.finditer(r"^\s+- (\S+)(?:\s+#.*)?$", block, re.M)]
+    return [m.group(1) for m in re.finditer(r"^\s+- (\S+)$", block, re.M)]
 
 
 def job_block(name: str) -> str:

@@ -40,13 +40,9 @@ enum NotificationHandlers {
         })
         registry.bind("markOldestUnreadAndJumpNext", requires: ack, daemon: context.daemon, run: { _ in try run(.markOldestAndJumpNext, context) })
         registry.bind("markAllNotificationsRead", requires: ack, daemon: context.daemon, run: { _ in try run(.markAllRead, context) })
-        // Toggle Unread (Option-Command-U), classic's rule (#44931): a workspace that shows an unread dot is read, all of
-        // it, as its row's Mark as Read; else the focused tab is marked unread, as classic marks the focused panel (any tab,
-        // no notification needed). The workspace row's Mark as Read / Mark as Unread show this key.
+        // Mark Tab Read/Unread: reads an unread tab, else marks it unread (any tab, no notification needed).
         registry.bind("toggleUnread", run: { invocation in
-            let scope = context.scope(invocation)
-            if let workspace = scope.workspace, workspace.showsUnreadDot { return try WorkspaceMetadataHandlers.acknowledge([workspace], context) }
-            guard let (pane, id) = scope.tab, let tab = pane.tab(id) else {
+            guard let (pane, id) = context.scope(invocation).tab, let tab = pane.tab(id) else {
                 throw ActionFailure(message: MiscHandlerStrings.noPane)
             }
             try TabUnreadMark.toggle(tab, pane: pane.pane, context: context)

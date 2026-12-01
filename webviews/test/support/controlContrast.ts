@@ -20,12 +20,6 @@
 // failing reading, baselined or not, as a table (control-contrast-N.md) and the part's worst reading
 // per class as baseline lines (control-contrast-N.baseline.txt).
 //
-// A reading under its minimum on a see-through window over a busy picture is never fixed by a fill
-// or backing behind the control: #66572 did that (--ui-picture-backing) and painted dark rectangles
-// behind the composer hat's header and other quiet controls, reverted in #69334. Leo (ask-b96beed05f):
-// "did we fix the composer hat in teh tool call/subagent depiction area having that weird darker
-// rectangle box thing yet?" Raise the control's ink, or keep its baseline line.
-//
 // The golden screen (looks.golden) is also read under each of its looks, in the default light and dark
 // schemes at rest: a look sets its own page and ink, so a look that drops a control under its minimum
 // fails like a theme does.

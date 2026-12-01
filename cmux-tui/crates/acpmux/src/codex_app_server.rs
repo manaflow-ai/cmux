@@ -24,9 +24,9 @@ mod background;
 mod catalog;
 mod message_phases;
 mod provider;
-pub use background::{END_WAKES, OUTPUT_TAIL, TERMINATE};
+pub use background::TERMINATE;
 mod usage_limits;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod usage_limits_tests;
 pub use usage_limits::{is_plan_snapshot, read_usage_limits, usage_limits};
 
@@ -527,15 +527,10 @@ pub fn is_profile_launch(argv: &[String]) -> bool {
 /// first and falls back to a hidden prediction fork while Codex answers it
 /// -32601 (cmux-codex-acp `src/translator/suggestions.rs`).
 pub fn translator() -> Arc<Translator> {
-    translator_for_person(true)
+    translator_with(crate::claude_stdio::prompt_suggestions::enabled_in_settings())
 }
 
-/// Only a person-facing start reads the global suggestion switch.
-pub fn translator_for_person(for_person: bool) -> Arc<Translator> {
-    translator_with(for_person && crate::claude_stdio::prompt_suggestions::enabled_in_settings())
-}
-
-pub(crate) fn translator_with(prompt_suggestions: bool) -> Arc<Translator> {
+fn translator_with(prompt_suggestions: bool) -> Arc<Translator> {
     Arc::new(Translator {
         inner: cmux_codex_acp::Translator::new(Options {
             client_name: "acpmux".into(),
@@ -668,6 +663,6 @@ pub fn line(v: &Value) -> String {
     s
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "codex_app_server_tests.rs"]
 mod tests;

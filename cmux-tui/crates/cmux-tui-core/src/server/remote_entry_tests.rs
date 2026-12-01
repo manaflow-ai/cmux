@@ -122,7 +122,7 @@ fn response(reader: &mut BufReader<UnixStream>) -> Value {
 }
 
 fn remote_clients(mux: &Mux) -> Vec<u64> {
-    let state = mux.control_clients().state.lock().unwrap();
+    let state = mux.control_clients.state.lock().unwrap();
     state
         .clients
         .iter()
@@ -200,7 +200,7 @@ fn a_remote_client_acts_as_its_peer_user_never_the_local_user() {
     let principal = entry.mux.conversation_principal(clients[0]);
     assert_eq!(principal, "remote_inst_1");
     assert_ne!(principal, crate::conversation_store::LOCAL_USER);
-    assert!(!entry.mux.control_clients().is_unix(clients[0]));
+    assert!(!entry.mux.control_clients.is_unix(clients[0]));
 }
 
 /// The stamp must come first; anything else closes the connection.

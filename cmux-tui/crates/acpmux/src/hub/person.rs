@@ -1353,6 +1353,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "person/provision_tests.rs"]
 mod provision_tests;

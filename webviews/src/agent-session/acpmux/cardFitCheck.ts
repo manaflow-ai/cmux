@@ -7,7 +7,7 @@
 export function cardFitProblems(doc: Document): string[] {
   const view = doc.defaultView!;
   const CARDS =
-    ".cv-fit, .acpmux-edited, .acpmux-permission-card, .ui-notice, .acpmux-agent-line, .acpmux-bg__command, .acpmux-trust-ask";
+    ".cv-fit, .acpmux-edited, .acpmux-permission-card, .ui-notice, .acpmux-agent-line, .acpmux-bg-card, .acpmux-trust-ask";
   const CONTROL = "button, a[href], [role='button']";
   const TEXT_IN_CONTROL = "button, a, [role='button'], input, textarea, select";
   // An open menu or tooltip floats over the card by design; the stage judges popups itself.

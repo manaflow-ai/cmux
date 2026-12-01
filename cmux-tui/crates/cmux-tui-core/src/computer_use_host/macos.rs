@@ -47,6 +47,12 @@ impl NativeLauncher {
     }
 }
 
+/// The helper bundles `app` carries in `Contents/Library`, sorted (as the app's
+/// `MacScreenHelper.bundled()` picks the first).
+pub(crate) fn helpers_in(app: &Path) -> Vec<PathBuf> {
+    cmux_signed_bundle::helpers_in(app, EXECUTABLE)
+}
+
 /// The helper bundle to run: `env` (the development override) when set, else the first helper
 /// of the app bundle holding `exe`, else of the installed apps (`installed`, in order), as the
 /// acpmux share host searches (`cmux_signed_bundle::search_apps`). A daemon outside any app

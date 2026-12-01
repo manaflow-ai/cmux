@@ -212,7 +212,7 @@ await requireBrowserLane("chat-scroll-nightly.test.ts", async () => {
             // A live row's entrance (the running turn's rows, after its prompt, arriving as the reply
             // streams) is not scroll-up loading: reported apart, not held here. Any other row on
             // screen playing an entrance is.
-            const LIVE = new Set(["cv-enter", "cv-enter-fade", "cv-fresh-ink", "cv-message-enter"]);
+            const LIVE = new Set(["cv-enter", "cv-enter-fade", "cv-message-enter"]);
             const liveRow = rowSeq(id) > runningPrompt;
             // A row's hover controls (a prompt's actions, a turn's time and actions) fade with the
             // pointer, which rests over the chat as the rows pass under it: reported apart (`hover`),

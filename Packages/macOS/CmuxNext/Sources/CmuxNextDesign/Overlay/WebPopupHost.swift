@@ -274,8 +274,6 @@ public final class WebPopupPanel: ContentChildPanel {
         setAccessibilityElement(false)
         // Rows the screen cannot fit scroll, as a Mac menu's do.
         let scroll = OverlayScrollView()
-        // Scrolls and resizes reach the rows, which draw only the ones in view.
-        scroll.contentView = PopupClipView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         SystemScrollers.follow(scroll)
@@ -289,4 +287,106 @@ public final class WebPopupPanel: ContentChildPanel {
 
     /// The menu's card (screen), without the shadow band around it.
     public var cardFrame: CGRect { PopupStyle.standard.cardFrame(inWindow: frame) }
+}
+
+/// The menu's rows, each a shared ``PopupRowView`` (a check column, the title, the shortcut);
+/// separators as hairlines. The page owns the one highlight: the pointer reports it (`onHover`).
+final class WebPopupRows: NSView {
+    private let onPick: (String) -> Void
+    private let onHover: (String) -> Void
+    private var items: [WebPopupHost.Item] = []
+    private var rows: [(item: WebPopupHost.Item, view: NSView)] = []
+    var itemCount: Int { items.filter { !$0.separator }.count }
+    private var highlighted: String?
+    private let style = PopupStyle.standard
+    private static let separatorHeight: CGFloat = 9
+
+    init(onPick: @escaping (String) -> Void, onHover: @escaping (String) -> Void) {
+        self.onPick = onPick
+        self.onHover = onHover
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    nonisolated override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    var contentHeight: CGFloat {
+        2 * style.padding + items.reduce(0) { $0 + ($1.separator ? Self.separatorHeight : style.rowHeight) }
+    }
+
+    func update(_ items: [WebPopupHost.Item], highlighted: String?) {
+        if rows.isEmpty != items.isEmpty || items != self.items {
+            rebuild(items)
+        }
+        self.highlighted = highlighted
+        for (item, view) in rows { (view as? PopupRowView)?.isHighlighted = item.id == highlighted }
+        setFrameSize(NSSize(width: superview?.bounds.width ?? frame.width, height: contentHeight))
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        scrollToHighlight()
+    }
+
+    private func rebuild(_ items: [WebPopupHost.Item]) {
+        self.items = items
+        rows.forEach { $0.view.removeFromSuperview() }
+        var layout = PopupRowView.Layout()
+        layout.leadingColumn = 15
+        layout.hoverFills = false
+        rows = items.map { item -> (item: WebPopupHost.Item, view: NSView) in
+            guard !item.separator else { return (item, WebPopupSeparator()) }
+            let row = PopupRowView(leading: PopupRowView.checkMark(item.checked), title: item.label,
+                                   trailing: item.shortcut.flatMap { $0.isEmpty ? nil : PopupRowView.shortcut($0) },
+                                   layout: layout)
+            row.isEnabled = !item.disabled
+            // The page keeps its own menu for accessibility.
+            row.hideFromAccessibility()
+            row.onHover = { [weak self] in self?.hovered(item.id) }
+            row.onActivate = { [weak self] in self?.onPick(item.id) }
+            return (item, row)
+        }
+        for (_, view) in rows {
+            view.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(view)
+        }
+    }
+
+    private func hovered(_ id: String) {
+        guard id != highlighted else { return }
+        highlighted = id
+        for (item, view) in rows { (view as? PopupRowView)?.isHighlighted = item.id == id }
+        onHover(id)
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        autoresizingMask = [.width]
+    }
+
+    override func layout() {
+        super.layout()
+        var y = style.padding
+        for (item, view) in rows {
+            let height = item.separator ? Self.separatorHeight : style.rowHeight
+            view.frame = CGRect(x: style.padding, y: y, width: max(0, bounds.width - 2 * style.padding), height: height)
+            y += height
+        }
+    }
+
+    private func scrollToHighlight() {
+        guard let highlighted, let row = rows.first(where: { $0.item.id == highlighted })?.view else { return }
+        scrollToVisible(row.frame)
+    }
+}
+
+/// A hairline between groups of a page menu's rows.
+private final class WebPopupSeparator: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        performWithTheme {
+            Palette.separator.setFill()
+            NSRect(x: 6, y: bounds.midY.rounded(.down), width: max(0, bounds.width - 12), height: 1).fill()
+        }
+    }
 }

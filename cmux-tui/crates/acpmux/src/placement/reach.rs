@@ -11,12 +11,6 @@
 //!   one (a launcher whose scp or ssh to its pick fails calls it), in [`FILE`] under acpmux's
 //!   home, at most [`MAX_HOSTS`] hosts, read at each placement. The cooldown matches fleet-relay's
 //!   dead-route memory: one failure keeps the host off for ten minutes, then it is tried again.
-//! - a session start placed there was refused by the host within [`COOLDOWN_MS`]
-//!   ([`refused_start`]): on 2026-11-28 a lane host refused every start ("~/chats is not a
-//!   directory"), and `machine pick`, which still saw room for 6, sent every start there. Both
-//!   start paths (`remote_guard/hint.rs` `new_on`, `mesh_control_send.rs` `start_through_hub`)
-//!   record the refusal in the same file, and a later start there that works (a `--machine HOST`
-//!   start still goes there) forgets it.
 
 use anyhow::Context;
 use serde_json::{Map, Value, json};
@@ -58,53 +52,6 @@ pub fn row_unreachable(row: &Value, now: u64) -> Option<String> {
     })
 }
 
-/// The `kind` of an entry a refused session start recorded ([`Failures::record_refused`]).
-const REFUSED_KIND: &str = "refused";
-
-/// Why a placed host's refusal of a session start says the host cannot take work now, or
-/// `None` when the refusal is about the start itself. Counted: the host's own faults (its chat
-/// folder, `server/remote_guard/chat_folder.rs`; no harness; an agent that would not start; a
-/// start it never answered) and any refusal with no reason a caller caused. Not counted: the
-/// caller's folder, policy, trust and full-access refusals (`remote.*`, `policy*`, `trust*`),
-/// a refused or oversized request, and a link that is down, which the peer row already says.
-/// A wrong guess costs one host for at most [`COOLDOWN_MS`], and only for the pick.
-pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
-    let reason = error.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);
-    let data_says = |field: &str| error.data.as_ref().is_some_and(|d| d.get(field).is_some());
-    let callers = |r: &str| {
-        (r.starts_with("remote.") && r != crate::server::remote_guard::CHAT_FOLDER_REASON)
-            || r.starts_with("policy")
-            || r.starts_with("trust")
-            || (r.starts_with("peer") && r != "peer_start_timeout")
-            || matches!(
-                r,
-                crate::rpc::NO_PEER
-                    | "session_new.not_allowed"
-                    | "session_new.method_not_found"
-                    | "message.too_large"
-                    | "deadline_exceeded"
-            )
-    };
-    // The mesh hub failing before it passed a start on is the team's hub, not the host's
-    // refusal (`mesh_control_send::start_error`, `teamWide`), and a start still pending there may
-    // have begun: neither is the host's word. Before, every hub-only host a start was tried on in
-    // a hub outage left the pick for ten minutes while `machine ls` listed it connected
-    // (2026-11-29: cmux23, fs-agent-lane-25 and -58 recorded "refused" for a 503).
-    let team_wide = error.data.as_ref().and_then(|d| d.get("teamWide")) == Some(&Value::Bool(true));
-    if reason.is_some_and(callers)
-        || team_wide
-        || reason == Some("mesh.start_pending")
-        || data_says("fullAccessRefusedBy")
-    {
-        return None;
-    }
-    let message: String = error.message.chars().take(160).collect();
-    Some(match reason {
-        Some(reason) => format!("{reason}: {message}"),
-        None => message,
-    })
-}
-
 /// The failed transfers this machine recorded, by host (canonical name).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Failures(Map<String, Value>);
@@ -136,13 +83,6 @@ impl Failures {
             return None;
         }
         let why = e.get("why").and_then(Value::as_str).unwrap_or("a transfer failed");
-        if e.get("kind").and_then(Value::as_str) == Some(REFUSED_KIND) {
-            return Some(format!(
-                "start refused: {why} {}s ago; tried again in {} min, or at once after a start there works (`acpmux new --machine {host}`; `acpmux machine unreachable {host} --clear` forgets it)",
-                age / 1000,
-                (COOLDOWN_MS - age).div_ceil(60_000)
-            ));
-        }
         Some(format!(
             "unreachable: {why} {}s ago; tried again in {} min (`acpmux machine unreachable {host} --clear` now)",
             age / 1000,
@@ -165,20 +105,6 @@ impl Failures {
                 None => break,
             };
         }
-    }
-
-    /// `host` refused a session start at `now` for `why` ([`refused_start`]): passed over as a
-    /// failed transfer is, and said as a refusal.
-    pub fn record_refused(&mut self, host: &str, why: &str, now: u64) {
-        self.record(host, why, now);
-        if let Some(Value::Object(e)) = self.0.get_mut(&super::canonical(host)) {
-            e.insert("kind".into(), json!(REFUSED_KIND));
-        }
-    }
-
-    /// Whether anything is recorded for `host`, expired or not.
-    pub fn has(&self, host: &str) -> bool {
-        self.0.contains_key(&super::canonical(host))
     }
 
     /// `host` reached again: its failure is forgotten. Whether it had one.
@@ -217,86 +143,79 @@ impl Failures {
     }
 }
 
-/// What a session start this machine sent to `host` came to (`hint::new_on`,
-/// `start_through_hub`): a refusal [`refused_start`] counts keeps the host out of the pick, and
-/// a start that worked forgets what was recorded for it. Written off the caller's task; a start
-/// with nothing to change writes nothing.
-pub fn note_start_outcome(host: &str, error: Option<&crate::rpc::RpcError>) {
-    let why = error.and_then(refused_start);
-    if why.is_none() && (error.is_some() || !Failures::load().has(host)) {
-        return;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stale_reading_or_a_failed_read_after_it_is_unreachable() {
+        let now = 10 * STALE_MS;
+        assert_eq!(row_unreachable(&json!({"healthAt": now - 60_000}), now), None);
+        let stale = row_unreachable(&json!({"healthAt": now - STALE_MS - 1}), now).unwrap();
+        assert!(stale.contains("5 min old"), "{stale}");
+        let failed = row_unreachable(
+            &json!({"healthAt": now - 90_000, "healthFailedAt": now - 30_000}),
+            now,
+        )
+        .unwrap();
+        assert!(failed.contains("failed 30s ago"), "{failed}");
+        // A read that failed before the reading it has is old news.
+        assert_eq!(
+            row_unreachable(&json!({"healthAt": now - 1_000, "healthFailedAt": now - 30_000}), now),
+            None
+        );
+        // No reading and no failure: unknown, not unreachable (`weigh` says so).
+        assert_eq!(row_unreachable(&json!({}), now), None);
+        assert!(row_unreachable(&json!({"healthFailedAt": now - 1_000}), now).is_some());
     }
-    let host = host.to_owned();
-    let dir = crate::config::home();
-    let now = crate::store::now_ms();
-    tokio::task::spawn_blocking(move || {
-        let noted = Failures::update(&dir, |f| match &why {
-            Some(why) => f.record_refused(&host, why, now),
-            None => {
-                f.clear(&host);
+
+    #[test]
+    fn a_failed_transfer_keeps_a_host_off_for_the_cooldown() {
+        let mut f = Failures::default();
+        f.record("Lane-A", "scp: Connection closed", 1_000);
+        let why = f.failure("lane-a", 31_000).unwrap();
+        assert!(why.contains("scp: Connection closed 30s ago"), "{why}");
+        assert!(why.contains("tried again in 10 min"), "{why}");
+        assert_eq!(f.failure("lane-a", 1_000 + COOLDOWN_MS), None);
+        assert_eq!(f.failure("lane-b", 2_000), None);
+        // Round trip through the file's bytes.
+        assert_eq!(Failures::parse(&f.to_bytes()), f);
+        assert!(f.clear("lane-a"));
+        assert_eq!(f.failure("lane-a", 2_000), None);
+        assert_eq!(Failures::parse(b"not json"), Failures::default());
+    }
+
+    #[test]
+    fn concurrent_launchers_keep_each_hosts_failure() {
+        const HOSTS: usize = 16;
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let start = std::sync::Barrier::new(HOSTS);
+        std::thread::scope(|threads| {
+            for i in 0..HOSTS {
+                let start = &start;
+                threads.spawn(move || {
+                    start.wait();
+                    Failures::update(dir, |f| f.record(&format!("lane-{i}"), "copy failed", 1))
+                        .unwrap();
+                });
             }
         });
-        if let Err(error) = noted {
-            tracing::warn!(%host, "could not note a start's outcome for machine pick: {error:#}");
-        }
-    });
-}
-
-/// The field `machine ls` sets on a row it lists as connected while `machine pick` passes it over
-/// ([`mark_unplaceable`]), with why.
-pub const PASSED_OVER: &str = "pickPassesOver";
-
-/// The detector for a machine listed as connected that placement will not take: each
-/// `connected` row of `_acpmux/peers` (`peers`) whose reading ([`row_unreachable`]) or recorded
-/// failure ([`Failures::failure`]) keeps it out of `machine pick`, with why, by name. On
-/// 2026-11-29 `machine ls` (and the `machines` tool) listed cmux23 `connected: true` while its
-/// start had been recorded as refused, so a caller had no way to tell from the listing that the
-/// pick would skip it.
-pub fn listed_unplaceable(list: &Value, now: u64, failures: &Failures) -> Vec<(String, String)> {
-    list.get("peers")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|row| row.get("connected").and_then(Value::as_bool) == Some(true))
-        .filter_map(|row| {
-            let name = row.get("name")?.as_str()?;
-            let why = row_unreachable(row, now).or_else(|| failures.failure(name, now))?;
-            Some((name.to_owned(), why))
-        })
-        .collect()
-}
-
-/// [`listed_unplaceable`] written onto the listing: each such row gets [`PASSED_OVER`] (why), and
-/// the listing an `unplaceable` count, so the listing and the pick never disagree silently. A row
-/// is never dropped. Returns how many it marked.
-pub fn mark_unplaceable(list: &mut Value, now: u64, failures: &Failures) -> usize {
-    let marked = listed_unplaceable(list, now, failures);
-    for row in list.get_mut("peers").and_then(Value::as_array_mut).into_iter().flatten() {
-        let name = row.get("name").and_then(Value::as_str).unwrap_or_default();
-        if let Some((_, why)) = marked.iter().find(|(n, _)| n == name)
-            && let Some(o) = row.as_object_mut()
-        {
-            o.insert(PASSED_OVER.into(), json!(why));
+        let stored = Failures::parse(&std::fs::read(dir.join(FILE)).unwrap());
+        for i in 0..HOSTS {
+            assert!(stored.failure(&format!("lane-{i}"), 2).is_some());
         }
     }
-    if let Some(o) = list.as_object_mut() {
-        o.insert("unplaceable".into(), json!(marked.len()));
+
+    #[test]
+    fn the_file_keeps_at_most_max_hosts_and_drops_expired_ones() {
+        let mut f = Failures::default();
+        for i in 0..(MAX_HOSTS as u64 + 5) {
+            f.record(&format!("h{i}"), "x", 1_000 + i);
+        }
+        assert_eq!(f.0.len(), MAX_HOSTS);
+        assert!(f.failure("h0", 2_000).is_none(), "the oldest went first");
+        f.record("late", "x", 10 * COOLDOWN_MS);
+        assert_eq!(f.0.len(), 1, "expired entries pruned");
     }
-    marked.len()
 }
-
-/// `_acpmux/peers` as `machine ls` lists it: [`mark_unplaceable`] against the failures on disk now.
-pub fn marked_now(mut list: Value) -> Value {
-    mark_unplaceable(&mut list, crate::store::now_ms(), &Failures::load());
-    list
-}
-
-/// The line `machine ls` prints under a row the pick passes over ([`PASSED_OVER`]), if it is one.
-pub fn passed_over_line(row: &Value) -> Option<String> {
-    let why = row.get(PASSED_OVER).and_then(Value::as_str)?;
-    Some(format!("{:<16} machine pick passes it over: {why}", ""))
-}
-
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "reach_tests.rs"]
-mod tests;

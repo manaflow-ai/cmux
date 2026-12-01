@@ -31,13 +31,6 @@ pub fn is_limit_error(message: &str) -> bool {
 /// A usage window or rate limit can recover without changing the person's sign-in.
 pub(crate) fn is_usage_limit_error(message: &str) -> bool {
     let m = message.to_lowercase();
-    // The gateway's whole pool was spent ("Request rejected (429) · no non-exhausted claude
-    // accounts available"): capacity, whatever status it carries, not this account's limit.
-    // Read as a rate limit, a Cloud chat's first turn ended `chat.turn_failed` instead of being
-    // waited out (probe cloud-chat-replies-production, 2026-11-29 11:30Z, 12:42Z).
-    if is_capacity_error(message) && m.contains("no non-exhausted") {
-        return false;
-    }
     (m.contains("reached your") && m.contains("limit"))
         // Claude Code: "You've hit your limit · resets 3pm" (2026-10-20).
         || m.contains("hit your limit")
@@ -246,11 +239,6 @@ pub(crate) fn continuation_error<'a>(raw: Option<&'a str>, shown: &'a str) -> &'
 /// refused request ([`is_refused_request`]) in either: an agent that died of one would be
 /// refused the same way again.
 pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
-    // A joined machine's route refused its credential (`route_refused`): waited out as a refused
-    // connection is (`auto_resume::waits_it_out`), before the sign-in check below.
-    if is_route_refused(raw) || is_route_refused(shown) {
-        return Some("transport");
-    }
     if (is_limit_error(raw) && !is_usage_limit_error(raw) && !is_gateway_error(raw))
         || (is_limit_error(shown) && !is_usage_limit_error(shown) && !is_gateway_error(shown))
         || crate::recovery::auth_kind(raw).is_some()
@@ -282,28 +270,6 @@ pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
     transient_cause(raw).or_else(|| transient_cause(shown))
 }
 
-/// What a joined machine's turn says when the hub refused this machine's credential
-/// ([`route_refused_text`]).
-pub const ROUTE_REFUSED_MARK: &str = "the team's model route refused this machine's credential";
-
-/// Whether `message` is [`route_refused_text`]'s: the detector `route_refused`. The turn is
-/// continued with capped waits until the route answers (`auto_resume::waits_it_out`).
-pub fn is_route_refused(message: &str) -> bool {
-    message.contains(ROUTE_REFUSED_MARK)
-}
-
-/// A joined machine's refused sign-in in the route's words: the agent's own words name a
-/// sign-in failure (`claude_auth::is_sign_in_failure`) the person cannot fix, and a new key
-/// would not; acpmux continues the turn when the route answers again. Lane VMs
-/// 2026-11-29 02:08Z: four lanes stranded `auth.signed_out` on two 401s while 25 kept working.
-/// No status code in it: a 401 reads as an account's limit (`is_limit_error`).
-pub fn route_refused_text() -> String {
-    format!(
-        "{ROUTE_REFUSED_MARK}. The machine credential was re-read on every try; acpmux \
-         continues the turn when the route answers again."
-    )
-}
-
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "turn_errors_tests.rs"]
 mod tests;

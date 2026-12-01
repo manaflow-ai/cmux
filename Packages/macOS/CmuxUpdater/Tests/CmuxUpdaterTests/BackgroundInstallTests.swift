@@ -79,51 +79,6 @@ import Testing
         }
     }
 
-    /// An app this account cannot replace by itself (its folder read-only here; another owner on
-    /// cmux25) needs an administrator's password, which Sparkle's installer launcher asks for on the
-    /// main thread when the update is extracted. On cmux25 (2026-11-28) a NIGHTLY copy accepted a found
-    /// update in the background, and its main thread waited on that dialog from 10:07:17 until the
-    /// session died at 11:01:54: the logout's quit Apple event went unanswered ("Unresponsive
-    /// Application") and the macOS update was not installed. Background mode never asks anything, so
-    /// such an update waits for a click (a person is there to answer) and nothing downloads by itself.
-    @Test(.enabled(if: geteuid() != 0, "root may write any folder"))
-    func anUpdateWhoseInstallNeedsAPasswordWaitsForAClick() throws {
-        let folder = FileManager.default.temporaryDirectory
-            .appending(path: "cmux-updater-read-only-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let app = folder.appending(path: "cmux NIGHTLY.app", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
-        defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
-            try? FileManager.default.removeItem(at: folder)
-        }
-        // The same answer as Sparkle's installer launcher: Sparkle's own check runs (a Sparkle that stops
-        // exporting it fails here), and the file-system rule behind it agrees, here and for an owned app.
-        #expect(UpdateInstallAuthorization.usesSparkleCheck, "the loaded Sparkle no longer exports SPUSystemNeedsAuthorizationAccessForBundlePath")
-        #expect(UpdateInstallAuthorization.needsPassword(bundle: app))
-        #expect(UpdateInstallAuthorization.ruleNeedsPassword(bundle: app))
-        #expect(!UpdateInstallAuthorization.needsPassword(bundle: Harness.ownedAppBundle.bundleURL))
-        #expect(!UpdateInstallAuthorization.ruleNeedsPassword(bundle: Harness.ownedAppBundle.bundleURL))
-        let harness = Harness(hostBundle: try #require(Bundle(url: app)))
-        harness.controller.installsUpdatesInBackground = true
-        #expect(harness.controller.installNeedsPassword)
-
-        let found = ChoiceBox()
-        find(harness, into: found)
-
-        #expect(found.choice == nil, "the update was accepted for a background download that needs a password to install")
-        guard case .updateAvailable(let available) = harness.model.state else {
-            Issue.record("expected the update to wait for a click, got \(harness.model.state)")
-            return
-        }
-        #expect(available.reply.isConsumed == false)
-        // Downloads coming on later (the settings loaded, a pulled build) do not download it either.
-        #expect(harness.controller.acceptAvailableUpdate(byPerson: false), "an automatic accept did not say the update waits for a click")
-        #expect(found.choice == nil, "an automatic accept downloaded an update that needs a password to install")
-        harness.controller.acceptAvailableUpdate(byPerson: true)
-        #expect(found.choice == .install, "a click must still install it (the person answers the password dialog)")
-    }
-
     /// Background mode owns the staged installer so the app can replace it when a newer feed
     /// item arrives. A persisted Sparkle silent-install preference would bypass that replacement
     /// path and make Restart to Update install an older build first.
@@ -165,7 +120,7 @@ import Testing
             return
         }
         prompt.controller.refusesUpdate = { $0 == "0.64.17" }
-        prompt.controller.acceptAvailableUpdate(byPerson: true)
+        prompt.controller.acceptAvailableUpdate()
         #expect(waiting.choice != .install, "refused build 0.64.17 was downloaded on accept")
     }
 
@@ -367,7 +322,7 @@ import Testing
             Issue.record("expected the waiting prompt, got \(harness.model.state)")
             return
         }
-        harness.controller.acceptAvailableUpdate(byPerson: true)
+        harness.controller.acceptAvailableUpdate()
         #expect(found.choice == .install)
         let readyBox = ChoiceBox()
         ready(harness, into: readyBox)
@@ -436,7 +391,7 @@ import Testing
             return
         }
         #expect(newer.choice == nil, "a newer build installed by itself after a rollback")
-        harness.controller.acceptAvailableUpdate(byPerson: true)
+        harness.controller.acceptAvailableUpdate()
         #expect(newer.choice == .install)
 
         // Without the hold (the person installed another build since), it installs as set.
@@ -457,10 +412,7 @@ private final class ReopeningHost: UpdateActionDelegate {
     /// Whether a click's install reopens too (an app launched in a custom home).
     var clickReopens = false
     var clickAsked: [String] = []
-    /// Whether Sparkle's own relaunch would leave the launch home (an app launched in a custom home).
-    var leavesHome = false
     init(reopens: Bool) { self.reopens = reopens }
-    func updaterSparkleRelaunchLeavesLaunchHome() -> Bool { leavesHome }
     func updaterRequestsRetryCheckForUpdates() {}
     func updaterWillRelaunchApplication() {}
     func updaterRelaunchBlockers() -> UpdateRelaunchBlockers { .empty }
@@ -539,22 +491,6 @@ private final class ReopeningHost: UpdateActionDelegate {
         #expect(harness.controller.stagedUpdate == nil)
     }
 
-    /// cmuxterm-hq#40488: in an app launched in a custom home no path hands the install to Sparkle
-    /// to relaunch (LaunchServices would start the new build with launchd's HOME). A click while the
-    /// app waits to quit for an automatic install, and the user coming into the app, both used to.
-    @Test func noInstallRelaunchesThroughSparkleInACustomHome() {
-        let harness = Harness()
-        let host = ReopeningHost(reopens: true)
-        host.leavesHome = true
-        let ready = stage(harness, host: host, automatic: true)
-        #expect(ready.choice == nil)
-        harness.controller.installStagedUpdate()
-        #expect(ready.choice == nil, "a click while the quit waits must not relaunch through Sparkle")
-        harness.controller.relaunchHeldInstallThroughSparkle()
-        #expect(ready.choice == nil, "the user coming in must not relaunch through Sparkle")
-        #expect(harness.controller.stagedUpdate?.versionString == "0.64.17", "the update waits for a click that reopens in the home")
-    }
-
     @Test func aHostThatDoesNotReopenRelaunchesThroughSparkle() {
         let harness = Harness()
         let host = ReopeningHost(reopens: false)
@@ -590,22 +526,6 @@ private final class ReopeningHost: UpdateActionDelegate {
         harness.controller.restageAfterDeclinedQuit()
         #expect(ready.choice == nil)
         #expect(harness.controller.stagedUpdate?.versionString == "0.64.17")
-    }
-
-    /// Leo 2026-11-29: "restart to update is sometimes unresponsive/i click and it doesnt seem to do
-    /// anything". The app committed to quit for an automatic install and the quit never came: every
-    /// click returned "it reopens updated" and nothing happened. The first click still lets the quit
-    /// run; a repeat click installs and relaunches through Sparkle at once.
-    @Test func aRepeatClickWhileACommittedQuitStallsRelaunchesThroughSparkle() {
-        let harness = Harness()
-        let host = ReopeningHost(reopens: true)
-        let ready = stage(harness, host: host, automatic: true)
-        harness.controller.commitQuitInstall()
-        harness.controller.installStagedUpdate()
-        #expect(ready.choice == nil, "the first click stays with the quit in progress")
-        harness.controller.installStagedUpdate()
-        #expect(ready.choice == .install, "a repeat click while the committed quit stalls did nothing")
-        #expect(!harness.controller.waitsToQuitForInstall)
     }
 
     @Test func aHostWithTheRelaunchGateIsNotAsked() {

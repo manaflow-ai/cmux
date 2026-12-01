@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextSettingsWindow
@@ -49,7 +48,7 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
         if let weight = MenuSymbolImages.weight(prefix: request.prefix), request.path.count == 1, let name = request.path[0].removingPercentEncoding {
             let key = request.prefix + "/" + name
             if let data = cache[key] { return PageResource(data: data, mimeType: "image/png") }
-            guard let data = await MenuSymbolImages().png(name, weight: weight) else { return nil }
+            guard let data = MenuSymbolImages().png(name, weight: weight) else { return nil }
             cache[key] = data
             return PageResource(data: data, mimeType: "image/png")
         }
@@ -68,7 +67,7 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
         if let url = selection.thumbnailURL {
             data = await Task.detached { Self.thumbnail(at: url) }.value
         } else {
-            data = await selection.image().flatMap(Self.thumbnail)?.pngDataOffMain()
+            data = selection.image().flatMap(Self.thumbnail)
         }
         guard let data else { return nil }
         cache[id] = data
@@ -92,16 +91,17 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
         return image.pngData()
     }
 
-    /// A 240-point-wide image, encoded as PNG off the main actor by the caller (the grid shows tiles about 112 points wide on a 2x display).
-    static func thumbnail(_ image: NSImage) -> CGImage? {
+    /// A 240-point-wide PNG (the grid shows tiles about 112 points wide on a 2x display).
+    static func thumbnail(_ image: NSImage) -> Data? {
         let width: CGFloat = 240
         let size = image.size.width > 0 ? NSSize(width: width, height: (width * image.size.height / image.size.width).rounded()) : NSSize(width: width, height: 135)
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
-                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         image.draw(in: NSRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
-        return rep.cgImage
+        return rep.representation(using: .png, properties: [:])
     }
 }

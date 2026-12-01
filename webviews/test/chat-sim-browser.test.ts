@@ -76,23 +76,6 @@ await requireBrowserLane("chat-sim-browser.test.ts", async () => {
       expect([...new Set(broken(result, "a-"))]).toEqual([]);
     });
 
-  // The remount/reload detector: a long chat read again after reconnects must never remount the transcript,
-  // reload the page or replace the chat whole (Leo, 2026-11-29: "every now and then the entire chat
-  // re-renders"). `CHAT_SIM_DURESS=turns,passes` sizes it.
-  if (!dumpAt && !process.env.CHAT_SIM_SCENARIOS)
-    test("chat simulator in Chrome: a long chat with reconnects never remounts or reloads", async () => {
-      const [turns, passes] = (process.env.CHAT_SIM_DURESS ?? "60,3").split(",").map(Number);
-      const counts = await page!.evaluate(
-        ([turns, passes]) =>
-          (
-            window as unknown as { __chatSim: { duress(turns: number, passes: number): Promise<unknown> } }
-          ).__chatSim.duress(turns!, passes!),
-        [turns, passes],
-      );
-      console.log(`chat-sim duress long:${turns} x${passes}: ${JSON.stringify(counts)}`);
-      expect(counts).toEqual({ transcriptMounts: 0, reloads: 0, replaces: 0, rowRemounts: 0 });
-    });
-
   // The watch mode (scripts/chat-sim-watch.ts): records handed in from the page play on fast real time and
   // the shot hook fires at each turn's start and end.
   if (!dumpAt && !process.env.CHAT_SIM_SCENARIOS)

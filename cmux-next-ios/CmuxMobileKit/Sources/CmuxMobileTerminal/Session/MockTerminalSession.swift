@@ -430,46 +430,6 @@ public final class MockTerminalSession: TerminalSession {
         delivery = nil
         inFlight.removeAll()
         handler = nil
-        parked = false
-        parkedWrites.removeAll()
-        resumeParked()
-    }
-
-    // MARK: Streaming (as a Mac terminal's session does)
-
-    /// Nobody sees the page (`setStreaming(false)`): nothing reaches the
-    /// screen, as a Mac terminal's closed attach sends nothing. The shell
-    /// goes on the way the Mac's does, but a streaming command or `htop`
-    /// waits instead of ticking (the Mac's work is not the phone's), and
-    /// shown again it catches up the way the Mac's replay does: the rows
-    /// written meanwhile, the screen's worth of them.
-    private var parked = false
-    /// Output written while parked by anything but a stream (the intro, a
-    /// prompt), kept to show on return; at most `parkedWriteLimit` bytes.
-    private var parkedWrites: [String] = []
-    private static let parkedWriteLimit = 32 * 1024
-    private var resumeWaiters: [CheckedContinuation<Void, Never>] = []
-
-    public func setStreaming(_ streaming: Bool) {
-        guard streaming == parked else { return }
-        parked = !streaming
-        guard streaming else { return }
-        let held = parkedWrites.joined()
-        parkedWrites.removeAll()
-        if !held.isEmpty { deliverOutput(Data(held.utf8)) }
-        resumeParked()
-    }
-
-    private func resumeParked() {
-        let waiters = resumeWaiters
-        resumeWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
-    }
-
-    /// Returns at once while streaming; parked, when the page is shown again (or stopped).
-    private func waitWhileParked() async {
-        guard parked else { return }
-        await withCheckedContinuation { resumeWaiters.append($0) }
     }
 
     // MARK: Host load
@@ -502,28 +462,8 @@ public final class MockTerminalSession: TerminalSession {
     // MARK: Output
 
     private func write(_ text: String) {
-        // The Mac's history records every write, shown or not.
         if macResize != nil, !isAlternateScreen { record(text) }
-        show(text)
-    }
-
-    /// Output to the screen that the Mac's history does not keep.
-    private func show(_ text: String) {
-        // Parked: nothing crosses "the link" (a Mac terminal's closed attach),
-        // so nothing is counted until it is shown.
-        guard !parked else {
-            parkedWrites.append(text)
-            var total = parkedWrites.reduce(0) { $0 + $1.utf8.count }
-            while total > Self.parkedWriteLimit, parkedWrites.count > 1 {
-                total -= parkedWrites.removeFirst().utf8.count
-            }
-            return
-        }
-        deliverOutput(Data(text.utf8))
-    }
-
-    /// Output to the screen: what the transport would deliver.
-    private func deliverOutput(_ data: Data) {
+        let data = Data(text.utf8)
         #if DEBUG
         // No link in mock mode: the shell's output is what the transport would deliver.
         ReceivedByteCount.shared.add(data.count)
@@ -548,7 +488,7 @@ public final class MockTerminalSession: TerminalSession {
         isAlternateScreen = on
         programName = name
         // Not part of the primary screen's history (the Mac's replay).
-        show(on ? "\u{1B}[?1049h\u{1B}[H\u{1B}[2J" : "\u{1B}[?1049l")
+        handler?(.output(Data((on ? "\u{1B}[?1049h\u{1B}[H\u{1B}[2J" : "\u{1B}[?1049l").utf8)))
         handler?(.alternateScreen(on))
         handler?(.title(on ? "\(name) — cmux-next" : "zsh — cmux-next"))
     }
@@ -744,6 +684,14 @@ public final class MockTerminalSession: TerminalSession {
             let rows = (older + 1...older + shown).map(row)
             heldBack = ((1...older).map(row), rows, delay)
             write(rows.map { $0 + "\r\n" }.joined())
+        case "widetable":
+            // widetable [COLUMNS=180] [ROWS=12]: a table wider than the phone
+            // (Leo, 2026-11-23: "an extra wide table... just doesnt even work
+            // right now"), every row one line: `|` cells of 10 columns named
+            // by their first column, the last one `END`.
+            let width = parts.count > 1 ? Int(parts[1]) ?? 180 : 180
+            let count = parts.count > 2 ? Int(parts[2]) ?? 12 : 12
+            try await stream(MockOutput.wideTable(columns: width, rows: count), lineDelay: 4)
         case "clear": write("\u{1B}[H\u{1B}[2J")
         case "echo": write(parts.dropFirst().joined(separator: " ") + "\r\n")
         case "cat": try await stream(MockOutput.file(named: parts.dropFirst().first ?? ""))
@@ -753,7 +701,7 @@ public final class MockTerminalSession: TerminalSession {
             program = .htop(tick: 0)
             setAlternate(true, program: "htop")
             // htop reports the mouse (button events, SGR coordinates).
-            show(Self.htopMouse)
+            handler?(.output(Data(Self.htopMouse.utf8)))
             startHtopTicker()
             return
         case "claudewheel":
@@ -766,7 +714,7 @@ public final class MockTerminalSession: TerminalSession {
             busy = false
             program = .agentWheel
             setAlternate(true, program: "claude")
-            show(Self.htopMouse)
+            handler?(.output(Data(Self.htopMouse.utf8)))
             fullTranscript = (1...400).map(Self.fullRow)
             fullOffset = 0
             fullTick = 0
@@ -838,7 +786,7 @@ public final class MockTerminalSession: TerminalSession {
             full.scrolling = parts.contains("scroll")
             program = .agentFull(full)
             setAlternate(true, program: "claude")
-            if mouse { show(Self.htopMouse) }
+            if mouse { handler?(.output(Data(Self.htopMouse.utf8))) }
             write(full.render(columns: columns, rows: rows))
             let task = Task { [weak self] in
                 while !Task.isCancelled {
@@ -877,35 +825,10 @@ public final class MockTerminalSession: TerminalSession {
     }
 
     /// Writes `lines` `batch` at a time, `lineDelay` ms apart. Takes them as
-    /// they come, so a long lazy stream is never held whole. Parked, it
-    /// writes nothing until the page is back; then the lines the Mac's
-    /// terminal wrote meanwhile land at once, only their last `rows` (its
-    /// replay is the screen now).
+    /// they come, so a long lazy stream is never held whole.
     private func stream<Lines: Sequence<String>>(_ lines: Lines, lineDelay: Int = 12, batch: Int = 1) async throws {
         var chunk: [String] = []
-        var iterator = lines.makeIterator()
-        while let line = iterator.next() {
-            if parked {
-                let since = ContinuousClock.now
-                await waitWhileParked()
-                try Task.checkCancellation()
-                let away = Int((since.duration(to: .now) / .milliseconds(max(1, lineDelay))).rounded(.down)) * batch
-                if away > 0 {
-                    let keep = max(1, rows)
-                    var tail = chunk
-                    tail.append(line)
-                    chunk.removeAll(keepingCapacity: true)
-                    var taken = tail.count
-                    while taken < away, let next = iterator.next() {
-                        tail.append(next)
-                        taken += 1
-                        if tail.count > keep * 2 { tail.removeFirst(tail.count - keep) }
-                    }
-                    if tail.count > keep { tail.removeFirst(tail.count - keep) }
-                    write(tail.map { $0 + "\r\n" }.joined())
-                    continue
-                }
-            }
+        for line in lines {
             chunk.append(line)
             guard chunk.count >= batch else { continue }
             write(chunk.map { $0 + "\r\n" }.joined())
@@ -1033,9 +956,6 @@ public final class MockTerminalSession: TerminalSession {
             var tick = 0
             while !Task.isCancelled {
                 guard let self, case .htop = self.program else { return }
-                // Off screen: no redraw until the page is back.
-                await self.waitWhileParked()
-                guard !Task.isCancelled, case .htop = self.program else { return }
                 self.drawHtop(tick: tick)
                 self.program = .htop(tick: tick)
                 tick += 1

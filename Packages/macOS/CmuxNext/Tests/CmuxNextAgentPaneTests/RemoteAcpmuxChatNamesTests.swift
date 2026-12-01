@@ -108,40 +108,6 @@ import Testing
         #expect((names["formerNames"] as? [String])?.count == 8)
     }
 
-    nonisolated final class Flat: Sendable { let notes = Mutex<[[String: String]]>([]) }
-
-    /// cmux#66240: a Cloud chat's row spins from its turn state, which only its page's wire reads. Each note carries the
-    /// chat's `indicator` and this wire's token, and the wire's close detaches it from every chat id and host it noted.
-    @Test func eachNoteCarriesTheTurnStateAndTheCloseDetaches() async throws {
-        let notes = Flat()
-        let chatNoted: RemoteAcpmuxWire.ChatNoted = { summary, host in
-            var flat = summary.compactMapValues { value -> String? in (value as? String) ?? (value as? Bool).map { "\($0)" } }
-            flat["host"] = host
-            notes.notes.withLock { $0.append(flat) }
-        }
-        let client = FakeClient(), frames = Frames()
-        let wire = RemoteAcpmuxWire(client: client, session: "sub", host: "install:vm", chatNoted: chatNoted)
-        try await wire.open(onFrame: { frames.append($0) }, onClose: { _, _ in })
-        wire.send(#"{"jsonrpc":"2.0","id":1,"method":"_acpmux/attach","params":{"sessionId":"sub"}}"#) { _ in }
-        try await Self.waitUntil { notes.notes.withLock { $0.count } == 2 }
-        let change: [String: Any] = ["sessionId": "acp_1", "kind": "updated",
-                                     "session": ["sessionId": "acp_1", "title": "T", "indicator": "working", "unread": false]]
-        client.handler.withLock { $0 }?(.changed(try JSONSerialization.data(withJSONObject: change)))
-        try await Self.waitUntil { notes.notes.withLock { $0.count } == 4 }
-        let working = notes.notes.withLock { Array($0.suffix(2)) }
-        #expect(working.map { $0["indicator"] } == ["working", "working"])
-        #expect(working.map { $0["unread"] } == ["false", "false"])
-        let token = try #require(working.first?[RemoteAcpmuxWire.wireKey])
-        #expect(working.allSatisfy { $0[RemoteAcpmuxWire.wireKey] == token })
-
-        wire.cancel(code: 1000, reason: "closed")
-        try await Self.waitUntil { notes.notes.withLock { $0.count } == 6 }
-        let detached = notes.notes.withLock { Array($0.suffix(2)) }
-        #expect(Set(detached.map { "\($0["host"] ?? "") \($0["sessionId"] ?? "")" }) == ["install:vm acp_1", "install:vm sub"])
-        #expect(detached.allSatisfy { $0[RemoteAcpmuxWire.detachedKey] == "true" && $0[RemoteAcpmuxWire.wireKey] == token })
-        #expect(detached.allSatisfy { $0["title"] == nil })
-    }
-
     private static func waitUntil(_ condition: @Sendable () -> Bool) async throws {
         for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
         #expect(condition())

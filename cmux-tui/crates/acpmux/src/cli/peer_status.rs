@@ -132,10 +132,6 @@ fn line(h: &Value) -> String {
     {
         return format!("{label:<20} via the hub  {}", hub_only_why(name));
     }
-    if h.get("idle").and_then(Value::as_bool) == Some(true) {
-        let why = h.get("error").and_then(Value::as_str).unwrap_or("idle");
-        return format!("{label:<20} idle         {why}");
-    }
     if !h.get("reachable").and_then(Value::as_bool).unwrap_or(false) {
         let why = h.get("error").and_then(Value::as_str).unwrap_or("unreachable");
         return format!("{label:<20} unreachable  {why}");
@@ -227,6 +223,6 @@ pub fn vm_host_line(name: Option<&str>, v: &Value) -> String {
     format!("{who}: vmHost {state} ({why})")
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "peer_status_tests.rs"]
 mod tests;

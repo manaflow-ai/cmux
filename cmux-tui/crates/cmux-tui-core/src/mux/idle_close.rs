@@ -157,7 +157,7 @@ impl Mux {
             .iter()
             .map(|policy| {
                 let surfaces = views(&placements, &policy.terminal_id);
-                let (attached, attach_epoch) = self.clients.attach_observation(surfaces);
+                let (attached, attach_epoch) = self.control_clients.attach_observation(surfaces);
                 IdleCandidate {
                     terminal_id: &policy.terminal_id,
                     idle_close: Duration::from_secs(policy.idle_close_seconds),
@@ -174,7 +174,7 @@ impl Mux {
             // late attach resets it, and a failed close is retried after
             // another full period instead of on every tick.
             self.idle_close.lock().unwrap().forget(&terminal_id);
-            if self.clients.attach_observation(views(&placements, &terminal_id)).0 {
+            if self.control_clients.attach_observation(views(&placements, &terminal_id)).0 {
                 continue;
             }
             let incarnation = policies
@@ -288,9 +288,9 @@ pub fn start_idle_terminal_reaper(
     if let Some(owner) = mux.upgrade() {
         *owner.idle_close_waker.lock().unwrap() = Some(stop.clone());
         let waker = stop.clone();
-        owner.clients.set_detach_waker(Box::new(move || {
+        owner.control_clients.set_detach_waker(move || {
             let _ = waker.send(ReaperMessage::Wake);
-        }));
+        });
     }
     let thread = std::thread::Builder::new().name("mux-idle-close".into()).spawn(move || {
         loop {

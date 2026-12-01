@@ -37,7 +37,7 @@ pub(crate) fn works_in(folder: &str, at: &Path) -> bool {
 }
 
 fn tell(mux: &Mux, at: &Path, also: Option<&str>, prompt_id: &str, title: &str, text: &str) {
-    let Some(socket) = mux.control_clients().agent_sessions.socket() else { return };
+    let Some(socket) = mux.control_clients.agent_sessions.socket() else { return };
     // A chat named outright (the one that removed the folder) is told even when the list fails.
     let mut chats: Vec<String> = also.map(str::to_owned).into_iter().collect();
     let source = match list_source::open(&socket, LIST_WITHIN) {

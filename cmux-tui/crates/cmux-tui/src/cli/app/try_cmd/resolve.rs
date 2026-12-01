@@ -215,18 +215,3 @@ pub(super) fn descent(commit: &str, head: &str) -> Result<Descent, Unresolved> {
         super::live::curl_get(&url, &headers, 16 << 20).map_err(Unresolved::Other)?;
     descent_in(commit, status, body.as_slice())
 }
-
-/// The signed mac-live.json `commit` resolves to under `base`.
-pub(super) fn read_live(commit: &str, base: &str) -> super::Live {
-    let url = format!("{base}{commit}/mac-live.json");
-    match super::live::get_small(&url, super::live::LIVE_MAX_BYTES) {
-        Ok(None) => super::Live::Missing,
-        Err(error) => super::Live::Refused(error),
-        Ok(Some(body)) => {
-            match super::live::verify(&body, &cmux_host::updater::channel::trusted_keys(), commit) {
-                Ok(payload) => super::Live::Found(Box::new(payload)),
-                Err(error) => super::Live::Refused(error),
-            }
-        }
-    }
-}

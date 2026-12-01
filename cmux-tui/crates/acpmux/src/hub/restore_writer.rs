@@ -288,7 +288,7 @@ impl Hub {
             return;
         }
         tracing::info!(session = %session.id, records = parked.len(), "records kept while a restore owned this chat go in");
-        self.catch_up_locked(session, false);
+        self.catch_up_locked(session);
         if self.at_c4a6() {
             // c4a6f4e7: each appended, its answer not read.
             for p in parked {
@@ -334,7 +334,7 @@ impl Hub {
             || !session.unparked.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
         if !parked.is_empty() {
             tracing::info!(session = %session.id, records = parked.len(), "records kept while a restore owns this chat go in before it is rebuilt");
-            self.catch_up_locked(session, false);
+            self.catch_up_locked(session);
             session.unparked.lock().unwrap_or_else(|e| e.into_inner()).extend(parked);
         }
         let stored = self.store_unparked(session);
@@ -804,6 +804,6 @@ fn fails_flush_after_drain(_: &str) -> bool {
     false
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "restore_writer_tests.rs"]
 mod tests;

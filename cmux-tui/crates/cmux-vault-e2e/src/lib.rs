@@ -9,8 +9,6 @@
 //!   own, shared by the `cmux vault` CLI, the daemon, the iPhone and the tests.
 //! - [`machine`]: the machine's side (cmux-host): open its deliveries, keep revisions monotonic, write
 //!   `machine-secrets.env`.
-//! - [`snapshot`]: which snapshots enter the reusable environment cache and which may be restored or forked
-//!   (clean layers only; credential-bearing checkpoints held for containment; legacy kept as before, never cached).
 //!
 //! A value is never in a `Debug`, an error, a log line or an answer meant for display: [`mask`] is what shows.
 
@@ -19,7 +17,6 @@ pub mod crypto;
 pub mod dotenv;
 pub mod machine;
 pub mod plan;
-pub mod snapshot;
 
 #[cfg(test)]
 mod tests;

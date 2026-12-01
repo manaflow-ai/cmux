@@ -48,7 +48,6 @@ use crate::screen_host::consent;
 mod machine;
 mod serving;
 mod setup;
-pub(crate) use setup::agent_display_xauthority;
 pub(crate) mod stack_login;
 mod status_json;
 

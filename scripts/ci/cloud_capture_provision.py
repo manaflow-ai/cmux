@@ -552,20 +552,6 @@ def plan_only(stack, target, plan, log=print):
     return before
 
 
-def id_only(stack, target, log=print):
-    """Prints TARGET's existing account's Stack user id (not a secret) and does nothing else: GET requests only, no
-    rotation, nothing sealed, never a create. The device hub names an account by `<project>:<user id>`
-    (workers/device-hub TURN_SELF_ACCOUNTS), and the provision log that first printed an id expires with its run."""
-    if stack.project_id != target.project:
-        raise ProvisionError("the Stack project is not the target's project; refusing to touch it")
-    user = stack.find(target.email)
-    if user is None:
-        raise ProvisionError("no account has the target's email; --id-only never creates one")
-    log(f"{target.email}: Stack user id {user['id']} (project {target.project}; hub owner id "
-        f"{target.project}:{user['id']})")
-    return user["id"]
-
-
 def team_only(stack, target, log=print):
     """Makes TARGET's existing account a member of its company team; no rotation, nothing sealed, never a create."""
     if not target.team_id:
@@ -663,8 +649,6 @@ def main(argv=None):
     mode.add_argument("--grant-only", metavar="EMAIL", help="only grant the operator plan to this existing capture account")
     mode.add_argument("--plan-only", metavar="PLAN",
                       help=f"only set the {PLAN_ONLY_TARGET} account's operator plan ({', '.join(sorted(PLAN_ONLY_PLANS))})")
-    mode.add_argument("--id-only", action="store_true",
-                      help="only print the target's existing account's Stack user id (read-only)")
     mode.add_argument("--team-only", action="store_true",
                       help="only make the target's existing account a member of its company team")
     mode.add_argument("--probe-teams", type=int, metavar="N",
@@ -685,8 +669,6 @@ def main(argv=None):
             grant_only(stack, args.grant_only.strip().lower())
         elif args.plan_only is not None:
             plan_only(stack, target, args.plan_only.strip().lower())
-        elif args.id_only:
-            id_only(stack, target)
         elif args.team_only:
             team_only(stack, target)
         elif args.probe_teams is not None:

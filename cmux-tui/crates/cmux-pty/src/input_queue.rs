@@ -18,15 +18,8 @@ use std::time::{Duration, Instant};
 
 /// The input a macOS PTY queues for its program (`TTYHOG` less two).
 pub(crate) const CAPACITY: usize = 1022;
-/// The longest an escape sequence waits for room to go in whole. Past it the write fills the room
-/// it has, cut mid-sequence if it must, but still never right after an ESC: a program busy past
-/// this wait (a loaded Mac, a long render) is when the queue is full, so falling back to a plain
-/// write here put the lone ESC of #22265 back.
+/// The longest an escape sequence waits for room before it is written as the kernel takes it.
 const ROOM_WAIT: Duration = Duration::from_millis(250);
-/// The longest a write waits for even one byte of room that does not end after an ESC, then
-/// writes the plain way, which blocks in the kernel until the program reads. Only a master whose
-/// queue count never frees reaches it.
-const STUCK_WAIT: Duration = Duration::from_secs(5);
 /// How often a waiting write checks for room. A bounded delay, only while the program reads
 /// nothing and the next sequence cannot start whole.
 const ROOM_POLL: Duration = Duration::from_millis(1);
@@ -40,13 +33,11 @@ pub(crate) fn write(file: &mut File, buffer: &[u8]) -> io::Result<usize> {
     if buffer.len() <= room {
         return file.write(buffer);
     }
-    let started = Instant::now();
+    let deadline = Instant::now() + ROOM_WAIT;
     loop {
-        let waited = started.elapsed();
-        let plan = if waited < ROOM_WAIT { cut(buffer, room) } else { fill(buffer, room) };
-        match plan {
+        match cut(buffer, room) {
             Cut::Write(length) => return file.write(&buffer[..length]),
-            Cut::Wait if waited >= STUCK_WAIT => return file.write(buffer),
+            Cut::Wait if Instant::now() >= deadline => return file.write(buffer),
             Cut::Wait => {
                 std::thread::sleep(ROOM_POLL);
                 let Some(pending) = queued(file) else { return file.write(buffer) };
@@ -90,13 +81,6 @@ pub(crate) fn cut(buffer: &[u8], room: usize) -> Cut {
             return Cut::Wait;
         }
     }
-    fill(buffer, room)
-}
-
-/// All of `room` (shorter than `buffer`), never ending right after an ESC: for text with no ESC
-/// to cut at, and for a sequence that waited [`ROOM_WAIT`] without room to go in whole.
-pub(crate) fn fill(buffer: &[u8], room: usize) -> Cut {
-    debug_assert!(buffer.len() > room);
     match room {
         0 => Cut::Wait,
         _ if buffer[room - 1] == ESC => {

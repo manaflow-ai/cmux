@@ -183,14 +183,3 @@ fn budgets_read_as_seconds() {
     assert_eq!(seconds(FAR_BUDGET), "1.5s");
     assert_eq!(seconds(Duration::from_secs(2)), "2s");
 }
-
-/// Only the named machines' peers are read over ssh; no scope reads every one.
-#[test]
-fn named_peer_keeps_only_the_named_machines() {
-    let peer = |name: &str| serde_json::json!({"name": name, "url": "ssh://h"});
-    let only: BTreeSet<String> = ["box-1".to_owned()].into();
-    assert!(named_peer(&peer("Box-1"), Some(&only)));
-    assert!(!named_peer(&peer("box-2"), Some(&only)));
-    assert!(!named_peer(&serde_json::json!({"url": "ssh://h"}), Some(&only)));
-    assert!(named_peer(&peer("box-2"), None));
-}

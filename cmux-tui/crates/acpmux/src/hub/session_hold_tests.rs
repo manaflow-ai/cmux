@@ -269,58 +269,6 @@ async fn a_fleet_hold_thaws_at_its_until() {
     hub.shutdown.notify_waiters();
 }
 
-/// Idle (`tests/daemon_idle.rs`: the daemon's one wake in its sixth window, 60 s after its start):
-/// with no fleet hold and its file watched, the thaw task sleeps with no timer; it read the file
-/// again every 60 s for a hold another tool might write.
-#[test]
-fn idle_wake_no_fleet_hold_with_its_file_watched_sleeps_with_no_timer() {
-    let now = now_ms();
-    assert_eq!(thaw_sleep_ms(&FleetHold::default(), now, true), None);
-    let lifted = FleetHold { on: true, until: Some(now - 1), ..Default::default() };
-    assert_eq!(thaw_sleep_ms(&lifted, now, true), None, "a hold past its until");
-    // Unwatched (the watch could not start, or no kqueue): the bounded look stays.
-    assert_eq!(thaw_sleep_ms(&FleetHold::default(), now, false), Some(THAW_POLL_MS));
-    // An active hold sleeps to its lift, as before.
-    let held = FleetHold { on: true, until: Some(now + 500), ..Default::default() };
-    assert_eq!(thaw_sleep_ms(&held, now, true), Some(500));
-}
-
-/// A fleet hold another tool writes to the file (no `_acpmux/fleet_hold` call wakes the task) is
-/// read at once and thaws at its `until`: before, the task read the file again only after its
-/// 60 s sleep.
-#[cfg(target_os = "macos")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn idle_wake_a_fleet_hold_written_to_its_file_thaws_at_its_until() {
-    let (hub, s) = chat().await;
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(FILE);
-    hub.fleet_hold.lock().unwrap().path = Some(file.clone());
-    hub.start_fleet_thaw();
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let until = now_ms() + 1500;
-    let hold = FleetHold {
-        on: true,
-        until: Some(until),
-        by: Some("t".into()),
-        at: now_ms(),
-        ..Default::default()
-    };
-    let tmp = file.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(&hold).unwrap()).unwrap();
-    std::fs::rename(&tmp, &file).unwrap();
-    assert!(hub.session_held(&s));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while thaws(&hub, &s) == 0 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "a hold written to the file was not read until the thaw task's next timed look"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert!(!hub.session_held(&s));
-    hub.shutdown.notify_waiters();
-}
-
 #[test]
 fn thaw_rank_follows_the_first_matching_entry() {
     let hold =

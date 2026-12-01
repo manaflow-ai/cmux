@@ -108,8 +108,7 @@ impl SplitRespawnRequest {
 /// Whether `client` resolves Ghostty's shell integration itself
 /// (`terminal-frontend-shell-integration-v1`).
 pub(super) fn frontend_shell(mux: &Mux, client: u64) -> bool {
-    mux.control_clients()
-        .supports_capability(client, TERMINAL_FRONTEND_SHELL_INTEGRATION_CAPABILITY)
+    mux.control_clients.supports_capability(client, TERMINAL_FRONTEND_SHELL_INTEGRATION_CAPABILITY)
 }
 
 pub(super) fn placement_spawn_options(

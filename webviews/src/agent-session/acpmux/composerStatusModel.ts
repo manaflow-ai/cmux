@@ -95,36 +95,6 @@ const WORDS: Record<string, StringKey> = {
   "status.sendsHeld.held": "status.sendsHeld.held",
 };
 
-/// The words key a machine's concrete offline reason draws, for the chat-unavailable state's title
-/// (ChatUnavailableState): the dot's words stay named here, in the dot's own files (RFD 0128).
-export function offlineWhyWordsKey(
-  why:
-    | "authFailed"
-    | "updateRequired"
-    | "credentialUnavailable"
-    | "machineStopped"
-    | "loginNeeded"
-    | "restartBudgetExceeded"
-    | "diskFull",
-): StringKey {
-  switch (why) {
-    case "authFailed":
-      return "status.machineLink.authFailed";
-    case "updateRequired":
-      return "status.machineLink.updateRequired";
-    case "credentialUnavailable":
-      return "status.machineLink.offline.credentialUnavailable";
-    case "machineStopped":
-      return "status.machineLink.offline.machineStopped";
-    case "loginNeeded":
-      return "status.machineLink.offline.loginNeeded";
-    case "restartBudgetExceeded":
-      return "status.machineLink.offline.restartBudgetExceeded";
-    case "diskFull":
-      return "status.machineLink.offline.diskFull";
-  }
-}
-
 /// A link coming back on its own: silent, from the dot as from the machine row (Leo, 2026-11-24:
 /// "let's just keep optimistically connecting and reinforcing the connection"). acpmux sends none of
 /// these now (composer_status.rs `machine_link_item`); an older one still may. A pattern over the
@@ -249,14 +219,6 @@ export function nextWake(times: readonly (number | undefined)[], now: number): n
   let next: number | undefined;
   for (const at of times) if (at !== undefined && at > now && (next === undefined || at < next)) next = at;
   return next;
-}
-
-/// Whether an item lights and tints the dot. A provider's own state (its rate limit, its "over
-/// capacity") does not: it is the provider's, not the chat's or the machine's, and it passes on its own
-/// (Leo, 2026-11-29, of the lone pink dot it lit: "dont have that dot"). The card still lists it
-/// whenever something else shows the dot.
-export function lightsDot(item: Pick<StatusItem, "kind" | "words">): boolean {
-  return item.kind !== "rateLimited" && item.words !== "status.stuck.capacity";
 }
 
 /// The worst level among `items`, or undefined for none.

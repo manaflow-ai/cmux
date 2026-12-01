@@ -106,7 +106,7 @@ class MergeCommitFixture(unittest.TestCase):
         output = self.temp / "github_output"
         output.write_text("")
         full = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "GH_LOG": str(self.gh_log),
-                "RUNNER_TEMP": str(self.temp), "GH_TOKEN": "test-token", "GITHUB_OUTPUT": str(output), **env}
+                "RUNNER_TEMP": str(self.temp), "GITHUB_OUTPUT": str(output), **env}
         result = subprocess.run(["bash", "-e", "-c", step(name)["run"]], cwd=self.clone, env=full,
                                 capture_output=True, text=True)
         outputs = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
@@ -156,9 +156,7 @@ class CapturePathsTests(MergeCommitFixture):
             (self.clone / path).write_text((ROOT / path).read_text())
         result, _ = self.run_step("Check the description for a real capture", LISTED="",
                                   BODY="", LABELS="", PR="1", REPOSITORY="o/r", HEAD_SHA="a" * 40,
-                                  GH_FILES="docs/readme.md",
-                                  # The step's env (#66207): the read takes READ_TOKEN, else github.token.
-                                  GH_TOKEN="github-token", READ_TOKEN="")
+                                  GH_FILES="docs/readme.md")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(self.gh_calls()), 1)
         self.assertIn("pulls/1/files", self.gh_calls()[0])

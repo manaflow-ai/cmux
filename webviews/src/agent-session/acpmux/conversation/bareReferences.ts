@@ -99,35 +99,24 @@ type Reading = {
   turn: string;
 };
 
-/** Kept between renders. A streaming turn changes only the transcript's last rows (a reply's text,
- *  and under it a running tool's output), so the reading of every row before them is kept
- *  (`prefix`) and only those rows are read again; each row before them costs one pointer
- *  comparison. `tail` is how many rows at the end stay out of the kept reading: one, until a
- *  snapshot changes a row above the last (`MAX_TAIL` at most), since a changed row inside the kept
- *  reading reads the whole chat again, on every streamed chunk (composer-typing L1 at 6,000 rows:
- *  3 ms of every 80). `reads` counts the rows read into a reading, for the test that holds this.
- *  `rowTurn` is each row's turn by its id. The scopes drawn last are kept too, so a transcript
- *  that names nothing new keeps every row's scope object (a new one re-renders the row). */
+/** Kept between renders. A streaming reply changes only the transcript's last row, so the reading
+ *  of every row before it is kept (`prefix`) and only the last row is parsed again; each row
+ *  before it costs one pointer comparison. `rowTurn` is each row's turn by its id. The scopes
+ *  drawn last are kept too, so a transcript that names nothing new keeps every row's scope object
+ *  (a new one re-renders the row). */
 export type ReferenceScopeCache = {
   source?: readonly object[];
   prefix?: Reading;
   prefixLength: number;
   generation: number;
-  tail: number;
-  reads: number;
   rowTurn: Map<string, string>;
   evidence?: { key: string; value: ReferenceEvidence };
   scopes: Map<string, { key: string; scope: ReferenceScope }>;
 };
 
-/** The most rows at the transcript's end kept out of the kept reading. */
-const MAX_TAIL = 8;
-
 export const newReferenceScopeCache = (): ReferenceScopeCache => ({
   prefixLength: 0,
   generation: 0,
-  tail: 1,
-  reads: 0,
   rowTurn: new Map(),
   scopes: new Map(),
 });
@@ -181,50 +170,34 @@ export function referenceScopes(
 ): (opener: string) => ReferenceScope {
   // The kept reading stands when every row it read is still the same object at the same place.
   let kept = Boolean(cache.prefix && cache.source && source.length > cache.prefixLength);
-  for (let index = 0; kept && index < cache.prefixLength; index++) {
-    if (source[index] === cache.source![index]) continue;
-    kept = false;
-    // A row changed this near the end is one a streaming turn changes with the last: from here on
-    // the kept reading ends above it.
-    const fromEnd = source.length - index;
-    if (fromEnd <= MAX_TAIL) cache.tail = Math.max(cache.tail, fromEnd);
-  }
+  for (let index = 0; kept && index < cache.prefixLength; index++) kept = source[index] === cache.source![index];
   if (!kept) {
     cache.generation += 1;
     cache.rowTurn.clear();
   }
   const last = source.length - 1;
-  // Where the kept reading ends: above the rows a streaming turn changes.
-  const end = Math.max(0, source.length - cache.tail);
-  // The kept reading is only read from when no row before its end is new: copied only when the
+  // The kept reading is only read from when no row before the last is new: copied only when the
   // loop below reads more into it (a copy is O(turns), once per snapshot).
-  const reading = kept ? (cache.prefixLength < end ? copy(cache.prefix!) : cache.prefix!) : empty();
-  for (let index = kept ? cache.prefixLength : 0; index < end; index++) {
+  const reading = kept ? (cache.prefixLength < last ? copy(cache.prefix!) : cache.prefix!) : empty();
+  for (let index = kept ? cache.prefixLength : 0; index < last; index++) {
     read(reading, source[index]!, index);
-    cache.reads += 1;
     cache.rowTurn.set(source[index]!.id, reading.turn);
   }
   cache.source = source;
   cache.prefix = reading;
-  cache.prefixLength = end;
-  // The rows after it are read over a copy, unless reading them changes nothing (no prompt, nothing
-  // named: a running call's output that names no pull request), so a snapshot copies no O(turns) reading.
-  let changes = false;
-  for (let index = end; index <= last && !changes; index++)
-    changes = source[index]!.kind === "user" || rowNamed(source[index]!).length > 0;
+  cache.prefixLength = Math.max(0, last);
+  // The last row read over a copy, unless reading it changes nothing (no prompt, nothing named: a
+  // running call's output that names no pull request), so a snapshot copies no O(turns) reading.
+  const lastRow = last >= 0 ? source[last]! : undefined;
+  const changes = lastRow !== undefined && (lastRow.kind === "user" || rowNamed(lastRow).length > 0);
   const whole = changes ? copy(reading) : reading;
-  for (let index = end; index <= last; index++) {
-    if (changes) {
-      read(whole, source[index]!, index);
-      cache.reads += 1;
-    }
-    cache.rowTurn.set(source[index]!.id, whole.turn);
+  if (lastRow) {
+    if (changes) read(whole, lastRow, last);
+    cache.rowTurn.set(lastRow.id, whole.turn);
   }
-  // The prefix's reading changes only with a new generation or a longer prefix; the rows after it
-  // are the rest of what the evidence depends on.
-  let tail = "";
-  for (let index = end; index <= last; index++)
-    tail += `${source[index]!.kind}:${JSON.stringify(rowNamed(source[index]!))};`;
+  // The prefix's reading changes only with a new generation or a longer prefix; the last row is
+  // the rest of what the evidence depends on.
+  const tail = last >= 0 ? `${source[last]!.kind}:${JSON.stringify(rowNamed(source[last]!))}` : "";
   const evidenceKey = `${cache.generation}:${cache.prefixLength}:${tail}`;
   if (cache.evidence?.key !== evidenceKey) {
     const linked = [...whole.repos.values()].map(({ repo }) => repo).reverse();

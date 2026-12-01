@@ -119,10 +119,6 @@ public nonisolated enum RefusalStrings {
     public static var restartToUpdateDaemon: String {
         text("handlers.refusal.restartToUpdateDaemon", "cmux’s background service is out of date. Quit and reopen cmux to update it.")
     }
-    /// The running daemon is newer than the app and no longer speaks its protocol.
-    public static var updateAppForDaemon: String {
-        text("handlers.refusal.updateAppForDaemon", "cmux’s background service is newer than this app. Update cmux to reconnect.")
-    }
     /// A feature with no implementation in this build.
     static var notInThisVersion: String { text("handlers.refusal.notInThisVersion", "Not available in this version of cmux yet.") }
     /// The local daemon has not answered yet (first connection or a restart).
@@ -170,7 +166,6 @@ public nonisolated enum RefusalStrings {
         case .command(_, let message, _, _, _): return message
         case .endpointBlocked(let reason): return reason
         case .unsupportedProtocol: return restartToUpdateDaemon
-        case .appTooOld: return updateAppForDaemon
         case .timedOut, .terminalStartTimedOut: return daemonTimedOut
         case .notConnected, .connectionClosed, .daemonShutdown, .connectFailed: return daemonConnecting
         case .socketPathTooLong, .malformedResponse, .wrongApp, .binaryNotFound, .launchFailed, .invalidSessionName:

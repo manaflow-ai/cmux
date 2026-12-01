@@ -19,7 +19,7 @@ fn connection(
 ) -> (u64, Arc<BoundedOutbound>, MessageWriter) {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients().register(transport, writer.clone());
+    let client = mux.control_clients.register(transport, writer.clone());
     if agent {
         mux.bind_conversation_principal(client, "agent:test".to_string()).unwrap();
     }
@@ -83,11 +83,11 @@ fn malformed_requests_and_other_commands() {
 fn a_connection_closes_only_its_own_sessions() {
     let mux = Mux::new_for_test("scripts-close", SurfaceOptions::default());
     let (client, _out, _writer) = connection(&mux, ClientTransport::Unix, false);
-    assert!(!mux.scripts.close(client, "scr_99"));
+    assert!(!mux.control_clients.scripts.close(client, "scr_99"));
     // Cancelling an unknown request and disconnecting are no-ops.
-    mux.scripts.cancel_request(client, &json!(7));
-    mux.scripts.disconnect(client);
-    assert_eq!(mux.scripts.open_sessions(), 0);
+    mux.control_clients.scripts.cancel_request(client, &json!(7));
+    mux.control_clients.scripts.disconnect(client);
+    assert_eq!(mux.control_clients.scripts.open_sessions(), 0);
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn cells_need_a_request_id() {
 #[test]
 fn a_start_in_progress_is_abandoned_on_disconnect_and_on_cancel() {
     let mux = Mux::new_for_test("scripts-starting", SurfaceOptions::default());
-    let scripts = &mux.scripts;
+    let scripts = &mux.control_clients.scripts;
     scripts.begin_start_for_test(1, "\"open-1\"").unwrap();
     scripts.begin_start_for_test(1, "\"open-2\"").unwrap();
     scripts.begin_start_for_test(2, "\"open-1\"").unwrap();

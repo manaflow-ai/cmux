@@ -75,7 +75,7 @@ fn a_viewer_text_goes_out_as_parts_the_host_joins() {
     assert_eq!(offer(&h, text.as_bytes()), 1);
     let parts = drain(&h);
     assert!(parts.len() > 1);
-    let mut host = ClipboardSync::new();
+    let mut host = cmux_rd_proto::clipboard::ClipboardSync::new();
     let mut joined = None;
     for control in parts {
         let part = control.into_clipboard_part().expect("clipboard");
@@ -83,7 +83,7 @@ fn a_viewer_text_goes_out_as_parts_the_host_joins() {
             joined = Some(done.1);
         }
     }
-    assert_eq!(joined, Some(ClipboardItem::Text(text)));
+    assert_eq!(joined.as_deref(), Some(text.as_str()));
 }
 
 #[test]
@@ -152,136 +152,4 @@ fn null_handles_are_refused() {
     assert_eq!(unsafe { cmux_rd_clipboard_dropped(std::ptr::null()) }, 0);
     // SAFETY: NULL is ignored.
     unsafe { cmux_rd_clipboard_free(std::ptr::null_mut()) };
-}
-
-use cmux_rd_proto::clipboard::{ClipboardFile, ClipboardItem, ClipboardSync};
-
-fn media() -> Handle {
-    let h = new();
-    // SAFETY: a live handle.
-    assert_eq!(unsafe { cmux_rd_clipboard_set_media(h.0, true) }, CMUX_RD_OK);
-    h
-}
-
-fn offer_item(h: &Handle, kind: u32, bytes: &[u8]) -> i32 {
-    // SAFETY: a live handle and a readable slice.
-    unsafe { cmux_rd_clipboard_offer_item(h.0, kind, bytes.as_ptr(), bytes.len()) }
-}
-
-fn on_control_item(h: &Handle, json: &[u8]) -> (i32, Option<(u32, Vec<u8>)>) {
-    let (mut kind, mut bytes, mut len) = (u32::MAX, std::ptr::null(), 0);
-    // SAFETY: a live handle, a readable slice and writable outputs.
-    let code = unsafe {
-        cmux_rd_clipboard_on_control_item(
-            h.0,
-            json.as_ptr(),
-            json.len(),
-            &mut kind,
-            &mut bytes,
-            &mut len,
-        )
-    };
-    // SAFETY: valid until the next call on this handle.
-    let got =
-        (code == 1).then(|| (kind, unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec()));
-    (code, got)
-}
-
-fn png() -> Vec<u8> {
-    let mut p = b"\x89PNG\r\n\x1a\n".to_vec();
-    p.extend((0..50_000u32).map(|i| (i % 253) as u8));
-    p
-}
-
-#[test]
-fn a_viewer_image_and_files_reach_a_media_host_whole() {
-    let h = media();
-    let image = png();
-    assert_eq!(offer_item(&h, CMUX_RD_CLIPBOARD_KIND_PNG, &image), 1);
-    let mut host = ClipboardSync::with_media(true);
-    let mut got = None;
-    let parts = drain(&h);
-    assert!(parts.len() > 1);
-    for control in parts {
-        if let Some(done) = host.receive(control.into_clipboard_part().expect("part")).expect("ok")
-        {
-            got = Some(done.1);
-        }
-    }
-    assert_eq!(got, Some(ClipboardItem::Png(image)));
-
-    let files =
-        ClipboardItem::Files(vec![ClipboardFile { name: "a.txt".into(), data: b"hi".to_vec() }]);
-    let container = files.encode().expect("container");
-    assert_eq!(offer_item(&h, CMUX_RD_CLIPBOARD_KIND_FILES, &container), 1);
-    let mut got = None;
-    for control in drain(&h) {
-        if let Some(done) = host.receive(control.into_clipboard_part().expect("part")).expect("ok")
-        {
-            got = Some(done.1);
-        }
-    }
-    assert_eq!(got, Some(files));
-    // Text still goes through the item call.
-    assert_eq!(offer_item(&h, CMUX_RD_CLIPBOARD_KIND_TEXT, b"t"), 1);
-}
-
-#[test]
-fn the_hosts_image_and_files_come_in_and_are_not_sent_back() {
-    let h = media();
-    let mut host = ClipboardSync::with_media(true);
-    let image = png();
-    host.offer_item(ClipboardItem::Png(image.clone()));
-    let mut now = 0;
-    let mut got = None;
-    while let Some(due) = host.next_deadline_us() {
-        now = now.max(due);
-        if let Some(part) = host.next_part(now) {
-            let json = serde_json::to_vec(&Control::from(part)).expect("json");
-            let (code, item) = on_control_item(&h, &json);
-            assert!(code >= 0, "{code}");
-            got = got.or(item);
-        }
-    }
-    assert_eq!(got, Some((CMUX_RD_CLIPBOARD_KIND_PNG, image.clone())));
-    assert_eq!(offer_item(&h, CMUX_RD_CLIPBOARD_KIND_PNG, &image), 0);
-    let files = ClipboardItem::Files(vec![ClipboardFile { name: "b".into(), data: vec![7; 3] }]);
-    host.offer_item(files.clone());
-    let part = host.next_part(u64::MAX / 2).expect("part");
-    let json = serde_json::to_vec(&Control::from(part)).expect("json");
-    assert_eq!(
-        on_control_item(&h, &json),
-        (1, Some((CMUX_RD_CLIPBOARD_KIND_FILES, files.encode().expect("c"))))
-    );
-    // A text through the item call.
-    assert_eq!(
-        on_control_item(&h, br#"{"t":"clipboard","seq":9,"text":"x"}"#),
-        (1, Some((CMUX_RD_CLIPBOARD_KIND_TEXT, b"x".to_vec())))
-    );
-}
-
-#[test]
-fn media_is_refused_while_off_and_bounds_hold() {
-    let h = new();
-    assert_eq!(offer_item(&h, CMUX_RD_CLIPBOARD_KIND_PNG, &png()), CMUX_RD_ERR_INVALID);
-    assert!(drain(&h).is_empty());
-    let json = br#"{"t":"clipboard","seq":1,"text":"iVBORw0KGgo=","kind":"image/png"}"#;
-    assert_eq!(on_control_item(&h, json).0, CMUX_RD_ERR_INVALID);
-    // The text-only call never hands an image out as text.
-    let m = media();
-    assert_eq!(on_control(&m, json), (0, None));
-    let big = vec![0u8; CMUX_RD_CLIPBOARD_MAX_MEDIA + 1];
-    assert_eq!(offer_item(&m, CMUX_RD_CLIPBOARD_KIND_PNG, &big), CMUX_RD_ERR_TOO_LARGE);
-    assert_eq!(offer_item(&m, 7, b"x"), CMUX_RD_ERR_INVALID);
-    assert_eq!(
-        offer_item(&m, CMUX_RD_CLIPBOARD_KIND_FILES, &[0, 3, b'.', b'.']),
-        CMUX_RD_ERR_INVALID
-    );
-    // SAFETY: a live handle.
-    assert!(unsafe { cmux_rd_clipboard_dropped(m.0) } >= 1);
-    // SAFETY: NULL is refused.
-    assert_eq!(
-        unsafe { cmux_rd_clipboard_set_media(std::ptr::null_mut(), true) },
-        CMUX_RD_ERR_NULL
-    );
 }

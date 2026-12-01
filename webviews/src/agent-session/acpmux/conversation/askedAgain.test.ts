@@ -55,11 +55,8 @@ function drawn(rows: AcpmuxRow[], dismissed: ReadonlySet<string> = new Set()) {
 
 test("the same question asked at the end of five turns draws once, in the hat", () => {
   const rows = askedAgain(5);
-  // Every asking stays a card in the transcript; the newest waits on the person and stands for the
-  // older ones, which fold under it (Leo, 2026-11-29: why is this card still showing).
-  const askings = turnView(rows, new Set()).filter((row) => row.nextStep?.ask.question === QUESTION);
-  expect(askings).toHaveLength(5);
-  expect(askings.map((row) => row.nextStep?.superseded === true)).toEqual([true, true, true, true, false]);
+  // Every asking stays a card in the transcript, each still waiting on the person.
+  expect(turnView(rows, new Set()).filter((row) => row.nextStep?.ask.question === QUESTION)).toHaveLength(5);
   expect(pinned(rows)).toEqual([]);
   expect(drawn(rows)).toEqual([QUESTION]);
 });

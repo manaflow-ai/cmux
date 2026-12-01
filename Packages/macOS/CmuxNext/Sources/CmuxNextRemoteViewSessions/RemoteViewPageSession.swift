@@ -117,7 +117,7 @@ public final class RemoteViewPageSession {
                                  viaCloudTunnel: record.cloudDesktop, modeControl: record.cloudDesktop ? .takeOver : .toggle)
         pane.handlers.stop = { [weak self] in
             self?.rdStopped = true
-            rdSource.transport.stop(reason: "pane stop pressed")
+            rdSource.transport.stop()
         }
         pane.handlers.reconnect = { [weak self] in self?.reconnect() }
         pane.handlers.close = closeTab
@@ -147,7 +147,7 @@ public final class RemoteViewPageSession {
         guard visible, !rdStopped else {
             if liveWhileHidden {
                 hiddenStop?.cancel()
-                endHiddenSession(reason: "mode switched while hidden")
+                endHiddenSession()
             }
             return
         }
@@ -323,29 +323,29 @@ public final class RemoteViewPageSession {
                 // wakeup-allow: one cancellable deadline per hide; showing the tab again cancels it.
                 try? await Task.sleep(for: Self.cloudHideGrace)
                 guard !Task.isCancelled else { return }
-                self?.endHiddenSession(reason: "cloud hide grace expired")
+                self?.endHiddenSession()
             }
             return
         }
-        endHiddenSession(reason: "tab hidden")
+        endHiddenSession()
     }
 
     /// The tab closed: drawing and the session end now, with no hide grace.
     public func end() {
         pause()
         hiddenStop?.cancel()
-        endHiddenSession(reason: "tab ended")
+        endHiddenSession()
     }
 
     /// Ends the session of a hidden tab: the host stops streaming to it.
-    private func endHiddenSession(reason: String) {
+    private func endHiddenSession() {
         hiddenStop = nil
         liveWhileHidden = false
         #if DEBUG
         vnc?.stop()
         #endif
         // A hidden or closed tab ends its rd session: the host stops streaming to it.
-        rd?.source.transport.stop(reason: reason)
+        rd?.source.transport.stop()
     }
 
     /// A session for `record`, or nil when this build cannot show it. `cloudTransport` makes the

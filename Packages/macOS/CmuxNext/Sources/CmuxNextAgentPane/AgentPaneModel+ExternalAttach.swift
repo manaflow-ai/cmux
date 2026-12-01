@@ -71,12 +71,6 @@ extension AgentPaneModel {
     nonisolated static func composerJSON(session: String?, page: JSONValue?, kept: [AgentPaneWakeState.Attachment]) -> JSONValue {
         let attachments: [JSONValue]
         let text: String
-        // Why the page's last chat start was refused, its prompt back in the composer (externalAttach.ts).
-        var startRefused: JSONValue = .null
-        if case .object(let fields)? = page, case .object(let refusal)? = fields["start_refused"],
-           let error = refusal["error"]?.stringValue {
-            startRefused = .object(["error": .string(error), "at": refusal["at"] ?? .null])
-        }
         if case .object(let fields)? = page, case .array(let chips)? = fields["attachments"] {
             text = fields["text"]?.stringValue ?? ""
             attachments = chips.map { chip in
@@ -94,9 +88,6 @@ extension AgentPaneModel {
                          "bytes": .number(chip.size.rounded()), "source": .string(chip.source?.name ?? "")])
             }
         }
-        return .object([
-            "session": session.map(JSONValue.string) ?? .null, "attachments": .array(attachments), "text": .string(text),
-            "start_refused": startRefused,
-        ])
+        return .object(["session": session.map(JSONValue.string) ?? .null, "attachments": .array(attachments), "text": .string(text)])
     }
 }

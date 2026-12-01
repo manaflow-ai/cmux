@@ -35,7 +35,7 @@ struct QuietUpdatingGallery: View {
                 if variant == "a" {
                     label("A · still said: the Mac offline past 10 s (unchanged)")
                     list("Home", rows: conversations, subtitle: "") {
-                        ConnectionBanner(.macOffline("Mac Studio"))
+                        ConnectionChip(.init(.macOffline, sentence: "Mac Studio is offline."), downSince: nil)
                     }
                 }
             }

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 use super::*;
 use std::time::{Duration, Instant};
 

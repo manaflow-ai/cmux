@@ -74,7 +74,7 @@ TOOLCHAIN_R2_URL='' bash "$SCRIPT" restore node 9.9.9 | grep -q "no cache URL" |
 
 # Not a Freestyle runner: nothing happens.
 rm -rf "$TMP/tool"
-RUNNER_NAME=cmux-linux-1 bash "$SCRIPT" restore node 9.9.9 | grep -q "not a Freestyle or self-hosted runner" || fail "an owned runner was touched"
+RUNNER_NAME=cmux-linux-1 bash "$SCRIPT" restore node 9.9.9 | grep -q "not a Freestyle runner" || fail "an owned runner was touched"
 [[ ! -e "$TMP/tool" ]] || fail "an owned runner got a node"
 
 # rust: the toolchain and its update hash go into RUSTUP_HOME and rustup arrives when none is installed.

@@ -201,7 +201,7 @@ impl Hub {
         params: &Value,
     ) -> Result<Value, RpcError> {
         let ask = check(params)?;
-        if session.read_meta(|m| m.remote_origin) {
+        if session.meta().remote_origin {
             return Err(RpcError::invalid_params(
                 "a chat a remote device started runs nothing as root",
             ));
@@ -615,6 +615,6 @@ async fn forget_timestamp(sudo: &Path) {
     let _ = tokio::time::timeout(Duration::from_secs(10), forget).await;
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "elevation_tests.rs"]
 mod tests;

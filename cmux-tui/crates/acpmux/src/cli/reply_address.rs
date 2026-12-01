@@ -254,6 +254,6 @@ fn line(name: &str, host: &str, outcome: Outcome) -> Option<String> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "reply_address_tests.rs"]
 mod tests;

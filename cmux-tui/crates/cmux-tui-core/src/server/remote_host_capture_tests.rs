@@ -19,17 +19,17 @@ fn capture_dispatch_requires_local_verified_main_app_and_live_peer() {
             outbound: Arc::new(BoundedOutbound::default()),
             control: None,
         });
-        let client = mux.control_clients().register(transport, writer);
+        let client = mux.control_clients.register(transport, writer);
         set_role_for_test(&mux, client, role);
         set_verified_app_for_test(&mux, client, verified);
         if agent {
             mux.bind_conversation_principal(client, "agent:capture-test".to_string()).unwrap();
         }
-        let before = mux.remote_host.status();
+        let before = mux.control_clients.remote_host.status();
         for method in ["capture.prepare", "capture.resume", "capture.cleanup"] {
             let error = call(&mux, client, method, json!({})).unwrap_err();
             assert_eq!(error_code(&error).as_deref(), Some(ORIGIN_FORBIDDEN));
-            assert_eq!(mux.remote_host.status(), before);
+            assert_eq!(mux.control_clients.remote_host.status(), before);
         }
     }
     let mux = Mux::new_for_test("remote-capture-known-peer", SurfaceOptions::default());
@@ -37,7 +37,7 @@ fn capture_dispatch_requires_local_verified_main_app_and_live_peer() {
         outbound: Arc::new(BoundedOutbound::default()),
         control: None,
     });
-    let client = mux.control_clients().register(ClientTransport::Unix, writer);
+    let client = mux.control_clients.register(ClientTransport::Unix, writer);
     set_role_for_test(&mux, client, "main");
     set_verified_app_for_test(&mux, client, true);
     for method in ["capture.prepare", "capture.resume", "capture.cleanup"] {
