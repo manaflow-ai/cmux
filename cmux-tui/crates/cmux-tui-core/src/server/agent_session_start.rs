@@ -65,7 +65,7 @@ pub(crate) use prewarm::chat_folder_prewarm_on;
 pub(super) use prewarm::prewarm;
 pub use prewarm::{
     AGENT_SESSION_PREWARM_CAPABILITY, AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY,
-    AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY,
+    AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY, AGENT_SESSION_PREWARM_TRUST_CAPABILITY,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -665,6 +665,11 @@ pub(super) struct StartParams {
     claude_machine_login: bool,
     #[serde(default)]
     claude_team_route: bool,
+    /// `agent-session-prewarm` only ([`AGENT_SESSION_PREWARM_TRUST_CAPABILITY`]): record the
+    /// copied folder `cwd` as trusted, as `agent-session-trust {level: "trusted"}` would, then warm
+    /// in it, over the one call. A start refuses it.
+    #[serde(default)]
+    trust_copied: bool,
     /// The hosted MCP servers the person picked ([`HOSTED_MCP_CAPABILITY`]): read only on the caller's own Cloud VM.
     #[serde(default)]
     hosted_mcp_servers: Option<Vec<String>>,
@@ -746,6 +751,11 @@ pub(super) fn start(
 ) -> bool {
     if let Some(field) = params.invalid_field() {
         return super::bad_field::refuse_field(writer, id, Some(field));
+    }
+    // The copied folder's trust rides a prewarm only (agent_session_prewarm.rs); a start records
+    // none, as before.
+    if params.trust_copied {
+        return super::bad_field::refuse_field(writer, id, Some("trust_copied"));
     }
     let chooses_credential = params.credentials.is_some() || params.claude_machine_login;
     if chooses_credential && mux.control_clients().agent_sessions.starts.is_team_vm() {
