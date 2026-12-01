@@ -109,12 +109,26 @@ public final class LaunchReveal {
         if !isReady(.sidebar) { return "sidebar" }
         if !isReady(.tabs) { return "tabs" }
         guard !isDrawn(.pane) else { return nil }
-        return held[.pane].map { "pane.\($0.allObjects.count)" } ?? "pane.none"
+        return held[.pane].map { "pane.\(Self.onScreen($0).count)" } ?? "pane.none"
     }
 
-    /// Whether `region` shows content: ready, or it held views and each of them has drawn its saved content.
+    /// Whether `region` shows content: ready, or it held views and each of them on screen has drawn its saved
+    /// content. A held view off screen (the hidden pane spare `IdleSpare` parks in the layout, Cmd-N's reserved
+    /// workspace parked out of the window's sight, a parked companion) draws nothing stage 0's image shows and
+    /// never draws a saved frame, so it is not waited for: counting it held the swap to its 400 ms bound.
     public func isDrawn(_ region: LaunchRegion) -> Bool {
-        isReady(region) || held[region].map { $0.allObjects.isEmpty } ?? false
+        isReady(region) || held[region].map { Self.onScreen($0).isEmpty } ?? false
+    }
+
+    /// The views of `table` a person could see: not hidden, not parked (``NSView/isParkedOrHasParkedAncestor``),
+    /// not at zero alpha (`addPrewarmedSubview`'s mount).
+    private static func onScreen(_ table: NSHashTable<NSView>) -> [NSView] {
+        table.allObjects.filter { view in
+            guard !view.isHiddenOrHasHiddenAncestor, !view.isParkedOrHasParkedAncestor else { return false }
+            var current: NSView? = view
+            while let shown = current { if shown.alphaValue == 0 { return false }; current = shown.superview }
+            return true
+        }
     }
 
     /// Runs `work` once `region` shows content, saved or live (``isDrawn(_:)``; at once when it does).
