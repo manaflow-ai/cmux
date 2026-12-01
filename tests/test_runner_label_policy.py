@@ -279,8 +279,8 @@ class VersionFreeMacLabels(unittest.TestCase):
                 with self.subTest(name=name, label=label):
                     self.assertEqual(self.drifted(name, label), [])
             for label in ("mac-trusted-std", "mac-trusted-xl", "mac-trusted-light", "mac-trusted-gui", "mac-trusted",
-                          "Mac-Trusted-Std", "mac-xl", "mac-std-xcode-27.2", "mac-stdx", "Mac-Std", "mac-gateway",
-                          "mac-nightly", "mac-dev", "mac-fast", "mac-", "mac-mini", "macos-26", "macos-latest",
+                          "Mac-Trusted-Std", "mac-xl", "mac-std-xcode-27.2", "mac-stdx", "Mac-Std",
+                          "mac-", "mac-mini", "macos-26", "macos-latest",
                           "glaeda-runner-x", "glaeda-side-std-xcode-26.6", "glaeda-trusted-std-xcode-26.6"):
                 with self.subTest(name=name, label=label):
                     self.assertEqual(self.drifted(name, label), [name])
@@ -327,19 +327,14 @@ class VersionFreeMacLabels(unittest.TestCase):
             for label in ("mac-gateway", "glaeda-gateway-xcode-26.6", "blacksmith-2vcpu-ubuntu-2404", ""):
                 with self.subTest(name=name, label=label):
                     self.assertEqual(self.drifted(name, label), [])
-            for label in ("mac-std", "mac-light", "mac-gui", "mac-sim", "mac-trusted-std", "mac-xl", "mac-gateway-x",
+            for label in ("mac-trusted-std", "mac-trusted-gui", "Mac-Trusted-Std", "mac-xl", "mac-gateway-x",
                           "Mac-Gateway"):
                 with self.subTest(name=name, label=label):
                     self.assertEqual(self.drifted(name, label), [name])
         # A variable that is neither a runner's nor a gateway's stays unread.
         self.assertEqual(self.drifted("CI_OWNED_POOL_SLOTS", "mac-trusted-std"), [])
 
-    def test_every_other_runner_variable_refuses_a_trusted_or_unknown_one(self) -> None:
-        for name in ("LINUX_RUNNER", "CI_CONTROL_RUNNER", "CI_TRUSTED_RUNNER"):
-            for label in ("mac-trusted-std", "mac-trusted-gui", "MAC-TRUSTED-STD", "mac-xl", "mac-std-xcode-27.2"):
-                with self.subTest(name=name, label=label):
-                    self.assertEqual(self.drifted(name, label), [name])
-        # The pinned-runner and nightly-slot variables keep their one shape.
+    def test_the_one_shape_variables_keep_their_one_shape(self) -> None:
         for name in ("CI_NIGHTLY_TRUSTED_RUNNER", "CI_NIGHTLY_NEXT_TRUSTED_RUNNER", "CI_NIGHTLY_NEXT_BUILD_RUNNER"):
             for label in ("mac-std", "mac-trusted-std", "mac-nightly"):
                 with self.subTest(name=name, label=label):

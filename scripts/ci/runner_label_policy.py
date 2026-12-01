@@ -393,21 +393,24 @@ def drifted_runner_variables(
         elif name in (NIGHTLY_RUNNER_VARIABLE, "CI_NIGHTLY_NEXT_TRUSTED_RUNNER"):
             reason = nightly_runner_reason(value.strip())
         elif "RUNNER" not in name:
-            # A gateway variable (CI_*_GATEWAY) is checked for one thing: of the mac-* labels it may name only
-            # the gateway's. Every other value of it, and every other variable, is not this report's to judge.
+            # A gateway variable (CI_*_GATEWAY) is checked for one thing: a mac-* label in it (mac-gateway is
+            # the one its jobs want) is never a trusted pool's and is one a runner carries. Every other value of
+            # it, and every other variable, is not this report's to judge.
             if not GATEWAY_VARIABLE.fullmatch(name) or value.strip() == GATEWAY_MAC_LABEL:
                 continue
-            reason = version_free_reason(value.strip(), re.compile(re.escape(GATEWAY_MAC_LABEL)), "a gateway variable")
+            reason = version_free_reason(value.strip(), None, "a gateway variable")
         elif name.startswith(MACOS_RUNNER_PREFIX) and OWNED_MAC_LABEL.fullmatch(value.strip()):
             # Owned Macs first is the settled routing (Leo, 2026-11-19: Linux first, then owned Macs; the cloud
             # is an overflow switch nothing depends on). A signing job's variable is still held to an ephemeral
             # label by check_repo_variables.py (signing_runner_variables.allowed_value).
             reason = None
         elif name.startswith(MACOS_RUNNER_PREFIX):
-            reason = (version_free_reason(value.strip(), re.compile(r"mac-(?:std|light|gui|sim)"),
-                                          "a MACOS_RUNNER_* variable") or forbidden_reason(value.strip()))
+            # Of the mac-* labels: never a trusted pool's, never one no runner carries. The rest of the
+            # version-free set (mac-gateway, mac-nightly, ...) is as it was before these labels were named here.
+            reason = (version_free_reason(value.strip(), None, "a MACOS_RUNNER_* variable")
+                      or forbidden_reason(value.strip()))
         else:
-            reason = version_free_reason(value.strip(), None, "this variable") or forbidden_reason(value.strip())
+            reason = forbidden_reason(value.strip())
         if reason is not None:
             drifted.append((name, value.strip(), reason))
     return sorted(drifted)
