@@ -228,6 +228,7 @@ pub async fn start(
                 viewport: None,
             };
             tracing::info!(phone = peer.device_id, session_id = peer.session_id, "LAN link up");
+            crate::host::lan_link_up(&peer.device_id);
             tokio::spawn(crate::host::serve_link(
                 connected,
                 TransportKind::WireGuard,
