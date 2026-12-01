@@ -273,11 +273,11 @@ export type PaneBodyDeps = NewTabShown &
     sendToCloud: SendToCloud;
     sandboxing: boolean;
     startSandbox: (
-    text: string,
-    attachmentCount: number,
-    harness: string | undefined,
-    connection?: string,
-  ) => string | boolean;
+      text: string,
+      attachmentCount: number,
+      harness: string | undefined,
+      connection?: string,
+    ) => string | boolean;
     sandboxNotNow: "sandbox_spent" | "unavailable_now";
     newTabSandboxSent: React.RefObject<boolean>;
     heldBack: React.RefObject<{ text: string; attachments: ComposerAttachment[] }[] | undefined>;

@@ -4870,7 +4870,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     attachmentCount: number,
     harness: string | undefined,
     connection?: string,
-  ): string | boolean => sandboxPageRefusal(attachmentCount, harness) ?? sandbox.send(text, sandboxAgent(harness), connection);
+  ): string | boolean =>
+    sandboxPageRefusal(attachmentCount, harness) ?? sandbox.send(text, sandboxAgent(harness), connection);
   /// Cloud picked (cloudRun.ts): the first send goes to the host, which opens the chat on a Cloud machine and
   /// closes this tab. False keeps the prompt in the composer; a string is a refusal, also when Cloud is picked but
   /// not offered (`sandboxPickedNotOffered`). The host reports progress and failures (toasts, `cloudStartProgress`;
