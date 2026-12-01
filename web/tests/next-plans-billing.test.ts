@@ -45,21 +45,21 @@ describe("cmux NEXT subscription plans", () => {
     expect(nextPlanIdForSubscription(subscription({ id: "price_nm" }, "next_plus"), null, env)).toBe("next_max");
   });
 
-  test("NEXT Plus is the lowest plan: $20 with 30,000 machine minutes, 1,500 per dollar like the others", () => {
+  test("NEXT Plus is the lowest plan: $20 with 90,000 machine minutes, 4,500 per dollar like the others", () => {
     expect(NEXT_PLAN_IDS).toEqual(["next_plus", "next_pro", "next_max"]);
     expect(NEXT_PLAN_OFFERS.map((offer) => offer.id)).toEqual([...NEXT_PLAN_IDS]);
     expect(NEXT_PLAN_OFFERS[0]).toEqual({
       id: "next_plus",
       priceUsdPerMonth: 20,
-      includedMachineMinutes: 30_000,
-      includedUsageUsd: 37,
+      includedMachineMinutes: 90_000,
+      includedUsageUsd: 154.5,
       maxRunningMachines: 8,
-      maxKeptMachines: 20,
-      maxSnapshots: 20,
+      maxKeptMachines: 32,
+      maxSnapshots: 32,
       largestMachine: { vcpus: 4, memoryGib: 16 },
       maxDiskGib: 64,
     });
-    for (const offer of NEXT_PLAN_OFFERS) expect(offer.includedMachineMinutes / offer.priceUsdPerMonth).toBe(1_500);
+    for (const offer of NEXT_PLAN_OFFERS) expect(offer.includedMachineMinutes / offer.priceUsdPerMonth).toBe(4_500);
     expect(higherNextPlanId("next_plus", null)).toBe("next_plus");
     expect(higherNextPlanId("next_plus", "next_pro")).toBe("next_pro");
     expect(higherNextPlanId("next_max", "next_plus")).toBe("next_max");
