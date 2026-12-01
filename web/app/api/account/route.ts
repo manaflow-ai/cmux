@@ -1203,7 +1203,6 @@ async function finishPostStackAccountCleanup(
   if (options.deletePostHogPerson !== false) {
     await deletePostHogPersonForAccountDeletion(userId);
   }
-  await deleteVmPublicationsForAccountDeletion({ ownerUserId: userId });
   await deleteCmuxOwnedAccountRows(userId, accountTeamIds);
 }
 
