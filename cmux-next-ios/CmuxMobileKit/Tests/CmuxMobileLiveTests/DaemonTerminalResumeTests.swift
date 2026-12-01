@@ -229,7 +229,7 @@ private final class ResumingDaemon: @unchecked Sendable {
                 return DaemonClient(channel: channel)
             }
         }
-        let session = DaemonTerminalSession(surface: 7, open: {
+        let session = DaemonTerminalSession.patient(surface: 7, open: {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)

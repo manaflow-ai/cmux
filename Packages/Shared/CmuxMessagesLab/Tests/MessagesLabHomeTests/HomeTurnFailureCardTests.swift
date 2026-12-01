@@ -155,4 +155,22 @@ import Testing
         rig.frame()
         #expect(try #require(payload(try shown(signedOut, in: rig))).0.local.signIn == false, "no host sign-in, no button")
     }
+
+    /// Sign in keys on the failure's signed-out flag, not the card's title: the title is a localized
+    /// sentence, so comparing it would drop Sign in in any language whose wording differs, or after
+    /// any copy edit. A limit that mentions sign-in is still a limit.
+    @Test func signInKeysOnTheSignedOutFlagNotTheLocalizedTitle() throws {
+        let out = try #require(HomeTurnFailure(text: "(turn failed on claude: Claude is not signed in here.)"))
+        #expect(out.signedOut)
+        #expect(try #require(HomeTurnFailure(text: "(turn failed on claude: fetch failed)")).signedOut == false)
+        #expect(try #require(HomeTurnFailure(text: "(turn failed: You've hit your weekly limit, log in again after it resets)")).signedOut == false)
+
+        let renamed = HomeTurnFailureRowProvider.Payload(title: "Der Agent ist abgemeldet.", detail: out.detail, local: .init(), signedOut: true)
+        let part = try #require(HomeTurnFailureRowProvider.custom(renamed))
+        #expect(try #require(HomeTurnFailureRowProvider.payload(part)).signedOut, "the flag round-trips whatever the title says")
+
+        let stored = #"{"detail":"turn failed: x","local":{"copied":false,"open":false,"retry":false,"signIn":false},"title":"t"}"#
+        let old = try JSONDecoder().decode(HomeTurnFailureRowProvider.Payload.self, from: Data(stored.utf8))
+        #expect(old.signedOut == false, "a card stored before the flag still decodes")
+    }
 }

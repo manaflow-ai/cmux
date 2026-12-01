@@ -747,6 +747,8 @@ struct RelayCircuitLink {
     receiver: Mutex<RelayCircuitReceiver>,
     terminal: watch::Sender<Option<LinkError>>,
     closed: AtomicBool,
+    /// Who ended the circuit and why, from the relay's Close frame ([`FrameLink::closed_by`]).
+    closed_by: std::sync::Mutex<Option<String>>,
 }
 
 enum RelayCircuitSender {
@@ -766,6 +768,25 @@ enum RelayCircuitCommand {
     Frame(Bytes),
     Message(Message),
     Close(oneshot::Sender<Result<(), LinkError>>),
+}
+
+/// A relay circuit's Close frame in words: the relay's code and its reason (cmux-platform
+/// `workers/cmux-remote-relay/src/slot.rs`: 1011 `circuit peer disconnected` when the far
+/// machine's end dropped, `circuit pairing failed`, 1008 policy, 1013 overloaded), so a handshake
+/// that ends on it names who ended it instead of a bare EOF. The reason is the relay's own short
+/// line, cut to 120 characters of printable text.
+pub(crate) fn relay_close_words(
+    frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>,
+) -> String {
+    let Some(frame) = frame else {
+        return "the relay closed the circuit with no close code".into();
+    };
+    let reason: String = frame.reason.chars().filter(|c| !c.is_control()).take(120).collect();
+    if reason.is_empty() {
+        format!("the relay closed the circuit (close {})", u16::from(frame.code))
+    } else {
+        format!("the relay closed the circuit (close {}: {reason})", u16::from(frame.code))
+    }
 }
 
 impl RelayCircuitLink {
@@ -797,6 +818,7 @@ impl RelayCircuitLink {
             }),
             terminal,
             closed: AtomicBool::new(false),
+            closed_by: std::sync::Mutex::new(None),
         }
     }
 
@@ -975,6 +997,10 @@ impl FrameLink for RelayCircuitLink {
         self.maximum
     }
 
+    fn closed_by(&self) -> Option<String> {
+        self.closed_by.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         ensure_relay_frame_size(frame.len(), self.maximum)?;
         self.send_message(RelayCircuitCommand::Frame(frame)).await
@@ -1073,7 +1099,13 @@ impl FrameLink for RelayCircuitLink {
                     self.send_message(RelayCircuitCommand::Message(Message::Pong(payload))).await?;
                 }
                 Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Close(_))) | None => {
+                Some(Ok(Message::Close(frame))) => {
+                    *self.closed_by.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(relay_close_words(frame.as_ref()));
+                    self.publish_terminal(LinkError::Closed);
+                    return Ok(None);
+                }
+                None => {
                     self.publish_terminal(LinkError::Closed);
                     return Ok(None);
                 }
@@ -1417,8 +1449,8 @@ async fn read_until_allocation(
                 return Err(AllocationError::Terminal(relay_version_refusal(&message)));
             }
             RelayControl::Error { code, message, retryable } => {
-                return Err(if relay_authentication_error(&code) {
-                    AllocationError::Authentication(relay_rejection())
+                return Err(if relay_credential_refusal(&code) {
+                    AllocationError::Authentication(relay_credential_rejection(&code))
                 } else if retryable {
                     AllocationError::Reconnect(relay_unavailable_detail(
                         "relay allocation is temporarily unavailable",
@@ -1426,7 +1458,7 @@ async fn read_until_allocation(
                         &message,
                     ))
                 } else {
-                    AllocationError::Terminal(relay_rejection())
+                    AllocationError::Terminal(relay_rejection(&code))
                 });
             }
             RelayControl::Ping { nonce } => {

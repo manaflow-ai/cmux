@@ -252,6 +252,11 @@ test("a spare's parked chat view has run its effects before the adopt, and its m
   expect(stage()?.style.visibility, "parked unseen").toBe("hidden");
   expect(stage()?.hasAttribute("inert"), "parked inert").toBe(true);
   expect(dock()?.hasAttribute("inert"), "the dock parked inert").toBe(true);
+  // The dock is `display: contents` unparked (bottomStack.css): parked, it is its own box out of the
+  // page's flow, or its hidden composer lays out under the New Tab page and moves when the page draws
+  // (gallery-health agent-pane.new-tab undeclared layout move, 406 px).
+  expect(dock()?.style.display, "the parked dock is a box").toBe("flex");
+  expect(dock()?.style.position, "the parked dock is out of the page's flow").toBe("absolute");
   // Its menus open from no palette pick or key: Cmd-Ctrl-M and every registered menu label go to
   // the New Tab page's own composer menus, and the parked dock stays as it was.
   await act(async () => {});

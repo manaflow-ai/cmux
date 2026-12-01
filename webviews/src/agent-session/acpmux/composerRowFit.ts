@@ -132,6 +132,14 @@ function widthAt(element: HTMLElement, then: Forms): number {
     const taken = part.getBoundingClientRect().width + (parent ? px(getComputedStyle(parent).columnGap) : 0);
     width += before ? -taken : taken;
   }
+  // The mode chip hugs its label but the row keeps room for its longest mode (`.acpmux-mode-room`,
+  // AccessMenu), so a mode pick never changes the row's forms (cmux#53226) and no blank gap sits
+  // between the label and its chevron (cmux#68790).
+  for (const room of element.querySelectorAll<HTMLElement>(".acpmux-mode-room")) {
+    const label = room.closest<HTMLElement>("[data-fit-part]");
+    if (!label || !shows(label, then)) continue;
+    width += Math.max(0, room.getBoundingClientRect().width - label.getBoundingClientRect().width);
+  }
   return width;
 }
 
