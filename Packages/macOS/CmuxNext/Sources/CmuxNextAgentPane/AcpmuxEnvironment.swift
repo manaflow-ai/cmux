@@ -74,6 +74,13 @@ public nonisolated struct AcpmuxEnvironment: Sendable, Equatable {
     /// daemon's Chrome trace of each user action (perf_trace.rs, cmux#55505).
     public static let traceKeys = ["CMUX_TRACE_FILE"]
 
+    /// Passed to every acpmux daemon the app starts when the app's launch set them: `ACPMUX_CI_ANTHROPIC_CHECK_BASE`,
+    /// the runner's own model stub that `claude_token.add` asks about a Claude token instead of Anthropic (key_check.rs;
+    /// acpmux honours only a loopback URL, so a pasted token never leaves the machine). The Cloud chat proof's
+    /// `--model-stub` sets it on the app's launch; without this the daemon never saw it, asked Anthropic about the
+    /// made-up login, and the connect failed (run 46611213861 staging: "Anthropic refused this Claude token").
+    public static let ciCheckKeys = ["ACPMUX_CI_ANTHROPIC_CHECK_BASE"]
+
     /// Whether `environment` turns agent launches off (`ACPMUX_AGENT_LAUNCH=deny`
     /// or `CMUX_AGENTS_DISABLED=1`, the same test as acpmux's launch_policy.rs).
     public static func agentLaunchDisabled(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
