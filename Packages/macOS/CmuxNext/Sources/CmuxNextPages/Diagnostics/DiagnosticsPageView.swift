@@ -19,6 +19,8 @@ public final class DiagnosticsPageView: NSView {
     private let saveButton = NSButton()
     private var occlusion: NSObjectProtocol?
     private var shownState: DiagnosticsPageModel.State?
+    /// What the state draws below the buttons: one view, swapped whole on each change.
+    private var content: NSView?
     static let stackFrameCount = 4
 
     public init(model: DiagnosticsPageModel) {
@@ -45,6 +47,9 @@ public final class DiagnosticsPageView: NSView {
         stack.spacing = 18
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 24, right: 24)
         stack.translatesAutoresizingMaskIntoConstraints = false
+        let buttons = NSStackView(views: [copyButton, saveButton, status])
+        buttons.spacing = 8
+        stack.addArrangedSubview(buttons)
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
@@ -74,9 +79,11 @@ public final class DiagnosticsPageView: NSView {
         DiagnosticsPageView(model: DiagnosticsPageModel(cli: cli))
     }
 
-    isolated deinit {
-        model.setVisible(false)
-        if let occlusion { NotificationCenter.default.removeObserver(occlusion) }
+    nonisolated deinit {
+        // An NSView is released on the main thread; the model's timer and run end with the model.
+        MainActor.assumeIsolated {
+            if let occlusion { NotificationCenter.default.removeObserver(occlusion) }
+        }
     }
 
     override public func updateLayer() { layer?.backgroundColor = Palette.windowBackground.cgColor }
@@ -158,18 +165,22 @@ public final class DiagnosticsPageView: NSView {
     private func render() {
         guard model.state != shownState else { return }
         shownState = model.state
-        stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
-        let buttons = NSStackView(views: [copyButton, saveButton, status])
-        buttons.spacing = 8
-        stack.addArrangedSubview(buttons)
+        let next: NSView
         switch model.state {
         case .loading:
-            stack.addArrangedSubview(Self.label(DiagnosticsStrings.loading, secondary: true))
+            next = Self.label(DiagnosticsStrings.loading, secondary: true)
         case .failed(let message):
-            stack.addArrangedSubview(Self.label(message, secondary: true))
+            next = Self.label(message, secondary: true)
         case .report(let report):
-            for (title, body) in Self.sections(report) { stack.addArrangedSubview(Self.section(title, body)) }
+            let sections = NSStackView(views: Self.sections(report).map { Self.section($0.0, $0.1) })
+            sections.orientation = .vertical
+            sections.alignment = .leading
+            sections.spacing = 18
+            next = sections
         }
+        if let content { stack.removeArrangedSubview(content); content.removeFromSuperview() }
+        stack.addArrangedSubview(next)
+        content = next
     }
 
     /// The page's sections, in order, each a title and its rows.
@@ -218,7 +229,7 @@ public final class DiagnosticsPageView: NSView {
 
     private static func section(_ title: String, _ body: NSView) -> NSView {
         let heading = NSTextField(labelWithString: title)
-        heading.font = .systemFont(ofSize: TypeScale.title, weight: .semibold)
+        heading.font = .systemFont(ofSize: TypeScale.title, weight: TypeScale.emphasis)
         heading.textColor = Palette.textPrimary
         let section = NSStackView(views: [heading, body])
         section.orientation = .vertical
@@ -242,7 +253,7 @@ public final class DiagnosticsPageView: NSView {
     private static func cell(_ text: String, numeric: Bool, header: Bool) -> NSView {
         let field = NSTextField(wrappingLabelWithString: text)
         field.isSelectable = true
-        field.font = header ? .systemFont(ofSize: TypeScale.detail, weight: .medium)
+        field.font = header ? .systemFont(ofSize: TypeScale.detail, weight: TypeScale.emphasis)
             : numeric ? .monospacedDigitSystemFont(ofSize: TypeScale.body, weight: .regular) : .systemFont(ofSize: TypeScale.body)
         field.textColor = header ? Palette.textSecondary : Palette.textPrimary
         if text.contains("\n") { field.font = .monospacedSystemFont(ofSize: TypeScale.detail, weight: .regular) }
