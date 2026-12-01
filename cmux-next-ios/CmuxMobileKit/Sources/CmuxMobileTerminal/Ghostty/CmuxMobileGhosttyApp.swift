@@ -97,7 +97,7 @@ final class CmuxMobileGhosttyApp {
     }
 
     private init() throws {
-        let status = ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv)
+        let status = GhosttyProcess.initialize()
         guard status == GHOSTTY_SUCCESS else { throw Failure.initFailed(status) }
         guard let config = ghostty_config_new() else { throw Failure.appCreationFailed }
         Self.loadProductConfig(config)

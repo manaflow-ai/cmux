@@ -159,24 +159,6 @@ public struct ConnectionOnboardingView: View {
                         .padding(.top, 20)
                 }
 
-                if showsT3ConnectOption,
-                   let capability = model.client as? any T3ConnectCapable,
-                   capability.t3ConnectController.unavailableReason == nil {
-                    NavigationLink {
-                        T3ConnectView(capability: capability, model: model) {
-                            await model.reloadAfterConnection()
-                            onConnected()
-                        }
-                    } label: {
-                        Label("T3 Connect", systemImage: "cloud")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(ConnectionPrimaryButtonStyle())
-                    .padding(.top, 32)
-                    .accessibilityHint("Sign in to connect a linked environment")
-                    .accessibilityIdentifier("connection-onboarding-t3-connect")
-                }
-
                 VStack(spacing: 0) {
                     connectionAction(
                         title: "Scan QR code",

@@ -112,7 +112,6 @@ public final class FeatureRootModel {
     /// only that request, not every request in every thread.
     public private(set) var resolvingRequestIDs: Set<String> = []
     public private(set) var isManagingConnections = false
-    private(set) var isSigningOutT3Connect = false
     public var errorMessage: String?
 
     let client: any FeatureClient
@@ -293,109 +292,6 @@ public final class FeatureRootModel {
         scheduleOutboxDrain()
     }
 
-    public func signOutT3Connect() async {
-        guard let capability = client as? any T3ConnectCapable else { return }
-        isSigningOutT3Connect = true
-        defer { isSigningOutT3Connect = false }
-        let removedEnvironmentIDs: [String]
-        if let routes = client as? any FeatureEnvironmentRoutesManaging {
-            do { removedEnvironmentIDs = try await routes.managedOnlyEnvironmentIDs() }
-            catch {
-                errorMessage = "Could not read saved routes: \(error.localizedDescription)"
-                return
-            }
-        } else {
-            removedEnvironmentIDs = snapshot.environments.filter { $0.source == .t3Connect }.map(\.id)
-        }
-        let logicalProjectIDs = logicalDraftCleanupIDs(removing: removedEnvironmentIDs)
-
-        await stopOutboxDrain()
-        await capability.signOutT3Connect()
-        for environmentID in removedEnvironmentIDs {
-            var cleanupError: (any Error)?
-            do {
-                try await outboxStore.removeAll(environmentID: environmentID)
-            } catch {
-                cleanupError = error
-            }
-            removePendingSubmissions(environmentID: environmentID)
-            do {
-                try await draftStore.removeDrafts(
-                    environmentID: environmentID,
-                    logicalProjectIDs: logicalProjectIDs[environmentID] ?? []
-                )
-            } catch {
-                cleanupError = cleanupError ?? error
-            }
-            if let cleanupError {
-                errorMessage = "Could not clear saved T3 Connect data: \(cleanupError.localizedDescription)"
-            }
-        }
-        clearDetails()
-        await reload()
-        scheduleOutboxDrain()
-    }
-
-    /// Capture before removing routes, which can publish a snapshot without these projects.
-    private func logicalDraftCleanupIDs(removing removedEnvironmentIDs: [String]) -> [String: Set<String>] {
-        let removedEnvironmentIDSet = Set(removedEnvironmentIDs)
-        let groupedProjects = Dictionary(
-            grouping: snapshot.projects.filter { $0.repositoryIdentity != nil },
-            by: \.environmentID
-        )
-        let retainedLogicalProjectIDs = Set<String>(snapshot.projects.compactMap { project in
-            guard project.repositoryIdentity != nil,
-                  !removedEnvironmentIDSet.contains(project.environmentID) else {
-                return nil
-            }
-            return DailyUXCreationContext.logicalProjectID(for: project, in: snapshot)
-        })
-        return removedEnvironmentIDs.reduce(into: [String: Set<String>]()) {
-            result, environmentID in
-            let projectIDs = Set((groupedProjects[environmentID] ?? []).map {
-                DailyUXCreationContext.logicalProjectID(for: $0, in: snapshot)
-            })
-            result[environmentID] = projectIDs.subtracting(retainedLogicalProjectIDs)
-        }
-    }
-
-    func removeManagedEnvironmentsAfterAccountChange() async {
-        if let routes = client as? any FeatureEnvironmentRoutesManaging {
-            await stopOutboxDrain()
-            do {
-                let removedIDs = try await routes.managedOnlyEnvironmentIDs()
-                let logicalProjectIDs = logicalDraftCleanupIDs(removing: removedIDs)
-                try await routes.removeManagedEnvironmentRoutes()
-                for id in removedIDs {
-                    var cleanupError: (any Error)?
-                    do {
-                        try await outboxStore.removeAll(environmentID: id)
-                        removePendingSubmissions(environmentID: id)
-                    } catch {
-                        markPendingSubmissionsForDiscard(environmentID: id)
-                        cleanupError = error
-                    }
-                    do {
-                        try await draftStore.removeDrafts(
-                            environmentID: id,
-                            logicalProjectIDs: logicalProjectIDs[id] ?? []
-                        )
-                    } catch {
-                        cleanupError = cleanupError ?? error
-                    }
-                    if let cleanupError {
-                        errorMessage = "Could not clear saved T3 Connect data: \(cleanupError.localizedDescription)"
-                    }
-                }
-                clearDetails()
-                await reload()
-            } catch { errorMessage = error.localizedDescription }
-            scheduleOutboxDrain()
-            return
-        }
-        let managedIDs = snapshot.environments.filter { $0.source == .t3Connect }.map(\.id)
-        for id in managedIDs { await removeEnvironment(id) }
-    }
 
     @discardableResult
     public func setEnvironmentEnabled(_ id: String, enabled: Bool) async -> Bool {

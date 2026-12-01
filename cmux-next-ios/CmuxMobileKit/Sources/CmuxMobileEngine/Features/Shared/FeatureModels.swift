@@ -33,7 +33,6 @@ public struct FeatureConnection: Sendable, Equatable, Codable {
 public struct FeatureEnvironment: Identifiable, Sendable, Equatable, Hashable, Codable {
     public enum Source: String, Sendable, Equatable, Hashable, Codable {
         case direct
-        case t3Connect
     }
 
     public let id: String

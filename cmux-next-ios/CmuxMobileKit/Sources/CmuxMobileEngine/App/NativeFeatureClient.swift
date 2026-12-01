@@ -16,21 +16,14 @@ extension FeatureInputAnswer {
 @MainActor
 final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     FeatureProjectCreationClient, FeatureWorkspaceAssetResolving, FeatureAttachmentAssetResolving,
-    FeatureFeedbackSubmitting, FeatureContextAttachmentResolving, T3ConnectCapable, FeatureThreadQueueManaging,
+    FeatureFeedbackSubmitting, FeatureContextAttachmentResolving, FeatureThreadQueueManaging,
     FeatureMessageDeliveryManaging, FeatureThreadUsageLimitsProviding, FeatureThreadNavigating, FeatureClientStorageManaging
 {
     private static let maximumRetainedThreadDetails = 6
-    private static let t3ConnectLogger = Logger(
-        subsystem: "codes.t3.swift-ios",
-        category: "T3Connect"
-    )
     private static let projectFaviconFallbackMarker = "project-favicon-missing"
     private static let sourceControlStatusStreamTimeoutSeconds: TimeInterval = 30
 
     private let runtime: EnvironmentRuntime
-    let t3ConnectController: T3ConnectController
-    private let t3ConnectDeviceManager: any T3ConnectDeviceManaging
-    private let hasMatchingT3ConnectController: Bool
     private let settingsStore: UserDefaults
     private static let gitHubRoutingKey = "swift-ios.github-routing.v1"
     private var routedPullRequests: [FeaturePullRequestTarget: Set<String>] = [:]
@@ -108,7 +101,6 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     private var projectSettingsWriteGeneration: UInt64 = 0
     private var approvalRoutes: [String: PendingRequestRoute] = [:]
     private var inputRoutes: [String: PendingRequestRoute] = [:]
-    private var relayDeviceSessionIDs: Set<String> = []
     private struct TerminalKey: Hashable {
         let threadID: String
         let terminalID: String
@@ -152,8 +144,6 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
 
     init(
         runtime: EnvironmentRuntime? = nil,
-        t3ConnectController: T3ConnectController? = nil,
-        t3ConnectDeviceManager: (any T3ConnectDeviceManaging)? = nil,
         settingsStore: UserDefaults = .standard,
         projectFaviconStore: FeatureProjectFaviconStore? = nil,
         clientReadCache: ClientReadCache? = nil,
@@ -177,26 +167,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
             try await $0.environments()
         }
     ) {
-        let controller: T3ConnectController
-        if let t3ConnectController {
-            controller = t3ConnectController
-        } else if let runtime {
-            controller = T3ConnectController(
-                resolution: .unavailable(
-                    reason: runtime.supportsManagedAuthorization
-                        ? "This client runtime requires its matching T3 Connect controller."
-                        : "This client runtime was created without T3 Connect authorization."
-                )
-            )
-        } else {
-            controller = T3ConnectController()
-        }
-        self.t3ConnectController = controller
-        self.t3ConnectDeviceManager = t3ConnectDeviceManager ?? controller
-        hasMatchingT3ConnectController = t3ConnectController != nil || runtime == nil
-        self.runtime = runtime ?? EnvironmentRuntime(
-            managedAuthorization: T3ConnectRuntimeAuthorization(controller: controller)
-        )
+        self.runtime = runtime ?? EnvironmentRuntime()
         self.settingsStore = settingsStore
         let catalogURL = self.runtime.environmentStore.fileURL
         let storageRoot = catalogURL.deletingLastPathComponent()
@@ -400,97 +371,6 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         await prepareReadCacheLeases([pairedClient.environment])
         await adoptEnvironment(pairedClient.environment, client: pairedClient)
         startPolling(pairedClient)
-    }
-
-    func connectT3Environment(
-        _ credential: T3ConnectManagedEnvironmentCredential
-    ) async throws {
-        guard hasMatchingT3ConnectController else {
-            throw T3ConnectRelayError.invalidConfiguration(
-                "This client runtime requires its matching T3 Connect controller."
-            )
-        }
-        guard runtime.supportsManagedAuthorization else {
-            throw T3ConnectRelayError.invalidConfiguration(
-                "This client runtime was created without T3 Connect authorization."
-            )
-        }
-        guard credential.environmentID.isEmpty == false,
-              let httpBaseURL = credential.endpoint.httpBaseURL,
-              let webSocketBaseURL = credential.endpoint.webSocketBaseURL,
-              httpBaseURL.scheme?.lowercased() == "https",
-              webSocketBaseURL.scheme?.lowercased() == "wss",
-              let httpHost = httpBaseURL.host,
-              let webSocketHost = webSocketBaseURL.host,
-              httpHost.caseInsensitiveCompare(webSocketHost) == .orderedSame,
-              (httpBaseURL.port ?? 443) == (webSocketBaseURL.port ?? 443) else {
-            throw T3ConnectRelayError.invalidConfiguration(
-                "The managed environment endpoint is invalid."
-            )
-        }
-
-        let descriptor = try await runtime.descriptor(at: httpBaseURL)
-        guard descriptor.environmentId == credential.environmentID else {
-            throw T3ConnectRelayError.environmentMismatch
-        }
-        let authorization = try await t3ConnectController.managedAuthorizer.exchange(
-            credential,
-            clientLabel: "T3 Code SwiftUI"
-        )
-        guard authorization.environmentID == descriptor.environmentId,
-              authorization.endpoint == credential.endpoint,
-              authorization.proofKeyThumbprint == credential.proofKeyThumbprint else {
-            throw T3ConnectRelayError.environmentMismatch
-        }
-
-        _ = try OrchestrationProtocolSelection(descriptor: descriptor)
-        var environment = Environment(
-            id: descriptor.environmentId,
-            label: descriptor.label,
-            httpBaseURL: httpBaseURL,
-            webSocketBaseURL: webSocketBaseURL,
-            kind: .managedDPoP,
-            descriptor: descriptor
-        )
-        let savedCredential = EnvironmentCredential.managedDPoP(
-            accessToken: authorization.accessToken,
-            expiresAt: authorization.expiresAt,
-            scopes: authorization.scopes,
-            environmentID: authorization.environmentID,
-            proofKeyThumbprint: authorization.proofKeyThumbprint
-        )
-        let managedClient = try await runtime.saveManagedEnvironment(
-            environment,
-            credential: savedCredential
-        )
-        environment = managedClient.environment
-        revokedCacheEnvironmentIDs.remove(environment.id)
-        await prepareReadCacheLeases([environment])
-        await adoptEnvironment(environment, client: managedClient)
-        do {
-            try await refresh(client: managedClient)
-        } catch {
-            let environments = (try? await runtime.environments()) ?? [environment]
-            let snapshot = makeSnapshot(
-                environments: environments,
-                activeEnvironment: environment,
-                connectionState: .connecting,
-                connectionDetail: "Connected securely. Loading this environment."
-            )
-            publish(snapshot)
-        }
-        startPolling(managedClient)
-    }
-
-    func signOutT3Connect() async {
-        await t3ConnectController.signOut()
-        do {
-            try await removeManagedEnvironmentRoutes()
-            Self.t3ConnectLogger.info("Cleared managed T3 Connect routes")
-        } catch {
-            Self.t3ConnectLogger.error("Managed route cleanup failed: \(error.localizedDescription, privacy: .private)")
-            t3ConnectController.errorMessage = error.localizedDescription
-        }
     }
 
     func setEnvironmentEnabled(id: String, enabled: Bool) async throws {
@@ -3343,22 +3223,10 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }
 
     var managesServerSessions: Bool {
-        !t3ConnectDeviceManager.hasActiveAccount
+        true
     }
 
     func loadDeviceSessions() async throws -> [FeatureDeviceSession] {
-        if t3ConnectDeviceManager.hasActiveAccount {
-            let devices = try await t3ConnectDeviceManager.registeredDevices()
-            relayDeviceSessionIDs = Set(devices.map(\.deviceId))
-            return devices.map {
-                FeatureDeviceSession(
-                    relayDevice: $0,
-                    currentDeviceID: t3ConnectDeviceManager.currentRegisteredDeviceID
-                )
-            }
-        }
-
-        relayDeviceSessionIDs.removeAll()
         let client = try requireClient()
         try await requireScope("access:read", client: client)
         return try await client.clientSessions().map { session in
@@ -3379,12 +3247,6 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }
 
     func revokeDeviceSession(id: String) async throws {
-        if relayDeviceSessionIDs.contains(id) {
-            try await t3ConnectDeviceManager.unregisterDevice(id: id)
-            relayDeviceSessionIDs.remove(id)
-            return
-        }
-
         let client = try requireClient()
         try await requireScope("access:write", client: client)
         guard try await client.revokeClientSession(id: id) else {
@@ -3393,18 +3255,6 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }
 
     func revokeOtherDeviceSessions() async throws {
-        if !relayDeviceSessionIDs.isEmpty {
-            guard let currentID = t3ConnectDeviceManager.currentRegisteredDeviceID else {
-                throw NativeFeatureClientError.currentDeviceUnknown
-            }
-            let otherIDs = relayDeviceSessionIDs.filter { $0 != currentID }
-            for id in otherIDs {
-                try await t3ConnectDeviceManager.unregisterDevice(id: id)
-            }
-            relayDeviceSessionIDs.subtract(otherIDs)
-            return
-        }
-
         let client = try requireClient()
         try await requireScope("access:write", client: client)
         _ = try await client.revokeOtherClientSessions()
@@ -4821,14 +4671,6 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
                         self.stopActiveEnvironment(state: .disconnected, detail: error.localizedDescription)
                         return
                     }
-                    if let relayError = error as? T3ConnectRelayError,
-                       case .connectionNotAuthorized = relayError,
-                       !relayError.isTransient,
-                       let self,
-                       self.isCurrentSession(client: activeClient, generation: generation) {
-                        self.markActiveEnvironmentNeedsPairing(detail: relayError.localizedDescription)
-                        return
-                    }
                     if error.isRejectedAuthorization,
                        self?.routeRejectionIsFinal(environmentID: activeClient.environment.id) == true,
                        let self,
@@ -4911,12 +4753,6 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
                             self.stopActiveEnvironment(state: .disconnected, detail: error.localizedDescription)
                             return
                         }
-                        if let relayError = error as? T3ConnectRelayError,
-                           case .connectionNotAuthorized = relayError,
-                           !relayError.isTransient {
-                            self.markActiveEnvironmentNeedsPairing(detail: relayError.localizedDescription)
-                            return
-                        }
                         if error.isRejectedAuthorization,
                            self.routeRejectionIsFinal(environmentID: activeClient.environment.id) {
                             self.markActiveEnvironmentNeedsPairing(detail: error.localizedDescription)
@@ -4924,8 +4760,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
                         }
                         self.emitConnection(
                             .reconnecting,
-                            detail: (error as? T3ConnectRelayError)?.localizedDescription
-                                ?? "Server unreachable. Retrying automatically."
+                            detail: "Server unreachable. Retrying automatically."
                         )
                     }
                 }
@@ -6695,7 +6530,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
             endpoint: environment.httpBaseURL.absoluteString,
             isActive: environment.id == activeID,
             isEnabled: environment.isEnabled,
-            source: environment.kind == .managedDPoP ? .t3Connect : .direct,
+            source: .direct,
             connectionState: environment.isEnabled
                 ? environmentConnectionStates[environment.id]
                 : .disconnected,
@@ -8441,28 +8276,6 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }()
 }
 
-extension FeatureDeviceSession {
-    init(relayDevice: T3ConnectRelayDevice, currentDeviceID: String?) {
-        let updatedAt = Self.t3ConnectRelayDate(relayDevice.updatedAt)
-        self.init(
-            sessionID: relayDevice.deviceId,
-            label: relayDevice.label,
-            deviceType: relayDevice.platform.lowercased().contains("ipad") ? .tablet : .mobile,
-            operatingSystem: "iOS \(relayDevice.iosMajorVersion)",
-            browser: relayDevice.appVersion.map { "T3 Code \($0)" },
-            issuedAt: updatedAt,
-            expiresAt: .distantFuture,
-            lastConnectedAt: updatedAt,
-            isConnected: false,
-            isCurrent: relayDevice.deviceId == currentDeviceID
-        )
-    }
-
-    private static func t3ConnectRelayDate(_ value: String) -> Date {
-        (try? Date(value, strategy: .iso8601)) ?? .distantPast
-    }
-}
-
 enum NativeDetailRenderMutation: Equatable {
     case full
     case message(OrchestrationMessage)
@@ -9185,34 +8998,6 @@ extension NativeFeatureClient: FeatureSavedConnectionEditing {
         environmentClients[environmentID] = replacement
         if updated.isEnabled { await replacement.reconnect() }
         return .updatedEndpoint
-    }
-}
-
-extension NativeFeatureClient: FeatureLiveActivitySetup {
-    func setUpLiveActivityUpdates(
-        enabled: Bool, previousEnabled: Bool, environmentIDs: [String]
-    ) async throws {
-        let settings = loadSettings()
-        guard settings.liveActivitiesEnabled == enabled else {
-            throw T3ConnectRelayError.invalidConfiguration("Live Activity preferences changed. Retry setup.")
-        }
-        try await PlatformCloudDeliveryCoordinator.shared.setUpLiveActivityUpdates(
-            controller: hasMatchingT3ConnectController ? t3ConnectController : nil,
-            environments: { [runtime] in
-                let saved = try await runtime.environments()
-                var selected: [T3ConnectLocalEnvironment] = []
-                var seen: Set<String> = []
-                for id in environmentIDs where seen.insert(id).inserted {
-                    guard let environment = saved.first(where: { $0.id == id }),
-                          let credential = try await runtime.credentialStore.credential(for: environment.credentialID) else {
-                        throw HTTPError.missingCredential
-                    }
-                    selected.append(try T3ConnectLocalEnvironment(environment: environment, credential: credential))
-                }
-                return selected
-            }, settings: settings,
-            enabled: enabled, previousEnabled: previousEnabled
-        )
     }
 }
 

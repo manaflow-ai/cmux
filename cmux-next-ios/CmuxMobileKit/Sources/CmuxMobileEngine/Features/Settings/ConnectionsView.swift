@@ -6,7 +6,6 @@ struct ConnectionsView: View {
     @State private var pendingEnabledValues: [String: Bool] = [:]
     @State private var showingAddConnection = false
     @State private var showingDevices = false
-    @State private var showingT3Connect = false
     @State private var detailEnvironmentID: String?
     @State private var removalTarget: FeatureEnvironment?
     @State private var connectingEnvironmentID: String?
@@ -17,7 +16,6 @@ struct ConnectionsView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 32) {
                     directConnectionsSection
-                    t3ConnectSection
                     accessSection
                 }
                 .padding(.horizontal, 20)
@@ -30,9 +28,6 @@ struct ConnectionsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .t3NavigationChrome()
-        .task {
-            await t3ConnectController?.refresh()
-        }
         .sheet(isPresented: $showingAddConnection) {
             ConnectionOnboardingView(
                 model: model,
@@ -54,26 +49,6 @@ struct ConnectionsView: View {
                     }
             }
             .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showingT3Connect) {
-            if let capability = model.client as? any T3ConnectCapable {
-                NavigationStack {
-                    T3ConnectView(
-                        capability: capability,
-                        model: model,
-                        purpose: .manage,
-                        onUnlinked: { id in
-                            await model.removeEnvironment(id)
-                        }
-                    )
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Close", systemImage: "xmark") { showingT3Connect = false }.labelStyle(.iconOnly)
-                        }
-                    }
-                }
-                .presentationDragIndicator(.visible)
-            }
         }
         .sheet(
             isPresented: Binding(
@@ -200,110 +175,6 @@ struct ConnectionsView: View {
         }
     }
 
-    private var t3ConnectSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Text("T3 Connect")
-                    .font(T3Typography.supportingStrong)
-                    .foregroundStyle(T3Colors.textSecondary)
-                Spacer(minLength: 0)
-                Button(t3ConnectController?.account == nil ? "Sign in" : "Manage") {
-                    showingT3Connect = true
-                }
-                .font(T3Typography.control)
-                .disabled(t3ConnectCapability == nil)
-                .accessibilityIdentifier("connections-manage-t3-connect-button")
-            }
-
-            if t3ConnectRows.isEmpty {
-                if t3ConnectController?.isRefreshing == true {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Checking T3 Connect")
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textSecondary)
-                    }
-                    .frame(minHeight: 44)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else if t3ConnectCapability == nil {
-                    emptyRow("T3 Connect unavailable")
-                } else if t3ConnectController?.account == nil {
-                    emptyRow("Sign in to see your environments")
-                } else {
-                    emptyRow("No linked environments")
-                }
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(t3ConnectRows) { item in
-                        t3ConnectConnectionRow(item)
-                    }
-                }
-            }
-        }
-    }
-
-    private func t3ConnectConnectionRow(
-        _ item: T3ConnectEnvironmentPresentation
-    ) -> some View {
-        HStack(spacing: 12) {
-            Group {
-                if let environment = item.savedEnvironment {
-                    Button {
-                        detailEnvironmentID = environment.id
-                    } label: {
-                        t3ConnectEnvironmentLabel(item)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Shows connection details")
-                } else {
-                    t3ConnectEnvironmentLabel(item)
-                }
-            }
-
-            Toggle("Enabled", isOn: t3ConnectEnabledBinding(for: item))
-                .labelsHidden()
-                .tint(T3Colors.success)
-                .disabled(isT3ConnectToggleDisabled(item))
-                .accessibilityHint(
-                    item.savedEnvironment == nil && item.status == .offline
-                        ? "Environment is offline"
-                        : ""
-                )
-                .accessibilityLabel(
-                    toggleAccessibilityLabel(
-                        name: item.name,
-                        endpoint: t3ConnectEndpointLabel(for: item)
-                    )
-                )
-        }
-        .frame(minHeight: 70)
-    }
-
-    private func t3ConnectEnvironmentLabel(
-        _ item: T3ConnectEnvironmentPresentation
-    ) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: item.savedEnvironment?.systemImage ?? "cloud")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(T3Colors.textSecondary)
-                .frame(width: 25)
-                .accessibilityHidden(true)
-
-            environmentLabel(
-                name: item.name,
-                status: item.connectionStatus(
-                    pendingEnabled: pendingEnabledValues[item.id],
-                    isConnecting: connectingEnvironmentID == item.id
-                        || t3ConnectController?.busyEnvironmentID == item.id
-                ),
-                endpoint: t3ConnectEndpointLabel(for: item)
-            )
-            Spacer(minLength: 8)
-        }
-        .contentShape(Rectangle())
-    }
-
     private func environmentLabel(
         name: String,
         status: ConnectionHubStatus,
@@ -383,17 +254,6 @@ struct ConnectionsView: View {
         )
     }
 
-    private func t3ConnectEndpointLabel(
-        for item: T3ConnectEnvironmentPresentation
-    ) -> String? {
-        guard let endpoint = item.endpoint else { return nil }
-        return ConnectionHubPresentation.disambiguatingEndpoint(
-            endpoint,
-            for: item.name,
-            among: t3ConnectRows.map(\.name)
-        )
-    }
-
     private func toggleAccessibilityLabel(name: String, endpoint: String?) -> String {
         guard let endpoint else { return "Enable \(name)" }
         return "Enable \(name), \(endpoint)"
@@ -412,85 +272,12 @@ struct ConnectionsView: View {
         )
     }
 
-    private func t3ConnectEnabledBinding(
-        for item: T3ConnectEnvironmentPresentation
-    ) -> Binding<Bool> {
-        Binding(
-            get: { pendingEnabledValues[item.id] ?? item.isEnabled },
-            set: { enabled in
-                pendingEnabledValues[item.id] = enabled
-                Task { await setT3ConnectEnvironment(item, enabled: enabled) }
-            }
-        )
-    }
-
-    private func setT3ConnectEnvironment(
-        _ item: T3ConnectEnvironmentPresentation,
-        enabled: Bool
-    ) async {
-        defer {
-            pendingEnabledValues[item.id] = nil
-            if connectingEnvironmentID == item.id {
-                connectingEnvironmentID = nil
-            }
-        }
-
-        if let savedEnvironment = item.savedEnvironment {
-            _ = await model.setEnvironmentEnabled(savedEnvironment.id, enabled: enabled)
-            return
-        }
-
-        guard enabled,
-              let linkedEnvironment = item.linkedEnvironment,
-              let capability = t3ConnectCapability else { return }
-
-        connectingEnvironmentID = item.id
-        do {
-            let credential = try await capability.t3ConnectController.credential(
-                for: linkedEnvironment.environment
-            )
-            try await capability.connectT3Environment(credential)
-            await model.reloadAfterConnection()
-        } catch {
-            connectionErrorMessage = error.localizedDescription
-        }
-    }
-
-    private func isT3ConnectToggleDisabled(
-        _ item: T3ConnectEnvironmentPresentation
-    ) -> Bool {
-        pendingEnabledValues[item.id] != nil
-            || (connectingEnvironmentID != nil && connectingEnvironmentID != item.id)
-            || t3ConnectController?.busyEnvironmentID != nil
-            || (item.savedEnvironment == nil && item.status == .offline)
-    }
-
     private var directEnvironments: [FeatureEnvironment] {
         ConnectionHubPresentation.directEnvironments(in: model.snapshot.environments)
     }
 
-    private var t3ConnectRows: [T3ConnectEnvironmentPresentation] {
-        ConnectionHubPresentation.t3ConnectEnvironments(
-            saved: model.snapshot.environments,
-            linked: t3ConnectController?.environments ?? []
-        )
-    }
-
-    private var t3ConnectCapability: (any T3ConnectCapable)? {
-        model.client as? any T3ConnectCapable
-    }
-
-    private var t3ConnectController: T3ConnectController? {
-        t3ConnectCapability?.t3ConnectController
-    }
-
     private func removalMessage(for environment: FeatureEnvironment) -> String {
-        switch environment.source {
-        case .direct:
-            "\(environment.name) will need a new pairing code to be added again."
-        case .t3Connect:
-            "\(environment.name) will remain linked to your T3 Connect account."
-        }
+        "\(environment.name) will need a new pairing code to be added again."
     }
 
     private var deviceManager: any FeatureDeviceManaging {
@@ -525,12 +312,6 @@ private struct ConnectionDetailView: View {
                         ).title
                     )
                     LabeledContent("Connection", value: environment.source.title)
-                    if environment.source == .t3Connect,
-                       let detail = environment.connectionDetail {
-                        Text(detail)
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.danger)
-                    }
                     if environment.connectionState == .needsPairing,
                        environment.source == .direct {
                         Text(environment.connectionDetail ?? "The saved pairing was rejected.")
@@ -697,10 +478,7 @@ private struct ConnectionDetailView: View {
     }
 
     private var removalMessage: String {
-        guard environment?.source == .t3Connect else {
-            return "A new pairing code will be required to add it again."
-        }
-        return "It will remain linked to your T3 Connect account."
+        "A new pairing code will be required to add it again."
     }
 
     private func enabledBinding(for environment: FeatureEnvironment) -> Binding<Bool> {
@@ -721,7 +499,6 @@ private extension FeatureEnvironment.Source {
     var title: String {
         switch self {
         case .direct: "Direct"
-        case .t3Connect: "T3 Connect"
         }
     }
 

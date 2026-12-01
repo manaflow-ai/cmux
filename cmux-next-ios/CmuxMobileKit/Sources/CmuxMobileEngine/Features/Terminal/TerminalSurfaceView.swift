@@ -1,4 +1,5 @@
-import GhosttyKit
+import CmuxMobileTerminal
+import GhosttyNextKit
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -22,26 +23,6 @@ private final class GhosttyAppEventLoop: @unchecked Sendable {
             scheduled = false
             lock.unlock()
             if let app { ghostty_app_tick(app) }
-        }
-    }
-}
-
-private final class GhosttyRetirementFence: @unchecked Sendable {
-    private let lock = NSLock()
-    private var delivered = false
-    private let completion: @MainActor () -> Void
-
-    init(completion: @escaping @MainActor () -> Void) { self.completion = completion }
-
-    func complete() {
-        lock.lock()
-        guard !delivered else { lock.unlock(); return }
-        delivered = true
-        lock.unlock()
-        DispatchQueue.main.async { [self] in
-            completion()
-            // The native callback owns a retain until the I/O thread stops.
-            Unmanaged.passUnretained(self).release()
         }
     }
 }
@@ -267,20 +248,6 @@ enum TerminalBufferDelta: Equatable {
                 return .append(Data(buffer: UnsafeBufferPointer(rebasing: bytes[oldBytes.count...])))
             }
         }
-    }
-}
-
-private enum GhosttyRuntime {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var initialized = false
-
-    static func ensureInitialized() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-
-        if initialized { return true }
-        initialized = ghostty_init(0, nil) == GHOSTTY_SUCCESS
-        return initialized
     }
 }
 
@@ -792,7 +759,12 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
     private var lastContentScale: CGFloat = 0
     private var lastReportedGrid: (columns: Int, rows: Int)?
     private var appliedBuffer = TerminalBufferDelta.Applied()
-    private var isReplayingBuffer = false
+    /// Replayed history must not echo terminal query replies back to the host.
+    /// Read on Ghostty's IO thread, set in order with the output queue.
+    private let replayGate = GhosttyReplayGate()
+    /// Ghostty parses manual-mode output off the main thread, on one serial
+    /// queue in stream order (ghostty.h, "Threading contract").
+    private let outputQueue = DispatchQueue(label: "dev.cmux.mobile.engine.terminal-output")
     private var pendingVerticalScrollPoints: CGFloat = 0
     private var hasAutoFocused = false
     private var app: ghostty_app_t?
@@ -959,7 +931,7 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
     private func createSurfaceIfPossible() {
         guard !isTornDown, surface == nil, app == nil, !isCreatingSurface, !surfaceCreationFailed else { return }
         guard terminalViewport.bounds.width > 0, terminalViewport.bounds.height > 0 else { return }
-        guard GhosttyRuntime.ensureInitialized() else {
+        guard GhosttyProcess.ensureInitialized() else {
             surfaceCreationFailed = true
             return
         }
@@ -1009,7 +981,19 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
         surfaceConfig.scale_factor = Double(contentScaleFactor)
         surfaceConfig.font_size = Float(fontSize)
         surfaceConfig.context = GHOSTTY_SURFACE_CONTEXT_WINDOW
-        surfaceConfig.use_custom_io = true
+        // The engine owns the PTY on the paired computer: output arrives through
+        // process_output, and typed input plus the parser's replies leave through
+        // io_write_cb (MANUAL, not MANUAL_MIRROR: no other terminal core answers queries).
+        surfaceConfig.io_mode = GHOSTTY_SURFACE_IO_MANUAL
+        surfaceConfig.io_write_userdata = Unmanaged.passUnretained(self).toOpaque()
+        surfaceConfig.io_write_cb = { userdata, data, length in
+            guard let userdata, length > 0 else { return }
+            let view = Unmanaged<GhosttyTerminalView>.fromOpaque(userdata).takeUnretainedValue()
+            guard !view.replayGate.isReplaying else { return }
+            let bytes = Data(bytes: data, count: Int(length))
+            guard let input = String(data: bytes, encoding: .utf8), !input.isEmpty else { return }
+            DispatchQueue.main.async { view.onInput?(input) }
+        }
 
         guard let createdSurface = ghostty_surface_new(createdApp, &surfaceConfig) else {
             ghostty_app_free(createdApp)
@@ -1028,7 +1012,6 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
         ghostty_app_set_color_scheme(createdApp, ghosttyColorScheme)
         ghostty_surface_set_color_scheme(createdSurface, ghosttyColorScheme)
         if inputField.isFirstResponder { ghostty_surface_set_focus(createdSurface, true) }
-        setupWriteCallback()
         resizeSurface()
         feedBuffer(buffer)
     }
@@ -1108,24 +1091,16 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
         }
         return Task { @MainActor [self] in
             if let surface {
-                await withCheckedContinuation { continuation in
-                    let fence = GhosttyRetirementFence {
-                        eventLoop?.app = nil
-                        ghostty_surface_free(surface)
-                        if let app { ghostty_app_free(app) }
-                        continuation.resume()
-                    }
-                    // Callback changes and writes use the same FIFO as feed_data.
-                    // A write to this replacement callback proves all earlier output
-                    // was parsed. Swallow it here: it must never reach the remote PTY.
-                    // Keep ticking the app while waiting, or its bounded mailbox can
-                    // block the I/O thread that surface_free needs to join.
-                    ghostty_surface_set_write_callback(surface, { userdata, _, _ in
-                        guard let userdata else { return }
-                        Unmanaged<GhosttyRetirementFence>.fromOpaque(userdata).takeUnretainedValue().complete()
-                    }, Unmanaged.passRetained(fence).toOpaque())
-                    " ".withCString { ghostty_surface_text(surface, $0, 1) }
+                // Every process_output call must return before surface_free.
+                // The main actor stays free meanwhile, so app ticks keep draining
+                // the mailbox that output parsing can wait on.
+                let ref = GhosttySurfaceHandle(surface)
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    outputQueue.async { continuation.resume() }
                 }
+                eventLoop?.app = nil
+                ghostty_surface_free(ref.surface)
+                if let app { ghostty_app_free(app) }
             } else {
                 eventLoop?.app = nil
                 if let app { ghostty_app_free(app) }
@@ -1167,9 +1142,10 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
 
     /// Replayed history must not echo terminal query replies back to the host.
     private func replay(_ body: () -> Void) {
-        isReplayingBuffer = true
-        defer { isReplayingBuffer = false }
+        let gate = replayGate
+        outputQueue.async { gate.isReplaying = true }
         body()
+        outputQueue.async { gate.isReplaying = false }
     }
 
     private func feedData(_ data: Data) {
@@ -1177,22 +1153,16 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
     }
 
     private func feedBytes(_ bytes: UnsafeBufferPointer<UInt8>) {
-        guard let surface, let pointer = bytes.baseAddress, !bytes.isEmpty else { return }
-        ghostty_surface_feed_data(surface, pointer, bytes.count)
-        redrawSurface()
-    }
-
-    private func setupWriteCallback() {
-        guard let surface else { return }
-        let userdata = Unmanaged.passUnretained(self).toOpaque()
-        ghostty_surface_set_write_callback(surface, { userdata, data, length in
-            guard let userdata, let data, length > 0 else { return }
-            let view = Unmanaged<GhosttyTerminalView>.fromOpaque(userdata).takeUnretainedValue()
-            guard !view.isReplayingBuffer else { return }
-            let bytes = Data(bytes: data, count: length)
-            guard let input = String(data: bytes, encoding: .utf8), !input.isEmpty else { return }
-            DispatchQueue.main.async { view.onInput?(input) }
-        }, userdata)
+        guard let surface, bytes.baseAddress != nil, !bytes.isEmpty else { return }
+        let data = Data(buffer: bytes)
+        let ref = GhosttySurfaceHandle(surface)
+        outputQueue.async {
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
+                ghostty_surface_process_output(ref.surface, base, UInt(raw.count))
+            }
+            DispatchQueue.main.async { [weak self] in self?.redrawSurface() }
+        }
     }
 
     private func resizeSurface() {
@@ -1382,4 +1352,23 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
     @objc private func showKeyboard() {
         requestKeyboardFocus()
     }
+}
+
+/// Whether output the queue is parsing now is replayed history.
+private final class GhosttyReplayGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isReplaying: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return value }
+        set { lock.lock(); value = newValue; lock.unlock() }
+    }
+}
+
+/// A surface pointer handed to the output queue. Ghostty allows
+/// process_output off the main thread; the view frees the surface only after
+/// the queue drained.
+private struct GhosttySurfaceHandle: @unchecked Sendable {
+    let surface: ghostty_surface_t
+    init(_ surface: ghostty_surface_t) { self.surface = surface }
 }

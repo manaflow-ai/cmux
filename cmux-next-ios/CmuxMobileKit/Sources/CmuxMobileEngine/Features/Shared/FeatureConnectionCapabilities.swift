@@ -13,11 +13,3 @@ public protocol FeatureSavedConnectionEditing: AnyObject {
     ) async throws -> FeatureSavedConnectionEditResult
 }
 
-@MainActor
-public protocol FeatureLiveActivitySetup: AnyObject {
-    /// Only an explicit setup action may link the selected enabled bearer hosts.
-    /// The local preference must already be saved. Remote failures never undo it.
-    func setUpLiveActivityUpdates(
-        enabled: Bool, previousEnabled: Bool, environmentIDs: [String]
-    ) async throws
-}
