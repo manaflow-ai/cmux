@@ -185,6 +185,7 @@ function turnSummary(
     ...(body.continued ? { continued: true } : {}),
     error: typeof body.error === "string" ? body.error : undefined,
     ...(typeof body.errorCode === "string" && body.errorCode ? { errorCode: body.errorCode } : {}),
+    ...(typeof body.harness === "string" && body.harness ? { harness: body.harness } : {}),
     ...(body.checkpoint ? { checkpoint: body.checkpoint } : {}),
     ...(body.stopForced ? { stopForced: true as const } : {}),
   };

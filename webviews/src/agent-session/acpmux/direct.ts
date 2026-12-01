@@ -10116,6 +10116,10 @@ export class AcpmuxDirectClient {
         const parent =
           typeof msg.parentId === "string" ? this.sessions.find((s) => s.sessionId === msg.parentId) : undefined;
         const chat = parent ? sessionTitle(parent) : "";
+        const fromHarness =
+          (typeof msg.fromHarness === "string" && msg.fromHarness.trim()) ||
+          (typeof parent?.harness === "string" && parent.harness.trim()) ||
+          undefined;
         // A fork of a subagent (Fork with <model>… on its chips) names the subagent and its chat.
         const subagent = forkedSubagentName(msg);
         this.rows.set(`forked-from-${event.seq}`, {
@@ -10132,6 +10136,7 @@ export class AcpmuxDirectClient {
               : translate("notice.forkedFromGone"),
           // The chat's name links back (conversation/ForkedFromLine.tsx, #50086).
           ...(parent ? { forkedFrom: { parentId: parent.sessionId, chat } } : {}),
+          ...(fromHarness ? { forkFromHarness: fromHarness } : {}),
         });
         // An agent that couldn't fork the chat reads its transcript instead; one line says so
         // (acpmux `hub/fork.rs`).
@@ -10786,6 +10791,7 @@ export class AcpmuxDirectClient {
             // fail_unstarted_turn): the row still names it, as the paused queue's note does.
             error: msg.errorText ?? (status === "failed" && typeof msg.error === "string" ? msg.error : undefined),
             ...(typeof msg.errorCode === "string" && msg.errorCode ? { errorCode: msg.errorCode } : {}),
+            ...(typeof msg.harness === "string" && msg.harness.trim() ? { harness: msg.harness.trim() } : {}),
             ...(checkpoint ? { checkpoint } : {}),
             // acpmux ended a turn whose agent ignored Stop (`hub/cancel.rs`). It reads as any stop; only the
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").

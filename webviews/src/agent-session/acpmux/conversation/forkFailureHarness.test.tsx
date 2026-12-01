@@ -292,11 +292,41 @@ test("incremental reuse updates an earlier failure's version and harness when a 
   const first = turnViewFrom([user1, fail1], expanded, { now: 10_000 });
   const beforeRow = first.rows.find((row) => row.kind === "turnSummary")!;
 
-  const second = turnViewFrom([user1, fail1, failover], expanded, { now: 10_000, previous: first });
+  const second = turnViewFrom([user1, fail1, failover], expanded, { now: 10_000 }, first);
   const afterRow = second.rows.find((row) => row.kind === "turnSummary")!;
 
   expect(afterRow.version).not.toBe(beforeRow.version);
   const card = renderFooter(afterRow, codexActions());
   expect(card).toContain("Claude Code is rate limited or out of capacity.");
   expect(card).not.toContain("Codex");
+});
+
+test("loading an older failed turn before an already-rendered fork divider still attributes it to the parent harness", () => {
+  const forked: AcpmuxRow = {
+    id: "forked-from-4",
+    version: 1,
+    at: 4_000,
+    kind: "notice",
+    text: "Forked from another chat. Everything above is from that chat.",
+    forkFromHarness: "claude",
+  };
+  const nextUser: AcpmuxRow = { id: "user-5", version: 1, at: 5_000, kind: "user", text: "continue", turnId: "t2" };
+  const expanded = new Set<string>();
+  const initial = turnViewFrom([forked, nextUser], expanded, { now: 10_000 });
+
+  const oldUser: AcpmuxRow = { id: "user-1", version: 1, at: 1_000, kind: "user", text: "fix flash", turnId: "t1" };
+  const oldFail: AcpmuxRow = {
+    id: "summary-t1",
+    version: 1,
+    at: 2_000,
+    kind: "turnSummary",
+    status: "failed",
+    error: RATE_LIMIT,
+    turnId: "t1",
+  };
+  const paged = turnViewFrom([oldUser, oldFail, forked, nextUser], expanded, { now: 10_000 }, initial);
+  const failedRow = paged.rows.find((row) => row.kind === "turnSummary")!;
+  const card = renderFooter(failedRow, antigravityActions());
+  expect(card).toContain("Claude Code is rate limited or out of capacity.");
+  expect(card).not.toContain("Antigravity");
 });
