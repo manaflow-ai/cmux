@@ -555,6 +555,31 @@ pub fn add_session_cost(record: &mut Value) {
     }
 }
 
+/// [`add_session_cost`] by value, for `session_info(..).map(..)` callers.
+pub fn with_session_cost(mut record: Value) -> Value {
+    add_session_cost(&mut record);
+    record
+}
+
+/// The `info` text line for a record [`add_session_cost`] filled, `None` when collation is off.
+pub fn session_cost_line(record: &Value) -> Option<String> {
+    let c = record.get("collate")?;
+    let n = |k: &str| c.get(k).and_then(Value::as_u64).unwrap_or(0);
+    Some(format!(
+        "collate:   {} calls, {} ran, {} saved, wait {} ms, cpu {} ms",
+        n("requested"),
+        n("executed"),
+        n("saved"),
+        n("waitMs"),
+        n("cpuMs")
+    ))
+}
+
+/// [`session_cost_line`] as a suffix for the line before it: a newline and the line, or nothing.
+pub fn session_cost_suffix(record: &Value) -> String {
+    session_cost_line(record).map(|l| format!("\n{l}")).unwrap_or_default()
+}
+
 /// `acpmux collate stats --by-session [--session ID] [--since-s N] [--json]`.
 pub fn stats_by_session_main(
     since_s: Option<u64>,
