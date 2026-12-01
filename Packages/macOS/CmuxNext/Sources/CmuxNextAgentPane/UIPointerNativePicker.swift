@@ -1,8 +1,7 @@
 public import AppKit
 public import CmuxNextActions
+import CmuxNextCompat
 import CmuxNextDesign
-import ImageIO
-import UniformTypeIdentifiers
 
 /// Point at Element over cmux's native UI (ask-5077a4ec48): the element under the pointer, its containers, and the
 /// one outline that marks it. It holds nothing until the first move of a pick and `clear()` drops it all, so an idle
@@ -95,21 +94,15 @@ public final class UIPointerNativePicker {
         emptyAt = nil
     }
 
-    /// The window image cut to `rect` (window coordinates, bottom-left origin), as PNG.
-    public static func crop(_ image: CGImage, rect: NSRect, window: NSWindow) -> Data? {
+    /// The window image cut to `rect` (window coordinates, bottom-left origin), as PNG. The cut is taken here; the
+    /// PNG encode runs off the main thread (hang-watch 3cbda935f7: a main-thread PNG encode hung NIGHTLY 2.1 s).
+    public static func crop(_ image: CGImage, rect: NSRect, window: NSWindow) async -> Data? {
         let scale = Double(image.width) / max(Double(window.frame.width), 1)
         let cut = CGRect(x: rect.minX * scale, y: (window.frame.height - rect.maxY) * scale,
                          width: rect.width * scale, height: rect.height * scale).integral
             .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard !cut.isEmpty, let cropped = image.cropping(to: cut) else { return nil }
-        return png(cropped)
-    }
-
-    public static func png(_ image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
+        return await cropped.pngDataOffMain()
     }
 
     /// Outlines `elements[0]` in `window`, reusing the outline when it is already there.

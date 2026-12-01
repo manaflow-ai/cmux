@@ -313,6 +313,7 @@ dependencies = [
  "cmux-wallpaper",
  "libc",
  "plist",
+ "quick-xml",
  "serde",
  "serde_json",
  "sha2",
@@ -742,6 +743,7 @@ dependencies = [
  "memchr",
  "serde",
  "serde_json",
+ "smallvec",
  "unicode-general-category",
  "unicode-normalization",
 ]
@@ -802,6 +804,7 @@ dependencies = [
 name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "serde",
  "serde_json",
 ]

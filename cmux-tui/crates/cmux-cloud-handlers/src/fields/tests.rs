@@ -365,6 +365,24 @@ fn a_list_not_loaded_has_no_machines_but_keeps_creations() {
     assert_eq!(fields["account"], json!({"signed_in": true, "user": null}));
 }
 
+/// A record that exists is not a machine that runs: the row says when the provider reported it running, so a
+/// start's stages keep the two apart. A row with no such time (not running yet, paused) has no such key.
+#[test]
+fn a_listed_machine_says_when_the_provider_reported_it_running() {
+    let list: MachineList = serde_json::from_value(json!({
+        "loaded": true, "team": false, "signedIn": true,
+        "machines": [{"machineId": "vm-1", "title": "up", "status": "running", "createdAt": 1_790_000_000.0,
+                      "providerRunningSince": 1_790_000_097.7},
+                     {"machineId": "vm-2", "title": "booting", "status": "provisioning", "createdAt": 1_790_000_000.0}],
+    }))
+    .unwrap();
+    let fields = machine_list(&list);
+    assert_eq!(fields["machines"][0]["running_since_ms"], json!(1_790_000_097_700_u64));
+    assert_eq!(fields["machines"][1].get("running_since_ms"), None);
+    // It is that key's alone: when a machine was last used is read from what it was before.
+    assert_eq!(fields["machines"][0]["last_active_at"], Value::Null);
+}
+
 #[test]
 fn a_loaded_list_names_each_machine_its_target_and_owner() {
     let list: MachineList = serde_json::from_value(json!({
@@ -492,4 +510,15 @@ fn a_listed_machine_says_whether_the_apps_link_to_it_holds() {
     assert_eq!(fields["machines"][0]["linked"], json!(true));
     assert_eq!(fields["machines"][1]["linked"], json!(false));
     assert!(fields["machines"][2].get("linked").is_none());
+}
+
+#[test]
+fn a_shape_answer_says_its_vcpus_and_any_floor_it_was_raised_to() {
+    let asked = |size: &str| NewMachine { size: Some(size.into()), ..NewMachine::default() };
+    let made = new_machine(&asked("6x12"), None);
+    assert_eq!((made["cpu"].clone(), made["memory_mb"].clone()), (json!(6), json!(12_288)));
+    assert!(!made.contains_key("size_note"), "made as asked: no note");
+    let floor = new_machine(&asked("1x2"), None);
+    assert_eq!(floor["cpu"], json!(2));
+    assert!(floor["size_note"].as_str().unwrap().starts_with("made 2 vCPU, 4 GiB"));
 }

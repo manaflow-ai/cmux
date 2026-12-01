@@ -51,6 +51,29 @@ pub struct Flat {
     pub inner: Facts,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Slot {
+    Pinned,
+    Machine(String),
+    Folder(Slot, String),
+    NeedsYou(Tier),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    NeedsYou,
+    CiFailing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fold {
+    pub slot: Slot,
+    pub group: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     pub struct NotRead { pub a: u8 }
@@ -96,6 +119,14 @@ class EmitterTests(unittest.TestCase):
         self.assertIn('tabIds = "ids"', out)
         self.assertIn("/// The tab's kind, with a comma, in its doc.", out)
 
+    def test_a_name_with_no_namespace_is_a_file_scope_type(self) -> None:
+        out = self.render({"close::Facts": {"swift": "RustFacts", "access": "internal"}})
+        self.assertNotIn("extension", out)
+        self.assertIn("\nnonisolated struct RustFacts: Codable, Equatable, Sendable {\n", out)
+        self.assertIn("\n    var tabKind: String = \"\"\n", out)
+        with self.assertRaises(BindingError):
+            self.render({"close::Facts": {"swift": "Rules."}})
+
     def test_hand_overrides_rename_and_retype_fields(self) -> None:
         out = self.render({"close::Facts": {
             "swift": "Rules.Facts", "init": "kind, url = nil",
@@ -126,6 +157,37 @@ class EmitterTests(unittest.TestCase):
         for key in ("close::Wrapped", "close::Flat"):
             with self.subTest(key), self.assertRaises(BindingError):
                 self.render({key: {"swift": f"Rules.{key.split('::')[1]}"}})
+
+
+class CodableTests(unittest.TestCase):
+    def render(self, codable: dict) -> str:
+        from codegen.swift_ffi.codable import CodableEmitter
+        with tempfile.TemporaryDirectory() as tmp:
+            items = crate(Path(tmp))
+        bindings = {"types": {}, "codable": codable, "string_ids": ["GroupID", "MachineID"]}
+        return "\n".join(CodableEmitter(items, bindings, Emitter(items, bindings).swift_type).render())
+
+    def test_an_externally_tagged_enum_reads_units_newtypes_and_tuples(self) -> None:
+        out = self.render({
+            "close::Slot": {"swift": "SlotID", "payloads": {"Machine": ["MachineID"]}},
+            "close::Tier": {"swift": "TierKind"},
+            "close::Fold": {"swift": "FoldID", "fields": {"group": "GroupID?"}},
+        })
+        self.assertIn("nonisolated extension SlotID: Codable {", out)
+        self.assertIn('case "pinned": self = .pinned', out)
+        self.assertIn("case machine, folder, needsYou = \"needs_you\"", out)
+        self.assertIn("self = try .machine(MachineID(container.decode(String.self, forKey: .machine)))", out)
+        self.assertIn("self = try .folder(values.decode(SlotID.self), values.decode(String.self))", out)
+        self.assertIn("self = try .needsYou(container.decode(TierKind.self, forKey: .needsYou))", out)
+        self.assertIn("try container.encode(value0.rawValue, forKey: .machine)", out)
+        self.assertIn('case "ci_failing": self = .ciFailing', out)
+        self.assertIn("group: container.decodeIfPresent(String.self, forKey: .group).map(GroupID.init)", out)
+        self.assertIn("try container.encodeIfPresent(group?.rawValue, forKey: .group)", out)
+
+    def test_shapes_it_cannot_express_fail_closed(self) -> None:
+        for key in ("close::Warning", "close::Wrapped", "close::Flat", "close::Missing"):
+            with self.subTest(key), self.assertRaises(BindingError):
+                self.render({key: {"swift": "X"}})
 
 
 class GenerateTests(unittest.TestCase):
@@ -170,6 +232,18 @@ class MethodTests(unittest.TestCase):
                       "        struct Reply: Decodable { var index: Int? }\n", text)
         self.assertIn("-> SpaceDelete {", text)
         self.assertIn("as: SpaceDelete.self) ?? .runs", text)
+
+    def test_a_bare_value_arm_takes_typed_args_and_a_facts_type(self) -> None:
+        text = self.rendered()
+        self.assertIn("public func bulkClose(_ id: String) -> BulkClose? {\n"
+                      "        struct Request: Encodable { var id: String }\n", text)
+        self.assertIn('    public func closePrompt(_ facts: CloseFacts) -> ClosePrompt? {\n'
+                      '        struct Reply: Decodable { var prompt: ClosePrompt? }\n'
+                      '        return call("window_workspace_close_prompt", facts, as: Reply.self)?.prompt\n', text)
+        bindings = generate.load_bindings(generate.HERE / "window_rules.json")
+        bindings["methods"] = {"bulkClose": {"op": "window_workspace_bulk_close", "args": "_ id", "reply": "BulkClose"}}
+        with self.assertRaises(BindingError):
+            generate.render(bindings, REPO)
 
     def test_an_unknown_op_or_field_fails(self) -> None:
         bindings = generate.load_bindings(generate.HERE / "window_rules.json")
