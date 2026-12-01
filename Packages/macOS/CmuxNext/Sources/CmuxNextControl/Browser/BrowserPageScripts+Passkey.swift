@@ -19,7 +19,7 @@ extension BrowserPageScripts {
         const NAME = /pass\\s?-?keys?|security\\s?keys?|touch\\s?id|face\\s?id|windows\\s?hello|webauthn|fido2?|biometric/i;
         const SIGN_IN = /(sign|log)\\s?(in|on)\\s+(with|using)\\s+(a\\s+|your\\s+)?(pass\\s?-?key|security\\s?key|touch\\s?id|face\\s?id)|(use|continue\\s+with|try)\\s+(a\\s+|your\\s+)?(pass\\s?-?key|security\\s?key|touch\\s?id|face\\s?id)|^\\s*(pass\\s?-?key|security\\s?key)\\s*$/i;
         const SKIP = /learn|what\\s+(is|are)|help|about|manage|remove|delete|forgot|lost|settings|privacy|terms/i;
-        const CONTROLS = 'button, a[href], [role="button"], [role="link"], [role="menuitem"], input[type="button"], input[type="submit"], input[type="image"], summary';
+        const CONTROLS = 'button, a:is([href]), [role="button"], [role="link"], [role="menuitem"], input:is([type="button"], [type="submit"], [type="image"]), summary';
         const all = [];
         const walk = (root, depth) => { if (depth > 8) return; let found = []; try { found = root.querySelectorAll('*'); } catch (_) { return; }
           for (const n of found) { all.push(n); if (n.shadowRoot) walk(n.shadowRoot, depth + 1);
