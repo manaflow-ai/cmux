@@ -52,6 +52,8 @@ serde.workspace = true
 serde_json.workspace = true
 # Hand-off ids (`cloud/handoff.rs`), named as the Cloud API names them.
 sha2.workspace = true
+# The updater's smaller files (`updater/smaller.rs`): `<url>.zst` and `zstd --patch-from` patches.
+zstd.workspace = true
 ring.workspace = true
 # gh's hosts.yml, read for the own-login check (`github_cli::parse_gh_hosts`).
 yaml-rust = "0.4.5"

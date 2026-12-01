@@ -1339,7 +1339,7 @@ pub(super) fn stage_with(
     for (bin, name) in need {
         let file = dir.join(format!("{}-{name}", bin.sha256));
         let _ = fs::remove_file(&file);
-        download(bin, &file).map_err(|e| format!("downloading {}: {e}", bin.url))?;
+        super::smaller::download(paths, plan, bin, name, &file, &mut download)?;
         let size = fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
         if size != bin.size {
             let _ = fs::remove_file(&file);
