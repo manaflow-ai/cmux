@@ -204,6 +204,8 @@ const DROPPED_RESPONSE_HEADERS = new Set([
   "content-encoding",
   "transfer-encoding",
   "connection",
+  // The body is re-streamed; a stale length would cut it or hang the client.
+  "content-length",
   // The remote's session cookie must never land on this engine's origin.
   "set-cookie",
   "clear-site-data",
@@ -284,7 +286,9 @@ const proxyHttp = Effect.fn("SshRemotesProxy.http")(function* (
     if (DROPPED_RESPONSE_HEADERS.has(name) || value === undefined) continue;
     responseHeaders[name] = value;
   }
-  responseHeaders["cache-control"] ??= "no-store";
+  // This engine's compression middleware must not re-encode a streamed proxy body.
+  responseHeaders["cache-control"] =
+    `${responseHeaders["cache-control"] ?? "no-store"}, no-transform`;
   return HttpServerResponse.stream(response.stream, {
     status: response.status,
     headers: responseHeaders,
