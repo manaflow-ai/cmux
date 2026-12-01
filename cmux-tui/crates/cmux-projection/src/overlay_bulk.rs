@@ -117,6 +117,14 @@ impl Overlay {
         report
     }
 
+    /// Whether the bulk copy stopped because the Mac was away and nothing has resumed it yet:
+    /// true once per stop ([`crate::sync_status::Progress::resume_after_away`]). The caller then
+    /// runs [`Overlay::bulk_copy`] again; it skips what is already local.
+    #[must_use]
+    pub fn bulk_resume_after_away(&self) -> bool {
+        self.sync.bulk.resume_after_away()
+    }
+
     fn bulk_to_disk(&self, options: &BulkOptions) -> bool {
         options.to_disk && self.content.is_some()
     }
