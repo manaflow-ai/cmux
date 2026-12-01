@@ -15,7 +15,7 @@ extension AgentPaneCloudStart {
         if case .passed(let bytes?, _) = preflight {
             preflight = .passed(bytes: bytes, size: CloudChatSize.planned(bytes: bytes, planMax: planMax))
         }
-        sized.size = try preflight.size(folder: CloudMoveCLI.shownFolder(local))
+        sized.size = atLeastRequested(try preflight.size(folder: CloudMoveCLI.shownFolder(local)))
         if case .passed(let bytes, _) = preflight { sized.folderBytes = bytes }
         return sized
     }
@@ -37,7 +37,7 @@ extension AgentPaneCloudStart {
             throw CloudMoveCLI.StartChatPreflightRefusal(message: "\(repository) is too big for a Cloud machine", folder: repository,
                                                          bytes: sized.folderBytes.map(Double.init))
         }
-        sized.size = size
+        sized.size = atLeastRequested(size)
         return sized
     }
 
@@ -122,6 +122,21 @@ extension AgentPaneCloudMachines {
         return plan
     }
 
+    /// The kept `active` plan of `account`, with no read: nil when none is kept (not read yet, `none`, `unknown`, forgotten).
+    public func kept(account: [String?]?) -> AgentPaneCloudMachines.Plan? {
+        guard let account, let kept, kept.account == account else { return nil }
+        return kept.plan
+    }
+
+    /// `inventory` carrying the kept `active` plan of `account` when it names none: a cold start's kept list answers
+    /// at once, with no plan read to wait for, and still opens the AutoCloud gate (Runs On) when a plan was read before.
+    public func carrying(_ inventory: AgentPaneCloudMachines.Inventory, account: [String?]?) -> AgentPaneCloudMachines.Inventory {
+        guard inventory.plan == .unknown, let plan = kept(account: account) else { return inventory }
+        var inventory = inventory
+        inventory.plan = plan
+        return inventory
+    }
+
     /// Drops the kept read: the next ``read(account:age:now:_:)`` asks the server (a Subscribe, which may change the
     /// plan, or a page that needs the plan as it is now: `cloudMachine.list {fresh: true}`).
     public func forget() {
@@ -132,8 +147,8 @@ extension AgentPaneCloudMachines {
 
 /// The start card's plan refusal (webviews CloudStartView.tsx).
 extension AgentPaneCloudMachines.Plan {
-    /// The plans the pricing card offers a team with no plan: cmux NEXT's own.
-    public nonisolated static let offered = ["next_pro", "next_max"]
+    /// The plans the pricing card offers a team with no plan: cmux NEXT's own, smallest first.
+    public nonisolated static let offered = ["next_plus", "next_pro", "next_max"]
     /// The plans the cards may name and Subscribe opens: ``offered``, and the classic ones a server may still name
     /// (``CloudSizeLocked/plans``).
     public nonisolated static let subscribable = CloudSizeLocked.plans
