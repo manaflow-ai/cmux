@@ -18,7 +18,8 @@ import type { Rendered } from "./testing";
 const restore = installDom();
 afterAll(() => restore());
 const { act } = await import("react");
-const { changeValue, click, ops, renderPage, run, settle } = await import("./testing");
+const { changeValue, click, ops, renderCard, run, settle } = await import("./testing");
+const { Backdrops } = await import("./components/HostCards");
 
 const SONOMA = "system:/System/Library/Desktop Pictures/Sonoma.madesktop";
 const HARBOR = "file:/Users/me/Pictures/Harbor.png";
@@ -30,7 +31,7 @@ afterEach(() => {
 });
 
 async function card(values: Record<string, unknown> = { "appearance.background": "friedrich-forest-moonlight" }) {
-  page = await renderPage({ path: "/settings/appearance", mock: { values } });
+  page = await renderCard(<Backdrops />, { mock: { values } });
   await act(async () =>
     page!.provider.setHost({
       ...page!.provider.host,
