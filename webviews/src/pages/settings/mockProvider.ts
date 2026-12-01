@@ -360,6 +360,9 @@ export class MockSettingsProvider {
   private connected: boolean;
   private museumArt: MuseumArtResult[];
   readonly workspaceBackgrounds = new Map<string, WorkspaceBackground>();
+  /** Whether the person approves this Mac's Delete Account dialog (tests); and whether the account was deleted. */
+  accountDeleteApproves = true;
+  accountDeleted = false;
   /** Holds `cmux.settings.host.lists` until it settles: a test's host that answers after the values. */
   holdHost: Promise<void> | null = null;
 
@@ -886,6 +889,15 @@ export class MockSettingsProvider {
       "cmux.settings.archived.run": (params) => this.runArchived(params as ArchivedRun),
       "cmux.settings.customize.library": (params) => this.runLibrary(params as LibraryRun),
       "cmux.settings.looks": (params) => this.runLooks(params as LooksRun),
+      "cmux.settings.account.delete": (params) => {
+        // The app's own check: only the typed word, then its dialog (the mock answers it with `accountDeleteApproves`).
+        if ((params as { confirmation?: string }).confirmation !== "DELETE") {
+          throw new ProtocolError("cmux.account.delete.unconfirmed", "type DELETE to confirm");
+        }
+        if (!this.accountDeleteApproves) throw new ProtocolError("cmux.page.cancelled", "cancelled");
+        this.accountDeleted = true;
+        return { deleted: true };
+      },
       "cmux.settings.customize.checklist": (params) => ({
         checklist: mockChecklist(this.values, (params as { has?: ChecklistFact[] }).has ?? []),
       }),
@@ -1324,6 +1336,7 @@ export class MockSettingsProvider {
       "cmux.settings.shares.list",
       "cmux.settings.customize.library",
       "cmux.settings.looks",
+      "cmux.settings.account.delete",
       "cmux.settings.customize.checklist",
       "cmux.settings.shares.revoke",
       "cmux.settings.archived.list",

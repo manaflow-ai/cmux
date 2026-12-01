@@ -1272,6 +1272,13 @@ export class SettingsStore {
     return { library: answer.library ?? null, refusal };
   }
 
+  /** Settings > Accounts > Delete Account: the app's dialog, then the deletion and sign-out. The reply's
+   * `message` is the refusal in the person's words (`cmux.page.cancelled` when they said no on the dialog). */
+  async deleteAccount(confirmation: string): Promise<Reply<{ deleted: boolean }> & { message: string }> {
+    const reply = await this.request("cmux.settings.account.delete", { confirmation });
+    return { ...reply, message: reply.ok ? "" : userMessage(reply.error, SETTINGS_SENTENCES) };
+  }
+
   /** Settings > Appearance > Looks: one `cmux setup` verb. Answers its JSON, the consent card an
    * install without `yes` answers, or the CLI's refusal in its own words; null when the host has no
    * Looks part or no CLI (a call it could not run), so the card draws nothing. */
