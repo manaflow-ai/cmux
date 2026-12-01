@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# cmux NEXT Cloud plans in Stripe: one Product per plan, with a monthly Price and a
-# yearly one at 20% off (the yearly Price is sold only where STRIPE_PRICE_NEXT_*_YEARLY names it)
+# cmux NEXT Cloud plans in Stripe: one Product and one monthly Price per plan
 # (manaflow-ai/cmux#46966). The numbers match NEXT_PLAN_OFFERS in
 # web/services/billing/nextPlans.ts and cmux-platform's PAID_PLAN_LIMITS, which
 # enforce them.
@@ -14,7 +13,7 @@
 # no live Product or Price changes without an explicit OK. Price amounts are
 # immutable in Stripe: a Price whose lookup key exists with another amount is
 # reported and left alone, never edited. At the end it prints the
-# STRIPE_PRICE_NEXT_*_MONTHLY and STRIPE_PRICE_NEXT_*_YEARLY values checkout reads.
+# STRIPE_PRICE_NEXT_*_MONTHLY values checkout reads.
 set -euo pipefail
 
 MODE="${1:-}"
@@ -37,17 +36,6 @@ PLANS=(
   "next_max|cmux NEXT Max|20000|cmux-next-max-monthly-200|Up to 64 Cloud machines running at once, each up to 32 vCPU and 128 GB RAM with a 256 GB disk. 900,000 machine minutes included each month."
 )
 
-# plan id | yearly cents (12 months at 20% off: NEXT_*_PRICING_USD.year in web/services/billing/plans.ts) | lookup key
-YEARLY=(
-  "next_plus|19200|cmux-next-plus-yearly-192"
-  "next_pro|48000|cmux-next-pro-yearly-480"
-  "next_max|192000|cmux-next-max-yearly-1920"
-)
-
-if [[ "${CMUX_NEXT_PLANS_PRINT_YEARLY:-}" == "1" ]]; then
-  printf '%s\n' "${YEARLY[@]}"
-  exit 0
-fi
 if [[ "${CMUX_NEXT_PLANS_PRINT:-}" == "1" ]]; then
   printf '%s\n' "${PLANS[@]}"
   exit 0
@@ -76,7 +64,6 @@ create() { local p="$1" key="$2"; shift 2; post "$p" --header "Idempotency-Key: 
 say() { echo "[$MODE$([[ $APPLY == 1 ]] || echo ' dry run')] $*" >&2; }
 
 ENV_LINES=()
-PRODUCTS=()
 for row in "${PLANS[@]}"; do
   IFS='|' read -r plan name cents lookup description <<<"$row"
 
@@ -125,36 +112,6 @@ for row in "${PLANS[@]}"; do
     [[ $APPLY == 1 ]] && post "/products/${product}" --data-urlencode "name=${name}" --data-urlencode "description=${description}" >/dev/null
   fi
   var="STRIPE_PRICE_$(tr '[:lower:]' '[:upper:]' <<<"$plan")_MONTHLY"
-  ENV_LINES+=("${var}=${price:-<created on --apply>}")
-  PRODUCTS+=("${product:-}")
-done
-
-# The yearly Prices, on the same Products. Checkout takes only an active USD Price billed every year at this amount
-# whose Product is the plan's; anything else under the lookup key is reported and left alone.
-for i in "${!YEARLY[@]}"; do
-  IFS='|' read -r plan cents lookup <<<"${YEARLY[$i]}"
-  product="${PRODUCTS[$i]}"
-  IFS='|' read -r _ name _ <<<"${PLANS[$i]}"
-  prices="$(get /prices --data-urlencode "lookup_keys[]=${lookup}" --data-urlencode "expand[]=data.product" --data-urlencode "limit=1")"
-  price="$(jq -r '.data[0].id // empty' <<<"$prices")"
-  if [[ -n "$price" ]]; then
-    shape="$(jq -r '.data[0] | [.unit_amount, .active, .currency, .recurring.interval // "none", .recurring.interval_count // 0, (.product.deleted // false), (.product.metadata.app // "-"), (.product.metadata.plan // "-")] | map(tostring) | join(" ")' <<<"$prices")"
-    want="${cents} true usd year 1 false cmux ${plan}"
-    if [[ "$shape" != "$want" ]]; then
-      echo "Price ${price} (${lookup}) is [amount active currency interval count deleted app plan] ${shape}, expected ${want}; left alone." >&2
-      exit 1
-    fi
-    say "price ${price} (${lookup}, ${cents} cents a year) is current"
-  else
-    say "create price ${lookup}: ${cents} cents USD a year on ${product:-the new product}"
-    if [[ $APPLY == 1 ]]; then
-      price="$(create /prices "price-${lookup}" --data-urlencode "product=${product}" --data-urlencode "currency=usd" \
-        --data-urlencode "unit_amount=${cents}" --data-urlencode "recurring[interval]=year" \
-        --data-urlencode "lookup_key=${lookup}" --data-urlencode "nickname=${name} Yearly" \
-        --data-urlencode "metadata[app]=cmux" --data-urlencode "metadata[plan]=${plan}" | jq -er .id)"
-    fi
-  fi
-  var="STRIPE_PRICE_$(tr '[:lower:]' '[:upper:]' <<<"$plan")_YEARLY"
   ENV_LINES+=("${var}=${price:-<created on --apply>}")
 done
 

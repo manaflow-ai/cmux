@@ -466,13 +466,9 @@ async function stripeNextPlanCheckout(
   callbackScheme: string,
   attribution: CheckoutAttribution,
 ): Promise<NextResponse> {
-  // Yearly only when asked for and its Price is configured (unavailableIntervalResponse refused it otherwise).
-  const interval: BillingInterval =
-    request.nextUrl.searchParams.get("interval") === "year" && nextPlanPriceId(plan, process.env, "year")
-      ? "year"
-      : CHECKOUT_BILLING_INTERVAL;
+  const interval = CHECKOUT_BILLING_INTERVAL;
   // A cmux NEXT plan without its Price id configured is not for sale yet.
-  if (!nextPlanPriceId(plan, process.env, interval)) return nextPlanUnavailableRedirect(request);
+  if (!nextPlanPriceId(plan)) return nextPlanUnavailableRedirect(request);
   try {
     const user = await stackServerApp.getUser({ or: "return-null" });
     if (!user || user.isAnonymous) return checkoutSignInRedirect(request);
@@ -501,7 +497,7 @@ async function stripeNextPlanCheckout(
       return NextResponse.redirect(portalURL);
     }
 
-    const price = await resolveNextPlanPrice(plan, interval);
+    const price = await resolveNextPlanPrice(plan);
     const stripeBillingStatus = await stripeBillingStatusForUser(stackUserId);
     const successUrl =
       `${requestOrigin(request)}/api/billing/complete` +
@@ -911,8 +907,6 @@ function unavailableIntervalResponse(
   const raw = request.nextUrl.searchParams.get("interval");
   if (raw === null || raw === CHECKOUT_BILLING_INTERVAL) return null;
   if (raw === "year" && (plan === "pro" || plan === "max")) return null;
-  // A cmux NEXT plan sells yearly where its yearly Price is configured (nextPlans.ts NEXT_PLAN_YEARLY_PRICE_ENV).
-  if (raw === "year" && plan !== null && isNextPlanId(plan) && nextPlanPriceId(plan, process.env, "year")) return null;
   const error = raw === "year" ? "annual_unavailable" : "invalid_plan";
   return NextResponse.redirect(new URL(`/pricing?billing=${error}`, requestOrigin(request)));
 }

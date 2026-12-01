@@ -12,14 +12,14 @@ import {
   type BillingInterval,
 } from "./plans";
 import { assertPriceMatchesPlan, type PlanPrice } from "./priceGuard";
-import { nextPlanPriceEnv, nextPlanPriceId, type NextPlanId } from "./nextPlans";
+import { NEXT_PLAN_PRICE_ENV, nextPlanPriceId, type NextPlanId } from "./nextPlans";
 
 /** The advertised monthly price of each cmux NEXT plan, which its Stripe Price must match. */
 const NEXT_PLAN_PRICING_USD = {
   next_plus: NEXT_PLUS_PRICING_USD,
   next_pro: NEXT_PRO_PRICING_USD,
   next_max: NEXT_MAX_PRICING_USD,
-} as const satisfies Record<NextPlanId, { readonly month: PlanPrice; readonly year: PlanPrice }>;
+} as const satisfies Record<NextPlanId, { readonly month: PlanPrice }>;
 
 export type { BillingInterval, ProBillingInterval } from "./plans";
 
@@ -28,12 +28,12 @@ const resolvedProPriceIds = new Map<BillingInterval, string>();
 const resolvedTeamPriceIds = new Map<BillingInterval, string>();
 const resolvedMaxPriceIds = new Map<BillingInterval, string>();
 const resolvedGoPriceIds = new Map<BillingInterval, string>();
-const resolvedNextPriceIds = new Map<string, string>();
+const resolvedNextPriceIds = new Map<NextPlanId, string>();
 
 /** A cmux NEXT plan whose Price id env var is unset: it is not for sale. */
 export class NextPlanUnavailableError extends Error {
-  constructor(readonly plan: NextPlanId, readonly interval: BillingInterval = "month") {
-    super(`cmux NEXT plan ${plan} is not for sale ${interval}ly: ${nextPlanPriceEnv(plan, interval)} is unset`);
+  constructor(readonly plan: NextPlanId) {
+    super(`cmux NEXT plan ${plan} is not for sale: ${NEXT_PLAN_PRICE_ENV[plan]} is unset`);
     this.name = "NextPlanUnavailableError";
   }
 }
@@ -136,16 +136,15 @@ export async function resolveTeamPrice(interval: BillingInterval): Promise<strin
  * the Price is verified against the advertised monthly amount and the
  * product's `app: cmux` / `plan: next_plus|next_pro|next_max` metadata on first use.
  */
-export async function resolveNextPlanPrice(plan: NextPlanId, interval: BillingInterval = "month"): Promise<string> {
-  const overridden = nextPlanPriceId(plan, process.env, interval);
-  if (!overridden) throw new NextPlanUnavailableError(plan, interval);
-  const cacheKey = `${plan}:${interval}`;
-  const cached = resolvedNextPriceIds.get(cacheKey);
+export async function resolveNextPlanPrice(plan: NextPlanId): Promise<string> {
+  const overridden = nextPlanPriceId(plan);
+  if (!overridden) throw new NextPlanUnavailableError(plan);
+  const cached = resolvedNextPriceIds.get(plan);
   if (cached === overridden) return cached;
   const pricing = NEXT_PLAN_PRICING_USD[plan];
   const price = await stripe().prices.retrieve(overridden, { expand: ["product"] });
-  assertPriceMatchesPlan(price, pricing[interval], interval, nextPlanPriceEnv(plan, interval), plan);
-  resolvedNextPriceIds.set(cacheKey, price.id);
+  assertPriceMatchesPlan(price, pricing.month, "month", NEXT_PLAN_PRICE_ENV[plan], plan);
+  resolvedNextPriceIds.set(plan, price.id);
   return price.id;
 }
 
