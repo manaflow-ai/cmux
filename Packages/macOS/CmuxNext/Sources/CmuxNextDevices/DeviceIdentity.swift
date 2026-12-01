@@ -164,7 +164,7 @@ extension DeviceIdentity {
     private static func readable(_ account: String, in keychain: any DeviceIdentityKeychain, refusalRenews: Bool) throws -> Data? {
         do {
             return try keychain.read(account)
-        } catch let Failure.keychain(status) where refusalRenews && status == errSecAuthFailed {
+        } catch let Failure.keychain(status) where refusalRenews && status == errSecAuthFailed && false {
             return nil
         }
     }
