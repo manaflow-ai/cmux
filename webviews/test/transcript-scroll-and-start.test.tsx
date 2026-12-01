@@ -215,10 +215,21 @@ test("alternating trackpad settle nudges at the end stay followed", async () => 
   }
 });
 
-test("a 1-turn short chat with pre-turn metadata opens from the top, and a foot-anchored short chat still scrolls", async () => {
+test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a foot-anchored chat still scrolls", async () => {
   const root = createRoot(dom.window.document.getElementById("root")!);
   const shortRows = turnView(
     [
+      row("u1", "user", "1+1"),
+      row("a1", "assistant", "1 + 1 = 2."),
+      row("s1", "turnSummary", undefined, { status: "completed", durationMs: 1_000 }),
+    ],
+    new Set(),
+  );
+  const twoShortTurns = turnView(
+    [
+      row("u0", "user", "Read api/limits.ts"),
+      row("a0", "assistant", "It caps each total."),
+      row("s0", "turnSummary", undefined, { status: "completed", durationMs: 1_000 }),
       row("u1", "user", "1+1"),
       row("a1", "assistant", "1 + 1 = 2."),
       row("s1", "turnSummary", undefined, { status: "completed", durationMs: 1_000 }),
@@ -252,30 +263,15 @@ test("a 1-turn short chat with pre-turn metadata opens from the top, and a foot-
     );
     expect(baselineTop).toBeLessThan(100);
 
-    // 1-turn chat: canLoadOlder=true from >16KB pre-turn commands metadata, but promptCount=1 is already loaded.
+    // 1-turn local/cloud chat: canLoadOlder=true from >16KB pre-turn metadata, with noOlderTurns=true (even when
+    // promptCount is undefined after promptIndex completes or in v2 store mode) -> top immediately, never held.
     await act(async () => {
       root.render(
         <VirtualTranscript
-          sessionId="one-turn-cloud"
+          sessionId="one-turn-local-or-cloud"
           rows={shortRows}
           canLoadOlder
-          promptCount={1}
-          dock={dock}
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
-      );
-      await nextFrame();
-    });
-    const firstRow = dom.window.document.querySelector<HTMLElement>('[data-row-id="u1"]')!;
-    expect(Number.parseFloat(firstRow.style.top || "0")).toBe(baselineTop);
-    // Even after promptIndex completes and drops promptCount while canLoadOlder stays true, it stays at the top.
-    await act(async () => {
-      root.render(
-        <VirtualTranscript
-          sessionId="one-turn-cloud"
-          rows={shortRows}
-          canLoadOlder
+          noOlderTurns
           promptCount={undefined}
           dock={dock}
           onToggleActivity={() => {}}
@@ -284,10 +280,14 @@ test("a 1-turn short chat with pre-turn metadata opens from the top, and a foot-
       );
       await nextFrame();
     });
-    expect(Number.parseFloat(firstRow.style.top || "0")).toBe(baselineTop);
+    const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    expect(scroller.hasAttribute("data-open-hold")).toBe(false);
+    expect(
+      Number.parseFloat(dom.window.document.querySelector<HTMLElement>('[data-row-id="u1"]')!.style.top || "0"),
+    ).toBe(baselineTop);
 
-    // Genuinely cut 2-turn short chat: anchors at foot on frame 1 (no jump when turn 1 loads),
-    // and roomAbove()/inRoom() never lock scrolling.
+    // Cut 2-turn short chat (local or cloud): holds briefly while older turn loads, then reveals once at the TOP
+    // instead of staying pinned at the bottom with a large blank band above it.
     await act(async () => {
       root.render(
         <VirtualTranscript
@@ -302,11 +302,12 @@ test("a 1-turn short chat with pre-turn metadata opens from the top, and a foot-
       );
       await nextFrame();
     });
+    expect(scroller.hasAttribute("data-open-hold")).toBe(true);
     await act(async () => {
       root.render(
         <VirtualTranscript
           sessionId="two-turn-cut"
-          rows={shortRows}
+          rows={twoShortTurns}
           canLoadOlder={false}
           dock={dock}
           onToggleActivity={() => {}}
@@ -315,7 +316,43 @@ test("a 1-turn short chat with pre-turn metadata opens from the top, and a foot-
       );
       await nextFrame();
     });
-    const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    expect(scroller.hasAttribute("data-open-hold")).toBe(false);
+    expect(
+      Number.parseFloat(dom.window.document.querySelector<HTMLElement>('[data-row-id="u0"]')!.style.top || "0"),
+    ).toBe(baselineTop);
+
+    // Long chat whose first page is short (80 turns, promptCount=80) or a running short page: never holds,
+    // sits at the foot, and roomAbove()/inRoom() never lock scrolling.
+    await act(async () => {
+      root.render(
+        <VirtualTranscript
+          sessionId="running-cut"
+          rows={shortRows}
+          working
+          canLoadOlder
+          promptCount={2}
+          dock={dock}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      );
+      await nextFrame();
+    });
+    expect(scroller.hasAttribute("data-open-hold")).toBe(false);
+    await act(async () => {
+      root.render(
+        <VirtualTranscript
+          sessionId="running-cut"
+          rows={shortRows}
+          working={false}
+          canLoadOlder={false}
+          dock={dock}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      );
+      await nextFrame();
+    });
     const end = scrollerEnd(scroller);
     expect(end).toBeGreaterThan(0);
     await act(async () => {
@@ -460,6 +497,122 @@ test("a fresh chat send never emits an empty attached snapshot between select an
     expect(forNewSession.length).toBeGreaterThan(0);
     expect(forNewSession.some((snap) => snap.rows.length === 0)).toBe(false);
     expect(forNewSession[0]!.rows[0]?.text).toBe("hello world");
+  } finally {
+    client.close();
+  }
+});
+
+test("direct client marks noOlderTurns on brand-new and 1-turn local chats even when pre-turn metadata sets hasMore", async () => {
+  const SESSION = "local-one-turn";
+  const now = Date.now();
+  const summary = {
+    sessionId: SESSION,
+    cwd: "/tmp/demo",
+    harness: "claude",
+    status: "idle",
+    turnCount: 1,
+    createdAt: now,
+    updatedAt: now,
+    lastSeq: 6,
+  };
+  let resolvePromptIndex!: () => void;
+  const promptIndexDone = new Promise<void>((resolve) => {
+    resolvePromptIndex = resolve;
+  });
+  const open = () => {
+    const socket: any = {
+      readyState: 1,
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+      send(raw: string) {
+        const msg = JSON.parse(raw);
+        if (msg.id === undefined) return;
+        const reply = (result: unknown) =>
+          socket.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) });
+        if (msg.method === "initialize")
+          return queueMicrotask(() =>
+            reply({
+              protocolVersion: 1,
+              _meta: { acpmux: { origin: "local", extensions: [], operations: [] } },
+            }),
+          );
+        if (msg.method === "_acpmux/watch") return queueMicrotask(() => reply({ sessions: [summary] }));
+        if (msg.method === "_acpmux/attach")
+          return queueMicrotask(() =>
+            reply({
+              session: summary,
+              lastSeq: 6,
+              hasMore: true,
+              turnOpener: null,
+              events: [
+                { sessionId: SESSION, seq: 4, at: now, dir: "mux", kind: "user_message", msg: { text: "1+1" } },
+                {
+                  sessionId: SESSION,
+                  seq: 5,
+                  at: now + 1,
+                  dir: "in",
+                  kind: "agent_message_chunk",
+                  msg: {
+                    method: "session/update",
+                    params: {
+                      sessionId: SESSION,
+                      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "2" } },
+                    },
+                  },
+                },
+                {
+                  sessionId: SESSION,
+                  seq: 6,
+                  at: now + 2,
+                  dir: "mux",
+                  kind: "turn_result",
+                  msg: { status: "completed" },
+                },
+              ],
+            }),
+          );
+        if (msg.method === "_acpmux/events" && msg.params?.promptIndex === true) {
+          queueMicrotask(() => {
+            reply({ events: [], hasMore: false, lastSeq: 6 });
+            resolvePromptIndex();
+          });
+          return;
+        }
+        queueMicrotask(() => reply(null));
+      },
+      close() {},
+    };
+    queueMicrotask(() => socket.onopen?.());
+    return socket as WebSocket;
+  };
+  const snapshots: AcpmuxSnapshot[] = [];
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1:1/",
+      token: "t",
+      sessionId: SESSION,
+    } as any,
+    (snap) => snapshots.push(snap),
+    undefined,
+    open,
+  );
+  try {
+    await promptIndexDone;
+    await nextFrame();
+    const withRows = snapshots.filter((snap) => snap.sessionId === SESSION && snap.rows.length > 0);
+    expect(withRows.length).toBeGreaterThan(0);
+    // Both before and after promptIndex finishes (when promptCount drops to undefined), noOlderTurns stays true
+    // even while canLoadOlder is true from seq 1..3 pre-turn metadata.
+    for (const snap of withRows) {
+      if (snap.canLoadOlder) expect(snap.noOlderTurns).toBe(true);
+    }
+    expect(withRows.at(-1)!.promptCount).toBeUndefined();
+    expect(withRows.at(-1)!.canLoadOlder).toBe(true);
+    expect(withRows.at(-1)!.noOlderTurns).toBe(true);
   } finally {
     client.close();
   }
