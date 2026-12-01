@@ -9,6 +9,12 @@ name: Cloud ops served by cmux-platform
 # it at the tip. No schedule: a schedule runs main's copy, and this file lives on feat-cmux-next.
 on:
   workflow_call:
+    # pr-router.yml passes these two by name (never `secrets: inherit`, which would carry the R2 write credentials).
+    secrets:
+      CMUX_PR_AUTOFIX_APP_ID:
+        required: false
+      CMUX_PR_AUTOFIX_APP_KEY:
+        required: false
   push:
     branches: [feat-cmux-next]
     paths:
