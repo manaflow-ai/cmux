@@ -15,10 +15,12 @@ extension AgentPaneDictation {
         case "key_invalid":
             String(localized: "agentPane.dictation.provider.keyInvalid", defaultValue: "The dictation service refused the API key. Check it in Settings > Agent Chat.", bundle: .localizedModule)
         case "offline":
-            String(localized: "agentPane.dictation.provider.offline", defaultValue: "Could not reach the dictation service. Check the connection, or switch Dictation Engine to On This Mac.", bundle: .localizedModule)
+            String(localized: "agentPane.dictation.provider.offline", defaultValue: "Could not reach the dictation service. Check your network connection.", bundle: .localizedModule)
         case "timeout":
+            // retry-prompt-ok: dictating again re-sends the recording, a paid request to the person's own provider.
             String(localized: "agentPane.dictation.provider.timeout", defaultValue: "The dictation service took too long to answer. Try again.", bundle: .localizedModule)
         case "rate_limited":
+            // retry-prompt-ok: dictating again re-sends the recording, a paid request to the person's own provider.
             String(localized: "agentPane.dictation.provider.rateLimited", defaultValue: "The dictation service is busy or over its limit. Try again in a moment.", bundle: .localizedModule)
         case "bad_endpoint":
             String(localized: "agentPane.dictation.provider.badEndpoint", defaultValue: "The dictation server URL is not usable. Check it in Settings > Agent Chat.", bundle: .localizedModule)
@@ -29,6 +31,7 @@ extension AgentPaneDictation {
         case "too_large":
             String(localized: "agentPane.dictation.provider.tooLarge", defaultValue: "That recording is too long for the dictation service.", bundle: .localizedModule)
         case "provider_error", "bad_response":
+            // retry-prompt-ok: dictating again re-sends the recording, a paid request to the person's own provider.
             String(localized: "agentPane.dictation.provider.providerError", defaultValue: "The dictation service had a problem. Try again.", bundle: .localizedModule)
         default:
             String(localized: "agentPane.dictation.provider.failed", defaultValue: "Dictation failed. Check Dictation Engine in Settings > Agent Chat.", bundle: .localizedModule)

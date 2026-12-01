@@ -87,7 +87,7 @@ final class AgentPaneVoiceRelay {
         case "listening", "interrupted", "finalizing": return String(localized: "agentPane.voice.listening", defaultValue: "Listening", bundle: .localizedModule)
         case "thinking": return String(localized: "agentPane.voice.thinking", defaultValue: "Agent is working", bundle: .localizedModule)
         case "speaking": return String(localized: "agentPane.voice.speaking", defaultValue: "Speaking", bundle: .localizedModule)
-        case "error": return String(localized: "agentPane.voice.stopped", defaultValue: "Voice stopped. Try again.", bundle: .localizedModule)
+        case "error": return String(localized: "agentPane.voice.stopped", defaultValue: "Voice stopped.", bundle: .localizedModule)
         default: return ""
         }
     }
@@ -193,7 +193,7 @@ final class AgentPaneVoiceRelay {
                 scripts: updates.compactMap(AgentPaneDictation.script))
         }
         shownPhase = "error"
-        failureMessage = message ?? String(localized: "agentPane.voice.failed", defaultValue: "Voice stopped. Check your voice provider and try again.", bundle: .localizedModule)
+        failureMessage = message ?? String(localized: "agentPane.voice.failed", defaultValue: "Voice stopped. Check your voice provider in Settings.", bundle: .localizedModule)
         push()
     }
     /// Start supplies the existing composer anchor; failure keeps the words without triggering
@@ -255,7 +255,7 @@ final class AgentPaneVoiceRelay {
             }) { [weak self] error in
                 guard let self, self.valid(lease) else { return }
                 if error == nil { self.unsent.removeAll { $0.id == id }; return }
-                self.fail(String(localized: "agentPane.voice.sendFailed", defaultValue: "Voice could not send your message. Try again.", bundle: .localizedModule))
+                self.fail(String(localized: "agentPane.voice.sendFailed", defaultValue: "Voice couldn't send your message. It's back in the message field.", bundle: .localizedModule))
             }
         case "speak":
             guard let id = effect["id"]?.stringValue, let text = effect["text"]?.stringValue else { return }

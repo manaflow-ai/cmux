@@ -272,127 +272,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر الوصول إلى خدمة الإملاء. تحقق من الاتصال، أو غيّر محرك الإملاء إلى «على هذا الـ Mac»."
+            "value": "تعذّر الوصول إلى خدمة الإملاء. تحقّق من اتصالك بالشبكة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usluga diktata nije dostupna. Provjerite vezu ili prebacite Mehanizam diktata na Na ovom Macu."
+            "value": "Servis za diktiranje nije dostupan. Provjerite mrežnu vezu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dikteringstjenesten kunne ikke nås. Tjek forbindelsen, eller skift Dikteringsmotor til På denne Mac."
+            "value": "Kunne ikke nå dikteringstjenesten. Tjek din netværksforbindelse."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Diktierdienst ist nicht erreichbar. Prüfe die Verbindung oder stelle die Diktier-Engine auf „Auf diesem Mac“."
+            "value": "Der Diktierdienst ist nicht erreichbar. Prüfe deine Netzwerkverbindung."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not reach the dictation service. Check the connection, or switch Dictation Engine to On This Mac."
+            "value": "Could not reach the dictation service. Check your network connection."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo conectar con el servicio de dictado. Revisa la conexión o cambia el motor de dictado a En este Mac."
+            "value": "No se pudo conectar con el servicio de dictado. Comprueba tu conexión de red."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de joindre le service de dictée. Vérifiez la connexion ou réglez le moteur de dictée sur Sur ce Mac."
+            "value": "Impossible de joindre le service de dictée. Vérifiez votre connexion réseau."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile raggiungere il servizio di dettatura. Controlla la connessione o imposta il motore di dettatura su Su questo Mac."
+            "value": "Impossibile raggiungere il servizio di dettatura. Controlla la connessione di rete."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "音声入力サービスに接続できませんでした。接続を確認するか、音声入力エンジンを「この Mac」に切り替えてください。"
+            "value": "音声入力サービスに接続できません。ネットワーク接続を確認してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចភ្ជាប់ទៅសេវាសរសេរតាមសំឡេងបានទេ។ ពិនិត្យការតភ្ជាប់ ឬប្ដូរម៉ាស៊ីនសរសេរតាមសំឡេងទៅ នៅលើ Mac នេះ។"
+            "value": "មិនអាចភ្ជាប់ទៅសេវានិយាយតាមសំឡេងបានទេ។ សូមពិនិត្យការតភ្ជាប់បណ្ដាញរបស់អ្នក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "받아쓰기 서비스에 연결할 수 없습니다. 연결을 확인하거나 받아쓰기 엔진을 이 Mac에서로 바꾸세요."
+            "value": "받아쓰기 서비스에 연결할 수 없습니다. 네트워크 연결을 확인하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fikk ikke kontakt med dikteringstjenesten. Sjekk tilkoblingen, eller bytt Dikteringsmotor til På denne Mac-en."
+            "value": "Fikk ikke kontakt med dikteringstjenesten. Sjekk nettverkstilkoblingen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie można połączyć się z usługą dyktowania. Sprawdź połączenie lub przełącz silnik dyktowania na Na tym Macu."
+            "value": "Nie można połączyć się z usługą dyktowania. Sprawdź połączenie sieciowe."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível acessar o serviço de ditado. Verifique a conexão ou mude o mecanismo de ditado para Neste Mac."
+            "value": "Não foi possível acessar o serviço de ditado. Verifique sua conexão de rede."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось связаться с сервисом диктовки. Проверьте подключение или выберите движок диктовки «На этом Mac»."
+            "value": "Не удалось связаться со службой диктовки. Проверьте подключение к сети."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ติดต่อบริการป้อนตามคำบอกไม่ได้ ตรวจสอบการเชื่อมต่อ หรือเปลี่ยนเอนจินป้อนตามคำบอกเป็น บน Mac เครื่องนี้"
+            "value": "เชื่อมต่อบริการป้อนด้วยเสียงไม่ได้ ตรวจสอบการเชื่อมต่อเครือข่ายของคุณ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dikte hizmetine ulaşılamadı. Bağlantıyı kontrol edin veya Dikte Motoru’nu Bu Mac’te olarak değiştirin."
+            "value": "Dikte hizmetine ulaşılamadı. Ağ bağlantınızı kontrol edin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося зв’язатися із сервісом диктування. Перевірте з’єднання або виберіть рушій диктування «На цьому Mac»."
+            "value": "Не вдалося зв’язатися зі службою диктування. Перевірте підключення до мережі."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không kết nối được dịch vụ đọc chính tả. Kiểm tra kết nối hoặc chuyển Bộ máy đọc chính tả sang Trên máy Mac này."
+            "value": "Không kết nối được dịch vụ đọc chính tả. Hãy kiểm tra kết nối mạng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法连接听写服务。请检查网络连接，或将“听写引擎”切换为“在这台 Mac 上”。"
+            "value": "无法连接听写服务。请检查网络连接。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法連線至聽寫服務。請檢查連線，或將「聽寫引擎」切換為「在這部 Mac 上」。"
+            "value": "無法連線至聽寫服務。請檢查網路連線。"
           }
         }
       }
