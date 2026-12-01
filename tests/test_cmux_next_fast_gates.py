@@ -159,8 +159,8 @@ class WorkflowShape(unittest.TestCase):
                                            "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "compile-ts", "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
-                                           "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast", "merged-past-red",
-                                           "lane-receipt-audit"])
+                                           "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast",
+                                           "merged-past-red", "lane-receipt-audit"])
         self.assertEqual(job(doc)["name"], "fast gates")
         # Linux CI is one persistent pool (hq decisions/junctions.md 2026-11-20): every job names cmux-linux past the
         # fork branches, with no placement job and no dispatch runner input. Fork pull requests keep their ephemeral
@@ -374,7 +374,8 @@ class WorkflowShape(unittest.TestCase):
                                 step.get("name"))
             if step.get("id") == "route":
                 self.assertEqual(step["if"].replace(" ", ""),
-                                 "${{github.event_name=='pull_request'||github.event_name=='workflow_dispatch'}}")
+                                 "${{(github.event_name=='pull_request'||github.event_name=='workflow_dispatch')"
+                                 "&&steps.resolve.outputs.gone!='true'}}")
                 self.assertTrue(step["continue-on-error"])
                 body = step["run"]
                 # The pull request branch: the router's SELF blobs are compared before any python3 runs.
@@ -507,12 +508,23 @@ class WorkflowShape(unittest.TestCase):
     def test_dispatch_graphql_fallback_still_refuses_a_fork_or_a_closed_pr(self):
         limited = "gh: API rate limit exceeded for installation (HTTP 403)"
         for fields, words in (("open|fork/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "comes from fork/cmux"),
-                              ("merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "is merged"),
                               ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
             result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=fields)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(words, result.stdout + result.stderr)
             self.assertEqual(output, "")
+        # A PR merged into the branch before its dispatch ran has nothing to gate: a notice, a green resolve, and
+        # `gone` skipping every later step (#70494). Merged into another base, it is still refused.
+        merged = "merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40
+        result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=merged)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("is merged", result.stdout + result.stderr)
+        self.assertEqual(output.strip(), "gone=true")
+        other = "merged|manaflow-ai/cmux|main|" + "a" * 40 + "|topic/x|" + "c" * 40
+        result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=other)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is merged into main", result.stdout + result.stderr)
+        self.assertEqual(output, "")
 
     def test_dispatch_empty_owner_is_not_reported_as_a_fork(self):
         result, calls, waits, output = self.resolve_dispatch(fields="open||feat-cmux-next|" + "a" * 40)
