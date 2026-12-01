@@ -38,6 +38,7 @@ use crate::state::conversation_tabs_store::{
 };
 use crate::workspace_registry::WorkspaceMutation;
 
+use crate::server::agent_transfer::landed::MuxLandedExt;
 pub(crate) use crate::tab_projection::TabProjection;
 
 /// `new-conversation-tab`: a tab showing `conversation` of the `local` or
