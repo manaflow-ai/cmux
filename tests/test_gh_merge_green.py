@@ -1,4 +1,5 @@
 """Fix-forward merging requires actual builds and same-base test evidence."""
+import atexit
 import copy
 from datetime import datetime, timedelta, timezone
 import base64
@@ -10,15 +11,26 @@ import subprocess
 import tempfile
 import os
 import shlex
+import shutil
 import signal
 import textwrap
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("merge_green", ROOT / "scripts/ci/main_fix_evidence.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 # No helper run reaches the real repository: merged-head checks use a fixture clone.
-os.environ["GH_MERGE_GREEN_REPO_DIR"] = os.path.join(tempfile.gettempdir(), "gh-merge-green-no-repo")
+# A missing folder inside a private one: a fixed name in the shared temp folder could be planted with a repo.
+_NO_REPO_PARENT = tempfile.mkdtemp(prefix="gh-merge-green-")
+atexit.register(shutil.rmtree, _NO_REPO_PARENT, True)
+os.environ["GH_MERGE_GREEN_REPO_DIR"] = os.path.join(_NO_REPO_PARENT, "no-repo")
 # Under GH_MERGE_GREEN_TEST the freeze check reads GH_MERGE_GREEN_FREEZE_ISSUES and
 # GH_MERGE_GREEN_FREEZE_EVENTS, never the repository's issues. Every run gets empty
 # fixtures (no freezes); a test run without them refuses.
@@ -28,6 +40,7 @@ _NO_FREEZES.close()
 os.environ["GH_MERGE_GREEN_FREEZE_ISSUES"] = _NO_FREEZES.name
 os.environ["GH_MERGE_GREEN_FREEZE_EVENTS"] = _NO_FREEZES.name
 os.environ["GH_MERGE_GREEN_TEST"] = "1"
+os.environ["BASE_RED_EXCUSE_FIXTURE_SHA"] = "1"  # the fake gh answers for HEAD, a placeholder sha
 
 
 # Every gh-merge-green run is bounded: one that never ends (a fake gh whose list never ends, a check
@@ -184,6 +197,90 @@ class MainFixEvidenceTests(unittest.TestCase):
         self.gh.jobs[3]["steps"][0]["conclusion"] = "failure"
         with self.assertRaisesRegex(module.Refused, "Build package and tests"):
             self.validate()
+
+    def test_a_red_check_hidden_behind_a_newer_green_sibling_of_its_name_still_refuses(self):
+        """hq#17005's class in the reader that grants the exception. GitHub names a check run by its job name, so two
+        workflows each with a job of one name are two check runs of that name at one head. While this sweep read only
+        the newest of each name, a red whose same-named sibling in another workflow finished later and green was
+        invisible to it -- and this sweep exists so that no failed check goes unexplained."""
+        for conclusion in ("failure", "timed_out"):  # spelled out, not read from the module: a test that imports the
+            # set it checks would follow a wrong edit to that set instead of catching it
+            with self.subTest(conclusion=conclusion):
+                self.gh = FakeGitHub()
+                self.sibling_pair(conclusion)
+                with self.assertRaisesRegex(module.Refused,
+                                            "lane tests: failed check has no same-base test match") as caught:
+                    self.validate()
+                # Naming the sibling, not only the name: the newest check run of that name is green, so a reader
+                # given the name alone would go looking at a green check and find nothing to fix.
+                self.assertIn("check run 90", str(caught.exception))
+                self.assertIn("sibling of the newest 91", str(caught.exception))
+
+    def test_a_superseded_siblings_cancel_is_not_a_red_anyone_must_explain(self):
+        """What the refusal above must not swallow. Concurrency cancels the earlier runs of a workflow at a head, and
+        every one of their check runs is a candidate of its name, so holding a sibling to the newest's standard
+        refuses ordinary heads: 8375182a4233 carried three runs of each workflow and three names whose newest was
+        green over a `cancelled` sibling (`language-boundaries` 136911939180 over 136911786510, `pr-capture-check,
+        design spec, perf section, cloud backend` 136911938901 over 136911787830, and `risk evidence`). A sibling
+        refuses only on a verdict a job reached; `startup_failure` is here too because such an attempt ran no job at
+        all, which is check_runs_at's own reading of it."""
+        for conclusion in ("cancelled", "stale", "startup_failure", "action_required"):
+            with self.subTest(conclusion=conclusion):
+                self.gh = FakeGitHub()
+                self.sibling_pair(conclusion)
+                self.assertIn(HEAD, self.validate())
+
+    def test_the_newest_of_a_name_still_refuses_on_every_red_including_a_cancel(self):
+        """The sibling carve-out is about siblings only: for the newest check run of a name nothing else speaks for
+        the name, so a cancel there is still unexplained and still refuses."""
+        for conclusion in ("failure", "timed_out", "cancelled", "stale", "startup_failure", "action_required"):
+            with self.subTest(conclusion=conclusion):
+                self.gh = FakeGitHub()
+                self.sibling_pair("success", newest=conclusion)
+                with self.assertRaises(module.Refused) as caught:
+                    self.validate()
+                self.assertIn("lane tests: failed check has no same-base test match", str(caught.exception))
+                # The newest check run's refusal says the name and stops. An implementation that always appended the
+                # sibling clause would satisfy the message above, and would then name a sibling of a check that has
+                # none.
+                self.assertNotIn("sibling of the newest", str(caught.exception))
+
+    def test_the_base_match_waiver_does_not_reach_a_sibling_it_never_examined(self):
+        """The waiver `cmux-next swift test` earns by failing the same way on the base was read from one check run,
+        the newest of that name; a sibling of it is another workflow's job, whose own failure nobody compared with
+        anything. Letting the waiver cover the name rather than the check run would excuse exactly the red this sweep
+        is for. The same holds for `ci-status`, below."""
+        for name in (module.SWIFT, "ci-status"):
+            with self.subTest(name=name):
+                self.gh = FakeGitHub()
+                self.gh.fail_test()
+                # Older than the matched check run (ids 3 and 4), so the matched one stays the name's newest. The id
+                # repeats one the fake already uses for another name, which nothing here reads: this check run is
+                # never fetched as a job, only swept.
+                self.gh.head_checks.append({"id": 2 if name == module.SWIFT else 3, "name": name,
+                                            "status": "completed", "conclusion": "failure",
+                                            "app": {"slug": "github-actions"}, "check_suite": {"id": 9100},
+                                            "details_url": "https://github.com/manaflow-ai/cmux/actions/runs/91/job/91"})
+                with self.assertRaises(module.Refused) as caught:
+                    self.validate()
+                self.assertIn(f"{name}: failed check has no same-base", str(caught.exception))
+
+    def sibling_pair(self, older, newest="success"):
+        """One job name in two workflows: two check runs of 'lane tests' at the head, the older one with conclusion
+        OLDER and the newer with NEWEST."""
+        for ident, suite, conclusion in ((90, 9000, older), (91, 9001, newest)):
+            self.gh.head_checks.append({"id": ident, "name": "lane tests", "status": "completed",
+                                        "app": {"slug": "github-actions"}, "check_suite": {"id": suite},
+                                        "conclusion": conclusion,
+                                        "details_url": f"https://github.com/manaflow-ai/cmux/actions/runs/{ident}/job/{ident}"})
+
+    def test_two_check_runs_of_one_name_that_are_both_green_still_pass(self):
+        """The other half: keeping every candidate must not invent a refusal where nothing is red."""
+        for suite, ident in ((9000, 90), (9001, 91)):
+            self.gh.head_checks.append({"id": ident, "name": "lane tests", "status": "completed", "conclusion": "success",
+                                        "app": {"slug": "github-actions"}, "check_suite": {"id": suite},
+                                        "details_url": f"https://github.com/manaflow-ai/cmux/actions/runs/{ident}/job/{ident}"})
+        self.assertIn(HEAD, self.validate())
 
     def test_same_base_failure_is_named_in_audit(self):
         self.gh.fail_test()
@@ -576,6 +673,15 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists())
 
+    def test_a_startup_failure_cmux_next_run_is_no_result(self):
+        """A cmux-next run whose newest attempt ended in startup_failure ran nothing: no verdict, never green."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker, cmux_next_runs=[("completed", "startup_failure", 3)])
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("startup_failure", result.stderr)
+
     def test_a_finished_cmux_next_run_merges(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
@@ -651,6 +757,8 @@ class InstalledHelperRegression(unittest.TestCase):
             "risk evidence",
         ):
             for status, conclusion in (("completed", "failure"), ("in_progress", "")):
+                if name == "risk evidence" and status != "completed":
+                    continue  # never waited for: test_risk_evidence_unfinished_or_missing_does_not_hold_the_merge
                 with self.subTest(name=name, status=status), tempfile.TemporaryDirectory() as directory:
                     marker = Path(directory) / "merged"
                     events = Path(directory) / "events"
@@ -668,71 +776,22 @@ class InstalledHelperRegression(unittest.TestCase):
                     self.assertIn(name, result.stderr)
                     self.assertIn("--override cannot bypass", result.stderr)
 
-    RISK_TIER_WORKFLOW = """name: risk tier
-jobs:
-  evidence:
-    steps:
-      - name: Require the tier's evidence
-        env:
-          ENFORCE_FROM: "2026-10-24T00:00:00Z"
-"""
+    def test_risk_evidence_unfinished_or_missing_does_not_hold_the_merge(self):
+        """risk evidence only warns since cmux#69412, so a queued, running or absent one is no verdict to wait for."""
+        for extra in ([("risk evidence", "queued", "")], [("risk evidence", "in_progress", "")], []):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
+                marker = Path(directory) / "merged"
+                result = self.run_helper(directory, marker, extra_checks=extra)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(marker.exists())
 
-    def run_risk_case(self, directory, marker, *, now, completed_at=None, started_at=None, workflow=None):
-        extra = [] if completed_at is None else [("risk evidence", "completed", "success", started_at or completed_at, completed_at)]
-        return self.run_helper(directory, marker, extra_checks=extra,
-                               risk_tier_workflow=self.RISK_TIER_WORKFLOW if workflow is None else workflow, now=now)
-
-    def test_risk_evidence_started_while_advisory_refuses_even_if_it_finished_after(self):
-        # The evidence step decides advisory-or-not while the job runs, so a job that started
-        # before the cutover may have graded as advisory and still finished after it.
+    def test_a_finished_red_risk_evidence_still_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
-            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z",
-                                        started_at="2026-10-23T23:58:00Z", completed_at="2026-10-24T00:01:00Z")
-            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertFalse(marker.exists())
-            self.assertIn("advisory", result.stderr)
-
-    def test_a_risk_tier_workflow_without_a_readable_enforce_from_refuses(self):
-        workflow = self.RISK_TIER_WORKFLOW.replace('ENFORCE_FROM: "2026-10-24T00:00:00Z"', 'ENFORCE_FROM: "2026-10-24"')
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "merged"
-            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z",
-                                        completed_at="2026-10-24T00:30:00Z", workflow=workflow)
-            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertFalse(marker.exists())
-            self.assertIn("ENFORCE_FROM", result.stderr)
-
-    def test_risk_evidence_graded_while_advisory_refuses_after_the_cutover(self):
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "merged"
-            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z", completed_at="2026-10-23T12:00:00Z")
-            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertFalse(marker.exists())
-            self.assertIn("advisory", result.stderr)
-
-    def test_risk_evidence_missing_refuses_after_the_cutover(self):
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "merged"
-            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z")
+            result = self.run_helper(directory, marker, extra_checks=[("risk evidence", "completed", "failure")])
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
             self.assertIn("risk evidence", result.stderr)
-
-    def test_risk_evidence_graded_after_the_cutover_merges(self):
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "merged"
-            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z", completed_at="2026-10-24T00:30:00Z")
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue(marker.exists())
-
-    def test_risk_evidence_advisory_verdict_still_merges_before_the_cutover(self):
-        for completed_at in ("2026-10-22T12:00:00Z", None):
-            with self.subTest(completed_at=completed_at), tempfile.TemporaryDirectory() as directory:
-                marker = Path(directory) / "merged"
-                result = self.run_risk_case(directory, marker, now="2026-10-23T01:00:00Z", completed_at=completed_at)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertTrue(marker.exists())
 
     def test_red_lint_check_refuses_without_override(self):
         name = "cmux-next checks (god files, concurrency, crash safety, l10n)"
@@ -855,7 +914,7 @@ class WorkflowPresenceRegression(unittest.TestCase):
     """Repositories without the aggregate workflow use all exact-head verdicts."""
 
     def run_case(self, *, workflow=False, probe_status=404, checks=None, statuses=None, app_workflow=False, files=None, workflow_body=None,
-                 raw_content=None, app_workflow_body=None, extra_args=()):
+                 raw_content=None, app_workflow_body=None, extra_args=(), rest_checks_fail=False):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             marker = directory / "merged"
@@ -863,7 +922,8 @@ class WorkflowPresenceRegression(unittest.TestCase):
             payload = {"head": HEAD, "workflow": workflow, "probe_status": probe_status,
                        "checks": checks if checks is not None else [{"id": 1, "name": "tests", "status": "completed", "conclusion": "success"}],
                        "statuses": statuses or [], "app_workflow": app_workflow, "files": files or [],
-                       "workflow_body": workflow_body, "raw_content": raw_content, "app_workflow_body": app_workflow_body}
+                       "workflow_body": workflow_body, "raw_content": raw_content, "app_workflow_body": app_workflow_body,
+                       "rest_checks_fail": rest_checks_fail}
             fixture = directory / "fixture.json"
             fixture.write_text(__import__("json").dumps(payload))
             gh = directory / "gh"
@@ -896,7 +956,22 @@ class WorkflowPresenceRegression(unittest.TestCase):
                 elif a[0] == 'api' and '--paginate' in a:
                     sys.exit(3)
                 elif a[0] == 'api' and any('/check-runs' in arg for arg in a):
-                    print(json.dumps({'total_count': len(x['checks']), 'check_runs': x['checks']}))
+                    if x.get('rest_checks_fail'):
+                        sys.exit(1)
+                    every = any('filter=all' in arg for arg in a)
+                    shown = [{k: v for k, v in c.items() if k != 'hidden_by_latest'} for c in x['checks']
+                             if every or not c.get('hidden_by_latest')]
+                    print(json.dumps({'total_count': len(shown), 'check_runs': shown}))
+                elif a[:2] == ['api', 'graphql'] and x.get('rest_checks_fail'):
+                    query = next(arg for arg in a if arg.startswith('query='))
+                    every = 'checkType:ALL' in query.replace(' ', '')
+                    runs = [{'databaseId': c['id'], 'name': c['name'], 'status': c['status'].upper(),
+                             'conclusion': (c.get('conclusion') or '').upper() or None}
+                            for c in x['checks'] if every or not c.get('hidden_by_latest')]
+                    print(json.dumps({'data': {'repository': {'object': {'checkSuites': {
+                        'pageInfo': {'hasNextPage': False},
+                        'nodes': [{'id': 'S1', 'app': {'slug': 'github-actions'},
+                                   'checkRuns': {'nodes': runs, 'pageInfo': {'hasNextPage': False}}}]}}}}}))
                 elif a[0] == 'api' and any('/statuses' in arg for arg in a):
                     print(json.dumps(x['statuses']))
                 elif a[0] == 'api' and any('/files' in arg for arg in a):
@@ -954,6 +1029,39 @@ class WorkflowPresenceRegression(unittest.TestCase):
             result, merged, _ = self.run_case(probe_status=code)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(merged)
+
+    # cmux#35906 merged as 633d5e38 pinned at e1d1894a with its 'publish tree-addressed cmux-tui' red in run
+    # 41931705470 unexcused: two reruns ended in startup_failure with no jobs, and GitHub's default check-runs list
+    # (each suite's newest attempt only) dropped the red. An attempt that ran nothing is no result: a check reads as
+    # its last real attempt left it, over REST (filter=all) and over the GraphQL fallback (checkType:ALL) alike.
+    PUBLISH = "publish tree-addressed cmux-tui"
+
+    def test_a_red_under_startup_failure_reruns_still_refuses(self):
+        checks = [{"id": 1, "name": "tests", "status": "completed", "conclusion": "success"},
+                  {"id": 2, "name": self.PUBLISH, "status": "completed", "conclusion": "failure", "hidden_by_latest": True}]
+        for rest_checks_fail in (False, True):
+            with self.subTest(graphql=rest_checks_fail):
+                result, merged, _ = self.run_case(checks=checks, rest_checks_fail=rest_checks_fail)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(merged)
+                self.assertIn(self.PUBLISH, result.stderr)
+
+    def test_a_red_then_a_real_green_rerun_merges(self):
+        checks = [{"id": 1, "name": "tests", "status": "completed", "conclusion": "success"},
+                  {"id": 2, "name": self.PUBLISH, "status": "completed", "conclusion": "failure", "hidden_by_latest": True},
+                  {"id": 3, "name": self.PUBLISH, "status": "completed", "conclusion": "success"}]
+        for rest_checks_fail in (False, True):
+            with self.subTest(graphql=rest_checks_fail):
+                result, merged, _ = self.run_case(checks=checks, rest_checks_fail=rest_checks_fail)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(merged)
+
+    def test_a_startup_failure_alone_is_no_result_not_green(self):
+        # Its only attempt ran no jobs, so it created no check run: nothing reported, never a green.
+        result, merged, _ = self.run_case(checks=[])
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(merged)
+        self.assertIn("no checks have reported", result.stderr)
 
     def test_present_ci_workflow_still_requires_ci_status(self):
         result, merged, _ = self.run_case(workflow=True)
@@ -1372,7 +1480,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
         directory = Path(directory)
         origin = directory / "origin.git"
         work = directory / "work"
-        self.git("init", "-q", "--bare", str(origin), cwd=directory)
+        git_fixture_env.init_repo(origin, "--bare", cwd=directory)
         self.git("init", "-q", "-b", "feat-cmux-next", str(work), cwd=directory)
         for args in (("config", "user.email", "t@example.invalid"), ("config", "user.name", "t")):
             self.git(*args, cwd=work)

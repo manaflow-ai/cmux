@@ -3,6 +3,8 @@
 
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
+#[path = "peer_integration/lying_peer_pendings.rs"]
+mod lying_peer_pendings;
 // This process runs stand-in agents (the fake agents under tests/).
 const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
 
@@ -144,8 +146,121 @@ async fn listen_with_peer_token(b: Arc<Hub>, tag: &str) -> (u16, String) {
     (port, token)
 }
 
+async fn incoming_presence_peer(tag: &str) -> (Arc<Hub>, String, String) {
+    let b = hub(config(PermissionPolicy::Ask)).await;
+    let (port, peer_token) = listen_with_peer_token(b.clone(), tag).await;
+    let mut cb = client(b.clone()).await;
+    cb.call("_acpmux/live", json!({"live": true})).await.unwrap();
+    let first = cb
+        .call(method::SESSION_NEW, json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": format!("{tag}-one")}}}))
+        .await.unwrap()["sessionId"].as_str().unwrap().to_owned();
+    let second = cb
+        .call(method::SESSION_NEW, json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": format!("{tag}-two")}}}))
+        .await.unwrap()["sessionId"].as_str().unwrap().to_owned();
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    a.add_peer("b", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), Some(peer_token), true)
+        .await
+        .unwrap();
+    (a, first, second)
+}
+
+fn authored_view(chat: &str, token: &str, author: &Value) -> Value {
+    json!({"sessionId": chat, "visible": true, "_meta": {"acpmux": {"presenceClient": token, "author": author}}})
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+#[tokio::test]
+async fn incoming_presence_token_cannot_cross_chats() {
+    let (a, first, second) = incoming_presence_peer("presence-token-binding").await;
+    let peer = a.peer_by_name("b").unwrap();
+    let author = json!({"id": "tailnet:canonical-ana", "name": "Ana"});
+    let token = "00000000-0000-0000-0000-000000000001";
+    peer.request(method::MUX_ATTACH, json!({"sessionId": first, "visible": false, "limit": 0}))
+        .await
+        .unwrap();
+    peer.request(method::MUX_VIEW, authored_view(&first, token, &author)).await.unwrap();
+    peer.request(method::MUX_ATTACH, json!({"sessionId": second, "visible": false, "limit": 0}))
+        .await
+        .unwrap();
+    let reused = peer.request(method::MUX_VIEW, authored_view(&second, token, &author)).await;
+    assert_eq!(reused.unwrap_err().message, "presence client belongs to another chat");
+}
+
+#[tokio::test]
+async fn incoming_presence_tokens_are_removed_on_detach() {
+    let (a, first, second) = incoming_presence_peer("presence-token-detach").await;
+    let peer = a.peer_by_name("b").unwrap();
+    let author = json!({"id": "tailnet:detach-ana", "name": "Ana"});
+    let token = "00000000-0000-0000-0000-000000000002";
+    peer.request(method::MUX_ATTACH, json!({"sessionId": first, "visible": false, "limit": 0}))
+        .await
+        .unwrap();
+    peer.request(method::MUX_VIEW, authored_view(&first, token, &author)).await.unwrap();
+    peer.request(method::MUX_DETACH, json!({"sessionId": first})).await.unwrap();
+    peer.request(method::MUX_ATTACH, json!({"sessionId": second, "visible": false, "limit": 0}))
+        .await
+        .unwrap();
+    peer.request(method::MUX_VIEW, authored_view(&second, token, &author)).await.unwrap();
+}
+
+#[tokio::test]
+async fn incoming_presence_tokens_are_capped_at_1024() {
+    let (a, first, _) = incoming_presence_peer("presence-token-cap").await;
+    let peer = a.peer_by_name("b").unwrap();
+    peer.request(method::MUX_ATTACH, json!({"sessionId": first, "visible": false, "limit": 0}))
+        .await
+        .unwrap();
+    let author = json!({"id": "tailnet:cap-ana", "name": "Ana"});
+    for i in 1..=1024 {
+        let token = format!("00000000-0000-0000-0000-{i:012x}");
+        peer.request(method::MUX_VIEW, authored_view(&first, &token, &author)).await.unwrap();
+    }
+    let token = "00000000-0000-0000-0000-000000001025";
+    let refused = peer.request(method::MUX_VIEW, authored_view(&first, token, &author)).await;
+    assert_eq!(refused.unwrap_err().message, "too many presence clients on peer link");
+}
+
+#[tokio::test]
+async fn history_search_finds_an_already_closed_peer_session_by_its_reply() {
+    let b = hub(config(PermissionPolicy::Ask)).await;
+    let mut cb = client(b.clone()).await;
+    let s = cb.call(method::SESSION_NEW, json!({
+        "cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": "finished"}}
+    })).await.unwrap();
+    cb.call(
+        method::SESSION_PROMPT,
+        json!({
+            "sessionId": s["sessionId"], "prompt": [{"type":"text","text":"fold\nthis word"}]
+        }),
+    )
+    .await
+    .unwrap();
+    cb.call(method::SESSION_CLOSE, json!({"sessionId":s["sessionId"]})).await.unwrap();
+    let (port, token) = listen_with_peer_token(b, "history-search").await;
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    a.add_peer("other", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), Some(token), true)
+        .await
+        .unwrap();
+    let mut ca = client(a).await;
+    let result = ca
+        .call(
+            method::MUX_SESSION_SEARCH,
+            json!({
+                "allSessions":true, "query":"echo fold"
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["incomplete"], json!([]), "{result}");
+    assert_eq!(result["hits"].as_array().unwrap().len(), 1, "{result}");
+    let hit = &result["hits"][0];
+    assert_eq!(hit["host"], "other");
+    assert_eq!(hit["session"], "finished");
+    assert_eq!(hit["role"], "assistant");
+    assert_eq!(hit["preview"], "echo: fold this word");
 }
 
 #[tokio::test]
@@ -302,9 +417,17 @@ async fn a_prompt_an_agent_sends_through_a_peer_names_that_agent_on_the_owning_d
     let meta = a.resolve(&lane_id).unwrap().meta();
     let family = meta.family.clone().unwrap_or(meta.harness.clone());
     let stamped = json!({"kind": "agent_message", "from": "fromAgent", "fromName": "codex-lane", "to": remote_id,
-                         "fromSessionId": lane_id, "fromHarness": family});
+                         "fromSessionId": lane_id, "fromHarness": family,
+                         "verified": false, "transport": "peer", "forwardedBy": {"actor": "peer"}});
     assert_eq!(by_id("from-lane").pointer("/_meta/provenance"), Some(&stamped), "{messages:?}");
+    // A's client proved the person (`client` above): A says so (`personVerified`), and B records
+    // the prompt as the person's, marked as proven.
     assert!(by_id("from-person").pointer("/_meta/provenance").is_none(), "{messages:?}");
+    assert_eq!(
+        by_id("from-person").pointer("/_meta/origin"),
+        Some(&json!({"actor": "person", "verified": true})),
+        "{messages:?}"
+    );
 }
 
 /// A person's prompt through a peer (chat multiplayer, `author.rs`): A forwards its `author`, and
@@ -344,7 +467,8 @@ async fn a_persons_prompt_through_a_peer_is_recorded_as_theirs_on_the_owning_dae
                       "_meta": {"acpmux": {"promptId": "from-both", "author": ana, "provenance": agent}}});
     let refused = ca.call(method::SESSION_PROMPT, both).await.unwrap_err();
     assert!(refused.contains("never both"), "{refused}");
-    let stamped = json!({"kind": "person_message", "from": "tailnet:ana@example.com", "fromName": "Ana", "node": "ana-mbp"});
+    let stamped = json!({"kind": "person_message", "from": "tailnet:ana@example.com", "fromName": "Ana", "node": "ana-mbp",
+                         "verified": false, "transport": "peer", "forwardedBy": {"actor": "peer"}});
     assert_eq!(message.pointer("/_meta/provenance"), Some(&stamped), "{message}");
 }
 
@@ -422,9 +546,8 @@ async fn a_peers_link_makes_no_presence_and_typing_through_it_is_refused() {
     ] {
         params["_meta"] = author["_meta"].clone();
         let refused = ca.call(m, params).await.unwrap_err();
-        assert!(refused.contains("a peer daemon's link carries none"), "{m}: {refused}");
+        assert!(refused.contains("this presence operation is unavailable"), "{m}: {refused}");
     }
-    // B holds no one for the link, though A's client attached showing the chat.
     let held = cb
         .call("_acpmux/attach", json!({"sessionId": remote_id, "limit": 0, "visible": false}))
         .await
@@ -433,11 +556,10 @@ async fn a_peers_link_makes_no_presence_and_typing_through_it_is_refused() {
 }
 
 /// A peer added with the dashboard token only serves this daemon's link as Web, not Peer: the
-/// link still stands for no one there (`hub/presence.rs`). Typing in that peer's chat is refused
-/// here, before it is forwarded, and a visible attach or view through the link records no owner
-/// on the peer, before or after the client that sent it leaves.
+/// link still stands for no one there (`hub/presence.rs`). Authored presence is refused before it
+/// can cross a connection whose dashboard token does not prove a peer daemon.
 #[tokio::test]
-async fn typing_in_a_chat_on_a_dashboard_token_peer_is_refused_before_forwarding() {
+async fn authored_presence_over_a_dashboard_token_link_is_refused() {
     let b = hub(config(PermissionPolicy::Ask)).await;
     let (port, _) = listen_with_peer_token(b.clone(), "presence-web").await;
     let mut cb = client(b.clone()).await;
@@ -448,9 +570,24 @@ async fn typing_in_a_chat_on_a_dashboard_token_peer_is_refused_before_forwarding
         .await
         .unwrap();
     let mut ca = client(a.clone()).await;
+    // Opt in on A so the request reaches B's Web-origin author guard instead of
+    // being refused locally by the shared-presence Live gate.
+    ca.call("_acpmux/live", json!({"live": true})).await.unwrap();
     ca.call("_acpmux/attach", json!({"sessionId": "b/web-shared", "limit": 0})).await.unwrap();
-    let refused = ca.call("_acpmux/typing", json!({"sessionId": "b/web-shared", "on": true})).await;
-    assert!(refused.unwrap_err().contains("a peer daemon's link carries none"));
+    let author = json!({"id": "tailnet:ana@example.com", "name": "Ana"});
+    for (m, params) in [
+        (
+            "_acpmux/typing",
+            json!({"sessionId": "b/web-shared", "on": true, "_meta": {"acpmux": {"author": author}}}),
+        ),
+        (
+            "_acpmux/view",
+            json!({"sessionId": "b/web-shared", "visible": true, "_meta": {"acpmux": {"author": author}}}),
+        ),
+    ] {
+        let refused = ca.raw(m, params).await;
+        assert_eq!(refused["error"]["data"]["reason"], "author.origin_refused", "{m}: {refused}");
+    }
     let held = cb
         .call("_acpmux/attach", json!({"sessionId": remote_id, "limit": 0, "visible": false}))
         .await
@@ -460,11 +597,212 @@ async fn typing_in_a_chat_on_a_dashboard_token_peer_is_refused_before_forwarding
     drop(ca);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(a.peers()[0]["connected"], true, "the link outlives its client");
-    let held = cb
-        .call("_acpmux/attach", json!({"sessionId": remote_id, "limit": 0, "visible": false}))
+}
+
+/// A stable participant must return after a link flap without another view/typing request.
+#[tokio::test]
+async fn peer_presence_recovers_unchanged_participants_after_reconnect() {
+    let b = hub(config(PermissionPolicy::Ask)).await;
+    let (port, token) = listen_with_peer_token(b.clone(), "presence-reconnect").await;
+    let mut cb = client(b.clone()).await;
+    let session = cb
+        .call(
+            method::SESSION_NEW,
+            json!({
+                "cwd": std::env::temp_dir(), "mcpServers": [],
+                "_meta": {"acpmux": {"name": "presence-stable"}}
+            }),
+        )
         .await
         .unwrap();
-    assert_eq!(held["presence"]["participants"], json!([]), "{held}");
+    let sid = session["sessionId"].as_str().unwrap();
+    cb.call("_acpmux/live", json!({"live": true})).await.unwrap();
+    cb.call(method::MUX_ATTACH, json!({"sessionId": sid, "visible": false})).await.unwrap();
+    cb.call(
+        method::MUX_VIEW,
+        json!({
+            "sessionId": sid, "visible": true,
+            "_meta": {"acpmux": {"author": {"id": "tailnet:stable-ana", "name": "Ana"}}}
+        }),
+    )
+    .await
+    .unwrap();
+    let (relay, flap) = one_flap_relay(port, Duration::ZERO).await;
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    a.add_peer("b", &format!("ws://127.0.0.1:{relay}"), Some("tok".into()), Some(token), true)
+        .await
+        .unwrap();
+    let mut ca = client(a.clone()).await;
+    let attached = ca
+        .call(
+            method::MUX_ATTACH,
+            json!({
+                "sessionId": "b/presence-stable", "limit": 0, "visible": false
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(attached["presence"]["participants"][0]["id"], "tailnet:stable-ana");
+    let peer = a.peer_by_name("b").unwrap();
+    let epoch = peer.link_epoch();
+    let mut settled = peer.settled();
+    flap.send(()).unwrap();
+    ca.wait(method::MUX_PRESENCE, |p| p["participants"] == json!([])).await;
+    ca.wait(method::MUX_PRESENCE, |p| p["participants"][0]["id"] == "tailnet:stable-ana").await;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while peer.link_epoch() == epoch
+            || !peer.connected.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            settled.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("peer reconnects");
+    // No client on B changed presence after the initial view.
+    assert_eq!(b.presence.snapshot(sid)["participants"][0]["id"], "tailnet:stable-ana");
+}
+
+/// Presence authored on B is relayed to A and restored after the peer link
+/// reconnects. The view remains visible even though the only request between
+/// the view and the flap is a typing on/off pair.
+#[tokio::test]
+async fn authored_peer_view_survives_reconnect_without_new_client_input() {
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let mut ca = client(a.clone()).await;
+    let session = ca
+        .call(
+            method::SESSION_NEW,
+            json!({
+                "cwd": std::env::temp_dir(), "mcpServers": [],
+                "_meta": {"acpmux": {"name": "outgoing-presence"}}
+            }),
+        )
+        .await
+        .unwrap();
+    let sid = session["sessionId"].as_str().unwrap().to_owned();
+    ca.call("_acpmux/live", json!({"live": true})).await.unwrap();
+    ca.call(method::MUX_ATTACH, json!({"sessionId": sid, "visible": false})).await.unwrap();
+
+    let (port, token) = listen_with_peer_token(a.clone(), "presence-outgoing-reconnect").await;
+    let (relay, flap) = one_flap_relay(port, Duration::ZERO).await;
+    let b = hub(config(PermissionPolicy::Ask)).await;
+    b.add_peer("a", &format!("ws://127.0.0.1:{relay}"), Some("tok".into()), Some(token), true)
+        .await
+        .unwrap();
+    let mut cb = client(b.clone()).await;
+    cb.call("_acpmux/live", json!({"live": true})).await.unwrap();
+    cb.call(
+        method::MUX_ATTACH,
+        json!({"session": "a/outgoing-presence", "limit": 0, "visible": false}),
+    )
+    .await
+    .unwrap();
+
+    // B's app authors presence on A's chat through the peer link. A's client
+    // is the observer, so the test exercises both the outgoing and replay
+    // paths rather than a local-only presence update.
+    let author = json!({"id": "tailnet:outgoing-ana", "name": "Ana"});
+    cb.call(
+        method::MUX_VIEW,
+        json!({
+            "sessionId": "a/outgoing-presence", "visible": true,
+            "_meta": {"acpmux": {"author": author}}
+        }),
+    )
+    .await
+    .unwrap();
+    cb.call(
+        "_acpmux/typing",
+        json!({"sessionId": "a/outgoing-presence", "on": true, "_meta": {"acpmux": {"author": author}}}),
+    )
+    .await
+    .unwrap();
+    cb.call(
+        "_acpmux/typing",
+        json!({"sessionId": "a/outgoing-presence", "on": false, "_meta": {"acpmux": {"author": author}}}),
+    )
+    .await
+    .unwrap();
+    let stable = ca
+        .wait(method::MUX_PRESENCE, |p| {
+            p["participants"].as_array().is_some_and(|people| {
+                people.iter().any(|person| {
+                    person["id"] == "tailnet:outgoing-ana"
+                        && person["viewing"] == true
+                        && person["typing"] == false
+                })
+            })
+        })
+        .await;
+    assert_eq!(stable["participants"].as_array().unwrap().len(), 1, "{stable}");
+
+    flap.send(()).unwrap();
+    ca.wait(method::MUX_PRESENCE, |p| p["participants"] == json!([])).await;
+    let restored = ca
+        .wait(method::MUX_PRESENCE, |p| {
+            p["participants"].as_array().is_some_and(|people| {
+                people.iter().any(|person| {
+                    person["id"] == "tailnet:outgoing-ana"
+                        && person["viewing"] == true
+                        && person["typing"] == false
+                })
+            })
+        })
+        .await;
+    assert_eq!(restored["participants"].as_array().unwrap().len(), 1, "{restored}");
+}
+
+/// Identical raw ids from different peers never mix their presence in a local client.
+#[tokio::test]
+async fn peer_presence_is_scoped_to_the_attached_source() {
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let sessions = vec![json!({"sessionId": "same-chat", "name": "twin"})];
+    for name in ["left", "right"] {
+        let port = lying_peer(Lying {
+            instance: json!(name),
+            sessions: sessions.clone(),
+            ..Lying::default()
+        })
+        .await;
+        a.add_peer(name, &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+            .await
+            .unwrap();
+    }
+    let mut watcher = client(a.clone()).await;
+    watcher.call("_acpmux/attach", json!({"sessionId": "right/twin", "limit": 0})).await.unwrap();
+    watcher.call("_acpmux/live", json!({"live": true})).await.unwrap();
+    let legacy = watcher
+        .raw(
+            "_acpmux/view",
+            json!({"sessionId": "right/twin", "visible": true,
+        "_meta": {"acpmux": {"author": {"id": "ana", "name": "Ana"}}}}),
+        )
+        .await;
+    assert_eq!(legacy["error"]["data"]["reason"], "peerFeature.unsupported", "{legacy}");
+    a.presence.publish_remote(
+        &json!({"sessionId": "same-chat", "participants": [{"id": "wrong"}]}),
+        "left",
+    );
+    a.presence.publish_remote(
+        &json!({"sessionId": "same-chat", "participants": [{"id": "right"}]}),
+        "right",
+    );
+    let first = watcher
+        .wait("_acpmux/presence", |p| !p["participants"].as_array().unwrap().is_empty())
+        .await;
+    assert_eq!(first["participants"][0]["id"], "right", "{first}");
+    assert!(first.get("_acpmuxPeer").is_none());
+    // Overwrite the right chat's final withdrawal before this current-thread fanout can run.
+    // Recovery must replay its cached snapshot, not only this daemon's local attachments.
+    a.presence.publish_remote(&json!({"sessionId": "same-chat", "participants": []}), "right");
+    for _ in 0..1024 {
+        a.presence.publish_remote(
+            &json!({"sessionId": "same-chat", "participants": [{"id": "wrong"}]}),
+            "left",
+        );
+    }
+    let recovered = watcher.wait("_acpmux/presence", |p| p["participants"] == json!([])).await;
+    assert!(recovered.get("_acpmuxPeer").is_none());
 }
 
 /// A peer that lists a chat under one of this daemon's own raw ids: a client attached to the
@@ -520,8 +858,12 @@ async fn hears_no_local_presence(local: &mut C, far: &mut C, own: &str) {
     loop {
         let line =
             tokio::time::timeout(Duration::from_secs(20), far.rx.recv()).await.unwrap().unwrap();
-        assert!(!line.contains("_acpmux/presence"), "{line}");
-        if matches!(Message::parse(&line), Ok(Message::Response { id, .. }) if id == far.next) {
+        let message = Message::parse(&line).unwrap();
+        assert!(
+            !matches!(&message, Message::Notification { method, .. } if method == method::MUX_PRESENCE),
+            "{line}"
+        );
+        if matches!(message, Message::Response { id, .. } if id == far.next) {
             break;
         }
     }
@@ -1064,6 +1406,7 @@ async fn an_app_prompt_forwarded_by_a_peer_waits_for_the_owning_daemons_trust() 
         record: root.join("home").join("trust.json"),
         agent_home: None,
         cmux_worktrees: None,
+        peer_scratch: None,
     }));
     let (port, peer_token) = listen_with_peer_token(b.clone(), "trust").await;
     let mut cb = client(b.clone()).await;
@@ -1311,6 +1654,7 @@ async fn an_app_trust_answer_for_a_peers_folder_is_checked_and_recorded_by_the_p
         record: record.clone(),
         agent_home: None,
         cmux_worktrees: None,
+        peer_scratch: None,
     }));
     let (port, peer_token) = listen_with_peer_token(b.clone(), "trust-set").await;
     let (relay, from_b) = recording_relay(port).await;
@@ -1377,6 +1721,321 @@ async fn an_app_trust_answer_for_a_peers_folder_is_checked_and_recorded_by_the_p
     let r = app.call(method::SESSION_PROMPT, prompt("after-trust")).await;
     assert!(r.is_ok(), "{r:?}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A pending peer chat has no session to route by yet. Its folder trust must be read and
+/// answered on that peer, without changing the local daemon's record for the same path.
+#[tokio::test]
+async fn explicit_peer_trust_is_sessionless_and_keeps_each_machines_record_separate() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temp.path()).unwrap();
+    let local_folder = root.join("local-project");
+    let peer_folder = root.join("peer-project");
+    for path in [&local_folder, &peer_folder] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let paths = |name: &str| acpmux::trust::Paths {
+        claude_json: root.join(name).join("claude.json"),
+        codex_config: root.join(name).join("config.toml"),
+        record: root.join(name).join("trust.json"),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    };
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let mut cfg = config(PermissionPolicy::Ask);
+    cfg.web_roots = vec![peer_folder.to_string_lossy().into_owned()];
+    let b = hub(cfg).await;
+    a.set_trust_gate(Some(paths("a")));
+    b.set_trust_gate(Some(paths("b")));
+    let (port, peer_token) = listen_with_peer_token(b.clone(), "sessionless-trust").await;
+    let (relay, from_b) = recording_relay(port).await;
+    a.add_peer("b", &format!("ws://127.0.0.1:{relay}"), Some("tok".into()), Some(peer_token), true)
+        .await
+        .unwrap();
+    assert!(a.sessions().is_empty());
+    assert!(b.sessions().is_empty());
+    let connect = |origin| {
+        let (tx, input) = mpsc::channel(64);
+        let (output, rx) = mpsc::channel(4096);
+        tokio::spawn(acpmux::server::serve_connection_with(a.clone(), input, output, origin));
+        C { tx, rx, next: 0 }
+    };
+    let mut app = connect(acpmux::server::Origin::LocalApp);
+    let mut web = connect(acpmux::server::Origin::Web);
+    let mut forwarded_web = connect(acpmux::server::Origin::Peer);
+
+    let initialized = app.call(method::INITIALIZE, json!({"protocolVersion": 1})).await.unwrap();
+    assert!(
+        initialized["_meta"]["acpmux"]["extensions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("acp.trust.peer-v1")),
+        "the app must negotiate sessionless peer trust before sending its selector: {initialized}"
+    );
+    let read =
+        app.call(method::ACP_TRUST_GET, json!({"peer": "b", "cwd": peer_folder})).await.unwrap();
+    assert_eq!(read["peer"], "b", "{read}");
+    assert_eq!(read["level"], "unknown", "{read}");
+    // A missing destination path reaches B, and is rejected there without recording anything.
+    let missing = peer_folder.join("missing");
+    let error = app
+        .call(method::ACP_TRUST_SET, json!({"peer": "b", "cwd": missing, "level": "trusted"}))
+        .await
+        .unwrap_err();
+    assert!(error.starts_with("cwd is refused"), "{error}");
+    assert!(String::from_utf8_lossy(&from_b.lock().unwrap()).contains("cwd is refused"));
+    assert!(!paths("a").record.exists());
+    assert!(!paths("b").record.exists());
+
+    // Browser provenance cannot be upgraded by a peer selector or a forged app marker.
+    for caller in [&mut web, &mut forwarded_web] {
+        let reply = caller
+            .raw(
+                method::ACP_TRUST_SET,
+                json!({"peer": "b", "cwd": peer_folder, "level": "trusted",
+                       "_meta": {"acpmux": {"via": "web"}}}),
+            )
+            .await;
+        assert_eq!(reply["error"]["data"]["reason"], "trust.remote", "{reply}");
+    }
+    let forged = web
+        .raw(
+            method::ACP_TRUST_SET,
+            json!({"peer": "b", "cwd": peer_folder, "level": "trusted",
+                   "_meta": {"acpmux": {"via": "app"}}}),
+        )
+        .await;
+    assert_eq!(forged["error"]["data"]["reason"], "trust.remote", "{forged}");
+    assert!(!paths("b").record.exists());
+
+    // The destination also enforces its own roots, not the forwarding daemon's folders.
+    let outside = app
+        .call(method::ACP_TRUST_SET, json!({"peer": "b", "cwd": local_folder, "level": "trusted"}))
+        .await;
+    assert!(outside.is_err(), "{outside:?}");
+    let spelling = peer_folder.join("..").join("peer-project");
+    let set = app
+        .call(method::ACP_TRUST_SET, json!({"peer": "b", "cwd": spelling, "level": "trusted"}))
+        .await
+        .unwrap();
+    assert_eq!(set["peer"], "b", "{set}");
+    assert_eq!(set["cwd"], json!(peer_folder), "{set}");
+    assert_eq!(set["level"], "trusted", "{set}");
+    let remote =
+        app.call(method::ACP_TRUST_GET, json!({"peer": "b", "cwd": peer_folder})).await.unwrap();
+    assert_eq!(remote["level"], "trusted", "{remote}");
+    let local = app.call(method::ACP_TRUST_GET, json!({"cwd": peer_folder})).await.unwrap();
+    assert_eq!(local["level"], "unknown", "peer trust leaked onto this machine: {local}");
+    assert!(!paths("a").record.exists());
+
+    // Omitting peer retains the local route, including for a different project folder.
+    app.call(method::ACP_TRUST_SET, json!({"cwd": local_folder, "level": "trusted"}))
+        .await
+        .unwrap();
+    let local = app.call(method::ACP_TRUST_GET, json!({"cwd": local_folder})).await.unwrap();
+    assert_eq!(local["level"], "trusted", "{local}");
+    let remote =
+        app.call(method::ACP_TRUST_GET, json!({"peer": "b", "cwd": local_folder})).await.unwrap();
+    assert_eq!(remote["level"], "unknown", "local trust leaked onto the peer: {remote}");
+    assert!(a.sessions().is_empty(), "trust must not manufacture a routing session");
+    assert!(b.sessions().is_empty());
+}
+
+#[tokio::test]
+async fn explicit_peer_trust_rejects_unknown_invalid_or_ambiguous_selectors_without_local_fallback()
+{
+    let temp = tempfile::tempdir().unwrap();
+    let folder = std::fs::canonicalize(temp.path()).unwrap();
+    let record = folder.join("trust.json");
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    a.set_trust_gate(Some(acpmux::trust::Paths {
+        claude_json: folder.join("claude.json"),
+        codex_config: folder.join("config.toml"),
+        record: record.clone(),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    }));
+    let mut local = client(a.clone()).await;
+    for method in [method::ACP_TRUST_GET, method::ACP_TRUST_SET] {
+        for selector in [json!("absent-peer"), json!(""), json!(null), json!(17)] {
+            let reply = local
+                .raw(method, json!({"peer": selector, "cwd": folder, "level": "trusted"}))
+                .await;
+            assert!(reply.get("error").is_some(), "{reply}");
+        }
+        for key in ["sessionId", "session", "name"] {
+            let mut params = json!({"peer": "absent-peer", "cwd": folder, "level": "trusted"});
+            params[key] = json!("other-session");
+            let reply = local.raw(method, params).await;
+            assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        }
+    }
+    assert!(!record.exists(), "a rejected destination wrote local trust");
+}
+
+/// A is paired with B, and B separately knows C. A's peer credential is not authority to
+/// use B's private peer aliases, either for a trust answer or for starting a chat on C.
+#[tokio::test]
+async fn explicit_peer_trust_and_session_start_cannot_select_a_third_daemon() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temp.path()).unwrap();
+    let folder = root.join("project");
+    std::fs::create_dir_all(&folder).unwrap();
+    let paths = |name: &str| acpmux::trust::Paths {
+        claude_json: root.join(name).join("claude.json"),
+        codex_config: root.join(name).join("config.toml"),
+        record: root.join(name).join("trust.json"),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    };
+    let config = || {
+        let mut cfg = config(PermissionPolicy::Ask);
+        cfg.web_roots = vec![folder.to_string_lossy().into_owned()];
+        cfg
+    };
+    let a = hub(config()).await;
+    let b = hub(config()).await;
+    let c = hub(config()).await;
+    b.set_trust_gate(Some(paths("b")));
+    c.set_trust_gate(Some(paths("c")));
+    let (c_port, c_token) = listen_with_peer_token(c.clone(), "trust-third-c").await;
+    b.add_peer(
+        "private-c",
+        &format!("ws://127.0.0.1:{c_port}"),
+        Some("tok".into()),
+        Some(c_token),
+        true,
+    )
+    .await
+    .unwrap();
+    let (b_port, b_token) = listen_with_peer_token(b.clone(), "trust-third-b").await;
+    a.add_peer("b", &format!("ws://127.0.0.1:{b_port}"), Some("tok".into()), Some(b_token), true)
+        .await
+        .unwrap();
+    let ab = a.peer_by_name("b").unwrap();
+    for method in [method::ACP_TRUST_GET, method::ACP_TRUST_SET, method::SESSION_NEW] {
+        // The same refusal for a real alias and an invented one avoids disclosing B's peers.
+        for peer in ["private-c", "unknown-c"] {
+            let params = if method == method::SESSION_NEW {
+                json!({"cwd": folder, "mcpServers": [], "_meta": {"acpmux": {"peer": peer}}})
+            } else {
+                json!({"cwd": folder, "peer": peer, "level": "trusted"})
+            };
+            let error = ab.request(method, params).await.unwrap_err();
+            assert_eq!(error.data.as_ref().unwrap()["reason"], "peer.forward_refused", "{error:?}");
+            assert!(
+                !error.message.contains(peer),
+                "the refusal revealed B's peer alias: {error:?}"
+            );
+        }
+    }
+    let web_start = ab
+        .request(
+            method::SESSION_NEW,
+            json!({
+                "cwd": folder, "mcpServers": [],
+                "_meta": {"acpmux": {"peer": "private-c", "via": "web"}}
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(web_start.data.as_ref().unwrap()["reason"], "peer.forward_refused");
+    assert!(!paths("b").record.exists());
+    assert!(!paths("c").record.exists(), "A wrote trust on B's private peer");
+    assert!(b.sessions().is_empty());
+    assert!(c.sessions().is_empty(), "A started an agent on B's private peer");
+
+    // B's local caller still owns that choice. Its selector is consumed before the request
+    // reaches C over the very same peer-origin connection that must reject another selector.
+    let mut local_b = client(b.clone()).await;
+    let trusted = local_b
+        .call(
+            method::ACP_TRUST_SET,
+            json!({"peer": "private-c", "cwd": folder, "level": "trusted"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(trusted["peer"], "private-c");
+    assert_eq!(trusted["level"], "trusted");
+    assert!(!paths("b").record.exists());
+    assert!(paths("c").record.exists());
+}
+
+#[tokio::test]
+async fn explicit_peer_trust_rejects_a_known_disconnected_peer_without_local_write() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = std::fs::canonicalize(temp.path()).unwrap();
+    let record = folder.join("trust.json");
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    a.set_trust_gate(Some(acpmux::trust::Paths {
+        claude_json: folder.join("claude.json"),
+        codex_config: folder.join("config.toml"),
+        record: record.clone(),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    }));
+    // Keep the port reserved but do not listen; no other test can turn this into a live peer.
+    let bound = tokio::net::TcpSocket::new_v4().unwrap();
+    bound.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = bound.local_addr().unwrap().port();
+    a.add_peer("offline", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+        .await
+        .unwrap();
+    assert!(
+        !a.peer_by_name("offline").unwrap().connected.load(std::sync::atomic::Ordering::SeqCst)
+    );
+    let (tx, input) = mpsc::channel(64);
+    let (output, rx) = mpsc::channel(4096);
+    tokio::spawn(acpmux::server::serve_connection_with(
+        a.clone(),
+        input,
+        output,
+        acpmux::server::Origin::LocalApp,
+    ));
+    let mut app = C { tx, rx, next: 0 };
+    for method in [method::ACP_TRUST_GET, method::ACP_TRUST_SET] {
+        let reply =
+            app.raw(method, json!({"peer": "offline", "cwd": folder, "level": "trusted"})).await;
+        assert_eq!(reply["error"]["data"]["reason"], "peer_unreachable", "{reply}");
+    }
+    assert!(!record.exists(), "offline peer trust fell back to this machine");
+    a.peer_by_name("offline").unwrap().stop();
+}
+
+#[tokio::test]
+async fn explicit_peer_trust_refuses_a_connected_peer_without_the_trust_protocol() {
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let port = lying_peer(Lying { answers: json!({"level": "trusted"}), ..Lying::default() }).await;
+    a.add_peer("old", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+        .await
+        .unwrap();
+    assert!(a.peer_by_name("old").unwrap().connected.load(std::sync::atomic::Ordering::SeqCst));
+    let mut local = client(a.clone()).await;
+    let (tx, input) = mpsc::channel(64);
+    let (output, rx) = mpsc::channel(4096);
+    tokio::spawn(acpmux::server::serve_connection_with(
+        a.clone(),
+        input,
+        output,
+        acpmux::server::Origin::LocalApp,
+    ));
+    let mut app = C { tx, rx, next: 0 };
+    for caller in [&mut local, &mut app] {
+        for method in [method::ACP_TRUST_GET, method::ACP_TRUST_SET] {
+            let reply = caller
+                .raw(
+                    method,
+                    json!({"peer": "old", "cwd": std::env::temp_dir(), "level": "trusted"}),
+                )
+                .await;
+            assert_eq!(reply["error"]["data"]["reason"], "trust.peer_unsupported", "{reply}");
+        }
+    }
+    a.peer_by_name("old").unwrap().stop();
 }
 
 /// A connection that never proves the person key: what an agent, the CLI or
@@ -2005,6 +2664,201 @@ async fn peered_watcher_sees_a_pending_prompt_and_only_the_persons_proof_allows_
     assert_eq!(decided["msg"]["outcome"]["optionId"], "yes", "{decided}");
 }
 
+/// A peer's notices name its session as its list row does: a watcher on A gets the peer's
+/// `_acpmux/permission_pending` and `_acpmux/session_changed` with `qualifiedSessionId` equal to
+/// the row's (`peer/id`), beside the raw `sessionId` and `peer`, so an app that found the prompt
+/// by the row's qualified id matches the live notice and its withdrawal to it.
+#[tokio::test]
+async fn a_peer_sessions_notices_carry_its_rows_qualified_id() {
+    let b = hub(config(PermissionPolicy::Ask)).await;
+    let (port, peer_token) = listen_with_peer_token(b.clone(), "noticeqid").await;
+    let mut cb = plain(b.clone()).await;
+    let s = cb
+        .call(
+            method::SESSION_NEW,
+            json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": "far-qid"}}}),
+        )
+        .await
+        .unwrap();
+    let remote_id = s["sessionId"].as_str().unwrap().to_owned();
+    cb.call(method::MUX_ATTACH, json!({"sessionId": remote_id, "limit": 0})).await.unwrap();
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    a.add_peer("b", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), Some(peer_token), true)
+        .await
+        .unwrap();
+    let mut watcher = plain(a.clone()).await;
+    let listed = watcher.call(method::MUX_SESSIONS, json!({})).await.unwrap();
+    let row = listed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["sessionId"] == remote_id.as_str() && r["peer"] == "b")
+        .cloned()
+        .unwrap_or_else(|| panic!("B's session is not listed on A: {listed}"));
+    let qualified = row["qualifiedSessionId"].as_str().expect("the row's qualified id").to_owned();
+    assert_eq!(qualified, format!("b/{remote_id}"), "{row}");
+    watcher.call(method::MUX_WATCH, json!({"enabled": true})).await.unwrap();
+
+    cb.next += 1;
+    let prompt_id = cb.next;
+    cb.tx
+        .send(
+            Message::request(
+                prompt_id,
+                method::SESSION_PROMPT,
+                json!({"sessionId": remote_id, "prompt": [{"type": "text", "text": "ask: deploy"}]}),
+            )
+            .to_line(),
+        )
+        .await
+        .unwrap();
+    let pending =
+        watcher.wait(method::MUX_PERMISSION_PENDING, |p| p["sessionId"] == remote_id).await;
+    assert_eq!(pending["peer"], "b", "{pending}");
+    assert_eq!(pending["sessionId"], remote_id.as_str(), "the raw id stays: {pending}");
+    assert_eq!(pending["qualifiedSessionId"], qualified.as_str(), "{pending}");
+    let perm = pending["permissionId"].as_str().expect("the prompt's id").to_owned();
+
+    // Answered on B: A's watcher hears the peer's row change, under the same qualified id.
+    cb.call(
+        method::MUX_PERMISSION_RESPOND,
+        json!({"sessionId": remote_id, "permissionId": perm, "optionId": "no"}),
+    )
+    .await
+    .unwrap();
+    let changed = watcher
+        .wait(method::MUX_SESSION_CHANGED, |p| {
+            p["sessionId"] == remote_id && p["kind"] == "permission_decision"
+        })
+        .await;
+    assert_eq!(changed["peer"], "b", "{changed}");
+    assert_eq!(changed["qualifiedSessionId"], qualified.as_str(), "{changed}");
+    assert_eq!(changed["session"]["qualifiedSessionId"], qualified.as_str(), "{changed}");
+}
+
+/// A peer's chat attached on A by its row's id (`attached_by_row`): B's and A's hubs and
+/// clients, the chat's raw id on B and its row's `qualifiedSessionId` on A.
+struct AttachedPeerChat {
+    _hubs: (Arc<Hub>, Arc<Hub>),
+    cb: C,
+    ca: C,
+    remote_id: String,
+    qualified: String,
+}
+
+impl AttachedPeerChat {
+    /// B's prompt `text` in its chat, sent without waiting for its turn (`_meta` as given).
+    async fn prompt_on_b(&mut self, text: &str, meta: Value) {
+        self.cb.next += 1;
+        let params = json!({"sessionId": self.remote_id, "prompt": [{"type": "text", "text": text}], "_meta": meta});
+        self.cb
+            .tx
+            .send(Message::request(self.cb.next, method::SESSION_PROMPT, params).to_line())
+            .await
+            .unwrap();
+    }
+}
+
+/// B's chat as A lists it, attached by a client of A under the row's `qualifiedSessionId`
+/// (`attach`: the attach's other params, `eventStream` for one).
+async fn attached_by_row(tag: &str, attach: Value) -> AttachedPeerChat {
+    let b = hub(config(PermissionPolicy::Ask)).await;
+    let (port, peer_token) = listen_with_peer_token(b.clone(), tag).await;
+    let mut cb = plain(b.clone()).await;
+    let s = cb
+        .call(
+            method::SESSION_NEW,
+            json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": tag}}}),
+        )
+        .await
+        .unwrap();
+    let remote_id = s["sessionId"].as_str().unwrap().to_owned();
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    a.add_peer("b", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), Some(peer_token), true)
+        .await
+        .unwrap();
+    let mut ca = plain(a.clone()).await;
+    let listed = ca.call(method::MUX_SESSIONS, json!({})).await.unwrap();
+    let row = listed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["sessionId"] == remote_id.as_str() && r["peer"] == "b")
+        .cloned()
+        .unwrap_or_else(|| panic!("B's session is not listed on A: {listed}"));
+    let qualified = row["qualifiedSessionId"].as_str().expect("the row's qualified id").to_owned();
+    assert_eq!(qualified, format!("b/{remote_id}"), "{row}");
+    let mut params = json!({"sessionId": qualified, "limit": 0});
+    for (k, v) in attach.as_object().unwrap() {
+        params[k] = v.clone();
+    }
+    ca.call(method::MUX_ATTACH, params).await.unwrap();
+    AttachedPeerChat { _hubs: (a, b), cb, ca, remote_id, qualified }
+}
+
+/// An event stream attached on A hears the peer chat's `_acpmux/event`s under the row's
+/// `qualifiedSessionId`, beside the raw `sessionId` and `peer`.
+#[tokio::test]
+async fn an_attached_event_stream_hears_a_peer_chats_events_under_its_rows_qualified_id() {
+    let mut chat = attached_by_row("qid-event", json!({"eventStream": true})).await;
+    chat.prompt_on_b("hello", json!({})).await;
+    let end = chat.ca.wait(method::MUX_EVENT, |p| p["kind"] == "turn_end").await;
+    assert_eq!(end["sessionId"], chat.remote_id.as_str(), "the raw id stays: {end}");
+    assert_eq!(end["peer"], "b", "{end}");
+    assert_eq!(end["qualifiedSessionId"], chat.qualified.as_str(), "{end}");
+}
+
+/// A plain attachment on A hears the peer chat's `session/update`s under the row's
+/// `qualifiedSessionId`.
+#[tokio::test]
+async fn an_attached_client_hears_a_peer_chats_session_updates_under_its_rows_qualified_id() {
+    let mut chat = attached_by_row("qid-update", json!({})).await;
+    chat.prompt_on_b("hello", json!({})).await;
+    let update = chat
+        .ca
+        .wait(method::SESSION_UPDATE, |p| p["update"]["sessionUpdate"] == "agent_message_chunk")
+        .await;
+    assert_eq!(update["sessionId"], chat.remote_id.as_str(), "the raw id stays: {update}");
+    assert_eq!(update["peer"], "b", "{update}");
+    assert_eq!(update["qualifiedSessionId"], chat.qualified.as_str(), "{update}");
+}
+
+/// A plain attachment on A hears a message to the peer chat (`_acpmux/message`) under the row's
+/// `qualifiedSessionId`.
+#[tokio::test]
+async fn an_attached_client_hears_a_peer_chats_messages_under_its_rows_qualified_id() {
+    let mut chat = attached_by_row("qid-message", json!({})).await;
+    let to = format!("acp:{}", chat.remote_id);
+    let meta = json!({"acpmux": {"promptId": "p-qid", "provenance": {
+        "kind": "agent_message", "from": "acp:qid-sender", "fromName": "qid-sender", "to": to,
+        "msgId": "m-qid", "threadId": "t-qid"}}});
+    chat.prompt_on_b("hello", meta).await;
+    let message = chat.ca.wait(method::MUX_MESSAGE, |p| p["messageId"] == "m-qid").await;
+    assert_eq!(message["sessionId"], chat.remote_id.as_str(), "the raw id stays: {message}");
+    assert_eq!(message["peer"], "b", "{message}");
+    assert_eq!(message["qualifiedSessionId"], chat.qualified.as_str(), "{message}");
+}
+
+/// A plain attachment on A hears the peer chat's prompt (`_acpmux/permission_pending`, `via`
+/// `attach`) under the row's `qualifiedSessionId`, so an app matches it to the row it found.
+#[tokio::test]
+async fn an_attached_client_hears_a_peer_chats_prompt_under_its_rows_qualified_id() {
+    let mut chat = attached_by_row("qid-pending", json!({})).await;
+    chat.prompt_on_b("ask: deploy", json!({})).await;
+    let pending = chat.ca.wait(method::MUX_PERMISSION_PENDING, |p| p["via"] == "attach").await;
+    assert_eq!(pending["sessionId"], chat.remote_id.as_str(), "the raw id stays: {pending}");
+    assert_eq!(pending["peer"], "b", "{pending}");
+    assert_eq!(pending["qualifiedSessionId"], chat.qualified.as_str(), "{pending}");
+    let perm = pending["permissionId"].as_str().expect("the prompt's id").to_owned();
+    chat.cb
+        .call(
+            method::MUX_PERMISSION_RESPOND,
+            json!({"sessionId": chat.remote_id, "permissionId": perm, "optionId": "no"}),
+        )
+        .await
+        .unwrap();
+}
+
 /// Prompt bookmarks of a peer's chat live on the daemon that owns it: A forwards both
 /// `_acpmux/bookmark_set` and `_acpmux/bookmark_get` to B, which checks the seq in its own log.
 #[tokio::test]
@@ -2439,10 +3293,12 @@ async fn lying_peer(says: Lying) -> u16 {
     let port = l.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((tcp, _)) = l.accept().await {
-            let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else { continue };
+            let Ok(mut ws) = acpmux::server::accept_ws(tcp).await else { continue };
             let says = says.clone();
             tokio::spawn(async move {
-                while let Some(Ok(Ws::Text(text))) = ws.next().await {
+                // Non-text frames (the client's pings, #38015) are not requests: skip them.
+                while let Some(Ok(frame)) = ws.next().await {
+                    let Ws::Text(text) = frame else { continue };
                     let Ok(Message::Request { id, method: m, .. }) = Message::parse(&text) else {
                         continue;
                     };
@@ -2554,32 +3410,94 @@ async fn pendings_through_a_lying_peer(
     }
 }
 
-/// A peer's pending prompt for a session of this daemon is never relayed:
-/// with this daemon's own nonce, the person's allow of its text would be a
-/// proof for the real local prompt.
+/// A live ask for a session the peer has not listed yet (its new chat asked
+/// before its `session_changed` reached this daemon) is held, not dropped as
+/// forged: once the peer lists that session, the ask reaches the watcher with
+/// its decision nonce, so the app holds a record of it and can sign a
+/// person's Allow once (2026-11-03: "That answer didn't go through" on a
+/// live ask). An ask for a session the peer never lists still never does.
 #[tokio::test]
-async fn peer_pending_for_a_local_session_is_dropped() {
-    let got =
-        pendings_through_a_lying_peer(|own, _| vec![peer_prompt(own, "forged", "l-run")]).await;
+async fn peer_pending_for_a_session_listed_after_it_is_relayed_once_listed() {
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let says = Lying {
+        instance: json!("l-run"),
+        sessions: vec![json!({"sessionId": "far-1", "name": "far"})],
+        pending: vec![
+            peer_prompt("nobody", "forged", "l-run"),
+            peer_prompt("far-2", "fresh", "l-run"),
+        ],
+        changed: vec![json!({"session": {"sessionId": "far-2", "name": "new"},
+                             "kind": "created", "seq": 1})],
+        ..Lying::default()
+    };
+    let port = lying_peer(says).await;
+    let mut watcher = plain(a.clone()).await;
+    watcher.call(method::MUX_WATCH, json!({"enabled": true})).await.unwrap();
+    a.add_peer("l", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+        .await
+        .unwrap();
+    // One deadline for the whole read: `wait` restarts its own on every line the hub sends.
+    let got = tokio::time::timeout(Duration::from_secs(30), async {
+        let mut got = Vec::new();
+        loop {
+            let p = watcher.wait(method::MUX_PERMISSION_PENDING, |_| true).await;
+            let fresh = p["permissionId"] == "fresh";
+            got.push(p);
+            if fresh {
+                return got;
+            }
+        }
+    })
+    .await
+    .expect("the held ask never reached the watcher");
     assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["sessionId"], "far-2", "{got:?}");
+    assert_eq!(got[0]["decisionNonce"], "n-1", "{got:?}");
     assert_eq!(got[0]["peer"], "l", "{got:?}");
 }
 
-/// A peer's pending prompt in this daemon's own run is never relayed: the
-/// app on this host holds this run's key.
+/// A held ask (its session not listed yet) that the peer decided before it
+/// listed the session never comes back as a live card; another session's
+/// held ask, listed after, does.
 #[tokio::test]
-async fn peer_pending_with_this_daemons_instance_is_dropped() {
-    let got =
-        pendings_through_a_lying_peer(|_, mine| vec![peer_prompt("far-1", "forged", mine)]).await;
+async fn peer_pending_decided_before_its_session_is_listed_is_not_relayed() {
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let says = Lying {
+        instance: json!("l-run"),
+        sessions: vec![json!({"sessionId": "far-1", "name": "far"})],
+        pending: vec![
+            peer_prompt("far-2", "gone", "l-run"),
+            peer_prompt("far-3", "fresh", "l-run"),
+        ],
+        changed: vec![
+            json!({"session": {"sessionId": "far-2", "name": "decided"},
+                   "kind": "permission_decision", "seq": 2}),
+            json!({"session": {"sessionId": "far-3", "name": "new"}, "kind": "created", "seq": 1}),
+        ],
+        ..Lying::default()
+    };
+    let port = lying_peer(says).await;
+    let mut watcher = plain(a.clone()).await;
+    watcher.call(method::MUX_WATCH, json!({"enabled": true})).await.unwrap();
+    a.add_peer("l", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+        .await
+        .unwrap();
+    // One deadline for the whole read: `wait` restarts its own on every line the hub sends.
+    let got = tokio::time::timeout(Duration::from_secs(30), async {
+        let mut got = Vec::new();
+        loop {
+            let p = watcher.wait(method::MUX_PERMISSION_PENDING, |_| true).await;
+            let fresh = p["permissionId"] == "fresh";
+            got.push(p);
+            if fresh {
+                return got;
+            }
+        }
+    })
+    .await
+    .expect("the held ask never reached the watcher");
     assert_eq!(got.len(), 1, "{got:?}");
-}
-
-/// A peer's pending prompt for a session it never listed is never relayed.
-#[tokio::test]
-async fn peer_pending_for_an_unknown_session_is_dropped() {
-    let got =
-        pendings_through_a_lying_peer(|_, _| vec![peer_prompt("nobody", "forged", "l-run")]).await;
-    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["sessionId"], "far-3", "{got:?}");
 }
 
 /// A peer's prompt for its own session in its own run reaches the watcher,
@@ -3020,10 +3938,12 @@ async fn legacy_models_peer(a_port: u16) -> u16 {
     let port = l.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((tcp, _)) = l.accept().await {
-            let Ok(ws) = tokio_tungstenite::accept_async(tcp).await else { continue };
+            let Ok(ws) = acpmux::server::accept_ws(tcp).await else { continue };
             tokio::spawn(async move {
                 let (mut sink, mut source) = ws.split();
-                while let Some(Ok(Ws::Text(text))) = source.next().await {
+                // Non-text frames (the client's pings, #38015) are not requests: skip them.
+                while let Some(Ok(frame)) = source.next().await {
+                    let Ws::Text(text) = frame else { continue };
                     let Ok(Message::Request { id, method: m, .. }) = Message::parse(&text) else {
                         continue;
                     };
@@ -3041,7 +3961,9 @@ async fn legacy_models_peer(a_port: u16) -> u16 {
                             let ask = Message::request(1, "_acpmux/models", json!({})).to_line();
                             back.send(Ws::Text(ask.trim_end().to_owned().into())).await.unwrap();
                             let mut rows = vec![json!({"harness": "old-agent", "models": []})];
-                            while let Some(Ok(Ws::Text(t))) = back.next().await {
+                            // Skip non-text frames: this loop reads A's responses.
+                            while let Some(Ok(frame)) = back.next().await {
+                                let Ws::Text(t) = frame else { continue };
                                 if let Ok(Message::Response { result: Some(r), .. }) =
                                     Message::parse(&t)
                                 {
@@ -3105,7 +4027,7 @@ async fn a_legacy_peer_that_asks_back_cannot_loop_models() {
 /// and a name on two machines is left to --host.
 #[tokio::test]
 async fn auto_placement_takes_a_running_name_only_with_reuse_here_or_on_a_peer() {
-    use acpmux::cli::place::resolve;
+    use acpmux::cli::place::{Agent, resolve};
     let named = |n: &str| json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": n}}});
     let b = hub(config(PermissionPolicy::Ask)).await;
     let (port, peer_token) = listen_with_peer_token(b.clone(), "auto-name").await;
@@ -3128,23 +4050,99 @@ async fn auto_placement_takes_a_running_name_only_with_reuse_here_or_on_a_peer()
     tokio::spawn(acpmux::server::serve_unix(a.clone(), l));
     let cli = acpmux::client::Client::connect(&sock).await.unwrap();
 
-    let here =
-        resolve(&cli, "agent", Some("near"), false, false, false).await.unwrap_err().to_string();
+    let here = resolve(
+        &cli,
+        "agent",
+        Some("near"),
+        false,
+        false,
+        false,
+        &[],
+        false,
+        Agent { model: None, preset: None },
+    )
+    .await
+    .unwrap_err()
+    .to_string();
     assert!(here.contains("already runs on this machine") && here.contains("--reuse"), "{here}");
-    assert_eq!(resolve(&cli, "agent", Some("near"), true, false, false).await.unwrap(), None);
-    let there =
-        resolve(&cli, "agent", Some("far"), false, false, false).await.unwrap_err().to_string();
+    assert_eq!(
+        resolve(
+            &cli,
+            "agent",
+            Some("near"),
+            true,
+            false,
+            false,
+            &[],
+            false,
+            Agent { model: None, preset: None }
+        )
+        .await
+        .unwrap(),
+        None
+    );
+    let there = resolve(
+        &cli,
+        "agent",
+        Some("far"),
+        false,
+        false,
+        false,
+        &[],
+        false,
+        Agent { model: None, preset: None },
+    )
+    .await
+    .unwrap_err()
+    .to_string();
     assert!(there.contains("already runs on b"), "{there}");
     assert_eq!(
-        resolve(&cli, "agent", Some("far"), true, false, false).await.unwrap().as_deref(),
+        resolve(
+            &cli,
+            "agent",
+            Some("far"),
+            true,
+            false,
+            false,
+            &[],
+            false,
+            Agent { model: None, preset: None }
+        )
+        .await
+        .unwrap()
+        .as_deref(),
         Some("b")
     );
     // On two machines: not guessed at, even with --reuse.
-    let two =
-        resolve(&cli, "agent", Some("both"), true, false, false).await.unwrap_err().to_string();
-    assert!(two.contains("this machine, b") && two.contains("--host"), "{two}");
+    let two = resolve(
+        &cli,
+        "agent",
+        Some("both"),
+        true,
+        false,
+        false,
+        &[],
+        false,
+        Agent { model: None, preset: None },
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(two.contains("this machine, b") && two.contains("--machine"), "{two}");
     // A new name goes to the pick (which a busy test machine may refuse).
-    if let Err(e) = resolve(&cli, "agent", Some("fresh"), false, false, false).await {
+    if let Err(e) = resolve(
+        &cli,
+        "agent",
+        Some("fresh"),
+        false,
+        false,
+        false,
+        &[],
+        false,
+        Agent { model: None, preset: None },
+    )
+    .await
+    {
         let e = e.to_string();
         assert!(!e.contains("runs on") && !e.contains("--reuse"), "{e}");
     }
@@ -3308,6 +4306,58 @@ async fn an_opaque_agent_link_resolves_to_its_session_where_the_key_is() {
     // An id no session here or on a peer hashes to.
     let e = ca.call("_acpmux/resolve", json!({"query": link(unknown)})).await.unwrap_err();
     assert!(e.contains("no session") && e.contains("peers (b)"), "{e}");
+    let _ = std::fs::remove_file(&key_file);
+}
+
+/// A PR footer written inside a profile's chat (`claude-sr2`, a router's Claude Code) names the
+/// harness it runs, `claude`, not the profile's family: agent-identity reads it from inside the
+/// session (CLAUDE_CODE_SESSION_ID). The id still opens the chat. Before, only the family was
+/// hashed, so every footer from such a chat named nothing and cmux.com's page was a dead end.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_opaque_agent_link_minted_under_the_base_harness_resolves_a_profile_chat() {
+    let mut cfg = config(PermissionPolicy::Ask);
+    let mut profile = cfg.harnesses["fake"].clone();
+    profile.family = Some("fake-sr2".into());
+    cfg.harnesses.insert("fake-sr2".into(), profile);
+    cfg.default_harness = Some("fake-sr2".into());
+    let a = hub(cfg).await;
+    let mut ca = client(a.clone()).await;
+    let new = json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": "profile-opaque"}}});
+    let chat =
+        ca.call(method::SESSION_NEW, new).await.unwrap()["sessionId"].as_str().unwrap().to_owned();
+    let info = ca.call(method::MUX_INFO, json!({"session": chat})).await.unwrap();
+    let agent = info["agentSessionId"].as_str().expect("an agent session id").to_owned();
+    let family = info["family"].as_str().or(info["harness"].as_str()).unwrap().to_owned();
+    assert_eq!(family, "fake-sr2", "{info}");
+
+    let home = acpmux::config::home();
+    let scratch = std::path::PathBuf::from(std::env::var_os("HOME").expect("the hermetic HOME"));
+    assert!(
+        std::env::var_os("ACPMUX_TEST_HERMETIC").is_some() && home.starts_with(&scratch),
+        "not a hermetic acpmux home: {}",
+        home.display()
+    );
+    let key_file = home.join(acpmux::opaque_agent_id::KEY_FILE);
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(&key_file, "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let key = acpmux::opaque_agent_id::Key::load(&home).expect("the key just written");
+    let here = acpmux::pairing::machine_name();
+
+    for harness in ["fake", "fake-sr2"] {
+        let id = key.id(&here, harness, &agent);
+        // The bare id: what the app hands acpmux for `cmux://agent?id=aid-...`.
+        let r = ca.call("_acpmux/resolve", json!({"query": id})).await.unwrap();
+        assert_eq!(r["session"]["sessionId"], chat, "minted as {harness}: {r}");
+    }
+    // Another harness's id for the same session id names nothing.
+    let id = key.id(&here, "codex", &agent);
+    let e = ca.call("_acpmux/resolve", json!({"query": id})).await.unwrap_err();
+    assert!(e.contains("no session"), "{e}");
     let _ = std::fs::remove_file(&key_file);
 }
 
@@ -3610,4 +4660,375 @@ async fn a_notice_through_a_peer_is_recorded_as_one_and_a_conflicting_one_is_ref
         messages.iter().all(|m| m["promptId"] != "n-both"),
         "a refused notice ran: {messages:?}"
     );
+}
+
+/// A person who shows a chat through a peer daemon (a visible attach forwarded over the link) makes
+/// it one that gets a session recap on the daemon that owns it (`hub/away_recap.rs`); the
+/// `session/new` that made it does not.
+#[tokio::test]
+async fn a_person_viewing_through_a_peer_makes_the_chat_get_a_recap() {
+    let b = hub(config(PermissionPolicy::Ask)).await;
+    let (port, peer_token) = listen_with_peer_token(b.clone(), "recap").await;
+    let mut cb = client(b.clone()).await;
+    let s = cb.call(method::SESSION_NEW, json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": "recapped"}}})).await.unwrap();
+    let remote_id = s["sessionId"].as_str().unwrap().to_owned();
+    assert!(!b.recap_person_seen(&remote_id), "session/new is no person showing it");
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    a.add_peer("b", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), Some(peer_token), true)
+        .await
+        .unwrap();
+    let mut ca = client(a.clone()).await;
+    ca.call("_acpmux/attach", json!({"sessionId": "b/recapped", "limit": 0})).await.unwrap();
+    assert!(b.recap_person_seen(&remote_id), "a visible attach through the peer is a person");
+}
+
+/// A relay that carries B's answers to A at `rate` bytes a second, as a saturated uplink does,
+/// and counts them.
+async fn slow_relay(port: u16, rate: u64) -> (u16, Arc<std::sync::atomic::AtomicU64>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let down = Arc::new(AtomicU64::new(0));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay_port = l.local_addr().unwrap().port();
+    let d = down.clone();
+    tokio::spawn(async move {
+        while let Ok((client, _)) = l.accept().await {
+            let Ok(server) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await else {
+                continue;
+            };
+            let (mut cr, mut cw) = client.into_split();
+            let (mut sr, mut sw) = server.into_split();
+            let d = d.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16 * 1024];
+                while let Ok(n) = sr.read(&mut buf).await {
+                    if n == 0 || cw.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                    d.fetch_add(n as u64, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_micros(n as u64 * 1_000_000 / rate)).await;
+                }
+            });
+            tokio::spawn(async move {
+                let _ = tokio::io::copy(&mut cr, &mut sw).await;
+            });
+        }
+    });
+    (relay_port, down)
+}
+
+/// A durable watch on a chat that lives on a peer reads that chat's log in pages over the link.
+/// A prompt that carried a large image sits in the log: the watch's page held it whole, the
+/// 250 ms read gave up on it over a slow link, and the watch asked for the same page again
+/// every few seconds for good, 1 MB each time (cosmic-gray to huge-blue, 2026-11-10, about
+/// 210 KB/s on a saturated uplink). The watch asks only for the kinds it reads, bounded, and
+/// moves past what the page passed over, so over a slow link it costs a few KB, once, and resolves.
+#[tokio::test]
+async fn a_watch_on_a_peer_chat_never_rereads_a_large_prompt_over_the_link() {
+    use base64::Engine as _;
+    use std::sync::atomic::Ordering;
+    // B runs a chat whose prompt carried a 1.5 MB image no compression shrinks: the prompt's wire
+    // record holds it inline, as on the live daemon.
+    let b = hub(config(PermissionPolicy::ApproveAll)).await;
+    let _ = b.person.install_spawn_key(PERSON_KEY);
+    let mut cb = client(b.clone()).await;
+    let s = cb
+        .call(
+            method::SESSION_NEW,
+            json!({"cwd": std::env::temp_dir(), "mcpServers": [],
+                "_meta": {"acpmux": {"name": "shot", "harness": "fake"}}}),
+        )
+        .await
+        .unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    while bytes.len() < 1_500_000 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        bytes.extend_from_slice(&x.to_le_bytes());
+    }
+    let image = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    cb.call(
+        "session/prompt",
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "what is this"},
+            {"type": "image", "mimeType": "image/png", "data": image, "name": "shot.png"}]}),
+    )
+    .await
+    .unwrap();
+    let (port, peer_token) = listen_with_peer_token(b.clone(), "watch-bytes").await;
+    // 256 KB/s: a page holding the image takes 8 s, far past the watch's 250 ms read.
+    let (relay, down) = slow_relay(port, 256 * 1024).await;
+
+    let a = hub(config(PermissionPolicy::ApproveAll)).await;
+    // The daemon's own watch workers: the loop that reads a peer chat's pages for a watch.
+    a.start_watches();
+    a.add_peer("b", &format!("ws://127.0.0.1:{relay}"), Some("tok".into()), Some(peer_token), true)
+        .await
+        .unwrap();
+    let mut ca = client(a.clone()).await;
+    let me = ca
+        .call(method::SESSION_NEW, json!({"cwd": std::env::temp_dir(), "mcpServers": []}))
+        .await
+        .unwrap();
+    let me = me["sessionId"].as_str().unwrap().to_owned();
+    for _ in 0..100 {
+        if a.resolve_remote("b/shot").is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(a.resolve_remote("b/shot").is_some(), "A never listed b/shot");
+
+    let before = down.load(Ordering::SeqCst);
+    let added = ca
+        .call(method::MUX_WATCH_ADD, json!({"to": me, "sessions": ["b/shot"], "until": ["closed"]}))
+        .await
+        .unwrap();
+    eprintln!("watch: {added}");
+    let watch = added["id"].as_str().unwrap().to_owned();
+    // A turn on B's chat wakes the watch, as the live chat's turns did; then the chat closes.
+    // The watch resolves only once its pages read through the prompt with the image to the close.
+    cb.call(
+        "session/prompt",
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "again"}]}),
+    )
+    .await
+    .unwrap();
+    cb.call(method::SESSION_CLOSE, json!({"sessionId": id})).await.unwrap();
+    let started = std::time::Instant::now();
+    let mut resolved = false;
+    while started.elapsed() < Duration::from_secs(16) {
+        let ls = ca.call(method::MUX_WATCH_LS, json!({})).await.unwrap();
+        let watches = ls["watches"].as_array().cloned().unwrap_or_default();
+        if !watches.iter().any(|w| w["id"] == watch.as_str() && w["active"] == true) {
+            resolved = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let read = down.load(Ordering::SeqCst) - before;
+    eprintln!(
+        "watch on b/shot: resolved={resolved} after {:?}, {read} bytes over the link",
+        started.elapsed()
+    );
+    assert!(resolved, "the watch never read b/shot through to its close ({read} bytes moved)");
+    assert!(read < 256 * 1024, "the watch read {read} bytes over the link");
+    a.shutdown_all().await;
+    b.shutdown_all().await;
+}
+
+/// A durable watch with `--match` on a peer chat reads the chat's reply chunks for its text. A
+/// reply past the watch's 64 KiB page bound comes as a stub; a stub with no text read as a
+/// non-match, the watch moved past it and never woke. The serving side checks the whole text and
+/// says so, so an 80 KiB reply holding "finished" far past the stub's kept ends still wakes it.
+#[tokio::test]
+async fn a_match_watch_on_a_peer_chat_wakes_on_a_match_inside_a_large_reply() {
+    let b = hub(config(PermissionPolicy::ApproveAll)).await;
+    let _ = b.person.install_spawn_key(PERSON_KEY);
+    let mut cb = client(b.clone()).await;
+    let s = cb
+        .call(
+            method::SESSION_NEW,
+            json!({"cwd": std::env::temp_dir(), "mcpServers": [],
+                "_meta": {"acpmux": {"name": "long", "harness": "fake"}}}),
+        )
+        .await
+        .unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let (port, peer_token) = listen_with_peer_token(b.clone(), "watch-match").await;
+    let a = hub(config(PermissionPolicy::ApproveAll)).await;
+    a.start_watches();
+    a.add_peer("b", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), Some(peer_token), true)
+        .await
+        .unwrap();
+    let mut ca = client(a.clone()).await;
+    let me = ca
+        .call(method::SESSION_NEW, json!({"cwd": std::env::temp_dir(), "mcpServers": []}))
+        .await
+        .unwrap();
+    let me = me["sessionId"].as_str().unwrap().to_owned();
+    for _ in 0..100 {
+        if a.resolve_remote("b/long").is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(a.resolve_remote("b/long").is_some(), "A never listed b/long");
+    let added = ca
+        .call(
+            method::MUX_WATCH_ADD,
+            json!({"to": me, "sessions": ["b/long"], "until": ["ready"], "match": "finished"}),
+        )
+        .await
+        .unwrap();
+    let watch = added["id"].as_str().unwrap().to_owned();
+    // The fake agent echoes the prompt as one reply chunk: 80 KiB, "finished" in its middle.
+    let text = format!("{}finished{}", "a".repeat(40 * 1024), "b".repeat(40 * 1024));
+    cb.call("session/prompt", json!({"sessionId": id, "prompt": [{"type": "text", "text": text}]}))
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    let mut resolved = false;
+    while started.elapsed() < Duration::from_secs(16) {
+        let ls = ca.call(method::MUX_WATCH_LS, json!({})).await.unwrap();
+        let watches = ls["watches"].as_array().cloned().unwrap_or_default();
+        if !watches.iter().any(|w| w["id"] == watch.as_str() && w["active"] == true) {
+            resolved = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    eprintln!("match watch on b/long: resolved={resolved} after {:?}", started.elapsed());
+    assert!(resolved, "the watch never saw \"finished\" in the 80 KiB reply");
+    a.shutdown_all().await;
+    b.shutdown_all().await;
+}
+
+/// A switch of a peer's chat onto another harness (`session/fork` with `_meta.acpmux.harness`)
+/// goes only to a peer that lists `sessionForkRetarget`: an older build forks on the chat's own
+/// harness and ignores the pick, so the next message would reach the old provider (review of
+/// cmux#41030, F3). It is refused here with `peer.retarget_unsupported`; a plain fork still goes.
+#[tokio::test]
+async fn a_switch_of_a_peer_chat_needs_a_peer_that_takes_one() {
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let says = Lying {
+        instance: json!("l-run"),
+        sessions: vec![json!({"sessionId": "far-1", "name": "far"})],
+        answers: json!({"sessionId": "far-fork"}),
+        ..Lying::default()
+    };
+    let port = lying_peer(says).await;
+    a.add_peer("old", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while a.resolve_remote("old/far").is_none() {
+        assert!(tokio::time::Instant::now() < deadline, "the peer's chat never arrived");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mut local = client(a.clone()).await;
+    let reply = local
+        .raw(
+            method::SESSION_FORK,
+            json!({"sessionId": "old/far", "cwd": std::env::temp_dir(), "mcpServers": [],
+                   "_meta": {"acpmux": {"harness": "other", "model": "m-1"}}}),
+        )
+        .await;
+    assert_eq!(reply["error"]["data"]["reason"], "peer.retarget_unsupported", "{reply}");
+    let reply = local
+        .raw(
+            method::SESSION_FORK,
+            json!({"sessionId": "old/far", "cwd": std::env::temp_dir(), "mcpServers": []}),
+        )
+        .await;
+    assert!(reply.get("error").is_none(), "a plain fork still goes to the peer: {reply}");
+    a.peer_by_name("old").unwrap().stop();
+}
+
+/// A standing pre-grant (`cli/standing_grant.rs`; Leo, 2026-11-23: "you guys should simply
+/// decide on case by case and allow permissions. i grant it beforehand"): a local client that is
+/// no person allows a pending tool ask with the grant's key, signed from the session's `pending`
+/// entry exactly as `acpmux allow --standing-grant` reads it. Unsigned it is refused; signed for
+/// a lasting allow it is refused; once the grant leaves `mac-approvers.json` it counts nothing.
+#[tokio::test]
+async fn a_standing_grant_allows_a_local_tool_ask_once_and_never_a_lasting_allow() {
+    use acpmux::cli::standing_grant as grant;
+    let home = std::env::temp_dir().join(format!("api-standing-grant-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let key_file = home.join(grant::KEY_FILE);
+    let key = grant::ensure_key(&key_file).unwrap();
+    // Made once, kept: a second grant signs with the same key.
+    let again = grant::ensure_key(&key_file).unwrap();
+    assert_eq!(grant::entry(&key), grant::entry(&again));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&key_file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the grant's key is this user's own");
+    }
+    let file = home.join(acpmux::hub::mac_approvers::FILE);
+    let write = |macs: Value| {
+        acpmux::config::write_atomic(&file, json!({"macs": macs}).to_string().as_bytes()).unwrap()
+    };
+    write(json!([grant::entry(&key)]));
+
+    let h = hub(config(PermissionPolicy::Ask)).await;
+    h.person.macs.open(file.clone());
+    let mut tool = plain(h.clone()).await;
+    let s = tool
+        .call(
+            method::SESSION_NEW,
+            json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": "coord"}}}),
+        )
+        .await
+        .unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    tool.call(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})).await.unwrap();
+    let ask = async |c: &mut C, text: &str, after: Option<&str>| -> Value {
+        c.next += 1;
+        let line = Message::request(
+            c.next,
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": text}]}),
+        );
+        c.tx.send(line.to_line()).await.unwrap();
+        let p = c
+            .wait(method::MUX_PERMISSION_PENDING, |p| {
+                p["sessionId"] == id && after.is_none_or(|a| p["permissionId"] != a)
+            })
+            .await;
+        // What the CLI signs from: the session's `pending` entry in `_acpmux/info`.
+        let info = c.call(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+        info["pending"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["permissionId"] == p["permissionId"])
+            .cloned()
+            .unwrap()
+    };
+    let now = acpmux::hub::approvers::unix_now();
+    let respond = |pending: &Value, option: &str, meta: Option<Value>| {
+        let mut r =
+            json!({"sessionId": id, "permissionId": pending["permissionId"], "optionId": option});
+        if let Some(meta) = meta {
+            r["_meta"] = json!({"acpmux": meta});
+        }
+        r
+    };
+
+    let pending = ask(&mut tool, "ask: rm", None).await;
+    // Unsigned, from a client that is no person: refused, and the prompt stays.
+    let e = tool.call(method::MUX_PERMISSION_RESPOND, respond(&pending, "yes", None)).await;
+    assert!(e.unwrap_err().contains("approve this on the Mac app"));
+    // Signed for the lasting allow: refused (a grant never widens).
+    let lasting = grant::signed_meta(&key, &id, &pending, "always", now).unwrap();
+    let e =
+        tool.call(method::MUX_PERMISSION_RESPOND, respond(&pending, "always", Some(lasting))).await;
+    assert!(e.unwrap_err().contains("approve this on the Mac app"));
+    // Signed for the one-time allow: it counts.
+    let once = grant::signed_meta(&key, &id, &pending, "yes", now).unwrap();
+    tool.call(method::MUX_PERMISSION_RESPOND, respond(&pending, "yes", Some(once.clone())))
+        .await
+        .unwrap();
+    let decided = tool
+        .wait(method::MUX_EVENT, |p| p["kind"] == "permission_decision" && p["sessionId"] == id)
+        .await;
+    assert_eq!(decided["msg"]["outcome"]["optionId"], "yes", "{decided}");
+
+    // The next prompt: the old signature counts nothing; a fresh one does, until the grant is
+    // removed from the file (`machine approvals rm standing-grant`, then the reload).
+    let next = ask(&mut tool, "ask: again", pending["permissionId"].as_str()).await;
+    let replay = json!({"sessionId": id, "permissionId": next["permissionId"], "optionId": "yes",
+                        "_meta": {"acpmux": once}});
+    assert!(tool.call(method::MUX_PERMISSION_RESPOND, replay).await.is_err());
+    write(json!([]));
+    h.person.macs.view(&json!({"reload": true}));
+    let fresh = grant::signed_meta(&key, &id, &next, "yes", now).unwrap();
+    let e = tool.call(method::MUX_PERMISSION_RESPOND, respond(&next, "yes", Some(fresh))).await;
+    assert!(e.unwrap_err().contains("approve this on the Mac app"));
+    let _ = std::fs::remove_dir_all(&home);
 }

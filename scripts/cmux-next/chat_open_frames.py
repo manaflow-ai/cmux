@@ -75,6 +75,18 @@ def row_drift(watch):
             "scroll_jumps": len(watch.get("scroll_jumps") or []), "page_first_content_ms": watch.get("first_content_ms")}
 
 
+def watch_started_ms(watch, asked, clicked, clicked_wall):
+    """When the page's layout_watch began, in ms from the click: from the page's own `started_wall_ms` (the
+    app and the bench share the Mac's clock) when it reports one, since the ask may reach the page well after
+    it was sent (a Chromium page still starting waits in PageWebView.callPageScript); else from when the bench
+    asked (`asked` and `clicked` monotonic s), an older page's only anchor. None without a watch."""
+    if not isinstance(watch, dict) or not _number(asked):
+        return None
+    if _number(watch.get("started_wall_ms")) and _number(clicked_wall):
+        return round(watch["started_wall_ms"] - clicked_wall * 1000)
+    return round((asked - clicked) * 1000)
+
+
 def transcript_ms(watch, watch_started_ms, strip_ms):
     """When the page first drew its transcript, in ms from the click (when the watch started plus its first paint
     when that had rows, else plus the first row that appeared later), or None when it drew none inside the strip.
@@ -96,7 +108,8 @@ def transcript_ms(watch, watch_started_ms, strip_ms):
 
 
 def valid(record):
-    return not record.get("error") and record.get("settled") and _number(record.get("first_content_ms")) \
+    # `engine_fault`: the click's page ran in another engine than the asked one (chat_open_summary.judge_engine).
+    return not record.get("error") and not record.get("engine_fault") and record.get("settled") and _number(record.get("first_content_ms")) \
         and _number(record.get("final_frame_ms")) and _number(record.get("transcript_ms"))
 
 
@@ -116,12 +129,14 @@ def summarize(records):
             "first_is_final": sum(1 for r in good if r.get("first_is_final")),
             "between_frames": sum(r.get("between_frames") or 0 for r in good),
             "blank_frames": sum(r.get("blank_frames") or 0 for r in records),
-            "max_row_drift_px": max(drifts) if drifts else None}
+            "max_row_drift_px": max(drifts) if drifts else None,
+            "other_engine": sum(1 for r in records if r.get("engine_fault"))}
 
 
 def cell(summary):
     if not summary.get("complete"):
-        return f"FAILED ({summary.get('ok', 0)}/{summary.get('n', 0)} settled)"
+        other = f"; other_engine {summary['other_engine']}" if summary.get("other_engine") else ""
+        return f"FAILED ({summary.get('ok', 0)}/{summary.get('n', 0)} settled{other})"
     drift = summary["max_row_drift_px"]
     return (f"content {summary['first_content_ms']}, final {summary['final_frame_ms']} (max {summary['max_final_frame_ms']}), "
             f"first=final {summary['first_is_final']}/{summary['n']}, between {summary['between_frames']}, "

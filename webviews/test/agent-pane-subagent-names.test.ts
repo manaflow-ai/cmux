@@ -9,18 +9,20 @@ import { afterEach, expect, test } from "bun:test";
 import { createElement, act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import {
-  mockSessions,
-  sessionHistory,
-  SUBAGENT_NAMES_AGENT_ID,
-  SUBAGENT_NAMES_SESSION,
-  SUBAGENT_NAMES_TASK,
-} from "../src/agent-session/acpmux/mockFixture";
-import { agentMessage } from "../src/agent-session/acpmux/conversation/agentMessages";
-import { AgentNamesContext, agentNames } from "../src/agent-session/acpmux/conversation/agentNames";
-import { MessageCard } from "../src/agent-session/acpmux/conversation/MessageCard";
-import { SubagentDoneLine } from "../src/agent-session/acpmux/subagents/SubagentDoneLine";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { mockSessions, sessionHistory, SUBAGENT_NAMES_AGENT_ID, SUBAGENT_NAMES_SESSION, SUBAGENT_NAMES_TASK } =
+  await importWithDom(() => import("../src/agent-session/acpmux/mockFixture"));
+const { agentMessage } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/agentMessages"));
+const { AgentNamesContext, agentNames } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/agentNames"),
+);
+const { MessageCard } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/MessageCard"));
+const { SubagentDoneLine } = await importWithDom(
+  () => import("../src/agent-session/acpmux/subagents/SubagentDoneLine"),
+);
 
 const CHAT = "0190a000-0000-7000-8000-0000000000f8";
 const START = Date.UTC(2026, 10, 3, 4, 0, 0);
@@ -127,6 +129,7 @@ async function render(node: ReactNode): Promise<HTMLElement> {
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -141,7 +144,7 @@ test("a finished background subagent whose Agent call is not loaded reads its de
   const row = snapshot.rows.find((row: any) => row.subagents?.[0]?.state === "completed");
   const container = await render(createElement(SubagentDoneLine, { row }));
   const sentence = container.querySelector(".cv-tool__text")!.textContent;
-  expect(sentence).toBe(`Subagent finished: ${SUBAGENT_NAMES_TASK}`);
+  expect(sentence).toBe(`${SUBAGENT_NAMES_TASK} finished`);
 });
 
 test("a SendMessage to a subagent's agentId reads Sent to <its description>", async () => {

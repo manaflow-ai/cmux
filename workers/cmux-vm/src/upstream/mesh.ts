@@ -85,7 +85,19 @@ export interface UpstreamMeshService {
       readonly routes: ReadonlyArray<string>;
     },
   ) => Effect.Effect<CreatedTunnel, UpstreamError>;
+  /** Deletes a tunnel `createTunnel` or `findDeviceTunnel` returned; one already gone counts as deleted. */
   readonly discardCreatedTunnel: (created: CreatedTunnel) => Effect.Effect<void, UpstreamError>;
+  /**
+   * The tunnel a create for `device` made, found by the slug that create sent (its reply may have been lost): None when
+   * the provider has no tunnel at that slug. Fails (touching nothing) when the tunnel there is not this device's on this
+   * mesh. Only for a device id the store recorded as a create attempt on this mesh.
+   */
+  readonly findDeviceTunnel: <C, M, D>(
+    mesh: Named<M, MeshId>,
+    device: Named<D, DeviceId>,
+    proofs: { readonly owns: TenantOwnsResource<C, M>; readonly scope: KeyHasScope<C, "mesh:join"> },
+    options: { readonly tenantId: TenantId },
+  ) => Effect.Effect<Option.Option<CreatedTunnel>, UpstreamError>;
   readonly getTunnel: <C, T>(
     tunnel: Named<T, TunnelId>,
     proofs: {
@@ -133,6 +145,18 @@ export interface UpstreamMeshService {
     proofs: { readonly ownsMesh: TenantOwnsResource<C, M>; readonly ownsVm: TenantOwnsResource<C, V>;
       readonly meshScope: KeyHasScope<C, "mesh:read">; readonly vmScope: KeyHasScope<C, "vm:read"> },
   ) => Effect.Effect<{ readonly ipv4: string | null }, UpstreamError>;
+  /**
+   * Puts a member VM back on its mesh's network at `ipv4`, the address its member row records (RFD 0250: the paused-VM
+   * address release, src/upstream/address-release.ts, took it off). The member row is the authority for the network, so
+   * the caller's VM write scope is enough. Already there: nothing is sent (`sent` false). On another network: fails,
+   * never moved. The recorded address taken meanwhile: attached at a fresh one, which is returned.
+   */
+  readonly reattachVm: <C, M, V>(
+    mesh: Named<M, MeshId>,
+    vm: Named<V, VmId>,
+    proofs: { readonly ownsMesh: TenantOwnsResource<C, M>; readonly ownsVm: TenantOwnsResource<C, V>; readonly vmScope: KeyHasScope<C, "vm:write"> },
+    ipv4: string | null,
+  ) => Effect.Effect<{ readonly ipv4: string | null; readonly sent: boolean }, UpstreamError>;
   readonly detachVm: <C, V>(
     vm: Named<V, VmId>,
     proofs: { readonly ownsVm: TenantOwnsResource<C, V>; readonly vmScope: KeyHasScope<C, "vm:write"> },

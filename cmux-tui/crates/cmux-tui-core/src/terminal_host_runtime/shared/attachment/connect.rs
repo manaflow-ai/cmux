@@ -154,7 +154,7 @@ pub(crate) fn connect_record_at_version(
     let mut hello_frame = hello.into_frame(1);
     hello_frame.version = protocol_version;
     let terminal_metadata_requested =
-        protocol_version == PROTOCOL_VERSION && record.supports_terminal_metadata;
+        protocol_version >= TERMINAL_METADATA_PROTOCOL_VERSION && record.supports_terminal_metadata;
     if smart_renderer {
         hello_frame.flags = FLAG_SMART_RENDERER | FLAG_VIEWER_SIZE_ACKS;
     }
@@ -282,6 +282,9 @@ pub(crate) fn connect_record_at_version(
         launch_process: None,
         launch_activation_pending,
         pty_custody: None,
+        input_order: None,
+        #[cfg(unix)]
+        input_room: Default::default(),
     };
     attachment.release_viewer_size()?;
     Ok(attachment)

@@ -34,7 +34,7 @@ A Linux job runs this right before the macOS job queues and prints its labels:
   (side_lane_placement.compatible_labels()), while an online runner carrying it
   is idle now (pr_runner_pool.live_owned_free(), the rule side lanes are placed
   with). When the runners cannot be read (no routing token, or its API budget
-  spent) and the caller sets UNREAD_OWNED_FALLBACK=1 (nightly.yml's build and verify picks,
+  spent) and the caller sets UNREAD_OWNED_FALLBACK=1 (nightly.yml's build pick,
   only while vars.CI_PR_POOL_OWNED is on and the rescue watches the build), it is
   the first watched label itself, so the build still queues on the owned pool
   before Blacksmith (unread_owned_route()). Empty when no label is one the
@@ -59,6 +59,7 @@ On the all-nightly reservation (NIGHTLY_ONLY_LABEL, vars.CI_NIGHTLY_ONLY_RUNNER)
 or dispatch skips all of the above: every output is that label, except that `owned` (build-nightly-app's alone) is
 NIGHTLY_ONLY_BUILDER_LABEL (vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER, unset by default) while a runner carrying it is
 online and idle, so the app builds on the warm runner of one of the dedicated Macs (nightly_only_builder_route()).
+With that variable set, an idle runner carrying NIGHTLY_ONLY_XL_BUILDER_LABEL (the xl Studio's) is asked for first.
 
 `owned` is `dedicated` when that is set. The workflow takes `owned` only while
 `attempt` is the run's own attempt, so a fresh pick, and `blacksmith` otherwise.
@@ -84,12 +85,6 @@ It never fails the job and never prints an empty `blacksmith`:
 
 `nightly_build_runner.py dedicated` prints only `dedicated`, with no wait.
 
-`nightly_build_runner.py verify` prints only `owned`, never the dedicated builder (it keeps
-that Mac for the next tip's build): pick-nightly-sign-runner's route for the secret-free
-verify jobs (verify-signed-nightly, verify-final-dmg-nightly, signer-dmg-image),
-by the same owned rule as the build. Until 2026-10-27 that step ran the pull request pool picker
-(e2e_runner_pool.py), which named a Blacksmith macOS 15 label in run 40515681971 while owned
-side runners were idle, so verify queued about 1.5 h on Blacksmith.
 """
 
 from __future__ import annotations
@@ -369,6 +364,10 @@ def blacksmith_route(variable: str, snapshot: Mapping[str, Any] | None, now: dt.
 # cmux7s-mac-mini-glaeda-nightly-only-3 took 452 s to check out (14 s warm) and 282 s for Swift packages (1 s warm).
 NIGHTLY_ONLY_LABEL = "glaeda-nightly-only-m4pro"
 NIGHTLY_ONLY_BUILDER_LABEL = "glaeda-nightly-only-m4pro-builder"
+# The xl Mac Studio's own warm builders (two runners), asked for ahead of the M4 Pro pair's builders while
+# one is idle: the same Release compile measured 7.8 min there against 11.0 min p50 on an M4 Pro. The M4 Pro
+# builders, then the plain label, stay the fallback, so the nightly never waits on this one host.
+NIGHTLY_ONLY_XL_BUILDER_LABEL = "glaeda-nightly-only-xl-builder"
 
 
 # The builder read is the dedicated path's only network call: an org-wide runner list can page for minutes, and
@@ -395,7 +394,8 @@ def within(seconds: float, read: Callable[[], Any]) -> Any:
 
 def nightly_only_builder_route(builder: str, fallback: str,
                                runners: Sequence[Mapping[str, Any]] | None) -> tuple[str, str]:
-    """(the builder label while a runner carrying it is online and idle now, else `fallback`, why).
+    """(the xl builder label while a runner carrying it is online and idle now, else the builder label while one
+    of its runners is, else `fallback`, why).
 
     No wait and no queue on a busy builder: GitHub never moves a queued job, so the build asks for the builder
     label only when it can start there now, and takes the plain all-nightly label otherwise (unread, offline, busy
@@ -404,19 +404,19 @@ def nightly_only_builder_route(builder: str, fallback: str,
         return fallback, "no warm builder label" if not builder else f"`{builder}` is not the warm builder's label"
     if runners is None:
         return fallback, f"runners could not be read, so `{fallback}` rather than wait on `{builder}`"
-    carrying = [runner for runner in runners
-                if runner.get("status") == "online" and builder in pool.runner_labels(runner)]
-    if any(not runner.get("busy") for runner in carrying):
+
+    def carrying(label: str) -> list[Mapping[str, Any]]:
+        return [runner for runner in runners
+                if runner.get("status") == "online" and label in pool.runner_labels(runner)]
+
+    xl = carrying(NIGHTLY_ONLY_XL_BUILDER_LABEL)
+    if any(not runner.get("busy") for runner in xl):
+        return NIGHTLY_ONLY_XL_BUILDER_LABEL, f"`{NIGHTLY_ONLY_XL_BUILDER_LABEL}` has an idle runner now"
+    m4pro = carrying(builder)
+    if any(not runner.get("busy") for runner in m4pro):
         return builder, f"`{builder}` has an idle runner now"
-    return fallback, f"`{builder}` is {'busy' if carrying else 'offline'}, so `{fallback}`"
+    return fallback, f"`{builder}` is {'busy' if m4pro else 'offline'}, so `{fallback}`"
 
-
-# The verify jobs (signer-dmg-image, both final verifies, the legacy identity verify) take the all-nightly
-# reservation on attempt 1. On the shared nightly slot pool a mini GitHub lists as idle can still be full in
-# glaeda's ledger, and a nightly job then waits for running PR jobs to free units: signer-dmg-image sat 809 s in
-# "Set up runner" ("1 of 14 units free, signer-dmg-image (light) needs 2", run 41365440328), and a verify over
-# 13 min in run 41366478487, where setup takes 0-4 s. The reservation's runners take no shared capacity unit, and
-# glaeda's nightly-only admission admits these light, secret-free nightly.yml jobs.
 
 
 def write_output(env: Mapping[str, str], values: Mapping[str, str], lines: Sequence[str]) -> None:
@@ -440,11 +440,12 @@ def main(env: Mapping[str, str] = os.environ,
     repo = env.get("GITHUB_REPOSITORY", "")
     attempt = (env.get("GITHUB_RUN_ATTEMPT") or "").strip()
     labels = (env.get("OWNED_LABELS") or "").split()
+    xcode_probe = env.get("VERIFY_XCODE_27_2") == "true"
     # A separately enrolled all-nightly mini is an explicit reservation, not an
     # idle-capacity guess. Its first-attempt route survives routing-App quota
     # failures and a busy preceding nightly job. Retries keep the existing picker.
     nightly_only = (env.get("NIGHTLY_ONLY_LABEL") or "").strip()
-    if (not argv and repo == "manaflow-ai/cmux" and attempt == "1"
+    if (not xcode_probe and not argv and repo == "manaflow-ai/cmux" and attempt == "1"
             and env.get("GITHUB_REF") == "refs/heads/nightly-next"
             and env.get("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}
             and nightly_only == NIGHTLY_ONLY_LABEL):
@@ -469,22 +470,8 @@ def main(env: Mapping[str, str] = os.environ,
                      ["the explicitly reserved all-nightly mini takes the app and helper",
                       f"app: {app} ({app_why})"])
         return 0
-    if (list(argv[:1]) == ["verify"] and repo == "manaflow-ai/cmux" and attempt == "1"
-            and env.get("GITHUB_REF") == "refs/heads/nightly-next"
-            and env.get("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}
-            and nightly_only == NIGHTLY_ONLY_LABEL):
-        # No live read: the verify pick runs 35-40 min into the run, past the dispatch-time runner document's
-        # max age, so its read went live, hit the spent routing-App budget (403) and sent both jobs to the shared
-        # slot pool, where they waited 6-15 min for units (run 41400519218). The reservation admits only nightly
-        # jobs and holds no shared capacity, so it needs no idle check; a re-run (attempt 2) keeps the owned pick.
-        write_output(env, {"owned": nightly_only},
-                     [f"verify: {nightly_only} (the all-nightly reservation, taken without a runner read)"])
-        return 0
     dedicated_label = (env.get("DEDICATED_LABEL") or "").strip()
     only_dedicated = list(argv[:1]) == ["dedicated"]
-    only_verify = list(argv[:1]) == ["verify"]
-    if only_verify:
-        dedicated_label = ""  # the verify jobs never take the dedicated builder: it keeps that Mac for the next build
     event = (env.get("GITHUB_EVENT_NAME") or "").strip()
     ref = (env.get("GITHUB_REF") or "").strip()
     off_event = bool(dedicated_label) and event not in DEDICATED_EVENTS
@@ -496,7 +483,7 @@ def main(env: Mapping[str, str] = os.environ,
 
     def wait(seconds: float) -> None:
         nonlocal has_waited
-        sleep(seconds)
+        sleep(seconds)  # sleep-ok: the poll interval of the caller's read loop
         has_waited = True
 
     def read() -> Sequence[Mapping[str, Any]] | None:
@@ -505,10 +492,23 @@ def main(env: Mapping[str, str] = os.environ,
         try:
             if read_runners is not None:
                 return read_runners(route_token, repo)
-            return pool.GitHub(route_token, repo).runners(use_state=not has_waited)
+            return pool.GitHub(route_token, repo).runners(use_state=not (has_waited or xcode_probe))
         except Exception as error:  # noqa: BLE001 - never fail the job; the next pool takes it
             print(f"::warning title=nightly build runner::could not list owned runners ({str(error)[:200]})")
             return None
+
+    if xcode_probe:
+        if (repo, event, ref, attempt) != ("manaflow-ai/cmux", "workflow_dispatch", "refs/heads/nightly-next", "1"):
+            print("::error::Xcode verification requires attempt 1 of a NIGHTLY NEXT build-only dispatch")
+            return 1
+        versioned = [label for label in labels if label.endswith("-xcode-27.2")]
+        runners = within(BUILDER_READ_SECONDS, read) if versioned else None
+        owned, why = owned_route(versioned, runners)
+        if not owned:
+            print(f"::error::No idle Xcode 27.2 Nightly build runner: {why}")
+            return 1
+        write_output(env, {"owned": owned, "attempt": attempt}, [f"Xcode 27.2 verification: {owned} ({why})"])
+        return 0
 
     # Before the busy wait: a builder that is refusing jobs is skipped at once, not waited on.
     # The trusted pair names the same Mac (trusted_route()), so its runner label's jobs are its admissions too.
@@ -579,13 +579,8 @@ def main(env: Mapping[str, str] = os.environ,
         # The trusted pair is the dedicated builder (trusted_route()), and build-nightly-app takes `trusted`
         # before `owned`: offering it would send the build back to the Mac that is refusing it.
         trusted, trusted_why = "", f"{refused_why} (the trusted pair is the same builder)"
-    if only_verify:
-        write_output(env, {"owned": owned}, [f"verify: {owned or 'none'} ({owned_why})",
-                                             f"blacksmith otherwise: {blacksmith} ({blacksmith_why})"])
-        return 0
-
     # The Ghostty helper never takes the dedicated builder (its hook admits only build-nightly-app),
-    # so while the app build holds it the helper gets its own owned pick, as the verify jobs do.
+    # so while the app build holds it the helper gets its own owned pick.
     helper, helper_why = owned, owned_why
     if dedicated:
         helper_runners = read() if any(owned_label(label) for label in labels) else None

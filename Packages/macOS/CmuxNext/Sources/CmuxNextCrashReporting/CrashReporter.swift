@@ -9,7 +9,7 @@ import os
 /// exceptions, app hangs) to Sentry, under ``CrashReportingPolicy``.
 ///
 /// Same options as the main app (`AppDelegate`): no default PII, no
-/// performance tracing (its root transaction cannot be scrubbed), 8 s app
+/// performance tracing (its root transaction cannot be scrubbed), 2 s app
 /// hangs, every event, breadcrumb and span through `SentryEventScrubber`.
 /// No structured logs: cmux-next has no log bridge, so it sends nothing the
 /// main app does not.
@@ -82,9 +82,12 @@ public final class CrashReporter: Sendable {
         options.debug = false
         options.sendDefaultPii = false
         options.tracesSampleRate = 0.0
-        options.appHangTimeoutInterval = 8.0
+        options.appHangTimeoutInterval = 2.0
         options.attachStacktrace = true
         options.enableCaptureFailedRequests = false
+        // No request URLs in breadcrumbs or spans: a URL can hold a path, a branch or a repository name.
+        options.enableNetworkBreadcrumbs = false
+        options.enableNetworkTracking = false
         // Objective-C exceptions that reach NSApplication's reportException:
         // hook, with their reason and throw stack (main d481d516e520). The
         // SDK also registers NSApplicationCrashOnExceptions, which every
@@ -265,6 +268,22 @@ public final class CrashReporter: Sendable {
             scope.setTag(value: name, key: "failure")
             scope.setLevel(.warning)
         }
+    }
+
+    /// Adds a breadcrumb to the trail the next event carries (a crash, a hang, a non-fatal), so a later report
+    /// shows what led to it. `message` and `data` must hold no user content: they are sent as is. Does nothing
+    /// while Sentry is off (consent, debug build).
+    /// - Parameters:
+    ///   - category: The breadcrumb's area, such as `terminal.reveal`.
+    ///   - message: One line, numbers and fixed words only.
+    ///   - warning: True for a problem seen (a warning breadcrumb), false for plain information.
+    ///   - data: Key-value numbers for the breadcrumb.
+    public func addBreadcrumb(category: String, message: String, warning: Bool = false, data: [String: String] = [:]) {
+        guard isStarted else { return }
+        let crumb = Breadcrumb(level: warning ? .warning : .info, category: category)
+        crumb.message = message
+        if !data.isEmpty { crumb.data = data }
+        SentrySDK.addBreadcrumb(crumb)
     }
 
     /// Sends a handled, non-fatal error event (a guard that caught a

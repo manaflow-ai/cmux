@@ -1,12 +1,13 @@
 import { rememberJobDestination, resolveJobDestination, validSlackDestination } from "./job-destination.ts"
 import type { SlackDestination } from "../chief-slack.ts"
 import type { Automation, Body } from "@cmux/protocol"
-import type { OwnerFrame, Principal } from "@cmux/ownership"
+import type { Principal } from "@cmux/ownership"
 import type { ChiefBrainDO } from "../chief-brain/brain-do.ts"
 import { personalTeamIdFor } from "../domains/user.ts"
 import type { Env } from "../env.ts"
-import { planLink, PRICING_URL } from "../plan-checkout.ts"
+import { type PlanAsker, planGrantedNote, planLink, PRICING_URL, type PlanNotice } from "../plan-checkout.ts"
 import { EVENT_PROVIDERS, type JobView, type LegacyJobs, upstashAuto, upstashConfig } from "./jobs-upstash.ts"
+import { declared } from "../do-stub.ts"
 
 /**
  * A Chief's scheduled and triggered jobs (plans/cmux-next/chief-automations-DESIGN.md). Lawrence,
@@ -25,7 +26,8 @@ import { EVENT_PROVIDERS, type JobView, type LegacyJobs, upstashAuto, upstashCon
  *
  * Upsell: without a paid plan an owner has FREE_CHIEF_JOBS jobs. The next create answers
  * `automation.plan.required` with the plan that lifts it and a Stripe Checkout link (plan-checkout.ts,
- * test mode), which the Chief sends in one line. A plan read that fails lets the job through.
+ * test mode), which the Chief sends in one line. A plan read that fails lets the job through. Once the
+ * person pays, `chiefPlanWake` queues one "[billing]" note here: the Chief confirms and redoes the add.
  */
 export const FREE_CHIEF_JOBS = 1
 export const UPSELL_PLAN = "pro"
@@ -85,12 +87,34 @@ export const chiefJobWake = async (b: ChiefBrainDO, j: ChiefJob): Promise<JobDel
   return { ok: true }
 }
 
-// ------------------------------------------------------------------ chief-auto (the Chief's own client)
-
-type SchedulerStub = {
-  submit(entity: string, principal: Principal, frame: { t: "op"; op: string; params: unknown; idempotency_key: string; origin?: string }): Promise<{ frames: ReadonlyArray<OwnerFrame> }>
-  readOp(entity: string, principal: Principal, op: string, params: unknown): Promise<{ ok: true; value: unknown } | { ok: false; code: string; message: string }>
+/**
+ * ChiefBrainDO side: a plan bought through this Chief's checkout link is on (plan-checkout.ts
+ * grantPlanSession). Queues one note per checkout session and starts a turn, only for this Chief and
+ * only when the plan is on its owner's own team.
+ */
+export const chiefPlanWake = async (b: ChiefBrainDO, n: PlanNotice): Promise<JobDelivery> => {
+  await b.lifecycle.start()
+  const cfg = b.config()
+  if (!cfg.agent || !cfg.owner || cfg.agent !== n.chief) return { ok: false, code: "chief.not_found", message: "this Chief has never answered in that conversation" }
+  if (personalTeamIdFor(cfg.owner) !== n.team) return { ok: false, code: "chief.forbidden", message: "the plan is not on this Chief's owner's team" }
+  const adm = await b.admitted(cfg.agent, cfg.owner, false)
+  if (!adm.ok && adm.reason === "owner.unreachable") return { ok: false, code: "owner.unreachable", message: "the Chief's record could not be read", retry: true }
+  // A memory copy under way ends on its own: the webhook's redelivery brings the note after it.
+  if (!adm.ok && adm.reason === "memory_importing") return { ok: false, code: "chief.memory_importing", message: "the Chief's memory is being copied", retry: true }
+  if (!adm.ok && adm.reason !== "credits_exhausted") return { ok: false, code: `chief.${adm.reason}`, message: `the Chief cannot take a turn (${adm.reason})` }
+  const seq = Number(b.sql.exec<{ seq: number }>(`SELECT seq FROM cb_cursor WHERE conversation = ?`, n.conversation).toArray()[0]?.seq ?? 0)
+  b.sql.exec(
+    `INSERT INTO cb_inbox (message, conversation, seq, kind, thread_root, text, effect_authorized, woke) VALUES (?, ?, ?, 'chief', NULL, ?, 1, 1) ON CONFLICT (message) DO NOTHING`,
+    `plan:${n.session}`,
+    n.conversation,
+    seq,
+    planGrantedNote(n.plan)
+  )
+  b.kick()
+  return { ok: true }
 }
+
+// ------------------------------------------------------------------ chief-auto (the Chief's own client)
 
 /** The Chief acting for its owner on the owner's personal team's scheduler (classes it needs for its jobs). */
 export const chiefJobPrincipal = (agent: string, owner: string): Principal => ({
@@ -102,7 +126,7 @@ export const chiefJobPrincipal = (agent: string, owner: string): Principal => ({
   grant_classes: ["read", "execute", "mutate-shared", "destructive"]
 })
 
-const scheduler = (env: Env, team: string) => env.SCHEDULER_DO.get(env.SCHEDULER_DO.idFromName(team)) as unknown as SchedulerStub
+const scheduler = (env: Env, team: string) => declared(env.SCHEDULER_DO.get(env.SCHEDULER_DO.idFromName(team)))
 
 const mutate = async (env: Env, p: Principal, op: string, params: unknown, key: string): Promise<{ ok: true; value: any } | { ok: false; code: string; message: string; details?: unknown }> => {
   const res = await scheduler(env, p.team!).submit(p.team!, p, { t: "op", op, params, idempotency_key: key, origin: "script" })
@@ -129,11 +153,11 @@ const ownJobs = async (env: Env, p: Principal, conversation: string | null): Pro
 /** Does the owner have a paid plan? `unknown` when it cannot be read (the job goes through). */
 export const ownerPaid = async (env: Env, owner: string): Promise<"paid" | "free" | "unknown"> => {
   try {
-    const user = env.USER_DO.get(env.USER_DO.idFromName(owner)) as unknown as { stackUserOf(entity: string): Promise<string | null> }
+    const user = env.USER_DO.get(env.USER_DO.idFromName(owner))
     const stackUser = await user.stackUserOf(owner)
     if (!stackUser) return "unknown"
     const team = personalTeamIdFor(owner)
-    const plan = (await (env.TEAM_DO.get(env.TEAM_DO.idFromName(team)) as unknown as { inferencePlan(e: string, u: string, s?: string): Promise<{ ok: boolean; paid?: boolean }> }).inferencePlan(team, owner, stackUser)) as { ok: boolean; paid?: boolean }
+    const plan = (await env.TEAM_DO.get(env.TEAM_DO.idFromName(team)).inferencePlan(team, owner, stackUser)) as { ok: boolean; paid?: boolean }
     return plan.ok ? (plan.paid ? "paid" : "free") : "unknown"
   } catch {
     return "unknown"
@@ -187,7 +211,7 @@ export const autoCall = async (b: ChiefBrainDO, conversation: string, raw: unkno
     // An event WHEN with filters runs long; a cut one would be made and listed but never match, so refuse it.
     if (req.action === "auto_create" && typeof req.when === "string" && req.when.trim().length > WHEN_MAX) return { status: 400, json: { error: `WHEN is longer than ${WHEN_MAX} characters`, code: "trigger.invalid" } }
     const create = req.action === "auto_create" ? { name: name!, prompt: prompt!, when: str(req.when, WHEN_MAX), tz: str(req.tz, 64) ?? "UTC", ...(destination ? { destination } : {}) } : null
-    return upstashAuto(env, upstash, p, conversation, String(req.action ?? ""), req, create, (count) => planGate(env, p, cfg.owner!, count), legacyJobs(env, p, conversation))
+    return upstashAuto(env, upstash, p, conversation, String(req.action ?? ""), req, create, (count) => planGate(env, p, cfg.owner!, count, { chief: cfg.agent!, conversation }), legacyJobs(env, p, conversation))
   }
   if (req.action === "auto_list") return { status: 200, json: { jobs: (await ownJobs(env, p, conversation)).map(view) } }
   if (req.action === "auto_rm" || req.action === "auto_run" || req.action === "auto_pause" || req.action === "auto_resume") return legacyJobs(env, p, conversation).act(req.action, str(req.automation, 40) ?? "")
@@ -203,7 +227,7 @@ export const autoCall = async (b: ChiefBrainDO, conversation: string, raw: unkno
   if (when === "webhook") triggers.unshift({ type: "webhook" })
   else if (when && when !== "manual") triggers.unshift({ type: "cron", expr: when, tz })
   // The upsell gate: on the free plan a Chief has FREE_CHIEF_JOBS jobs (over all its conversations).
-  const blocked = await planGate(env, p, cfg.owner, (await ownJobs(env, p, null)).length)
+  const blocked = await planGate(env, p, cfg.owner, (await ownJobs(env, p, null)).length, { chief: cfg.agent, conversation })
   if (blocked) return blocked
   const body: Body = { type: "chief", chief: cfg.agent, conversation, prompt, ...(destination ? { destination } : {}) }
   const r = await mutate(env, p, "automation.create", { name, description: `Chief job: ${prompt.slice(0, 200)}`, triggers, body }, `chief-auto:create:${cfg.agent}:${conversation}:${crypto.randomUUID()}`)
@@ -217,10 +241,13 @@ export const autoCall = async (b: ChiefBrainDO, conversation: string, raw: unkno
   return { status: 200, json: { job: view(job), ...(webhook ? { webhook } : {}) } }
 }
 
-/** The upsell gate for a new job, given how many jobs the Chief has: a 402 with a checkout link, or null. */
-const planGate = async (env: Env, p: Principal, owner: string, count: number): Promise<Out | null> => {
+/**
+ * The upsell gate for a new job, given how many jobs the Chief has: a 402 with a checkout link, or null.
+ * The link carries the asking Chief and conversation, so paying wakes that chat (`chiefPlanWake`).
+ */
+const planGate = async (env: Env, p: Principal, owner: string, count: number, asker: PlanAsker): Promise<Out | null> => {
   if (count < FREE_CHIEF_JOBS || (await ownerPaid(env, owner)) !== "free") return null
-  const checkout = env.CLOUD_API_ORIGIN ? await planLink(env, env.CLOUD_API_ORIGIN, p.team!, UPSELL_PLAN) : null
+  const checkout = env.CLOUD_API_ORIGIN ? await planLink(env, env.CLOUD_API_ORIGIN, p.team!, UPSELL_PLAN, asker) : null
   return {
     status: 402,
     json: {
@@ -248,10 +275,14 @@ export const AUTO_CLIENT = `#!/bin/sh
 #   chief-auto hook ID                   a webhook job's URL and signing secret
 #   chief-auto rm ID
 # A 402 answer with code automation.plan.required carries "checkout": send the person that link in
-# one line (what the plan adds, its price); nothing is charged until they pay on that page.
+# one line (what the plan adds, its price); nothing is charged until they pay on that page. When they
+# pay, a "[billing]" note starts a turn here: say the plan is on and run the add again.
 set -eu
 call() {
-  out=$(curl -sS -m 60 -w '\\n%{http_code}' -H 'content-type: application/json' --data-binary @- http://127.0.0.1:4018/vm) || { echo "chief-auto: no turn is running on this machine (127.0.0.1:4018 does not answer)" >&2; exit 1; }
+  # A request that could not be built (a missing file, bad JSON) arrives empty: send nothing, as the step above said.
+  req=$(cat)
+  [ -n "$req" ] || { echo "chief-auto: nothing was sent" >&2; exit 2; }
+  out=$(printf '%s' "$req" | curl -sS -m 60 -w '\\n%{http_code}' -H 'content-type: application/json' --data-binary @- http://127.0.0.1:4018/vm) || { echo "chief-auto: no turn is running on this machine (127.0.0.1:4018 does not answer)" >&2; exit 1; }
   code=$(printf '%s' "$out" | tail -n 1)
   body=$(printf '%s' "$out" | sed '$d')
   printf '%s\\n' "$body"

@@ -121,3 +121,43 @@ fn saved_limits_keep_the_windows_a_newer_one_does_not_name() {
     );
     assert_eq!(merge_usage_limits(None, &newer), newer);
 }
+
+#[test]
+fn only_a_used_up_window_is_a_limit_reached() {
+    assert!(!usage_limit_reached(None, 1_000));
+    assert!(!usage_limit_reached(Some(&json!({"windows": []})), 1_000));
+    let some = json!({"windows": [{"id": "session", "usedPercent": 99.5}, {"id": "weekly", "usedPercent": 40.0}]});
+    assert!(!usage_limit_reached(Some(&some), 1_000));
+    let full = json!({"windows": [{"id": "session", "usedPercent": 10.0}, {"id": "weekly", "usedPercent": 100.0}]});
+    assert!(usage_limit_reached(Some(&full), 1_000));
+    // A used-up window whose reset time passed is no longer reached.
+    let resets = json!({"windows": [{"id": "session", "usedPercent": 100.0, "resetsAt": 2_000}]});
+    assert!(usage_limit_reached(Some(&resets), 1_999));
+    assert!(!usage_limit_reached(Some(&resets), 2_000));
+}
+
+/// Claude Code retrying a refused model call (`api_retry`, 2.1.332) says so as `modelRetry`, so
+/// the turn's activity names it (`hub/activity.rs`) instead of a silent running turn.
+#[tokio::test]
+async fn an_api_retry_names_the_model_retry() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let line = json!({"type": "system", "subtype": "api_retry", "attempt": 3, "max_retries": 10,
+        "retry_delay_ms": 4000, "error_status": 429, "error": "rate_limit",
+        "uuid": "u-2", "session_id": "s-1"});
+    let got: Vec<Value> = t
+        .inbound(&line)
+        .await
+        .iter()
+        .filter_map(|m| match m {
+            Message::Notification { params, .. } => {
+                params.as_ref()?.pointer("/update/_meta/acpmux/modelRetry").cloned()
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![json!({"attempt": 3, "maxRetries": 10, "retryDelayMs": 4000,
+            "errorStatus": 429, "error": "rate_limit"})]
+    );
+}
