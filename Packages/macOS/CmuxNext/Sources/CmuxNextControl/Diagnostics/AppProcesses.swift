@@ -1,3 +1,4 @@
+public import CmuxNextSettings
 public import CmuxNextWakeups
 import Darwin
 import Foundation
