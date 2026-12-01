@@ -2796,6 +2796,10 @@ class FastTierStartsWarm(unittest.TestCase):
         self.assertEqual(pools["blacksmith"]["workspace"], "/Users/runner/_work/cmux/cmux")
         self.assertEqual(pools["blacksmith-root2"]["workspace"], "/Users/runner/_work/cmux-2/cmux")
         self.assertEqual(pools["blacksmith-root2"]["runner"], "cmux-mac")
+        # A cold seed build takes 26-30+ minutes; at 30 nearly-done seeds were cancelled, saved nothing and reran
+        # every window (10 of 10 blacksmith-root2 builds, 2026-11-30T21Z..2026-12-01T06Z). 45 lets one finish.
+        for name, pool in pools.items():
+            self.assertGreaterEqual(pool["timeout"], 45, f"{name}: a seed killed before its cold build ends saves nothing")
 
     def test_a_seed_key_names_the_path_its_restore_writes(self):
         """fast-tier-cache-key.sh keys the path in CMUX_FAST_CACHE_WORKSPACE (else GITHUB_WORKSPACE); its ROOT

@@ -86,10 +86,15 @@ jobs:
       # restores warm only at the path it was built at. Its job mirrors the checkout there
       # ("Mirror the checkout to the pool's workspace"). vars.CI_FAST_TIER_SECOND_SEED_ROOT "0"
       # drops it, as it drops the root on the minis.
+      # 45 minutes, not 30: a cold seed build on cmux-mac takes 26-30+ minutes, so at 30 a seed that was nearly done
+      # was cancelled, saved nothing, left its pool due and ran again the next RETRY window. Controller timing feed,
+      # 24 h to 2026-12-01T06:34Z: blacksmith succeeded at 26.1 and 30.0 min and was cancelled at 32.2; blacksmith-root2
+      # was cancelled at its timeout (30.4-35.0 min) on all 10 of its builds from 21:02Z on and saved no seed, 322
+      # runner-min cancelled after start. A seed that saves is not due again for SEED_INTERVAL_MINUTES (4 h).
       SEED_POOLS: >-
-        [{"pool": "blacksmith", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 30},
-        {"pool": "blacksmith-root2", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30},
-        {"pool": "blacksmith-root3", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 30}]
+        [{"pool": "blacksmith", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 45},
+        {"pool": "blacksmith-root2", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 45},
+        {"pool": "blacksmith-root3", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 45}]
       SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}
       THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}
       RETRY_MINUTES: ${{ vars.NEXT_FAST_TIER_SEED_RETRY_MINUTES }}
