@@ -29,7 +29,9 @@ nonisolated extension SidebarLayout {
     /// after the block move here by the block's change in height.
     mutating func fold(_ group: SidebarGroup, collapsed: Bool, in section: SidebarSection, metrics base: SidebarLayoutMetrics,
                        options o: SidebarLayoutOptions) -> Bool {
-        guard let headerIndex = position(of: .group(group.id)) else { return false }
+        // Archived workspaces sinking to their group's end (`sinksArchived`, #66391) are placed by the full layout.
+        guard !(o.sinksArchived && group.workspaces.contains(where: \.isArchived)),
+              let headerIndex = position(of: .group(group.id)) else { return false }
         var end = headerIndex + 1
         while end < rows.count, rows[end].group == group.id, !rows[end].key.isGroupHeader { end += 1 }
         let block = rows[headerIndex..<end]
