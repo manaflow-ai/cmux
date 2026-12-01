@@ -5,6 +5,7 @@ import CCmuxSystemCalendarFFI
 import CoreGraphics
 import EventKit
 #endif
+import CmuxNextCompat
 public import Foundation
 
 /// Whether cmux may read the person's calendar, as `system_calendar.*` answers it (`CmuxCalendarAccess`).
@@ -131,8 +132,10 @@ public nonisolated struct CalendarAppOps: AppHostCapabilityHandler {
         #if canImport(CCmuxSystemCalendarFFI)
         guard let body = try? JSONEncoder().encode(AppJSON.object(request)) else { throw .unsupported("system_calendar.\(op)") }
         var out = CmuxSystemCalendarBytes(ptr: nil, len: 0)
-        let code = body.withUnsafeBytes { raw in
-            op.withCString { cmux_system_calendar_call($0, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out) }
+        let code = bridgeCall("system_calendar." + op) {
+            body.withUnsafeBytes { raw in
+                op.withCString { cmux_system_calendar_call($0, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out) }
+            }
         }
         defer { cmux_system_calendar_bytes_free(out) }
         guard code == CMUX_SYSTEM_CALENDAR_OK, let bytes = out.ptr,

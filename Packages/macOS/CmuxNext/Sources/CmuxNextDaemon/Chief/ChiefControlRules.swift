@@ -1,4 +1,5 @@
 internal import CCmuxHomeFFI
+import CmuxNextCompat
 import Foundation
 
 /// The Chief control rules in Rust (cmux-home-rules `chief_brain.control_error`, `engine_set_params`,
@@ -11,9 +12,11 @@ enum ChiefControlRules {
             return fallback()
         }
         var out = CmuxHomeBytes(ptr: nil, len: 0)
-        let status: Int32 = "chief_brain.\(op)".withCString { name in
-            request.withUnsafeBytes { raw in
-                cmux_home_call(name, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, &out)
+        let status: Int32 = bridgeCall("home.chief_brain." + op) {
+            "chief_brain.\(op)".withCString { name in
+                request.withUnsafeBytes { raw in
+                    cmux_home_call(name, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, &out)
+                }
             }
         }
         defer { cmux_home_bytes_free(out) }

@@ -1,4 +1,5 @@
 internal import CCmuxDaemonLaunchFFI
+import CmuxNextCompat
 import Foundation
 
 /// The JSON ops of the app's launch rules in Rust (cmux-tui/crates/cmux-daemon-launch-core,
@@ -9,9 +10,11 @@ enum DaemonLaunchRules {
     static func call(_ op: String, _ request: [String: Any] = [:]) -> Any? {
         guard let json = try? JSONSerialization.data(withJSONObject: request) else { return nil }
         return reply { out in
-            op.withCString { op in
-                json.withUnsafeBytes { bytes in
-                    cmux_daemon_launch_call(op, bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count, out)
+            bridgeCall("daemon_launch." + op) {
+                op.withCString { op in
+                    json.withUnsafeBytes { bytes in
+                        cmux_daemon_launch_call(op, bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count, out)
+                    }
                 }
             }
         }
