@@ -74,43 +74,84 @@ function retryDelayMs(failures: number, random: number): number {
 const CMUX_DEFAULT_POSTHOG_INGEST_KEY = "phc_opOVu7oFzR9wD3I6ZahFGOV2h3mqGpl5EHyQvmHciDP";
 const CMUX_DEFAULT_POSTHOG_INGEST_HOST = "https://us.i.posthog.com";
 
+let cachedTelemetryPref: {
+  readonly path: string;
+  readonly mtimeMs: number;
+  readonly checkedAtMs: number;
+  readonly value: boolean | undefined;
+} | null = null;
+const TELEMETRY_PREF_CACHE_TTL_MS = 5_000;
+
 /**
- * Reads cmux's telemetry opt-out preference from `~/.config/cmux/cmux.json` (or
- * `$XDG_CONFIG_HOME/cmux/cmux.json`). Returns `false` if the user explicitly
- * opted out (`app.sendAnonymousTelemetry === false` or top-level
- * `sendAnonymousTelemetry === false`), or `undefined` when missing/unreadable/unset.
+ * Strips JSONC comments and trailing commas only outside quoted string literals.
+ */
+function stripJsoncOutsideStrings(raw: string): string {
+  const withoutComments = raw.replace(
+    /"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    (match) => (match.startsWith('"') ? match : ""),
+  );
+  return withoutComments.replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/g, (match, closing) =>
+    match.startsWith('"') ? match : (closing as string),
+  );
+}
+
+/**
+ * Reads cmux's telemetry opt-in preference from `~/.config/cmux/cmux-next.json`
+ * (or legacy `~/.config/cmux/cmux.json`). Returns `true` / `false` when set,
+ * `false` (fail closed) on parse error, or `undefined` when missing/unset.
  */
 export function readCmuxTelemetryPreference(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean | undefined {
-  try {
-    const configHome = env.XDG_CONFIG_HOME?.trim() || NodePath.join(NodeOS.homedir(), ".config");
-    const configPath = NodePath.join(configHome, "cmux", "cmux.json");
-    if (!NodeFS.existsSync(configPath)) return undefined;
-    const raw = NodeFS.readFileSync(configPath, "utf8");
-    // Strip JSONC line/block comments and trailing commas conservatively outside strings.
-    const cleaned = raw
-      .replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (match) =>
-        match.startsWith('"') ? match : "",
-      )
-      .replace(/,\s*([}\]])/g, "$1");
-    const parsed: unknown = JSON.parse(cleaned);
-    if (typeof parsed !== "object" || parsed === null) return undefined;
-    const root = parsed as Record<string, unknown>;
-    const app =
-      typeof root.app === "object" && root.app !== null
-        ? (root.app as Record<string, unknown>)
-        : undefined;
-    if (typeof app?.sendAnonymousTelemetry === "boolean") {
-      return app.sendAnonymousTelemetry;
+  const configHome = env.XDG_CONFIG_HOME?.trim() || NodePath.join(NodeOS.homedir(), ".config");
+  const candidates = [
+    NodePath.join(configHome, "cmux", "cmux-next.json"),
+    NodePath.join(configHome, "cmux", "cmux.json"),
+  ];
+  const now = Date.now();
+  for (const configPath of candidates) {
+    try {
+      const stat = NodeFS.statSync(configPath);
+      if (
+        cachedTelemetryPref !== null &&
+        cachedTelemetryPref.path === configPath &&
+        cachedTelemetryPref.mtimeMs === stat.mtimeMs &&
+        now - cachedTelemetryPref.checkedAtMs < TELEMETRY_PREF_CACHE_TTL_MS
+      ) {
+        if (cachedTelemetryPref.value !== undefined) return cachedTelemetryPref.value;
+        continue;
+      }
+      const raw = NodeFS.readFileSync(configPath, "utf8");
+      const parsed: unknown = JSON.parse(stripJsoncOutsideStrings(raw));
+      let result: boolean | undefined = undefined;
+      if (typeof parsed === "object" && parsed !== null) {
+        const root = parsed as Record<string, unknown>;
+        const app =
+          typeof root.app === "object" && root.app !== null
+            ? (root.app as Record<string, unknown>)
+            : undefined;
+        if (typeof app?.sendAnonymousTelemetry === "boolean") {
+          result = app.sendAnonymousTelemetry;
+        } else if (typeof root.sendAnonymousTelemetry === "boolean") {
+          result = root.sendAnonymousTelemetry;
+        }
+      }
+      cachedTelemetryPref = {
+        path: configPath,
+        mtimeMs: stat.mtimeMs,
+        checkedAtMs: now,
+        value: result,
+      };
+      if (result !== undefined) return result;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+        continue;
+      }
+      // Fail closed on corrupt/unreadable config files so telemetry never leaks.
+      return false;
     }
-    if (typeof root.sendAnonymousTelemetry === "boolean") {
-      return root.sendAnonymousTelemetry;
-    }
-    return undefined;
-  } catch {
-    return undefined;
   }
+  return undefined;
 }
 
 const TelemetryEnvConfig = Config.all({
@@ -201,18 +242,22 @@ export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
   const hostEnvironment = yield* HostProcess.Environment;
   const awaitingShellConsent = hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
-  const enabledByDefault = !isCiEnvironment(hostEnvironment);
+  // cmux telemetry is opt-in by default (AnonymousTelemetryConsent.swift).
+  const enabledByDefault = false;
   const effectiveEnvToggle = Option.orElse(telemetryConfig.cmuxEnabled, () => telemetryConfig.enabled);
+  const envToggleSet = Option.isSome(effectiveEnvToggle);
   const enabledAtStartup = Option.getOrElse(effectiveEnvToggle, () => enabledByDefault);
   // A managed policy can switch analytics off over the environment, never on.
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
   // A cached PATH does not establish consent from the current login shell.
   const telemetryEnabled = Effect.suspend(() => {
-    if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
+    if (!policyAllows || isDoNotTrackSet(hostEnvironment) || isCiEnvironment(hostEnvironment))
       return Effect.succeed(false);
-    if (readCmuxTelemetryPreference(hostEnvironment) === false)
-      return Effect.succeed(false);
+    const configPref = readCmuxTelemetryPreference(hostEnvironment);
+    if (configPref === false) return Effect.succeed(false);
+    const effective = envToggleSet ? enabledAtStartup : configPref === true;
+    if (!effective) return Effect.succeed(false);
     if (!awaitingShellConsent) return Effect.succeed(true);
     if (hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
       return Effect.succeed(false);

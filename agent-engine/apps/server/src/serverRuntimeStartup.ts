@@ -510,7 +510,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     Effect.gen(function* () {
       const wroteEndpoint = yield* Ref.getAndSet(wroteRuntimeEndpointRef, false);
       if (wroteEndpoint) {
-        yield* Effect.try(() => removeRuntimeEndpointFile(serverConfig.stateDir, process.pid)).pipe(
+        yield* Effect.try(() => removeRuntimeEndpointFile(serverConfig.baseDir, process.pid)).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Failed to remove runtime-endpoint.json on shutdown", { cause }),
           ),
@@ -708,18 +708,18 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         if (!Number.isInteger(port) || port <= 0) return;
         const descriptor: RuntimeEndpointDescriptor = {
           httpUrl: `http://127.0.0.1:${port}`,
-          wsUrl: `ws://127.0.0.1:${port}/ws?orchestrationProtocol=2`,
+          wsUrl: `ws://127.0.0.1:${port}/ws`,
           port,
           pid: process.pid,
           ...(serverConfig.desktopBootstrapToken
             ? { bootstrapToken: serverConfig.desktopBootstrapToken }
             : {}),
         };
-        yield* Effect.try(() => writeRuntimeEndpointFile(serverConfig.stateDir, descriptor)).pipe(
+        yield* Effect.try(() => writeRuntimeEndpointFile(serverConfig.baseDir, descriptor)).pipe(
           Effect.tap(() => Ref.set(wroteRuntimeEndpointRef, true)),
           Effect.catch((cause) =>
             Effect.logWarning("Failed to write runtime-endpoint.json", {
-              stateDir: serverConfig.stateDir,
+              baseDir: serverConfig.baseDir,
               cause,
             }),
           ),

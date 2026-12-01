@@ -188,6 +188,11 @@ public final class AgentPaneView: NSView {
     public let loadingView = AgentPaneLoadingView()
     /// The page's last frame over each later document until it paints (`AgentPaneView+DocumentCover`).
     public let documentCover = AgentPaneDocumentCover()
+    /// In-flight connection task to the local `AgentServerHost` (cancelled in `close()`).
+    var agentServerConnectTask: Task<Void, Never>?
+    var agentServerThemeScriptInstalled = false
+    var agentServerModeActive = false
+    var pairIPhoneHost: AgentServerHost = .shared
     /// The chat's own ground under its page, from the turn the pane is made (``AgentPaneGround``).
     let ground = AgentPaneGround()
     /// The page lies outside the window until it draws the chat a tab adopted it for
@@ -609,6 +614,8 @@ public final class AgentPaneView: NSView {
         crashRetry.cancel()
         personReload?.cancel()
         personReload = nil
+        agentServerConnectTask?.cancel()
+        agentServerConnectTask = nil
         dismissProjectPalette()
         popupHostStorage?.hide()
         rateReapply?.cancel()
@@ -782,6 +789,9 @@ public final class AgentPaneView: NSView {
             if let script = AgentPaneTheme.script(tokens, surface: surface), force || script != deliveredThemeScript {
                 deliveredThemeScript = script
                 evaluateScript(script)
+            }
+            if agentServerModeActive {
+                applyAgentServerTheme()
             }
             // After the theme, which sets `data-glass`; a forced push is a new document or its handshake.
             glassFeed.refresh(newDocument: force)

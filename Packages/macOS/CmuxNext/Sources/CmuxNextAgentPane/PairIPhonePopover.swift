@@ -32,8 +32,11 @@ public final class PairIPhonePopover {
         popover = nil
     }
 
+    private static weak var activePresentedPopover: NSPopover?
+
     /// Convenience one-shot helper for toolbar buttons and settings actions.
     public static func present(relativeTo view: NSView, host: AgentServerHost = .shared) {
+        activePresentedPopover?.performClose(nil)
         let controller = PairIPhoneViewController(host: host)
         let pop = NSPopover()
         pop.contentViewController = controller
@@ -41,6 +44,7 @@ public final class PairIPhonePopover {
         pop.animates = true
         pop.contentSize = NSSize(width: 300, height: 392)
         pop.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        activePresentedPopover = pop
     }
 }
 

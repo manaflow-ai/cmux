@@ -1,3 +1,4 @@
+import CryptoKit
 public import Darwin
 public import Foundation
 import os
@@ -52,26 +53,27 @@ public nonisolated enum AgentServerLauncher {
     }
 
     /// Bootstrap payload matching `DesktopBackendBootstrap` in `agent-engine`.
+    /// `host` is intentionally omitted when `--lan` is passed so the server enables
+    /// `privateNetworkOnly` protection while listening on `0.0.0.0`.
     nonisolated struct BootstrapEnvelope: Encodable, Sendable {
         let mode: String
         let noBrowser: Bool
         let port: UInt16
         let t3Home: String
-        let host: String
         let desktopBootstrapToken: String
         let desktopReadinessSecret: String
         let tailscaleServeEnabled: Bool
         let tailscaleServePort: UInt16
     }
 
-    /// Starts the local agent server and awaits HTTP readiness.
+    /// Starts the local agent server and awaits authenticated HTTP readiness.
     public static func launch(
         _ environment: AgentServerEnvironment,
         readinessTimeout: Duration = .seconds(30)
     ) async throws -> RunningServer {
         try FileManager.default.createDirectory(at: environment.stateHome, withIntermediateDirectories: true)
 
-        let port = try allocateLoopbackPort()
+        let port = try allocateEphemeralPort()
         let bootstrapToken = try randomHexToken(byteCount: 32)
         let readinessSecret = try randomHexToken(byteCount: 32)
 
@@ -80,7 +82,6 @@ public nonisolated enum AgentServerLauncher {
             noBrowser: true,
             port: port,
             t3Home: environment.stateHome.path,
-            host: "0.0.0.0",
             desktopBootstrapToken: bootstrapToken,
             desktopReadinessSecret: readinessSecret,
             tailscaleServeEnabled: false,
@@ -96,6 +97,7 @@ public nonisolated enum AgentServerLauncher {
             try await waitUntilReady(
                 pid: pid,
                 port: port,
+                readinessSecret: readinessSecret,
                 logPath: environment.logFile.path,
                 timeout: readinessTimeout
             )
@@ -113,13 +115,23 @@ public nonisolated enum AgentServerLauncher {
         )
     }
 
-    /// Terminates a running agent-server process cleanly (`SIGTERM`).
+    /// Terminates a running agent-server process cleanly (`SIGTERM`), reaps it
+    /// asynchronously, and escalates to `SIGKILL` if it fails to exit within 2s.
     public static func terminate(pid: pid_t) {
         guard pid > 0 else { return }
         _ = Darwin.kill(pid, SIGTERM)
-        // Reap asynchronously only if already exited; non-blocking waitpid avoids blocking callers.
-        var status: Int32 = 0
-        _ = Darwin.waitpid(pid, &status, WNOHANG)
+        DispatchQueue.global(qos: .utility).async {
+            var status: Int32 = 0
+            for _ in 0 ..< 40 {
+                let result = Darwin.waitpid(pid, &status, WNOHANG)
+                if result == pid || (result == -1 && errno == ECHILD) {
+                    return
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            _ = Darwin.kill(pid, SIGKILL)
+            _ = Darwin.waitpid(pid, &status, 0)
+        }
     }
 
     // MARK: - Spawn helpers
@@ -221,6 +233,7 @@ public nonisolated enum AgentServerLauncher {
     private static func waitUntilReady(
         pid: pid_t,
         port: UInt16,
+        readinessSecret: String,
         logPath: String,
         timeout: Duration
     ) async throws {
@@ -232,9 +245,6 @@ public nonisolated enum AgentServerLauncher {
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
 
-        let primaryURL = URL(string: "http://127.0.0.1:\(port)/.well-known/t3/environment")!
-        let fallbackURL = URL(string: "http://127.0.0.1:\(port)/api/auth/session")!
-
         var delayMs: UInt64 = 60
         while clock.now < deadline {
             try Task.checkCancellation()
@@ -243,8 +253,7 @@ public nonisolated enum AgentServerLauncher {
             if reaped == pid {
                 throw Failure.exitedEarly(pid: pid, logPath: logPath)
             }
-            if await probeReady(session: session, url: primaryURL) ||
-                await probeReady(session: session, url: fallbackURL) {
+            if await probeReadyWithProof(session: session, port: port, readinessSecret: readinessSecret) {
                 return
             }
             try await Task.sleep(for: .milliseconds(delayMs))
@@ -253,22 +262,52 @@ public nonisolated enum AgentServerLauncher {
         throw Failure.readinessTimedOut(logPath: logPath)
     }
 
-    private static func probeReady(session: URLSession, url: URL) async -> Bool {
+    /// Verifies that the listener on `127.0.0.1:<port>` belongs to this launch by checking
+    /// `GET /.well-known/t3/desktop-readiness?challenge=<hex>` against HMAC-SHA256(readinessSecret, "t3-desktop-readiness:<challenge>").
+    private static func probeReadyWithProof(
+        session: URLSession,
+        port: UInt16,
+        readinessSecret: String
+    ) async -> Bool {
+        guard let challenge = try? randomHexToken(byteCount: 16),
+              let url = URL(string: "http://127.0.0.1:\(port)/.well-known/t3/desktop-readiness?challenge=\(challenge)") else {
+            return false
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         do {
-            let (_, response) = try await session.data(for: request)
-            if let http = response as? HTTPURLResponse {
-                return (200 ..< 500).contains(http.statusCode)
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let body = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !body.isEmpty else {
+                return false
             }
-            return false
+            let expected = expectedReadinessProof(secret: readinessSecret, challenge: challenge)
+            return constantTimeEqual(body, expected)
         } catch {
             return false
         }
     }
 
-    private static func allocateLoopbackPort() throws -> UInt16 {
+    static func expectedReadinessProof(secret: String, challenge: String) -> String {
+        let key = SymmetricKey(data: Data(secret.utf8))
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("t3-desktop-readiness:\(challenge)".utf8), using: key)
+        return mac.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func constantTimeEqual(_ lhs: String, _ rhs: String) -> Bool {
+        let a = Array(lhs.utf8)
+        let b = Array(rhs.utf8)
+        guard a.count == b.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0 ..< a.count {
+            diff |= a[i] ^ b[i]
+        }
+        return diff == 0
+    }
+
+    private static func allocateEphemeralPort() throws -> UInt16 {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else {
             throw Failure.portAllocationFailed(String(cString: strerror(errno)))
@@ -282,7 +321,7 @@ public nonisolated enum AgentServerLauncher {
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = 0
-        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        addr.sin_addr = in_addr(s_addr: INADDR_ANY.bigEndian)
 
         let bindResult = withUnsafePointer(to: &addr) { ptr -> Int32 in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in

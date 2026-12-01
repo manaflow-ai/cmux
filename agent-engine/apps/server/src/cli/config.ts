@@ -443,13 +443,14 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const lan = resolveOptionPrecedence(normalizedFlags.lan, Option.fromUndefinedOr(env.lan));
   const privateNetworkOnly =
     Option.isNone(explicitHost) &&
-    mode === "web" &&
-    (Option.isSome(lan)
-      ? lan.value
-      : yield* resolveServiceLauncherMode().pipe(
-          Effect.map((launcher) => launcher.managed),
-          Effect.orElseSucceed(() => false),
-        ));
+    ((mode === "web" &&
+      (Option.isSome(lan)
+        ? lan.value
+        : yield* resolveServiceLauncherMode().pipe(
+            Effect.map((launcher) => launcher.managed),
+            Effect.orElseSucceed(() => false),
+          ))) ||
+      (mode === "desktop" && Option.isSome(lan) && lan.value));
   const host = Option.getOrElse(explicitHost, () =>
     privateNetworkOnly ? "0.0.0.0" : mode === "desktop" ? "127.0.0.1" : undefined,
   );

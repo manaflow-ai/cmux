@@ -33,24 +33,34 @@ extension AgentPaneView {
     /// Installs the initial document-start theme script and loads the local
     /// `AgentServerHost` web app directly in `webView`.
     public func connectToAgentServer(_ host: AgentServerHost = .shared, workspaceMode: String? = "workspace") {
-        let tokens = themeTokens
-        let bootstrapTheme = Self.agentServerThemeScript(for: tokens, surface: surfaceKind)
-        webView.configuration.userContentController.addUserScript(
-            WKUserScript(
-                source: bootstrapTheme,
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: true,
-                in: .page
-            )
-        )
+        agentServerConnectTask?.cancel()
+        pairIPhoneHost = host
+        agentServerModeActive = true
 
-        Task { @MainActor [weak self] in
+        if !agentServerThemeScriptInstalled {
+            let tokens = themeTokens
+            let bootstrapTheme = Self.agentServerThemeScript(for: tokens, surface: surfaceKind)
+            webView.configuration.userContentController.addUserScript(
+                WKUserScript(
+                    source: bootstrapTheme,
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: true,
+                    in: .page
+                )
+            )
+            agentServerThemeScriptInstalled = true
+        }
+
+        agentServerConnectTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 _ = try await host.ensureRunning()
-                guard let url = host.embedURL(workspaceMode: workspaceMode) else { return }
+                try Task.checkCancellation()
+                guard !self.model.pageClosed, let url = host.embedURL(workspaceMode: workspaceMode) else { return }
                 Self.agentServerLogger.info("loading agent-server UI at 127.0.0.1:\(url.port ?? 0)")
                 self.webView.load(URLRequest(url: url))
+            } catch is CancellationError {
+                return
             } catch {
                 Self.agentServerLogger.error("unable to connect AgentPaneView to agent-server: \(error.localizedDescription, privacy: .public)")
             }
@@ -66,6 +76,7 @@ extension AgentPaneView {
 
     /// Creates a clean neutral toolbar/header button that opens the Pair iPhone QR popover.
     public func makePairIPhoneButton(host: AgentServerHost = .shared) -> NSButton {
+        pairIPhoneHost = host
         let button = NSButton()
         button.title = "Pair iPhone"
         if let symbol = NSImage(systemSymbolName: "qrcode", accessibilityDescription: "Pair iPhone") {
@@ -81,6 +92,6 @@ extension AgentPaneView {
 
     @objc public func presentPairIPhonePopover(_ sender: Any?) {
         let anchor = (sender as? NSView) ?? self
-        PairIPhonePopover.present(relativeTo: anchor, host: .shared)
+        PairIPhonePopover.present(relativeTo: anchor, host: pairIPhoneHost)
     }
 }

@@ -142,8 +142,10 @@ if [[ -n "${CMUX_AGENT_SERVER_HOME:-}" && -z "${T3CODE_HOME:-}" ]]; then
   export T3CODE_HOME="$CMUX_AGENT_SERVER_HOME"
 fi
 
-if [[ "${CMUX_TELEMETRY_ENABLED:-1}" == "0" || "${CMUX_TELEMETRY_ENABLED:-1}" == "false" ]]; then
+if [[ "${CMUX_TELEMETRY_ENABLED:-}" == "0" || "${CMUX_TELEMETRY_ENABLED:-}" == "false" ]]; then
   export T3CODE_TELEMETRY_ENABLED=false
+elif [[ "${CMUX_TELEMETRY_ENABLED:-}" == "1" || "${CMUX_TELEMETRY_ENABLED:-}" == "true" ]]; then
+  export T3CODE_TELEMETRY_ENABLED=true
 fi
 
 export NODE_PATH="$script_dir/node_modules${NODE_PATH:+:$NODE_PATH}"

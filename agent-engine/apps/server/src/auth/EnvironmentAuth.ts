@@ -1184,7 +1184,9 @@ export const make = Effect.gen(function* () {
                       }
                     : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
-                  replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
+                  // Allow multiple local desktop clients (app host, embedded webview, optchat-chief)
+                  // to hold concurrent sessions derived from the same launch's desktop-bootstrap grant.
+                  replaceActiveForSubjectAndMethod: false,
                   client: {
                     ...requestMetadata,
                     ...(grant.label ? { label: grant.label } : {}),

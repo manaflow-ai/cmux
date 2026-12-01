@@ -41,7 +41,10 @@ public final class AgentServerHost {
     public var telemetryConsentProvider: @MainActor () -> Bool = { false }
 
     private var startupTask: Task<AgentServerLauncher.RunningServer, any Error>?
+    private var launchGeneration: UInt64 = 0
+    private var exitSource: (any DispatchSourceProcess)?
     private var cachedAccessToken: String?
+    private var accessTokenTask: Task<String, any Error>?
 
     public init() {}
 
@@ -90,8 +93,12 @@ public final class AgentServerHost {
             throw error
         }
 
+        launchGeneration &+= 1
+        let generation = launchGeneration
         state = .starting
         cachedAccessToken = nil
+        accessTokenTask?.cancel()
+        accessTokenTask = nil
 
         let task = Task<AgentServerLauncher.RunningServer, any Error> {
             try await AgentServerLauncher.launch(env)
@@ -99,27 +106,65 @@ public final class AgentServerHost {
         startupTask = task
         do {
             let server = try await task.value
+            guard launchGeneration == generation, !Task.isCancelled else {
+                AgentServerLauncher.terminate(pid: server.pid)
+                throw CancellationError()
+            }
             startupTask = nil
             state = .running(server)
+            watchChildExit(pid: server.pid, generation: generation)
             Self.logger.info("agent-server ready on 127.0.0.1:\(server.port)")
             return server
         } catch {
-            startupTask = nil
-            state = .failed(error.localizedDescription)
-            Self.logger.error("agent-server failed to start: \(error.localizedDescription, privacy: .public)")
+            if launchGeneration == generation {
+                startupTask = nil
+                if !(error is CancellationError) {
+                    state = .failed(error.localizedDescription)
+                    Self.logger.error("agent-server failed to start: \(error.localizedDescription, privacy: .public)")
+                }
+            }
             throw error
         }
     }
 
     /// Stops the supervised `agent-server` child process cleanly.
     public func stop() {
+        launchGeneration &+= 1
         startupTask?.cancel()
         startupTask = nil
+        accessTokenTask?.cancel()
+        accessTokenTask = nil
         cachedAccessToken = nil
+        exitSource?.cancel()
+        exitSource = nil
         if case .running(let server) = state {
             AgentServerLauncher.terminate(pid: server.pid)
         }
         state = .stopped
+    }
+
+    private func watchChildExit(pid: pid_t, generation: UInt64) {
+        exitSource?.cancel()
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        source.setEventHandler { [weak self] in
+            var waitStatus: Int32 = 0
+            _ = Darwin.waitpid(pid, &waitStatus, WNOHANG)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                source.cancel()
+                guard self.launchGeneration == generation else { return }
+                self.exitSource = nil
+                self.cachedAccessToken = nil
+                self.accessTokenTask?.cancel()
+                self.accessTokenTask = nil
+                if case .running(let server) = self.state, server.pid == pid {
+                    Self.logger.error("agent-server pid=\(pid) exited unexpectedly (status=\(waitStatus))")
+                    self.state = .stopped
+                }
+            }
+        }
+        exitSource = source
+        source.resume()
     }
 
     /// Mints a short-lived pairing credential via `POST /api/auth/pairing-token`
@@ -163,6 +208,7 @@ public final class AgentServerHost {
         case httpStatus(Int)
         case missingCredential
         case invalidURL
+        case noReachableNetwork
 
         public var errorDescription: String? {
             switch self {
@@ -174,6 +220,8 @@ public final class AgentServerHost {
                 return "Agent server did not return a pairing credential."
             case .invalidURL:
                 return "Unable to construct mobile pairing URL."
+            case .noReachableNetwork:
+                return "No LAN or Tailscale IP address found on this Mac. Connect to Wi-Fi, Ethernet, or Tailscale to pair your iPhone."
             }
         }
     }
@@ -184,30 +232,55 @@ public final class AgentServerHost {
         if let cached = cachedAccessToken, !cached.isEmpty {
             return cached
         }
+        if let inflight = accessTokenTask {
+            return try await inflight.value
+        }
+
         let tokenEndpoint = server.loopbackOrigin.appendingPathComponent("oauth/token")
-        var request = URLRequest(url: tokenEndpoint)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        let bootstrapToken = server.bootstrapToken
+        let task = Task<String, any Error> {
+            var request = URLRequest(url: tokenEndpoint)
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
-        var form = URLComponents()
-        form.queryItems = [
-            URLQueryItem(name: "grant_type", value: "urn:ietf:params:oauth:grant-type:token-exchange"),
-            URLQueryItem(name: "subject_token", value: server.bootstrapToken),
-            URLQueryItem(name: "subject_token_type", value: "urn:t3:params:oauth:token-type:environment-bootstrap"),
-            URLQueryItem(name: "requested_token_type", value: "urn:ietf:params:oauth:token-type:access_token"),
-        ]
-        request.httpBody = form.percentEncodedQuery?.data(using: .utf8)
+            let fields: [(String, String)] = [
+                ("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange"),
+                ("subject_token", bootstrapToken),
+                ("subject_token_type", "urn:t3:params:oauth:token-type:environment-bootstrap"),
+                ("requested_token_type", "urn:ietf:params:oauth:token-type:access_token"),
+            ]
+            request.httpBody = Self.encodeFormURLEncoded(fields).data(using: .utf8)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
-            throw PairingError.httpStatus((response as? HTTPURLResponse)?.statusCode ?? -1)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
+                throw PairingError.httpStatus((response as? HTTPURLResponse)?.statusCode ?? -1)
+            }
+            struct TokenResponse: Decodable {
+                let access_token: String
+            }
+            let decoded = try JSONDecoder().decode(TokenResponse.self, from: data)
+            return decoded.access_token
         }
-        struct TokenResponse: Decodable {
-            let access_token: String
+        accessTokenTask = task
+        do {
+            let token = try await task.value
+            accessTokenTask = nil
+            cachedAccessToken = token
+            return token
+        } catch {
+            accessTokenTask = nil
+            throw error
         }
-        let decoded = try JSONDecoder().decode(TokenResponse.self, from: data)
-        cachedAccessToken = decoded.access_token
-        return decoded.access_token
+    }
+
+    private static func encodeFormURLEncoded(_ pairs: [(String, String)]) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return pairs.map { key, value in
+            let k = key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key
+            let v = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+            return "\(k)=\(v)"
+        }.joined(separator: "&")
     }
 
     private static func decodePairingLink(from data: Data, port: UInt16) throws -> AgentServerPairingLink {
@@ -220,7 +293,13 @@ public final class AgentServerHost {
             throw PairingError.missingCredential
         }
         let host = AgentServerEnvironment.preferredReachableHost()
-        let rawPairingHTTP = "http://\(host):\(port)/pair#token=\(decoded.credential)"
+        if host == "127.0.0.1" || host == "::1" || host == "localhost" {
+            throw PairingError.noReachableNetwork
+        }
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let encodedCredential = decoded.credential.addingPercentEncoding(withAllowedCharacters: allowed) ?? decoded.credential
+        let rawPairingHTTP = "http://\(host):\(port)/pair#token=\(encodedCredential)"
         guard let pairingHTTPURL = URL(string: rawPairingHTTP) else {
             throw PairingError.invalidURL
         }

@@ -80,17 +80,23 @@ fn discover_endpoint_with(
 
     let mut candidates = Vec::new();
     if let Some(home) = env("CMUX_AGENT_SERVER_HOME").filter(|v| !v.trim().is_empty()) {
-        candidates.push(PathBuf::from(home).join("runtime-endpoint.json"));
+        let base = PathBuf::from(home);
+        candidates.push(base.join("runtime-endpoint.json"));
+        candidates.push(base.join("userdata").join("runtime-endpoint.json"));
     }
     if let Some(hint) = hint_home {
         candidates.push(hint.join("runtime-endpoint.json"));
+        candidates.push(hint.join("userdata").join("runtime-endpoint.json"));
         if let Some(parent) = hint.parent() {
             candidates.push(parent.join("runtime-endpoint.json"));
             candidates.push(parent.join("agent-server").join("runtime-endpoint.json"));
+            candidates.push(parent.join("agent-server").join("userdata").join("runtime-endpoint.json"));
         }
     }
     if let Some(home) = env("HOME").filter(|v| !v.trim().is_empty()) {
-        candidates.push(PathBuf::from(home).join(".cmux").join("agent-server").join("runtime-endpoint.json"));
+        let base = PathBuf::from(home).join(".cmux").join("agent-server");
+        candidates.push(base.join("runtime-endpoint.json"));
+        candidates.push(base.join("userdata").join("runtime-endpoint.json"));
     }
 
     for path in &candidates {
@@ -181,10 +187,12 @@ fn exchange_access_token(endpoint: &AgentServerEndpoint) -> Result<String, Strin
                 .map(str::to_owned)
                 .ok_or_else(|| "agent-server /oauth/token answered without access_token".to_owned())
         }
-        Err(_) => {
-            // If the configured token is already an access token, allow using it directly.
+        Err(ureq::Error::Status(400 | 401, _)) => {
+            // If the configured token is already an access token rather than a bootstrap grant,
+            // fall back to presenting it directly as a bearer token.
             Ok(endpoint.bootstrap_token.clone())
         }
+        Err(err) => Err(format!("agent-server /oauth/token: {err}")),
     }
 }
 
@@ -208,11 +216,35 @@ fn mint_ws_ticket(endpoint: &AgentServerEndpoint, access_token: &str) -> Result<
 }
 
 fn build_ws_connect_url(endpoint: &AgentServerEndpoint, ticket: &str) -> String {
-    let base = endpoint.ws_url.trim_end_matches('/');
-    let ws_base = if base.ends_with("/ws") {
-        base.to_owned()
+    if let Ok(mut parsed) = url::Url::parse(&endpoint.ws_url) {
+        let trimmed_path = parsed.path().trim_end_matches('/');
+        if !trimmed_path.ends_with("/ws") {
+            let next_path = if trimmed_path.is_empty() {
+                "/ws".to_owned()
+            } else {
+                format!("{trimmed_path}/ws")
+            };
+            parsed.set_path(&next_path);
+        } else if parsed.path() != trimmed_path {
+            parsed.set_path(trimmed_path);
+        }
+        parsed
+            .query_pairs_mut()
+            .clear()
+            .append_pair("orchestrationProtocol", ORCHESTRATION_PROTOCOL_VERSION)
+            .append_pair("wsTicket", ticket);
+        return parsed.into();
+    }
+    let without_query = endpoint
+        .ws_url
+        .split('?')
+        .next()
+        .unwrap_or(&endpoint.ws_url)
+        .trim_end_matches('/');
+    let ws_base = if without_query.ends_with("/ws") {
+        without_query.to_owned()
     } else {
-        format!("{base}/ws")
+        format!("{without_query}/ws")
     };
     let encoded_ticket = url::form_urlencoded::byte_serialize(ticket.as_bytes()).collect::<String>();
     format!("{ws_base}?orchestrationProtocol={ORCHESTRATION_PROTOCOL_VERSION}&wsTicket={encoded_ticket}")
@@ -239,7 +271,7 @@ struct WsRpcConnection {
 
 enum PendingCall {
     Unary(Sender<Result<Value, String>>),
-    Stream(Box<dyn Fn(Value) + Send + Sync>),
+    Stream(Arc<dyn Fn(Value) + Send + Sync>),
 }
 
 impl WsRpcConnection {
@@ -326,7 +358,7 @@ impl WsRpcConnection {
         self.pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.clone(), PendingCall::Stream(Box::new(handler)));
+            .insert(id.clone(), PendingCall::Stream(Arc::new(handler)));
         let frame = encode_rpc_request(&id, tag, payload);
         if self.outbound.send(frame).is_err() {
             self.pending
@@ -509,8 +541,14 @@ fn dispatch_single_rpc_frame(
                 .cloned()
                 .unwrap_or_default();
             let _ = out_tx.send(json!({ "_tag": "Ack", "requestId": req_id }));
-            let map = pending.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(PendingCall::Stream(handler)) = map.get(&req_id) {
+            let handler = {
+                let map = pending.lock().unwrap_or_else(PoisonError::into_inner);
+                match map.get(&req_id) {
+                    Some(PendingCall::Stream(h)) => Some(Arc::clone(h)),
+                    _ => None,
+                }
+            };
+            if let Some(handler) = handler {
                 for item in values {
                     handler(item);
                 }
@@ -570,6 +608,7 @@ struct ThreadRecord {
     cwd: String,
     events: Vec<AcpmuxEvent>,
     next_seq: u64,
+    assistant_text_lens: HashMap<String, usize>,
     seen_permissions: HashSet<String>,
     subscription_id: Option<String>,
 }
@@ -953,18 +992,20 @@ impl AgentPort for AgentServerClient {
         if !local.is_empty() {
             return Ok(local);
         }
-        if let Ok(conn) = self.connection()
-            && let Ok(snapshot) = conn.http_get_json(&format!("/api/orchestration/threads/{session}"))
-        {
-            let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            let rec = st.threads.entry(session.to_owned()).or_default();
-            ingest_thread_projection(rec, session, &snapshot);
-            return Ok(rec
-                .events
-                .iter()
-                .filter(|e| e.seq > after)
-                .cloned()
-                .collect());
+        if let Ok(conn) = self.connection() {
+            let encoded = url::form_urlencoded::byte_serialize(session.as_bytes()).collect::<String>();
+            if let Ok(snapshot) = conn.http_get_json(&format!("/api/orchestration/threads/{encoded}")) {
+                let projection = snapshot.get("projection").unwrap_or(&snapshot);
+                let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                let rec = st.threads.entry(session.to_owned()).or_default();
+                ingest_thread_projection(rec, session, projection);
+                return Ok(rec
+                    .events
+                    .iter()
+                    .filter(|e| e.seq > after)
+                    .cloned()
+                    .collect());
+            }
         }
         Ok(Vec::new())
     }
@@ -1381,64 +1422,110 @@ fn handle_thread_stream_item(state: &Mutex<SharedState>, thread_id: &str, item: 
         "event" => {
             let Some(event) = item.get("event") else { return };
             let ev_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+            let payload = event.get("payload").unwrap_or(event);
             let rec = st.threads.entry(thread_id.to_owned()).or_default();
             let mut signal: Option<TurnSignal> = None;
 
-            if let Some(run_id) = event
-                .get("runId")
-                .or_else(|| event.pointer("/run/id"))
-                .and_then(Value::as_str)
-            {
-                if matches!(ev_type, "run.started" | "run.queued" | "run.created") {
+            if matches!(ev_type, "run.created" | "run.updated" | "run.started" | "run.queued") {
+                if let Some(run_id) = payload
+                    .get("id")
+                    .or_else(|| payload.get("runId"))
+                    .or_else(|| event.get("runId"))
+                    .or_else(|| event.pointer("/run/id"))
+                    .and_then(Value::as_str)
+                {
                     rec.active_run_id = Some(run_id.to_owned());
                 }
             }
 
-            if ev_type.contains("message") || ev_type.contains("delta") || ev_type.contains("assistant") {
-                if let Some(delta) = event
-                    .get("delta")
-                    .or_else(|| event.get("text"))
-                    .or_else(|| event.pointer("/message/text"))
-                    .and_then(Value::as_str)
-                    && !delta.is_empty()
-                {
-                    append_synth_event(
-                        rec,
-                        thread_id,
-                        "in",
-                        "agent_message_chunk",
-                        json!({
-                            "params": {
-                                "update": {
-                                    "sessionUpdate": "agent_message_chunk",
-                                    "content": { "type": "text", "text": delta }
+            if ev_type == "message.updated" || ev_type.contains("message") || ev_type.contains("delta") || ev_type.contains("assistant") {
+                let role = payload
+                    .get("role")
+                    .or_else(|| event.pointer("/message/role"))
+                    .and_then(Value::as_str);
+                let is_assistant = role.is_none() || role == Some("assistant");
+                if is_assistant {
+                    let emitted_delta: Option<String> = if let Some(delta) = payload
+                        .get("delta")
+                        .or_else(|| event.get("delta"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
+                        Some(delta.to_owned())
+                    } else if let Some(full_text) = payload
+                        .get("text")
+                        .or_else(|| event.get("text"))
+                        .or_else(|| event.pointer("/message/text"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let msg_key = payload
+                            .get("id")
+                            .or_else(|| payload.get("messageId"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("_default")
+                            .to_owned();
+                        let prev_len = rec.assistant_text_lens.get(&msg_key).copied().unwrap_or(0);
+                        if full_text.len() > prev_len && full_text.is_char_boundary(prev_len) {
+                            let suffix = full_text[prev_len..].to_owned();
+                            rec.assistant_text_lens.insert(msg_key, full_text.len());
+                            Some(suffix)
+                        } else if full_text.len() < prev_len {
+                            rec.assistant_text_lens.insert(msg_key, full_text.len());
+                            Some(full_text.to_owned())
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+
+                    if let Some(delta) = emitted_delta
+                        && !delta.is_empty()
+                    {
+                        append_synth_event(
+                            rec,
+                            thread_id,
+                            "in",
+                            "agent_message_chunk",
+                            json!({
+                                "params": {
+                                    "update": {
+                                        "sessionUpdate": "agent_message_chunk",
+                                        "content": { "type": "text", "text": delta }
+                                    }
                                 }
-                            }
-                        }),
-                    );
-                    signal = Some(TurnSignal::Streamed);
+                            }),
+                        );
+                        signal = Some(TurnSignal::Streamed);
+                    }
                 }
             }
 
-            let run_status = event
+            let run_status = payload
                 .get("status")
+                .or_else(|| event.get("status"))
                 .or_else(|| event.pointer("/run/status"))
                 .and_then(Value::as_str);
+            let is_run_event = ev_type.starts_with("run.");
             let is_terminal = matches!(
                 ev_type,
                 "run.completed" | "run.failed" | "run.cancelled" | "run.interrupted"
-            ) || matches!(
-                run_status,
-                Some("completed" | "failed" | "cancelled" | "interrupted")
-            );
+            ) || (is_run_event
+                && matches!(
+                    run_status,
+                    Some("completed" | "failed" | "cancelled" | "interrupted" | "rolled_back")
+                ));
             if is_terminal {
                 rec.active_run_id = None;
                 let failed = ev_type == "run.failed" || run_status == Some("failed");
                 let cancelled = matches!(ev_type, "run.cancelled" | "run.interrupted")
-                    || matches!(run_status, Some("cancelled" | "interrupted"));
+                    || matches!(run_status, Some("cancelled" | "interrupted" | "rolled_back"));
                 if failed {
-                    let err_text = event
-                        .get("error")
+                    let err_text = payload
+                        .pointer("/failure/message")
+                        .or_else(|| payload.get("error"))
+                        .or_else(|| event.get("error"))
                         .or_else(|| event.pointer("/failure/message"))
                         .and_then(Value::as_str)
                         .unwrap_or("run failed")

@@ -16,6 +16,7 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public var account: String?
     public var environment: String?
     public var machine: String?
+    public var usesMachineLogin = false
     public var reservationKey: String?
     public var folderBytes: Int64?
     public var team: String?
@@ -40,11 +41,17 @@ public nonisolated struct AgentPaneCloudRepick: Sendable, Equatable {
     public init?(params: [String: Any]?) { nil }
 }
 
-public nonisolated struct AgentPaneCloudAnswer: Sendable, Equatable {
-    public var key: String
-    public var id: String
-    public var answer: String
-    public init?(params: [String: Any]?) { nil }
+@MainActor
+struct AgentPaneHandOff {
+    let model: AgentPaneModel
+
+    func sandbox(task: String, agent: String?, key: String) async -> [String: Any] {
+        AgentPaneModel.unsupported("sandbox.run")
+    }
+
+    func cloud(_ start: AgentPaneCloudStart) async -> [String: Any] {
+        AgentPaneModel.unsupported("cloud.startChat")
+    }
 }
 
 extension AgentPaneModel {
@@ -58,6 +65,10 @@ extension AgentPaneModel {
 
     func answerCloudStart(_ answer: AgentPaneCloudAnswer) async -> [String: Any] {
         Self.unsupported("cloud.answerStart")
+    }
+
+    func signInToCloud(key: String) async -> [String: Any] {
+        Self.unsupported("cloud.signIn")
     }
 
     func signInForCloud(key: String) async -> [String: Any] {
