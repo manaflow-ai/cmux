@@ -123,10 +123,12 @@ export function cloudSnapshotsFromReply(reply: unknown): CloudSnapshotRow[] {
 }
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const SECRET_ENV_NAME = /(^|_)(API_KEY|APIKEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD)$/i;
 
 /// Variables that can go: a valid name, one per name and scope (the last wins). A folder entry goes as its
 /// `secretRef` only (`folder:<file>#<NAME>`): the app reads the value on this Mac at delivery, so a value a
-/// folder entry holds never leaves the page. A dependency entry keeps its plain value and its `env:<id>` ref.
+/// folder entry holds never leaves the page. Key-shaped folder names are dropped here too — they belong in a
+/// Saved Cloud Environment's Vault secrets with host pins, never plaintext on VM disk.
 export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): CloudEnvVar[] {
   const kept = new Map<string, CloudEnvVar>();
   for (const entry of vars ?? []) {
@@ -141,7 +143,7 @@ export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): Cloud
         ...(entry.secretRef ? { secretRef: entry.secretRef } : {}),
       });
     } else {
-      if (!entry.secretRef) continue;
+      if (!entry.secretRef || SECRET_ENV_NAME.test(name)) continue;
       kept.set(`folder:${name}`, { name, scope: "folder", secretRef: entry.secretRef });
     }
   }
