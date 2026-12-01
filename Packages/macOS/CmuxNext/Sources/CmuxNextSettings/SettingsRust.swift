@@ -21,9 +21,11 @@ public nonisolated struct SettingsRust {
     public static func call(_ op: String, _ request: JSONValue) throws -> JSONValue {
         let body = Array(request.compactText.utf8)
         var out = CmuxSettingsBytes(ptr: nil, len: 0)
-        let status = op.withCString { operation in
-            body.withUnsafeBufferPointer { bytes in
-                cmux_settings_call(operation, bytes.baseAddress, bytes.count, &out)
+        let status = bridgeCall("settings." + op) {
+            op.withCString { operation in
+                body.withUnsafeBufferPointer { bytes in
+                    cmux_settings_call(operation, bytes.baseAddress, bytes.count, &out)
+                }
             }
         }
         BridgeByteMeter.record(op, sent: body.count, received: out.len)
@@ -36,5 +38,15 @@ public nonisolated struct SettingsRust {
     /// programming error, answered as `{}`.
     public static func answer(_ op: String, _ request: JSONValue) -> JSONValue {
         (try? call(op, request)) ?? .object([:])
+    }
+
+    /// `value` as an op's request member: a Codable model goes to Rust in its serde shape.
+    public static func json(_ value: some Encodable) -> JSONValue {
+        (try? JSONValue.parse(JSONEncoder().encode(value))) ?? .null
+    }
+
+    /// A reply member as `T`; nil when it is missing or of another shape.
+    public static func decode<T: Decodable>(_ value: JSONValue?, as _: T.Type = T.self) -> T? {
+        value.flatMap { try? JSONDecoder().decode(T.self, from: Data($0.compactText.utf8)) }
     }
 }

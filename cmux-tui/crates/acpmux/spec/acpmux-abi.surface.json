@@ -1,5 +1,5 @@
 {
-  "revision": 2,
+  "revision": 3,
   "surface": {
     "event:_acpmux/admission_waiting": {
       "/*untyped*": {
@@ -272,6 +272,15 @@
         "ty": "string",
         "required": true
       },
+      "/quality": {
+        "ty": "untagged_union|literal",
+        "nullable": true,
+        "values": [
+          "\"good\"",
+          "\"poor\"",
+          "\"slow\""
+        ]
+      },
       "/reason": {
         "ty": "untagged_union|literal",
         "nullable": true,
@@ -432,6 +441,18 @@
       }
     },
     "event:_acpmux/prompt_accepted": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "event:_acpmux/prompt_held": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "event:_acpmux/rewound": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -752,6 +773,9 @@
       "/session/enforcement/policy": {
         "ty": "string",
         "required": true
+      },
+      "/session/ephemeral": {
+        "ty": "boolean"
       },
       "/session/eventCount": {
         "ty": "uint64",
@@ -1119,6 +1143,10 @@
         "ty": "string",
         "nullable": true
       },
+      "/session/pendingEffort": {
+        "ty": "string",
+        "nullable": true
+      },
       "/session/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -1438,6 +1466,9 @@
       "/session/tags/*": {
         "ty": "string"
       },
+      "/session/taint": {
+        "ty": "string"
+      },
       "/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -1594,6 +1625,29 @@
       },
       "/session/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/session/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/session/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/session/turnCount": {
@@ -1841,6 +1895,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -1970,6 +2027,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -2063,6 +2123,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -2121,6 +2184,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -2155,6 +2221,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -2284,6 +2353,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -2377,6 +2449,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -2435,6 +2510,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -2472,6 +2550,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -2601,6 +2682,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -2694,6 +2778,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -2752,6 +2839,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -2783,6 +2873,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -2912,6 +3005,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -3005,6 +3101,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -3063,6 +3162,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -3097,6 +3199,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -3226,6 +3331,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -3319,6 +3427,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -3377,6 +3488,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -3405,6 +3519,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -3534,6 +3651,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -3627,6 +3747,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -3685,6 +3808,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -3725,6 +3851,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -3854,6 +3983,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -3947,6 +4079,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -4005,6 +4140,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -4036,6 +4174,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -4165,6 +4306,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -4258,6 +4402,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -4316,6 +4463,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -4344,6 +4494,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -4473,6 +4626,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -4566,6 +4722,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -4624,6 +4783,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -4658,6 +4820,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -4787,6 +4952,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -4880,6 +5048,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -4938,6 +5109,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -4972,6 +5146,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -5101,6 +5278,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -5194,6 +5374,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -5252,6 +5435,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -5283,6 +5469,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -5412,6 +5601,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -5505,6 +5697,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -5563,6 +5758,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -5606,6 +5804,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -5735,6 +5936,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -5828,6 +6032,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -5886,6 +6093,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -5923,6 +6133,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -6052,6 +6265,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -6145,6 +6361,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -6203,6 +6422,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -6240,6 +6462,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -6369,6 +6594,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -6462,6 +6690,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -6520,6 +6751,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -6563,6 +6797,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -6692,6 +6929,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -6785,6 +7025,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -6843,6 +7086,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -6874,6 +7120,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -7003,6 +7252,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -7096,6 +7348,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -7154,6 +7409,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -7209,6 +7467,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -7338,6 +7599,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -7431,6 +7695,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -7489,6 +7756,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -7594,6 +7864,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -7723,6 +7996,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -7816,6 +8092,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -7874,6 +8153,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -7983,6 +8265,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -8112,6 +8397,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -8205,6 +8493,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -8263,6 +8554,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -8291,6 +8585,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -8420,6 +8717,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -8513,6 +8813,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -8571,6 +8874,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -8635,6 +8941,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -8764,6 +9073,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -8857,6 +9169,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -8915,6 +9230,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -8997,6 +9315,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -9126,6 +9447,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -9219,6 +9543,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -9279,6 +9606,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -9299,6 +9629,12 @@
       },
       "/when": {
         "ty": "json"
+      }
+    },
+    "request:_acpmux/chat_export": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
       }
     },
     "request:_acpmux/chat_fork": {
@@ -9701,6 +10037,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -9830,6 +10169,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -9923,6 +10265,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -9981,6 +10326,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -10063,6 +10411,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -10192,6 +10543,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -10285,6 +10639,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -10343,6 +10700,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -10374,6 +10734,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -10503,6 +10866,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -10596,6 +10962,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -10654,6 +11023,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -10728,6 +11100,10 @@
         "ty": "uint64",
         "nullable": true
       },
+      "/cursor": {
+        "ty": "string",
+        "nullable": true
+      },
       "/inOrder": {
         "ty": "boolean",
         "nullable": true
@@ -10761,6 +11137,10 @@
       },
       "/subagent": {
         "ty": "string",
+        "nullable": true
+      },
+      "/turns": {
+        "ty": "uint64",
         "nullable": true
       }
     },
@@ -10865,6 +11245,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/fork_merge": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/forum/ack": {
       "/*untyped*": {
         "ty": "json",
@@ -10897,6 +11283,9 @@
         "ty": "object"
       },
       "/_meta/acpmux/abi": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/abiMin": {
         "ty": "json"
       },
       "/_meta/acpmux/adopt": {
@@ -11028,6 +11417,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -11121,6 +11513,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -11181,6 +11576,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -11213,6 +11611,12 @@
       }
     },
     "request:_acpmux/github/read": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/github/write": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -11264,6 +11668,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -11393,6 +11800,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -11486,6 +11896,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -11544,6 +11957,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -11572,6 +11988,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -11701,6 +12120,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -11794,6 +12216,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -11852,6 +12277,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -11892,6 +12320,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -12021,6 +12452,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -12114,6 +12548,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -12172,6 +12609,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -12203,6 +12643,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -12332,6 +12775,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -12425,6 +12871,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -12483,6 +12932,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -12520,6 +12972,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -12649,6 +13104,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -12742,6 +13200,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -12800,6 +13261,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -12852,6 +13316,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -12981,6 +13448,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -13074,6 +13544,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -13132,6 +13605,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -13221,6 +13697,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -13350,6 +13829,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -13443,6 +13925,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -13501,6 +13986,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -13532,6 +14020,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -13661,6 +14152,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -13754,6 +14248,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -13812,6 +14309,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -13843,6 +14343,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -13972,6 +14475,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -14065,6 +14571,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -14123,6 +14632,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -14268,12 +14780,6 @@
         "nullable": true
       }
     },
-    "request:_acpmux/host_overload": {
-      "/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "request:_acpmux/hunk_summary": {
       "/*untyped*": {
         "ty": "json",
@@ -14330,6 +14836,9 @@
         "ty": "object"
       },
       "/_meta/acpmux/abi": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/abiMin": {
         "ty": "json"
       },
       "/_meta/acpmux/adopt": {
@@ -14461,6 +14970,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -14554,6 +15066,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -14612,6 +15127,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -14676,6 +15194,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -14805,6 +15326,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -14898,6 +15422,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -14958,6 +15485,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -14993,6 +15523,12 @@
       }
     },
     "request:_acpmux/last": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/last_replies": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -15071,6 +15607,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/machine_echo": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/machine_enroll": {
       "/*untyped*": {
         "ty": "json",
@@ -15096,6 +15638,12 @@
       }
     },
     "request:_acpmux/machine_leave_if_auto": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/machine_ports_call": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -15248,6 +15796,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -15377,6 +15928,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -15470,6 +16024,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -15528,6 +16085,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -15583,6 +16143,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -15712,6 +16275,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -15805,6 +16371,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -15863,6 +16432,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -15909,6 +16481,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -16038,6 +16613,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -16131,6 +16709,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -16189,6 +16770,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -16223,6 +16807,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -16352,6 +16939,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -16445,6 +17035,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -16503,6 +17096,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -16534,6 +17130,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -16663,6 +17262,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -16756,6 +17358,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -16814,6 +17419,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -16854,6 +17462,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -16983,6 +17594,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -17076,6 +17690,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -17134,6 +17751,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -17243,6 +17863,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -17372,6 +17995,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -17465,6 +18091,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -17523,6 +18152,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -17563,6 +18195,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -17692,6 +18327,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -17785,6 +18423,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -17843,6 +18484,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -17892,6 +18536,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -18021,6 +18668,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -18114,6 +18764,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -18172,6 +18825,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -18508,6 +19164,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -18637,6 +19296,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -18730,6 +19392,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -18790,6 +19455,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -18800,6 +19468,12 @@
         "ty": "json"
       },
       "/_meta/acpmux/worktree": {
+        "ty": "json"
+      },
+      "/claudeMachineLogin": {
+        "ty": "json"
+      },
+      "/claudeTeamRoute": {
         "ty": "json"
       },
       "/credentials": {
@@ -18856,6 +19530,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -18985,6 +19662,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -19078,6 +19758,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -19136,6 +19819,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -19170,6 +19856,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -19299,6 +19988,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -19392,6 +20084,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -19450,6 +20145,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -19493,6 +20191,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -19622,6 +20323,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -19715,6 +20419,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -19773,6 +20480,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -19816,6 +20526,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -19945,6 +20658,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -20038,6 +20754,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -20096,6 +20815,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -20133,6 +20855,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -20262,6 +20987,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -20355,6 +21083,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -20413,6 +21144,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -20441,6 +21175,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -20570,6 +21307,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -20663,6 +21403,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -20721,6 +21464,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -20746,6 +21492,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -20875,6 +21624,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -20968,6 +21720,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -21026,6 +21781,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -21058,6 +21816,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -21187,6 +21948,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -21280,6 +22044,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -21338,6 +22105,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -21375,6 +22145,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -21504,6 +22277,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -21597,6 +22373,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -21655,6 +22434,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -21692,6 +22474,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -21821,6 +22606,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -21914,6 +22702,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -21972,6 +22763,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -22003,6 +22797,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -22132,6 +22929,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -22225,6 +23025,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -22283,6 +23086,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -22326,6 +23132,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -22455,6 +23264,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -22548,6 +23360,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -22606,6 +23421,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -22637,6 +23455,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -22766,6 +23587,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -22859,6 +23683,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -22917,6 +23744,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -22996,6 +23826,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -23125,6 +23958,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -23218,6 +24054,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -23276,6 +24115,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -23334,6 +24176,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -23463,6 +24308,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -23556,6 +24404,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -23614,6 +24465,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -23720,6 +24574,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -23849,6 +24706,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -23942,6 +24802,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -24000,6 +24863,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -24100,6 +24966,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -24229,6 +25098,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -24322,6 +25194,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -24380,6 +25255,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -24624,6 +25502,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -24753,6 +25634,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -24846,6 +25730,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -24904,6 +25791,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -24956,6 +25846,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -25085,6 +25978,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -25178,6 +26074,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -25236,6 +26135,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -25267,6 +26169,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -25396,6 +26301,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -25489,6 +26397,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -25547,6 +26458,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -25581,6 +26495,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -25710,6 +26627,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -25803,6 +26723,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -25861,6 +26784,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -25892,6 +26818,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -26021,6 +26950,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -26114,6 +27046,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -26172,6 +27107,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -26203,6 +27141,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -26332,6 +27273,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -26425,6 +27369,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -26483,6 +27430,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -26511,6 +27461,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -26640,6 +27593,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -26733,6 +27689,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -26791,6 +27750,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -26822,6 +27784,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -26951,6 +27916,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -27044,6 +28012,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -27102,6 +28073,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -27145,6 +28119,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -27274,6 +28251,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -27367,6 +28347,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -27425,6 +28408,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -27468,6 +28454,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -27597,6 +28586,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -27690,6 +28682,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -27748,6 +28743,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -27779,6 +28777,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -27908,6 +28909,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -28001,6 +29005,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -28059,6 +29066,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -28102,6 +29112,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -28231,6 +29244,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -28324,6 +29340,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -28382,6 +29401,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -28425,6 +29447,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -28554,6 +29579,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -28647,6 +29675,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -28705,6 +29736,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -29062,6 +30096,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -29191,6 +30228,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -29284,6 +30324,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -29342,6 +30385,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -29382,6 +30428,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -29511,6 +30560,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -29604,6 +30656,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -29662,6 +30717,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -29738,6 +30796,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -29867,6 +30928,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -29960,6 +31024,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -30018,6 +31085,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -30141,6 +31211,18 @@
         "nullable": true
       }
     },
+    "request:_acpmux/wait/park": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/wait/unpark": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/wake": {
       "/*untyped*": {
         "ty": "json",
@@ -30155,6 +31237,9 @@
         "ty": "object"
       },
       "/_meta/acpmux/abi": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/abiMin": {
         "ty": "json"
       },
       "/_meta/acpmux/adopt": {
@@ -30286,6 +31371,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -30379,6 +31467,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -30437,6 +31528,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -30512,6 +31606,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -30641,6 +31738,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -30734,6 +31834,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -30792,6 +31895,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -30934,6 +32040,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -31063,6 +32172,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -31156,6 +32268,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -31214,6 +32329,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -31248,6 +32366,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -31377,6 +32498,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -31470,6 +32594,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -31528,6 +32655,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -31613,6 +32743,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -31742,6 +32875,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -31835,6 +32971,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -31893,6 +33032,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -31933,6 +33075,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -32062,6 +33207,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -32155,6 +33303,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -32213,6 +33364,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -32271,6 +33425,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -32400,6 +33557,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -32493,6 +33653,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -32551,6 +33714,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -32585,6 +33751,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -32714,6 +33883,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -32807,6 +33979,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -32865,6 +34040,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -32905,6 +34083,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -33034,6 +34215,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -33127,6 +34311,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -33185,6 +34372,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -33219,6 +34409,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -33348,6 +34541,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -33441,6 +34637,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -33499,6 +34698,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -33530,6 +34732,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -33659,6 +34864,9 @@
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
+      "/_meta/acpmux/machine": {
+        "ty": "json"
+      },
       "/_meta/acpmux/mcpServers": {
         "ty": "json"
       },
@@ -33752,6 +34960,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -33810,6 +35021,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -34368,6 +35582,9 @@
         "ty": "string",
         "required": true
       },
+      "/data/session/ephemeral": {
+        "ty": "boolean"
+      },
       "/data/session/eventCount": {
         "ty": "uint64",
         "required": true
@@ -34747,6 +35964,10 @@
       "/data/session/pending/*": {
         "ty": "json"
       },
+      "/data/session/pendingEffort": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/session/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -35069,6 +36290,9 @@
       "/data/session/tags/*": {
         "ty": "string"
       },
+      "/data/session/taint": {
+        "ty": "string"
+      },
       "/data/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -35225,6 +36449,29 @@
       },
       "/data/session/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/session/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/session/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/session/turnCount": {
@@ -35568,6 +36815,12 @@
       }
     },
     "response:_acpmux/chat/route.set": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/chat_export": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -36041,6 +37294,10 @@
         "ty": "uint64",
         "required": true
       },
+      "/data/cursor": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/events": {
         "ty": "array",
         "required": true
@@ -36085,6 +37342,10 @@
         "required": true
       },
       "/data/seenSeq": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/data/turns": {
         "ty": "uint64",
         "nullable": true
       }
@@ -36155,6 +37416,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/fork_merge": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/forum/ack": {
       "/data/*untyped*": {
         "ty": "json",
@@ -36204,6 +37471,12 @@
       }
     },
     "response:_acpmux/github/read": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/github/write": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -36538,12 +37811,6 @@
         "nullable": true
       }
     },
-    "response:_acpmux/host_overload": {
-      "/data/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "response:_acpmux/hunk_summary": {
       "/data/*untyped*": {
         "ty": "json",
@@ -36640,6 +37907,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/last_replies": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/ledger": {
       "/data/*untyped*": {
         "ty": "json",
@@ -36725,6 +37998,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/machine_echo": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/machine_enroll": {
       "/data/*untyped*": {
         "ty": "json",
@@ -36750,6 +38029,12 @@
       }
     },
     "response:_acpmux/machine_leave_if_auto": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/machine_ports_call": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -37716,6 +39001,9 @@
         "ty": "string",
         "required": true
       },
+      "/data/ephemeral": {
+        "ty": "boolean"
+      },
       "/data/eventCount": {
         "ty": "uint64",
         "required": true
@@ -38082,6 +39370,10 @@
         "ty": "string",
         "nullable": true
       },
+      "/data/pendingEffort": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -38401,6 +39693,9 @@
       "/data/tags/*": {
         "ty": "string"
       },
+      "/data/taint": {
+        "ty": "string"
+      },
       "/data/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -38557,6 +39852,29 @@
       },
       "/data/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/turnCount": {
@@ -39562,6 +40880,9 @@
         "ty": "string",
         "required": true
       },
+      "/data/sessions/*/ephemeral": {
+        "ty": "boolean"
+      },
       "/data/sessions/*/eventCount": {
         "ty": "uint64",
         "required": true
@@ -39928,6 +41249,10 @@
         "ty": "string",
         "nullable": true
       },
+      "/data/sessions/*/pendingEffort": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/sessions/*/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -40247,6 +41572,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -40403,6 +41731,29 @@
       },
       "/data/sessions/*/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/sessions/*/turnCount": {
@@ -41258,6 +42609,18 @@
         "nullable": true
       }
     },
+    "response:_acpmux/wait/park": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/wait/unpark": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/wake": {
       "/data/*untyped*": {
         "ty": "json",
@@ -41564,6 +42927,9 @@
       "/data/sessions/*/enforcement/policy": {
         "ty": "string",
         "required": true
+      },
+      "/data/sessions/*/ephemeral": {
+        "ty": "boolean"
       },
       "/data/sessions/*/eventCount": {
         "ty": "uint64",
@@ -41931,6 +43297,10 @@
         "ty": "string",
         "nullable": true
       },
+      "/data/sessions/*/pendingEffort": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/sessions/*/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -42250,6 +43620,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -42406,6 +43779,29 @@
       },
       "/data/sessions/*/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/sessions/*/turnCount": {
