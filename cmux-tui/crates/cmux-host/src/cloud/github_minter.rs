@@ -45,6 +45,7 @@ const REPLY_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// checked (`Err` names what was wrong with it).
 pub enum Ask {
     Github(Result<TokenAsk, String>),
+    Preview(Result<super::preview::PreviewAsk, String>),
     GithubRepos(Result<super::github_repos::ReposAsk, String>),
     /// Which GitHub account is connected (`github_status.rs`): no token.
     GithubStatus(Result<(), String>),
@@ -66,7 +67,8 @@ pub enum Ask {
     MachineKeepWarm(Box<Result<super::keep_warm::KeepWarmAsk, String>>),
     Handoff(Result<HandoffReport, String>),
     /// A fresh chat's agent home pull before its harness spawns (`agent_home_pull.rs`): the
-    /// bearer is minted here, the pull runs on its own thread.
+    /// bearer is minted here, the pull runs on its own thread, and the bind's pull (started at
+    /// each [`Msg::Bound`]) answers it when it is running or fresh.
     AgentHomePull(Result<(), String>),
 }
 
@@ -160,9 +162,22 @@ impl<H: Http + Send + 'static> Minter<H> {
 
 fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: fn(&str)) {
     let mut client: Option<Box<CloudClient<H>>> = None;
+    // This bind's agent home pulls (`agent_home_pull.rs`): the first starts at the bind.
+    let mut pulls = Arc::new(super::agent_home_pull::Pulls::default());
     while let Ok(msg) = rx.recv() {
         match msg {
-            Msg::Bound(next) => client = Some(next),
+            Msg::Bound(next) => {
+                client = Some(next);
+                pulls = Arc::new(super::agent_home_pull::Pulls::default());
+                if !stop.is_set() {
+                    match super::agent_home_pull::prepare(client.as_deref_mut(), Ok(()), now()) {
+                        Ok(job) => {
+                            pulls.start(job, log);
+                        }
+                        Err(_) => log("agent_home_pull: no pull at the bind (no bearer yet)"),
+                    }
+                }
+            }
             Msg::Ask(ask, mut stream, queued) => {
                 let stopping =
                     || github::refusal("vm.agent_stopping", "the Cloud agent is stopping");
@@ -178,6 +193,14 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                 } else {
                     match ask {
                         Ask::Github(ask) => answer(client.as_deref_mut(), ask, now(), log),
+                        Ask::Preview(ask) => match (client.as_deref_mut(), ask) {
+                            (_, Err(why)) => github::refusal("request.invalid", &why),
+                            (None, _) => github::refusal(
+                                "vm.unbound",
+                                "Reconnect this machine to cmux Cloud, then retry.",
+                            ),
+                            (Some(client), Ok(ask)) => client.preview(&ask, now()),
+                        },
                         Ask::GithubRepos(ask) => answer_repos(client.as_deref_mut(), ask, now()),
                         Ask::GithubStatus(ask) => answer_status(client.as_deref_mut(), ask, now()),
                         Ask::CarrierTicket(ask) => {
@@ -221,7 +244,8 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                                         let write = |s: &mut UnixStream, v: &Value| {
                                             write_reply(s, v, REPLY_WRITE_TIMEOUT)
                                         };
-                                        pull::spawn(
+                                        pull::answer(
+                                            &pulls,
                                             job,
                                             waited.minted(minting),
                                             asker,

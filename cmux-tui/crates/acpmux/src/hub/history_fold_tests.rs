@@ -1,5 +1,6 @@
 #![cfg(acpmux_tests_hub)]
 //! `history_fold.rs`: a read folds only what is new, and answers as a whole-log read does.
+#![cfg(acpmux_tests_hub)]
 
 use super::*;
 use crate::config::{Config, StoreMode};
