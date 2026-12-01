@@ -342,10 +342,8 @@ final class HomeService {
                 guard let self, !Task.isCancelled else { return }
                 // Keep any head an event already moved past the listed revision.
                 let current = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-                conversations = list.map { listed in
-                    guard let known = current[listed.id], known.rev > listed.rev else { return listed }
-                    return known
-                }
+                let keep = HomeListRules.mergePlan(current: conversations, listed: list)
+                conversations = zip(list, keep).map { listed, keepKnown in keepKnown ? (current[listed.id] ?? listed) : listed }
                 openChiefDirectMessages()
             } catch {
                 self?.logger.error("conversation-list: \(String(describing: error), privacy: .public)")
@@ -391,13 +389,11 @@ final class HomeService {
     /// Keeps the list's heads current without a refetch; an unknown
     /// conversation (created elsewhere) refetches the list.
     private func updateList(_ event: ConversationEvent) {
-        guard let index = conversations.firstIndex(where: { $0.id == event.conversation }) else {
-            if let connection { reloadList(connection) }
-            return
-        }
+        let index = conversations.firstIndex(where: { $0.id == event.conversation })
+        let plan = HomeListRules.updatePlan(knownRev: index.map { conversations[$0].rev }, eventRev: event.rev)
+        if plan.reload, let connection { reloadList(connection) }
+        guard plan.action == "apply", let index else { return }
         var summary = conversations[index]
-        guard event.rev > summary.rev else { return }
-        if event.rev > summary.rev + 1, let connection { reloadList(connection) }
         summary.rev = event.rev
         switch event.change {
         case .message(let message):
@@ -414,7 +410,7 @@ final class HomeService {
             break
         }
         conversations.remove(at: index)
-        let insertion = conversations.firstIndex(where: { $0.updatedAt <= summary.updatedAt }) ?? conversations.endIndex
+        let insertion = HomeListRules.insertIndex(conversations.map(\.updatedAt), summary.updatedAt)
         conversations.insert(summary, at: insertion)
     }
 
@@ -441,7 +437,7 @@ final class HomeService {
     /// Marks everything up to `seq` read for the local user (monotonic; the owner ignores regressions by rejecting them).
     func markRead(_ seq: UInt64, in conversation: String) {
         guard let connection, let head = conversations.first(where: { $0.id == conversation }),
-              seq > (head.readCursors[actor] ?? 0) else { return }
+              HomeListRules.markReadMoves(cursor: head.readCursors[actor] ?? 0, seq: seq) else { return }
         let request = ConversationOpRequest(conversation: conversation, idempotencyKey: "read:\(actor):\(seq)",
                                             transaction: nil, op: .setReadCursor(seq: seq))
         // task-owner: one conversation-op write; ends with its reply
@@ -503,5 +499,47 @@ extension HomeService {
             guard let self else { return }
             armReplyTimer(HomeChiefName.select(from: conversations))
         }
+    }
+}
+
+/// The conversation list's rules (cmux-home-rules `home_service.*`). A failure (the linked library
+/// without the op, a reply that does not decode) stops a debug build and takes the safe answer in a release one.
+nonisolated enum HomeListRules {
+    struct Plan: Decodable { var action: String; var reload: Bool }
+
+    private struct Head: Encodable { var id: String; var rev: UInt64 }
+
+    private static func call<In: Encodable, Out: Decodable>(_ name: String, _ input: In, fallback: Out) -> Out {
+        do {
+            return try CmuxNextHomeModel.HomeRules.call("home_service.\(name)", input)
+        } catch {
+            assertionFailure(String(describing: error))
+            return fallback
+        }
+    }
+
+    static func updatePlan(knownRev: UInt64?, eventRev: UInt64) -> Plan {
+        struct Request: Encodable { var knownRev: UInt64?; var eventRev: UInt64 }
+        return call("list_update_plan", Request(knownRev: knownRev, eventRev: eventRev), fallback: Plan(action: "skip", reload: false))
+    }
+
+    static func insertIndex(_ updatedAts: [String], _ updatedAt: String) -> Int {
+        struct Request: Encodable { var updatedAts: [String]; var updatedAt: String }
+        struct Reply: Decodable { var index: Int }
+        return call("list_insert_index", Request(updatedAts: updatedAts, updatedAt: updatedAt), fallback: Reply(index: updatedAts.count)).index
+    }
+
+    /// Per listed head, whether the known copy (a newer rev) stays.
+    static func mergePlan(current: [CmuxNextDaemon.ConversationSummary], listed: [CmuxNextDaemon.ConversationSummary]) -> [Bool] {
+        struct Request: Encodable { var current: [Head]; var listed: [Head] }
+        struct Reply: Decodable { var keepKnown: [Bool] }
+        let request = Request(current: current.map { Head(id: $0.id, rev: $0.rev) }, listed: listed.map { Head(id: $0.id, rev: $0.rev) })
+        return call("list_merge_plan", request, fallback: Reply(keepKnown: Array(repeating: false, count: listed.count))).keepKnown
+    }
+
+    static func markReadMoves(cursor: UInt64, seq: UInt64) -> Bool {
+        struct Request: Encodable { var cursor: UInt64; var seq: UInt64 }
+        struct Reply: Decodable { var moves: Bool }
+        return call("mark_read_plan", Request(cursor: cursor, seq: seq), fallback: Reply(moves: false)).moves
     }
 }
