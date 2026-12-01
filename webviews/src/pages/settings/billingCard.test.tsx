@@ -17,7 +17,9 @@ const { BillingCard, BILLING_LAB } = await import("./components/BillingCard");
  * have it yet, shaped like the other Labs toggles; a no-op once the export lists it. */
 beforeAll(() => {
   if (rowsByKey.has(BILLING_LAB)) return;
-  const like = schema.rows.find((row) => row.section === "advanced" && row.kind === "toggle" && row.key.startsWith("labs."));
+  const like = schema.rows.find(
+    (row) => row.section === "advanced" && row.kind === "toggle" && row.key.startsWith("labs."),
+  );
   if (!like) throw new Error("no Labs toggle to copy");
   const row: SchemaRow = {
     ...structuredClone(like),
@@ -25,7 +27,10 @@ beforeAll(() => {
     path: ["labs", "billingUsage"],
     default: false,
     title: { key: "settings.labs.billingUsage", text: "Billing and Usage" },
-    help: { key: "settings.labs.billingUsage.help", text: "Show your plan and this period's usage in Settings > Accounts." },
+    help: {
+      key: "settings.labs.billingUsage.help",
+      text: "Show your plan and this period's usage in Settings > Accounts.",
+    },
   };
   schema.rows.push(row);
   (rowsByKey as Map<string, SchemaRow>).set(row.key, row);
@@ -50,7 +55,9 @@ test("on, mid-period: the plan, every meter as the CLI sent it, and the card on 
   expect(element.dataset.billingPlan).toBe("next_pro");
   expect(element.querySelector("[data-billing-plan-name]")!.textContent).toBe("Pro");
   expect(element.textContent).toContain("This period ends");
-  const meters = [...element.querySelectorAll<HTMLElement>("[data-billing-meter]")].map((row) => row.dataset.billingMeter);
+  const meters = [...element.querySelectorAll<HTMLElement>("[data-billing-meter]")].map(
+    (row) => row.dataset.billingMeter,
+  );
   expect(meters).toEqual(["machine_hours", "machines_running", "memory", "saved_machines", "spend_past_plan"]);
   const hours = element.querySelector('[data-billing-meter="machine_hours"]')!;
   expect(hours.querySelector("[data-billing-figure]")!.textContent).toBe("42.5 hr of 100 hr");
@@ -68,21 +75,37 @@ test("on, mid-period: the plan, every meter as the CLI sent it, and the card on 
 test("Manage Plan and Payment opens the billing portal; no plan offers Choose a Plan", async () => {
   const page = await renderCard(<BillingCard />, on);
   await act(async () => card(page.container)!.querySelector<HTMLElement>('[data-billing-action="manage"]')!.click());
-  expect(page.provider.log.some((call) => call.op === "cmux.app.action.run" && (call.params as { action?: string }).action === "billing.openPortal")).toBe(true);
+  expect(
+    page.provider.log.some(
+      (call) =>
+        call.op === "cmux.app.action.run" && (call.params as { action?: string }).action === "billing.openPortal",
+    ),
+  ).toBe(true);
   page.unmount();
 
-  const free = await renderCard(<BillingCard />, { ...on, setup: (provider) => void (provider.billing = structuredClone(mockBilling.noPlan)) });
+  const free = await renderCard(<BillingCard />, {
+    ...on,
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.noPlan)),
+  });
   const element = card(free.container)!;
   expect(element.dataset.billingPlan).toBe("none");
   expect(element.textContent).toContain("No plan");
   expect(element.querySelectorAll("[data-billing-meter]").length).toBe(0);
   await act(async () => element.querySelector<HTMLElement>('[data-billing-action="choose"]')!.click());
-  expect(free.provider.log.some((call) => call.op === "cmux.app.action.run" && (call.params as { action?: string }).action === "palette.pro.upgrade")).toBe(true);
+  expect(
+    free.provider.log.some(
+      (call) =>
+        call.op === "cmux.app.action.run" && (call.params as { action?: string }).action === "palette.pro.upgrade",
+    ),
+  ).toBe(true);
   free.unmount();
 });
 
 test("over a limit: the meter says so, and a missing read offers Retry", async () => {
-  const page = await renderCard(<BillingCard />, { ...on, setup: (provider) => void (provider.billing = structuredClone(mockBilling.overLimit)) });
+  const page = await renderCard(<BillingCard />, {
+    ...on,
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.overLimit)),
+  });
   const element = card(page.container)!;
   const hours = element.querySelector<HTMLElement>('[data-billing-meter="machine_hours"]')!;
   expect(hours.dataset.billingState).toBe("over");

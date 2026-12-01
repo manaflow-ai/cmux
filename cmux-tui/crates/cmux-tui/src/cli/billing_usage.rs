@@ -8,7 +8,7 @@
 //! renders and computes nothing (language-boundaries: new logic in Rust). A read that fails leaves
 //! its meters out and names itself in `missing`; a failed plan read is the whole answer's failure.
 //!
-//! The reads go where `cmux vm usage` sends them ([`super::vm_usage::Reader`]): the signed-in
+//! The reads go where `cmux vm usage` sends them ([`super::Reader`]): the signed-in
 //! app's Cloud ops, or the cmux API with `CMUX_CLOUD_ACCESS_TOKEN` and `CMUX_CLOUD_API_URL`.
 //!
 //! Leo, 2026-12-01: "and billing in teh settings page. and usage meters. we can build this out if
@@ -17,8 +17,8 @@
 
 use serde_json::{Value, json};
 
-use super::OutputMode;
-use super::vm_usage::{Awake, Reader, read_awake};
+use super::{Awake, Reader, read_awake};
+use crate::cli::OutputMode;
 
 pub(super) const USAGE: &str = "\
 usage: cmux billing usage [--json]
@@ -294,7 +294,7 @@ pub(super) fn render(summary: &Summary) -> String {
 }
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (mut global, command) = super::parse_globals(args).ok()?;
+    let (mut global, command) = crate::cli::parse_globals(args).ok()?;
     let [scope, verb, rest @ ..] = command.as_slice() else { return None };
     if scope != "billing" || verb != "usage" {
         return None;
@@ -308,14 +308,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             }
             other => {
                 let message = format!("unknown word \"{other}\"\n\n{USAGE}");
-                return Some(super::app::failure("usage.invalid", &message, global.output, 2));
+                return Some(crate::cli::app::failure("usage.invalid", &message, global.output, 2));
             }
         }
     }
     let reader = match Reader::choose(&global) {
         Ok(reader) => reader,
         Err(message) => {
-            return Some(super::app::failure("usage.invalid", &message, global.output, 2));
+            return Some(crate::cli::app::failure("usage.invalid", &message, global.output, 2));
         }
     };
     let plan = match reader.read("cloud.plan.get", json!({}), false) {
@@ -328,7 +328,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     Some(match global.output {
         OutputMode::Json | OutputMode::JsonLines => {
             let value = serde_json::to_value(&summary).unwrap_or(Value::Null);
-            super::wire::print_local_success(&value, global.output)
+            crate::cli::wire::print_local_success(&value, global.output)
         }
         OutputMode::Quiet => 0,
         OutputMode::Human => {

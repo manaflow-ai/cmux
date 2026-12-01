@@ -36,7 +36,10 @@ export default componentEntry<Props>({
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),
   variants: {
     "no-plan": { note: "No plan: Choose a Plan, no meters.", props: { state: "noPlan" } },
-    "mid-usage": { note: "Pro mid-period: hours near 40%, memory with no limit, a card on file.", props: { state: "midUsage" } },
+    "mid-usage": {
+      note: "Pro mid-period: hours near 40%, memory with no limit, a card on file.",
+      props: { state: "midUsage" },
+    },
     "over-limit": {
       note: "Hours and machines at their limit, spend past the plan near its cap, one read missing.",
       props: { state: "overLimit" },

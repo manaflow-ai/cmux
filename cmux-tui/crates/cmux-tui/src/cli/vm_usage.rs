@@ -405,6 +405,9 @@ pub(super) fn read_awake(reader: &Reader) -> Option<Awake> {
 }
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+    if let Some(code) = billing_usage::run_if_requested(args) {
+        return Some(code);
+    }
     let (mut global, command) = super::parse_globals(args).ok()?;
     let [scope, verb, rest @ ..] = command.as_slice() else { return None };
     if scope != "cloud" || verb != "usage" {
@@ -465,3 +468,8 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 #[cfg(test)]
 #[path = "vm_usage_tests.rs"]
 mod tests;
+
+/// `cmux billing usage` reads through this module's [`Reader`]; it is dispatched from
+/// [`run_if_requested`] so cli.rs (past its line budget) does not grow.
+#[path = "billing_usage.rs"]
+mod billing_usage;

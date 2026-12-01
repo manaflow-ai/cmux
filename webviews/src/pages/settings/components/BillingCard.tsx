@@ -77,15 +77,19 @@ function amount(unit: BillingMeter["unit"], value: number): string {
   // Hours and gigabytes are worded by Intl in the page's language: no catalog string to keep.
   const style = unit === "hours" ? { unit: "hour" } : unit === "gib" ? { unit: "gigabyte" } : null;
   return intl
-    .NumberFormat(language, style ? { style: "unit", unitDisplay: "short", maximumFractionDigits: 1, ...style } : { maximumFractionDigits: 1 })
+    .NumberFormat(
+      language,
+      style
+        ? { style: "unit", unitDisplay: "short", maximumFractionDigits: 1, ...style }
+        : { maximumFractionDigits: 1 },
+    )
     .format(value);
 }
 
 function MeterRow({ meter }: { meter: BillingMeter }) {
   const title = t(METER_TITLE[meter.id]);
   const used = amount(meter.unit, meter.used);
-  const figure =
-    meter.limit === null ? used : t("settingsPage.billing.usedOf", used, amount(meter.unit, meter.limit));
+  const figure = meter.limit === null ? used : t("settingsPage.billing.usedOf", used, amount(meter.unit, meter.limit));
   const note =
     meter.state === "over"
       ? t("settingsPage.billing.limitReached")
@@ -138,7 +142,14 @@ function payment(summary: BillingSummary): string {
 }
 
 /** The card itself: a dumb renderer of the summary (the gallery draws it with fixtures). */
-export function BillingCardView({ summary, failed = false, loading = false, onRetry, onManage, onChoosePlan }: BillingCardViewProps) {
+export function BillingCardView({
+  summary,
+  failed = false,
+  loading = false,
+  onRetry,
+  onManage,
+  onChoosePlan,
+}: BillingCardViewProps) {
   const title = (
     <h3 className="group-title" id="billing-card-title">
       {t("settingsPage.billing.title")}

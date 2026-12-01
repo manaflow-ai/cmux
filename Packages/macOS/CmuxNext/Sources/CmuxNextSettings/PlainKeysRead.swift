@@ -41,7 +41,6 @@ extension CmuxConfigSnapshot {
             (Self.customizeDoctorNoticePath, \.customizeDoctorNotice, Self.customizeDoctorNoticeDefault),
             (Self.agentCustomizationPath, \.agentCustomization, Self.agentCustomizationDefault),
             (Self.teamComputePath, \.teamCompute, Self.teamComputeDefault),
-            (Self.billingUsagePath, \.billingUsage, Self.billingUsageDefault),
             (Self.commentThreadsPath, \.commentThreads, Self.commentThreadsDefault),
             (Self.hostsSidebarPath, \.hostsSidebar, Self.hostsSidebarDefault),
             (HomeChannelsSetting.configPath, \.homeChannelsEnabled, HomeChannelsSetting.fallback),

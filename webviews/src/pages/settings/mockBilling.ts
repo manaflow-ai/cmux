@@ -8,7 +8,8 @@ const END = Date.UTC(2027, 0, 1);
 function meter(id: BillingMeter["id"], unit: BillingMeter["unit"], used: number, limit: number | null): BillingMeter {
   if (limit === null) return { id, unit, used, limit, left: null, fraction: null, state: "no_limit" };
   const fraction = limit > 0 ? Math.min(used / limit, 1) : 1;
-  const state = used >= limit && (limit > 0 || used > 0) ? "over" : limit === 0 ? "ok" : fraction >= 0.8 ? "near" : "ok";
+  const state =
+    used >= limit && (limit > 0 || used > 0) ? "over" : limit === 0 ? "ok" : fraction >= 0.8 ? "near" : "ok";
   return { id, unit, used, limit, left: Math.max(limit - used, 0), fraction, state };
 }
 
