@@ -328,7 +328,7 @@ final class SidebarBridge {
             machines, doc: services.sidebarDoc, registry: services.windows.registry, window: window, creations: services.cloud.creations,
             hidesHome: hidesHome, rowNewTabPages: services.agentTabs, muted: muted,
             top: .make(layout, machines: machines, room: window.profileID.rawValue), pageFace: pageFace ?? services.sidebarPageFace,
-            tabTitle: tabTitle(services), rows: rows, listing: feed?.listingSource, groupConfig: services.settings?.snapshot.workspaceGroups ?? WorkspaceGroupConfig(),
+            tabTitle: tabTitle(services), rows: rows, listing: feed?.listingSource, groupConfig: services.settings?.snapshot.workspaceGroups ?? WorkspaceGroupConfig(), groupEntries: services.settings?.groupEntries,
             workspaceFilter: { workspace in
                 if let onboardingVisible, !onboardingVisible.contains(workspace.id) { return false }
                 return AgentLaneStore.shared.keepsWorkspace(workspace, turns: AgentTurnStateStore.shared)
@@ -347,7 +347,7 @@ final class SidebarBridge {
                              newTabPages: Set<String> = [], rowNewTabPages: AgentTabStore? = nil, muted: Set<String> = [],
                              top: SidebarTopProjection = .legacy, pageFace: @escaping PageFace = { _, _, _ in nil },
                              tabTitle: TabTitle? = nil, rows: SidebarMapping.RowSource? = nil, listing: SidebarMapping.ListingSource? = nil,
-                             groupConfig: WorkspaceGroupConfig = WorkspaceGroupConfig(),
+                             groupConfig: WorkspaceGroupConfig = WorkspaceGroupConfig(), groupEntries: WorkspaceGroupConfig.EntryCache? = nil,
                              workspaceFilter: @escaping (WorkspaceModel) -> Bool = {
                                  AgentLaneStore.shared.keepsWorkspace($0, turns: AgentTurnStateStore.shared)
                              }, harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil) -> ([SidebarRowSection], Bool, Set<MachineID>) {
@@ -355,7 +355,7 @@ final class SidebarBridge {
                                      selection: window.selection, newTabPages: newTabPages, rowNewTabPages: rowNewTabPages, muted: muted, top: top,
                                      pageFace: pageFace, tabTitle: tabTitle, rows: rows, listing: listing, workspaceFilter: workspaceFilter, harnessIcons: harnessIcons, faces: faces)
         // cmux.json `workspaceGroups.byCwd`: a configured group's color and icon.
-        sections = WorkspaceGroupConfigLook(config: groupConfig, machines: machines).applying(to: sections)
+        sections = WorkspaceGroupConfigLook(config: groupConfig, machines: machines, entries: groupEntries).applying(to: sections)
         if let creations { sections = CloudCreationRows.adding(creations.shown(in: window.id), to: sections) }
         if machines.local.store.isProvisional || machines.local.recovery.isRestoring { sections = SidebarRowSection.stale(sections) }
         // Debug Settings: sample rows to compare the row badges and the row names.
