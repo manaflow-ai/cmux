@@ -224,6 +224,23 @@ const LOST_PLACES_SETTLE_MS = 400;
 /// A look-up of lost places the host did not answer asks again after this long, doubling, this many times.
 const LOST_READ_RETRY_MS = 500;
 const LOST_READ_TRIES = 5;
+
+/// Reads `chat`'s kept chips, asking again (doubling the wait) while the host does not answer, until
+/// `stillShown` says the chat left. Outside the component: the React Compiler skips one whose closure
+/// reassigns a local (check:compiler-bails).
+async function readKeptAgain(
+  kept: KeptAttachments,
+  chat: string,
+  stillShown: () => boolean,
+): Promise<ComposerAttachment[] | undefined> {
+  for (let tries = 0; tries < LOST_READ_TRIES; tries = tries + 1) {
+    if (tries) await new Promise((resolve) => setTimeout(resolve, LOST_READ_RETRY_MS * 2 ** (tries - 1)));
+    if (!stillShown()) return undefined;
+    const read = await kept.read(chat).catch(() => undefined);
+    if (read !== undefined) return read;
+  }
+  return undefined;
+}
 /// A field change this soon after a key, text input or composition is the person's edit.
 const TYPED_WINDOW_MS = 250;
 /// How long a typed change's draft writes wait (`flushTyped`), so the key's own task does none.
@@ -2051,54 +2068,40 @@ function ComposerFrame({
   /// send waiting (`queuedSend`), a place the host answered it does not hold leaves the text and the
   /// prompt stays here with a note, never sent as the bare id; a host that never answers leaves the
   /// places and the prompt as they are, with a note.
+  /// Reads `ids` from the host's kept chips for `chat` and draws the ones it holds; true when it
+  /// drew some. No `try` here: the React Compiler skips a component with one (check:compiler-bails),
+  /// so `recoverLost` takes a throw with `.catch`.
+  const restoreLost = async (chat: string, ids: readonly string[]): Promise<boolean> => {
+    if (!keptAttachments) return false;
+    const kept = await readKeptAgain(keptAttachments, chat, () => shownChat.current === chat);
+    if (shownChat.current !== chat) return false;
+    if (kept === undefined) {
+      if (queuedSend.current) {
+        queuedSend.current = undefined;
+        setAttachError(t("composer.attachmentsUnread"));
+      }
+      return false;
+    }
+    const found = kept.filter((chip) => ids.includes(chip.id) && !attachmentId(chip.id));
+    const missing = ids.filter((id) => !attachmentId(id) && !found.some((chip) => chip.id === id));
+    if (queuedSend.current && missing.length) {
+      queuedSend.current = undefined;
+      for (const id of missing) field.current?.removeInline(id);
+      setAttachError(t("composer.attachmentsLost"));
+    }
+    if (!found.length) return false;
+    attachmentsRef.current = appendAttachments(attachmentsRef.current, found);
+    setAttachments((current) => appendAttachments(current, found));
+    return true;
+  };
   const recoverLost = async (ids: readonly string[]) => {
     if (recovering.current || !keptAttachments || !sessionId) return;
     recovering.current = true;
     const chat = sessionId;
-    const finishRecovery = () => {
-      recovering.current = false;
-    };
-    try {
-      let kept: ComposerAttachment[] | undefined;
-      for (let tries = 0; kept === undefined && tries < LOST_READ_TRIES; tries = tries + 1) {
-        if (tries) await new Promise((resolve) => setTimeout(resolve, LOST_READ_RETRY_MS * 2 ** (tries - 1)));
-        if (shownChat.current !== chat) {
-          finishRecovery();
-          return;
-        }
-        kept = await keptAttachments.read(chat).catch(() => undefined);
-      }
-      if (shownChat.current !== chat) {
-        finishRecovery();
-        return;
-      }
-      if (kept === undefined) {
-        if (queuedSend.current) {
-          queuedSend.current = undefined;
-          setAttachError(t("composer.attachmentsUnread"));
-        }
-        finishRecovery();
-        return;
-      }
-      const found = kept.filter((chip) => ids.includes(chip.id) && !attachmentId(chip.id));
-      const missing = ids.filter((id) => !attachmentId(id) && !found.some((chip) => chip.id === id));
-      if (queuedSend.current && missing.length) {
-        queuedSend.current = undefined;
-        for (const id of missing) field.current?.removeInline(id);
-        setAttachError(t("composer.attachmentsLost"));
-      }
-      if (!found.length) {
-        finishRecovery();
-        return;
-      }
-      attachmentsRef.current = appendAttachments(attachmentsRef.current, found);
-      setAttachments((current) => appendAttachments(current, found));
-    } catch {
-      // A failed recovery leaves the draft in place for the next attachment read.
-      finishRecovery();
-      return;
-    }
-    finishRecovery();
+    // A failed recovery leaves the draft in place for the next attachment read.
+    const drew = await restoreLost(chat, ids).catch(() => false);
+    recovering.current = false;
+    if (!drew) return;
     // A send that came while this look-up was out (it served other places) looks up its own now:
     // the places still with no chip, read from the text and the chips held right now.
     if (queuedSend.current && shownChat.current === chat) {
@@ -2134,14 +2137,15 @@ function ComposerFrame({
   });
   useEffect(() => {
     if (!keptAttachments || !sessionId) return;
-    let timer = setTimeout(() => settleLost.current(), LOST_PLACES_SETTLE_MS);
+    // A holder, not a `let` the closure reassigns: the React Compiler skips a component with one.
+    const timer = { id: setTimeout(() => settleLost.current(), LOST_PLACES_SETTLE_MS) };
     const stop = promptRef.current.subscribeText(() => {
-      clearTimeout(timer);
-      timer = setTimeout(() => settleLost.current(), LOST_PLACES_SETTLE_MS);
+      clearTimeout(timer.id);
+      timer.id = setTimeout(() => settleLost.current(), LOST_PLACES_SETTLE_MS);
     });
     return () => {
       stop();
-      clearTimeout(timer);
+      clearTimeout(timer.id);
     };
   }, [attachments, sessionId, keptAttachments]);
   // The waiting send goes once every place it holds is a chip the composer drew.
