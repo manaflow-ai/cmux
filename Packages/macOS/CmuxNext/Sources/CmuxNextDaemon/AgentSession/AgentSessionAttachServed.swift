@@ -33,6 +33,8 @@ struct AgentSessionAttachServed: Sendable {
     var hostedMcp = false
     /// `agent-session-trust-vm-kind-v1`.
     var trustVMKind = false
+    /// ``AgentSessionAttachClient/prewarmTrustCapability``.
+    var prewarmTrust = false
     /// `agent-session-children-v1`.
     var children = false
     /// `agent-session-fork-v1`.
@@ -91,6 +93,7 @@ struct AgentSessionAttachServed: Sendable {
         self.claudeTeamRoute = supports(AgentSessionAttachClient.startClaudeTeamRouteCapability)
         self.hostedMcp = supports(AgentSessionAttachClient.startHostedMcpCapability)
         self.trustVMKind = supports(DaemonCapability.agentSessionTrustVMKind.rawValue)
+        self.prewarmTrust = supports(AgentSessionAttachClient.prewarmTrustCapability)
         self.children = supports(DaemonCapability.agentSessionChildren.rawValue)
         self.fork = supports(DaemonCapability.agentSessionFork.rawValue)
         self.forkLive = supports(DaemonCapability.agentSessionForkLive.rawValue)

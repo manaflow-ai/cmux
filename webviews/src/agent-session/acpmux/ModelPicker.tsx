@@ -21,9 +21,9 @@ import { AgentMark, agentBrand, hasAgentMark } from "../shared/AgentMark";
 import { chipFace as faceFor, harnessFace } from "./chipFace";
 import { agentDisplayName, picksOwnModel } from "./agents";
 import { agentKey } from "../shared/agentKey";
-import { isDefaultChoice } from "./defaultChoice";
+import { isDefaultChoice, modelIdName } from "./defaultChoice";
 import { CheckIcon, ChevronIcon, SearchIcon } from "./ComposerPickers";
-import { PICKER_LABELS, nearestLevel, readableShortName } from "./composerPickerModel";
+import { PICKER_LABELS, carriedEffortForModel, readableShortName } from "./composerPickerModel";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { FORK_ICON } from "./icons/forkIcon";
 import { Icon } from "./icons/Icon";
@@ -153,12 +153,16 @@ function sectionsFor(
     if (hostBrand && agentBrand(model.id) !== hostBrand) return [];
     if (seen.has(model.id)) return [];
     seen.add(model.id);
+    const rawName = readableShortName(model.shortName) || model.name || model.id;
+    const name = defaultChoice
+      ? translate("picker.default", {}, lang)
+      : rawName === model.id
+        ? modelIdName(model.id, (key, vars) => translate(key, vars, lang))
+        : rawName;
     return [
       {
         id: model.id,
-        name: defaultChoice
-          ? translate("picker.default", {}, lang)
-          : readableShortName(model.shortName) || model.name || model.id,
+        name,
         ...(defaultChoice ? { defaultChoice: true } : {}),
         ...(model.family ? { family: model.family } : {}),
         ...(model.unavailable ? { unavailable: model.unavailable, codexUpdateVersion: model.codexUpdateVersion } : {}),
@@ -1234,16 +1238,9 @@ export function ModelPicker(props: ModelPickerProps) {
     if (active >= rowCount) setActive(Math.max(rowCount - 1, 0));
   }, [active, rowCount]);
 
-  /// The chat's level as `model` takes it: the same level, else the nearest listed; none if the model's
-  /// levels are unknown or the chat has no level.
-  const carriedEffort = (model: ModelChoice) => {
-    const now = props.effort;
-    if (!now || isDefaultChoice({ id: now }) || !model.efforts?.length) return undefined;
-    return nearestLevel(
-      now,
-      model.efforts.map((id) => ({ id, name: id, ...(id === model.defaultEffort ? { recommended: true } : {}) })),
-    );
-  };
+  /// The chat's level as `model` takes it: the same level, else the nearest listed, else the
+  /// model's default; none if the model's levels are unknown.
+  const carriedEffort = (model: ModelChoice) => carriedEffortForModel(props.effort, model);
   const selectModel = (model: ModelChoice) => {
     const owner = owners.get(model);
     if (model.unavailable || model.defaultChoice || !owner?.pickable || cloudDisconnected(owner)) return;

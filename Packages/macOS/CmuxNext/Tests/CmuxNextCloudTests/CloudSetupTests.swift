@@ -229,6 +229,16 @@ struct CloudSetupTests {
         #expect(await setup(connections).decide(harness: "claude", model: "claude-opus-5-5") == .start)
     }
 
+    /// A spare's home warm carries no credential, so it is skipped for a person whose home chat launches on their own
+    /// connection (its agent would never be taken); the organization's key or no read leaves it on.
+    @Test func aHomeChatOnTheOwnersConnectionSkipsTheUncredentialedWarm() async {
+        let own = Connections(.init(personal: [.init(id: "claude-login", families: ["claude"])], organization: []))
+        #expect(await setup(own).homeChatCarriesConnection())
+        let team = Connections(.init(personal: [], organization: CloudSetup.Snapshot.organization(keys: [("claude", true)])))
+        #expect(await !setup(team).homeChatCarriesConnection())
+        #expect(await !CloudSetup().homeChatCarriesConnection())
+    }
+
     @Test func noConnectionShowsSetUpNamingTheModel() async {
         let connections = Connections(.init(personal: [.init(id: "codex-login", families: ["codex"])], organization: []))
         #expect(await setup(connections).decide(harness: "claude", model: "claude-opus-5-5") == .setup(family: "claude", model: "claude-opus-5-5"))

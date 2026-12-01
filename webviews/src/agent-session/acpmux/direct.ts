@@ -964,6 +964,7 @@ const REREAD_CAUSES: ReadonlySet<string> = new Set([
   "window reconnect",
   "attach retried",
   "peer copy redrawn",
+  "left the store",
 ]);
 /// Left chats' row maps kept (`leftRows`); rows are held by tailCache.ts `KEPT_TAILS`.
 const LEFT_ROWS_KEPT = 8;
@@ -10116,6 +10117,10 @@ export class AcpmuxDirectClient {
         const parent =
           typeof msg.parentId === "string" ? this.sessions.find((s) => s.sessionId === msg.parentId) : undefined;
         const chat = parent ? sessionTitle(parent) : "";
+        const fromHarness =
+          (typeof msg.fromHarness === "string" && msg.fromHarness.trim()) ||
+          (typeof parent?.harness === "string" && parent.harness.trim()) ||
+          undefined;
         // A fork of a subagent (Fork with <model>… on its chips) names the subagent and its chat.
         const subagent = forkedSubagentName(msg);
         this.rows.set(`forked-from-${event.seq}`, {
@@ -10132,6 +10137,7 @@ export class AcpmuxDirectClient {
               : translate("notice.forkedFromGone"),
           // The chat's name links back (conversation/ForkedFromLine.tsx, #50086).
           ...(parent ? { forkedFrom: { parentId: parent.sessionId, chat } } : {}),
+          ...(fromHarness ? { forkFromHarness: fromHarness } : {}),
         });
         // An agent that couldn't fork the chat reads its transcript instead; one line says so
         // (acpmux `hub/fork.rs`).
@@ -10786,6 +10792,7 @@ export class AcpmuxDirectClient {
             // fail_unstarted_turn): the row still names it, as the paused queue's note does.
             error: msg.errorText ?? (status === "failed" && typeof msg.error === "string" ? msg.error : undefined),
             ...(typeof msg.errorCode === "string" && msg.errorCode ? { errorCode: msg.errorCode } : {}),
+            ...(typeof msg.harness === "string" && msg.harness.trim() ? { harness: msg.harness.trim() } : {}),
             ...(checkpoint ? { checkpoint } : {}),
             // acpmux ended a turn whose agent ignored Stop (`hub/cancel.rs`). It reads as any stop; only the
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").
@@ -12193,7 +12200,7 @@ export class AcpmuxDirectClient {
     return this.host.harness;
   }
 
-  async ensureSession(): Promise<string | undefined> {
+  async ensureSession(keepHold?: { key?: number }): Promise<string | undefined> {
     if (this.missingSession && !this.selectedSessionId) throw new Error(translate("error.notOpen"));
     // Never misroute a refused start to the prior chat or default harness.
     if (this.creating || !this.selectedSessionId) {
@@ -12209,6 +12216,8 @@ export class AcpmuxDirectClient {
           undefined,
           false,
           true,
+          undefined,
+          keepHold,
         ));
       // Throws so the app's preflight stops before send() re-ensures. `superseded`: another chat
       // was picked mid-start; App.tsx stays silent.
@@ -12350,6 +12359,15 @@ export class AcpmuxDirectClient {
     };
     // Ahead of files (composer cleared): a refusal fails its row.
     const aheadIn = behind && !this.creating ? this.selectedSessionId : undefined;
+    // Snapshot hold carried across ensureSession -> select -> first prompt row so a new chat never
+    // flashes an empty attached frame before its first prompt row is placed.
+    const sendHold: { key?: number } = {};
+    const releaseSendHold = () => {
+      if (sendHold.key === undefined) return;
+      const key = sendHold.key;
+      sendHold.key = undefined;
+      this.releaseSnapshots(key);
+    };
     try {
       // Shows sent now (composer/sendBehind.ts); goes once each file is a chip, after earlier waiters.
       if (behind) {
@@ -12368,6 +12386,8 @@ export class AcpmuxDirectClient {
         onTaken,
         suggestionTaken,
         emptyContinuation,
+        sendHold,
+        releaseSendHold,
       );
     } catch (error) {
       const drawn = this.aheadDrawn.get(promptId);
@@ -12382,6 +12402,7 @@ export class AcpmuxDirectClient {
       }
       throw error;
     } finally {
+      releaseSendHold();
       settle();
       this.dropAheadDrawing(promptId);
     }
@@ -12507,10 +12528,16 @@ export class AcpmuxDirectClient {
 
   /// Draw the bubble first? Shown idle chat, new prompt (not Retry), and a Cloud hand-off ask or
   /// unread handoff pending.
-  private asksBeforeSend(promptId: string, steer: boolean, emptyContinuation?: () => boolean): boolean {
+  private asksBeforeSend(
+    promptId: string,
+    steer: boolean,
+    emptyContinuation?: () => boolean,
+    startingSession?: string,
+  ): boolean {
     if (emptyContinuation || !sendDrawsBeforeAsks() || this.aheadDrawn.has(promptId)) return false;
-    const sessionId = this.creating ? undefined : this.selectedSessionId;
-    if (!sessionId || this.shownSessionId !== sessionId || this.rows.has(`local-${promptId}`)) return false;
+    const sessionId = startingSession ?? (this.creating ? undefined : this.selectedSessionId);
+    if (!sessionId || (!startingSession && this.shownSessionId !== sessionId) || this.rows.has(`local-${promptId}`))
+      return false;
     if (this.workingNow() || this.queue.length > 0) return false;
     const readsHandoff = this.handoffSupported && !this.handoff.state.ready;
     const asksTurn =
@@ -12579,6 +12606,8 @@ export class AcpmuxDirectClient {
     /// Set by `takeSuggestion`.
     suggestionTaken = false,
     emptyContinuation?: () => boolean,
+    sendHold?: { key?: number },
+    releaseSendHold?: () => void,
   ): Promise<string | undefined> {
     const trustCancellation = this.trustCancellation;
     /// Pre-handoff id; send ticket binds to it.
@@ -12611,9 +12640,15 @@ export class AcpmuxDirectClient {
       throw new Error(translate("error.reviewContinuation"));
     // A shown chat sends in-frame; a new chat waits (ensureSession).
     const shown = this.creating ? undefined : this.selectedSessionId;
-    const sessionId = shown ?? (await this.ensureSession());
+    const sessionId = shown ?? (await this.ensureSession(sendHold));
     // No chat: sender gets the prompt back.
     if (!sessionId) throw new Error(translate("error.notOpen"));
+    // A newly created chat may still await a Cloud hand-off turn ask or unread handoff: place its
+    // optimistic bubble and release the hold before awaiting so the first frame draws it whole.
+    if (!shown && this.asksBeforeSend(promptId, steer, emptyContinuation, sessionId)) {
+      this.drawSentAhead(sessionId, promptId, input, attachments, steer);
+      releaseSendHold?.();
+    }
     // A chat on a Cloud machine: a prompt that starts a turn names the hand-off turn the app opened
     // for it (cloudHandoffTurn.ts), so the machine reports that turn. Not a steer into the turn the
     // chat shows running or a prompt behind it or the queue (it starts no turn of its own), and never
@@ -12700,8 +12735,10 @@ export class AcpmuxDirectClient {
     // A send that uploads its files first (a remote chat's big image or recording): its bubble draws
     // now, not after the upload (Leo, 2026-11-18: drag-and-drop attachments never block). The send
     // draws over it under the same row id; a failed upload takes it back (`dropAheadDrawing`).
-    if (uploads.length && this.drawsBeforeUploads(ownPromptId, sessionId, steer, emptyContinuation))
+    if (uploads.length && this.drawsBeforeUploads(ownPromptId, sessionId, steer, emptyContinuation)) {
       this.drawSentAhead(sessionId, ownPromptId, input, attachments, steer);
+      releaseSendHold?.();
+    }
     const boundTicket = uploads.length ? await ticket : undefined;
     // Selection moved: prompt goes back to its sender.
     if (boundTicket && (ticketGeneration !== this.selectionGeneration || this.selectedSessionId !== sessionId)) {
@@ -12802,6 +12839,8 @@ export class AcpmuxDirectClient {
         pending: true,
         delivery,
       });
+    // Release a new chat's snapshot hold only once the prompt row is placed so one atomic snapshot draws both.
+    releaseSendHold?.();
     // Bubble or queue row: first visible step.
     actionTrace.sendShown(promptId);
     let taken = false;
@@ -14529,8 +14568,8 @@ export class AcpmuxDirectClient {
   /// selection won. A newer select of this same chat (store sub fell, `chatRows.fell`; re-pick)
   /// decides for this one: never undefined while that open attached it (issue 44964: a New Tab's
   /// first send read the superseded open as "cmux did not start a session").
-  select(sessionId: string, adopting = false): Promise<string | undefined> {
-    const opening = this.selectOnce(sessionId, adopting);
+  select(sessionId: string, adopting = false, keepHold?: { key?: number }): Promise<string | undefined> {
+    const opening = this.selectOnce(sessionId, adopting, keepHold);
     const mine: { sessionId: string; result: Promise<string | undefined> } = { sessionId, result: opening };
     const sameChatAfter = () => {
       const newer = this.latestSelect;
@@ -14550,7 +14589,11 @@ export class AcpmuxDirectClient {
   /// The newest `select`, read by an older one of the same chat whose generation moved.
   private latestSelect?: { sessionId: string; result: Promise<string | undefined> };
 
-  private async selectOnce(sessionId: string, adopting: boolean): Promise<string | undefined> {
+  private async selectOnce(
+    sessionId: string,
+    adopting: boolean,
+    keepHold?: { key?: number },
+  ): Promise<string | undefined> {
     this.pendingPeerTrust = undefined;
     this.refusedPeerTrust = undefined;
     const previousSessionId = this.selectedSessionId;
@@ -14634,6 +14677,7 @@ export class AcpmuxDirectClient {
       this.storeHold = hold;
       hold = 0;
     }
+    let attachedOk = false;
     try {
       // The chat being left is detached alongside the attach: acpmux keeps one subscription per chat
       // (server/view.rs), so another chat's detach never touches it, and awaiting cost every switch a
@@ -14649,6 +14693,7 @@ export class AcpmuxDirectClient {
       await this.attach(sessionId, generation, keptThrough);
       // A reconnect's attach took over: its outcome decides.
       if (mine !== this.copyAttaches) return sessionId;
+      attachedOk = true;
     } catch (error) {
       // A reconnect's attach took over: its outcome decides.
       if (mine !== this.copyAttaches) return sessionId;
@@ -14663,7 +14708,15 @@ export class AcpmuxDirectClient {
       }
       throw error;
     } finally {
-      this.releaseSnapshots(hold);
+      const kept =
+        attachedOk &&
+        keepHold !== undefined &&
+        hold > 0 &&
+        generation === this.selectionGeneration &&
+        this.selectedSessionId === sessionId &&
+        this.summary?.sessionId === sessionId;
+      if (kept) keepHold.key = hold;
+      else this.releaseSnapshots(hold);
     }
     const selected =
       generation === this.selectionGeneration && this.selectedSessionId === sessionId ? sessionId : undefined;
@@ -14887,6 +14940,7 @@ export class AcpmuxDirectClient {
     waitForTrust = false,
     forSend = false,
     cloudRegistryId?: string,
+    keepHold?: { key?: number },
   ): Promise<string | undefined> {
     this.cancelTrustStart?.();
     const generation = this.selectionGeneration;
@@ -14984,7 +15038,7 @@ export class AcpmuxDirectClient {
               () => ({ turn: undefined, took: 0 }),
             )
           : undefined;
-      const selected = await this.select(sessionId);
+      const selected = await this.select(sessionId, false, keepHold);
       if (ahead && selected === sessionId && this.selectedSessionId === sessionId && !this.closed)
         this.handoffAhead = { sessionId, generation: this.selectionGeneration, asked, ask: ahead };
       return selected;
