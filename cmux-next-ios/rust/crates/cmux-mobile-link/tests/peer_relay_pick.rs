@@ -22,7 +22,6 @@ fn presence(device: &str, offer: Option<PeerRelayOffer>) -> MacPresence {
         last_seen_at: None,
         owner_user_id: Some(OWNER.into()),
         peer_relay: offer,
-        ..Default::default()
     }
 }
 
@@ -32,7 +31,6 @@ fn offer(device: &str, url: &str, user: &str) -> PeerRelayOffer {
         user_id: user.into(),
         url: url.into(),
         at_ms: peer_relay::now_ms(),
-        ..Default::default()
     }
 }
 
