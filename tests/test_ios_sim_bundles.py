@@ -151,7 +151,8 @@ class MacRunner(unittest.TestCase):
             # Capture to files and reap only this test's process group afterward.
             with tempfile.TemporaryFile(mode="w+") as stdout, tempfile.TemporaryFile(mode="w+") as stderr:
                 with subprocess.Popen(command, env=env, stdout=stdout, stderr=stderr,
-                                      start_new_session=True, text=True) as proc:
+                                      start_new_session=True, text=True,
+                                      cwd=ROOT / "cmux-next-ios/CmuxMobileKit") as proc:
                     try:
                         status = proc.wait(timeout=30)
                     finally:
