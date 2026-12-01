@@ -52,11 +52,13 @@ public struct HomeChiefConnection: Equatable, Sendable {
 /// cmux-home-rules `chief_settings.connectionsView`: what the Connections section shows for its rows.
 nonisolated struct ChiefConnectionsView: Decodable, Equatable {
     struct Row: Decodable, Equatable {
+        /// The row's link: a Not connected row offers Connect, so its status always has a next step.
+        typealias Action = HomeChiefConnection.Action
         var provider: String
         var title: String
         var status: String
         var offered: Bool
-        var action: HomeChiefConnection.Action?
+        var action: Action?
         var actionTitle: String?
         var connect: Bool?
     }
