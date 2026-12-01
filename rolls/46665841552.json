@@ -1,0 +1,275 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46665841552",
+  "recorded_at": "2026-12-01T14:42:40Z",
+  "reason": "cmux-tui 33c0ea920407 changes the image's cmux-tui (pinned 738bc7c038e3)",
+  "dry_run": false,
+  "cmux_tui": "33c0ea920407384708f54169a54518e633eb48b2",
+  "fixes": [
+    {
+      "sha": "8b7f87f2c81b310fc6ce0db6a06c6941f18433a8",
+      "mergedAt": "2026-12-01T11:03:47Z",
+      "subject": "Carrier chaos leg and simulation: review follow-ups (#71408)"
+    },
+    {
+      "sha": "a6dd5b5319bcf7fce9fe59cfbb319145318e5dc8",
+      "mergedAt": "2026-12-01T11:01:41Z",
+      "subject": "acpmux: pool key covers Antigravity's and pi's stores (GEMINI_HOME, PI_CODING_AGENT_DIR) (#70800)"
+    },
+    {
+      "sha": "64eb7b55ce4fb70e209f0569a4cdfa63dca6905a",
+      "mergedAt": "2026-12-01T02:45:22-08:00",
+      "subject": "fix(acpmux,picker): sync fallback model state, fork dropped models, and adjust thinking on model switch (#71823)"
+    },
+    {
+      "sha": "6492febde1b0fcab0865d4851aace44d80144d24",
+      "mergedAt": "2026-12-01T10:43:46Z",
+      "subject": "NEXT: move inline tests out of 371 cmux-tui modules (sweep 7, -1.7 MB source) (#62072)"
+    },
+    {
+      "sha": "d669bbc5f25db590d850d9cc2ebbf8563b814097",
+      "mergedAt": "2026-12-01T10:39:57Z",
+      "subject": "acpmux send: a held message's deadline line says what happens and how to hurry it (#70747)"
+    },
+    {
+      "sha": "f0a4f059b8f07a9af554149a65edcdcc6028183b",
+      "mergedAt": "2026-12-01T02:37:41-08:00",
+      "subject": "fix(sidebar): unpin workspaces to top of unpinned list without shifting down (#71820)"
+    },
+    {
+      "sha": "abf07923b3fca20553295a9e20d41b4bd287c0c3",
+      "mergedAt": "2026-12-01T02:37:21-08:00",
+      "subject": "Computer Use: auto-close menu bar when idle/stopped and remove duplicate main menu row (#71812)"
+    },
+    {
+      "sha": "1443127c72bfc0b4a45b291412d82b94cf6ec48f",
+      "mergedAt": "2026-12-01T02:37:07-08:00",
+      "subject": "fix(agent-pane): keep original harness on historical turn failure cards (#71807)"
+    },
+    {
+      "sha": "39b3435365b46db1f04b113ba7d7a544723a407c",
+      "mergedAt": "2026-12-01T02:35:16-08:00",
+      "subject": "fix(model-picker): keep Claude chat picker in parity with composer and format unknown ids (#71814)"
+    },
+    {
+      "sha": "539524c5f607a8655fa898b2049a894aa06f71b6",
+      "mergedAt": "2026-12-01T10:32:23Z",
+      "subject": "cmux-rd mac-marker: --metal presents the cells without AppKit's layer commit (#71335)"
+    },
+    {
+      "sha": "bbbe4c00f0fee4d58f59d42277d60b6d7819e4f1",
+      "mergedAt": "2026-12-01T02:28:13-08:00",
+      "subject": "New chats start as the chat you're on (Cmd+N, Cmd+D, Cmd+Shift+D) (#71718)"
+    },
+    {
+      "sha": "a6b3cff6aaa820f0e0bc43bb32cd180fd48a8167",
+      "mergedAt": "2026-12-01T02:27:40-08:00",
+      "subject": "NEXT workspace menu: everyday rows on top, one flat More, no nested submenus (#67066)"
+    },
+    {
+      "sha": "d1280b92451188c672b8688c3a6d8e04b3851d03",
+      "mergedAt": "2026-12-01T02:25:30-08:00",
+      "subject": "fix(antigravity): prefer Antigravity over legacy Gemini CLI and announce probe/sign-in errors (#71783)"
+    },
+    {
+      "sha": "b532071a53ea42cd3c62ba9d54d3479a9dd256bd",
+      "mergedAt": "2026-12-01T10:24:21Z",
+      "subject": "acpmux: a read back passes segments that hold none of its kinds (#71029)"
+    },
+    {
+      "sha": "3fa821fe7488a607110fb90b01677d852524edab",
+      "mergedAt": "2026-12-01T02:22:19-08:00",
+      "subject": "Cloud: stop the credential retry loop and keep spare warms from starving the first chat (#70657)"
+    },
+    {
+      "sha": "08f5f6d9c21bdf24bbc50041e3231f905ec72585",
+      "mergedAt": "2026-12-01T02:22:10-08:00",
+      "subject": "cloud: re-land server-owned cloud.machine.place, wired end to end, with a create fallback (#71784)"
+    },
+    {
+      "sha": "0c598f173a399edaed379f835ff0dd2f51743a21",
+      "mergedAt": "2026-12-01T02:21:55-08:00",
+      "subject": "Cloud start: record copied folder trust on agent prewarm (1 RPC instead of 2) (#71778)"
+    },
+    {
+      "sha": "3d2200f550d07c3149884d0c65671e8e3e3af757",
+      "mergedAt": "2026-12-01T02:21:32-08:00",
+      "subject": "cloud options: register hosted-mcp capability, fix review findings (#71799)"
+    },
+    {
+      "sha": "7dba65af361b083d027a7c27c8705bc4d6924fca",
+      "mergedAt": "2026-12-01T10:19:55Z",
+      "subject": "cmux vm: a VM named while it is made is a retry, a failed create says why, ls shows failure reasons (#70652)"
+    },
+    {
+      "sha": "9384aa66e6ca38a93776d6295aa61b7a9df73f36",
+      "mergedAt": "2026-12-01T10:16:53Z",
+      "subject": "chat.rows: the daemon dates a tool call's start and end (#71308)"
+    },
+    {
+      "sha": "28e793470b3c7f1bd4b0e1f589acf70b427ec0eb",
+      "mergedAt": "2026-12-01T10:16:29Z",
+      "subject": "acpmux god_chat: end the first hub as a daemon's shutdown does, so the second restart reads what a restart reads (#71305)"
+    },
+    {
+      "sha": "56b8db74f6726f634363b3806b308200b5d46aec",
+      "mergedAt": "2026-12-01T10:16:25Z",
+      "subject": "Session Recap checkmark in the chat menu: turn recaps off per chat (#69706)"
+    },
+    {
+      "sha": "ca2c4f6682c97d1cd3694c4309779eea612b01e4",
+      "mergedAt": "2026-12-01T10:15:08Z",
+      "subject": "Sync a chat's folder live while the Cloud machine holds it (#71462)"
+    },
+    {
+      "sha": "c3a48a36471a0e886e0744457b7924650af2d0ee",
+      "mergedAt": "2026-12-01T10:13:31Z",
+      "subject": "CmuxNextSidebar: region bands, app sections, presenting and the band reorder move to Rust (step A) (#71261)"
+    },
+    {
+      "sha": "f36c7f6ef92f406ff75926501c12d74b7c0a30f2",
+      "mergedAt": "2026-12-01T10:13:11Z",
+      "subject": "cmux-remote: snapshot-first resume on the mux path (RFD 0164 A6, flagged off) (#69609)"
+    },
+    {
+      "sha": "92be2d95af4eee2d6fb8f9a4565bb5cccdbdf846",
+      "mergedAt": "2026-12-01T02:08:44-08:00",
+      "subject": "cmux NEXT: Cloud options follow-up (MCP session wiring, plan lock icons, docs) (#71782)"
+    },
+    {
+      "sha": "35bd55558889842abe5f1a0b8d2c2f5a898ff048",
+      "mergedAt": "2026-12-01T10:08:07Z",
+      "subject": "iOS terminal: replay one Mac session through Fit to Phone and the projection, diff what the phone shows (#71082)"
+    },
+    {
+      "sha": "aba2801e150bb8e579bd5a3816fa30aeb3831357",
+      "mergedAt": "2026-12-01T10:06:28Z",
+      "subject": "CmuxNextSidebar: workspace drag look's pass moves to Rust (step A) (#71460)"
+    },
+    {
+      "sha": "c043bfc31024867609ed8104a0f36d23e69a6144",
+      "mergedAt": "2026-12-01T09:55:38Z",
+      "subject": "cmux-tui-core: server impl Mux blocks become extension traits (RFD 0174 5c-1) (#69292)"
+    },
+    {
+      "sha": "ae2f82ec470195e68bbb8bd6ffb6cd52ffc23341",
+      "mergedAt": "2026-12-01T09:54:26Z",
+      "subject": "cmux-remote: flush a held pipe's local side before waiting on the transport (#71518)"
+    },
+    {
+      "sha": "9ddb4852e10546d38be0fcc3340c35694d2c4064",
+      "mergedAt": "2026-12-01T09:52:34Z",
+      "subject": "acpmux: carry a bounded _acpmux/wait over the mesh hub (#70974)"
+    },
+    {
+      "sha": "a95f40febd91f4782a44ee8554f32b3c424b336e",
+      "mergedAt": "2026-12-01T09:51:58Z",
+      "subject": "fix(cloud-environment): approve the classic staging host for the sign-in origin only (#46063)"
+    },
+    {
+      "sha": "d723d57a93793e42096ff778bd16f9ec56a70d38",
+      "mergedAt": "2026-12-01T09:51:37Z",
+      "subject": "gh login sync: a teammate's machine (grant vmk=team) never gets a login; policy_off reaches the reconciler (RFD 0241) (#71235)"
+    },
+    {
+      "sha": "631a1d9648cb01390b0154dee9903ae9c5fe303f",
+      "mergedAt": "2026-12-01T09:47:06Z",
+      "subject": "acpmux: remote-chain.sb allows the notifyd and logd lookups libsystem waits on (macOS 27.2 hang) (#71750)"
+    },
+    {
+      "sha": "f30a616b11fdec84fab4d10fd32381e8f37c5003",
+      "mergedAt": "2026-12-01T09:46:49Z",
+      "subject": "HomeEngine: Chief files, names and tab key wire into Rust (#71206)"
+    },
+    {
+      "sha": "d51966ea641ec327108fdf308a1bf163c0126f60",
+      "mergedAt": "2026-12-01T09:36:25Z",
+      "subject": "agent pane: the frame check runs in Rust (check_frame op) (#71033)"
+    },
+    {
+      "sha": "de6ef059bfe46cd94ea704a2c10b799a6e82e642",
+      "mergedAt": "2026-12-01T09:33:13Z",
+      "subject": "Generate CmuxNextApp's workspace-creation FFI types from Rust (#70977)"
+    },
+    {
+      "sha": "9426bea53f7248561428bfa37bf0e384847ec47b",
+      "mergedAt": "2026-12-01T01:30:42-08:00",
+      "subject": "acpmux: queue_closing's tests take the hub shard gate (base red: next-acpmux-test-shards) (#71724)"
+    },
+    {
+      "sha": "5b9d964c3076c7276348f1ee022d9cf002ec9570",
+      "mergedAt": "2026-12-01T09:24:39Z",
+      "subject": "carrier: record local mux payload bytes (#71445)"
+    },
+    {
+      "sha": "96c0c30ef71d9e0746e27e6c9a64b5cfe9df2293",
+      "mergedAt": "2026-12-01T09:23:52Z",
+      "subject": "cmux app perf doctor --record 60s: per-pass shares and symbolicated stalls (cmux doctor p2) (#71284)"
+    },
+    {
+      "sha": "88c49e8118cdaf9832b71e215b22a6250b0066fb",
+      "mergedAt": "2026-12-01T09:23:26Z",
+      "subject": "acpmux: fork merge-back, a fork's work merged three-way into the parent's checkout, conflicts as a merge (RFD 0168 piece 7) (#71274)"
+    },
+    {
+      "sha": "7b9445787a8c5d769632ecdda3a88bdb05a4c4c8",
+      "mergedAt": "2026-12-01T01:22:23-08:00",
+      "subject": "cmux NEXT: Cloud options in composer (team, plan-gated size, snapshot, env vars, MCP servers) (#71548)"
+    },
+    {
+      "sha": "fdb653bb08e1b93af87cf646bf49c5bf4d89bf84",
+      "mergedAt": "2026-12-01T01:22:11-08:00",
+      "subject": "cloud settings: add plan-aware Default Machine Size and pre-warm spares at chosen size (#70689)"
+    },
+    {
+      "sha": "c95945e3a371e7b2761157aed061741b008cd849",
+      "mergedAt": "2026-12-01T09:20:18Z",
+      "subject": "acpmux: peer rows show a long-running tool call as turn.wchan (#71324)"
+    },
+    {
+      "sha": "6a5de6dfebb42a77224e52fd1508952e15aa37d0",
+      "mergedAt": "2026-12-01T09:20:10Z",
+      "subject": "live-sync leader, browser provider link: a protocol range, not a version equality (RFD 0246 rule 2 burn-down) (#71482)"
+    },
+    {
+      "sha": "b189afde372de94afe2adb756cb71cdac0a6d264",
+      "mergedAt": "2026-12-01T09:18:42Z",
+      "subject": "protocol: declare cloud.machine.board, the team board read (#40512)"
+    },
+    {
+      "sha": "eef229cb5be1fd3f34ee634a95f452d29692ee81",
+      "mergedAt": "2026-12-01T09:17:45Z",
+      "subject": "worktree care: archive git runs niced from exec, bundles bounded, passes timed (#71559)"
+    },
+    {
+      "sha": "7d477a001741eff68ec6d42a8bc0247e9caca97d",
+      "mergedAt": "2026-12-01T01:11:16-08:00",
+      "subject": "acpmux: Codex device code sign-in names why it stopped (off, declined, expired) (#71583)"
+    },
+    {
+      "sha": "2178403b8343af6d6ee319227e874bcb34aae6aa",
+      "mergedAt": "2026-12-01T09:08:55Z",
+      "subject": "cmux-host: pull the agent home at the bind, off the chat start's path (rfd0135) (#71244)"
+    },
+    {
+      "sha": "af9a8ea6b8996babbf17c921ece9e8775d415a4d",
+      "mergedAt": "2026-12-01T09:08:13Z",
+      "subject": "Bring Back: take the folder's live projection, not the first record listed (#70281)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-01T14:42:40Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
