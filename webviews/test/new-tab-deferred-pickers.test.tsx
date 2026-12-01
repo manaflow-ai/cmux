@@ -6,8 +6,10 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useSyncExternalStore } from "react";
 import type { Root } from "react-dom/client";
-import { effortLevel } from "./support/effortDropdown";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { effortLevel } = await importWithDom(() => import("./support/effortDropdown"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -377,7 +379,8 @@ async function mountNewTab({
   };
   const pickInline = async () => {
     await clickChip();
-    expect(Boolean(doc.querySelector(".acpmux-cols-rail"))).toBe(!startedChat || rail);
+    // Every composer opens the one shared picker, rail and all, forkable or not (cmux#55750).
+    expect(Boolean(doc.querySelector(".acpmux-cols-rail"))).toBe(true);
     await pickLevel("Sonnet 5.5", "High");
   };
   return {
@@ -621,6 +624,29 @@ test("a New Tab click on Sonnet's row, then on its High level, starts the first 
   await send("hello");
   expect(wire).toEqual(["new claude", "model claude-sonnet-5-5", "reasoning_effort=high", "prompt hello"]);
 });
+
+// A click on a model's row lands it at once and the menu stays open for its level, Fast or account, on New Tab as
+// in a chat (#50998, #51049, which reversed the Nov 20 close-on-pick); the chip closes it, as a second press does.
+for (const startedChat of [false, true])
+  test(`a click on a model's row lands it and keeps the model menu open (${startedChat ? "started chat" : "New Tab"})`, async () => {
+    const { clickChip } = await mountNewTab({
+      model: "claude-fable-5-1",
+      opened: [effortOption("reasoning_effort")],
+      ...(startedChat ? { live: true, startedChat: true, rail: true } : {}),
+    });
+    await clickChip();
+    const menu = () => dom.window.document.querySelector<HTMLElement>(".acpmux-cols");
+    const row = [...menu()!.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find(
+      (candidate) => candidate.querySelector(".acpmux-cols-name")?.textContent === "Sonnet 5.5",
+    );
+    expect(row).not.toBeUndefined();
+    await act(async () => row!.click());
+    expect(menu()).not.toBeNull();
+    expect(host.querySelector(".acpmux-model-name")?.textContent).toBe("Sonnet 5.5");
+    await clickChip();
+    expect(menu()).toBeNull();
+    expect(host.querySelector(".acpmux-model-name")?.textContent).toBe("Sonnet 5.5");
+  });
 
 // In a live chat the same two clicks send the level before acpmux confirms the model: the row's
 // click shows Sonnet as running at once, so the level goes to the session (QuickModelColumns
