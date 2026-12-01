@@ -40,7 +40,7 @@ final class AppControl {
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
         workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
         inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) },
-        driveKeys: PerfProbes.foundation { [driver = keyDriver] in driver.handle($0) })
+        driveKeys: PerfProbes.foundation { [driver = keyDriver] in driver.handle($0) }, driveJump: PerfProbes.foundation { [driver = PerfJumpDriver(focusComposer: { [keyDriver] in keyDriver.focusComposer() })] in driver.handle($0) })
     /// `perf.drive.keys`' driver; `start` gives it the focused chat's composer.
     private let keyDriver = PerfKeyDriver()
     #if DEBUG || CMUX_BENCH_HOOKS
