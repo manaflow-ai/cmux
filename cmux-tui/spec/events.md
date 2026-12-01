@@ -12,13 +12,14 @@ Implemented event lines can appear on subscribe, attach, or control lifecycle st
 
 | Stream | How to start | Event names |
 | --- | --- | --- |
-| Subscribe stream | `subscribe` command | `tree-changed`, all workspace/screen/pane/tab deltas, `frontend-projection-changed`, `personal-changed`, `conversation-changed`, `conversation-typing`, `conversation-inbox-changed`, `conversation-scheduled-changed`, `conversation-run-changed`, `conversation-live`, `cloud-conversation-changed`, `cloud-conversation-resynced`, `cloud-conversation-run-changed`, `cloud-conversation-live`, `cloud-conversation-typing`, `cloud-conversation-presence`, `cloud-inbox-changed`, `cloud-inbox-reset`, `cloud-subscription-state`, `cloud-session-needed`, `cloud-host-replica-needed`, `bookmarks-changed`, `settings-changed`, `keybindings-changed`, `history-changed`, `feed-view-changed`, `feed-reports-changed`, `stash-changed` (page relays only), `apps-changed` (page relays only), `tasks-changed` (page relays only), `computer-use-activity` (local owner connections, macOS), `terminal-registry-changed`, `terminal-reaped`, `layout-changed`, `surface-output`, `scroll-changed`, `surface-resized`, `surface-resize-failed`, `surface-exited`, `title-changed`, `agent-changed`, `agent-presence-changed`, `bell`, `program-status-changed`, `notification`, `status`, `config-reload-requested`, `window-title-requested`, `machine-usage-changed`, `client-attached`, `client-changed`, `client-detached`, `client-list-invalidated`, `pairing-requested`, `pairing-resolved`, `empty`, `overflow` |
+| Subscribe stream | `subscribe` command | `tree-changed`, all workspace/screen/pane/tab deltas, `frontend-projection-changed`, `personal-changed`, `conversation-changed`, `conversation-typing`, `conversation-inbox-changed`, `conversation-scheduled-changed`, `conversation-run-changed`, `conversation-live`, `cloud-conversation-changed`, `cloud-conversation-resynced`, `cloud-conversation-run-changed`, `cloud-conversation-live`, `cloud-conversation-typing`, `cloud-conversation-presence`, `cloud-inbox-changed`, `cloud-inbox-reset`, `cloud-subscription-state`, `cloud-session-needed`, `cloud-host-replica-needed`, `bookmarks-changed`, `settings-changed`, `keybindings-changed`, `history-changed`, `feed-view-changed`, `feed-reports-changed`, `stash-changed` (page relays only), `apps-changed` (page relays only), `tasks-changed` (page relays only), `computer-use-activity` (local owner connections, macOS), `swap.done` (local owner connections), `terminal-registry-changed`, `terminal-reaped`, `layout-changed`, `surface-output`, `scroll-changed`, `surface-resized`, `surface-resize-failed`, `surface-exited`, `title-changed`, `agent-changed`, `agent-presence-changed`, `bell`, `program-status-changed`, `notification`, `status`, `config-reload-requested`, `window-title-requested`, `machine-usage-changed`, `client-attached`, `client-changed`, `client-detached`, `client-list-invalidated`, `pairing-requested`, `pairing-resolved`, `empty`, `overflow` |
 | Attach stream v5 | `attach-surface` command | `vt-state`, `output`, `detached`, `overflow` |
 | Attach stream v6 PTY | `attach-surface` command | `vt-state`, `resized`, `output`, `colors-changed`, `notification`, `scroll-changed`, `detached`, `overflow` |
 | Attach stream v7 render mode | `attach-surface` command | `render-state`, `render-delta`, `scroll-changed`, `detached`, `overflow` |
 | Browser attach v6 | `attach-surface` command on a browser | `browser-state`, `frame`, `notification`, `scroll-changed`, `detached`, `overflow` |
 | Control lifecycle notice | No command; sent after a successful `shutdown-daemon` or `session.shutdown` acknowledgment | `daemon-shutdown` |
 | Control input notice | No command; sent to a connection whose queued input for a creating terminal was not written | `terminal-input-unclaimed` |
+| Control disconnect notice | No command; sent to a client another participant (or the client itself) disconnected with `detach-client` | `client-disconnected-by` |
 | Native owner inventory watch | Trusted Unix `agent-inventory-watch` with `agent-inventory-watch-v1` | `agent-inventory-changed`, `agent-inventory-watch-ended` |
 | Cloud machine state watch | Verified app `apps-machine-state-watch` with `apps-v1` | `apps-cloud-machine` |
 
@@ -93,6 +94,7 @@ Control lifecycle notices are sent on the authenticated control queue. They do n
 | `notification` | subscribe, byte attach, browser attach | `notification` | protocol 6; optional related `surface` |
 | `config-reload-requested` | subscribe | session | protocol 6 |
 | `daemon-shutdown` | control | session | protocol 12; sent after the successful `shutdown-daemon` or `session.shutdown` response |
+| `client-disconnected-by` | control (targeted) | session | protocol 12 additive; only to the disconnected client, before its connection closes |
 | `terminal-input-unclaimed` | control | `terminal_id` | `terminal-input-while-creating-v1`; only to the connection that queued the bytes |
 | `terminal-clipboard-read` | control (targeted) | `request_id` | protocol 12 additive; capability `terminal-clipboard-read-v1`; only to the one frontend subscribed to the terminal |
 | `terminal-clipboard-read-cancelled` | control (targeted) | `request_id` | protocol 12 additive; capability `terminal-clipboard-read-v1`; only to the frontend that got the read |
@@ -524,6 +526,44 @@ the menu bar (its calls are refused and do not count as actions). Only
 the person's own local Unix connections hear it (never a page relay or a
 remote device); the cmux app shows its menu bar badge and Computer Use row
 from it. `remote-host-status` carries the same list in `host.workers`.
+
+### swap.done
+
+| Field | Value |
+| --- | --- |
+| event | `swap.done` |
+| status | implemented |
+| since | capability `live-auto-v1` |
+
+Published by the save router (`live-auto`, `cmux live auto`) once per layer
+for each burst of saves in a watched checkout:
+
+```text
+object{
+  event: "swap.done",
+  worktree: string,
+  layer: "web" | "daemon" | "acpmux" | "swift" | "needs-build",
+  ms: float64,           // save to swapped; for an observed layer, save to dispatch
+  trigger_ms: float64,   // the last save's mtime to the router's dispatch
+  state_kept: bool,
+  paths: [string],       // repo-relative
+  error?: string,        // the swap failed, or the layer is not running
+  reason?: string,       // needs-build: why no layer takes it
+  daemons?: [string],    // daemon/acpmux: what rust-live swapped
+  outcome?: string,      // daemon/acpmux: rust-live's outcome
+}
+```
+
+`web` and `swift` are layers that watch the checkout themselves (the Vite
+dev server's Fast Refresh, the app's live code loop): the router observes
+and reports at dispatch. `daemon` and `acpmux` are handed to rust-live
+(`cmux live start --rust`); the event comes from its receipt, with its
+error when the build or swap failed. A save to Rust the app links (an app
+FFI input) also reports `needs-build`, as do Swift shape changes,
+resources, manifests and project files. A layer that is not running for
+the checkout reports `error` naming the command that starts it. Only the
+person's own local Unix connections hear it (never a page relay or a
+remote device). `live-auto {op:"status"}` carries the last 32.
 
 ### history-changed
 
@@ -1547,6 +1587,34 @@ Example:
 {"event":"daemon-shutdown"}
 ```
 
+### client-disconnected-by
+
+| Field | Value |
+| --- | --- |
+| event | `client-disconnected-by` |
+| status | implemented control event |
+| since | protocol 12 |
+
+Payload:
+
+```text
+object{event:"client-disconnected-by",by?:SizeDetachActor}
+```
+
+Meaning: Sent on the control queue of a client that a participant disconnected with
+`detach-client` (the whole client, not one view), before its connection closes. It is sent
+even when the client has not attached a terminal yet, so a client with no stream still learns
+why it was closed. `by` names the participant that asked (`user_id`, `display_name`,
+`device_name`); it is absent when the request named nobody. A client that receives it does not
+reconnect by itself. Each attached stream of the client also gets `detached` with
+`reason:"disconnected-by"`.
+
+Example:
+
+```json
+{"event":"client-disconnected-by","by":{"display_name":"Lawrence","device_name":"iPhone"}}
+```
+
 ### terminal-input-unclaimed
 
 | Field | Value |
@@ -1574,6 +1642,32 @@ Example:
 
 ```json
 {"event":"terminal-input-unclaimed","terminal_id":"51000000000040008000000000000001","bytes_base64":"bHMNCg==","reason":"failed"}
+```
+
+### phone-open-link
+
+| Field | Value |
+| --- | --- |
+| event | `phone-open-link` |
+| status | implemented targeted control event |
+| since | protocol 12 |
+
+Payload:
+
+```text
+object{event:"phone-open-link",terminal_id:string,url:string}
+```
+
+Meaning: A program in terminal `terminal_id` asked a browser for `url` while this phone drove
+the terminal (`offer-link-to-phone`, [commands.md](commands.md#offer-link-to-phone)). Sent on the
+control queue of one connection of that phone that is attached to the terminal and declared
+`phone-open-link-v1` in `set-client-info`. The phone opens the page in its own browser; the
+Mac does not open it. Never replayed.
+
+Example:
+
+```json
+{"event":"phone-open-link","terminal_id":"term_0123456789abcdef0123456789abcdef","url":"https://github.com/login/device"}
 ```
 
 ### device-setup-step

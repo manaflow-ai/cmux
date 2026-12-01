@@ -17,7 +17,7 @@ extension CloudHandlers {
         let cloud = context.services.cloud
         // Signed out still answers (`signed_in: false`, no machines); only a build or a
         // policy that runs no Cloud at all refuses, since its list would be empty for no reason.
-        bind("cloudListMachines", registry, reason: { cloud.unavailableReason }) { invocation in
+        bind("cloudListMachines", registry, context, reason: { cloud.unavailableReason }) { invocation in
             try listMachines(invocation, context)
         }
     }
@@ -66,8 +66,9 @@ extension CloudHandlers {
         let machines: [[String: Any]] = context.services.machines.cloud.map { session in
             let machine = session.machine
             return ["machineId": session.machineID, "title": machine.title, "status": session.effectiveStatus.rawValue,
-                    "createdBy": machine.createdBy as Any, "createdAt": machine.createdAt?.timeIntervalSince1970 as Any, "diskAllocatedMb": machine.size?.storageMb as Any,
-                    "failure": machine.lastChangeFailure.map { ["code": $0.code, "message": $0.message] } as Any, "disk": machine.diskFacts as Any].compacted
+                    "linked": session.linkHeld(), "createdBy": machine.createdBy as Any, "createdAt": machine.createdAt?.timeIntervalSince1970 as Any, "providerRunningSince": machine.runningSince?.timeIntervalSince1970 as Any, "diskAllocatedMb": machine.size?.storageMb as Any,
+                    "failure": machine.lastChangeFailure.map { ["code": $0.code, "message": $0.message] } as Any,
+                    "pendingError": machine.pendingError.map { ["code": $0.code, "message": $0.text] } as Any, "disk": machine.diskFacts as Any].compacted
         }
         let creating: [[String: Any]] = cloud.creations.all.filter { $0.session == nil }.map { creation in
             var failed: String?

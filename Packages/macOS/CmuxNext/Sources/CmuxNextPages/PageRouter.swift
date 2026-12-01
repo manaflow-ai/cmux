@@ -59,11 +59,28 @@ public final class PageRouter {
     /// The script that delivers `envelope` to the page.
     /// One buffer: the envelope's JSON is appended in place, never built and copied.
     public nonisolated static func receiveScript(_ envelope: JSONValue) -> String {
-        var script = "window.__cmuxPageReceive && window.__cmuxPageReceive("
-        envelope.appendCompactText(to: &script)
-        script += ");"
-        return script
+        receiveScript(text: receiveText(envelope))
     }
+
+    /// The same script from the envelope's JSON text (``receiveText(_:)``).
+    public nonisolated static func receiveScript(text: String) -> String {
+        "window.__cmuxPageReceive && window.__cmuxPageReceive(\(text));"
+    }
+
+    /// `envelope` as compact JSON text: the `envelope` argument of ``receiveBody``.
+    public nonisolated static func receiveText(_ envelope: JSONValue) -> String {
+        var text = ""
+        envelope.appendCompactText(to: &text)
+        return text
+    }
+
+    /// The push body WebKit runs with `callAsyncJavaScript`, the envelope's JSON text as its
+    /// `envelope` argument: one fixed text for every push. A new script text per push
+    /// (``receiveScript(_:)``) made WebKit's web process keep each one: +8.45 MB/min at 20 pushes a
+    /// second, -0.48 MB/min with the same data as an argument (RFD 0062, renderer idle growth;
+    /// webviews/bench/webkit-push-growth.bench.ts).
+    public nonisolated static let receiveBody =
+        "window.__cmuxPageReceive && window.__cmuxPageReceive(JSON.parse(envelope));"
 
     // MARK: Page to host
 
@@ -145,14 +162,18 @@ public final class PageRouter {
     /// The page is done with forwarded swipe gesture `g` (`cmux.app.swipe.release`): stop sending it.
     public var swipeRelease: (@MainActor (Int) -> Void)?
 
-    /// The page's heartbeat (``PageNativeOp/pageHeartbeat``) with its handled-input count, whether
-    /// it holds unsaved edits and whether it now rests (beats no more until something happens in it):
-    /// the page view feeds app health. Returns whether the host takes rest beats (the page may stop
-    /// beating). Nil (tests, a view not wired) still answers the beat.
+    /// The page's heartbeat (``PageNativeOp/pageHeartbeat``) with its handled-input count, whether it holds
+    /// unsaved edits and whether it now rests (beats no more until something happens in it): the page view
+    /// feeds app health. Returns whether the host takes rest beats. Nil (a view not wired) still answers it.
     public var heartbeat: (@MainActor (_ handled: UInt64, _ edits: Bool, _ rest: Bool) -> Bool)?
+    /// The page view's answer to ``PageNativeOp/pageSight``; nil (a view not wired) answers in sight.
+    public var inSight: (@MainActor () -> Bool)?
 
     /// A popup op (`cmux.app.popup.*`, cx-6k6cg) with its params: the page view's WebPopupHost.
     public var popup: (@MainActor (String, [String: Any]) -> JSONValue)?
+
+    /// A host glass report (`cmux.app.glass`, RFD 0207), decoded: the page view's glass under the page.
+    public var hostGlass: (@MainActor ([PageHostGlassSurface]) -> Void)?
 
     /// A right-click menu (`cmux.app.contextMenu.show`) with its params: the page view's native
     /// menu, answered once it closes.
@@ -169,6 +190,15 @@ public final class PageRouter {
                 throw PageError.invalidParams("params must be an object")
             }
             return popup?(op, fields) ?? .object(["shown": .bool(false)])
+        }
+        if op == PageNativeOp.hostGlass {
+            guard !closed else { throw PageError.closed }
+            guard case .object = params, let fields = params.foundationObject as? [String: Any],
+                  let surfaces = PageHostGlassSurface.decode(fields["surfaces"], zoom: fields["zoom"]) else {
+                throw PageError.invalidParams("surfaces must be at most \(PageHostGlassSurface.maximum) boxes of a known level")
+            }
+            hostGlass?(surfaces)
+            return .object(["drawn": .number(Double(hostGlass == nil ? 0 : surfaces.count))])
         }
         if op == PageNativeOp.contextMenu {
             guard !closed else { throw PageError.closed }
