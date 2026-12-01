@@ -1,4 +1,5 @@
 import type { DesktopBridge, DesktopDiscoveredSshHost } from "@cmux-engine/contracts";
+import { sshBridge } from "../cmux/sshGateway";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
@@ -51,7 +52,7 @@ class DesktopSshDiscoveryError extends Schema.TaggedError<DesktopSshDiscoveryErr
 }
 
 function getDesktopSshDiscoveryBridge(): DesktopSshDiscoveryBridge | undefined {
-  return typeof window === "undefined" ? undefined : window.desktopBridge;
+  return sshBridge();
 }
 
 function createDesktopSshHostsStateAtom(getBridge: () => DesktopSshDiscoveryBridge | undefined) {
