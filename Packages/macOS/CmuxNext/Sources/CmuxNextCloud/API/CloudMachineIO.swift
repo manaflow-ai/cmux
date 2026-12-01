@@ -312,6 +312,9 @@ extension CloudDaemon {
         guard !sendsStackSession else { throw CloudAPIError.http(status: 501, code: code, message: nil) }
     }
 
+    /// The `timedOut` path of a machine operation whose bound ran out: the machine never answered (still starting, or stuck).
+    public static let machineNotAnswering = "cloud.machine.io.no_answer"
+
     /// An answer whose body is not read.
     struct Ignored: Decodable {}
 
@@ -335,7 +338,8 @@ extension CloudDaemon {
             // The child's own HTTP deadlines end first; this one only bounds a child that hangs.
             body = try await daemon("machine.io", args, timeout: timeout + .seconds(30))
         } catch CloudAPIError.timedOut("cloud.machine.io") {
-            throw CloudAPIError.transport("cmux did not answer; the \(op) may have run")
+            // The machine, not the network: Leo's NIGHTLY 2026-12-01 read "Check your network" on a machine stuck starting.
+            throw CloudAPIError.timedOut(Self.machineNotAnswering)
         }
         if T.self == Ignored.self, let ignored = Ignored() as? T { return ignored }
         return try CloudMachineRules().answer(body, as: T.self, context: "\(machinePath)/\(id)/\(op == "exec" ? "exec" : "fs/\(op)")")
