@@ -387,18 +387,6 @@ impl Engine {
         self.cursor.active()
     }
 
-    /// The agent's turn ended (`session/idle`): its Computer Use is no
-    /// longer active, so its cursor hides and its preview turns done; its
-    /// approvals stay for its next turn. `session` names one session, or
-    /// with `prefix` every session whose key starts with it (a terminal's
-    /// agents, `terminal:<id>:`). The sessions it ended.
-    pub fn idle(&self, session: &str, prefix: bool) -> Vec<String> {
-        if session.is_empty() {
-            return Vec::new();
-        }
-        self.cursor.end_where(|s| if prefix { s.starts_with(session) } else { s == session })
-    }
-
     pub fn sessions(&self) -> &Sessions {
         &self.sessions
     }
