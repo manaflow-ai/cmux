@@ -185,9 +185,9 @@ mod ride_along;
 mod surge;
 #[path = "inbox_topic.rs"]
 mod topics;
+use super::queue::closed_error;
 use crate::prompt_class::PromptClass;
-use std::sync::Weak;
-use std::sync::atomic::Ordering;
+use std::sync::{Weak, atomic::Ordering};
 pub(super) use topics::topic as surge_topic;
 
 /// The provenance kind of a notice.
@@ -1614,8 +1614,7 @@ impl Hub {
             if went_in {
                 inbox.refused_at = 0;
                 inbox.refusals = 0;
-                let answer =
-                    Arc::new(if closed { Err(super::queue::closing_error()) } else { result });
+                let answer = Arc::new(if closed { Err(closed_error(session)) } else { result });
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.answered = Some(answer.clone());
                 }
@@ -1635,7 +1634,7 @@ impl Hub {
                     match inbox.items.iter_mut().find(|i| i.prompt_id == id) {
                         Some(item) if !closed => item.answer = Some(waiter),
                         _ => {
-                            waiter.send_replace(Some(Err(super::queue::closing_error())));
+                            waiter.send_replace(Some(Err(closed_error(session))));
                         }
                     }
                 }
@@ -1653,7 +1652,7 @@ impl Hub {
                     match inbox.items.iter_mut().find(|i| i.prompt_id == id) {
                         Some(item) if !closed => item.answer = Some(waiter),
                         _ => {
-                            waiter.send_replace(Some(Err(super::queue::closing_error())));
+                            waiter.send_replace(Some(Err(closed_error(session))));
                         }
                     }
                 }
@@ -1727,7 +1726,7 @@ impl Hub {
             return;
         };
         let answer = Arc::new(if super::queue::closing(session) {
-            Err(super::queue::closing_error())
+            Err(closed_error(session))
         } else {
             result.clone()
         });
@@ -1842,7 +1841,7 @@ impl Hub {
         let waiting: Vec<Waiter> = carried.collect();
         let held = inbox.items.iter_mut().filter_map(|i| i.answer.take());
         for answer in waiting.into_iter().chain(held.collect::<Vec<_>>()) {
-            answer.send_replace(Some(Err(super::queue::closing_error())));
+            answer.send_replace(Some(Err(closed_error(session))));
         }
         inbox.settled.notify_waiters();
     }

@@ -888,14 +888,22 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     echo relaunched ;;
 
   shot)  # shot OUT.png (read-only)
-    out="${1:-$root/shot.png}"; ensure_device; simctl io "$udid" screenshot "$out" >/dev/null 2>&1; echo "$out" ;;
+    # A failed screenshot says why on stdout too: the lane-gh broker relay may drop stderr, and under set -e a bare
+    # failure here was an exit with no word at all (c-7ad32b0e51: `ios-live shot` printed nothing, wrote no file).
+    out="${1:-$root/shot.png}"; [[ "$out" == /* ]] || out="$HOME/$out"
+    ensure_device; mkdir -p "$(dirname "$out")"; rm -f "$out"
+    if ! err="$(simctl io "$udid" screenshot "$out" 2>&1)" || ! test -s "$out"; then
+      msg="ios-live: simctl screenshot of $device_name ($udid) wrote no $out: $(tail -n 3 <<<"$err" | tr '\n' ' ')"
+      echo "$msg"; echo "$msg" >&2; exit 1
+    fi
+    echo "$out" ;;
 
   pull-part)  # pull-part FILE OFFSET: up to 190000 bytes of FILE from OFFSET as one base64 line, then its size (read-only).
     # The lane-gh broker relay carries no stdin, so a lane VM's `rsync -e reach` pull of a shot or a test's evidence was
     # refused, and it keeps 262144 bytes of stdout: ios-live (pull_file) reads the file in parts of this size instead
     # (c-7ad32b0e51). Only those two kinds of file, under ~/ios-live.
     f="${1:?pull-part FILE OFFSET}"; off="${2:-0}"
-    case "$f" in *..*|/*) die "pull-part: $f is not under ios-live/" ;; ios-live/*/shot.png|ios-live/*/evidence.zip) ;; *) die "pull-part reads only a shot or a test's evidence.zip under ios-live/" ;; esac
+    case "$f" in *..*|/*) die "pull-part: $f is not under ios-live/" ;; ios-live/shot.png|ios-live/*/shot.png|ios-live/*/evidence.zip) ;; *) die "pull-part reads only a shot or a test's evidence.zip under ios-live/" ;; esac
     [[ "$off" =~ ^[0-9]+$ ]] || die "pull-part: OFFSET must be a number"
     f="$HOME/$f"; test -s "$f" || die "no file at $f"
     tail -c "+$((off + 1))" "$f" | head -c 190000 | base64 | tr -d '\n'; echo; wc -c <"$f" | tr -d ' ' ;;
