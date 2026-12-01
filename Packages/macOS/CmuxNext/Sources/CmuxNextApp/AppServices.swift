@@ -496,8 +496,12 @@ final class AppServices {
     private(set) lazy var accounts = AccountsService(services: self)
     /// The harness icons' drawings (user 12922) for the tab strip and sidebar.
     let harnessIconArtwork = HarnessIconArtwork()
+    /// The harness icons the last quit kept (KeptChatFaces): what the tab strip and sidebar draw, and what
+    /// the next quit keeps again. Nothing reads a live harness list now that the agent pane runs on the
+    /// engine, so an icon changes only when a later source sets it.
+    let keptHarnessIcons: HarnessIcons
     /// The drawn harness icons the tab strip and sidebar mappings take.
-    var harnessIconLookup: HarnessIconLookup { harnessIconArtwork.lookup(for: .none) }
+    var harnessIconLookup: HarnessIconLookup { harnessIconArtwork.lookup(for: keptHarnessIcons) }
     /// Links, files and services macOS hands cmux (default browser, ssh:, scripts).
     private(set) lazy var externalOpen = ExternalOpenController(services: self)
     /// The `cmux://session/<id>` question before a link opens a new agent tab.
@@ -632,6 +636,8 @@ final class AppServices {
         daemon.installRecovery()
         self.launchReveal = launchReveal
         sidebarSnapshots = SidebarSnapshotStore(file: environment.sidebarSnapshotFile)
+        // The last quit's chat tab titles and icons (KeptChatFaces), laid in before the first window.
+        keptHarnessIcons = KeptChatFacesFile.launch(beside: environment.sidebarSnapshotFile?.url).icons
         let contextMenus = BrowserContextMenuBuilder.shared
         self.contextMenus = contextMenus
         popups = BrowserPopupWindows(contextMenus: contextMenus, activeLook: activeLook)

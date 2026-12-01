@@ -158,6 +158,19 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         return url
     }
 
+    /// The socket URL without a `wsTicket` or `dpop` the page put in its query. The upgrade carries
+    /// this engine's bearer instead, so a ticket the page holds (one already used, or one an SSH
+    /// remote issued) never decides who the socket is. The engine reads the header when the query
+    /// has no ticket.
+    nonisolated static func withoutPageCredentials(_ url: URL) -> URL {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = parts.queryItems else { return url }
+        let kept = items.filter { $0.name != "wsTicket" && $0.name != "dpop" }
+        guard kept.count != items.count else { return url }
+        parts.queryItems = kept.isEmpty ? nil : kept
+        return parts.url ?? url
+    }
+
     // MARK: - WebSockets
 
     private func open(id: String, path: String?, retried: Bool = false) {
@@ -182,7 +195,8 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
     private func connect(id: String, path: String, endpoint: EngineEndpoint, bearer: String, retried: Bool) {
         // A close or uninstall while the engine started: nothing to connect.
         guard pendingOpens.remove(id) != nil, let session, webView != nil else { return }
-        guard let url = Self.engineURL(path: path, base: endpoint.wsBase) else { return fail(id: id, "path refused", close: true) }
+        guard let url = Self.engineURL(path: path, base: endpoint.wsBase).map(Self.withoutPageCredentials)
+        else { return fail(id: id, "path refused", close: true) }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         let task = session.webSocketTask(with: request)
