@@ -5,6 +5,35 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+description = "Share This Mac with the app closed: this machine's device-hub screen-share host (macOS) or its cmux-rd host setup (Linux), moved out of acpmux's share_host. Runs as `cmux share-host serve`."
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+clap = { version = "4.5", features = ["derive"] }
+cmux-config.workspace = true
+cmux-hub-host.workspace = true
+cmux-node-key.workspace = true
+cmux-process.workspace = true
+cmux-scope.workspace = true
+cmux-share-approval.workspace = true
+cmux-signed-bundle.workspace = true
+cmux-tui-platform.workspace = true
+cmux-link.workspace = true
+dirs = "6"
+futures = "0.3"
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+tokio-util = { workspace = true, features = ["codec"] }
+tracing = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+signal-hook-registry = "1.4"
 
 [lints]
 workspace = true
