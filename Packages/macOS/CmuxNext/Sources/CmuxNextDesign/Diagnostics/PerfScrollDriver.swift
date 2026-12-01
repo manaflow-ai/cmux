@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextCompat
 import CmuxNextWakeups
 
 /// `perf.drive.scroll`: a MEASUREMENT DRIVER, not a feature. It scrolls whatever is under a point of the key window
@@ -24,6 +23,8 @@ public final class PerfScrollDriver {
     private var point: NSPoint = .zero
     private var sent = 0
     private var resolved = 0
+    /// Events handed to the hit-tested view because the window could not be attached (no `_window` ivar).
+    private var hitTestDeliveries = 0
     private var phaseBegan = false
     private var error: String?
 
@@ -46,7 +47,7 @@ public final class PerfScrollDriver {
 
     private func start(pxPerSecond: Double, seconds: Double, x: Double?, y: Double?) {
         finish()
-        (sent, resolved, error) = (0, 0, nil)
+        (sent, resolved, hitTestDeliveries, error) = (0, 0, 0, nil)
         guard pxPerSecond.isFinite, abs(pxPerSecond) <= Self.maximumSpeed, seconds > 0, seconds <= Self.maximumSeconds else {
             error = "px_per_s must be within ±\(Int(Self.maximumSpeed)) and seconds within (0, \(Int(Self.maximumSeconds))]"
             return
@@ -98,16 +99,30 @@ public final class PerfScrollDriver {
         // `NSEvent(cgEvent:)` leaves `window` nil for an event that never went through the window server, whatever
         // the window fields say, so `locationInWindow` stays in screen coordinates and `sendEvent`'s hit test misses
         // the chat (fleet run 8b32ae9ce908: ~900 events per leg, 0 in the window). Attach the window the way
-        // Chromium's test event utils do (AttachWindowToCGEvent), through AppKit's own window setter when it has one.
-        if scroll.window == nil { CheckedKVC.set("window", to: window, on: scroll) }
-        guard scroll.window === window else {
+        // Chromium's test event utils do (AttachWindowToCGEvent): NSEvent has no window setter, so KVC's setter
+        // search (CheckedKVC) finds none and Chromium writes the `_window` ivar; so does this (fleet run
+        // fcecbd9398e8: 0 events attached through the `window` key).
+        if scroll.window == nil { Self.attach(window, to: scroll) }
+        if scroll.window === window {
+            resolved += 1
+            window.sendEvent(scroll)
+        } else if let content = window.contentView,
+                  let view = content.hitTest(content.superview?.convert(point, from: nil) ?? point) {
+            // No `_window` ivar on this macOS: hand the event to the view under the point, as `sendEvent` would.
+            resolved += 1
+            hitTestDeliveries += 1
+            view.scrollWheel(with: scroll)
+        } else {
             error = "the scroll event did not resolve to the target window"
-            sent += 1
-            return
         }
-        resolved += 1
-        window.sendEvent(scroll)
         sent += 1
+    }
+
+    /// Sets `event`'s `_window` ivar (an object ivar) to `window`; nothing when this macOS's NSEvent has no such ivar.
+    private static func attach(_ window: NSWindow, to event: NSEvent) {
+        guard let ivar = class_getInstanceVariable(NSEvent.self, "_window"),
+              let encoding = ivar_getTypeEncoding(ivar), encoding.pointee == CChar(UInt8(ascii: "@")) else { return }
+        object_setIvar(event, ivar, window)
     }
 
     private var report: [String: Any] {
@@ -116,6 +131,7 @@ public final class PerfScrollDriver {
             // Events NSEvent placed in the target window (hit-tested at the point); fewer than `events` means the
             // window's own hit test saw another location: the run is not trustworthy.
             "events_in_window": resolved,
+            "events_via_hit_test": hitTestDeliveries,
             "px_sent": steps.sent, "px_per_s": steps.pxPerSecond, "seconds": steps.seconds,
         ]
         if let error { report["error"] = error }
