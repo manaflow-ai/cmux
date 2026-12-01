@@ -1,0 +1,8 @@
+diff --git a/dir/child b/dir/child
+new file mode 100644
+index 0000000000000000000000000000000000000000..f3a38e78de7fff937c5089326dcfcbefec204da5
+--- /dev/null
++++ b/dir/child
+@@ -0,0 +1 @@
++staged
+\ No newline at end of file

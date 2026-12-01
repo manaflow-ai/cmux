@@ -1,0 +1,7 @@
+#!/bin/sh
+echo "$*" >> "$WT_STANDIN_LOG"
+d="$HOME/wt-made"; git clone -q --no-checkout -- "$WT_STANDIN_URL" "$d" >&2 || exit 1
+git -C "$d" fetch -q origin "$WT_STANDIN_REF" >&2 || exit 1
+git -C "$d" -c advice.detachedHead=false checkout -q --detach "$4" >&2 || exit 1
+echo "wt: made $d"
+echo "$d"

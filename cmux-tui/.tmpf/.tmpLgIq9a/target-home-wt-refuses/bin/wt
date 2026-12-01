@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "$*" >> "$WT_STANDIN_LOG"
+echo "wt: refused: $4 is not in this partial clone" >&2
+exit 1

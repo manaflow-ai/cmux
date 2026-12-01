@@ -1,0 +1,8 @@
+diff --git a/note.txt b/note.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..238ca17ee949169d49cf908c9f3253dc95df729c
+--- /dev/null
++++ b/note.txt
+@@ -0,0 +1 @@
++carried
+\ No newline at end of file
