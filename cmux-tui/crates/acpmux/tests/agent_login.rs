@@ -1,5 +1,5 @@
 //! `_acpmux/agent_login/*` (`agent_login.rs`, `server/agent_login.rs`) end to
-//! end over a connection, with stand-in `claude` and `codex` scripts that
+//! end over a connection, with stand-in `claude`, `codex`, `grok` and `cursor-agent` scripts that
 //! print what the real CLIs print and read the code or key the way they do.
 //! They check the env they got (no model-plane values, no browser) and write
 //! their sign-in where the real CLIs do.
@@ -29,6 +29,14 @@ use tokio::sync::mpsc;
 /// listener, which `$FAKE_DIR/approve` stands for here. `$FAKE_DIR/no-listener`
 /// leaves the browser out (a CLI with no listener).
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
+if [ "$1 $2 $3" = "auth status --json" ]; then
+  if [ -f "$CLAUDE_CONFIG_DIR/.credentials.json" ]; then
+    printf '{"loggedIn":true,"authMethod":"claude.ai"}\n'
+  else
+    printf '{"loggedIn":false}\n'
+  fi
+  exit 0
+fi
 [ "$1 $2 $3" = "auth login --claudeai" ] || exit 64
 for v in ANTHROPIC_API_KEY ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY DISPLAY; do
   eval "x=\${$v-}"; [ -z "$x" ] || { echo "leaked $v" >&2; exit 65; }
@@ -83,6 +91,40 @@ case "$*" in
 esac
 "#;
 
+/// `grok login --device-auth` (alias `--device-code`) as the grok CLI may print it: a link on
+/// accounts.x.ai and a code, then the sign-in in `$GROK_HOME/auth.json` once the person approved
+/// (a moment later here). Its exact words are not pinned (`parse::grok_code`).
+const FAKE_GROK: &str = r#"#!/bin/sh
+for v in XAI_API_KEY GEMINI_API_KEY GOOGLE_API_KEY OPENAI_API_KEY DISPLAY; do
+  eval "x=\${$v-}"; [ -z "$x" ] || { echo "leaked $v" >&2; exit 65; }
+done
+[ "$BROWSER" = true ] || exit 66
+[ "$CMUX_GROK_AUTH" = own ] || exit 67
+[ -d "$GROK_HOME" ] || exit 68
+case "$*" in
+  "login --device-auth"|"login --device-code")
+    # grok 1.0.77's own words on Linux.
+    printf 'To sign in, open this URL in your browser:\n  https://accounts.x.ai/oauth2/device?user_code=WDJB-MJHT\nConfirm this code in your browser:\n  WDJB-MJHT\n\033[90mOnly continue with a code you requested. Don'"'"'t share it with anyone.\033[0m\nWaiting for authorization...\n'
+    sleep 1
+    printf '{"https://auth.x.ai::fixture":{"access_token":"t","refresh_token":"r"}}' > "$GROK_HOME/auth.json"
+    echo 'Logged in.'
+    ;;
+  *) exit 64 ;;
+esac
+"#;
+
+/// Cursor writes its sign-in to the configured test home after approving the browser link.
+const FAKE_CURSOR: &str = r#"#!/bin/sh
+[ "$*" = "login" ] && [ "$NO_OPEN_BROWSER" = 1 ] || exit 64
+printf 'Open in your browser: https://cursor.com/loginDeepControl?challenge=fixture&uuid=1&mode=login\n'
+case "$(uname -s)" in
+  Darwin) store="$HOME/.cursor" ;;
+  *) store="$XDG_CONFIG_HOME/cursor" ;;
+esac
+mkdir -p "$store"
+printf '{"accessToken":"fixture"}' > "$store/auth.json"
+"#;
+
 fn dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("agent-login-it-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -105,6 +147,10 @@ fn hub(d: &Path) -> Arc<Hub> {
     let bin = d.join("bin");
     script(&bin.join("claude"), FAKE_CLAUDE);
     script(&bin.join("codex"), FAKE_CODEX);
+    script(&bin.join("grok"), FAKE_GROK);
+    script(&bin.join("cursor-agent"), FAKE_CURSOR);
+    // Gemini signs in here with a key only: its CLI never runs, it only has to be configured.
+    script(&bin.join("gemini"), "#!/bin/sh\nexit 70\n");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {
             "claude": {
@@ -115,6 +161,19 @@ fn hub(d: &Path) -> Arc<Hub> {
             "codex": {
                 "argv": [bin.join("codex"), "app-server"],
                 "env": {"CODEX_HOME": d.join("codex-home")},
+            },
+            "grok": {
+                "argv": [bin.join("grok"), "agent", "stdio"],
+                "env": {"GROK_HOME": d.join("grok-home"), "XAI_API_KEY": "xai-team-key"},
+            },
+            "cursor": {
+                "kind": "acp",
+                "argv": [bin.join("cursor-agent"), "acp"],
+                "env": {"XDG_CONFIG_HOME": d.join("cursor-user"), "HOME": d.join("cursor-home")},
+            },
+            "gemini": {
+                "argv": [bin.join("gemini"), "--experimental-acp"],
+                "env": {"GEMINI_CLI_HOME": d.join("gemini-user"), "GEMINI_API_KEY": "team-key"},
             },
         },
     }))
@@ -180,8 +239,11 @@ async fn agent_login_over_the_wire() {
     assert!(caps.contains(&json!("agent-login-v1")), "{caps:?}");
 
     // An agent this does not sign in.
-    let e = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "gemini"})).await.unwrap_err();
+    let e = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "pi"})).await.unwrap_err();
     assert_eq!(reason(&e), "unsupported_agent");
+    // OpenCode signs in with a key only: no sign-in page to start.
+    let e = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "opencode"})).await.unwrap_err();
+    assert_eq!(reason(&e), "unsupported");
 
     // Claude: the link from the OSC-8 hyperlink, and the automatic link its
     // BROWSER got; a wrong code is bad_code.
@@ -205,23 +267,26 @@ async fn agent_login_over_the_wire() {
         .unwrap_err();
     assert_eq!(reason(&e), "unknown_login");
 
-    // A new start stops the one before it.
+    // A different Settings connection cannot replace the pending approval.
     let first = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "claude"})).await.unwrap();
-    let s = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "claude"})).await.unwrap();
-    let e = c
-        .call(method::MUX_AGENT_LOGIN_FINISH, json!({"loginId": first["loginId"], "code": "x"}))
+    let (mut other, _) = C::new(hub.clone(), Origin::Local).await;
+    let e =
+        other.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "claude"})).await.unwrap_err();
+    assert_eq!(reason(&e), "busy");
+    let e = other
+        .call(method::MUX_AGENT_LOGIN_START, json!({"agent": "claude", "reuseExisting": true}))
         .await
         .unwrap_err();
-    assert_eq!(reason(&e), "unknown_login");
+    assert_eq!(reason(&e), "busy");
     // Not a cmux Cloud image yet: no own-choice file.
     let r = c
         .call(
             method::MUX_AGENT_LOGIN_FINISH,
-            json!({"loginId": s["loginId"], "code": "good-code#state"}),
+            json!({"loginId": first["loginId"], "code": "good-code#state"}),
         )
         .await
         .unwrap();
-    assert_eq!(r, json!({"signedIn": true, "restarted": false}));
+    assert_eq!(r, json!({"signedIn": true, "restarted": false, "agent": "claude"}));
     assert!(d.join("claude-home/.credentials.json").is_file());
     let home = dirs::home_dir().unwrap();
     assert!(!home.join(".config/cmux/agent-auth/claude").exists());
@@ -244,6 +309,20 @@ async fn agent_login_over_the_wire() {
         json!({})
     );
 
+    // cmux's gateway, the card's third way in: refused where the machine is no cmux Cloud image,
+    // and nothing recorded.
+    let e = c
+        .call(method::MUX_AGENT_LOGIN_START, json!({"agent": "claude@gateway"}))
+        .await
+        .unwrap_err();
+    assert_eq!(reason(&e), "no_gateway", "{e}");
+    assert!(!home.join(".config/cmux/agent-auth/claude").exists());
+    let e = c
+        .call(method::MUX_AGENT_LOGIN_START, json!({"agent": "gemini@gateway"}))
+        .await
+        .unwrap_err();
+    assert_eq!(reason(&e), "unsupported_agent", "{e}");
+
     // A cmux Cloud owner machine: the image's launcher is told to use the own sign-in.
     std::fs::create_dir_all(d.join("root/etc/cmux")).unwrap();
     std::fs::write(d.join("root/etc/cmux/agent-auth.sh"), "# image\n").unwrap();
@@ -261,7 +340,13 @@ async fn agent_login_over_the_wire() {
         .unwrap_err();
     assert_eq!(reason(&e), "unknown_session");
     let r = c.call(method::MUX_AGENT_LOGIN_FINISH, json!({"loginId": s["loginId"]})).await.unwrap();
-    assert_eq!(r, json!({"signedIn": true, "restarted": false}));
+    assert_eq!(r, json!({"signedIn": true, "restarted": false, "agent": "codex"}));
+    // The device-auth card is complete only when the CLI's own auth.json landed in the
+    // configured Codex home; a signedIn RPC result alone would miss a broken copy path.
+    let auth: Value =
+        serde_json::from_slice(&std::fs::read(d.join("codex-home/auth.json")).unwrap())
+            .expect("Codex auth.json is JSON");
+    assert_eq!(auth["tokens"]["id_token"], "t");
     // This chat uses an alternate Codex home, so its sign-in stays scoped to
     // the chat and does not change the machine-wide canonical choice.
     assert!(!home.join(".config/cmux/agent-auth/codex").exists());
@@ -286,6 +371,22 @@ async fn agent_login_over_the_wire() {
         serde_json::from_slice(&std::fs::read(d.join("claude-home/settings.json")).unwrap())
             .unwrap();
     assert_eq!(settings["env"]["ANTHROPIC_API_KEY"], "sk-ant-test-1");
+    // Write-only: the reply above never carries the key, the file is the agent user's alone, and
+    // it reaches the agent: Claude's own sign-in check finds it in the env Claude starts with.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode =
+            std::fs::metadata(d.join("claude-home/settings.json")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+    }
+    let env = std::collections::BTreeMap::from([(
+        "CLAUDE_CONFIG_DIR".to_owned(),
+        d.join("claude-home").display().to_string(),
+    )]);
+    let found = acpmux::claude_auth::find(&env);
+    assert!(found.signed_in(), "{found:?}");
+    assert!(found.sources.iter().any(|s| s.contains("ANTHROPIC_API_KEY")), "{:?}", found.sources);
     // The Claude profile also uses an alternate account home, so its API key
     // save must leave the canonical machine choice untouched.
     assert!(!home.join(".config/cmux/agent-auth/claude").exists());
@@ -307,11 +408,204 @@ async fn agent_login_over_the_wire() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Gemini (an API key into `.gemini/.env` and `settings.json`) and Grok (its device flow) over the
+/// wire, with the ways each does not sign in answered `unsupported`, and a team machine refusing.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gemini_and_grok_login_over_the_wire() {
+    let d = dir("gemini-grok");
+    let hub = hub(&d);
+    let (mut c, _) = C::new(hub.clone(), Origin::Local).await;
+
+    // Gemini: no browser start; the key is saved where Gemini CLI reads it with no shell env.
+    let e = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "gemini"})).await.unwrap_err();
+    assert_eq!(reason(&e), "unsupported", "{e}");
+    let gemini = d.join("gemini-user/.gemini");
+    std::fs::create_dir_all(&gemini).unwrap();
+    std::fs::write(gemini.join(".env"), "GOOGLE_CLOUD_PROJECT=p\nGEMINI_API_KEY=old\n").unwrap();
+    std::fs::write(gemini.join("settings.json"), r#"{"theme":"Dracula"}"#).unwrap();
+    let r = c
+        .call(method::MUX_AGENT_LOGIN_API_KEY, json!({"agent": "gemini", "key": "AIzaTest123"}))
+        .await
+        .unwrap();
+    assert_eq!(r, json!({"saved": true, "restarted": false}));
+    assert_eq!(
+        std::fs::read_to_string(gemini.join(".env")).unwrap(),
+        "GOOGLE_CLOUD_PROJECT=p\nGEMINI_API_KEY=AIzaTest123\n"
+    );
+    let settings: Value =
+        serde_json::from_slice(&std::fs::read(gemini.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(
+        settings,
+        json!({"theme": "Dracula", "security": {"auth": {"selectedType": "gemini-api-key"}}})
+    );
+    let e = c
+        .call(method::MUX_AGENT_LOGIN_API_KEY, json!({"agent": "gemini", "key": "bad key"}))
+        .await
+        .unwrap_err();
+    assert_eq!(reason(&e), "bad_code");
+
+    // Grok: the device link and code; finish waits for the CLI to save its sign-in.
+    let e = c
+        .call(method::MUX_AGENT_LOGIN_API_KEY, json!({"agent": "grok", "key": "xai-test-1"}))
+        .await
+        .unwrap_err();
+    assert_eq!(reason(&e), "unsupported", "{e}");
+    let s = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "grok"})).await.unwrap();
+    assert_eq!(s["url"], "https://accounts.x.ai/oauth2/device?user_code=WDJB-MJHT");
+    assert_eq!(s["userCode"], "WDJB-MJHT");
+    assert_eq!(s["needsCode"], false);
+    assert!(s.get("autoUrl").is_none());
+    let r = c.call(method::MUX_AGENT_LOGIN_FINISH, json!({"loginId": s["loginId"]})).await.unwrap();
+    assert_eq!(r, json!({"signedIn": true, "restarted": false, "agent": "grok"}));
+    assert!(d.join("grok-home/auth.json").is_file());
+    let state = c.call(method::MUX_CONNECTIONS, json!({})).await.unwrap();
+    assert_native_connection(&state, "grok");
+    // A new start stops the one before it.
+    let first = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "grok"})).await.unwrap();
+    let again = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "grok"})).await.unwrap();
+    let e = c
+        .call(method::MUX_AGENT_LOGIN_FINISH, json!({"loginId": first["loginId"]}))
+        .await
+        .unwrap_err();
+    assert_eq!(reason(&e), "unknown_login");
+    c.call(method::MUX_AGENT_LOGIN_CANCEL, json!({"loginId": again["loginId"]})).await.unwrap();
+
+    // A team machine: refused before anything runs.
+    std::fs::create_dir_all(d.join("root/etc/cmux")).unwrap();
+    std::fs::write(d.join("root/etc/cmux/vm-kind"), "team\n").unwrap();
+    let e = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "grok"})).await.unwrap_err();
+    assert_eq!(reason(&e), "shared_machine");
+    let e = c
+        .call(method::MUX_AGENT_LOGIN_API_KEY, json!({"agent": "gemini", "key": "AIzaTeam"}))
+        .await
+        .unwrap_err();
+    assert_eq!(reason(&e), "shared_machine");
+    assert!(!std::fs::read_to_string(gemini.join(".env")).unwrap().contains("AIzaTeam"));
+
+    // A remote WebSocket page never runs one.
+    let (mut web, _) = C::new(hub.clone(), Origin::Web).await;
+    web.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "grok"})).await.unwrap_err();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+fn assert_native_connection(state: &Value, provider: &str) {
+    let id = format!("{provider}-native-login");
+    let row = state["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .expect("native sign-in appears in connections");
+    assert_eq!(row["kind"], "native-login");
+    assert_eq!(row["provider"], provider);
+    assert_eq!(row["signed_in"], true);
+    assert_eq!(row["serves_cloud"], false);
+    assert!(row.get("endpoint_credentials").is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cursor_login_without_a_chat_uses_the_local_cli_store() {
+    let d = dir("cursor");
+    let hub = hub(&d);
+    let (mut c, _) = C::new(hub, Origin::Local).await;
+    let start = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "cursor"})).await.unwrap();
+    assert_eq!(
+        start["url"],
+        "https://cursor.com/loginDeepControl?challenge=fixture&uuid=1&mode=login"
+    );
+    assert_eq!(start["needsCode"], false);
+    assert!(start.get("userCode").is_none());
+    let finish =
+        c.call(method::MUX_AGENT_LOGIN_FINISH, json!({"loginId": start["loginId"]})).await.unwrap();
+    assert_eq!(finish, json!({"signedIn": true, "restarted": false, "agent": "cursor"}));
+    if cfg!(target_os = "macos") {
+        assert!(d.join("cursor-home/.cursor/auth.json").is_file());
+    } else {
+        assert!(d.join("cursor-user/cursor/auth.json").is_file());
+    }
+    let state = c.call(method::MUX_CONNECTIONS, json!({})).await.unwrap();
+    assert_native_connection(&state, "cursor");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_sign_in_rows_are_read_and_announced_but_not_returned_by_mutations() {
+    let d = tempfile::tempdir().unwrap();
+    let hub = hub(d.path());
+    let profiles = d.path().join("harnesses");
+    std::fs::create_dir_all(&profiles).unwrap();
+    hub.config.write().await.profile_sources.user_dir = Some(profiles.clone());
+    let (mut caller, _) = C::new(hub.clone(), Origin::Local).await;
+    let (mut watcher, _) = C::new(hub, Origin::Local).await;
+    watcher.call(method::MUX_WATCH, json!({"enabled": true})).await.unwrap();
+    let auth = d.path().join("grok-home/auth.json");
+    std::fs::create_dir(auth.parent().unwrap()).unwrap();
+    std::fs::write(&auth, "{}").unwrap();
+    let signed_out = caller.call(method::MUX_CONNECTIONS, json!({})).await.unwrap();
+    assert!(
+        signed_out["connections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["kind"] != "native-login")
+    );
+
+    std::fs::write(&auth, r#"{"https://auth.x.ai::fixture":{"refresh_token":"r"}}"#).unwrap();
+    let reply = caller
+        .call(
+            method::MUX_CONNECTIONS_ORDER_SET,
+            json!({"ids": ["grok-native-login", "codex-login", "cursor-native-login"]}),
+        )
+        .await
+        .unwrap();
+    assert!(
+        reply["connections"].as_array().unwrap().iter().all(|row| row["kind"] != "native-login")
+    );
+    let note = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let message: Value = serde_json::from_str(&watcher.rx.recv().await.unwrap()).unwrap();
+            if message["method"] == method::MUX_CONNECTIONS_CHANGED {
+                break message["params"].clone();
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_native_connection(&note, "grok");
+
+    // A person's endpoint with the same id takes precedence over the detected row.
+    use acpmux::byo_endpoint::{Endpoint, Kind, profile_text};
+    let profile = profile_text(&Endpoint {
+        cloud_enabled: None,
+        preset: None,
+        kind: Kind::OpenAi,
+        id: "grok-native-login",
+        name: "My endpoint",
+        base_url: "https://models.example.com/v1",
+        models: &["model".into()],
+        keychain_item: None,
+        cmux_helper: None,
+    });
+    std::fs::write(profiles.join("grok-native-login.toml"), profile).unwrap();
+    let state = caller.call(method::MUX_CONNECTIONS, json!({})).await.unwrap();
+    let found: Vec<_> = state["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["id"] == "grok-native-login")
+        .collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["kind"], "endpoint");
+}
+
 const AUTO_URL: &str = "https://claude.com/cai/oauth/authorize?code=true&client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=abc";
 
 /// Claude signed in with no code pasted: the approve reaches the CLI's own
 /// listener and it exits; a paste still works while that finish waits; a new
-/// start is never held up by it; a CLI that gave no automatic link still
+/// start is refused while an approval is pending; a CLI without an automatic link
 /// needs the code.
 #[cfg(unix)]
 async fn claude_with_no_code(hub: &Arc<Hub>, c: &mut C, d: &Path) {
@@ -328,7 +622,7 @@ async fn claude_with_no_code(hub: &Arc<Hub>, c: &mut C, d: &Path) {
     });
     let r = c.call(method::MUX_AGENT_LOGIN_FINISH, finish(&s["loginId"])).await.unwrap();
     approving.await.unwrap();
-    assert_eq!(r, json!({"signedIn": true, "restarted": false}));
+    assert_eq!(r, json!({"signedIn": true, "restarted": false, "agent": "claude"}));
     assert!(creds.is_file());
 
     // A paste while that wait runs: both finishes see the one sign-in.
@@ -350,16 +644,20 @@ async fn claude_with_no_code(hub: &Arc<Hub>, c: &mut C, d: &Path) {
     assert_eq!(waiting.await.unwrap().unwrap()["signedIn"], true);
     assert!(creds.is_file());
 
-    // Starting again while a finish waits for the approve: the old one stops.
+    // Reusing the signed-in account is refused during reauthentication too.
     let s = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "claude"})).await.unwrap();
     let (mut other, _) = C::new(hub.clone(), Origin::Local).await;
-    let params = finish(&s["loginId"]);
-    let waiting =
-        tokio::spawn(async move { other.call(method::MUX_AGENT_LOGIN_FINISH, params).await });
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let again = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "claude"})).await.unwrap();
-    assert!(waiting.await.unwrap().is_err());
-    c.call(method::MUX_AGENT_LOGIN_CANCEL, json!({"loginId": again["loginId"]})).await.unwrap();
+    let e = other
+        .call(method::MUX_AGENT_LOGIN_START, json!({"agent": "claude", "reuseExisting": true}))
+        .await
+        .unwrap_err();
+    assert_eq!(reason(&e), "busy");
+    c.call(method::MUX_AGENT_LOGIN_CANCEL, finish(&s["loginId"])).await.unwrap();
+    let reused = other
+        .call(method::MUX_AGENT_LOGIN_START, json!({"agent": "claude", "reuseExisting": true}))
+        .await
+        .unwrap();
+    assert_eq!(reused["signedIn"], true);
 
     // No automatic link (the CLI handed its BROWSER nothing): the code is needed.
     std::fs::write(d.join("no-listener"), "").unwrap();

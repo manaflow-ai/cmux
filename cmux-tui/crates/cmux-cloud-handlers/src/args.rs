@@ -132,7 +132,7 @@ pub fn machine_workspace(args: &Args, machine: &str) -> Checked<Option<String>> 
     required(args, "workspace", Said::with("machineWorkspaceRequired", [machine])).map(Some)
 }
 
-/// The network, rule or publication id these actions take in `--path`; `missing` names which.
+/// The publication id an action takes in `--path`; `missing` names it.
 pub fn id_argument(args: &Args, missing: &'static str) -> Checked<String> {
     required(args, "path", Said::key(missing))
 }
@@ -151,8 +151,9 @@ pub fn browser_path(args: &Args, names: &PortNames) -> Checked<String> {
 }
 
 /// One text argument the action needs, by `check`: `publicKey` (scp), `contents` (file-write),
-/// `snapshot`, `linkId` (preview-revoke), `key` (api-key-revoke), `tunnelKey` (tunnel-rotate-key).
-pub fn needed(args: &Args, check: &str) -> Checked<String> {
+/// `snapshot`, `linkId` (preview-revoke), `key` (api-key-revoke).
+/// A missing `linkId` is refused as `portFailed` with the machine and port in `names`.
+pub fn needed(args: &Args, check: &str, names: &PortNames) -> Checked<String> {
     let raw = |name: &str, missing: Said| text(args, name).map(str::to_owned).ok_or(missing);
     match check {
         // Sent as given; only a blank one refuses.
@@ -161,14 +162,13 @@ pub fn needed(args: &Args, check: &str) -> Checked<String> {
             _ => Err(Said::key("publicKeyRequired")),
         },
         "contents" => raw("contents", Said::key("fileContentsRequired")),
-        "tunnelKey" => raw("publicKey", Said::key("tunnelKeyRequired")),
         "snapshot" => match text(args, "snapshot") {
             Some(id) if !id.is_empty() => Ok(id.to_owned()),
             _ => Err(Said::key("snapshotRequired")),
         },
         "linkId" => match text(args, "linkId") {
             Some(id) if !id.is_empty() => Ok(id.to_owned()),
-            _ => Err(Said::with("portFailed", ["linkId is required"])),
+            _ => Err(names.said("portFailed", &["linkId is required"])),
         },
         "key" => required(args, "key", Said::key("apiKeyRequired")),
         _ => Err(Said::text(format!("unknown argument check {check}"))),
@@ -201,44 +201,64 @@ pub fn apply_machine_config(args: &Args, home: &str) -> Checked<Option<String>> 
     }
 }
 
-/// `cloud firewall-create --path JSON`: the rule's `source` and `destination` (objects, `{}`
-/// when absent) and its `description`.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct FirewallRule {
-    pub source: Value,
-    pub destination: Value,
-    pub description: Option<String>,
-}
-
-pub fn firewall_rule(args: &Args) -> Checked<FirewallRule> {
-    let refused = || Said::key("ruleJSONRequired");
-    let rule: Value =
-        text(args, "path").and_then(|json| serde_json::from_str(json).ok()).ok_or_else(refused)?;
-    let rule = rule.as_object().ok_or_else(refused)?;
-    // An endpoint is an object (its fields are the API model's, which the app decodes); `{}` when absent.
-    let side = |name: &str| match rule.get(name) {
-        None => Ok(Value::Object(Map::new())),
-        Some(endpoint @ Value::Object(_)) => Ok(endpoint.clone()),
-        Some(_) => Err(refused()),
-    };
-    let description = rule.get("description").and_then(Value::as_str).map(str::to_owned);
-    Ok(FirewallRule { source: side("source")?, destination: side("destination")?, description })
-}
-
 /// `cloud new-machine --size` -> (vCPUs, MiB) as the server's size ladder makes them from the
 /// memory a create sends (the smallest row with that memory), so the answer says what the machine
 /// gets. `resize-machine` sets vCPUs itself.
 pub const CREATE_SIZES: [(&str, i64, i64); 4] =
     [("large", 8, 16_384), ("medium", 4, 8_192), ("small", 2, 4_096), ("xlarge", 12, 24_576)];
 
-/// The create size named `size`: (vCPUs, MiB).
+/// The smallest machine the VM API makes: 2 vCPU (cmux-platform `VM_API_BOUNDS.cpu[0]`), 4 GiB.
+pub const SHAPE_FLOOR: (i64, i64) = (2, 4);
+/// The largest shape a client sends: vCPU, GiB. The plan's own caps (NEXT Max: 32 vCPU, 64 GiB)
+/// are the server's to answer (`cloud.size.locked` names the plan that has it).
+pub const SHAPE_CEILING: (i64, i64) = (64, 256);
+
+/// Any shape, as `VCPUxGIB` (`6x12`, `32x64`; `6X12` too): whole vCPUs and whole GiB. Leo,
+/// 2026-11-29: "a user woudl literally want an arbitarry vm at any size from 1 to 64". Below the
+/// floor is raised to it ([`size_note`] says so), never refused.
+pub fn create_shape(size: &str) -> Option<(i64, i64)> {
+    let (cpu, gib) = size.trim().split_once(['x', 'X'])?;
+    let cpu = cpu.trim().parse::<i64>().ok().filter(|cpu| (1..=SHAPE_CEILING.0).contains(cpu))?;
+    let gib = gib.trim().parse::<i64>().ok().filter(|gib| (1..=SHAPE_CEILING.1).contains(gib))?;
+    Some((cpu.max(SHAPE_FLOOR.0), gib.max(SHAPE_FLOOR.1) * 1024))
+}
+
+/// The create size named `size`: (vCPUs, MiB). A ladder name, or any shape ([`create_shape`]).
 pub fn create_size(size: &str) -> Option<(i64, i64)> {
-    CREATE_SIZES.iter().find(|(name, ..)| *name == size).map(|&(_, cpu, memory)| (cpu, memory))
+    CREATE_SIZES
+        .iter()
+        .find(|(name, ..)| *name == size)
+        .map(|&(_, cpu, memory)| (cpu, memory))
+        .or_else(|| create_shape(size))
+}
+
+/// What the create made of `size` when it is not what was asked: a shape below the VM API's
+/// floor (`1x2` is made 2 vCPU, 4 GiB). None when the machine is the shape asked.
+pub fn size_note(size: &str) -> Option<String> {
+    let (cpu, memory) = create_shape(size)?;
+    let (asked_cpu, asked_gib) = size.trim().split_once(['x', 'X'])?;
+    let (asked_cpu, asked_gib) =
+        (asked_cpu.trim().parse::<i64>().ok()?, asked_gib.trim().parse::<i64>().ok()?);
+    let gib = memory / 1024;
+    (asked_cpu != cpu || asked_gib != gib).then(|| {
+        format!(
+            "made {cpu} vCPU, {gib} GiB: the smallest Cloud machine is {} vCPU, {} GiB (asked {asked_cpu}x{asked_gib})",
+            SHAPE_FLOOR.0, SHAPE_FLOOR.1
+        )
+    })
+}
+
+/// The `--size` words a refusal lists: the ladder names, then the shape form.
+pub fn size_words() -> String {
+    let names: Vec<&str> = CREATE_SIZES.iter().map(|(name, ..)| *name).collect();
+    format!(
+        "{}, or any VCPUxGIB such as 6x12 (2 to 64 vCPU, 4 to 256 GiB; the plan sets the top)",
+        names.join(", ")
+    )
 }
 
 fn size_choices() -> Said {
-    let names: Vec<&str> = CREATE_SIZES.iter().map(|(name, ..)| *name).collect();
-    Said::with("sizeMustBeOneOf", [names.join(", ")])
+    Said::with("sizeMustBeOneOf", [size_words()])
 }
 
 /// `cloud resize-machine`'s sizes, name -> (vCPUs, MiB); Pro allows up to 24 GiB.
@@ -311,9 +331,18 @@ pub enum BootstrapKind {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NewMachine {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     pub name: Option<String>,
     pub size: Option<String>,
+    /// The vCPUs the create asks for, sent with ``memory_mb`` so the server makes exactly that
+    /// shape (cmux-platform#2729 makes any whole vCPU / GiB a plan covers).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<i64>,
     pub memory_mb: Option<i64>,
+    /// Why the machine is not the shape asked (a `1x2` made at the 2 vCPU floor).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_note: Option<String>,
     pub persistent: bool,
     pub bootstrap_path: Option<String>,
     pub bootstrap_kind: BootstrapKind,
@@ -339,6 +368,13 @@ pub fn new_machine(args: &Args, home: &str) -> Checked<NewMachine> {
         }
     }
     let mut request = NewMachine::default();
+    if let Some(provider) = args.get("provider") {
+        let provider = provider
+            .as_str()
+            .filter(|provider| matches!(*provider, "gcp" | "own-host" | "freestyle"))
+            .ok_or_else(|| Said::key("providerInvalid"))?;
+        request.provider = Some(provider.to_owned());
+    }
     if let Some(name) = trimmed(args, "name") {
         if !is_plain_name(name) {
             return Err(Said::key("machineNameInvalid"));
@@ -346,9 +382,11 @@ pub fn new_machine(args: &Args, home: &str) -> Checked<NewMachine> {
         request.name = Some(name.to_owned());
     }
     if let Some(size) = text(args, "size") {
-        let (_, memory) = create_size(size).ok_or_else(size_choices)?;
-        request.size = Some(size.to_owned());
+        let (cpu, memory) = create_size(size).ok_or_else(size_choices)?;
+        request.size = Some(size.trim().to_lowercase());
+        request.cpu = Some(cpu);
         request.memory_mb = Some(memory);
+        request.size_note = size_note(size);
     }
     request.persistent = match args.get("persistent") {
         Some(Value::Bool(on)) => *on,

@@ -9,8 +9,8 @@
 .cv-pending {
   margin: 0;
   font-family: var(--cv-font);
-  font-size: var(--cv-font-size);
-  letter-spacing: var(--cv-tracking, 0.045px);
+  font-size: var(--cv-row-font-size);
+  letter-spacing: var(--cv-tracking, 0px);
   -webkit-font-smoothing: antialiased;
 }
 .cv-pending__line {
@@ -21,7 +21,7 @@
   white-space: nowrap;
 }
 .cv-pending__body {
-  margin-inline-start: 24px;
+  margin-inline-start: var(--ds-space-fixed-5);
 }
 .cv-pending__sender-head {
   display: flex;

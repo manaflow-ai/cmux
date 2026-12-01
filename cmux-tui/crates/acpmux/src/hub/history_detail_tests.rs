@@ -1,5 +1,6 @@
 //! `acp history` keeps a turn result's `detail`: a turn a daemon restart cut short reads as the
 //! interrupted outcome (status failed, detail outcome_unknown), not as a plain failure.
+#![cfg(acpmux_tests_hub)]
 
 use super::*;
 

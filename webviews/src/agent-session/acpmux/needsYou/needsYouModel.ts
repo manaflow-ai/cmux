@@ -1,12 +1,30 @@
-import { type Translate } from "../i18n";
-import type { NeedsYouAnswer, NeedsYouItem } from "./model";
+import type { Translate } from "../i18n";
 import { messagePreview } from "../conversation/incomingMessage";
+import { promptPreview } from "../conversation/nextStepAsk";
+import type { QuestionReply } from "../question/model";
+import type { AskContext } from "./context";
+import type { NeedsYouAnswer, NeedsYouItem } from "./model";
 
 /// The Debug choice `agentPane.debug.needsYou` (data-needs-you on <html>): `pinned` (the default)
 /// draws each ask with its answers; `compact` one line per ask; `off` no badge at all. The host
 /// also writes `off` while the App Store's Needs You item is not installed
 /// (`agentPane.needsYou.enabled`, off by default): no badge, no list, and no link opens one.
 export type NeedsYouMode = "pinned" | "compact" | "off";
+
+/// Shared visibility policy for native menu descriptors.
+export function needsYouModeCapabilities(mode: NeedsYouMode): {
+  readonly answers: boolean;
+  readonly askAbout: boolean;
+  readonly goToSource: boolean;
+  readonly detail: boolean;
+} {
+  return {
+    answers: mode === "pinned",
+    askAbout: mode === "pinned",
+    goToSource: mode !== "off",
+    detail: mode === "pinned",
+  };
+}
 
 export function needsYouMode(
   root: { dataset: DOMStringMap } | undefined = globalThis.document?.documentElement,
@@ -15,11 +33,37 @@ export function needsYouMode(
   return value === "off" || value === "compact" ? value : "pinned";
 }
 
-/// The ask's line: its own text, else what its kind says (a permission asks to allow, anything
-/// else for an answer).
+/// Where the expanded row opens another chat: `right` (the default), `workspace` (jump to the tab
+/// that shows the chat, in whatever workspace or window), `newWorkspace`.
+export type NeedsYouPlace = "right" | "workspace" | "newWorkspace";
+
+export type NeedsYouActions = {
+  /// Sends a one-click answer; rejects when acpmux refused it.
+  answer(item: NeedsYouItem, answer: NeedsYouAnswer): Promise<unknown>;
+  /// Opens the chat the ask is in, at the ask.
+  goTo(item: NeedsYouItem): void;
+  /// Opens a side session about the asking chat (`_acpmux/btw`) beside it, its first prompt the
+  /// question seeded with the ask; rejects when it could not.
+  ask(item: NeedsYouItem, question: string): Promise<unknown>;
+  /// Sends an expanded question's whole answer (every item, an Other text); rejects when it was
+  /// refused or could not be sent from here (another chat's question opens that chat instead).
+  reply?(item: NeedsYouItem, sent: QuestionReply): Promise<unknown>;
+  /// The turns before the ask, for the context stage (context.ts).
+  context?(item: NeedsYouItem): AskContext;
+  /// Opens another chat's ask at `place`: on the right (the default, as Go to source), the
+  /// workspace whose tab shows it, or a new workspace (`chat.asks.open {where}`).
+  open?(item: NeedsYouItem, place: NeedsYouPlace): void;
+  /// Whether `open` can open the ask's chat: another chat on this pane's own acpmux, never the chat
+  /// on screen (its ask is already here) or another computer's.
+  opensElsewhere?(item: NeedsYouItem): boolean;
+};
+
+/// The ask's line, shared by the web list and native descriptors: its own text, else what its
+/// kind says (a permission asks to allow, anything else for an answer).
 export function askText(item: NeedsYouItem, t: Translate): string {
-  // A guest's held prompt reads as its text, as a question reads as its prompt.
-  if (item.kind === "held" && item.promptId) return messagePreview(item.ask);
+  // A guest's held prompt reads as its text, as a question reads as its prompt; an answer to an ask
+  // as the answer, not its quote of the ask (conversation/nextStepAsk.ts).
+  if (item.kind === "held" && item.promptId) return messagePreview(promptPreview(item.ask));
   if (item.kind === "held") return t("needsYou.held", { n: item.held ?? 1, peer: item.ask });
   return item.ask || t(item.kind === "approval" ? "needsYou.waitingPermission" : "needsYou.waiting");
 }
@@ -53,17 +97,16 @@ export function answerKey(item: NeedsYouItem, choice: NeedsYouAnswer): "y" | "n"
 const TYPES_HERE =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="menu"], [role="listbox"], [role="combobox"]';
 
-/// The answer button a key presses in the list: y or n answers the row that has focus, or the top
-/// row with a lettered answer when the list itself has it. None while a field has the keyboard.
-export function keyedAnswer(
-  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target"> & {
-    repeat?: boolean;
-    isComposing?: boolean;
-    keyCode?: number;
-    defaultPrevented?: boolean;
-  },
-  panel: Element,
-): HTMLButtonElement | null {
+type KeyedEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target"> & {
+  repeat?: boolean;
+  isComposing?: boolean;
+  keyCode?: number;
+  defaultPrevented?: boolean;
+};
+
+/// The answer letter a key press is in the list, and the row it was pressed in (the row element with
+/// focus, if any); none while a field has the keyboard.
+export function keyedLetter(event: KeyedEvent): { key: "y" | "n"; row: Element | null } | null {
   if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return null;
   if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
   const key = event.key.toLowerCase();
@@ -71,8 +114,22 @@ export function keyedAnswer(
   const target = event.target as Element | null;
   const element = typeof target?.closest === "function" ? target : null;
   if (element?.closest(TYPES_HERE)) return null;
-  const rows = [...panel.querySelectorAll(".acpmux-needs-you-item")];
-  const row =
-    element?.closest(".acpmux-needs-you-item") ?? rows.find((each) => each.querySelector("[data-answer-key]"));
-  return row?.querySelector<HTMLButtonElement>(`button[data-answer-key="${key}"]:not(:disabled)`) ?? null;
+  return { key, row: element?.closest(".acpmux-needs-you-item") ?? null };
 }
+
+/// A row's enabled answer button for `key`.
+export const answerButton = (row: Element, key: "y" | "n") =>
+  row.querySelector<HTMLButtonElement>(`button[data-answer-key="${key}"]:not(:disabled)`);
+
+/// The answer button a key presses in the list: y or n answers the row that has focus, or the top
+/// row with a lettered answer when the list itself has it. None while a field has the keyboard.
+export function keyedAnswer(event: KeyedEvent, panel: Element): HTMLButtonElement | null {
+  const pressed = keyedLetter(event);
+  if (!pressed) return null;
+  const rows = [...panel.querySelectorAll(".acpmux-needs-you-item")];
+  const row = pressed.row ?? rows.find((each) => each.querySelector("[data-answer-key]"));
+  return row ? answerButton(row, pressed.key) : null;
+}
+
+/// Whether an ask has a y or n answer.
+export const lettered = (item: NeedsYouItem) => item.answers.some((choice) => answerKey(item, choice) !== undefined);

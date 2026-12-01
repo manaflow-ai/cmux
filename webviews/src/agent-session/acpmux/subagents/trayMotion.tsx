@@ -1,7 +1,8 @@
 // The tray's motion (SubagentTray.tsx), on the same train as the transcript's (Leo 2026-10-26: "Like
 // why is this not animating and, like, following along with the exact same things as everything
 // else?"). The card settles in on the house settle (subagents.css `acpmux-tray-settle-in` over
-// `--cmux-motion-settle` and `--cmux-ease-settle`) and leaves on the same settle;
+// `--cmux-motion-settle` and `--cmux-ease-settle`), growing from 0 to its laid-out height so the rows
+// over the stack follow it rather than jump, and leaves on the same settle;
 // trayMotion.experiment.ts compares one other curve in the gallery.
 // - The card eases in when it appears in a chat that already showed without it (the first subagent,
 //   command or chat starting), never when a chat opens with work already running.
@@ -10,17 +11,23 @@
 //   gone, so nothing waits on the motion and the stack under it moves once, continuously (Leo,
 //   2026-11-08: "the hat auto removing/auto hiding stuff that's super done is maybe a bit jarring?").
 //   A chat switch plays nothing.
-// - Its header's words tick (`Tick`): "2 running" turns to "3 running" with the old words fading out
-//   and the new fading in, never a positional jump.
+// - Its header's words tick (`Tick`): "Read a.ts" turns to "Grep b" with the old words rolling up
+//   and out as the new roll in, both opaque, so no frame is blank and none shows both at once.
 // Reduce Motion, the host's motion switch (`data-agent-motion="off"`, a 0 ms token) and a page that
 // is away apply every change at once, and no copy is made.
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { cssTimeMs } from "../conversation/fold";
+import { Fragment, useRef, useState, type ReactNode } from "react";
+import { Sign, signed } from "../../../ui/Typography";
+import { onAnimationDone } from "../../../ui/motion/animationDone";
+import { TextRoll } from "../../../ui/motion/TextRoll";
 import { motionAllowed, sameWords } from "./trayMotionModel";
-/// Text that ticks when it changes: the old words leave up as the new ones rise in, in one cell, on
-/// the message tokens (subagents.css `.acpmux-tick`). The first text, and any change while motion
-/// may not run, just shows. The old words go on their `animationend`, or `animationcancel` when the
-/// host turns motion off midway; Reduce Motion's stylesheet cuts the exit to a frame.
+/// Text that ticks when it changes, on the one text roll every live label shares (ui/motion/TextRoll.tsx;
+/// Leo, 2026-11-25, on a subagent activity row: "the animation when it changes text ... is still quite
+/// jarring bc it doesn't fade at the top/bottom when switching"): the old words roll up and out of one
+/// cell as the new roll up into it, through the cell's faded top and bottom edges, so every frame shows
+/// a whole line's worth of words and none shows two over each other (Leo, 2026-11-11, on the hat's
+/// status: "brief moments where it just looks like a blank tear"). The first text, and any change while
+/// motion may not run, just shows; Reduce Motion crossfades. The cell's width eases from the old words'
+/// to the new ones' on the roll's clock, so what follows them glides instead of jumping.
 ///
 /// `steadyCounts`: a change in its numbers alone ("9 subagents" to "10 subagents") keeps the words in
 /// place, so the running tray's header never flickers as each subagent or command joins (Leo,
@@ -29,11 +36,9 @@ import { motionAllowed, sameWords } from "./trayMotionModel";
 /// 2026-11-07, on a new command or subagent joining the hat: "I think it could look really pretty").
 /// Its words changing still tick.
 ///
-/// `slide`: a change of words moves like a status line handing over (Leo, 2026-11-07, on the hat's
-/// line turning from thinking to a tool call to another: "That animation, I like that"): the old words
-/// slide up and out as the new slide up from below, on one baseline, and the cell's width eases from
-/// the old words' to the new ones' on the same clock, so what follows them glides instead of jumping.
-/// Without it a change fades in place.
+/// `slide`: marks a tick whose width ease carries the parts after it (`useGlide` leaves them to it;
+/// Leo, 2026-11-07, on the hat's line turning from thinking to a tool call: "That animation, I like
+/// that").
 export function Tick({
   text,
   className,
@@ -45,99 +50,29 @@ export function Tick({
   steadyCounts?: boolean;
   slide?: boolean;
 }): ReactNode {
-  // `previous` is the leaving words, `entering` whether the new ones still rise; each part settles
-  // on its own animation's end (or cancel), so the shorter exit never cuts the entrance short.
-  // `rolled` is the text whose numbers are rolling out, for a numbers-only change.
-  // `turn` counts every change; `slid` only those of the words, which key the sliding spans: a count
-  // that rolls mid-slide keeps them, so the slide plays on instead of starting over.
-  type TickState = {
-    text: string;
-    previous?: string;
-    rolled?: string;
-    entering: boolean;
-    turn: number;
-    slid: number;
-  };
-  const [state, setState] = useState<TickState>({ text, entering: false, turn: 0, slid: 0 });
+  // `rolled` is the text whose numbers are rolling out, for a numbers-only change; `turn` counts them.
+  const [counts, setCounts] = useState<{ text: string; rolled?: string; turn: number }>({ text, turn: 0 });
   const cell = useRef<HTMLSpanElement>(null);
-  // The words' drawn width before this change: the cell's width eases from it (`slide`).
-  const widthFrom = useRef<number | undefined>(undefined);
-  let shown = state;
-  if (state.text !== text && steadyCounts && sameWords(state.text, text)) {
-    // Only the numbers moved: the words keep their place (an entrance still playing plays on), and
-    // the numbers that changed roll.
-    const moves = cell.current ? motionAllowed(cell.current) : false;
-    shown = { ...state, text, rolled: moves ? state.text : undefined, turn: state.turn + 1 };
-    setState(shown);
-  } else if (state.text !== text) {
-    const moves = cell.current ? motionAllowed(cell.current) : false;
-    if (moves && slide) widthFrom.current = cell.current?.getBoundingClientRect().width;
-    shown = {
-      text,
-      previous: moves ? state.text : undefined,
-      entering: moves,
-      turn: state.turn + 1,
-      slid: state.slid + 1,
-    };
-    setState(shown);
+  let shown = counts;
+  if (counts.text !== text) {
+    const numbersOnly = steadyCounts && sameWords(counts.text, text);
+    const moves = numbersOnly && cell.current ? motionAllowed(cell.current) : false;
+    shown = { text, rolled: moves ? counts.text : undefined, turn: counts.turn + 1 };
+    setCounts(shown);
   }
   const turn = shown.turn;
-  const slid = shown.slid;
-  // The cell's width eases from the old words' to the new ones' while they slide. One animation per
-  // change on the cell alone (a short row), on the slide's own clock; it ends with the slide, a newer
-  // change replaces it, and the motion gate's 0 ms token or Reduce Motion skip it.
-  useLayoutEffect(() => {
-    const from = widthFrom.current;
-    widthFrom.current = undefined;
-    const node = cell.current;
-    if (from === undefined || !node || !slide || typeof node.animate !== "function") return undefined;
-    // The new words' own width, not their span's: both spans fill one grid cell, which the leaving
-    // words still hold wide, so a long-to-short change would read the old width. A range over the
-    // text measures the words alone; the cell's padding (none today) would add to it.
-    const incoming = node.querySelector<HTMLElement>(":scope > .acpmux-tick__in");
-    if (!incoming) return undefined;
-    const range = node.ownerDocument.createRange();
-    range.selectNodeContents(incoming);
-    const text = range.getBoundingClientRect?.().width;
-    const to = text ? Math.ceil(text) : incoming.scrollWidth;
-    if (Math.abs(to - from) < 1) return undefined;
-    const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-    const duration = cssTimeMs(style?.getPropertyValue("--acpmux-tick-slide") ?? "") ?? 180;
-    if (duration <= 0) return undefined;
-    const easing = style?.getPropertyValue("--agent-ease-out").trim() || "ease-out";
-    const width = node.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration, easing });
-    return () => width.cancel();
-  }, [turn, slide]);
-  const settled = (part: "previous" | "entering" | "rolled") => () =>
-    setState((current) =>
-      (part === "rolled" ? current.turn !== turn : current.slid !== slid)
-        ? current
-        : part === "previous"
-          ? { ...current, previous: undefined }
-          : part === "rolled"
-            ? { ...current, rolled: undefined }
-            : { ...current, entering: false },
-    );
+  const settled = () => setCounts((current) => (current.turn !== turn ? current : { ...current, rolled: undefined }));
   return (
-    <span ref={cell} className={className ? `acpmux-tick ${className}` : "acpmux-tick"} data-slide={slide || undefined}>
-      {shown.previous !== undefined && (
-        <span
-          key={`out-${slid}`}
-          className="acpmux-tick__out"
-          aria-hidden="true"
-          ref={onAnimationDone(settled("previous"))}
-        >
-          {shown.previous}
-        </span>
-      )}
-      <span
-        key={`in-${slid}`}
-        className={shown.entering ? "acpmux-tick__in" : undefined}
-        ref={shown.entering ? onAnimationDone(settled("entering")) : undefined}
-      >
-        {shown.rolled !== undefined ? rolling(shown.rolled, shown.text, settled("rolled")) : shown.text}
-      </span>
-    </span>
+    <TextRoll
+      cellRef={cell}
+      // With steady counts the words alone name the label: a count changing rolls only itself.
+      turn={steadyCounts ? text.replace(/\d+/g, "#") : text}
+      name="acpmux-tick"
+      className={className}
+      attributes={{ "data-slide": slide || undefined }}
+    >
+      {shown.rolled !== undefined ? rolling(shown.rolled, shown.text, settled) : signed(shown.text)}
+    </TextRoll>
   );
 }
 
@@ -147,9 +82,20 @@ export function Tick({
 function rolling(from: string, text: string, done: () => void): ReactNode {
   const before = from.split(/(\d+)/);
   let first = true;
-  return text.split(/(\d+)/).map((part, index) => {
+  const parts = text.split(/(\d+)/);
+  return parts.map((part, index) => {
     const old = before[index];
-    if (index % 2 === 0 || old === undefined || old === part) return part;
+    // Words; a "+" that ends them signs the number after (Typography.tsx `Sign`).
+    if (index % 2 === 0)
+      return part.endsWith("+") && index + 1 < parts.length ? (
+        <Fragment key={index}>
+          {part.slice(0, -1)}
+          <Sign />
+        </Fragment>
+      ) : (
+        part
+      );
+    if (old === undefined || old === part) return part;
     const ref = first ? onAnimationDone(done) : undefined;
     first = false;
     return (
@@ -163,21 +109,4 @@ function rolling(from: string, text: string, done: () => void): ReactNode {
       </span>
     );
   });
-}
-
-/// A ref that calls `done` when the node's own animation ends or is cancelled (React has no
-/// animationcancel prop); its listeners go with the node.
-function onAnimationDone(done: () => void) {
-  return (node: HTMLElement | null) => {
-    if (!node) return undefined;
-    const ended = (event: Event) => {
-      if (event.target === node) done();
-    };
-    node.addEventListener("animationend", ended);
-    node.addEventListener("animationcancel", ended);
-    return () => {
-      node.removeEventListener("animationend", ended);
-      node.removeEventListener("animationcancel", ended);
-    };
-  };
 }

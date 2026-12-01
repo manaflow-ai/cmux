@@ -47,6 +47,8 @@
 #                                            R2_ENDPOINT and the R2 AWS_* credentials
 # Env: CMUX_TUI_PIN_BASE (default https://files.cmux.com/cmux-tui).
 set -euo pipefail
+# A stalled git transfer (under 1 KB/s for 120 s) ends instead of holding the nightly (run 44232805509).
+export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1}" GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-120}"
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
@@ -164,7 +166,7 @@ write_markers() {
   if [[ -n "$tip_branch" ]]; then
     local depth=()
     [[ "$(git -C "$repo_root" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth="$((window + 1))")
-    if git -C "$repo_root" fetch -q --no-tags ${depth[@]+"${depth[@]}"} origin "refs/heads/$tip_branch" 2>/dev/null; then
+    if git -C "$repo_root" fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} origin "refs/heads/$tip_branch" 2>/dev/null; then
       tip="$(git -C "$repo_root" rev-parse FETCH_HEAD)"
     else
       echo "warning: could not fetch $tip_branch; marking from this run's commit only" >&2

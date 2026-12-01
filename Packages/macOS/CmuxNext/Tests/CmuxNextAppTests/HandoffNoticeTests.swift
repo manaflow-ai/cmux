@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextCloud
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -38,7 +39,7 @@ struct HandoffNoticeTests {
     }
 
     private func defaults() throws -> UserDefaults {
-        try #require(UserDefaults(suiteName: "HandoffNoticeTests.\(UUID().uuidString)"))
+        try #require(UserDefaults(testSuiteName: "HandoffNoticeTests.\(UUID().uuidString)"))
     }
 
     private func follower(_ store: Store, defaults: UserDefaults) -> (SandboxRunFollower, SandboxRunNoticeTests.Ends) {
@@ -226,6 +227,31 @@ struct HandoffNoticeTests {
         #expect(saved().contains(other), "another account's list took its incognito hand-off's flag away")
         #expect(relaunched.following.filter { $0.incognito == true }.map(\.id).sorted() == [listed, followed])
         notices.stop()
+    }
+
+    /// cloud-api-spawn-churn: every wait is one `cmux cloud api` child. 30 saved hand-offs whose store answers each
+    /// wait at once (no long-poll) get one follower-wide floor, not 30: over an idle window the follower starts at most
+    /// one wait per spacing in all (per-task spacing started all 30 at once, then 30 more every 2 s).
+    @Test func thirtySavedHandoffsAnsweredAtOnceShareOneWaitFloor() async throws {
+        let store = Store()
+        let ids = (0..<30).map { "ho_" + String(format: "%020x", $0) }
+        for id in ids { await store.script(id, [Self.handoff("running", version: 1, id: id)]) }
+        let spacing = Duration.milliseconds(100), window = Duration.seconds(1)
+        let follower = SandboxRunFollower(source: .handoffs(wait: { id, after in try await store.wait(id, after: after) }),
+                                          defaults: try defaults(), pollSpacing: spacing)
+        follower.account("u1")
+        for id in ids { follower.watch(record(id)) }
+        #expect(ids.allSatisfy { follower.isPolling($0) })
+        let clock = ContinuousClock(), began = clock.now
+        // wakeup-allow: the test's idle window, one fixed span
+        try await clock.sleep(for: window)
+        let calls = await store.afters.count, elapsed = clock.now - began
+        follower.stop()
+        // One at the start, then one per spacing; the window's own overrun (a slow runner) counted too.
+        let bound = Int((elapsed / spacing).rounded(.up)) + 1
+        #expect(calls >= 1)
+        #expect(calls <= bound, "\(calls) waits in \(elapsed), at most \(bound) at one per \(spacing)")
+        #expect(SandboxRunFollower.pollSpacing == .seconds(2))
     }
 
     @Test func onlyStoreIDsReachThePath() {

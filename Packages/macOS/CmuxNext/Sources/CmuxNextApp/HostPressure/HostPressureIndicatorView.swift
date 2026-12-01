@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextHostPressure
+import CmuxNextHostPressureTunables
 
 /// The window's host pressure indicator in the top row, after the toolbar band
 /// and the incognito badge (`WindowRootView.hostPressureIndicator`; never the
@@ -165,9 +165,10 @@ final class HostPressureIndicatorView: NSView {
         // task-owner: `levels` (cancelled when it stops sampling and in deinit); event-driven (Observation)
         let store = store
         levels.add(Task { [weak self] in
-            for await (level, verdict, style, bannerOn, spell) in ObservationStream({
+            // The gauges' look only redraws the popover (`show` passes it to `update`).
+            for await (level, verdict, style, bannerOn, spell, _) in ObservationStream({
                 (service.level, service.verdict, HostPressureTunables.style.value(in: store),
-                 HostPressureTunables.banner.value(in: store), service.criticalSpell)
+                 HostPressureTunables.banner.value(in: store), service.criticalSpell, HostPressureTunables.gauges.value(in: store))
             }) {
                 // A value queued before leave() cancelled this shows nothing.
                 guard !Task.isCancelled, let self else { return }
@@ -202,7 +203,7 @@ final class HostPressureIndicatorView: NSView {
             // The popover opens only above normal, so it is made (lazily) and shown only then.
             if wasLevel != .normal { popover.close() }
         } else {
-            popover.content.update(level: level, verdict: verdict, canStop: service?.isForced == false)
+            popover.content.update(level: level, verdict: verdict, canStop: service?.isForced == false, gauges: HostPressureTunables.gauges.value(in: store))
         }
         if wasHidden != isHidden || oldWidth != width {
             // The root lays the top row out: without this its layoutSubtreeIfNeeded keeps the old frame
@@ -261,7 +262,7 @@ final class HostPressureIndicatorView: NSView {
 
     func openPopover() {
         guard level != .normal else { return }
-        popover.content.update(level: level, verdict: service?.verdict, canStop: service?.isForced == false)
+        popover.content.update(level: level, verdict: service?.verdict, canStop: service?.isForced == false, gauges: HostPressureTunables.gauges.value(in: store))
         popover.show(relativeTo: button)
     }
 
@@ -279,23 +280,16 @@ final class HostPressureIndicatorView: NSView {
             popover?.close()
             _ = self?.services.registry.perform("agentActivity.open")
         }
-        popover.content.onStop = { [weak self] session in self?.confirmStop(session) }
+        popover.content.onStop = { [weak self] session in self?.stop(session) }
         return popover
     }
 
-    /// Asks first; the stop keeps the session (a new message resumes it).
-    private func confirmStop(_ session: HostBudgetSession) {
-        guard let window else { return }
-        let spec = CmuxDialogSpec(title: HostPressureStrings.stopTitle(session.name), lines: [HostPressureStrings.stopBody],
-                                  buttons: [.cancel(),
-                                            CmuxDialogButton(id: "stop", title: HostPressureStrings.stop, role: .default)],
-                                  identifier: "cmux.dialog.hostPressure.stop")
+    /// Stops at once, no question: the session stays and a new message resumes it (Lawrence 2026-11-09, fewer dialogs).
+    private func stop(_ session: HostBudgetSession) {
         popover.close()
-        CmuxDialogCenter.shared.present(spec, in: .window(window)) { [weak self] answer in
-            guard answer.button == "stop", let service = self?.service else { return }
-            // task-owner: one stop request; it ends when acpmux answers (5 s deadline)
-            Task { _ = await service.stopSession(session) }
-        }
+        guard let service else { return }
+        // task-owner: one stop request; it ends when acpmux answers (5 s deadline)
+        Task { _ = await service.stopSession(session) }
     }
 
     /// Cancels every observation on whatever thread it runs; the subscription and the banner end

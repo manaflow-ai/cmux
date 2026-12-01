@@ -38,6 +38,13 @@ pub struct Command {
     /// (descriptor, the number the child gets it at).
     #[cfg(unix)]
     pub(crate) inherit: Vec<(OwnedFd, RawFd)>,
+    /// Windows process creation flags ([`Command::creation_flags`]).
+    #[cfg(windows)]
+    pub(crate) creation_flags: u32,
+    /// Windows: the next spawn's job ends the tree when its handle closes
+    /// ([`Command::spawn_owned`], `crate::job::Job::owned`).
+    #[cfg(windows)]
+    pub(crate) owned: bool,
 }
 
 impl Command {
@@ -60,6 +67,10 @@ impl Command {
             disclaim_responsibility: false,
             #[cfg(unix)]
             inherit: Vec::new(),
+            #[cfg(windows)]
+            creation_flags: 0,
+            #[cfg(windows)]
+            owned: false,
         }
     }
 
@@ -136,9 +147,9 @@ impl Command {
     /// [`Command::stderr`] set them). With [`Command::new_session`] and a
     /// terminal path (a PTY slave), that terminal becomes the child's
     /// controlling terminal: a session leader with none acquires the first
-    /// terminal it opens (macOS and Linux). The shell spawn of a PTY uses it,
-    /// as `cmux-mux2`'s `spawn_pty` does (`posix_spawn_file_actions_addopen`
-    /// on 0, then `adddup2` 0 to 1 and 2 on macOS). A failed open is the
+    /// terminal it opens (macOS and Linux). The shell spawn of a PTY uses it
+    /// (`posix_spawn_file_actions_addopen` on 0, then `adddup2` 0 to 1 and 2
+    /// on macOS). A failed open is the
     /// spawn's error. Replaces an earlier [`Command::stdin`].
     pub fn open_stdin_path(&mut self, path: impl AsRef<Path>) -> &mut Self {
         self.stdin_path = Some(path.as_ref().to_owned());
@@ -183,6 +194,14 @@ impl Command {
         self
     }
 
+    /// Windows: the process creation flags (`CREATE_NO_WINDOW`, ...), as
+    /// `std::os::windows::process::CommandExt::creation_flags`.
+    #[cfg(windows)]
+    pub fn creation_flags(&mut self, flags: u32) -> &mut Self {
+        self.creation_flags = flags;
+        self
+    }
+
     /// Give the child a copy of `fd` at descriptor number `at` (3 or more:
     /// 0-2 are [`Command::stdin`], [`Command::stdout`], [`Command::stderr`]).
     /// The only way a descriptor other than 0-2 reaches the child.
@@ -206,15 +225,33 @@ impl Command {
     /// Start the child. Returns once it runs its program (an exec failure is
     /// this call's error). The streams and descriptors given are used up, as
     /// std does with a `Stdio` it owns.
+    ///
+    /// The child leads a process group of its own unless it was put in
+    /// another ([`Command::process_group`] with a pgid) or this process has
+    /// a controlling terminal (a command run from a shell: its children stay
+    /// in the terminal's foreground group, so Ctrl-C reaches them as it
+    /// reaches this process). A daemon has none, so its children lead their
+    /// groups. [`Command::new_session`] makes it a leader too. A leader's
+    /// drop ends what it started with it ([`Child`]).
     pub fn spawn(&mut self) -> io::Result<Child> {
+        let asked = self.process_group;
+        let leads_group = match asked {
+            _ if self.new_session => true,
+            Some(pgid) => pgid == 0,
+            None if cfg!(unix) && !has_controlling_terminal() => {
+                self.process_group = Some(0);
+                true
+            }
+            None => false,
+        };
         #[cfg(target_vendor = "apple")]
-        {
-            crate::spawn_apple::spawn(self)
-        }
+        let spawned = crate::spawn_apple::spawn(self);
         #[cfg(not(target_vendor = "apple"))]
-        {
-            self.spawn_std()
-        }
+        let spawned = self.spawn_std(leads_group);
+        self.process_group = asked;
+        let mut child = spawned?;
+        child.set_leads_group(leads_group);
+        Ok(child)
     }
 
     /// Run the child to its end with stdin null and stdout and stderr
@@ -239,8 +276,12 @@ impl Command {
 
     /// The std path (Linux, Windows): the kernel makes every descriptor this
     /// process opens close-on-exec atomically, so nothing leaks.
+    ///
+    /// On Windows a child that leads its group (`contain`) starts suspended and
+    /// runs once it is in a job of its own (`crate::job`), so ending it ends
+    /// what it started.
     #[cfg(not(target_vendor = "apple"))]
-    fn spawn_std(&mut self) -> io::Result<Child> {
+    fn spawn_std(&mut self, contain: bool) -> io::Result<Child> {
         let mut command = std::process::Command::new(&self.program);
         command.args(&self.args);
         if self.env_clear {
@@ -264,6 +305,24 @@ impl Command {
         if let Some(stdio) = self.stderr.take() {
             command.stderr(stdio.into_std());
         }
+        #[cfg(windows)]
+        let contain = contain || self.owned;
+        #[cfg(windows)]
+        let resume = contain && self.creation_flags & crate::job::CREATE_SUSPENDED == 0;
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let flags = if contain {
+                self.creation_flags | crate::job::CREATE_SUSPENDED
+            } else {
+                self.creation_flags
+            };
+            if flags != 0 {
+                command.creation_flags(flags);
+            }
+        }
+        #[cfg(unix)]
+        let _ = contain;
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -336,9 +395,62 @@ impl Command {
                 }
             }
         }
+        #[cfg(unix)]
         let child = command.spawn()?;
         #[cfg(unix)]
         self.inherit.clear();
-        Ok(Child::from_std(child))
+        #[cfg(unix)]
+        return Ok(Child::from_std(child));
+        #[cfg(windows)]
+        {
+            let mut child = command.spawn()?;
+            if !contain {
+                return Ok(Child::from_std(child));
+            }
+            // An owned child without its job would not die with this process:
+            // refuse it. A group leader's job the system refuses (none should
+            // since Windows 8, which nests jobs) leaves it as before: ended alone.
+            let job = if self.owned {
+                match crate::job::Job::owned(&child) {
+                    Ok(job) => Some(job),
+                    Err(error) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(error);
+                    }
+                }
+            } else {
+                crate::job::Job::contain(&child).ok()
+            };
+            if resume && let Err(error) = crate::job::resume(child.id()) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+            let mut child = Child::from_std(child);
+            child.set_job(job);
+            Ok(child)
+        }
+    }
+}
+
+/// This process has a controlling terminal (`/dev/tty` opens).
+pub(crate) fn has_controlling_terminal() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: a constant path; the descriptor is closed at once.
+        let fd = unsafe {
+            libc::open(c"/dev/tty".as_ptr(), libc::O_RDONLY | libc::O_NOCTTY | libc::O_CLOEXEC)
+        };
+        if fd < 0 {
+            return false;
+        }
+        // SAFETY: the descriptor just opened.
+        unsafe { libc::close(fd) };
+        true
+    }
+    #[cfg(not(unix))]
+    {
+        true
     }
 }

@@ -42,6 +42,29 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
+    // ACPMUX_BUILD_OVERRIDE: a fixed build id for builds that never ship, as
+    // cmux-build-identity's CMUX_TUI_BUILD_COMMIT is. The PR compile check
+    // (cmux-next-fast-gates.yml) and the clippy seed it reads
+    // (cmux-tui-clippy-seed.yml) set it: with git's stamp this script reran on
+    // every commit, so every PR rechecked acpmux (~4.5 min, 9 GiB at -j1)
+    // and its dependents over a seed where they were fresh (job 141746468213:
+    // a change to two leaf crates spent 10.5 min on acpmux). No git call and
+    // no git path is tracked then; the commit time is 0 (unknown).
+    println!("cargo:rerun-if-env-changed=ACPMUX_BUILD_OVERRIDE");
+    match std::env::var("ACPMUX_BUILD_OVERRIDE") {
+        Ok(build) if !build.is_empty() => {
+            if build.bytes().any(|b| b.is_ascii_control()) {
+                panic!("acpmux build: ACPMUX_BUILD_OVERRIDE contains a control character");
+            }
+            println!("cargo:rustc-env=ACPMUX_BUILD={build}");
+            println!("cargo:rustc-env=ACPMUX_COMMIT_TIME=0");
+            return;
+        }
+        Err(std::env::VarError::NotUnicode(raw)) => {
+            panic!("acpmux build: ACPMUX_BUILD_OVERRIDE={raw:?} is not valid Unicode")
+        }
+        _ => {}
+    }
     // Git counts only when it tracks this crate, so an archive unpacked inside
     // some other repository does not take that repository's commit.
     let git_hash = git(&["ls-files", "--error-unmatch", "--", "Cargo.toml"])
@@ -98,6 +121,22 @@ fn main() {
             .unwrap_or_default(),
     };
     println!("cargo:rustc-env=ACPMUX_BUILD={hash}{dirty_tag} {date}");
+    // The commit's committer time (Unix seconds), which a host's install
+    // script compares so a push never replaces a binary of a newer commit
+    // with one of an older one (acpmux `cli/hosts.rs`, `DOWNGRADE_CHECK`):
+    // git's, else SOURCE_DATE_EPOCH (reproducible builds pin it to the
+    // commit), else 0 (unknown). A dirty build keeps its commit's time.
+    let commit_time = git_hash
+        .as_ref()
+        .and_then(|_| git(&["log", "-1", "--format=%ct", "HEAD"]))
+        .and_then(|t| t.parse::<u64>().ok())
+        .or_else(|| {
+            std::env::var("SOURCE_DATE_EPOCH")
+                .ok()
+                .and_then(|raw| source_date_epoch::parse(&raw).ok())
+        })
+        .unwrap_or(0);
+    println!("cargo:rustc-env=ACPMUX_COMMIT_TIME={commit_time}");
     // The commit: HEAD, the branch ref it names, packed-refs, and logs/HEAD
     // (every commit, amend, reset, rebase and checkout appends to it, also
     // when the branch ref is packed and no loose ref file exists yet). Not
