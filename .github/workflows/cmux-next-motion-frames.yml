@@ -28,6 +28,15 @@ on:
           The cmux-bot App's key: the dispatch runs on that App's token, whose REST budget is its own, not the
           repository's GITHUB_TOKEN budget every workflow shares (cmux#63849: four 403s in 15 minutes on it)
         required: false
+      CI_READ_POOL_TOKEN_1:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_READ_POOL_TOKEN_2:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_READ_POOL_TOKEN_3:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
 
 permissions: {}
 

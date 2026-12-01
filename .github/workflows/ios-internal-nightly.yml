@@ -829,6 +829,9 @@ jobs:
       ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
       GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
+      CI_READ_POOL_TOKEN_1: ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+      CI_READ_POOL_TOKEN_2: ${{ secrets.CI_READ_POOL_TOKEN_2 }}
+      CI_READ_POOL_TOKEN_3: ${{ secrets.CI_READ_POOL_TOKEN_3 }}
 
   # The receipt ios-internal-submit.yml refuses to submit without: written only
   # when the gate judged this run's commit and IPA with no blocker.

@@ -102,6 +102,10 @@ jobs:
       attest_packages: true
       # The Cloudflare Worker is deployed separately and is not shipped in
       # these native packages. Keep its tests in its own verification lane.
+    secrets:
+      CI_READ_POOL_TOKEN_1: ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+      CI_READ_POOL_TOKEN_2: ${{ secrets.CI_READ_POOL_TOKEN_2 }}
+      CI_READ_POOL_TOKEN_3: ${{ secrets.CI_READ_POOL_TOKEN_3 }}
 
   dispatch-publishers:
     name: dispatch verified artifacts to registries

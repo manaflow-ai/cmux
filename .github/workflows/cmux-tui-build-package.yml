@@ -187,6 +187,15 @@ on:
       CI_CACHE_R2_ACCESS_KEY_ID: { required: false }
       CI_CACHE_R2_SECRET_ACCESS_KEY: { required: false }
       CI_CACHE_R2_ACCOUNT_ID: { required: false }
+      CI_READ_POOL_TOKEN_1:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_READ_POOL_TOKEN_2:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_READ_POOL_TOKEN_3:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
     outputs:
       # cmux-tui-artifacts.yml publishes the Windows daemon in its own pass
       # only when this is true: an optional (windows_optional) Windows build

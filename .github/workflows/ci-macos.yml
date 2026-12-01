@@ -137,6 +137,15 @@ on:
       # No CMUX_CEF_R2_* key: compile admission runs on owned Macs and reads
       # the Chromium engine without one (its "Decide whether admission embeds
       # the Chromium engine" step; tests/test_ci_fork_runner_routing.py).
+      CI_READ_POOL_TOKEN_1:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_READ_POOL_TOKEN_2:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_READ_POOL_TOKEN_3:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
 
 permissions:
   contents: read

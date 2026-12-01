@@ -139,6 +139,15 @@ on:
       CF_R2_ACCESS_KEY_ID: { required: false }
       CF_R2_SECRET_ACCESS_KEY: { required: false }
       CF_R2_ACCOUNT_ID: { required: false }
+      CI_READ_POOL_TOKEN_1:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_READ_POOL_TOKEN_2:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_READ_POOL_TOKEN_3:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
     outputs:
       candidate:
         description: The kept image's record (channel-dev.json, one line of JSON); empty unless every gate passed

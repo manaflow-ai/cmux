@@ -52,6 +52,15 @@ on:
         required: false
       CMUX_FFI_RELEASE_APP_KEY:
         required: false
+      CI_READ_POOL_TOKEN_1:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_READ_POOL_TOKEN_2:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_READ_POOL_TOKEN_3:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
   # Kept for the manual workflow_dispatch below (a republish by hand): GitHub
   # registers a workflow off the default branch only once an event runs it, and
   # `gh workflow run` answers 404 for one it never registered (run 46195253810).

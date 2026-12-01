@@ -99,6 +99,10 @@ jobs:
       # exists. Windows remains on the Node rollback lane during cutover.
       include_windows: false
       attest_packages: true
+    secrets:
+      CI_READ_POOL_TOKEN_1: ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+      CI_READ_POOL_TOKEN_2: ${{ secrets.CI_READ_POOL_TOKEN_2 }}
+      CI_READ_POOL_TOKEN_3: ${{ secrets.CI_READ_POOL_TOKEN_3 }}
 
   publish:
     needs:
