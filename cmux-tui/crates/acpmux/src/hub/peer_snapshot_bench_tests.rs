@@ -230,21 +230,15 @@ fn peer_snapshot_bench() {
     println!("BENCH {out}");
 }
 
-/// What `Hub::peer_rows` (`warm.rs`) does for a round, as of 6e60bc03: every row a plan may read,
-/// parsed whole. Keep it in step with `Hub::peer_rows`; answers how many rows it gave.
+/// What a warm round's row step (`Hub::peer_rows_into`, `warm.rs`) does; answers how many rows
+/// it gave. The buffer is the round's, reused as the round reuses it.
 fn rows_step(hub: &Hub, peer: &str) -> usize {
-    let rows = hub.remote_sessions.read();
-    let now = now_ms();
-    let out: Vec<Value> = rows
-        .of_peer(peer)
-        .map(|(_, r)| &r.summary)
-        .filter(|s| {
-            !matches!(s.status(), Some("closed" | "unreachable"))
-                && !s.stale()
-                && s.created_at().is_some()
-                && s.updated_ms().saturating_add(86_400_000) >= now
-        })
-        .map(PeerRow::value)
-        .collect();
-    out.len()
+    thread_local! {
+        static ROWS: std::cell::RefCell<Vec<crate::hub::peer_snapshot::warm::WarmRow>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    ROWS.with_borrow_mut(|rows| {
+        hub.peer_rows_into(peer, rows);
+        rows.len()
+    })
 }
