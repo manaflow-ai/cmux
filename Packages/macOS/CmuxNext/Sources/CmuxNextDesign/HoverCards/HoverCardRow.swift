@@ -250,7 +250,7 @@ private extension Array where Element == String {
 @MainActor
 public final class HoverCardAccessoryView: NSView {
     public static let maxBars = 12
-    private static let dotSize: CGFloat = 8
+    public static let dotSize: CGFloat = 8
     private static let ringSize: CGFloat = 13
     private static let ringWidth: CGFloat = 2
     private static let barWidth: CGFloat = 2
@@ -398,6 +398,8 @@ public final class HoverCardGalleryHost: NSView, ThemeResponsive {
         self.body = body
         let radius = cornerRadius ?? HoverCardPanel.cornerRadius
         let glass = Glass.makeOverlayPanel(cornerRadius: radius, interactive: false, cardFill: false)
+        // The shared hover surface the real card draws (``HoverSurfaceLook``).
+        HoverSurfaceLook.current.apply(to: glass)
         body.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(body)
         NSLayoutConstraint.activate([

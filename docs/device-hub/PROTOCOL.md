@@ -76,6 +76,34 @@ host-signed allow lists are later work.
   `updatedAt`, audit `ts`) are Unix milliseconds. JWT/ticket claims and
   `X-Device-Ts` are Unix seconds.
 
+## One record per machine
+
+Each cmux build keeps its own identity (the Keychain service `<bundle id>.device-hub`), so one Mac
+running NIGHTLY and DEV is two device records, and a renewal (`device_removed`,
+`device_key_mismatch`) makes a third. Leo, 2026-11-16, on Settings > Screen Sharing listing each
+Mac twice: "this needs to quiet down ... stop writing so much". So registration may name the
+machine and the install:
+
+- `machineKey`: lowercase hex SHA-256 (64 characters) of `"cmux-device-hub machine v1\n"` and the
+  Mac's IOPlatformUUID, uppercased (`CmuxNextDevices/DeviceIdentity+MachineKey.swift`). Every build on the Mac
+  sends the same key; the hardware id never leaves the Mac.
+- `appId`: the install whose identity this is (the bundle id), 1-200 characters.
+
+The hub stores `machineId` = lowercase hex SHA-256 of
+`"cmux-device-hub machine v1\n<userId>\n<machineKey>"`, so one Mac signed in to two accounts has two
+unrelated ids and no listing links accounts. A device lists `machineId` and `appId` (null when it
+never sent them). A registration without them (an older build) keeps what a newer one recorded.
+
+When a record registers with both on a full account session (never a host or machine session), the hub removes that install's other records on the machine
+(same `machineId`, `appId` and platform) that are offline: an install holds one identity at a
+time, so those are a renewal's leftovers and are never used again. The removal is `DELETE
+/v1/devices/:id` (sessions end with `device_removed:*`, permissions naming it go, audit
+`device_removed` with detail `<id> <name> (replaced by <new id>)`). A record still online is kept
+until a later registration finds it offline. The machine's other installs' records (NIGHTLY beside
+DEV) are never removed: each build still uses its own, and removing it would make that build renew
+and remove the other's in turn. Apps show the records of one `machineId` as one device
+(`cmux-cloud-config` `device_list`: machine id first, the folded name for records without one).
+
 ## Records (User DO SQLite)
 
 ```
@@ -84,7 +112,7 @@ devices(id TEXT PK, name, platform 'macos'|'ios'|'linux'|'windows', signing_key,
         name_pinned INT 0/1, owner_kind, owner_id,
         mac_screen_chosen INT 0/1,              -- 1 once the switch was set on purpose
         screen_share JSON NULL,                 -- the host's own cmux.screen-share.status/1
-        machine NULL)                           -- never listed
+        machine_id NULL, app_id NULL, machine NULL, kind NULL)
 permissions(host_id, viewer_id, scope 'none'|'ask'|'view'|'full', updated_at,
         owner_kind, owner_id,
         PRIMARY KEY(host_id, viewer_id))         -- default when absent: 'full' (own devices)
@@ -114,11 +142,25 @@ digest, expires_at)` table (digest = ts and low-S signature) for the 120 s
 replay cache.
 
 JSON shapes: a device is `{id, name, platform, signingKey, agreementKey,
-createdAt, lastSeenAt, macScreenShared, online}`; an ICE server is
+createdAt, lastSeenAt, macScreenShared, machineId, appId, kind, online}`; an ICE server is
 `{urls:[…], username?, credential?}`; an audit entry is `{id, ts, event,
 viewerId, hostId, deviceId, viewerName, hostName, deviceName, scope, sessionId,
 detail, durationS}` (`detail` carries the
 end reason, the decision, or `old->new` for a permission change).
+
+### Device kind
+
+`kind` says what the device is, so the apps draw its icon: one of the wire
+names of `cmux-tui/crates/cmux-device-kind` (`macbook`, `mac-mini`, `imac`,
+`mac-studio`, `mac-pro`, `linux-desktop`, `linux-server`, `cloud`, `iphone`,
+`ipad`, `generic`). A Mac sends what its cmux-tui daemon reads of its hardware
+model; an iPhone or iPad sends its own. The hub keeps any lowercase
+`word(-word)*` name of at most 32 characters, so a newer app's kind needs no hub
+change; any other string is no kind (the registration still succeeds), and a
+`kind` that is not a string is 400 `bad_request`. A registration without a kind
+keeps the stored one, so nothing clears a kind once set. An app that does not
+know a kind, and every device with no kind (an older app, a row from before the
+column), draws the icon it drew before.
 
 ## HTTP API (all JSON)
 
@@ -128,7 +170,7 @@ end reason, the decision, or `old->new` for a permission change).
 | `POST /v1/auth/stack` | `{token}` | `{session, userId, expiresAt}` | Verifies the Stack Auth token (JWKS). The session carries the Stack token sealed (AES-GCM, key derived from the session key) for the cmux relay check, and ends no later than that token (at most 1 h). A session from before this (no sealed token) still works but never gets the cmux relay; one whose token does not open is refused with 401 `unauthorized`. |
 | `POST /v1/auth/machine` | `{credential, deviceId}` | `{session, userId, scope, ownerKind, machineId, teamId, expiresAt}` | A joined machine's sign-in (Identity, Machine sign-in): cmux-platform names the person; the `machine` session sets up and serves only `deviceId`. 401 when cmux-platform does not accept the credential or it expired, 403 `machine_no_person` or `account_not_on_hub`, 503 `machine_auth_unavailable`. |
 | `GET /v1/me` | | `{userId, plan: 'free'\|'paid', device}` | `plan` is `paid` when cmux billing says the cmux relay is included (see Plans); `free` otherwise, including when the lookup fails. Needs a registered device. |
-| `POST /v1/devices` | `{id, name, platform, signingKey, agreementKey, machine?, shareByJoin?}` | `{device}` | Registers or updates this device. `shareByJoin: true` from a `machine` session (a machine the person joined, registering from its own sign-in) turns a Mac or Linux host's sharing on, unless the switch was ever set on purpose (`mac_screen_chosen`): joining is the consent, and a person's explicit off always wins, for every later join or update. From any other session it changes nothing. Signed by `signingKey`. The first registration sets `name`; once `PATCH` renamed the device, registration keeps that name. `machine` (64 lowercase hex digits, else 400) names the Mac the device runs on: the app sends the HMAC-SHA256 of `cmux.device-hub.machine\n` and the Mac's hardware UUID, keyed by 32 random bytes the first cmux app on the Mac writes to `~/Library/Application Support/cmux-device-hub/machine.key` (0600), so every build of the app and cmux Remote send the same value and no device elsewhere can compute it from the public hardware UUID. The first `machine` a device names stays; the hub never lists it. See "Permissions are per Mac". |
+| `POST /v1/devices` | `{id, name, platform, signingKey, agreementKey, kind?, shareByJoin?, machine?, machineKey?, appId?}` | `{device}` | Registers or updates this device. `kind` is stored when given and a registration without it keeps the stored kind. `shareByJoin`/machine fields follow the machine-session rules above. |
 | `GET /v1/devices` | | `{devices:[…]}` | Not removed devices, with `online` from open sockets and `screenShare` (the host's last report, or null). |
 | `PATCH /v1/devices/:id` | `{name}` | `{device}` | Any of the user's devices. |
 | `DELETE /v1/devices/:id` | | `{}` | Removes the device; ends its sessions; pushes revocations. Deletes every permission that names it, as host or as viewer, and pushes `permissions.changed` for each host that listed it. |
@@ -183,7 +225,7 @@ others. Server → device messages:
 {type:'session.request', session:{id, viewerId, viewerName, viewerKeyFingerprint, scope}}   // to the host
 {type:'session.ticket', sessionId, ticket, signalURL, ice:[…], peer:{id, name, signingKey}, role, scope, ownerKind:'user'}
 {type:'session.denied', sessionId}             // to the viewer
-{type:'session.revoked', sessionId, reason}    // to both; end at once
+{type:'session.revoked', sessionId, reason, step?}    // to both; end at once (step: approve_failed's part)
 {type:'session.ended', sessionId, reason}
 ```
 Device → server: `{type:'ping'}` (auto-response `{type:'pong'}`), every 30 s.
@@ -195,6 +237,34 @@ signing key. Pushes reach only connected devices; there is no backlog, so a
 device refetches state after it reconnects: its devices, relays, its own
 permission list, and every other device's permission list it shows (its access
 to each host), so a change made while it was away never leaves an old value.
+
+## Build spaces
+
+A tagged dev build of the Mac app, of its cmux Remote and of the iPhone app sends
+`X-Cmux-Build-Space: dev:<slug>` (its tag's slug) on every request and socket upgrade, as it does to
+cloud-api and cmux-mobile-api; NIGHTLY, release, TestFlight and App Store builds send nothing (the
+default space). Every DEV Mac and Debug iPhone of every tag uses the one dev hub, so each space is
+its own set of devices: the User DO of a dev space is named `dev:<slug>|<userId>`, and the default
+space keeps the bare `<userId>` every object had before. A tag's phone lists and reaches only that
+tag's Macs; NIGHTLY's and other tags' Macs of the same account are not devices of its space (a
+session asked for one is `404 not_found`).
+
+- The value must match `^dev:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` and not be `dev:default`, else
+  `400 build_space.invalid` (never read as the default space). Only a hub whose `ENVIRONMENT` is
+  `dev`, `test` or `local` serves dev spaces; production (`ENVIRONMENT=production`), and a hub with
+  no or another `ENVIRONMENT`, refuses every one with `403 build_space.not_allowed`, before auth.
+- A hub session carries its space (`bsp`, absent for the default space). A request whose header
+  names another space than its session's is `401 unauthorized`, so the app signs in again with its
+  own header. Device renewal (`POST /v1/auth/device`) reaches the User DO of the request's space,
+  the only one that knows the device's anchor: the app tells cmux Remote the space it anchored in
+  (`hub.anchored` `build_space`). The cmux Remote (dev) that DEV builds pin predates build spaces
+  and would renew in the default space, so in a dev space the Mac app serves this Mac with its own
+  hub (its own device, which names the space on every call and its socket) and signs cmux Remote's
+  worker out (`hub.signed_out`); only the default space uses cmux Remote's device.
+- The user id is the same in every space (`<projectId>:<sub>`); only the objects are apart.
+- A machine sign-in (`POST /v1/auth/machine`) names no build: the acpmux daemon's and `cmux-rd
+  linux-host`'s devices are default-space devices, and a dev-space Mac app does not adopt the
+  daemon's device (ShareHostDevice).
 
 ## Permissions are per Mac
 
@@ -259,7 +329,8 @@ that held the answer is gone is back to `ask`.
    `stale_timestamp`, 401 `replay` (used `jti`), 409 `role_taken`, 404
    `session_not_active` (ended or unknown session).
 5. Signaling messages are relayed verbatim between the two roles:
-   `{type:'offer'|'answer', sdp, fpSig}`, `{type:'candidate', …}`, `{type:'bye'}`.
+   `{type:'offer'|'answer', sdp, fpSig}`, `{type:'candidate', …}`, `{type:'bye'}`,
+   and from the host only `{type:'transport', transport}` (below).
    Text frames up to 64 KiB; other types are dropped. Frames sent before the
    peer connects are queued (up to 256) and delivered when it does. Either
    device may send `{type:'path', path:'direct'|'relay'}` once the media path
@@ -330,7 +401,7 @@ authoritative end does not replace its reason. The same string is pushed in `ses
 | `expired` | a pending request was not decided within 5 min | `session.revoked` |
 | `peer_offline` | a device went offline (socket closed, or silent for 75 s) and was not back 120 s after it was last heard | `session.ended` |
 | `bye` | a device sent `bye` and no authoritative reason followed within 3 s | `session.ended` |
-| `approve_failed` | the server could not set up the approved session | `session.revoked` |
+| `approve_failed` | the server could not set up the approved session; the push adds `step`, the part that threw: `init` (the Session DO), `entitlement` (the billing read), `relay` (the relay credentials), `tickets`, or `unknown` | `session.revoked` |
 
 A denied request ends with `session.denied`, not a reason.
 

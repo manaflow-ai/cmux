@@ -191,6 +191,29 @@ impl Routes {
         listed
     }
 
+    /// Windows has no route sockets yet (a route is a unix socket the app connects to): each
+    /// machine is listed, unavailable, with why. The host side (this PC answering another
+    /// machine's Open Terminal) does not need a route.
+    #[cfg(not(unix))]
+    pub async fn reconcile(
+        &self,
+        _hub: &Arc<Hub>,
+        _daemon_socket: &Path,
+        machines: &[(String, String)],
+    ) -> Vec<Value> {
+        machines
+            .iter()
+            .map(|(key, host)| {
+                json!({
+                    "host": host, "daemonId": key, "via": "hub", "route": null,
+                    "state": "unavailable",
+                    "refusal": {"reason": "route.platform", "error":
+                        "machine routes need a unix socket, which this platform has none of yet"},
+                })
+            })
+            .collect()
+    }
+
     /// Every route, dropped (the daemon stops, or the carrier left with the join).
     pub fn clear(&self) {
         let all = std::mem::take(&mut *self.routes.lock().unwrap_or_else(|e| e.into_inner()));
@@ -211,7 +234,7 @@ impl Routes {
 #[cfg(unix)]
 fn same_user(stream: &tokio::net::UnixStream) -> bool {
     // SAFETY: geteuid has no preconditions.
-    stream.peer_cred().is_ok_and(|cred| cred.uid() == unsafe { libc::geteuid() })
+    crate::server::stream_peer_uid(stream) == Some(unsafe { libc::geteuid() })
 }
 
 /// Dial one session circuit to `key`: the stream, or the refusal as `{reason, error}`. Refused
@@ -231,10 +254,6 @@ pub async fn dial(hub: &Hub, key: &str) -> Result<crate::hub_carrier::HubStream,
     })?;
     carrier.dial_service(key, CircuitService::CmuxTuiSession).await.map_err(|e| refusal_of(&e))
 }
-
-/// The most circuits one route carries at once: a person opens a few workspaces on a machine,
-/// and each circuit costs a ticket call and a relay circuit.
-const MAX_CIRCUITS: usize = 32;
 
 #[cfg(unix)]
 async fn serve(
@@ -266,7 +285,9 @@ async fn serve(
                 continue;
             }
         };
-        if !same_user(&stream) || circuits.len() >= MAX_CIRCUITS {
+        // No count cap: each circuit is one socket here and one relay circuit, which the
+        // relay bounds itself (256 live a slot); a descriptor shortage only pauses accept.
+        if !same_user(&stream) {
             continue;
         }
         let Some(hub) = hub.upgrade() else { return };
@@ -292,6 +313,6 @@ async fn serve(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "machine_routes_tests.rs"]
 mod tests;

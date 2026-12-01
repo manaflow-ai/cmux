@@ -47,6 +47,10 @@ elif [[ -n "$cas_root" && "$derived_data" == "$cas_root/DerivedData" ]]; then
   :
 elif [[ "$derived_data" == "$own_checkout/.build/DerivedData/cmux-measure" ]]; then
   :
+elif [[ "$derived_data" == "$own_checkout"/.build/ios-sim-dd/?* && "$derived_data" != "$own_checkout"/.build/ios-sim-dd/*/* ]]; then
+  # cmux-next-ios-sim.sh keeps its DerivedData folders (dd, dd-ui, ...) in .build/ios-sim-dd between
+  # steps: one of those folders, of this checkout, for its stale-module retry.
+  :
 else
   case "$derived_data" in
     /tmp/?*|/private/tmp/?*|*/Library/Caches/cmux-next-ci/?*) ;;

@@ -48,11 +48,9 @@ import {
   type UnreadBannerMode,
 } from "./unreadState";
 import { sinceLook } from "./sinceLook.experiment";
-import { SINCE_COUNT_CAP } from "./sinceNews";
 import "./unread.css";
 import { intl } from "../../../ui/intl";
-
-export { sinceDone } from "./unreadState";
+import { newMessagesLabel, shownCount } from "./newMessagesLabel";
 
 const useUnreadView = () => useSyncExternalStore(subscribeUnread, readUnread, readUnread);
 
@@ -132,14 +130,6 @@ function useDissipate(mark: string, onScreen: boolean, dwellMs: number): void {
 
 /// How the line is drawn (sinceLook.experiment.ts); the gallery compares them.
 export type SinceLook = "line" | "worked" | "pill";
-
-/// The count as the label shows it: "999+" past the cap.
-const shownCount = (count: number): number | string => (count > SINCE_COUNT_CAP ? `${SINCE_COUNT_CAP}+` : count);
-
-/// "157 new messages", "999+ new messages" past the count's cap.
-export function newMessagesLabel(t: ReturnType<typeof useT>, count: number): string {
-  return t("since.messages", { n: shownCount(count) });
-}
 
 /// The line's count for `mark`: the gallery's, else the transcript's (unreadState.ts `count`).
 /// Undefined (the label reads "New") before the rows are counted or past the count's reach.
@@ -233,8 +223,12 @@ export function SinceDivider({
             </>
           )}
           {drawn !== "line" && (
-            <span className="cv-since__tag" aria-hidden="true">
-              {words ?? t("since.new")}
+            // Both forms stack in one cell at the line's end (unread.css): the words where the row
+            // has room, "New" where it is tight, so a resize cross-fades between them in place and
+            // never wraps the tag to a second row or moves the rule.
+            <span className="cv-since__tag" aria-hidden="true" data-words={words !== undefined ? "" : undefined}>
+              {words !== undefined && <span className="cv-since__tag-words">{words}</span>}
+              <span className="cv-since__tag-new">{t("since.new")}</span>
             </span>
           )}
         </p>

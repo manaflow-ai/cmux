@@ -335,6 +335,61 @@ pub fn paint_back(term: &Terminal, held: &HeldRows, back: usize) -> Vec<u8> {
     out
 }
 
+/// A full-screen app's held rows and its screen as one document, for the
+/// phone to scroll as a plain scroll view (Leo, 2026-11-24: "we can just
+/// treat the scroll like any pedestrian scroll"): VT bytes for a fresh
+/// terminal of the app's columns (after `ESC c`), one row a line, so its
+/// scrollback is the held rows and its screen ends with the app's last row.
+/// Returns the bytes, the document's rows and the row the app's screen
+/// begins at (the held rows above it).
+pub fn paint_document(term: &Terminal, held: &HeldRows) -> (Vec<u8>, usize, usize) {
+    let screen = term.screen_rows();
+    let mut rows: Vec<&Row> = Vec::with_capacity(held.len() + screen.len());
+    rows.extend(held.rows.iter());
+    rows.extend(screen.iter());
+    let screen_top = held.len();
+    let mut out = Vec::with_capacity(rows.len() * (term.cols + 8));
+    out.extend_from_slice(b"\x1b[0m\x1b[H\x1b[2J");
+    let mut style = Style::default();
+    for (n, row) in rows.iter().enumerate() {
+        if n > 0 {
+            out.extend_from_slice(b"\r\n");
+        }
+        let mut width = 0;
+        // Plain blanks past the last glyph are not written (the fresh
+        // terminal's cells are blank already).
+        let keep = row
+            .cells
+            .iter()
+            .rposition(|c| !c.is_empty_or_space() || c.style != 0)
+            .map_or(0, |i| i + 1);
+        for cell in row.cells.iter().take(keep) {
+            if width >= term.cols {
+                break;
+            }
+            if cell.kind == WIDE_TAIL || cell.kind == SPACER_HEAD {
+                continue;
+            }
+            let next = term.styles.get(cell.style);
+            if next != style {
+                write_style(term, &mut out, Some(style), next);
+                style = next;
+            }
+            if cell.ch == 0 {
+                out.push(b' ');
+            } else {
+                term.write_cell(*cell, &mut out);
+            }
+            width += cell.width();
+        }
+        if style != Style::default() {
+            write_style(term, &mut out, Some(style), Style::default());
+            style = Style::default();
+        }
+    }
+    (out, rows.len(), screen_top)
+}
+
 /// Every row at its place, from a known state (synchronized, the cursor
 /// hidden, origin mode off, ASCII character sets, default pen).
 fn paint_rows(term: &Terminal, rows: &[&Row], out: &mut Vec<u8>) {
@@ -376,51 +431,5 @@ fn paint_rows(term: &Terminal, rows: &[&Row], out: &mut Vec<u8>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn row(text: &str) -> Row {
-        Row {
-            cells: text.chars().map(|c| Cell { ch: c as u32, style: 0, kind: 0 }).collect(),
-            wrapped: false,
-            prompt: false,
-        }
-    }
-
-    #[test]
-    fn a_scroll_back_down_unholds_the_rows_it_brings_back() {
-        let mut held = HeldRows::default();
-        for i in 0..5 {
-            held.push(row(&format!("line {i}")));
-        }
-        held.pop(2);
-        assert_eq!(held.len(), 3);
-        held.push(row("line 3"));
-        assert_eq!(held.len(), 4, "line 3 is held once");
-    }
-
-    #[test]
-    fn the_store_is_capped() {
-        let mut held = HeldRows::default();
-        for i in 0..HELD_ROW_CAP + 500 {
-            held.push(row(&format!("line {i}")));
-        }
-        assert_eq!(held.len(), HELD_ROW_CAP);
-        let oldest = held.get(0).map(|r| r.cells.len());
-        assert_eq!(oldest, Some(row("line 500").cells.len()));
-    }
-
-    #[test]
-    fn a_frame_with_a_spinner_replaces_the_last_one() {
-        let mut held = HeldRows::default();
-        let page = |spin: &str| vec![row("header"), row(spin), row("body"), row("footer")];
-        held.push_frame(&page("|"));
-        held.push_frame(&page("/"));
-        held.push_frame(&page("-"));
-        assert_eq!(held.len(), 4, "one screen: only the spinner changed");
-        held.push_frame(&[row("a"), row("b"), row("c"), row("d")]);
-        assert_eq!(held.len(), 8, "a new page is held after it");
-        held.push_frame(&[row(""), row(""), row(""), row("")]);
-        assert_eq!(held.len(), 8, "a blank screen is not held");
-    }
-}
+#[path = "held_tests.rs"]
+mod tests;

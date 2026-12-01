@@ -595,6 +595,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-braid-class"
+version = "0.1.0"
+
+[[package]]
+name = "cmux-braid-path"
+version = "0.1.0"
+dependencies = [
+ "cmux-transport",
+ "futures-util",
+ "tokio",
+]
+
+[[package]]
 name = "cmux-codecs"
 version = "0.1.0"
 dependencies = [
@@ -617,6 +630,7 @@ dependencies = [
  "base64",
  "block2",
  "cmux-process",
+ "jpeg-encoder",
  "libc",
  "objc2",
  "png",
@@ -630,6 +644,14 @@ dependencies = [
  "windows-sys 0.61.2",
  "x11rb",
  "zbus",
+]
+
+[[package]]
+name = "cmux-device-kind"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
 ]
 
 [[package]]
@@ -652,8 +674,10 @@ version = "0.1.0"
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
+ "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
+ "cmux-rd-proto",
  "hpke",
  "libc",
  "p256",
@@ -670,6 +694,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "wait-timeout",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -689,8 +714,9 @@ dependencies = [
 
 [[package]]
 name = "cmux-rd-host"
-version = "0.2.9"
+version = "0.2.11"
 dependencies = [
+ "async-io",
  "cc",
  "cmux-codecs",
  "cmux-computer-use",
@@ -703,6 +729,7 @@ dependencies = [
  "cmux-rd-link",
  "cmux-rd-proto",
  "cmux-wg",
+ "futures-lite",
  "getrandom 0.3.4",
  "libc",
  "openh264",
@@ -727,14 +754,19 @@ dependencies = [
  "hmac",
  "libc",
  "md-5",
+ "rustls",
+ "rustls-native-certs",
  "sha1",
  "snow",
+ "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "serde",
  "serde_json",
 ]
@@ -755,6 +787,8 @@ dependencies = [
  "base64",
  "boringtun",
  "bytes",
+ "cmux-braid-class",
+ "cmux-braid-path",
  "cmux-transport",
  "getrandom 0.3.4",
  "ip_network",
@@ -1456,6 +1490,12 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
 ]
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b454d911ac55068f53495488d8ccd0646eaa540c033a28ee15b07838afafb01f"
 
 [[package]]
 name = "js-sys"

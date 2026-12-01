@@ -23,6 +23,11 @@ fn a_cloud_machine_points_at_its_model_route() {
     // The gateway is named only where the machine's team has it.
     assert!(!text.contains(super::GATEWAY_OFFER), "{text}");
     assert!(text.contains("has no model route (Claude home ~/.claude)"), "{text}");
+    // A fresh account's machine runs the current image and still has no route on staging and
+    // production (`cloud_model_plane::machine_plane`): a new machine changes nothing, so the
+    // text never sends the person to make one; it names the card's sign-in.
+    assert!(!text.contains("new machine"), "{text}");
+    assert!(text.contains("Sign in to Claude"), "{text}");
     assert!(text.ends_with("(Claude said: Not logged in · Please run /login)"), "{text}");
     let routed = super::Found { endpoint: Some("coderouter.cmux.internal".into()), ..none };
     let text = super::compose_cloud(&routed, "API Error: 403 No Claude upstream account", false);
@@ -66,6 +71,19 @@ fn a_cloud_machine_with_the_gateway_offers_it() {
     assert!(!super::is_gateway_fallback("Not logged in · Please run /login"));
 }
 
+/// A route that was only late (production cloud-chat-replies 2026-11-26): its text is not the
+/// sign-in explanation, is not the gateway's, and is the one the first send goes again on.
+#[test]
+fn a_late_route_is_not_a_sign_in_ask() {
+    let text = super::route_arrived_text("Not logged in · Please run /login ");
+    assert!(super::is_route_arrived(&text), "{text}");
+    assert!(!super::is_gateway_fallback(&text));
+    assert!(!super::explains(&text));
+    assert!(text.ends_with("(Claude said: Not logged in · Please run /login)"), "{text}");
+    assert!(!super::is_route_arrived(&super::gateway_fallback_text("Not logged in")));
+    assert!(!super::is_route_arrived("Not logged in · Please run /login"));
+}
+
 /// Dogfood 2026-10-26: Claude Code's 401 ("Failed to authenticate") reached the person as
 /// raw API text instead of the sign-in explanation.
 #[test]
@@ -89,7 +107,7 @@ fn a_rejected_env_api_key_says_to_remove_it() {
     let text =
         compose(&agent, &agent, Some("/bin/zsh"), "Failed to authenticate. API Error: 401", false);
     assert!(text.contains("remove ANTHROPIC_API_KEY from ~/.zshrc"), "{text}");
-    assert!(!text.contains("Run `claude auth login`"), "{text}");
+    assert!(!text.contains("Click Sign in"), "{text}");
 
     // Review of #25950: a route's key (with its endpoint) is not the person's to remove.
     let routed = Found { endpoint: Some("router.example:443".to_owned()), ..agent };
@@ -107,7 +125,7 @@ fn a_rejected_env_api_key_says_to_remove_it() {
 fn a_subscription_route_without_a_key_keeps_login_advice() {
     let agent = Found::default();
     let text = compose(&agent, &agent, None, "Not logged in", true);
-    assert!(text.contains("Run `claude auth login`"), "{text}");
+    assert!(text.contains("Click Sign in (or run `claude auth login` in a terminal)"), "{text}");
     assert!(!text.contains("selected model route"), "{text}");
 }
 
@@ -162,4 +180,16 @@ fn a_revoked_token_is_told_from_other_sign_in_failures() {
     assert!(!revoked("HTTP 503 service unavailable: OAuth token revoked"));
     assert!(!revoked("stream disconnected: OAuth token has been revoked"));
     assert!(!revoked("the revoked token list was refreshed"));
+}
+
+/// cmux#57418: a Cloud chat whose sign-in from the Mac the machine lost to an acpmux restart
+/// says that, not that the person has no account for Cloud; and it is never explained again.
+#[test]
+fn a_lost_cloud_sign_in_says_it_was_lost() {
+    let text = super::lost_credential_text(" Not logged in · Please run /login ");
+    assert!(text.starts_with("Claude is not signed in here"), "{text}");
+    assert!(text.contains("lost the Claude sign-in your Mac sent"), "{text}");
+    assert!(!text.contains("has no model route"), "{text}");
+    assert!(text.ends_with("(Claude said: Not logged in · Please run /login)"), "{text}");
+    assert!(!super::explains(&text));
 }

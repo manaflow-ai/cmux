@@ -13,6 +13,7 @@ import type { Page, CDPSession } from "playwright";
 import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
 import { installPaintedFrames } from "../test/support/paintedFrames";
 import { perfRow, TARGET_MS } from "./perfRow";
+import { sharedPaneDir } from "./support/sharedBuilds";
 
 const pct = (values: number[], p: number) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * p) - 1]!;
 const distribution = (values: number[]) => ({ p50: pct(values, 0.5), p95: pct(values, 0.95) });
@@ -597,28 +598,48 @@ export async function measureFirstFrame(page: Page, url: string, turns: number, 
       const whole = [...document.querySelectorAll<HTMLElement>(".cv-user__bubble")].some(
         (bubble) => bubble.textContent?.trim() === "Question 1",
       );
-      return node ? { scroll: node.scrollHeight, view: node.clientHeight, whole } : { scroll: 0, view: 0, whole };
+      // The oldest row drawn and the room held above the loaded rows: what an error says the page showed.
+      const first = document.querySelector<HTMLElement>(".acpmux-row")?.dataset.rowId ?? "";
+      const room = document.querySelector("[data-older-room]")?.getAttribute("data-older-room") ?? "0";
+      const top = node ? Math.round(node.scrollTop) : 0;
+      return node
+        ? { scroll: node.scrollHeight, view: node.clientHeight, whole, first, room, top }
+        : { scroll: 0, view: 0, whole, first, room, top };
     });
-  let landedPages = 0;
-  for (; landedPages < 2; landedPages += 1) {
-    const reads = eventReads();
-    const before = await view();
-    await page.evaluate(() => {
+  const toTop = () =>
+    page.evaluate(() => {
       const node = document.querySelector<HTMLElement>(".acpmux-scroll");
       if (!node) return;
       node.scrollTop = 0;
       node.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1 }));
     });
+  let landedPages = 0;
+  for (; landedPages < 2; landedPages += 1) {
+    const reads = eventReads();
+    const before = await view();
+    await toTop();
     const landed = async () => eventReads() > reads || (await view()).scroll > before.scroll + before.view;
     // Nothing left to read: the pages before (and what they read ahead) hold the whole chat.
     const whole = async () => landedPages > 0 && (await view()).whole;
     const deadline = Date.now() + 15_000;
-    while (!(await landed()) && !(await whole()) && Date.now() < deadline) await page.waitForTimeout(50);
+    // The reader stays at the top while it waits. A page answered from the pages read ahead is no new read, and a
+    // long chat holds a window of its rows (#47373), so its height does not grow either: the page lands above the
+    // view, which keeps its row and so sits a page below the top, where nothing asks again and the first prompt is
+    // never drawn. One scroll to the top then read as "no older page landed" whenever the pages read ahead beat
+    // the second scroll (every perf cron measurement from 2026-11-24 to 2026-11-28; on the Linux pool 2 of 4 runs:
+    // reads 7 -> 7, room 60709 -> 0, the view left at 59498 px).
+    while (!(await landed()) && !(await whole()) && Date.now() < deadline) {
+      await page.waitForTimeout(50);
+      await toTop();
+    }
     if (!(await landed())) {
       await idle(page);
+      await toTop();
+      await idle(page);
       if (await whole()) break;
+      const after = await view();
       throw new Error(
-        `No older page landed (page ${landedPages + 1}, ${eventReads()} events reads, height ${before.scroll})`,
+        `No older page landed (page ${landedPages + 1}, events reads ${reads} -> ${eventReads()}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)})`,
       );
     }
     await idle(page);
@@ -659,8 +680,11 @@ async function main() {
   const out = process.env.RAIL_BENCH_OUT;
   if (out) fs.mkdirSync(out, { recursive: true });
   const traceOut = out ?? fs.mkdtempSync(path.join(os.tmpdir(), "rail-traces-"));
-  const temporary = !process.env.PROD_DIR;
-  const prod = process.env.PROD_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), "rail-jump-"));
+  // PROD_DIR=dir takes a pane build already there; under bench/web-ui-suite.ts, the suite's one pane build of the run
+  // (bench/support/sharedBuilds.ts).
+  const given = process.env.PROD_DIR ?? sharedPaneDir({ variant: false }); // its build has no variant
+  const temporary = !given;
+  const prod = given ?? fs.mkdtempSync(path.join(os.tmpdir(), "rail-jump-"));
   const { events, session } = papercutEvents({ turns, running: false });
   const paged = process.env.RAIL_BENCH_PAGED === "1";
   const pagedRun = paged;

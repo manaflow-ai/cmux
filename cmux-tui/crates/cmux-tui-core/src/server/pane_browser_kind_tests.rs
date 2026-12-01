@@ -94,7 +94,7 @@ fn new_pane_right_with_browser_kind_creates_a_browser_column() {
     let columns = handle_command(
         &wire.mux,
         wire.mux.local_test_client(0),
-        Command::ListWorkspaces { known: None, limit: None, after: None },
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
         &wire.writer,
     )
     .unwrap()["workspaces"][0]["screens"][0]["columns"]
@@ -165,7 +165,7 @@ fn public_pane_split_ignores_browser_fields() {
         let pane_public = wire.mux.with_state(|state| state.panes[&pane].public_id.to_string());
         let outbound = Arc::new(BoundedOutbound::default());
         let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-        let client = wire.mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = wire.mux.control_clients().register(ClientTransport::Unix, writer.clone());
         let scheduler =
             Arc::new(ConnectionSurfaceScheduler::new(wire.mux.surface_operation_admission.clone()));
         let mut params = json!({

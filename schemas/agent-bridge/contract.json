@@ -23,6 +23,7 @@
     "chat.attach.source": "chat.attach.source",
     "chat.attention.open": "chat.attention.open",
     "chat.btw.inline": "chat.btw.inline",
+    "chat.cloudStartQueue": "chat.cloudStartQueue",
     "chat.computerUsePreview": "chat.computerUsePreview",
     "chat.draftAttachments": "chat.draftAttachments",
     "chat.draftAttachments.get": "chat.draftAttachments.get",
@@ -43,6 +44,7 @@
     "chat.scrollAnchor": "chat.scrollAnchor",
     "chat.scrollAnchor.get": "chat.scrollAnchor.get",
     "chat.sideChat": "chat.sideChat",
+    "chat.subagentBack": "chat.subagentBack",
     "chat.snapshot.get": "chat.snapshot.get",
     "chat.snapshot.put": "chat.snapshot.put",
     "chat.subagentPane": "chat.subagentPane",
@@ -68,11 +70,13 @@
     "chats.watch": "chats.watch",
     "chief.face": "chief.face",
     "cloud.answerStart": "cloud.answerStart",
+    "cloud.connect": "cloud.connect",
     "cloud.environment.create": "cloud.environment.create",
     "cloud.environment.derive": "cloud.environment.derive",
     "cloud.environment.get": "cloud.environment.get",
     "cloud.environment.list": "cloud.environment.list",
     "cloud.environment.update": "cloud.environment.update",
+    "cloud.forkFirst": "cloud.forkFirst",
     "cloud.handoffTurn": "cloud.handoffTurn",
     "cloud.plan.subscribe": "cloud.plan.subscribe",
     "cloud.preview.open": "cloud.preview.open",
@@ -86,6 +90,8 @@
     "cloud.repo.wait_github": "cloud.repo.wait_github",
     "cloud.reserve": "cloud.reserve",
     "cloud.setUp": "cloud.setUp",
+    "cloud.setup.state": "cloud.setup.state",
+    "cloud.setupState": "cloud.setupState",
     "cloud.signIn": "cloud.signIn",
     "cloud.signInCancel": "cloud.signInCancel",
     "cloud.startChat": "cloud.startChat",
@@ -97,8 +103,15 @@
     "cloudMachine.prewarm": "cloudMachine.prewarm",
     "cloudMachine.recoveryList": "cloudMachine.recoveryList",
     "cloudMachine.resume": "cloudMachine.resume",
+    "cloudMachine.wakeHint": "cloudMachine.wakeHint",
     "composer.capture": "composer.capture",
     "composer.copy": "composer.copy",
+    "composer.copy.begin": "composer.copy.begin",
+    "composer.copy.cancel": "composer.copy.cancel",
+    "composer.copy.chunk": "composer.copy.chunk",
+    "composer.copy.finish": "composer.copy.finish",
+    "composer.copy.staged": "composer.copy.staged",
+    "customizations.menu": "customizations.menu",
     "designSelection.released": "designSelection.released",
     "diag.flicker": "diag.flicker",
     "dictation.audio": "dictation.audio",
@@ -111,6 +124,7 @@
     "dictation.start": "dictation.start",
     "dictation.stop": "dictation.stop",
     "dictation.toggle": "dictation.toggle",
+    "editors.list": "editors.list",
     "environment.list": "environment.list",
     "environment.remove": "environment.remove",
     "environment.save": "environment.save",
@@ -162,6 +176,7 @@
     "link.preview": "link.preview",
     "machine.share.self": "machine.share.self",
     "media.load": "media.load",
+    "newTab.cloudPick": "newTab.cloudPick",
     "newTab.context": "newTab.context",
     "newTab.inputReady": "newTab.inputReady",
     "newTab.remember": "newTab.remember",
@@ -173,6 +188,7 @@
     "pane.checkpointAvailability": "pane.checkpointAvailability",
     "pane.clientReady": "pane.clientReady",
     "pane.commandAvailability": "pane.commandAvailability",
+    "pane.composerFilled": "pane.composerFilled",
     "pane.copyText": "pane.copyText",
     "pane.edit": "pane.edit",
     "pane.finishSound": "pane.finishSound",
@@ -183,6 +199,7 @@
     "pane.moveToMachine": "pane.moveToMachine",
     "pane.noticeAction": "pane.noticeAction",
     "pane.painted": "pane.painted",
+    "pane.renderFailed": "pane.renderFailed",
     "pane.renderRate": "pane.renderRate",
     "pane.saveFile": "pane.saveFile",
     "pane.saveLog": "pane.saveLog",
@@ -236,6 +253,7 @@
     "tab.open": "tab.open",
     "tab.typeAhead": "tab.typeAhead",
     "tips.state": "tips.state",
+    "transport.ack": "transport.ack",
     "transport.close": "transport.close",
     "transport.gesture": "transport.gesture",
     "transport.gesture.release": "transport.gesture.release",
@@ -259,6 +277,28 @@
     ],
     "composer.copy": [
       "items",
+      "text"
+    ],
+    "composer.copy.begin": [
+      "batch",
+      "batchToken",
+      "name",
+      "size"
+    ],
+    "composer.copy.cancel": [
+      "token"
+    ],
+    "composer.copy.chunk": [
+      "data",
+      "offset",
+      "token"
+    ],
+    "composer.copy.finish": [
+      "token"
+    ],
+    "composer.copy.staged": [
+      "items",
+      "order",
       "text"
     ],
     "environment.list": [],
@@ -305,6 +345,7 @@
       "urls"
     ],
     "link.openPath": [
+      "line",
       "path"
     ],
     "link.preview": [
@@ -340,7 +381,6 @@
   },
   "unserved": {
     "git.capabilities": "checkpoints/controller.tsx asks whether the app takes checkpoints; no app serves it yet, so the request is refused and the checkpoint review stays off. Remove this entry when the app serves it (the Swift test fails once AgentPageOps has it).",
-    "chat.subagentBack": "subagentPanes.ts backToOpeningChat asks the app to close a subagent split and focus the chat tab that opened it; until the app serves it, the page shows the chat in place. Remove this entry when the app serves it (the Swift test fails once AgentPageOps has it).",
     "models.catalog": "modelCatalogHost.ts asks for the app's model catalog; no app serves it yet, so the page keeps the bundled snapshot. Remove this entry when the app serves it (the Swift test fails once AgentPageOps has it)."
   },
   "handlers": {

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Popover as BasePopover } from "@base-ui/react/popover";
 import { useOverlayPosition, usePortalContainer } from "./UiProvider";
 import { cx } from "./cx";
+import { useClosesWhenSurfaceHidden } from "./surfaceHidden";
 import { useNativePopup, type NativePopupDescription } from "./nativePopup";
 import type { NativePopupEvent } from "./popupProtocol";
 import { popupAction } from "./popupDescriptors";
@@ -13,6 +14,7 @@ import { useNativeFinalFocus } from "./useNativeFinalFocus";
 import { popupCollision, type UiPopupFlip } from "./openSide";
 import { usePopupPadding } from "./popupInset";
 import { useScrollEdges } from "./scrollEdges";
+import { usePopupSettle } from "./popupSettle";
 
 /** A point or box on the page to place a popover at (a caret's coordinates, for example). */
 export interface UiAnchorRect {
@@ -69,6 +71,9 @@ export interface PopoverProps {
   hostGlass?: boolean;
   /** Fade a capped popup body when more content lies beyond its scroll edges. */
   fade?: boolean;
+  /** The popup rule this popover follows instead of the shared one (ui/popupSettle.ts): "results" for
+   * content that is the live subject (it streams in after open), "own" for a popup that sizes itself. */
+  popupSettle?: "results" | "own";
   /** Which side of the anchor receives the popover. */
   side?: "top" | "bottom" | "inline-end" | "inline-start";
   /** False keeps `side` while open (`useOpenSide` chose it); "shift" keeps it and slides the popup
@@ -103,6 +108,7 @@ export function Popover({
   style,
   hostGlass = true,
   fade = false,
+  popupSettle,
   side = "bottom",
   flip = true,
   align = "start",
@@ -117,6 +123,8 @@ export function Popover({
   const container = usePortalContainer();
   const positionMethod = useOverlayPosition();
   const padding = usePopupPadding();
+  // Opens at its final size and keeps it while data arrives (popupSettle.ts).
+  const settle = usePopupSettle<HTMLDivElement>();
   const nativePopup = useNativePopup({
     open: open === true && native !== undefined,
     model: native?.model ?? { side: "bottom", align: "start", width: 0, rows: [] },
@@ -137,7 +145,11 @@ export function Popover({
     nativePopup.available && native !== undefined && open,
     typeof finalFocus === "function" ? undefined : finalFocus,
   );
+  // A page hidden under another (New Tab under Harnesses) keeps its state but not its portal: the
+  // popover draws nothing there and closes once the page shows (surfaceHidden.ts).
+  const surfaceHidden = useClosesWhenSurfaceHidden(open, () => onOpenChange(false, { escape: false }));
   if (nativePopup.available && native !== undefined) return null;
+  if (surfaceHidden) return null;
   return (
     <BasePopover.Root
       open={open}
@@ -161,8 +173,10 @@ export function Popover({
           sideOffset={UI_ANCHOR_GAP}
         >
           <BasePopover.Popup
+            ref={settle}
             // A shifted popup may use the window's height, not only the room on its side (popupSurface.css).
             data-popup-shift={flip === "shift" ? "" : undefined}
+            data-popup-settle={popupSettle}
             className={cx(popupClassName, fade && "ui-popup-scroll-shell")}
             style={style}
             // The App's popover glass under the page (glass/hostGlass.ts).

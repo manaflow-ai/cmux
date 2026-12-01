@@ -6,21 +6,17 @@ package import Foundation
 import ImageIO
 import os
 
-/// Browser tabs' last pictures on disk, so a tab first shown after a relaunch shows its last page in the frame of
-/// the switch, then its new page under that picture until the page paints, as a woken tab does
-/// (`BrowserWakeStandIn`). Leo 2026-11-22: "this is so fucked. constant rerenders on every fucking page still." A
-/// Chromium page is made on a tab's first show, so every tab not shown since the relaunch showed the bare pane and
-/// then a cold load for seconds; the pictures that could cover it (`pageThumbnails`, hibernation's) lived in
-/// memory only.
+/// Browser tabs' last pictures on disk, so the phones' tab overview has a picture of a tab whose page is not made
+/// since the relaunch (``lastPicture(_:)``). A restored tab's pane never shows one over its page: it shows the page
+/// background until the page paints, as Chrome does (cmux#57419; a picture of another pane size or display drew the
+/// loading page blurry and at the wrong size).
 ///
 /// A picture is written when the app pictures a page anyway (its leave picture) and at quit for the pages on screen, as terminals keep their frames (`TerminalLaunchFrames`, the same file names:
 /// `LaunchFrameFiles`). The folder holds at most ``capacity`` bytes, least recently written out first; a closed tab's
 /// file goes with it, and an incognito page's is never written (the cache asks before it saves).
 ///
 /// The launch reads the files' bytes (compressed, the folder's budget at most) off the main thread
-/// (``prefetch(on:)``); a tab shown after that gets its picture with no disk read, decoded when first drawn. A tab
-/// shown before the read ended gets none, as with no picture. Each picture is handed out once (``take(_:)``): the
-/// tab's live page draws from then on, and its next leave picture replaces the file.
+/// (``prefetch(on:)``), so a tab's picture needs no disk read until the tab's page saves a newer one.
 package final class BrowserPageFrames {
     /// The folder of the pictures in the app's state directory (beside the terminals' frames).
     package static let directoryName = "browser-page-frames"
@@ -39,6 +35,10 @@ package final class BrowserPageFrames {
     private var saved: [String: Data]?
     /// Set at quit before its own writes: no write or removal posted earlier lands after them.
     private let stopped = StopFlag()
+    /// The tabs with a picture in the folder: the last run's the launch read, and each saved in this run (handed out
+    /// or not). The phones' tab overview sends each one's picture (``lastPicture(_:)``) for a tab whose page is not
+    /// made since the relaunch or was hibernated, so its card is never empty.
+    package private(set) var keys: Set<String> = []
 
     package init(directory: URL?, capacity: Int = capacity) {
         self.directory = directory
@@ -67,18 +67,30 @@ package final class BrowserPageFrames {
             let read = (try? await work.run(.userVisible, mayBlock: .files) { Self.readAll(in: directory, capacity: capacity) }) ?? [:]
             guard let self else { return }
             // A picture saved or removed in this run meanwhile is newer than the read's.
+            let removed = removedDuringRead
             saved = read.merging(saved ?? [:]) { _, current in current }.filter { !$0.value.isEmpty }
+            keys.formUnion(read.keys.filter { !removed.contains($0) })
+            removedDuringRead = []
         }
     }
+
+    /// Tabs removed before the launch read ended: the read's picture of each is gone.
+    private var removedDuringRead: Set<String> = []
 
     /// Whether `key` has a picture from the last run that was not handed out yet.
     package func hasPicture(_ key: String) -> Bool { saved?[key]?.isEmpty == false }
 
-    /// `key`'s picture from the last run (decoded when first drawn), handed out once; nil when it has none or the
-    /// launch read has not ended.
-    package func take(_ key: String) -> CGImage? {
-        guard let data = saved?[key], !data.isEmpty else { return nil }
-        saved?[key] = nil
+    /// `key`'s last picture: the last run's while this run saved none, else its file, read
+    /// off the main thread; nil when it has none. For the phones' tab overview, which needs a picture of a tab whose
+    /// page has none to give (not made since the relaunch, or its pictures in memory went).
+    package func lastPicture(_ key: String) async -> CGImage? {
+        if let data = saved?[key], !data.isEmpty { return Self.image(data) }
+        guard keys.contains(key), let directory, let work, LaunchFrameFiles.isFileSafe(key) else { return nil }
+        guard let data = try? await work.run(.bestEffort, mayBlock: .files, { Self.read(key, in: directory) }) else { return nil }
+        return Self.image(data)
+    }
+
+    private nonisolated static func image(_ data: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
@@ -88,6 +100,7 @@ package final class BrowserPageFrames {
     package func save(_ image: CGImage, for key: String, scale: Int = 2) {
         guard let directory, let work, LaunchFrameFiles.isFileSafe(key), !stopped.isSet else { return }
         saved?[key] = Data()
+        keys.insert(key)
         let capacity = capacity, stopped = stopped
         work.post(.bestEffort, mayBlock: .files) {
             guard let data = Self.encoded(image), !stopped.isSet else { return }
@@ -99,6 +112,8 @@ package final class BrowserPageFrames {
     package func remove(_ key: String) {
         guard let directory, let work, !stopped.isSet else { return }
         saved?[key] = nil
+        keys.remove(key)
+        if saved == nil { removedDuringRead.insert(key) }
         let stopped = stopped
         work.post(.bestEffort, mayBlock: .files) {
             guard !stopped.isSet else { return }
@@ -139,6 +154,12 @@ package final class BrowserPageFrames {
             total += data.count
         }
         return pictures
+    }
+
+    /// The bytes of `key`'s newest picture file in `directory`; nil when it has none or it is too large.
+    package nonisolated static func read(_ key: String, in directory: URL) -> Data? {
+        guard let file = files(in: directory).first(where: { $0.key == key }), file.size <= maximumBytes else { return nil }
+        return try? Data(blockingContentsOf: directory.appending(path: file.name))
     }
 
     /// Writes `key`'s picture, removes its others, then the least recently written pictures past `capacity`.

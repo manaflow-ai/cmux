@@ -1,8 +1,14 @@
 // The kinds a v1 attach asks for by name, and its plain params (direct.ts `sendAttach`). A chat whose
 // rows come from the store asks its hold instead (rows/holdKinds.ts).
 import type { AttachParams } from "./protocol/generated/types";
-import { BOOKMARKS_KIND } from "./threadMinimap/bookmarks";
 
+/// The mux record acpmux logs when a session's marks change (threadMinimap/bookmarks.ts); the pane
+/// attaches with it. Here, so the page's first classic script builds the attach with no React
+/// (chatSnapshot/earlyOpen.ts).
+export const BOOKMARKS_KIND = "bookmarks";
+/// The most bytes the attach that opens a chat reads (its `maxBytes`): a page of a remote session
+/// with large tool output stays small.
+export const OPEN_PAGE_BYTES = 128 * 1024;
 /// The slash commands are not transcript, so the pane asks for their updates by kind.
 export const COMMANDS_KIND = "available_commands_update";
 /// How much of the context window the session has used; not transcript, so attach asks for it by kind.
@@ -27,6 +33,13 @@ export const QUEUE_KINDS = ["queue_order", "queue_updated", "prompt_refused"];
 /// the chat's `limits` changing.
 export const SUBSESSION_KIND = "subsession";
 
+/// The keys a plain attach sends, and only those: the relay params contract
+/// (test/agent-pane-relay-params-contract.test.ts) reads them off this type.
+export type PlainAttach = Pick<
+  AttachParams,
+  "sessionId" | "waitLogs" | "settled" | "afterSeq" | "limit" | "maxBytes" | "kinds" | "eventStream" | "visible"
+> & { attending: boolean; quietHidden: boolean };
+
 /// The attach of a chat drawn by v1: its newest page, then its records live. With `afterSeq` (a
 /// reconnect that holds the chat through that seq) the page is the records after it instead, oldest
 /// first (acpmux requests.rs: `afterSeq` alone pages forward), so a reconnect reads only what it
@@ -39,9 +52,11 @@ export function plainAttach(
     attending?: boolean;
     local: boolean;
     maxBytes: number;
+    /// The most records the page holds (400 when unset, every attach's count before the first page).
+    limit?: number;
     afterSeq?: number;
   },
-): AttachParams & { attending: boolean } {
+): PlainAttach {
   const forward = options.afterSeq !== undefined && options.afterSeq > 0;
   return {
     sessionId,
@@ -55,7 +70,7 @@ export function plainAttach(
     // ones after the cursor.
     ...(options.settled && !forward ? { settled: true } : {}),
     ...(forward ? { afterSeq: options.afterSeq } : {}),
-    limit: 400,
+    limit: options.limit ?? 400,
     // The most opening a chat downloads, however large its tool output (a remote session's open).
     maxBytes: options.maxBytes,
     // At most 8 kinds: a remote cmux-tui before cx-kpd0v refuses more. Session offers come with
@@ -73,8 +88,13 @@ export function plainAttach(
       ...(options.local ? [...QUEUE_KINDS, ...ELEVATION_KINDS, ...PRESET_APPROVAL_KINDS] : []),
     ],
     eventStream: true,
+    // On screen (`visible`) apart from the reader's hand on it (`attending`, attention.ts): acpmux keeps
+    // unread by both, and leaves the agent's stream out while the page is not on screen at all
+    // (`quietHidden`, CMUX-571); the view that shows it again sends one `_acpmux/lagged`, and the page
+    // reads what it missed from its cursor (direct.ts `resyncAfterLag`).
     visible: options.visible,
     attending: options.attending ?? true,
+    quietHidden: true,
   };
 }
 
@@ -82,6 +102,10 @@ export function plainAttach(
 /// written at every turn end, it answers `_acpmux/attach { settled: true }` first, with the records
 /// logged after it, its queue and its fork points, even before a restarted acpmux read the chat's log.
 export const SETTLED_ATTACH_CAPABILITY = "settled-attach-v1";
+
+/// The daemon's capability for the row store's hold (acpmux capabilities.rs `HOLD_ATTACH`): a chat
+/// that may draw from the store asks the app's switch before its attach (rows/chatSource.ts).
+export const HOLD_ATTACH_CAPABILITY = "attach-hold-v1";
 
 /// Whether an attach failed over its settled view (`settled: true`, `settled-attach-v1`): its error
 /// names `settled` (its message, code or reason). Any other failure (the session gone, the socket

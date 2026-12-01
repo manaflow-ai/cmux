@@ -18,7 +18,7 @@ Superseded means, for a push event only:
   - a lane branch (any ref but main, feat-cmux-next, next-batch/* and
     cmux-tui-pin-*) whose head is no longer SHA;
   - a cmux-tui-pin-* ref at GitHub's merge commit for a pull request
-    ("Merge <head> into <base>", made by cmux-next-pr-merge-tree.yml) whose
+    ("Merge <head> into <base>", made by the retired PR merge-tree publisher) whose
     pull request is open with a different head now, and no pull request has
     that head any more;
   - such a pin whose pull request merged into feat-cmux-next at that head, and
@@ -69,7 +69,7 @@ non-trunk branch the head is read first, so a moved branch is superseded
 without the pull request and dispatch lookups.
 
 Usage: cmux_tui_superseded_push.py --event E --ref REF --sha SHA [--key KEY --run-id ID]
-Environment: GH_TOKEN (contents, pull-requests and actions read),
+Environment: GH_TOKEN (contents, pull-requests and actions read), GH_TOKEN_SPARES (tried in order on 403 or 429),
 GITHUB_REPOSITORY, GITHUB_API_URL (default https://api.github.com).
 Prints the reason and writes stale=true|false to $GITHUB_OUTPUT. Exits 0.
 """
@@ -109,22 +109,35 @@ class ApiError(Exception):
 
 
 def api(path: str) -> tuple[int, object]:
+    """GET PATH with GH_TOKEN, then each of GH_TOKEN_SPARES while the answer is 403 or 429.
+
+    A rate-limited github.token answered 403 to the cmux-next dispatch lookup on most branch pushes
+    (2026-11-24 23Z..11-25 01Z): "could not tell" kept the run, and an on-request head nobody asked
+    for built its three targets (about 100 runner-min) anyway. tree-preflight mints CI pool tokens
+    (scripts/ci/ci_pool_tokens.py) and lists github.token last among the spares."""
     base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     repo = os.environ["GITHUB_REPOSITORY"]
-    request = urllib.request.Request(
-        f"{base}/repos/{repo}/{path}",
-        headers={
-            "Authorization": f"Bearer {os.environ.get('GH_TOKEN', '')}",
-            "Accept": "application/vnd.github+json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            return response.status, json.loads(response.read().decode() or "null")
-    except urllib.error.HTTPError as error:
-        return error.code, None
-    except (urllib.error.URLError, OSError, ValueError) as error:
-        raise ApiError(f"GET {path}: {error}") from error
+    tokens = list(dict.fromkeys(t for t in [os.environ.get("GH_TOKEN", ""),
+                                            *os.environ.get("GH_TOKEN_SPARES", "").split()] if t)) or [""]
+    status = 0
+    for token in tokens:
+        request = urllib.request.Request(
+            f"{base}/repos/{repo}/{path}",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return response.status, json.loads(response.read().decode() or "null")
+        except urllib.error.HTTPError as error:
+            status = error.code
+            if status not in (403, 429):
+                return status, None
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            raise ApiError(f"GET {path}: {error}") from error
+    return status, None
 
 
 def ls_remote(remote: str, *patterns: str) -> str:
@@ -170,11 +183,14 @@ def branch_head(branch: str) -> str | None:
     return data.get("object", {}).get("sha", "")
 
 
+GONE = "no longer exists; keeping the run"
+
+
 def lane_verdict(ref: str, sha: str) -> tuple[bool, str]:
     branch = ref.removeprefix("refs/heads/")
     head = branch_head(branch)
     if head is None:
-        return False, f"{branch} no longer exists; keeping the run"
+        return False, f"{branch} {GONE}"
     if head == sha:
         return False, f"{sha[:12]} is still the head of {branch}"
     return True, f"{branch} moved to {head[:12]}; its newest push publishes that tree"
@@ -214,11 +230,21 @@ def unreviewed_verdict(ref: str, sha: str) -> tuple[bool, str] | None:
     # A cmux-next dispatch on the branch (#22303) probes this exact commit's tree with no base fallback,
     # so a head some dispatch already asked about keeps its publisher.
     status, data = api(f"actions/workflows/cmux-next.yml/runs?head_sha={sha}&event=workflow_dispatch&per_page=1")
+    branch = ref.removeprefix("refs/heads/")
+    if on_request and status in (403, 429) and os.environ.get("CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN", "") != "1":
+        # A rate-limited lookup is not a request. Every token answered 403 or 429 (the REST budget is spent), and
+        # "could not tell" used to keep the run: the head nobody asked for built its three ~28-min targets anyway.
+        # 11-26 20Z..11-27 02Z every sampled branch build (4 of 4: runs 45890032616, 45890500677, 45893698901,
+        # 45904278325) was this fail-open, about 470 of 3,207 runner-min in those 6 h (~1.9k a day). A head that
+        # wants its tree still has the trailer, a dispatch of this workflow (never this check), or
+        # cmux-tui-tree-request.yml. Undo: vars.CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN = '1'.
+        return True, (f"{sha[:12]} ({branch}) is built on request only, and the cmux-next dispatch lookup was "
+                      f"rate-limited (HTTP {status}), which is not a request. To publish this tree, add the trailer "
+                      "Cmux-Daemon-Tests: run or dispatch cmux-tui-artifacts.yml on the branch")
     if status != 200 or not isinstance(data, dict):
         raise ApiError(f"GET cmux-next.yml dispatches of {sha}: HTTP {status}")
     if data.get("total_count") or data.get("workflow_runs"):
         return None
-    branch = ref.removeprefix("refs/heads/")
     if on_request:
         return True, (f"{sha[:12]} ({branch}) is built on request only: nobody asked for its tree. "
                       "A pull request's same-tree checks use its merge tree or the base tree, and a hot verify "
@@ -229,6 +255,39 @@ def unreviewed_verdict(ref: str, sha: str) -> tuple[bool, str] | None:
                   "asked for it; a pull request's same-tree checks use its merge tree or the base tree. "
                   "To publish this tree anyway, add the trailer Cmux-Daemon-Tests: run, dispatch "
                   "cmux-tui-artifacts.yml on the branch, or dispatch cmux-next.yml before pushing")
+
+
+def integration_verdict(ref: str, sha: str) -> tuple[bool, str] | None:
+    """Superseded when a feat-cmux-next-* branch at SHA has no reader; None keeps the run.
+
+    TRUNK_PREFIXES keeps feat-cmux-next-* as "a base other heads build on", but most such branches are
+    neither a base nor a head: 2026-11-29 the repository had 1,957 of them, and in 05:00-06:26Z two of the four
+    cmux-tui artifacts runs that built a tree (about 180 runner-min each: two fat-LTO musl legs and darwin) were
+    pushes of feat-cmux-next-in-tree-pages-never-waits and feat-cmux-next-itp-cc64979u-ofe-holdred2-ce7d19f3,
+    with no pull request at either branch as head or base. The run is kept when its head commit asks for the
+    daemon tests, a pull request has SHA at its head (refs/pull/N/head over git: a closed one keeps it too), an
+    open pull request is based on the branch, or a cmux-next dispatch asked for SHA. A re-run (attempt > 1,
+    cmux-tui-tree-request.yml) is never superseded. Undo: vars.CMUX_TUI_INTEGRATION_ON_REQUEST = '0'."""
+    if os.environ.get("CMUX_TUI_INTEGRATION_ON_REQUEST", "1") == "0" or asks_for_daemon_tests(sha):
+        return None
+    if has_pull_request_head(sha):
+        return None
+    branch = ref.removeprefix("refs/heads/")
+    owner = os.environ["GITHUB_REPOSITORY"].partition("/")[0]
+    for query in (f"base={urllib.parse.quote(branch)}", f"head={urllib.parse.quote(f'{owner}:{branch}')}"):
+        status, data = api(f"pulls?state=open&{query}&per_page=1")
+        if status != 200 or not isinstance(data, list):
+            raise ApiError(f"GET pulls?{query}: HTTP {status}")
+        if data:
+            return None
+    status, data = api(f"actions/workflows/cmux-next.yml/runs?head_sha={sha}&event=workflow_dispatch&per_page=1")
+    if status != 200 or not isinstance(data, dict):
+        raise ApiError(f"GET cmux-next.yml dispatches of {sha}: HTTP {status}")
+    if data.get("total_count") or data.get("workflow_runs"):
+        return None
+    return True, (f"{sha[:12]} ({branch}) has no reader: no pull request has it at its head or is based on it, "
+                  "and no cmux-next dispatch asked for it. To publish this tree anyway, add the trailer "
+                  "Cmux-Daemon-Tests: run, dispatch cmux-tui-artifacts.yml on the branch, or open the pull request")
 
 
 def pin_verdict(sha: str) -> tuple[bool, str]:
@@ -308,6 +367,12 @@ def verdict(event: str, ref: str, sha: str, key: str, run_id: str,
                 stale, reason = unreviewed
     else:
         stale, reason = pin_verdict(sha) if ref.startswith(PIN_PREFIX) else lane_verdict(ref, sha)
+        # A deleted integration branch keeps its run with no API call: no pull request can be based on a branch
+        # that is gone, and its lookups would only spend the shared budget.
+        if not stale and ref.startswith(TRUNK_PREFIXES) and attempt == 1 and not reason.endswith(GONE):
+            unread = integration_verdict(ref, sha)
+            if unread is not None:
+                stale, reason = unread
     if stale and key:
         waiting = deferred_to(key, run_id)
         if waiting:

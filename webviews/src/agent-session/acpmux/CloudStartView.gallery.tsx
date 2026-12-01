@@ -67,31 +67,31 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
   height: 380,
   variants: {
     // The quiet view a person sees while a start is on its way (no showSteps): one line that names the
-    // stage, then why the chat waits and about how long. `inline` is the shipped look; the
+    // stage and counts its seconds live (then m:ss), never a guess at how long it usually takes. `inline` is the shipped look; the
     // `quiet-stacked-*`, `quiet-hint-*` and `quiet-thinking` variants show the other arms of
     // `cloud-start-quiet-look` on the same stages.
     "quiet-machine": {
-      note: "Just sent: the line says the Cloud machine is starting and that it usually takes under a minute.",
+      note: "Just sent: the line says the Cloud machine is starting, with its live seconds.",
       props: { start: { ...begun, step: "machine" } },
     },
     "quiet-copy": {
-      note: "The machine is up and the project copies; with no progress reported, the usual wait.",
+      note: "The machine is up and the project copies; with no progress reported, only its seconds.",
       props: { start: { ...begun, step: "folder", ...known } },
     },
     "quiet-copy-progress": {
-      note: "The copy reports its files: the line shows them in place of the usual wait.",
+      note: "The copy reports its files: the line shows them after its seconds.",
       props: { start: { ...begun, ...copyProgress } },
     },
     "quiet-setup": {
-      note: "The environment's setup script runs for the first time: a few minutes the first time.",
+      note: "The environment's setup script runs for the first time, with its seconds.",
       props: { start: { ...begun, ...setupRunning } },
     },
     "quiet-agent": {
-      note: "Last stage: the agent starts on the machine, usually a few seconds.",
+      note: "Last stage: the agent starts on the machine, with its seconds.",
       props: { start: { ...begun, step: "opening", agent: "Claude Code", ...known } },
     },
     "quiet-stacked-machine": {
-      note: "Arm stacked: the stage on the live line, the usual wait as a secondary line under it.",
+      note: "Arm stacked: the stage and its seconds on the live line, the copy's progress (when it reports) under it.",
       props: { start: { ...begun, step: "machine" }, quietLook: "stacked" },
     },
     "quiet-stacked-setup": {
@@ -142,6 +142,116 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
         },
       },
     },
+    "shots-before-clone": {
+      note: "shots: before #63855, clone",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.folder_missing",
+          message:
+            "~/paint is not ready on the machine: its bootstrap failed (step repository, repository failed). Read ~/.cmux/bootstrap/bootstrap.log on the machine: cmux cloud file-read --target machine:paint-dev --path ~/.cmux/bootstrap/bootstrap.log",
+        },
+      },
+    },
+    "shots-after-clone": {
+      note: "shots: after #63855, clone",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.clone_failed",
+          message:
+            "The repository did not clone on the Cloud machine, so ~/paint is not there: fatal: repository 'https://github.com/acme/paint.git/' not found",
+          surface: { what: "repoDidNotClone", next: "repoAccess" },
+        },
+      },
+    },
+    "shots-before-machine": {
+      note: "shots: before #63855, machine",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.start_failed",
+          message: "Couldn't start paint-dev: the machine did not become ready.",
+        },
+      },
+    },
+    "shots-after-machine": {
+      note: "shots: after #63855, machine",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.start_failed",
+          message: "Couldn't start paint-dev: the machine did not become ready.",
+          surface: { what: "machineDidNotStart", next: "retry" },
+        },
+      },
+    },
+    "shots-before-usage": {
+      note: "shots: before #63855, usage",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.agent_start_failed",
+          message: "Claude Code exited: You've hit your limit · resets 5pm",
+        },
+      },
+    },
+    "shots-after-usage": {
+      note: "shots: after #63855, usage",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.agent_start_failed",
+          message: "Claude Code exited: You've hit your limit · resets 5pm",
+          surface: { what: "agentOutOfUsage", next: "waitForUsage" },
+        },
+      },
+    },
+    "shots-before-login": {
+      note: "shots: before #63855, login",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.agent_start_failed",
+          message: "Claude Code exited: Invalid API key · Please run /login",
+        },
+      },
+    },
+    "shots-after-login": {
+      note: "shots: after #63855, login",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.agent_start_failed",
+          message: "Claude Code exited: Invalid API key · Please run /login",
+          surface: { what: "agentNotSignedIn", next: "agentSignIn" },
+        },
+      },
+    },
     "failed-open": {
       note: "A failed step opens the startup disclosure so the failed row and host details are immediately visible.",
       props: {
@@ -151,6 +261,22 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
           ...known,
           state: "failed",
           message: "Couldn't copy paint to paint-dev: the machine stopped answering.",
+        },
+      },
+    },
+    "failed-chat-not-shown": {
+      note: "The start opened but its Cloud chat never drew here in a minute: the card names it, keeps the prompt, and offers Retry (reattach, no second start) and Not now.",
+      props: {
+        start: {
+          ...begun,
+          step: "opening",
+          agent: "Claude Code",
+          ...known,
+          opened: true,
+          state: "failed",
+          code: "cloud_chat_not_shown",
+          message: "The Cloud chat started but didn't open in this tab. Retry to open it again.",
+          retryable: false,
         },
       },
     },
@@ -291,6 +417,51 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
         onDismiss: () => undefined,
       },
     },
+    "agent-out-of-usage": {
+      note: "The machine's agent (Claude) is out of usage: said as that, never as Cloud being unavailable; Run on This Mac goes on here.",
+      props: {
+        start: {
+          ...begun,
+          step: "opening",
+          ...known,
+          state: "failed",
+          code: "cloud_start_failed",
+          message: "The agent's account is out of usage. Try again later, switch accounts, or run on This Mac.",
+        },
+        onRunHere: () => undefined,
+        onDismiss: () => undefined,
+      },
+    },
+    "machine-not-started": {
+      note: "A start that failed with no words of its own: the machine didn't start, with Retry.",
+      props: {
+        start: {
+          ...begun,
+          step: "machine",
+          state: "failed",
+          code: "cloud_start_failed",
+          message: "The Cloud machine didn't start. Try again.",
+          retryable: true,
+        },
+        onRetry: () => undefined,
+        onRunHere: () => undefined,
+      },
+    },
+    "repo-not-cloned": {
+      note: "The repository didn't clone on the machine: the host's own sentence names it, with Retry.",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud_start_failed",
+          message: "Couldn't clone manaflow-ai/cmux on paint-dev. Check the repository's access and try again.",
+          retryable: true,
+        },
+        onRetry: () => undefined,
+      },
+    },
     "cloud-disabled": {
       note: "Cloud is off in the app (cloud_disabled): a sentence, never the raw code; Run on This Mac sends the same prompt here, Not now leaves the draft.",
       props: {
@@ -319,6 +490,7 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
       },
     },
     "start-failed-retry": {
+      // retry-prompt-ok: Retry sends the start prompt again and starts a billed Cloud machine.
       note: "A start that failed on its way with no retry flag (the agent didn't start): Retry sends it again under the same key, Run on This Mac beside it.",
       props: {
         start: {
@@ -454,6 +626,53 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
           clone: { state: "done", ...timing },
           setup: { state: "failed", status: "failed", logTail: "npm ERR! missing script: build", ...timing },
         },
+      },
+    },
+    "recovery-setup-selected": {
+      note: "A failed setup keeps its target and offers Edit cloud environment before Retry.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          environment: "env_selected",
+          retryable: true,
+          message: "Environment setup failed.",
+          setup: { state: "failed", status: "failed", hasScript: true, logTail: "setup exited with status 1" },
+        },
+        onOpenEnvironment: () => undefined,
+        onRetry: () => undefined,
+      },
+    },
+    "recovery-setup-resolved": {
+      note: "A failed setup keeps its target and offers Edit cloud environment before Retry.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          environment: "env_selected",
+          environmentId: "env_resolved",
+          retryable: true,
+          message: "Environment setup failed.",
+          setup: { state: "failed", status: "failed", hasScript: true, logTail: "setup exited with status 1" },
+        },
+        onOpenEnvironment: () => undefined,
+        onRetry: () => undefined,
+      },
+    },
+    "recovery-setup-status-only": {
+      note: "A failed setup keeps its target and offers Edit cloud environment before Retry.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          environment: "env_selected",
+          environmentId: "env_resolved",
+          retryable: true,
+          message: "Environment setup failed.",
+          setup: { state: "pending", status: "failed", hasScript: true, logTail: "setup exited with status 1" },
+        },
+        onOpenEnvironment: () => undefined,
+        onRetry: () => undefined,
       },
     },
     "checklist-setup-skipped": {

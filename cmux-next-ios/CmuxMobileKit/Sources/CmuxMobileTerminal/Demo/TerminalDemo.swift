@@ -23,13 +23,41 @@ public struct TerminalDemoRoot: View {
                 palette: ["#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#eee8d5"],
                 accent: "blue")), keep: false)
         }
+        // `-CmuxMobileTerminalDemoAttach`: the phone attaches into htop
+        // already running on a Mac pane of 120x40, the Mac answering the
+        // attach and each resize a round trip later (`-CmuxMobileTerminalDemoMac
+        // -CmuxMobileTerminalDemoMacMs N`, default 60), with the attach in series
+        // under `-CmuxMobileTerminalDemoAttachSerial` (TerminalAttachFirstFrameUITests).
+        let attach = Self.attachRequested
+            ? MockTerminalSession(playsIntro: false, macResize: Self.macResize ?? .milliseconds(60), attachesTo: (120, 40),
+                                  attachesInSeries: CommandLine.arguments.contains("-CmuxMobileTerminalDemoAttachSerial")) : nil
         let session: any TerminalSession
-        if TerminalDemoDriver.requestedPhases?.contains("projection") == true {
+        var altMac: MacPaneMockSession?
+        let phases = TerminalDemoDriver.requestedPhases ?? []
+        if let attach {
+            session = attach
+        } else if phases.contains("projection") || phases.contains("altproj") {
             // A Mac pane of 120x40 (or `-CmuxMobileTerminalDemoMacGrid 39x26`, a
             // pane narrower than the phone), through the session the app builds
-            // for a Mac terminal.
-            let grid = (UserDefaults.standard.string(forKey: "CmuxMobileTerminalDemoMacGrid") ?? "").split(separator: "x").compactMap { Int($0) }
-            let mac = grid.count == 2 ? MacPaneMockSession(columns: grid.first ?? 120, rows: grid.last ?? 40) : MacPaneMockSession()
+            // for a Mac terminal. `altproj`: htop already running in it, and
+            // the Mac answering a claim a round trip later
+            // (`-CmuxMobileTerminalDemoMacLatencyMs`, default 60: LTE), or never
+            // (`-CmuxMobileTerminalDemoMacKeepsSize YES`: Prefer this Mac).
+            let defaults = UserDefaults.standard
+            let grid = (defaults.string(forKey: "CmuxMobileTerminalDemoMacGrid") ?? "").split(separator: "x").compactMap { Int($0) }
+            let alt = phases.contains("altproj")
+            let latency = alt ? (defaults.object(forKey: "CmuxMobileTerminalDemoMacLatencyMs") as? Int ?? 60) : 0
+            let mac = MacPaneMockSession(columns: grid.count == 2 ? grid.first ?? 120 : 120, rows: grid.count == 2 ? grid.last ?? 40 : 40,
+                                         program: alt ? "htop" : nil, latency: .milliseconds(latency),
+                                         keepsSize: alt && defaults.bool(forKey: "CmuxMobileTerminalDemoMacKeepsSize"))
+            if alt {
+                altMac = mac
+                // `altproj` shows Settings → Terminal → Zoom Full-Screen Apps on
+                // (registered, never saved; a launch argument still wins).
+                defaults.register(defaults: [CmuxMobilePreferences.Key.terminalZoomFullScreenApps: true])
+                // Starts with no program remembered: the first htop is viewed, not fitted.
+                TerminalFitMemory.reset()
+            }
             session = TerminalSessionChoice.session(live: mac, mockDataEnabled: false, macName: "Mac", programName: "zsh")
         } else if TerminalDemoDriver.requestedPhases?.contains(where: { $0.hasPrefix("tuiheld-") }) == true {
             // `tuiheld`: the mock behind the phone's projection, as a Mac
@@ -42,11 +70,18 @@ public struct TerminalDemoRoot: View {
                 .flatMap(TerminalHostGridDemoSession.init(spec:)) ?? MockTerminalSession(macResize: Self.macResize)
         }
         let model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "zsh — cmux-next")
+        if let attach { model.demoFinalGrid = { attach.macState } }
+        if let altMac {
+            // The settle probe: htop is right at the PTY's grid, once no resize is on its way.
+            model.demoFinalColumns = { altMac.resizeInFlight ? nil : altMac.ptyGrid.columns }
+        }
         _model = State(initialValue: model)
         _host = State(initialValue: TerminalTabHost(model: model))
     }
 
     public static var isRequested: Bool { CommandLine.arguments.contains("-CmuxMobileTerminalDemo") }
+
+    static var attachRequested: Bool { CommandLine.arguments.contains("-CmuxMobileTerminalDemoAttach") }
 
     /// `-CmuxMobileTerminalDemoMac`: the mock answers a resize as the Mac does
     /// (its grid, a mirror reset and a replay, a round trip later:
@@ -80,6 +115,19 @@ public struct TerminalDemoRoot: View {
                 .accessibilityIdentifier("debug.terminal-demo")
         }
         .task {
+            // The attach demo: its trace goes in the step label once the
+            // page's probe ended (5 s after the start), for UI tests.
+            if Self.attachRequested {
+                for _ in 0..<100 {
+                    try? await ContinuousClock().sleep(for: .milliseconds(100))
+                    guard let trace = model.controller?.attachTrace else { continue }
+                    let ended = trace.marks.contains { $0.name == "probe-end" }
+                    model.demoNote = "attach.\(ended ? "done" : "running") first=\(trace.firstRightMs ?? -1) "
+                        + "fromstart=\(trace.firstRightFromStartMs ?? -1) marks=\(trace.line)"
+                    if ended { return }
+                }
+                return
+            }
             // The host grid demo is a still: no scripted phases. Its page's
             // layout goes in the step label, for UI tests.
             guard TerminalHostGridDemoSession.requestedSpec == nil else {
@@ -149,9 +197,7 @@ final class TerminalDemoDriver {
             await wait(1)
             mark("state " + (model.controller?.debugState ?? "-"))
         }
-        // Only when named: "oneattachment" leaves one picked photo and a draft, unsent.
-        let named = ["oneattachment"]
-        for phase in all + named where selected.contains(phase) {
+        for phase in all where selected.contains(phase) {
             mark("phase \(phase)")
             switch phase {
             case "scroll": await scroll()
@@ -159,7 +205,6 @@ final class TerminalDemoDriver {
             case "tui": await tui()
             case "vim": await vim()
             case "attachments": await attachments()
-            case "oneattachment": await oneAttachment()
             case "artifacts": await artifacts()
             case "follow": await follow()
             case "kbcodex": await keyboardOverCodex()
@@ -178,8 +223,9 @@ final class TerminalDemoDriver {
         if selected.contains("projection") { await projection() }
         if selected.contains("scrollbench") { await scrollBench() }
         if selected.contains("historyfling") { await historyFling() }
-        for variant in ["primary", "mouse", "keys", "primary-load", "mouse-load", "keys-load", "primary-slow", "mouse-slow"]
+        for variant in ["primary", "mouse", "keys", "primary-load", "mouse-load", "keys-load"]
         where selected.contains("tuipan-\(variant)") { await tuiPan(variant) }
+        if selected.contains("altproj") { await alternateProjection() }
         for variant in ["keys", "keys-load"] where selected.contains("tuiheld-\(variant)") { await tuiHeld(variant) }
         for variant in ["find", "select"] where selected.contains("highlight-\(variant)") { await highlightScroll(variant) }
         mark("end")
@@ -261,6 +307,10 @@ final class TerminalDemoDriver {
             ("claude-inline-long", "claudeinline 50 40 3000"),
             // Full screen: the drag is the wheel (T-SCROLL-12), not the page.
             ("claude-full", "claudewheel 50"),
+            // Leo, 2026-11-24: "we can just treat the scroll like any pedestrian
+            // scroll". The same app's history the phone keeps, scrolled as a
+            // plain scroll view (TerminalTUIReader): no wheel, no round trip.
+            ("claude-reader", "claudewheel 50"),
         ]
         model.composerText = "stream 600 1"
         model.send()
@@ -272,15 +322,28 @@ final class TerminalDemoDriver {
                 model.send()
                 await wait(3)
             }
+            let reader = name == "claude-reader"
             let full = name == "claude-full"
-            if !full { model.scrollToBottom() }
+            if !full, !reader { model.scrollToBottom() }
             await wait(1)
+            if reader {
+                // Rows for the phone to keep: the app scrolls its transcript
+                // up and back (every frame it draws on the way is kept).
+                model.controller?.tuiFling(velocity: 3000)
+                await wait(1.6)
+                model.controller?.tuiFling(velocity: -3000)
+                await wait(1.6)
+            }
             let mock = model.session as? MockTerminalSession
             let reports = mock?.wheelReports ?? 0, rows = mock?.wheelRows ?? 0
             let sampler = FrameSampler()
             sampler.start()
             for _ in 0..<3 {
-                if full {
+                if reader {
+                    model.controller?.tuiReaderFling(velocity: 3000)
+                    await wait(1.6)
+                    model.controller?.tuiReaderFling(velocity: -3000)
+                } else if full {
                     model.controller?.tuiFling(velocity: 3000)
                     await wait(1.6)
                     model.controller?.tuiFling(velocity: -3000)
@@ -292,6 +355,10 @@ final class TerminalDemoDriver {
                 await wait(1.6)
             }
             var line = "bench \(name) " + sampler.stop()
+            if reader {
+                let pacing = TerminalTUIReader.pacing
+                line += " kept=\(mock?.tuiTranscriptRowsAbove ?? 0) reader=\(model.controller?.tuiReader.isOpen == true ? "open" : "closed") readerframes=\(pacing.frames) readerhitches=\(pacing.hitches) readerlongest=\(String(format: "%.1f", pacing.longestMs))"
+            }
             if full, let mock {
                 line += " wheel=\(mock.wheelReports - reports) wheelrows=\(mock.wheelRows - rows)"
             }
@@ -349,10 +416,8 @@ final class TerminalDemoDriver {
     /// pans: `primary-load` redraws its live region every 16 ms, the
     /// full-screen app adds a row and redraws its whole screen every 16 ms.
     private func tuiPan(_ variant: String) async {
-        // `-slow`: the UI test drags slowly, as a reader does (the demo runs the same).
-        let base = variant.hasSuffix("-slow") ? String(variant.dropLast(5)) : variant
-        let load = base.hasSuffix("-load")
-        let screen = load ? String(base.dropLast(5)) : base
+        let load = variant.hasSuffix("-load")
+        let screen = load ? String(variant.dropLast(5)) : variant
         (model.session as? MockTerminalSession)?.stampsRedraws = true
         model.composerText = screen == "primary"
             ? (load ? "claudecli 12000 16" : "claudecli 1500 80")
@@ -366,8 +431,7 @@ final class TerminalDemoDriver {
         }
         session.batchesInputPerTurn = true
         defer { session.batchesInputPerTurn = false }
-        let meter = TerminalPanMeter(window: window, sends: { [weak session] in session?.sends ?? 0 },
-                                     position: { [weak controller] in controller?.debugContentY })
+        let meter = TerminalPanMeter(window: window, sends: { [weak session] in session?.sends ?? 0 })
         let bytes = session.bytesFromPhone, fetches = session.historyFetches, sends = session.sends
         let scrolls = session.appScrolls
         session.paintSamples = []
@@ -381,7 +445,7 @@ final class TerminalDemoDriver {
             if let lastUp = meter.lastTouchUp, meter.touchesDown == 0, CACurrentMediaTime() - lastUp > 4 { break }
         }
         meter.stop()
-        let result = meter.summary + meter.smoothness(rowHeight: controller.debugRowHeight) + " bytes=\(session.bytesFromPhone - bytes) sends=\(session.sends - sends)"
+        let result = meter.summary + " bytes=\(session.bytesFromPhone - bytes) sends=\(session.sends - sends)"
             + " appScrolls=\(session.appScrolls - scrolls) fetches=\(session.historyFetches - fetches) touches=\(meter.touches) isTUI=\(model.isTUI)"
             + Self.paintNote(session.paintSamples)
         model.demoNote = "tuipan-\(variant) done " + result
@@ -726,6 +790,73 @@ final class TerminalDemoDriver {
         }
     }
 
+    /// `altproj` (opt-in): htop on a Mac pane of 120x40 that answers a claim
+    /// a round trip later (`MacPaneMockSession`). `demoNote` keeps
+    /// `a.<stage>.mac<PTY resizes>.cl<claims and releases>.rb<replay bytes>
+    /// .st<settle ms>.uf<frames at a grid not final>.zg<zoom gestures>
+    /// .zs<zoom %>.cols<columns drawn>` current (TerminalProjectionUITests
+    /// `testAlternateScreen…`). Stages: `attach` (settled), `gestures` (the
+    /// UI test rotates, pinches and double taps until three zoom gestures
+    /// land, or 75 s), `kbup` and `kb` (the keyboard shown and hidden),
+    /// `typed` (`abc` typed into htop), `quit` (`q`), `again` (htop started
+    /// again from the shell), then `done`. A Mac that keeps its size
+    /// (`testAMacThatKeepsItsSize…`) skips the gestures stage: its test
+    /// drives none.
+    private func alternateProjection() async {
+        let mac = model.session.underlyingSession as? MacPaneMockSession
+        func counters(_ stage: String) {
+            let columns = model.controller?.appliedHostColumns ?? -1
+            note("a.\(stage).mac\(mac?.ptyResizes ?? -1).cl\(mac?.claimChanges ?? -1).rb\(mac?.replayBytes ?? -1)"
+                + ".st\(model.settleMs).uf\(model.unsettledTUIFrames).zg\(model.zoomGestures)"
+                + ".zs\(Int((model.zoomScale * 100).rounded())).cols\(columns)")
+        }
+        func settle(_ stage: String, timeout: Double) async {
+            var waited = 0.0
+            while model.settleMs == -1, waited < timeout {
+                counters(stage + "ing")
+                await wait(0.1)
+                waited += 0.1
+            }
+            await wait(0.3)
+            counters(stage)
+        }
+        await settle("attach", timeout: 8)
+        await wait(1)
+        var waited = 0.0
+        while model.zoomGestures < 3, waited < (mac?.keepsSize == true ? 0 : 75) {
+            counters("gestures")
+            await wait(0.25)
+            waited += 0.25
+        }
+        await wait(1)
+        counters("gestured")
+        await wait(0.5)
+        model.toggleKeyboard()
+        await wait(1.6)
+        counters("kbup")
+        await wait(0.6)
+        model.toggleKeyboard()
+        await wait(1.6)
+        counters("kb")
+        await wait(0.5)
+        model.controller?.startSettleProbe()
+        model.controller?.surface.sendText("abc", pressReturn: false, fullScreenApp: true)
+        await settle("typed", timeout: 3)
+        await wait(1)
+        model.controller?.surface.sendText("q", pressReturn: false, fullScreenApp: true)
+        await wait(1.5)
+        counters("quit")
+        await wait(0.5)
+        model.controller?.startSettleProbe()
+        model.controller?.surface.sendText("htop", pressReturn: true)
+        await settle("again", timeout: 6)
+        await wait(1)
+        for _ in 0..<600 {
+            counters("done")
+            await wait(0.25)
+        }
+    }
+
     private func note(_ label: String) {
         mark(label)
         // Each toggle step's PTY resizes, kept as a cumulative log: a UI test
@@ -822,19 +953,6 @@ final class TerminalDemoDriver {
         await wait(1.2)
         model.controller?.hideKeyboard()
         await wait(1.5)
-    }
-
-    /// The common case of one attachment, left in the composer with a draft:
-    /// the photo sits where the text starts (the gallery's composer scenes).
-    private func oneAttachment() async {
-        mark("one attachment")
-        let image = await MockArtifactSource.screenshotPNG().flatMap(UIImage.init(data:))
-        model.addAttachment(ComposerAttachment(kind: .image, name: "terminal.png", thumbnail: image))
-        await wait(0.6)
-        model.focusComposer()
-        await wait(1.2)
-        await type("what's wrong here?")
-        await wait(30)
     }
 
     private func attachments() async {
@@ -944,19 +1062,13 @@ final class TerminalPanMeter: NSObject {
     /// Sends to the "Mac" so far, read every frame.
     private let sends: () -> Int
     private var lastSends = 0
-    /// Where the content was drawn (points), read every measured frame (``TerminalScrollSmoothness``).
-    private let position: () -> CGFloat?
-    private var lastPosition: CGFloat?
-    /// How far it moved each measured frame (points).
-    private var steps: [CGFloat] = []
     /// Measured frames that had a send, and the most sends in one frame.
     private var sendFrames = 0
     private var maxSendsPerFrame = 0
 
-    init(window: UIWindow, sends: @escaping () -> Int = { 0 }, position: @escaping () -> CGFloat? = { nil }) {
+    init(window: UIWindow, sends: @escaping () -> Int = { 0 }) {
         self.window = window
         self.sends = sends
-        self.position = position
         lastSends = sends()
         super.init()
         watcher.changed = { [weak self] down, time in
@@ -981,11 +1093,8 @@ final class TerminalPanMeter: NSObject {
         if link.duration > 0 { period = link.duration }
         let sent = sends()
         defer { lastSends = sent }
-        let y = position()
-        defer { lastPosition = y }
         guard active, let lastFrame else { return }
         intervals.append(link.timestamp - lastFrame)
-        if let y, let lastPosition { steps.append(abs(y - lastPosition)) }
         if sent > lastSends { sendFrames += 1 }
         maxSendsPerFrame = max(maxSendsPerFrame, sent - lastSends)
     }
@@ -1004,15 +1113,8 @@ final class TerminalPanMeter: NSObject {
         }
         let hitches = intervals.filter { $0 > period * 1.5 }.count
         let stalls = intervals.filter { $0 > 0.05 }.count
-        return "frames=\(intervals.count) p50=\(ms(0.5)) p95=\(ms(0.95)) p99=\(ms(0.99)) max=\(ms(1)) hitches=\(hitches) stalls=\(stalls)"
+        return "frames=\(intervals.count) p50=\(ms(0.5)) p95=\(ms(0.95)) max=\(ms(1)) hitches=\(hitches) stalls=\(stalls)"
             + " sendFrames=\(sendFrames) maxSendsPerFrame=\(maxSendsPerFrame) periodMs=\(String(format: "%.1f", period * 1000))"
-    }
-}
-
-extension TerminalPanMeter {
-    /// How smoothly the content moved while measured (`motionFrames=0` when it never moved).
-    func smoothness(rowHeight: CGFloat) -> String {
-        TerminalScrollSmoothness(steps: steps)?.note(rowHeight: rowHeight) ?? " motionFrames=0"
     }
 }
 

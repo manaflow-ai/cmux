@@ -243,6 +243,9 @@ async fn a_delivery_that_may_have_reached_the_peer_is_never_relayed() {
             resends: 0,
             resent_at: 0,
             relay_post: None,
+            relay_unreached: false,
+            direct_maybe: false,
+            broker_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,
@@ -312,6 +315,9 @@ fn an_attempt_on_the_peer_link_is_saved_as_maybe_sent_until_the_link_refuses_it(
         resends: 0,
         resent_at: 0,
         relay_post: None,
+        relay_unreached: false,
+        direct_maybe: false,
+        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,
@@ -391,6 +397,32 @@ async fn a_send_whose_record_cannot_be_saved_is_refused_and_not_kept() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The duress `disk` leg: a send on a full disk is queued, not refused. The delivery waits in
+/// memory, and the next write that fits puts it on disk with whatever follows.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_outbox_enospc_holds_the_send_and_writes_it_once_there_is_room() {
+    let (hub, _) = setup(FakeHub::default());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("outbox.json");
+    hub.outbox.open(&path);
+    *hub.outbox.next_write_error.lock().unwrap() =
+        Some(std::io::Error::from_raw_os_error(libc::ENOSPC));
+
+    let held = call(&hub, method::MUX_SEND_QUEUE, request("huge-blue/lane", "held-on-full"))
+        .await
+        .unwrap();
+    assert!(held["deliveryId"].is_string(), "{held}");
+    assert_eq!(hub.outbox.list(None, 10).0.len(), 1);
+
+    // The disk has room again: the next send's write carries the held one too.
+    let next =
+        call(&hub, method::MUX_SEND_QUEUE, request("huge-blue/lane", "after-room")).await.unwrap();
+    assert!(next["deliveryId"].is_string(), "{next}");
+    let journal = std::fs::read_to_string(crate::hub::outbox::journal_path(&path)).unwrap();
+    assert!(journal.contains("held-on-full") && journal.contains("after-room"), "{journal}");
+}
+
 /// Another peer's link coming back (`peer_ready` is one signal for every peer) does not end the
 /// wait of a message whose own peer is still down: the retry sleeps out its delay instead of
 /// trying again, and writing its journal, once per other peer's reconnect.
@@ -431,6 +463,57 @@ async fn another_peers_ready_leaves_a_down_targets_retry_waiting() {
     );
 }
 
+/// Review of #53719, F1: a delivery whose own peer is up (its last attempt failed unsent without
+/// an outage) waits its own delay when another peer's link comes back; before, `peer_down_for`
+/// answered "not down" and every such delivery went again on each ready anywhere.
+#[tokio::test(start_paused = true)]
+async fn another_peers_ready_leaves_an_up_targets_retry_waiting() {
+    let (hub, _fake, peer) = setup_peer(FakeHub { unknown: true.into(), ..FakeHub::default() });
+    let id = queue(&hub, request("huge-blue/lane", "prompt-up-other-peer-ready")).await;
+    let d = after_attempt(&hub, &id, 1).await;
+    assert_eq!(d.state, State::Queued, "{d:?}");
+    // Its own peer is up now, its count unchanged: no ready of its own came.
+    peer.connected.store(true, SeqCst);
+    let fired = tokio::time::Instant::now();
+    for _ in 0..50 {
+        hub.outbox.note_peer_ready("elsewhere");
+        tokio::task::yield_now().await;
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let changed = hub.outbox.changed.notified();
+        if hub.outbox.get(&id).unwrap().attempts >= 2 {
+            break;
+        }
+        assert!(tokio::time::timeout_at(deadline, changed).await.is_ok(), "no attempt 2");
+    }
+    let waited = fired.elapsed();
+    assert!(
+        waited >= Duration::from_secs(RETRY_DELAYS_SECS[0]) - Duration::from_millis(100),
+        "attempt 2 came {waited:?} after 50 other peers' ready signals"
+    );
+}
+
+/// Review of #53719, F1: only a target's own peer's ready is its own. A target naming a peer
+/// this daemon does not know waits until that peer's link is ready; one naming no peer never
+/// wakes on a ready.
+#[test]
+fn a_ready_is_only_its_own_peers() {
+    let outbox = crate::hub::outbox::Outbox::default();
+    let unknown = own_ready_count(&outbox, "ghost/lane");
+    assert_eq!(unknown, Some(("ghost".to_owned(), 0)));
+    for target in ["lane", "/lane", "ghost/"] {
+        assert_eq!(own_ready_count(&outbox, target), None, "{target}");
+    }
+    assert!(!own_ready_since(&outbox, None));
+    outbox.note_peer_ready("elsewhere");
+    outbox.peer_ready.notify_waiters();
+    assert!(!own_ready_since(&outbox, unknown.as_ref()), "another peer's ready");
+    outbox.note_peer_ready("ghost");
+    assert!(own_ready_since(&outbox, unknown.as_ref()), "its own peer's ready");
+    assert_eq!(outbox.peer_ready_count("ghost"), 1);
+}
+
 /// A peer whose link is ready again while an attempt runs (before its failure is saved) ends
 /// the wait for the next one: the retry does not sleep out its delay with the peer up.
 #[tokio::test(start_paused = true)]
@@ -460,7 +543,7 @@ async fn a_peer_ready_during_an_attempt_ends_the_retry_wait() {
     assert_eq!(d.state, State::Queued, "{d:?}");
     let fired = tokio::time::Instant::now();
     peer.connected.store(true, std::sync::atomic::Ordering::SeqCst);
-    hub.outbox.peer_ready.notify_waiters();
+    hub.outbox.note_peer_ready("huge-blue");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         let changed = hub.outbox.changed.notified();

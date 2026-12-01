@@ -107,9 +107,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         loadAvatar()
         // The header's top-right toggles (Share Screen, Memory): each runs its panel's action.
-        transcript.onHeaderPanel = { [weak self] id in
-            if let self { HomeHeaderPanels.toggle(id, headerPanelContext) }
-        }
+        transcript.onHeaderPanel = { [weak self] id in if let self { HomeHeaderPanels.toggle(id, headerPanelContext) } }
         followChosenPicture()
         transcript.chatColors = service.chatColors  // Chat Colors…: this chat's own colours, live
         // task-owner: lives as long as this view; event-driven (Observation)
@@ -143,10 +141,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // A link pressed and moved: dragged into the layout's drop zones, a split or a pane opens it (LinkDragSession).
         transcript.onDragLink = { [weak services] url, point in services?.linkDrags.begin(url, screenPoint: point) ?? false }
-        // Forward… on a bubble: Send To… with its text (the palette asks where).
-        transcript.onForward = { text in
-            _ = registry.perform("home.sendSelectionTo", invocation: ActionInvocation(arguments: ["text": .string(text)], origin: .user))
-        }
+        // Forward… on a bubble: Send To… with its text (the palette asks where). Sign in on a signed-out Chief's card: the agent's own login typed and run in a terminal tab.
+        transcript.onForward = { text in _ = registry.perform("home.sendSelectionTo", invocation: ActionInvocation(arguments: ["text": .string(text)], origin: .user)) }
+        transcript.onChiefSignIn = { agent in _ = registry.perform("accounts.reauthenticate", invocation: ActionInvocation(arguments: ["provider": .string(agent)], origin: .user)) }
         let store = service.homeStore
         // task-owner: lives as long as this view; event-driven (Observation):
         // whether this is the Chief conversation, and a refresh of the
@@ -213,7 +210,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // Settings > Home: whether attached photos and videos keep their location.
         transcript.keepLocation = { [weak services] in services?.settings?.snapshot.homeKeepLocation ?? false }
-        transcript.clipboardHistory = service.clipboardHistory  // the + menu's recent copies
+        transcript.clipboardHistory = service.clipboardHistory; transcript.installPlusMenuActions(services.registry)  // the + menu's recent copies and its rows' actions
 
         spellCheckingWatch = Task { [weak self, weak services] in
             for await enabled in ObservationStream({ services?.settings?.snapshot.agentPaneComposer.spellChecking ?? false }) {
@@ -600,7 +597,8 @@ extension HomeHostView {
 
     /// A Chief turn started or ended (`working`: a Chief that uses a computer answers): the live view over the chat follows it.
     private func followComputerPopup(working: Bool) {
-        guard window != nil else { return }
+        // A chat kept hidden for a quick switch back (TopHomePageView's recent chats) shows no popup.
+        guard window != nil, !isHiddenOrHasHiddenAncestor || !working else { return }
         (computerPopup ?? makeComputerPopup()).follow(working: working)
     }
 

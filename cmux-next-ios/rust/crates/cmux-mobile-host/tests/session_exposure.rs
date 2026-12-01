@@ -24,6 +24,8 @@ use tokio_tungstenite::tungstenite::Message;
 const SESSION: &str = "00000000-0000-7000-8000-000000000001";
 const OTHER_SESSION: &str = "00000000-0000-7000-8000-000000000002";
 const ALIAS: &str = "visible-chat";
+/// Sessions the fake acpmux refuses, as acpmux refuses a chat on a machine whose link is down.
+const UNREACHABLE_PREFIX: &str = "far-mac/";
 
 struct Fixture {
     _server: FakeSignaling,
@@ -82,6 +84,18 @@ async fn fake_acpmux() -> (String, mpsc::UnboundedReceiver<Value>, Arc<AtomicUsi
                         if request["params"].get("waitLogs").is_some() {
                             counted.fetch_add(1, Ordering::SeqCst);
                         }
+                        // A chat on a machine whose link is down: acpmux refuses it.
+                        if request["params"]["sessionId"]
+                            .as_str()
+                            .is_some_and(|id| id.starts_with(UNREACHABLE_PREFIX))
+                        {
+                            let answer = json!({"jsonrpc":"2.0","id":request["id"],"error":{
+                                "code":"runtime","message":"far-mac is not connected",
+                                "data":{"detail":"the request was not sent","details":{"peer":"far-mac"}},
+                            }});
+                            let _ = sink.send(Message::Text(answer.to_string().into())).await;
+                            continue;
+                        }
                         let answer = json!({
                             "jsonrpc": "2.0",
                             "id": request["id"],
@@ -131,6 +145,7 @@ async fn fixture(initial: SessionExposure) -> Fixture {
         uploads_dir: uploads.path().to_path_buf(),
         browser: cmux_mobile_host::browser::BrowserConfig::default(),
         surface: cmux_mobile_host::surface::SurfaceConfig::default(),
+        viewport_sync: None,
     };
     let (exposure, session_exposure) = watch::channel(initial);
     let mac_id = uuid::Uuid::new_v4().to_string();
@@ -393,4 +408,43 @@ async fn known_canonical_session_is_still_refused_once_blocked() {
     }
     assert!(timeout(Duration::from_millis(200), fixture.backend.recv()).await.is_err());
     assert_eq!(fixture.info_calls.load(Ordering::SeqCst), 1);
+}
+
+/// A chat acpmux cannot resolve (its machine's link is down) fails alone, says which chat and why,
+/// is answered from memory the next time (on this channel or a new one, so the phone's reopened
+/// channel never waits on it again), and the chats after it keep going through.
+/// Leo, 2026-12-01: "it isn't serving up anything other than blanks and the metadata".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unreachable_chat_fails_alone_and_is_remembered() {
+    let far = format!("{UNREACHABLE_PREFIX}{}", uuid::Uuid::new_v4());
+    let mut fixture = fixture(state(&[])).await;
+    let connected = connect(&fixture).await;
+    let mut channel = connected.link.open("acpmux", json!({})).await.unwrap();
+    let attach = |id: &str, session: &str| {
+        Bytes::from(
+            json!({"jsonrpc":"2.0","id":id,"method":"_acpmux/attach","params":{"sessionId":session}})
+                .to_string(),
+        )
+    };
+    channel.send(attach("a-1", &far)).await.unwrap();
+    let refused = recv_json(&mut channel).await;
+    assert_eq!(refused["id"], "a-1");
+    assert_eq!(refused["error"]["message"], "far-mac is not connected");
+    assert_eq!(refused["error"]["data"]["reason"], "session_unreachable");
+    assert_eq!(refused["error"]["data"]["sessionId"], far.as_str());
+
+    // The next chat on the same channel goes through.
+    channel.send(prompt(SESSION)).await.unwrap();
+    assert_eq!(fixture.backend.recv().await.unwrap()["method"], "session/prompt");
+    let asked = fixture.info_calls.load(Ordering::SeqCst);
+
+    // A reopened channel asking for the same chat is answered at once, from memory.
+    drop(channel);
+    let mut again = connected.link.open("acpmux", json!({})).await.unwrap();
+    again.send(attach("a-2", &far)).await.unwrap();
+    let remembered = recv_json(&mut again).await;
+    assert_eq!(remembered["id"], "a-2");
+    assert_eq!(remembered["error"]["data"]["reason"], "session_unreachable");
+    let asked_after = fixture.info_calls.load(Ordering::SeqCst);
+    assert_eq!(asked_after, asked, "the remembered chat was not looked up again");
 }

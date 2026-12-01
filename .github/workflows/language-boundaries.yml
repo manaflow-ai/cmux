@@ -55,7 +55,7 @@ jobs:
             .github/workflows/language-boundaries.yml
           sparse-checkout-cone-mode: false
 
-      # A hash-keyed verdict (scripts/ci/verdict_cache_key.py; docs/ci/cmux-next-workflow-notes.md note-560): the
+      # A hash-keyed verdict (scripts/ci/verdict_cache_key.py; docs/ci/cmux-next-workflow-notes.md note-561): the
       # key hashes what the check reads that the event names without a fetch (the head, the base's script, manifest
       # and workflow, python). About 3 in 10 runs here repeat a head that already got a verdict (a description edit,
       # a label, a re-push of the same commit), and those replay it: same check, same conclusion, same annotations,

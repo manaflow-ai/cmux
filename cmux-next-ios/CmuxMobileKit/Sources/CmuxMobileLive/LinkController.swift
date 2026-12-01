@@ -1,11 +1,16 @@
 import CmuxConnectivityTelemetry
+#if canImport(CmuxMobileLinkFFI)
+import func CmuxMobileLinkFFI.setAppBackgrounded
+#endif
 import class CmuxMobileModel.ConnectTimeline
 import enum CmuxMobileModel.DeveloperOptions
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
 import Observation
+#if canImport(OSLog)
 import OSLog
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -19,6 +24,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "link")
 @Observable
 public final class LinkController {
     public private(set) var phase: LinkMachine.Phase = .idle
+    public private(set) var target: LinkMachine.Target?
     public private(set) var link: (any MacLink)?
     /// This Mac's data is on screen (a terminal, the Feed, a chat). With the
     /// app in front, the Rust link then runs its foreground probe
@@ -51,6 +57,8 @@ public final class LinkController {
     @ObservationIgnored private let events: LinkConnectivityEvents
     @ObservationIgnored private var dialTask: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
+    /// The foreground stall bound of the dial in flight (``LinkMachine/Effect/dialDeadline(generation:after:)``).
+    @ObservationIgnored private var stallTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     /// A heartbeat is armed: it probes the link on its beats.
@@ -84,6 +92,17 @@ public final class LinkController {
     nonisolated static let parkResumeWithin: Duration = parkHold - .seconds(30)
     /// A resumed parked link that does not answer within this is redialed.
     nonisolated static let parkedResumeProbeTimeout: Duration = .milliseconds(1500)
+    /// In front, a resumed link that stays silent past its hedge (about one
+    /// round trip past the two a live resume needs) gets a redial raced
+    /// against it: the probe fails, the link stays as the standby and keeps
+    /// being probed, and whichever answers first is kept. A remembered
+    /// endpoint that died during the park then costs the hedge plus the
+    /// redial, not 1.5 s plus it. Backgrounded holds keep the 1.5 s: no one
+    /// is waiting, and a needless dial costs battery.
+    nonisolated static func resumeProbeTimeout(_ link: any ParkableMacLink, backgrounded: Bool) -> Duration {
+        guard !backgrounded, let hedge = link.resumeHedge else { return parkedResumeProbeTimeout }
+        return min(hedge, parkedResumeProbeTimeout)
+    }
     @ObservationIgnored private var parkTask: Task<Void, Never>?
     /// When the Mac accepted the current park, on the clock that keeps
     /// running while the device sleeps.
@@ -158,14 +177,15 @@ public final class LinkController {
         accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String
     ) {
         machine = LinkMachine(transport: transport, relayOnly: relayOnly, blockUDP: blockUDP)
+        if UserDefaults.standard.bool(forKey: LinkMachine.fastForegroundRetryKey) {
+            machine.useFastForegroundRetry(seed: UInt64.random(in: .min ... .max))
+        }
         self.dialer = dialer
         self.clock = clock
         self.beat = beat
         self.events = LinkConnectivityEvents(telemetry: telemetry)
         self.accessToken = accessToken
     }
-
-    public var target: LinkMachine.Target? { machine.target }
 
     /// Warms the next dial in `teamID` (signaling socket, ICE servers); logs the steps.
     public func prewarm(baseURL: URL, teamID: String, deviceID: String) {
@@ -190,6 +210,17 @@ public final class LinkController {
     private nonisolated static func connect(dialer: any MacLinkDialer, endpoint: LinkEndpoint, transport: TransportKind,
                                             forceRefresh: Bool, events: LinkConnectivityEvents,
                                             accessToken: @Sendable (Bool) async throws -> String) async throws -> any MacLink {
+        // The token and the dial are one "link-connect" span (``PhoneTrace``): a launch, a
+        // reconnect after a drop and a forced token refresh alike.
+        try await PhoneTrace.action("link-connect", args: ["transport": "\(transport)", "refresh": "\(forceRefresh)"]) {
+            try await dial(dialer: dialer, endpoint: endpoint, transport: transport, forceRefresh: forceRefresh,
+                           events: events, accessToken: accessToken)
+        }
+    }
+
+    private nonisolated static func dial(dialer: any MacLinkDialer, endpoint: LinkEndpoint, transport: TransportKind,
+                                         forceRefresh: Bool, events: LinkConnectivityEvents,
+                                         accessToken: @Sendable (Bool) async throws -> String) async throws -> any MacLink {
         let token = try await accessToken(forceRefresh)
         ConnectTimeline.shared.mark("token_ready")
         let link = try await dialer.dial(endpoint, transport: transport, accessToken: token)
@@ -208,30 +239,61 @@ public final class LinkController {
     /// the roam waits this long for the burst to end.
     nonisolated static let networkSettle: Duration = .milliseconds(150)
     @ObservationIgnored private var networkTask: Task<Void, Never>?
+    /// A roam is running (the dialer's `networkChanged` has not returned).
+    @ObservationIgnored private var roaming = false
+    /// A change came while a roam ran: one more roam follows it, onto the latest network.
+    @ObservationIgnored private var roamAgain: (baseURL: URL, teamID: String, deviceID: String)?
 
     /// The phone's network changed or came back: the live link moves onto it
     /// without a redial (WireGuard roams in place), and a link that already
     /// failed redials now instead of at its backoff.
+    ///
+    /// One roam at a time. A burst of changes settles first (`networkSettle`); a change during a
+    /// roam waits for it and then roams once more, however many came. Cancelling the settle never
+    /// stopped a roam already under way, so a burst ran several at once (four within 0.7 s on
+    /// a153's phone), each restarting the path and re-checking the signaling socket.
     public func networkChanged(baseURL: URL, teamID: String, deviceID: String) {
+        if roaming {
+            roamAgain = (baseURL, teamID, deviceID)
+            return
+        }
         networkTask?.cancel()
-        let dialer = dialer
-        let accessToken = accessToken
         let clock = clock
-        let events = events
         networkTask = Task { [weak self] in
             do { try await clock.sleep(for: Self.networkSettle) } catch { return }
-            ConnectTimeline.shared.mark("network_changed")
-            // Detached: the roam must not wait for the main actor.
-            let steps = await Task.detached { () -> [(String, Double)] in
-                guard let token = try? await accessToken(false) else { return [] }
-                return await dialer.networkChanged(baseURL: baseURL, teamID: teamID, deviceID: deviceID, accessToken: token)
-            }.value
-            log.info("network changed: \(steps.map { "\($0.0)=\(Int($0.1.rounded()))" }.joined(separator: " "), privacy: .public)")
-            ConnectTimeline.shared.mark("network_roamed", detail: steps.map { "\($0.0)=\(Int($0.1.rounded()))" }.joined(separator: " "))
-            events.roamed(steps)
-            guard let self, !Task.isCancelled else { return }
-            self.send(.networkChanged)
+            // A settle whose sleep already ended still waits for the main actor; a newer change that
+            // cancelled it meanwhile owns the roam (kit runs 11-28: four roams, two at once, when the
+            // main actor was busy past the settle).
+            guard !Task.isCancelled else { return }
+            await self?.roam(baseURL: baseURL, teamID: teamID, deviceID: deviceID)
         }
+    }
+
+    private func roam(baseURL: URL, teamID: String, deviceID: String) async {
+        if roaming {
+            roamAgain = (baseURL, teamID, deviceID)
+            return
+        }
+        roaming = true
+        let dialer = dialer
+        let accessToken = accessToken
+        let events = events
+        ConnectTimeline.shared.mark("network_changed")
+        // Detached: the roam must not wait for the main actor.
+        let steps = await Task.detached { () -> [(String, Double)] in
+            guard let token = try? await accessToken(false) else { return [] }
+            return await dialer.networkChanged(baseURL: baseURL, teamID: teamID, deviceID: deviceID, accessToken: token)
+        }.value
+        roaming = false
+        log.info("network changed: \(steps.map { "\($0.0)=\(Int($0.1.rounded()))" }.joined(separator: " "), privacy: .public)")
+        ConnectTimeline.shared.mark("network_roamed", detail: steps.map { "\($0.0)=\(Int($0.1.rounded()))" }.joined(separator: " "))
+        events.roamed(steps)
+        if let next = roamAgain {
+            roamAgain = nil
+            networkChanged(baseURL: next.baseURL, teamID: next.teamID, deviceID: next.deviceID)
+            return
+        }
+        send(.networkChanged)
     }
 
     /// Sign-out: forget warm sockets and cached servers.
@@ -261,6 +323,9 @@ public final class LinkController {
             break
         }
         quickProbe = (event == .foreground || isResume) && effects.contains { if case .probe = $0 { true } else { false } }
+        if target != machine.target {
+            target = machine.target
+        }
         if phase != machine.phase {
             log.info("link \(String(describing: self.machine.phase), privacy: .public)")
             phase = machine.phase
@@ -302,6 +367,7 @@ public final class LinkController {
         case .close:
             closeStandby()
             dialTask?.cancel()
+            stallTask?.cancel()
             watchTask?.cancel()
             heartbeatTask?.cancel()
             probeTask?.cancel()
@@ -319,6 +385,7 @@ public final class LinkController {
         case .dial(let generation, let macID, let transport):
             dialTask?.cancel()
             retryTask?.cancel()
+            stallTask?.cancel()
             guard var endpoint = endpoint(macID) else {
                 events.dialSkipped(macID: macID)
                 send(.dialFailed(generation: generation, reason: "not registered yet"))
@@ -326,9 +393,11 @@ public final class LinkController {
             }
             endpoint.relayOnly = machine.relayOnly
             endpoint.blockUDP = machine.blockUDP
+            endpoint.proxyOnly = DeveloperOptions.proxyOnly
+            endpoint.dropWireGuard = DeveloperOptions.dropWireGuard
             endpoint.browserVideoOnChannel = DeveloperOptions.browserVideoOnChannel
             endpoint.forceRelay = DeveloperOptions.forceRelay
-            log.info("dial \(transport.rawValue, privacy: .public) relayOnly=\(endpoint.relayOnly, privacy: .public) blockUDP=\(endpoint.blockUDP, privacy: .public) forceRelay=\(endpoint.forceRelay, privacy: .public)")
+            log.info("dial \(transport.rawValue, privacy: .public) relayOnly=\(endpoint.relayOnly, privacy: .public) blockUDP=\(endpoint.blockUDP, privacy: .public) forceRelay=\(endpoint.forceRelay, privacy: .public) proxyOnly=\(endpoint.proxyOnly, privacy: .public) dropWireGuard=\(endpoint.dropWireGuard, privacy: .public)")
             let dialer = dialer
             let accessToken = accessToken
             let forceRefresh = refreshTokenNextDial
@@ -375,8 +444,18 @@ public final class LinkController {
                         return
                     }
                     if Self.authRefused(error) { self?.refreshTokenNextDial = true }
+                    if let block = Self.networkBlock(error) {
+                        self?.send(.networkBlocked(generation: generation, block))
+                    }
                     self?.send(.dialFailed(generation: generation, reason: Self.reason(error)))
                 }
+            }
+        case .dialDeadline(let generation, let delay):
+            stallTask?.cancel()
+            let clock = clock
+            stallTask = Task { [weak self] in
+                do { try await clock.sleep(for: delay) } catch { return }
+                self?.send(.dialStalled(generation: generation))
             }
         case .scheduleRetry(let generation, let delay):
             retryTask?.cancel()
@@ -403,7 +482,7 @@ public final class LinkController {
             }
             probeTask?.cancel()
             probeTask = nil
-            probe(generation: generation, timeout: Self.parkedResumeProbeTimeout)
+            probe(generation: generation, timeout: Self.resumeProbeTimeout(link, backgrounded: machine.isBackgrounded))
             // Resumed in the background for a hold (a call, a notification
             // action): the link stays watched until the hold parks it again.
             if machine.isBackgrounded { startHeartbeat(generation: generation) }
@@ -607,6 +686,20 @@ public final class LinkController {
 
     private func applyForegroundProbe() {
         link?.setForegroundProbe(onScreen && !machine.isBackgrounded)
+        #if canImport(CmuxMobileLinkFFI)
+        // Rust stops the 750 ms direct re-probe while backgrounded (`set_app_backgrounded`).
+        setAppBackgrounded(backgrounded: machine.isBackgrounded)
+        #endif
+    }
+
+    /// The keyboard is coming up over this link's terminal or chat: the
+    /// first key follows in a few hundred ms. Waking the radio now moves
+    /// the idle-to-connected promotion off that key (RFD 0142 T2). The
+    /// coordinator calls it for the focused Mac only; the Rust link
+    /// decides whether a datagram goes out.
+    public func prewake() {
+        guard onScreen, !machine.isBackgrounded else { return }
+        link?.prewake()
     }
 
     private func adopt(_ link: any MacLink, generation: Int) {
@@ -770,16 +863,25 @@ public final class LinkController {
     /// (`LiveAPI.Failure`), or the dial's signaling upgrade, which the Rust
     /// link reports as code `unauthorized`.
     nonisolated static func authRefused(_ error: any Error) -> Bool {
-        if let failure = error as? LiveAPI.Failure { return failure.status == 401 }
+        if let failure = error as? any LinkServiceFailure { return failure.status == 401 }
         if let error = error as? LinkError { return error.code == LinkError.unauthorized }
         return false
     }
+
+    /// The record of a dial that found no way to the Mac (`network_blocked`).
+    nonisolated static func networkBlock(_ error: any Error) -> NetworkBlock? {
+        guard let error = error as? LinkError, error.code == LinkError.networkBlocked else { return nil }
+        return NetworkBlock(json: error.message)
+    }
+
+    /// What blocks the link on this network, while the quiet retries go on.
+    public var networkBlock: NetworkBlock? { machine.networkBlock }
 
     /// A short, display-safe reason for a dial or link error.
     /// The mapping lives with ``LinkError`` (`displayReason`); never a code or a type name.
     nonisolated static func reason(_ error: any Error) -> String {
         if let error = error as? LinkError { return error.displayReason }
-        if error is LiveAPI.Failure { return "the cmux service refused the request" }
+        if error is any LinkServiceFailure { return "the cmux service refused the request" }
         return String(UserFacingError.message(error, fallback: "the connection to the Mac failed").prefix(80))
     }
 }

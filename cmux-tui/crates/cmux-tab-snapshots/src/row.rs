@@ -3,6 +3,7 @@
 use crate::hash::{BlobHash, Mime};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize, Serializer};
+use std::collections::HashMap;
 
 /// What a tab shows. Serialized lowercase. A kind this build does not know
 /// decodes to [`Kind::Other`], so an old phone keeps working with a new Mac.
@@ -60,6 +61,12 @@ impl<'de> Deserialize<'de> for Kind {
 #[serde(rename_all = "camelCase", default)]
 pub struct Row {
     pub tab_id: String,
+    /// The tab's durable id on the Mac (the daemon's `tab_resource_id`):
+    /// unlike `tabId`, a surface id that only means something within one run
+    /// of the daemon, it stays the tab's across daemon restarts and is never
+    /// given to another tab. Empty when unknown.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tab_key: String,
     pub title: String,
     pub kind: Kind,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,7 +96,8 @@ impl Row {
     /// True when the rows show the same thing. `capturedAtMs` is not content:
     /// a recapture with the same bytes is not a change.
     pub fn same_content(&self, other: &Self) -> bool {
-        self.title == other.title
+        self.tab_key == other.tab_key
+            && self.title == other.title
             && self.kind == other.kind
             && self.favicon_hash == other.favicon_hash
             && self.thumb_hash == other.thumb_hash
@@ -120,6 +128,8 @@ where
 #[serde(rename_all = "camelCase", default)]
 pub struct RowPatch {
     pub tab_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -167,6 +177,7 @@ impl RowPatch {
     pub fn full(row: &Row) -> Self {
         Self {
             tab_id: row.tab_id.clone(),
+            tab_key: Some(row.tab_key.clone()),
             title: Some(row.title.clone()),
             kind: Some(row.kind.clone()),
             favicon_hash: Some(row.favicon_hash),
@@ -190,6 +201,7 @@ impl RowPatch {
         }
         Some(Self {
             tab_id: new.tab_id.clone(),
+            tab_key: changed(&old.tab_key, &new.tab_key),
             title: changed(&old.title, &new.title),
             kind: changed(&old.kind, &new.kind),
             favicon_hash: changed(&old.favicon_hash, &new.favicon_hash),
@@ -208,6 +220,7 @@ impl RowPatch {
     /// Folds a later patch for the same tab into this one: a field the later
     /// patch carries wins.
     pub fn merge(&mut self, next: Self) {
+        later(&mut self.tab_key, next.tab_key);
         later(&mut self.title, next.title);
         later(&mut self.kind, next.kind);
         later(&mut self.favicon_hash, next.favicon_hash);
@@ -224,6 +237,7 @@ impl RowPatch {
 
     /// Writes the carried fields into `row`.
     pub fn apply(&self, row: &mut Row) {
+        take(&mut row.tab_key, self.tab_key.clone());
         take(&mut row.title, self.title.clone());
         take(&mut row.kind, self.kind.clone());
         take(&mut row.favicon_hash, self.favicon_hash);
@@ -242,14 +256,31 @@ impl RowPatch {
 /// Puts `rows` in `order`: the listed tabs first, in the listed order, then
 /// every unlisted tab in its old relative order. Unknown and repeated ids
 /// in `order` are ignored. Returns true when the order changed.
+///
+/// Linear in `rows` plus `order` (RFD 0189): each listed id is one hash
+/// lookup, not a scan of the rows. Rows sharing an id are taken first to
+/// last, as the scan took them.
 pub fn reorder<S: AsRef<str>>(rows: &mut Vec<Row>, order: &[S]) -> bool {
     let mut pending: Vec<Option<Row>> = std::mem::take(rows).into_iter().map(Some).collect();
     let before: Vec<String> = pending.iter().flatten().map(|r| r.tab_id.clone()).collect();
+    // The first untaken row of each id, and for each row the next row with
+    // its id.
+    let mut first: HashMap<&str, usize> = HashMap::with_capacity(before.len());
+    let mut next_same: Vec<Option<usize>> = vec![None; before.len()];
+    for (i, id) in before.iter().enumerate().rev() {
+        let later = first.insert(id.as_str(), i);
+        if let Some(slot) = next_same.get_mut(i) {
+            *slot = later;
+        }
+    }
     let mut out = Vec::with_capacity(pending.len());
     for id in order {
-        let id = id.as_ref();
-        let slot = pending.iter_mut().find(|r| r.as_ref().is_some_and(|r| r.tab_id == id));
-        if let Some(row) = slot.and_then(Option::take) {
+        let Some(i) = first.get(id.as_ref()).copied() else { continue };
+        match (next_same.get(i).copied().flatten(), before.get(i)) {
+            (Some(next), Some(key)) => first.insert(key.as_str(), next),
+            _ => first.remove(id.as_ref()),
+        };
+        if let Some(row) = pending.get_mut(i).and_then(Option::take) {
             out.push(row);
         }
     }
@@ -258,3 +289,7 @@ pub fn reorder<S: AsRef<str>>(rows: &mut Vec<Row>, order: &[S]) -> bool {
     *rows = out;
     changed
 }
+
+#[cfg(test)]
+#[path = "row_tests.rs"]
+mod tests;

@@ -161,6 +161,10 @@ impl LocalStore {
                 return Err(e);
             }
             let before = seg.written.fetch_add(line.len() as u64, Ordering::AcqRel);
+            // Counted over the whole log, not this segment: the segments before this one each
+            // hold about `segment_bytes`, so a store whose segments are smaller than a mark, or
+            // no multiple of one, still passes every mark.
+            let before = u64::from(seg.index).saturating_mul(self.segment_bytes) + before;
             *grown = before / GROWN_EVERY != (before + line.len() as u64) / GROWN_EVERY;
             return Ok(());
         }
@@ -216,8 +220,14 @@ impl LocalStore {
     /// leaves the copy to the first scan, as before.
     fn copy_filled_segment(&self, id: &str, index: u32) {
         let path = self.dir(id).join("events").join(format!("{index:06}.ndjson"));
-        let scan =
-            super::kind_index::Scan { kinds: &[], copied: true, strict: false, heads: false };
+        let scan = super::kind_index::Scan {
+            kinds: &[],
+            copied: true,
+            strict: false,
+            heads: false,
+            whole: false,
+            calls: false,
+        };
         if let Err(e) = self.scan_segment(id, index, &path, &scan, &mut |_| true) {
             tracing::debug!(session = %id, segment = index, "copying a filled segment failed: {e}");
         }

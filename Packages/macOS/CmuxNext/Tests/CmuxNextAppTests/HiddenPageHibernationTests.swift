@@ -7,6 +7,7 @@ import CmuxNextCompat
 import CmuxNextMobileHost
 import Observation
 import CmuxNextSettings
+import CmuxNextWakeups
 import Foundation
 import Testing
 import CmuxNextTestSupport
@@ -249,6 +250,34 @@ import CmuxNextTestSupport
         try await rig.until("the phones got its snapshot") { sent() }
     }
 
+    /// The same ask: a hibernated page's snapshot lived in memory only, so after the next relaunch its tab (no page
+    /// until shown) had no picture for the phones' card. The snapshot is now also kept on disk with the pages' last
+    /// pictures (`BrowserPageFrames`), which the next run reads.
+    @Test func aHibernatedPageKeepsItsSnapshotOnDiskForTheNextRun() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let shot = try Self.picture(shade: 0.5, width: 800, height: 500)
+        rig.hibernation.capture = { _ in shot }
+        rig.hibernation.pressureDidChange(.normal) // nothing hibernates until the frames are set below
+        let key = try await rig.hide(rig.page("disk", body: "<p>disk</p>"))
+        let cache = rig.services.cache
+        try await rig.until("the leave capture ended") { cache.pageCapturesInFlight.isEmpty }
+        let framesFolder = rig.folder.appendingPathComponent("page-frames", isDirectory: true)
+        let frames = BrowserPageFrames(directory: framesFolder) // set after the leave capture: only the snapshot can land
+        await frames.prefetch(on: BackgroundWork()).value
+        cache.pageFrames = frames
+        try #require(BrowserPageFrames.read(key, in: framesFolder) == nil)
+        rig.hibernation.pressureDidChange(.critical)
+        rig.skipped += .seconds(HibernationPlanner.Pace.critical.minimumHidden)
+        rig.hibernation.replan()
+        try await rig.until("the page hibernated") { rig.isHibernated(key) || rig.exemption(key) != nil }
+        try #require(rig.isHibernated(key))
+        try await rig.until("its snapshot is on disk") { BrowserPageFrames.read(key, in: framesFolder) != nil }
+        let nextRun = BrowserPageFrames(directory: framesFolder)
+        await nextRun.prefetch(on: BackgroundWork()).value
+        #expect(nextRun.hasPicture(key), "the next run holds the hibernated tab's picture")
+    }
+
     /// The same ask: a leave picture taken while no phone was paired was never sent, so the phone that paired later
     /// showed a blank card for that page until it was shown and left again. Every picture held now goes to it.
     @Test func aPhoneThatPairsGetsThePicturesTakenBeforeIt() async throws {
@@ -440,39 +469,9 @@ import CmuxNextTestSupport
         try await rig.until("the woken page loaded") { rig.hibernation.wakeLog.records.last?.loadedMs != nil }
         let wake = try #require(rig.hibernation.wakeLog.records.last)
         #expect(wake.tab == key && wake.engine == .webkit && wake.visible, "the wake was not the shown page's: \(wake)")
-        #expect(wake.snapshot, "the pane had no snapshot while the page came back")
+        #expect(wake.snapshot, "the page kept no snapshot for its previews")
         #expect((wake.mountedMs ?? .max) <= (wake.loadedMs ?? 0), "the page loaded before it was back: \(wake)")
         #expect(rig.hibernation.snapshots.count == 0, "the woken page's snapshot stayed in the store")
-    }
-
-    /// "Shows its last frame in under 100 ms" had no number: the log timed the page being back and
-    /// loaded, never the picture. A wake now carries when the pane got its last frame (`picture_ms`).
-    @Test func aWakeCarriesWhenItsLastFrameShowed() throws {
-        var log = HibernationWakes()
-        let start = ContinuousClock.now
-        log.start("a", engine: .cef, snapshot: true, at: start)
-        log.pictureShown("a", at: start.advanced(by: .milliseconds(18)))
-        log.mounted("a", visible: true, at: start.advanced(by: .milliseconds(60)))
-        #expect(log.records.last?.pictureMs == 18 && log.records.last?.mountedMs == 60)
-        // A picture already on screen when the wake starts counts as 0; a wake with none says none.
-        log.pictureShown("b", at: start)
-        log.start("b", engine: .cef, snapshot: true, at: start.advanced(by: .milliseconds(5)))
-        log.mounted("b", visible: true, at: start.advanced(by: .milliseconds(40)))
-        #expect(log.records.last?.pictureMs == 0)
-        log.start("c", engine: .webkit, snapshot: false, at: start)
-        log.mounted("c", visible: true, at: start.advanced(by: .milliseconds(9)))
-        #expect(log.records.last?.tab == "c" && log.records.last?.pictureMs == nil)
-        // A page closed asleep leaves no picture time for a later page of the same key.
-        log.pictureShown("d", at: start)
-        log.forget("d")
-        log.start("d", engine: .cef, snapshot: false, at: start)
-        log.mounted("d", visible: true, at: start.advanced(by: .milliseconds(3)))
-        #expect(log.records.last?.pictureMs == nil)
-        guard case .array(let rows) = log.json, case .object(let first)? = rows.first else {
-            Issue.record("the wake log's JSON is not a list of objects")
-            return
-        }
-        #expect(first["picture_ms"] == .number(18))
     }
 
     /// Leo (PR 23083): a hibernated page comes back where it was, with what its fields held.

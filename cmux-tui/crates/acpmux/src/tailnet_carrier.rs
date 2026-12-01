@@ -1,21 +1,24 @@
 //! The tailnet path of acpmux peer links (`peer_tailnet.rs`), for a person who runs Tailscale
-//! and turns it on. RFD 0164 "Tailnet carrier", slice T6. Opt-in, default off.
+//! has it. RFD 0164 "Tailnet carrier", slice T6. Opt-in, default off.
 //!
-//! - **Setting.** `CMUX_TAILNET_CARRIER` = `off` (default; also unset or unknown) |
-//!   `direct-only` | `on`: the daemon-side form of the setting `transport.tailnetCarrier`.
-//!   `off` makes no tailscale call at all, in either direction.
+//! - **Setting.** `transport.tailnetCarrier` = `off` (default) | `direct-only` | `on`;
+//!   `CMUX_TAILNET_CARRIER` overrides it (tests, development). An unknown value is `off`.
+//!   `off` makes no tailscale call at all, in either direction. Without Tailscale, `direct-only`
+//!   costs one failed LocalAPI read: no candidate, no listener on a tailnet address, no error.
 //! - **Learning the address.** Locally and read-only: the peer record's host (the ssh
-//!   destination's host or the URL's host) is matched against this machine's `tailscale
-//!   status --json` (an address, the MagicDNS name, its short name or the OS host name; one
-//!   node only, online, never this machine). Nothing is advertised on the wire, so old and new
-//!   daemons need no negotiation: see "Lockstep" below.
+//!   destination's host or the URL's host) is matched against this machine's tailscaled status
+//!   (an address, the MagicDNS name, its short name or the OS host name; one node only, online,
+//!   never this machine). The status is read from tailscaled's LocalAPI
+//!   (`cmux_tailnet_local::TailnetLocal`, about 2 ms, no process) and from `tailscale status
+//!   --json` only when the LocalAPI is unavailable ([`PathSource`]). Nothing is advertised on
+//!   the wire, so old and new daemons need no negotiation: see "Lockstep" below.
 //! - **Which hint is offered.** The status says how this machine reaches the node: `CurAddr`
 //!   set is direct, a peer relay or a DERP region is not. `direct-only` offers only direct;
 //!   `on` offers every path, the non-direct ones in the relayed class (they never beat a direct
 //!   path, and compete with the hub relay by round trip).
-//! - **No wait on tailscaled.** The status is a snapshot ([`Snapshots`]) read from memory;
-//!   one background CLI call refreshes it at most every [`FRESH`], a failed one every
-//!   [`FAILED_FRESH`].
+//! - **No wait on tailscaled.** The status is a snapshot read from memory: the LocalAPI's
+//!   refreshes itself on its own thread; the CLI fallback ([`Snapshots`]) makes one background
+//!   call at most every [`FRESH`], a failed one every [`FAILED_FRESH`].
 //! - **Receiving side.** With the setting on, the daemon also listens on its own tailnet
 //!   address at the port of its loopback listener ([`serve_peers`]). A connection is admitted
 //!   only when `whois` of its source names a node of the same person (the pattern of
@@ -31,6 +34,7 @@
 //! passed in, so the rules are tested without tailscale.
 
 use crate::tailnet::{Identity, Node, PeerPath, Status, Tailnet, is_tailnet_ip};
+use cmux_tailnet_local::{TailnetLocal, TailnetView};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,10 +44,14 @@ use tokio::sync::Notify;
 
 /// The setting, as the daemon reads it.
 pub const ENV: &str = "CMUX_TAILNET_CARRIER";
+/// The settings key the app writes.
+pub const SETTING: &str = "transport.tailnetCarrier";
 /// A status younger than this is read as it is.
 pub const FRESH: Duration = Duration::from_secs(5);
 /// A failed read (no tailscale, not running) is not tried again for this long.
 pub const FAILED_FRESH: Duration = Duration::from_secs(30);
+/// The longest wait between two tries to listen on the tailnet address.
+pub const MAX_BIND_WAIT: Duration = Duration::from_secs(600);
 /// How long a whois verdict of an admitted source is kept; a refused one is kept [`REFUSED_FOR`].
 const ADMITTED_FOR: Duration = Duration::from_secs(60);
 const REFUSED_FOR: Duration = Duration::from_secs(10);
@@ -54,10 +62,12 @@ const GATE_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
-    /// No tailscale call, no tailnet path, no tailnet listener.
+    /// No tailscale call, no tailnet path, no tailnet listener. The default: turning the
+    /// carrier on by default waits for Leo's word (rc-polish: no default flips).
     #[default]
     Off,
-    /// Only a path tailscale reports as direct.
+    /// Only a path tailscale reports as direct: it only adds a candidate that must win the
+    /// race on round trip, and nothing when tailscaled is absent.
     DirectOnly,
     /// Every tailnet path: a non-direct one is relayed-class.
     On,
@@ -73,9 +83,36 @@ impl Mode {
         }
     }
 
-    /// The setting from the environment; off when unset or not understood.
+    /// The setting: `CMUX_TAILNET_CARRIER` when set, else `transport.tailnetCarrier` of the
+    /// settings file, else the default. A unit test reads only the environment (hermetic: off
+    /// unless a test sets it).
     pub fn from_env() -> Self {
-        std::env::var(ENV).ok().and_then(|text| Self::parse(&text)).unwrap_or_default()
+        let env = std::env::var(ENV).ok();
+        if cfg!(test) {
+            return env.as_deref().map_or(Self::Off, Self::resolve_text);
+        }
+        let setting = || {
+            let doc = crate::user_settings::document(&crate::user_settings::text()?)?;
+            crate::user_settings::value(&doc, SETTING)
+        };
+        Self::resolve(env.as_deref(), setting)
+    }
+
+    /// The mode of an environment value, else of the settings value `setting` reads, else
+    /// the default. A value present but not understood is off.
+    pub fn resolve(env: Option<&str>, setting: impl FnOnce() -> Option<serde_json::Value>) -> Self {
+        match env {
+            Some(text) => Self::resolve_text(text),
+            None => match setting() {
+                None | Some(serde_json::Value::Null) => Self::default(),
+                Some(serde_json::Value::String(text)) => Self::resolve_text(&text),
+                Some(_) => Self::Off,
+            },
+        }
+    }
+
+    fn resolve_text(text: &str) -> Self {
+        Self::parse(text).unwrap_or(Self::Off)
     }
 
     /// Whether a path tailscale reports as `path` is offered as a candidate.
@@ -188,6 +225,7 @@ impl Snapshots {
 
     /// The installed `tailscale` CLI's status: the process-wide one.
     pub fn global() -> Arc<Self> {
+        // test-hook-allow: not a test hook; the installed CLI's loader, set once and never by a test
         static GLOBAL: OnceLock<Arc<Snapshots>> = OnceLock::new();
         GLOBAL.get_or_init(|| Self::new(Arc::new(load_cli))).clone()
     }
@@ -252,6 +290,126 @@ fn load_cli() -> anyhow::Result<Status> {
     let status = cli.status();
     let _ = CLI.set(cli);
     status
+}
+
+// ------------------------------------------------------------- LocalAPI first
+
+/// What tailscaled's LocalAPI snapshot holds right now.
+#[derive(Debug, Clone)]
+pub enum LocalRead {
+    /// A view, as the CLI's status shape.
+    View(Status),
+    /// The first read is still on its way.
+    Pending,
+    /// No LocalAPI answered (not installed, not running, refused): use the CLI.
+    Unavailable,
+}
+
+/// Reads the LocalAPI snapshot without waiting.
+pub type LocalReader = dyn Fn() -> LocalRead + Send + Sync;
+
+/// How often a cold first read is looked at while it is awaited.
+const LOCAL_POLL: Duration = Duration::from_millis(10);
+
+/// Where the peer path reads tailscale: the LocalAPI snapshot first, the CLI's [`Snapshots`]
+/// only when the LocalAPI is unavailable. The receiving side's [`Gate`] keeps the CLI's status:
+/// it needs the owner's login, which the LocalAPI view does not carry.
+pub struct PathSource {
+    local: Arc<LocalReader>,
+    cli: Arc<Snapshots>,
+}
+
+impl PathSource {
+    pub fn new(local: Arc<LocalReader>, cli: Arc<Snapshots>) -> Arc<Self> {
+        Arc::new(Self { local, cli })
+    }
+
+    /// The system tailscaled: `TailnetLocal::global()`, else the installed CLI.
+    pub fn global() -> Arc<Self> {
+        // test-hook-allow: not a test hook; the system tailscaled's readers, set once and never by a test
+        static GLOBAL: OnceLock<Arc<PathSource>> = OnceLock::new();
+        GLOBAL.get_or_init(|| Self::new(Arc::new(read_local), Snapshots::global())).clone()
+    }
+
+    /// The CLI's status only (no LocalAPI).
+    pub fn cli_only(cli: Arc<Snapshots>) -> Arc<Self> {
+        Self::new(Arc::new(|| LocalRead::Unavailable), cli)
+    }
+
+    /// Whether a status (or a failure) was read, so a cold connect need not wait.
+    pub fn loaded(&self) -> bool {
+        match (self.local)() {
+            LocalRead::View(_) => true,
+            LocalRead::Pending => false,
+            LocalRead::Unavailable => self.cli.loaded(),
+        }
+    }
+
+    /// The status now, awaiting a first read up to `wait` (zero: never awaited).
+    pub async fn get(&self, wait: Duration) -> Option<Arc<Status>> {
+        let start = Instant::now();
+        loop {
+            let left = wait.saturating_sub(start.elapsed());
+            match (self.local)() {
+                LocalRead::View(status) => return Some(Arc::new(status)),
+                LocalRead::Unavailable => return self.cli.get(left).await,
+                LocalRead::Pending if left.is_zero() => return None,
+                LocalRead::Pending => tokio::time::sleep(left.min(LOCAL_POLL)).await,
+            }
+        }
+    }
+}
+
+fn read_local() -> LocalRead {
+    let local = TailnetLocal::global();
+    match local.snapshot() {
+        Some(view) => LocalRead::View(status_from_view(&view)),
+        None if local.last_error().is_some() => LocalRead::Unavailable,
+        None => LocalRead::Pending,
+    }
+}
+
+fn path_from_local(path: &cmux_tailnet_local::PeerPath) -> PeerPath {
+    use cmux_tailnet_local::PeerPath as Local;
+    match path {
+        Local::Direct { .. } => PeerPath::Direct,
+        Local::PeerRelay { .. } => PeerPath::PeerRelay,
+        Local::Derp { .. } => PeerPath::Derp,
+        // No path chosen yet, offline or unclassified: never offered.
+        Local::Idle { .. } | Local::Offline | Local::Unknown => PeerPath::Unknown,
+    }
+}
+
+/// A LocalAPI view in the CLI status shape [`route_for`] reads. Logins are not in the view
+/// (`login` stays None): this status is for routes, never for [`admits_identity`].
+pub fn status_from_view(view: &TailnetView) -> Status {
+    let this = Node {
+        path: PeerPath::Unknown,
+        host_name: view.this.host_name.clone(),
+        dns_name: view.this.dns_name.clone(),
+        os: String::new(),
+        login: None,
+        tags: view.this.tags.clone(),
+        ips: view.this.ips.clone(),
+        online: true,
+        shared: false,
+    };
+    let peers = view
+        .peers
+        .iter()
+        .map(|peer| Node {
+            path: path_from_local(&peer.path),
+            host_name: peer.host_name.clone(),
+            dns_name: peer.dns_name.clone(),
+            os: peer.os.clone(),
+            login: None,
+            tags: peer.tags.clone(),
+            ips: peer.ips.clone(),
+            online: peer.online,
+            shared: peer.sharee_node,
+        })
+        .collect();
+    Status { backend_state: view.backend_state.clone(), this, peers }
 }
 
 // ----------------------------------------------------------- receiving side
@@ -339,6 +497,7 @@ pub async fn serve_peers(
     if mode == Mode::Off {
         return;
     }
+    let mut wait = FAILED_FRESH;
     loop {
         let bound = bind_tailnet(&gate.snaps, port).await;
         match bound {
@@ -363,10 +522,18 @@ pub async fn serve_peers(
             }
             Err(error) => {
                 tracing::debug!("tailnet listener not up: {error:#}");
-                tokio::time::sleep(FAILED_FRESH).await;
+                tokio::time::sleep(wait).await;
+                wait = next_bind_wait(wait);
             }
         }
     }
+}
+
+/// The listener's next retry after a failed bind: doubling from [`FAILED_FRESH`] to
+/// [`MAX_BIND_WAIT`], so a machine without Tailscale (carrier turned on) asks a few times an
+/// hour, not twice a minute forever.
+pub fn next_bind_wait(wait: Duration) -> Duration {
+    (wait * 2).min(MAX_BIND_WAIT)
 }
 
 async fn bind_tailnet(
@@ -386,6 +553,6 @@ async fn bind_tailnet(
     Ok(tokio::net::TcpListener::bind(SocketAddr::new(ip, port)).await?)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "tailnet_carrier_tests.rs"]
 mod tests;

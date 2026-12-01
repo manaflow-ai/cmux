@@ -1,4 +1,4 @@
-import { memo, useId, useState, type ReactNode, type Ref } from "react";
+import { memo, useId, type ReactNode, type Ref, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
 import { Editor } from "../editors/Editor";
@@ -9,6 +9,8 @@ import { revealRow } from "../keyboard";
 import { rowsByKey, type SchemaRow } from "../schema";
 import { managedText, type SettingsStore } from "../store";
 import { t, text } from "../strings";
+import { isExperimentalRow, useBetaChips } from "../betaChips";
+import { BetaChip } from "./BetaChip";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
 import { Highlight } from "./Highlight";
@@ -52,9 +54,13 @@ export const SettingRow = memo(function SettingRow({
   focused = false,
   filtered = false,
   inactive = false,
+  searching = false,
 }: {
   row: SchemaRow;
+  /** Marked in the title, summary and key. */
   query?: string;
+  /** A search result: its key shows, even when `query` marks nothing in it. */
+  searching?: boolean;
   focused?: boolean;
   /** Shown but off: it applies only to a choice not made now (Change Picture without a shuffle). */
   inactive?: boolean;
@@ -66,6 +72,7 @@ export const SettingRow = memo(function SettingRow({
   const labelId = useId();
   const disabled = inactive || !state.connected || !state.readable || state.managed !== null;
   const menu = rowMenu(row.key, state, store);
+  const beta = useBetaChips() && isExperimentalRow(row);
   const consent = asksConsent(row);
   const [asking, setAsking] = useState(false);
   return (
@@ -81,13 +88,14 @@ export const SettingRow = memo(function SettingRow({
         <ContextMenu className="row-label" items={menu}>
           <div className="row-title" id={labelId}>
             <Highlight text={text(row.title)} query={query} />
+            {beta && <BetaChip />}
           </div>
           {row.summary && (
             <div className="row-help">
               <Highlight text={text(row.summary)} query={query} />
             </div>
           )}
-          {query && (
+          {(searching || query) && (
             <div className="row-key">
               <Highlight text={row.key} query={query} />
             </div>
