@@ -7,6 +7,7 @@
 
 use super::super::*;
 use crate::mux::tests::floating_panes::{open_restart_mux, seed as seeded_store};
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {
     mux: Arc<Mux>,
