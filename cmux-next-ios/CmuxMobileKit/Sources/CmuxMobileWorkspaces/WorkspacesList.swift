@@ -396,7 +396,6 @@ public struct WorkspacesList: View {
         launchState.showsPlaceholderRows(hasMacs: !macs.isEmpty, listLoading: inbox?.isLoading == true,
                                          hasMacLines: inbox.map { !$0.folds.isEmpty } ?? false)
     }
-    }
 
     /// The skeleton and the load flag the list's own placeholder rows read: set when the page's
     /// placeholders show, kept while this load lasts, so the list's rows that replace them (a
