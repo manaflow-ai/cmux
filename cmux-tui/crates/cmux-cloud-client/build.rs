@@ -1,13 +1,12 @@
 //! Generates the client from `openapi.json`, this crate's selection of
 //! cmux-platform's spec (`tags.txt`, `scripts/update-spec.sh`), into
 //! `OUT_DIR`: generated code is build output (scripts/ci/generated-files.json).
-//! The spelling rewrite is cmux-vm-codegen's own (`normalize.rs`), so both
-//! clients read the platform's Effect spec the same way.
+//! The spelling rewrite is `normalize.rs` (moved here from cmux-vm-codegen when
+//! the cmux VM CLI was removed).
 
-#[allow(dead_code, reason = "raw_success_bodies is only for cmux-vm-client")]
-// The file follows its own workspace's formatting (workers/cmux-vm/cli).
+#[allow(dead_code, reason = "raw_success_bodies was only for cmux-vm-client")]
 #[rustfmt::skip]
-#[path = "../../../workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs"]
+#[path = "normalize.rs"]
 #[cfg(feature = "http")]
 mod normalize;
 
@@ -15,7 +14,7 @@ mod normalize;
 use std::path::PathBuf;
 
 #[cfg(feature = "http")]
-const NORMALIZE: &str = "../../../workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs";
+const NORMALIZE: &str = "normalize.rs";
 
 #[cfg(feature = "http")]
 fn main() -> Result<(), String> {

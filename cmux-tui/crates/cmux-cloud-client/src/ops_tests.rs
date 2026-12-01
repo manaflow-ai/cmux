@@ -106,7 +106,7 @@ async fn answering(status: u16, headers: String, body: String) -> String {
 /// cmux-platform#1254's table test; a row added to the table later is driven with no edit.
 #[tokio::test]
 async fn every_platform_refusal_reaches_the_client_with_its_retry_fields() {
-    use cmux_cloud_machine::refusals::{Handling, PLATFORM};
+    use crate::refusals::{Handling, PLATFORM};
     crate::test_tls();
     let http = reqwest::Client::new();
     for row in PLATFORM {

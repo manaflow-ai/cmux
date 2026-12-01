@@ -43,8 +43,6 @@ mod forum_owner;
 pub mod live_auto;
 mod lock_rank;
 /// The machine-state sockets: the daemon's for the app, and `cmux vm new --wait`'s (cmux-tui vm_ready.rs).
-#[cfg(unix)]
-pub mod machine_state_push;
 pub mod remote_host;
 /// `list-workspaces {since}` state that `Mux` holds; the request side is `server::list_workspaces_delta`.
 pub(crate) mod workspace_delta;
@@ -84,8 +82,6 @@ mod history_ops;
 pub mod history_search;
 /// `language_packs.ensure`: the app's languages, downloaded on first use.
 pub(crate) mod language_packs;
-#[cfg(unix)]
-pub mod live_sync;
 #[cfg(unix)]
 pub mod projection;
 #[cfg(unix)]
@@ -315,5 +311,3 @@ pub enum SplitDir {
     Down,
 }
 
-#[cfg(unix)]
-pub mod cloud_repos;

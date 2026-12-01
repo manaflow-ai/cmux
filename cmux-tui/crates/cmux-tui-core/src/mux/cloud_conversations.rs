@@ -22,9 +22,6 @@ pub(crate) struct CloudServices {
     pub(crate) feed_reply: OnceLock<crate::feed_client::ReplySender>,
     /// Synced app storage's stream events (set when the apps supervisor starts).
     appkv: OnceLock<AppKvSink>,
-    /// The Cloud machines' state sockets (`apps-machine-state-watch`).
-    #[cfg(unix)]
-    pub(crate) machine_state: crate::machine_state_push::MachineStatePush,
     /// The Forum page's hosted forum (server/forum_routed.rs), set up on the first `forum.*` op.
     #[cfg(unix)]
     pub(crate) forum: OnceLock<crate::forum_owner::ForumOwner>,

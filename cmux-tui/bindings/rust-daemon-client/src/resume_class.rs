@@ -1,13 +1,13 @@
 //! How each way a daemon session ends is classified for the worker's
 //! reconnect: every failure of [`crate::client`]'s `session` carries a
 //! [`ResumeErrorClass`], read from the error's kind or variant (never its
-//! text), and the worker's [`acpmux_list_types::resume::ResumeBudget`]
+//! text), and the worker's [`crate::resume_policy::ResumeBudget`]
 //! decides the wait and the step.
 
 use crate::attach::{AttachEnd, EndReason};
 use crate::launcher::LaunchError;
 use crate::mirror::MirrorError;
-pub use acpmux_list_types::resume::ResumeErrorClass;
+pub use crate::resume_policy::ResumeErrorClass;
 
 /// Why one connected session (or its attempt) ended.
 #[derive(Clone, Debug, PartialEq, Eq)]

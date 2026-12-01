@@ -15,8 +15,6 @@
 //! - [`ApiError`] reads every refusal the same way (the HTTP status and the
 //!   `{_tag, code, message}` body cmux-platform's errors carry).
 //! - [`backend`] names each environment's platform origin and owner API.
-//! - [`machine`] makes a machine a handle that carries its backend origin and
-//!   team ([`machine::Scope`]), so no caller re-resolves which backend owns it.
 //! - [`client_key`] makes the idempotency key a create or a retried mutation
 //!   carries, so a retry after a lost answer never makes a second machine.
 
@@ -45,8 +43,8 @@ pub mod backend;
 #[cfg(feature = "http")]
 pub mod connect_retry;
 mod error;
-pub mod lifecycle;
-pub mod machine;
+/// Every Cloud refusal code and what a client does with it.
+pub mod refusals;
 #[cfg(feature = "http")]
 pub mod ops;
 #[cfg(feature = "http")]

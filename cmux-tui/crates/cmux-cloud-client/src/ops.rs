@@ -14,7 +14,7 @@ use cmux_cloud_wire::{
     WireIdempotency,
 };
 
-use cmux_cloud_machine::refusals;
+use crate::refusals;
 
 use crate::ApiError;
 

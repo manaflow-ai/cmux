@@ -21,8 +21,6 @@ bundled-identify = []
 
 [dependencies]
 cmux-transport-rewrite.workspace = true
-# What a Cloud machine state frame means (machine_state_push.rs, apps-machine-state-watch).
-cmux-cloud-machine.workspace = true
 cmux-presence.workspace = true
 cmux-egress.workspace = true
 cmux-build-space.workspace = true
@@ -151,17 +149,10 @@ cmux-computer-use = { workspace = true, features = ["server"] }
 # The app supervisor's net.fetch egress (same versions the cmux-tui binary
 # already links).
 [target.'cfg(unix)'.dependencies]
-# `sync.live` (live_sync.rs): the VM half of an AutoCloud chat's live two-way folder sync.
-cmux-live-sync.workspace = true
 # Idle terminal-host links wait on one shared poller, not a thread each (surface/idle_links.rs).
 mio.workspace = true
 # Projected folders (projection.rs): the manifest, the stream to the Mac and the mount.
 cmux-projection.workspace = true
-# The agent service's v2 list: the list callers' one source (server/agent_session_list_source.rs).
-acpmux-client = { path = "../acpmux-client", features = ["tokio"] }
-acpmux-list-types = { path = "../acpmux-list-types" }
-# The Cloud API calls the daemon's cloud.* ops answer (server/cloud_api.rs).
-cmux-cloud-api.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 tokio.workspace = true
@@ -178,15 +169,10 @@ futures-util.workspace = true
 tar.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
+# The SDK's client (`cmux::`) in server/tests/detector_wake_streams_guard.rs.
+cmux-sdk = { path = "../../bindings/rust", default-features = false }
 # The share fork masker the tests install (the CLI installs the same one).
 cmux-secret-scan.workspace = true
-# The SDK's raw client drives the cloud.* operations in server/cloud_api_tests.rs.
-cmux-sdk = { path = "../../bindings/rust", default-features = false }
-# An agent service in the test's process that serves the v2 list (acpmux's `test-support`
-# module, never in a shipped build): the list callers' recorded runs and v2.pr07c gates.
-acpmux = { path = "../acpmux", default-features = false, features = ["test-support"] }
-# The live sync test's leader (server/fs_wire_live_sync_tests.rs) takes its stop channel.
-crossbeam-channel.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The git HEAD watch's inotify watch, which asks for no opens (mux/presentation/git_heads/quiet_watch.rs).

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "NEXT Cloud's one Rust client: generated from cmux-platform's openapi.json, shared by the cmux CLI, acpmux and the Cloud app server"
+description = "NEXT Cloud's one Rust client: generated from cmux-platform's openapi.json, shared by the cmux CLI and the daemon"
 
 # The generated method docs indent plain text, which rustdoc would compile as
 # doctests. The crate has no hand-written examples to test.
@@ -24,9 +24,7 @@ url.workspace = true
 bytes = { workspace = true, optional = true }
 cmux-build-space = { workspace = true, optional = true }
 cmux-cloud-environment = { workspace = true, optional = true }
-cmux-cloud-machine.workspace = true
 cmux-cloud-wire.workspace = true
-cmux-lifeline.workspace = true
 futures = { version = "0.3", optional = true }
 getrandom = { workspace = true, optional = true }
 # Pinned exactly like the generator (workers/cmux-vm/cli/Cargo.toml): the
