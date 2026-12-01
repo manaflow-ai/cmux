@@ -867,8 +867,8 @@ public final class WorkspaceSync {
             }
             repeat {
                 // A list whose line went while it waited clears nothing: `dirty` is then the
-                // next line's "list again".
-                guard self.client === client else { return }
+                // next line's "list again". Cancelled too: a bind of the same client is a new line.
+                guard self.client === client, !Task.isCancelled else { return }
                 dirty = false
                 do {
                     let reloadArrangement = arrangementStale
