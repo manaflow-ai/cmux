@@ -59,6 +59,9 @@ public final class HomeNativeTranscriptView: NSView {
     public var keepLocation: () -> Bool = { false }
     /// The app's clipboard history for the + menu's Clipboard rows (`home.clipboardHistory`); nil: none.
     public var clipboardHistory: HomeClipboardHistory?
+    /// Builds a + menu row from the app's registered action, when the host supplies one.
+    public var plusMenuRow: ((Int, Int, String) -> NSMenuItem?)?
+    var plusMenuItems: [[HomePlusMenuItem]] = []
     /// The chain of attachment preparations, in the order they arrived.
     // task-owner: replaced by the next intake; awaited by attachmentsReady
     var intake: Task<Void, Never>?
@@ -137,6 +140,11 @@ public final class HomeNativeTranscriptView: NSView {
     public var onChiefRetry: ((MessageID) -> Void)? {
         get { transcript.onChiefRetry }
         set { transcript.onChiefRetry = newValue }
+    }
+    /// Sign in on a signed-out Chief's failed-turn card; the host runs the agent's own login.
+    public var onChiefSignIn: ((String) -> Void)? {
+        get { transcript.onChiefSignIn }
+        set { transcript.onChiefSignIn = newValue }
     }
     /// A chosen sent-bubble colour (opt in); nil keeps the style's (iMessage blue, or the theme's accent).
     public var accentOverride: NSColor? { didSet { applyTheme() } }

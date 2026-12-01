@@ -15,7 +15,10 @@
 // row, on a host that signs in in place; logins done right, Leo 2026-11-22: "this is simply logins,
 // done righr."): the code and the provider's page instead of a terminal tab. Without it, or with a
 // daemon that has no `_acpmux/account/sign_in`, the same gestures open the terminal tab as before.
-import { useId, useState } from "react";
+import { memo, useId, useMemo, useState, type ReactNode, useLayoutEffect, useRef } from "react";
+import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
+import { useKeptItems } from "../keptItems";
+import { useWaitingControls } from "../cardWindow";
 import { PlanUsageCardBody } from "../../../agent-session/acpmux/PlanUsageCard";
 import "../paneStrings";
 import { Button } from "../../../ui/Button";
@@ -24,7 +27,7 @@ import { useStore } from "../context";
 import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
 import { planName } from "../harnesses";
-import { SETTINGS_SENTENCES, type AccountCacheMiss, type HarnessesRun, type ProviderAccount } from "../ops";
+import { SETTINGS_SENTENCES, type HarnessesRun, type ProviderAccount, type AccountCacheMiss } from "../ops";
 import { userMessage } from "../../shared/userMessage";
 import { t } from "../strings";
 import type { SettingsSignIn } from "./useSettingsSignIn";
@@ -64,39 +67,55 @@ export function accountAuthText(account: ProviderAccount): string {
   return plan ? t("settingsWindow.harnesses.authenticatedPlan", plan) : t("settingsWindow.harnesses.authenticated");
 }
 
+/** The folder a shadow home shares: `shadowOf` is a folder, or the id of the account whose folder it
+ * shares (found in `byId`, built once per list). Null when it shares none. */
+export function sharedFolder(account: ProviderAccount, byId: ReadonlyMap<string, ProviderAccount>): string | null {
+  if (account.key || !account.shadowOf) return null;
+  if (/^[~/]/.test(account.shadowOf)) return account.shadowOf;
+  const other = byId.get(account.shadowOf);
+  return other?.home ?? other?.defaultHome ?? account.defaultHome ?? account.shadowOf;
+}
+
 /** Where it signs in: its own folder (a shadow home says whose settings and chats it shares). */
-export function accountFolderText(account: ProviderAccount, all: ProviderAccount[]): string | null {
+export function accountFolderText(account: ProviderAccount, shared: string | null): string | null {
   if (account.key) return null;
   const folder = account.home ?? account.defaultHome ?? "";
-  if (!account.shadowOf) return t("settingsWindow.harnesses.accounts.folder", folder);
-  // `shadowOf` is a folder, or the id of the account whose folder it shares.
-  const shared = /^[~/]/.test(account.shadowOf)
-    ? account.shadowOf
-    : (all.find((other) => other.id === account.shadowOf)?.home ??
-      all.find((other) => other.id === account.shadowOf)?.defaultHome ??
-      account.defaultHome ??
-      account.shadowOf);
+  if (shared === null) return t("settingsWindow.harnesses.accounts.folder", folder);
   return `${folder} · ${t("settingsWindow.harnesses.accounts.shares", shared)}`;
 }
 
-function AccountRow({
+/** A gesture in flight disables an account's gesture controls (Make default, Rename, Sign in or out,
+ * Remove, the rename's Save, the routing switch) until it ends. They sit in these fieldsets, and
+ * ProviderAccounts sets `disabled` on all of them at once, so a gesture draws no row again. The
+ * rename field, its Cancel and the usage links stay usable, outside them. No box (display: contents)
+ * and no role. */
+function BusyControls({ children }: { children: ReactNode }) {
+  return (
+    <fieldset className="card-busy" role="none" data-accounts-busy="">
+      {children}
+    </fieldset>
+  );
+}
+
+/** One account, a memo row: its own account (a read that left it alone keeps the object), the folder
+ * it shares (not every account) and one stable `run`, so a gesture or a new read draws only the rows
+ * it changed. */
+const AccountRow = memo(function AccountRow({
   account,
-  all,
+  shared,
   run,
-  busy,
   signIn,
 }: {
   account: ProviderAccount;
-  all: ProviderAccount[];
+  shared: string | null;
   run(gesture: HarnessesRun): void;
-  busy: boolean;
   /** The row's in-place sign-in (the card under the harness row); none: the terminal tab. */
   signIn?: SettingsSignIn;
 }) {
   const nameId = useId();
   const switchId = useId();
   const [renaming, setRenaming] = useState<string | null>(null);
-  const folder = accountFolderText(account, all);
+  const folder = accountFolderText(account, shared);
   // acpmux keeps no file for the Claude Code login, so it has no name of its own to change.
   const renamable = account.id !== "claude-login";
   const rename = () => {
@@ -142,9 +161,11 @@ function AccountRow({
               onChange={(event) => setRenaming(event.target.value)}
             />
             <div className="accounts-buttons">
-              <Button type="submit" className="button" disabled={busy || !renaming.trim()}>
-                {t("settingsWindow.density.save")}
-              </Button>
+              <BusyControls>
+                <Button type="submit" className="button" disabled={!renaming.trim()}>
+                  {t("settingsWindow.density.save")}
+                </Button>
+              </BusyControls>
               <Button type="button" className="button" onClick={() => setRenaming(null)}>
                 {t("settingsWindow.cancel")}
               </Button>
@@ -152,72 +173,69 @@ function AccountRow({
           </form>
         )}
         <div className="accounts-buttons">
-          {/* A disabled account is no default: new chats would keep running on an account turned off. */}
-          {!account.default && account.enabled && (
-            <Button
-              type="button"
-              className="button"
-              data-account-action="default"
-              aria-describedby={nameId}
-              disabled={busy}
-              onClick={() => run({ action: "accountDefault", account: account.id })}
-            >
-              {t("settingsWindow.harnesses.accounts.makeDefault")}
-            </Button>
-          )}
-          {renamable && renaming === null && (
-            <Button
-              type="button"
-              className="button"
-              data-account-action="rename"
-              aria-describedby={nameId}
-              disabled={busy}
-              onClick={() => setRenaming(account.name)}
-            >
-              {t("settingsWindow.menus.rename")}
-            </Button>
-          )}
-          {!account.key && !account.signedIn && (
-            <Button
-              type="button"
-              className="button"
-              data-account-action="signIn"
-              aria-describedby={nameId}
-              disabled={busy}
-              onClick={() => {
-                const inTerminal = () => run({ action: "accountSignIn", account: account.id });
-                if (signIn && cardFamily(account.family)) signIn.begin(account.family, account.id, inTerminal);
-                else inTerminal();
-              }}
-            >
-              {t("settingsWindow.harnesses.signIn")}
-            </Button>
-          )}
-          {!account.key && account.signedIn && (
-            <Button
-              type="button"
-              className="button"
-              data-account-action="signOut"
-              aria-describedby={nameId}
-              disabled={busy}
-              onClick={() => run({ action: "accountSignOut", account: account.id })}
-            >
-              {t("settingsWindow.harnesses.accounts.signOut")}
-            </Button>
-          )}
-          {!account.builtin && (
-            <Button
-              danger
-              type="button"
-              className="button danger"
-              data-account-action="remove"
-              aria-describedby={nameId}
-              disabled={busy}
-              onClick={() => run({ action: "accountRemove", account: account.id })}
-            >
-              {t("settingsWindow.remove")}
-            </Button>
-          )}
+          <BusyControls>
+            {/* A disabled account is no default: new chats would keep running on an account turned off. */}
+            {!account.default && account.enabled && (
+              <Button
+                type="button"
+                className="button"
+                data-account-action="default"
+                aria-describedby={nameId}
+                onClick={() => run({ action: "accountDefault", account: account.id })}
+              >
+                {t("settingsWindow.harnesses.accounts.makeDefault")}
+              </Button>
+            )}
+            {renamable && renaming === null && (
+              <Button
+                type="button"
+                className="button"
+                data-account-action="rename"
+                aria-describedby={nameId}
+                onClick={() => setRenaming(account.name)}
+              >
+                {t("settingsWindow.menus.rename")}
+              </Button>
+            )}
+            {!account.key && !account.signedIn && (
+              <Button
+                type="button"
+                className="button"
+                data-account-action="signIn"
+                aria-describedby={nameId}
+                onClick={() => {
+                  const inTerminal = () => run({ action: "accountSignIn", account: account.id });
+                  if (signIn && cardFamily(account.family)) signIn.begin(account.family, account.id, inTerminal);
+                  else inTerminal();
+                }}
+              >
+                {t("settingsWindow.harnesses.signIn")}
+              </Button>
+            )}
+            {!account.key && account.signedIn && (
+              <Button
+                type="button"
+                className="button"
+                data-account-action="signOut"
+                aria-describedby={nameId}
+                onClick={() => run({ action: "accountSignOut", account: account.id })}
+              >
+                {t("settingsWindow.harnesses.accounts.signOut")}
+              </Button>
+            )}
+            {!account.builtin && (
+              <Button
+                danger
+                type="button"
+                className="button danger"
+                data-account-action="remove"
+                aria-describedby={nameId}
+                onClick={() => run({ action: "accountRemove", account: account.id })}
+              >
+                {t("settingsWindow.remove")}
+              </Button>
+            )}
+          </BusyControls>
         </div>
         {account.usage && account.signedIn && (
           <div
@@ -237,16 +255,18 @@ function AccountRow({
         <span className="row-help" id={switchId}>
           {t("settingsWindow.harnesses.accounts.useForRouting")}
         </span>
-        <Switch
-          checked={account.enabled}
-          disabled={busy}
-          labelId={`${switchId} ${nameId}`}
-          onToggle={(on) => run({ action: "accountEnable", account: account.id, on })}
-        />
+        <BusyControls>
+          <Switch
+            checked={account.enabled}
+            disabled={false}
+            labelId={`${switchId} ${nameId}`}
+            onToggle={(on) => run({ action: "accountEnable", account: account.id, on })}
+          />
+        </BusyControls>
       </div>
     </div>
   );
-}
+});
 
 /** Add account: a new login in a folder of its own (its sign-in shows in the card, else a terminal tab), or an API key
  * by its secret reference (`keychain:NAME`, `env:VAR`, `file:/path`; acpmux refuses a pasted key). */
@@ -378,17 +398,30 @@ export function ProviderAccounts({
       )
       .finally(() => setBusy(false));
   };
-  const run = (gesture: HarnessesRun) => void send(gesture);
+  const { onRun } = useStableHandlers({ onRun: (gesture: HarnessesRun) => void send(gesture) });
+  // A read answers every account: one that did not change keeps its object, so its memo row skips it.
+  const kept = useKeptItems(accounts, (account) => account.id);
+  const byId = useMemo(() => new Map(kept.map((account) => [account.id, account])), [kept]);
+  // A gesture starting or ending sets `disabled` on the rows' BusyControls straight in the DOM, so no
+  // row draws again (a row keeps its own controls usable). Rows mount only with a new list (`kept`),
+  // and a rename's Save only through Rename, itself disabled while busy.
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    for (const controls of body.current?.querySelectorAll<HTMLFieldSetElement>("fieldset[data-accounts-busy]") ?? [])
+      controls.disabled = busy;
+  }, [busy, kept]);
+  // Each waiting control also says aria-disabled itself, so a screen reader already running hears it
+  // disabled and not focusable (cardWindow.ts useWaitingControls).
+  useWaitingControls(body, "fieldset[data-accounts-busy] button", busy, kept);
   return (
-    <div className="accounts-body harness-accounts" data-harness-accounts={family}>
+    <div className="accounts-body harness-accounts" data-harness-accounts={family} ref={body}>
       <div className="row-help">{t("settingsWindow.harnesses.accounts.help")}</div>
-      {accounts.map((account) => (
+      {kept.map((account) => (
         <AccountRow
           key={account.id}
           account={account}
-          all={accounts}
-          run={run}
-          busy={busy}
+          shared={sharedFolder(account, byId)}
+          run={onRun}
           {...(signIn ? { signIn } : {})}
         />
       ))}

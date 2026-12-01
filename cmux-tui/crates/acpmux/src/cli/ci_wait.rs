@@ -113,9 +113,20 @@ pub fn pr_state(pull: &Value, runs: &[Value], status: &Value, waited: Duration) 
     if pull["state"].as_str() == Some("closed") {
         return State::Red { note: "closed without merging".into() };
     }
+    // Each check by its newest run: a cancel a newer run of the same check replaced is no red.
+    let newest = crate::acpmux_mcp::pr::newest_runs(runs);
+    let runs: Vec<Value> = newest.into_iter().cloned().collect();
+    let runs = runs.as_slice();
+    let completed = |r: &&Value| r["status"].as_str() == Some("completed");
+    let cancelled = |r: &&Value| r["conclusion"].as_str() == Some("cancelled");
     let failing: Vec<&str> = runs
         .iter()
-        .filter(|r| r["status"].as_str() == Some("completed") && failed(&r["conclusion"]))
+        .filter(|r| completed(r) && failed(&r["conclusion"]) && !cancelled(r))
+        .filter_map(|r| r["name"].as_str())
+        .collect();
+    let cancelled_names: Vec<&str> = runs
+        .iter()
+        .filter(|r| completed(r) && cancelled(r))
         .filter_map(|r| r["name"].as_str())
         .collect();
     let statuses = status["statuses"].as_array().map_or(&[][..], Vec::as_slice);
@@ -138,6 +149,11 @@ pub fn pr_state(pull: &Value, runs: &[Value], status: &Value, waited: Duration) 
             State::Green { note: "no checks on the head".into() }
         } else {
             State::Pending { done: 0, total: 0 }
+        };
+    }
+    if done == total && !cancelled_names.is_empty() {
+        return State::Red {
+            note: format!("cancelled, no newer run: {}", cancelled_names.join(", ")),
         };
     }
     if done == total {
@@ -493,7 +509,7 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     }
     let repo = match args.repo {
         Some(repo) => repo,
-        None => run_bounded("git", &["remote", "get-url", "origin"], Some(Path::new(".")))
+        None => run_bounded("git", &["config", "--get", "remote.origin.url"], Some(Path::new(".")))
             .await
             .as_deref()
             .and_then(repo_from_remote)
@@ -502,10 +518,7 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     if !valid_repo(&repo) {
         return Err(AppError::usage(format!("{repo:?} is not OWNER/REPO")).into());
     }
-    let api = std::env::var("GITHUB_API_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
-        .unwrap_or_else(|| "https://api.github.com".into());
+    let api = api_url(std::env::var("GITHUB_API_URL").ok());
     let cache = Cache::new(Cache::default_dir().ok_or_else(|| anyhow!("no cache folder"))?);
     let mut reader = Reader::new(api.trim_end_matches('/').to_owned(), token().await?, cache)?;
     let started = Instant::now();
@@ -550,6 +563,15 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     }
 }
 
-#[cfg(test)]
+/// The GitHub API origin: `GITHUB_API_URL` when set, else github.com's.
+fn api_url(named: Option<String>) -> String {
+    named
+        .filter(|u| !u.is_empty())
+        // The person named this host (GITHUB_API_URL); a redirect off it is still checked.
+        .inspect(|u| cmux_egress::allow_named(u))
+        .unwrap_or_else(|| "https://api.github.com".into())
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "ci_wait_tests.rs"]
 mod tests;
