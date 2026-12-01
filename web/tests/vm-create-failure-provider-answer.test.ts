@@ -6,8 +6,8 @@ import { VmBillingGateway, noOpVmBillingGateway } from "../services/vms/billingG
 import { ProviderError } from "../services/vms/drivers/types";
 import { VmProviderOperationError } from "../services/vms/errors";
 import { VmProviderGateway, type VmProviderGatewayShape } from "../services/vms/providerGateway";
-import { VmRepository, type CloudVmRow, type VmRepositoryShape } from "../services/vms/repository";
-import { createVm } from "../services/vms/workflows";
+import { VmRepository, type BeginBaseCreateResult, type CloudVmRow, type VmRepositoryShape } from "../services/vms/repository";
+import { createVm, openBaseVm } from "../services/vms/workflows";
 
 // A create that Freestyle refuses (production 2026-11-26..12-01: 429
 // INFRASTRUCTURE_OVERLOADED, "VM start capacity queue wait expired", after a
@@ -18,6 +18,7 @@ import { createVm } from "../services/vms/workflows";
 
 const ROW_ID = "00000000-0000-4000-8000-0000000c4a91";
 type MarkCreateFailed = Parameters<VmRepositoryShape["markCreateFailed"]>[0];
+type MarkBaseCreateFailed = Parameters<VmRepositoryShape["markBaseCreateFailed"]>[0];
 type UsageEvent = Parameters<VmRepositoryShape["recordUsageEvent"]>[0];
 
 function row(): CloudVmRow {
@@ -49,10 +50,33 @@ function row(): CloudVmRow {
   };
 }
 
-function fakeRepo(failures: MarkCreateFailed[], events: UsageEvent[]): VmRepositoryShape {
+function baseCreate(vm: CloudVmRow): Extract<BeginBaseCreateResult, { kind: "create" }> {
+  const now = vm.createdAt;
+  return {
+    kind: "create",
+    vm,
+    base: {
+      id: "base-capacity", scopeType: "team", scopeId: "team-capacity", name: "base",
+      activeGeneration: 1, activeVmId: null, activeProvider: null, activeProviderVmId: null,
+      state: "provisioning", createdByUserId: vm.userId, lastOpenedByUserId: vm.userId,
+      createdAt: now, updatedAt: now,
+    },
+    generation: {
+      id: "generation-capacity", baseId: "base-capacity", generation: 1, vmId: vm.id,
+      provider: "freestyle", providerVmId: null, state: "provisioning",
+      createdByUserId: vm.userId, retainedAt: null, deletedAt: null, createdAt: now, updatedAt: now,
+    },
+    previousGeneration: null,
+    previousVm: null,
+  };
+}
+
+function fakeRepo(failures: (MarkCreateFailed | MarkBaseCreateFailed)[], events: UsageEvent[]): VmRepositoryShape {
   const vm = row();
   const now = new Date();
   return {
+    beginBaseOpen: () => Effect.succeed(baseCreate(vm)),
+    markBaseCreateFailed: (input: MarkBaseCreateFailed) => Effect.sync(() => { failures.push(input); return true; }),
     beginCreate: () => Effect.succeed({ inserted: true, vm }),
     claimBillingGrant: () => Effect.succeed({ kind: "already_claimed" }),
     recordUsageEvent: (event: UsageEvent) => Effect.sync(() => { events.push(event); }),
@@ -83,23 +107,25 @@ function failingProviders(cause: unknown): VmProviderGatewayShape {
   } as unknown as VmProviderGatewayShape;
 }
 
-async function runFailingCreate(cause: unknown) {
-  const failures: MarkCreateFailed[] = [];
+async function runFailingCreate(cause: unknown, operation: "create" | "base" = "create") {
+  const failures: (MarkCreateFailed | MarkBaseCreateFailed)[] = [];
   const events: UsageEvent[] = [];
   const layer = Layer.mergeAll(
     Layer.succeed(VmRepository, fakeRepo(failures, events)),
     Layer.succeed(VmProviderGateway, failingProviders(cause)),
     Layer.succeed(VmBillingGateway, noOpVmBillingGateway()),
   );
-  await Effect.runPromise(createVm({
+  const input = {
     userId: "user-capacity",
-    billingCustomerType: "team",
+    billingCustomerType: "team" as const,
     billingTeamId: "team-capacity",
     billingPlanId: "team",
     maxActiveVms: null,
-    provider: "freestyle",
+    provider: "freestyle" as const,
     image: "sh-lg",
-  }).pipe(Effect.either, Effect.provide(layer)));
+  };
+  const run = operation === "base" ? openBaseVm(input).pipe(Effect.asVoid) : createVm(input).pipe(Effect.asVoid);
+  await Effect.runPromise(run.pipe(Effect.either, Effect.provide(layer)));
   return { failures, events };
 }
 
@@ -133,5 +159,19 @@ describe("a failed provider create records the provider's answer", () => {
     expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed");
     const failed = events.find((event) => event.eventType === "vm.create.failed");
     expect(failed?.metadata).not.toHaveProperty("providerStatus");
+  });
+
+  test("a Base whose provider create is refused keeps the same answer", async () => {
+    const overloaded = new FreestyleApiError(
+      429,
+      { code: "INFRASTRUCTURE_OVERLOADED", message: "infrastructure overloaded: VM start capacity queue wait expired" },
+      "/v5/vms",
+    );
+    const { failures, events } = await runFailingCreate(new ProviderError("freestyle", "create(sh-lg) failed", overloaded), "base");
+
+    expect(failures).toHaveLength(1);
+    expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed (provider answered 429 INFRASTRUCTURE_OVERLOADED)");
+    const failed = events.find((event) => event.eventType === "vm.base.create.failed");
+    expect(failed?.metadata).toMatchObject({ providerStatus: 429, providerCode: "INFRASTRUCTURE_OVERLOADED" });
   });
 });
