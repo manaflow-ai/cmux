@@ -534,6 +534,9 @@ export type AcpmuxRow = {
   forkedFrom?: ForkedFrom;
   /// A moved chat's "Handed off to …" divider (direct.ts `transferred_in`, rows/NoticeRow.tsx).
   handoff?: true;
+  /// A fork's parent harness id (`forked.fromHarness`, else the listed parent's harness), so
+  /// copied historical failures above the divider still attribute to it.
+  forkFromHarness?: string;
   /// Codex's explicit message phase; absent without phase metadata.
   assistantPhase?: "commentary" | "final_answer";
   /// The text is whole: no more deltas, though the row can stay `streaming` until its turn ends. Codex
@@ -704,6 +707,8 @@ export type AcpmuxRow = {
   error?: string;
   /// acpmux's typed reason for a failed turn (`errorCode`), for its card (failureCopy.ts).
   errorCode?: string;
+  /// Harness profile id that ran this turn (`turn_result.harness`, or inferred before a fork or failover).
+  harness?: string;
   permission?: AcpmuxPermission;
   /// A `questionRecord` row's question, answered or cancelled (question/record.ts).
   question?: AgentQuestion;

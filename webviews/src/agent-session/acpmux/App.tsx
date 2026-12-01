@@ -71,6 +71,7 @@ import { OpenAppCard } from "./OpenAppCard";
 import { afterLatestFooter } from "./afterLatestFooter";
 import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPorts";
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
+import { useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
 import { cloudStartEnvironment } from "./cloudEnvironmentChoice";
 import { NativeError } from "./nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "./transportErrors";
@@ -437,6 +438,7 @@ import {
   TurnActionsContext,
   chatLoginCommand,
   compactThrough,
+  failureRouteForTurn,
   offersCompact,
   answerThrough,
   type TurnActions,
@@ -560,9 +562,13 @@ import {
 import { promptBeforeTyped, type CloudStartDraft } from "./cloudStartCarry";
 import {
   cloudChatNotShown,
+  cloudStartClockFor,
+  cloudStartClockKept,
   cloudStartOpenedSettled,
   cloudStartWaitsForFirstPage,
   watchCloudChatShow,
+  withCloudStartClock,
+  type CloudStartClock,
 } from "./cloudStartOpened";
 import { folderRunLocation, newChatRunLocation, defaultFolderFor } from "./runLocationDefault";
 import {
@@ -577,7 +583,14 @@ import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
 import { type CloudSignInWait } from "./cloudSignIn";
 import { connectHeldCloudSend, retryWithSetUpPick, type CloudSetupAction, type CloudSetupNeed } from "./cloudSetup";
 import { ClaudeConnectContext, openClaudeCloudSettings, setupConnect } from "./claudeConnect";
-import { cloudPickerMachineForDraft, useCloudServed, CloudServedContext, selectFamilyOnReturn } from "./cloudServed";
+import {
+  cloudPickerMachineForDraft,
+  readyGatedCloudCall,
+  useCloudServed,
+  CloudServedContext,
+  selectFamilyOnReturn,
+  type CloudServed,
+} from "./cloudServed";
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
@@ -1509,8 +1522,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- offlineVersion names when the queue changed.
     [offlineSends, offlineVersion, clientSnapshot.sessionId],
   );
+  const [cloudStart, setCloudStart] = useState<CloudStartProgress>();
+  /// A Cloud start's clock, carried into the chat it opened so its first turn's "Working for" counts from Send
+  /// (cloudStartOpened.ts `withCloudStartClock`): read on the hand-off render itself (no 0s flash), persisted as the
+  /// start's card settles, and dropped when that turn ends.
+  const [cloudStartClock, setCloudStartClock] = useState<CloudStartClock>();
   // The client's snapshot never carries the catalog: all pane views read the fetched one from here.
-  const snapshot = useMemo(
+  const baseSnapshot = useMemo(
     () =>
       liveAsk(
         withWakingPrompts(
@@ -1529,6 +1547,25 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         ),
       ),
     [clientSnapshot, switchView, catalog, shownStarting, shownOffline, wakingSends],
+  );
+  const handoffCloudStartClock = useMemo(
+    () =>
+      cloudStartClock ??
+      cloudStartClockFor(cloudStart, {
+        sessionId: baseSnapshot.sessionId,
+        rows: baseSnapshot.rows,
+        isWorking: baseSnapshot.isWorking,
+      }),
+    [cloudStartClock, cloudStart, baseSnapshot.sessionId, baseSnapshot.rows, baseSnapshot.isWorking],
+  );
+  const snapshot = useMemo(
+    () => withCloudStartClock(baseSnapshot, handoffCloudStartClock),
+    [baseSnapshot, handoffCloudStartClock],
+  );
+  useEffect(
+    () => setCloudStartClock((clock) => cloudStartClockKept(clock, snapshot)),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only the chat and whether it works decide the clock.
+    [snapshot.sessionId, snapshot.isWorking],
   );
   // Unsettle (settle toast Undo, home's Settled shelf): Unarchive by id (direct.ts `unsettle`); a refusal toasts in the pane's words (plainErrors.test.ts).
   const unsettleChat = useCallback(
@@ -3087,7 +3124,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // as it lands.
   else if (
     opened.cold &&
-    ((snapshot.chatRead === true && (freshView || transcriptRows.length === 0)) ||
+    ((snapshot.chatRead === true && (freshView || transcriptRows.every((row) => row.pending === true))) ||
       snapshot.drewKeptTail === true ||
       (snapshot.chatRead !== true && transcriptRows.length > 0))
   )
@@ -4671,6 +4708,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [cloudPicksDone, setCloudPicksDone] = useState(0);
   /// This new chat's Cloud environment (Environment chip, CLOUD_ENVIRONMENTS_ENABLED): Auto until picked, and Auto again once its Cloud send goes, a chat starts here or another new chat shows.
   const cloudEnvironment = useChatCloudEnvironment(`${snapshot.sessionId ?? ""}:${newTabGeneration}`);
+  const cloudOptions = useChatCloudOptions(`${snapshot.sessionId ?? ""}:${newTabGeneration}`);
   /// Run mode set for this new chat by the person (`sandboxModeRows.onMode`) or an automation.
   const applyRunMode = (mode: RunMode) => {
     if (mode === "cloud") cloudHint.used();
@@ -4739,6 +4777,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const sandboxModeRows = {
     mode: sandbox.mode,
     environment: cloudEnvironment.pick,
+    cloudOptions: cloudOptions.pick,
     ...(autoRow ? { auto: autoRow } : {}),
     /// The person's pick: the next new chat, in this pane or a new workspace, starts there too (cmux#46019).
     onMode: (mode: RunMode) => {
@@ -4855,13 +4894,21 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => ({
       mode: sandboxModeRows.mode,
       environment: sandboxModeRows.environment,
+      cloudOptions: sandboxModeRows.cloudOptions,
       // An empty local chat offers Cloud, not Sandboxed (`emptyLocalChat`).
       ...(sandboxOffered ? {} : { sandbox: false as const }),
       onMode: (mode: RunMode) => composerModePick.current(mode),
       ...(autoRow ? { auto: autoRow } : {}),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the row's pick reads the latest handler (pickAutoRef)
-    [sandboxModeRows.mode, sandboxModeRows.environment, sandboxOffered, autoRow !== undefined, autoPicked],
+    [
+      sandboxModeRows.mode,
+      sandboxModeRows.environment,
+      sandboxModeRows.cloudOptions,
+      sandboxOffered,
+      autoRow !== undefined,
+      autoPicked,
+    ],
   );
   /// A Sandboxed send: text only. A page-side refusal returns its code (prompt stays); false: nothing sent.
   const startSandbox = (text: string, attachmentCount: number, harness: string | undefined): string | boolean =>
@@ -4942,14 +4989,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     sandboxPicked: sandboxPickedNotOffered,
     cloudPicked: cloudPickedNotOffered,
   });
+  /// The Cloud picker's readiness now (`useCloudServed`, set below): the start refuses an agent it shows as not set
+  /// up at once (cloudServed.ts `readyGatedCloudCall`, cmux#69377).
+  const cloudReadiness = useRef<{ served?: CloudServed; refresh?(): void }>({});
   const [startCloud] = useState(() =>
     grantedCloudStart(
-      pickedChatCloudCall(reservedCloudCall(callNative, cloudReservation), (ms) => harnessSwitch.pickSession(ms)),
+      readyGatedCloudCall(
+        pickedChatCloudCall(reservedCloudCall(callNative, cloudReservation), (ms) => harnessSwitch.pickSession(ms)),
+        () => cloudReadiness.current.served,
+        () => cloudReadiness.current.refresh?.(),
+      ),
       cloudFolderGrant,
     ),
   );
   const [cloudStartKeys] = useState(() => makeCloudStartKeys());
-  const [cloudStart, setCloudStart] = useState<CloudStartProgress>();
   // The host sent `attachExternal` before a composer could take the files (composer/externalAttach.ts).
   const externalWaiting = useRef(false);
   const cloudSignInSend = useRef<() => Promise<CloudStartAnswer> | undefined>(() => undefined);
@@ -5135,6 +5188,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     environment: pickerEnvironment,
   });
   const { openSettings: connectCloudPicker, refresh: refreshCloudPicker } = cloudServed;
+  // A linked machine's readiness is the picker's `linkedClaude`, which never gates a start.
+  cloudReadiness.current = { served: cloudDraftHasPeer ? undefined : cloudServed.served, refresh: refreshCloudPicker };
   useEffect(() => {
     if (cloudDraftHasPeer) refreshCloudPicker();
   }, [accountMachines, cloudDraftHasPeer, refreshCloudPicker, snapshot.peerCloudRegistries]);
@@ -5295,6 +5350,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudPlanHeldTurn,
     sendHeldForPlan,
     cloudEnvironment,
+    cloudOptions,
     cloudDraftMachineID,
     cloudSwitchTeam,
     emptyLocalChat,
@@ -7475,15 +7531,27 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // An opened Cloud start's card goes once the Cloud chat's first page draws, or says why it did
   // not open (host error, start notice), prompt kept: never a blank or forever-loading chat.
   const cloudStartOpenedNow = cloudStart?.opened === true;
+  const readCloudStart = useEffectEvent(() => cloudStart);
   useEffect(() => {
     if (!cloudStartOpenedNow) return;
     const view = {
-      sessionId: snapshot.sessionId,
-      rows: snapshot.rows,
+      sessionId: baseSnapshot.sessionId,
+      rows: baseSnapshot.rows,
       hostError: hostErrorShown ? hostError : undefined,
+      isWorking: baseSnapshot.isWorking,
     };
+    // The card goes for the chat's first page: its clock goes on in the chat's "Working for".
+    const clock = cloudStartClockFor(readCloudStart(), view);
+    if (clock) setCloudStartClock(clock);
     setCloudStart((current) => cloudStartOpenedSettled(current, view));
-  }, [cloudStartOpenedNow, snapshot.sessionId, snapshot.rows, hostError, hostErrorShown]);
+  }, [
+    cloudStartOpenedNow,
+    baseSnapshot.sessionId,
+    baseSnapshot.rows,
+    baseSnapshot.isWorking,
+    hostError,
+    hostErrorShown,
+  ]);
   /// A user Retry waiting on the attempt in flight.
   const [retryQueued, setRetryQueued] = useState(false);
   /// Asks the host again now, after the user fixed what `hostError` says.
@@ -8797,7 +8865,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const continueAfterErrorRef = useRef<() => void>(() => undefined);
   continueAfterErrorRef.current = () => {
     const failed = lastFailedTurn(transcriptRows);
-    const recovery = failed && errorRecovery(failed, turnActions.route, turnActions);
+    const recovery =
+      failed &&
+      errorRecovery(
+        failed,
+        failureRouteForTurn(turnActions.route, failed.harness, turnActions.harnessName),
+        turnActions,
+      );
     // A refusal (busy, nothing failed any more) says why, like the card's note.
     const notice = (text: string) => notices.transient(text);
     if (!recovery) notice(t("turn.nothingToContinue"));

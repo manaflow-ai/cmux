@@ -113,6 +113,9 @@ struct Fields<'a> {
     tags: Option<&'a std::collections::BTreeMap<String, String>>,
     /// When the session last changed on its machine, as its heartbeat says (`updatedAt`).
     updated_at: Option<u64>,
+    /// Its long tool call in flight, as its heartbeat says (`callStartedAt`, `callBoundMs`).
+    call_started_at: Option<u64>,
+    call_bound_ms: Option<u64>,
 }
 
 impl<'a> Fields<'a> {
@@ -134,6 +137,8 @@ impl<'a> Fields<'a> {
             handle: s.handle.as_deref().filter(|h| crate::session_handle::valid(h)),
             tags: s.tags.as_ref().filter(|t| !t.is_empty()),
             updated_at: s.updated_at.filter(|&at| at > 0),
+            call_started_at: s.call_started_at.filter(|&at| at > 0),
+            call_bound_ms: s.call_started_at.and(s.call_bound_ms).filter(|&b| b > 0),
         }
     }
 }
@@ -157,6 +162,8 @@ struct Bare {
     handle: Option<String>,
     tags: Option<std::collections::BTreeMap<String, String>>,
     updated_at: Option<u64>,
+    call_started_at: Option<u64>,
+    call_bound_ms: Option<u64>,
     read: u64,
     /// The `updatedAt` its row lists.
     stamped: u64,
@@ -180,6 +187,8 @@ impl Bare {
             handle: own(fields.handle),
             tags: fields.tags.cloned(),
             updated_at: fields.updated_at,
+            call_started_at: fields.call_started_at,
+            call_bound_ms: fields.call_bound_ms,
             read,
             stamped,
         }
@@ -201,6 +210,8 @@ impl Bare {
             handle: self.handle.as_deref(),
             tags: self.tags.as_ref(),
             updated_at: self.updated_at,
+            call_started_at: self.call_started_at,
+            call_bound_ms: self.call_bound_ms,
         }
     }
 
@@ -316,6 +327,8 @@ fn row_of(session_id: &str, fields: &Fields<'_>) -> Value {
         tags,
         // `set_mesh_book` sets `updatedAt` itself, from this or its own reading.
         updated_at: _,
+        call_started_at,
+        call_bound_ms,
     } = *fields;
     let failed = state == "failed";
     let mut row = json!({
@@ -355,6 +368,11 @@ fn row_of(session_id: &str, fields: &Fields<'_>) -> Value {
         if failed {
             row["lastTurn"]["errorText"] = json!(reason);
         }
+    }
+    // Its long tool call in flight, flat (`turn.wchan`, never a partial `turn`, which readers
+    // parse as a whole turn): what a stuck-call check reads of another machine's row.
+    if let Some(at) = call_started_at {
+        row["turn.wchan"] = json!({"startedAt": at, "boundMs": call_bound_ms});
     }
     row
 }
