@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "build": "4675293188701",
+  "notes": "notes/4675293188701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 49821,
+      "title": "PR autofix: build the Mac exports in an owned mini's kept SwiftPM root",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 53385,
+      "title": "Agent pane: a sent draft's cleared lines never draw the rows down (ports #46412)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/53385/hv-db47e2256242-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 70561,
+      "title": "pre-commit: keep the children's PATH directory per user, not per acpmux session",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 58751,
+      "title": "mobile-link: keep reliable WireGuard resumes on first send",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70956,
+      "title": "iOS link FFI on Linux: reuse a green result of the same inputs on a pull request",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72044,
+      "title": "chat-move readback: prove the hard move to Cloud (history kept, reply on the machine, terminal there)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
