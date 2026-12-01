@@ -45,6 +45,7 @@ pub const OVERFLOW_TIERS: [&str; 2] = ["vendor", "cold-standby"];
 
 /// One host's counted capacity, as its daemon serves it at `GET /v1/capacity`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Default))]
 pub struct HostCapacity {
     pub schema: String,
     /// The host's name, as the fleet knows it.

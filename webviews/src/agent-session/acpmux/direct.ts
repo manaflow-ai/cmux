@@ -327,7 +327,9 @@ import {
   mergeEventRecords,
   prependOlderEventRecords,
   sessionUpdate,
+  heldMapBySeq,
   heldBySeq,
+  journalEndOf,
 } from "./direct/records";
 import {
   OLDER_PAGE_RECORDS,
@@ -409,7 +411,14 @@ export {
   BRIDGE_URL,
 } from "./direct/hostConfig";
 export type { AcpmuxHostConfig, AcpmuxAdopt, OpenSocket, GitRoute } from "./direct/hostConfig";
-export { readTurnRetry, replySegment, mergeEventRecords, prependOlderEventRecords } from "./direct/records";
+export {
+  readTurnRetry,
+  replySegment,
+  mergeEventRecords,
+  prependOlderEventRecords,
+  journalEndOf,
+  heldBySeq,
+} from "./direct/records";
 /// Grace before a prompt with no turn_started (`promptAwaitsStart`) lets the chat go idle;
 /// turn_started follows a wake within ms.
 const PROMPT_START_GRACE_MS = 3_000;
@@ -550,8 +559,19 @@ export const MCP_RECONNECT_METHOD = "_acpmux/mcp/reconnect";
 const LIMIT_READS = 3;
 /// `readMissedAfterLag` retry waits: ~15 s total, then the pane fails.
 const LAG_RETRY_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
-/// `repairTurns` reads (`afterSeq`, `endSeq`].
-type TurnRepair = { sessionId: string; generation: number; afterSeq: number; endSeq: number; attempt: number };
+/// `readRewoundTail`: page size and page cap for a journal that went back; past it the pane
+/// holds the rest as the machine has it.
+const REWIND_PAGE = 400;
+const REWIND_PAGES = 25;
+/// `repairTurns` reads (`afterSeq`, `endSeq`]; `epoch`: rewind count when asked (`rewindEpoch`).
+type TurnRepair = {
+  sessionId: string;
+  generation: number;
+  epoch: number;
+  afterSeq: number;
+  endSeq: number;
+  attempt: number;
+};
 /// `checkStall` waits on a lag read this long (retries + margin): a reply lost to a replaced
 /// acpmux can't stall recovery.
 const LAG_READ_HOLDS_STALL_MS = LAG_RETRY_MS.reduce((sum, ms) => sum + ms, 0) + 5_000;
@@ -1649,6 +1669,13 @@ export class AcpmuxDirectClient {
   private readonly gapReads = new Map<number, { sessionId: string; seq: number }>();
   /// Lag during attach, for `resyncAfterLag`.
   private lagOwed?: { sessionId: string; generation: number };
+  /// Rewinds seen (`noteRewind`); a read drops its answer if this moved, since a pre-rewind
+  /// answer holds lost records (`readRewoundTail`).
+  private rewindEpoch = 0;
+  /// Last rewind (`noteRewind`): an attach out meanwhile repairs from it.
+  private lastRewind?: { sessionId: string; generation: number; end: number; epoch: number };
+  /// `_acpmux/rewound` held while the attach was out (`journalRewound`); applied on its reply.
+  private rewindOwed?: { sessionId: string; generation: number; end: number };
   /// Seq whole through at the host's hide marker (AcpmuxPaneSocket+Hidden.swift); turn boundaries
   /// skip `lastSeq` past the hole; `host_hidden` resync starts here.
   private hiddenHole?: { sessionId: string; generation: number; afterSeq: number };
@@ -4002,6 +4029,7 @@ export class AcpmuxDirectClient {
       this.asks.pending(notification.params);
       this.applyPermission(notification.params);
     } else if (notification.method === "_acpmux/lagged") this.resyncAfterLag(notification.params);
+    else if (notification.method === "_acpmux/rewound") this.journalRewound(notification.params);
     // One peer's rows changed at once (its list), told once instead of row by row: the pager reads
     // them with the next follow (`SessionPager.peerRowsChanged`, `readPeerRows`).
     else if (notification.method === "_acpmux/peer_rows_changed")
@@ -4131,6 +4159,181 @@ export class AcpmuxDirectClient {
     this.emit("resyncing");
     void this.permissions.refresh().catch(() => {});
     this.readMissedAfterLag(sessionId, this.selectionGeneration, lagCursor(params, this.lastSeq), 0);
+  }
+
+  /// The chat's journal on its machine went back to `lastSeq` (`_acpmux/rewound`: a Cloud machine
+  /// back from a hard stop lost the records it had not synced yet), and its new records take the
+  /// seqs of the ones this pane drew past it. The pane drops those, reads back the newest ones it
+  /// kept as the machine has them, and reads the chat on from `lastSeq`. Always, even when the pane
+  /// holds nothing past `lastSeq`: the journal may have gone back further and been written up to it
+  /// again, so the records the pane holds at or below it may be the lost ones. While the chat's
+  /// attach is out the notice is held (`rewindOwed`): the attach's page may have been read from the
+  /// journal before it went back, and it is applied once that page is in (`attachWatched`).
+  private journalRewound(params: any): void {
+    const sessionId = this.selectedSessionId;
+    const end = Number(params?.lastSeq);
+    if (!sessionId || params?.sessionId !== sessionId || !Number.isSafeInteger(end) || end < 0) return;
+    const generation = this.selectionGeneration;
+    if (this.attachedGeneration !== generation || this.attachWatch?.sessionId === sessionId) {
+      const owed = this.rewindOwed;
+      const same = owed?.sessionId === sessionId && owed.generation === generation;
+      this.rewindOwed = { sessionId, generation, end: same ? Math.min(owed.end, end) : end };
+      return;
+    }
+    this.emit("resyncing");
+    this.applyRewind(sessionId, generation, end);
+  }
+
+  /// The journal of `sessionId` went back to `end`: every read of it out now is from before
+  /// (`rewindEpoch`), the records held past `end` go (`dropPastJournal`), and the chat is read
+  /// again from the machine (`repairRewound`). `held`: what the pane held before anything of the
+  /// machine's was merged in, when an attach's page already was.
+  private applyRewind(
+    sessionId: string,
+    generation: number,
+    end: number,
+    held?: ReadonlyMap<number, EventRecord>,
+  ): void {
+    const epoch = this.noteRewind(sessionId, generation, end);
+    this.dropPastJournal(sessionId, end);
+    this.repairRewound(sessionId, generation, end, epoch, held ?? heldMapBySeq(this.events));
+  }
+
+  /// Counts one more time the journal of `sessionId` went back, to `end`, and answers the new
+  /// count: a read asked before it drops its answer (`rewindEpoch`).
+  private noteRewind(sessionId: string, generation: number, end: number): number {
+    this.rewindEpoch += 1;
+    this.lastRewind = { sessionId, generation, end, epoch: this.rewindEpoch };
+    return this.rewindEpoch;
+  }
+
+  /// Whether a read of `sessionId` asked under `generation` and rewind count `epoch` still is the
+  /// chat's: the same chat shown, and its journal has not gone back since (`rewindEpoch`).
+  private readCurrent(sessionId: string, generation: number, epoch: number): boolean {
+    return (
+      !this.closed &&
+      generation === this.selectionGeneration &&
+      this.selectedSessionId === sessionId &&
+      epoch === this.rewindEpoch
+    );
+  }
+
+  /// The end a rewind owed to this attach repairs from (`attachWatched`): a notice held while it
+  /// was out (`rewindOwed`), or a rewind the pane found itself meanwhile (a read refused as past
+  /// the journal's end) after which this attach's page may hold the lost records again.
+  private takeRewindOwed(sessionId: string, generation: number, askedEpoch: number): number | undefined {
+    let end: number | undefined;
+    const owed = this.rewindOwed;
+    if (owed?.sessionId === sessionId && owed.generation === generation) {
+      this.rewindOwed = undefined;
+      end = owed.end;
+    }
+    const last = this.lastRewind;
+    if (last && last.epoch > askedEpoch && last.sessionId === sessionId && last.generation === generation)
+      end = Math.min(end ?? last.end, last.end);
+    return end;
+  }
+
+  /// After the records past `end` went (`dropPastJournal`): the newest ones kept are read again as
+  /// the machine has them (`readRewoundTailRetrying`), then everything after `end`. `held` is what
+  /// the pane held before anything of the machine's was merged in (an attach's page already was).
+  /// Nothing more once the journal went back again (`epoch`): that rewind's repair reads instead.
+  private repairRewound(
+    sessionId: string,
+    generation: number,
+    end: number,
+    epoch: number,
+    held: ReadonlyMap<number, EventRecord>,
+  ): void {
+    const forward = () => {
+      if (this.readCurrent(sessionId, generation, epoch)) this.readMissedAfterLag(sessionId, generation, end, 0);
+    };
+    void this.readRewoundTailRetrying(sessionId, generation, end, epoch, held).then(forward, forward);
+  }
+
+  /// `readRewoundTail`, again after a failed read: a notice from the Mac's acpmux comes while its
+  /// link to the machine is still connecting and refuses requests (`Peer::request_on`), and the
+  /// read on from `end` never repairs the rewritten records at or below it. Each try compares to
+  /// the same `held`, so a page merged by a failed try proves nothing. It stops when a try lands,
+  /// the chat, connection or journal changes, or after `LAG_RETRY_MS`'s tries, when the rows read
+  /// so far stay and the pane reads on.
+  private async readRewoundTailRetrying(
+    sessionId: string,
+    generation: number,
+    end: number,
+    epoch: number,
+    held: ReadonlyMap<number, EventRecord>,
+  ): Promise<void> {
+    const current = () => this.readCurrent(sessionId, generation, epoch);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.readRewoundTail(sessionId, generation, end, epoch, held);
+        return;
+      } catch (error) {
+        const delay = LAG_RETRY_MS[attempt];
+        if (!current() || delay === undefined || this.socket?.readyState !== WebSocket.OPEN) {
+          console.warn(`acpmux: could not read back the journal of ${sessionId} to ${end}`, error);
+          return;
+        }
+        await new Promise((done) => setTimeout(done, delay));
+        if (!current()) return;
+      }
+    }
+  }
+
+  /// The machine's records up to `end`, read back page by page from it, replace the ones this pane
+  /// holds of those seqs: where its journal went back to may be below `end` (it wrote on before the
+  /// pane learned, and `end` is where it is now), and the rows past that point were the lost ones.
+  /// It stops at the first page whose oldest record is the one this pane holds (same seq, time and
+  /// kind: synced before the stop), at the oldest record held, or after `REWIND_PAGES` pages, so it
+  /// reads about what was rewritten, never the whole chat. A page read before the journal went
+  /// back again (`epoch`) is dropped: it may hold the records that rewind lost.
+  private async readRewoundTail(
+    sessionId: string,
+    generation: number,
+    end: number,
+    epoch: number,
+    original: ReadonlyMap<number, EventRecord>,
+  ): Promise<void> {
+    let changed = false;
+    for (let before = end + 1, pages = 0; pages < REWIND_PAGES && before > (this.firstSeq ?? 1); pages++) {
+      const result = await this.typed("_acpmux/events", { sessionId, beforeSeq: before, limit: REWIND_PAGE });
+      if (!this.readCurrent(sessionId, generation, epoch)) return;
+      const page = records(result?.events);
+      const oldest = page[0];
+      if (!oldest) break;
+      const held = original.get(oldest.seq);
+      const synced = held !== undefined && held.at === oldest.at && held.kind === oldest.kind;
+      // The machine's own records win over the ones this pane held of the same seqs.
+      this.events = mergeEventRecords(this.events, page);
+      changed = true;
+      if (synced || result?.hasMore !== true) break;
+      before = oldest.seq;
+    }
+    if (changed) this.rebuildKeepingLiveState();
+  }
+
+  /// Drops every record this pane holds of `sessionId` past `end`, where its journal ends now, and
+  /// draws the chat again without them: their seqs are the next records' (`journalRewound`). The
+  /// seqs read state was taken at go back with them. False: nothing was past it. The caller counts
+  /// the rewind (`noteRewind`), so reads out from before it drop their answers.
+  private dropPastJournal(sessionId: string, end: number): boolean {
+    if (this.selectedSessionId !== sessionId) return false;
+    if (this.lastSeq <= end && !this.events.some((event) => event.seq > end)) return false;
+    console.warn(`acpmux: the journal of ${sessionId} went back to ${end}; the pane held through ${this.lastSeq}`);
+    this.events = this.events.filter((event) => event.seq <= end);
+    if (this.copyLive) for (const seq of this.copyLive.keys()) if (seq > end) this.copyLive.delete(seq);
+    if (this.turnOpener && this.turnOpener.seq > end) this.turnOpener = undefined;
+    for (const [key, gap] of this.gapReads) if (gap.sessionId === sessionId && gap.seq > end) this.gapReads.delete(key);
+    this.configSeq = Math.min(this.configSeq, end);
+    this.limitsSeq = Math.min(this.limitsSeq, end);
+    this.goalSeq = Math.min(this.goalSeq, end);
+    // `rebuild` takes lastSeq from the records kept.
+    this.rebuild();
+    // Drawn now: the read on from `end` may wait behind a lag's read already out
+    // (`readMissedAfterLag` runs one at a time), and the lost rows must not stay until it lands.
+    this.emit("resyncing");
+    return true;
   }
 
   /// Hidden episode (`hiddenHole`): start marks the hole; end, once shown, reads from it. Only
@@ -4340,6 +4543,9 @@ export class AcpmuxDirectClient {
     replayLiveState = true,
   ): Promise<void> {
     const key = ++this.gapReadKeys;
+    let rewound = false;
+    // Rewind count at ask (`rewindEpoch`): a pre-rewind answer is dropped and re-asked.
+    let epoch = this.rewindEpoch;
     // Hole stays at `afterSeq` until all reads land; partial failure draws none.
     this.gapReads.set(key, { sessionId, seq: afterSeq });
     // Draw once after all reads: per-read draws swapped rows and replayed live state onto stale
@@ -4347,12 +4553,39 @@ export class AcpmuxDirectClient {
     const missed: EventRecord[] = [];
     // Continued pages advance; final/window-cut stops; more-but-no-progress throws.
     for (let cursor = afterSeq; ;) {
-      const result = await this.typed("_acpmux/events", {
-        sessionId,
-        afterSeq: cursor,
-        limit: BRIDGE_MAX_SEQS,
-      });
+      this.gapReads.set(key, { sessionId, seq: cursor });
+      let result: any;
+      try {
+        result = await this.typed("_acpmux/events", {
+          sessionId,
+          afterSeq: cursor,
+          limit: BRIDGE_MAX_SEQS,
+        });
+      } catch (error) {
+        // Refused because the cursor is past the chat's journal: its machine went back to a
+        // shorter log (a hard stop before it synced), so what this pane holds past that end goes
+        // and the read starts there. Once: a journal that keeps going back fails the read.
+        const end = journalEndOf(error);
+        if (end === undefined || end >= cursor || rewound) throw error;
+        if (!this.readCurrent(sessionId, generation, epoch)) return;
+        rewound = true;
+        epoch = this.noteRewind(sessionId, generation, end);
+        this.dropPastJournal(sessionId, end);
+        await this.readRewoundTailRetrying(sessionId, generation, end, epoch, heldMapBySeq(this.events));
+        // Gone back again meanwhile: that rewind's repair reads the chat on from its end.
+        if (!this.readCurrent(sessionId, generation, epoch)) return;
+        afterSeq = Math.min(afterSeq, end);
+        cursor = end;
+        continue;
+      }
       if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return;
+      if (epoch !== this.rewindEpoch) {
+        // Rewound while out: a hole at or below the new end is re-read; past it, the rewind's
+        // repair reads on (`dropPastJournal`).
+        if (!this.gapReads.has(key)) return;
+        epoch = this.rewindEpoch;
+        continue;
+      }
       // With `newerLeft`, take only the window; the rest comes via `loadNewer`.
       const window = this.newerLeft?.after;
       const read = records(result?.events);
@@ -6468,6 +6701,10 @@ export class AcpmuxDirectClient {
       generation === this.selectionGeneration && this.selectedSessionId === sessionId && token === this.copyAttaches;
     // Kept tail or Mac's copy drawn: hold live records until the attach confirms the session.
     if (keptThrough > 0 || this.peerCopy?.sessionId === sessionId) this.copyLive ??= new Map();
+    // Rows held at ask; the machine's log was at least there unless it went back since.
+    const heldAtAsk = Math.max(this.lastSeq, keptThrough);
+    // Rewind count at ask: a rewind found meanwhile repairs once the page is in (`takeRewindOwed`).
+    const askedEpoch = this.rewindEpoch;
     // Machine and session the row names at ask time: either may change before the reply.
     const askedRow = this.sessions.find((session) => session.sessionId === sessionId);
     const askedOf = askedRow?.peer;
@@ -6658,6 +6895,25 @@ export class AcpmuxDirectClient {
       this.lastSeq = this.events.at(-1)?.seq ?? 0;
       this.firstSeq = this.events[0]?.seq;
     }
+    // The same session, whose log now ends before rows this pane held when it asked: its machine
+    // came back from a hard stop on what it had synced (a Cloud machine's power loss or a disk
+    // restored on resume), and its new records reuse the seqs of the ones lost. Those rows go, or
+    // the page's records would not replace them and every live one up to the old cursor would be
+    // refused as seen; the older rows stay. What came live while this attach was out is read again
+    // from the log's end once it is attached (below). On any machine, a chat on this Mac too.
+    const logEnd = typeof result?.lastSeq === "number" ? result.lastSeq : hostLast;
+    const rewoundTo = !replaced && logEnd !== undefined && heldAtAsk > logEnd ? logEnd : undefined;
+    // What the pane held of the journal before the page is merged over it (below): the read back
+    // compares to these, since the page's own records would prove its first page synced.
+    let rewoundHeld: ReadonlyMap<number, EventRecord> | undefined;
+    if (rewoundTo !== undefined) {
+      console.warn(`acpmux: the journal of ${sessionId} went back to ${rewoundTo}; the pane held through ${heldAtAsk}`);
+      this.events = this.events.filter((event) => event.seq <= rewoundTo);
+      this.lastSeq = Math.min(this.lastSeq, rewoundTo);
+      for (const [key, gap] of this.gapReads)
+        if (gap.sessionId === sessionId && gap.seq > rewoundTo) this.gapReads.delete(key);
+      rewoundHeld = heldMapBySeq(this.events);
+    }
     if (replaced || (keptThrough > 0 && oldest > keptThrough + 1)) {
       if (!replaced) this.events = this.events.filter((event) => event.seq >= oldest);
       this.turnOpener = undefined;
@@ -6735,14 +6991,26 @@ export class AcpmuxDirectClient {
     } else this.turnOpener = served ?? undefined;
     if (readCommandsThrough !== undefined)
       void this.fetchCommands(sessionId, generation, readCommandsThrough).catch(() => {});
+    // A rewind that came while the attach was out (a `_acpmux/rewound` held for it, or one a read
+    // found): the page may have been read from the journal before it went back, so it proves
+    // nothing of the records at or below that end, and holds the lost ones past it. The pane
+    // repairs from there once attached (below), comparing to what it held before the page.
+    const owedTo = this.takeRewindOwed(sessionId, generation, askedEpoch);
+    const repairTo = owedTo === undefined ? rewoundTo : Math.min(owedTo, rewoundTo ?? owedTo);
+    const repairHeld =
+      repairTo === undefined
+        ? undefined
+        : (rewoundHeld ?? heldMapBySeq(this.events.filter((event) => event.seq <= repairTo)));
     const view = settledView(result);
     this.settled = view ? { ...view, sessionId, generation } : undefined;
     // A settled view continuing the drawn rows (kept tail, reconnect records) is laid on them like live
     // records: no replay, nothing swapped (cmuxterm-hq#9655 stage 1). Its older records go to older pages.
     // Measured against rows drawn before the attach: a live record landed meanwhile is past them, so the page merges under it and all folds again.
-    const append = replaced
-      ? undefined
-      : settledAppend(page, drawnThrough, this.events.length > 0 ? this.lastSeq : 0, view);
+    // Never over a rewound journal: the drawn rows are no longer the machine's.
+    const append =
+      replaced || repairTo !== undefined
+        ? undefined
+        : settledAppend(page, drawnThrough, this.events.length > 0 ? this.lastSeq : 0, view);
     if (append) {
       this.events = mergeEventRecords(append, this.events);
       this.sawPrompts(append);
@@ -6751,8 +7019,10 @@ export class AcpmuxDirectClient {
         this.reduce(event);
       }
     } else {
-      // Merged after the opener's read: live events that landed meanwhile are kept.
-      this.events = mergeEventRecords(page, this.events);
+      // Merged after the opener's read: live events that landed meanwhile are kept. Over a journal
+      // that went back, the page's records are the machine's and win over those held of their seqs.
+      this.events =
+        repairTo === undefined ? mergeEventRecords(page, this.events) : mergeEventRecords(this.events, page);
       this.sawPrompts(page);
       // A settled page meeting the drawn rows, under live records past them (a switch to a streaming chat):
       // rows through `drawnThrough` are the page's (`settledAppend`), so only the records' turn refolds. A whole
@@ -6789,6 +7059,7 @@ export class AcpmuxDirectClient {
     if (!forward && result?.hasMore === false && !(append && page.some((event) => event.seq < (this.firstSeq ?? 0))))
       this.historyExhausted = true;
     this.attachedGeneration = generation;
+    if (repairTo !== undefined) this.applyRewind(sessionId, generation, repairTo, repairHeld);
     this.takeCursor(sessionId, result);
     const pageEnd = page.length > 0 ? Math.max(...page.map((event) => event.seq)) : undefined;
     // Attached while the host hides the stream (`hiddenHole`): the chat is whole through this page.
@@ -6971,13 +7242,15 @@ export class AcpmuxDirectClient {
 
   /// The newest command list at or before `lastSeq`, unless a live update already arrived.
   private async fetchCommands(sessionId: string, generation: number, lastSeq: number): Promise<void> {
+    const epoch = this.rewindEpoch;
     const result = await this.typed("_acpmux/events", {
       sessionId,
       beforeSeq: lastSeq + 1,
       limit: 1,
       kinds: [COMMANDS_KIND],
     });
-    if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId || this.commandsApplied) return;
+    // A list read before the journal went back may be one it lost (`rewindEpoch`).
+    if (!this.readCurrent(sessionId, generation, epoch) || this.commandsApplied) return;
     const event: EventRecord | undefined = records(result?.events).at(-1);
     const commands = event ? commandsFromUpdate(sessionUpdate(event)) : undefined;
     if (!commands) return;
@@ -8246,6 +8519,8 @@ export class AcpmuxDirectClient {
   /// Retries on `LAG_RETRY_MS` until chat change or pane close.
   private checkFinishedTurn(sessionId: string, endSeq: number, attempt = 0): void {
     const generation = this.selectionGeneration;
+    // A turn read before the journal went back may hold the records it lost (`rewindEpoch`).
+    const epoch = this.rewindEpoch;
     // Scan back to the prior turn's `turn_result` (this turn's `turn_end`/`turn_error` precede its own result)
     // and read after it, not from the first held prompt: a lost or stale-dropped prompt was never re-read
     // (test/transcript-delivery-property.test.ts). Older turns read from the oldest held.
@@ -8264,7 +8539,7 @@ export class AcpmuxDirectClient {
       afterSeq = oldest - 1;
     }
     if (afterSeq + 1 >= endSeq) return;
-    this.repairTurns({ sessionId, generation, afterSeq, endSeq, attempt });
+    this.repairTurns({ sessionId, generation, epoch, afterSeq, endSeq, attempt });
   }
 
   /// One repair read per page at a time; turn ends and retries meanwhile widen the next range, so a burst
@@ -8280,13 +8555,14 @@ export class AcpmuxDirectClient {
               afterSeq: Math.min(next.afterSeq, range.afterSeq),
               endSeq: Math.max(next.endSeq, range.endSeq),
               attempt: Math.min(next.attempt, range.attempt),
+              epoch: Math.max(next.epoch, range.epoch),
             }
           : range;
       return;
     }
-    const { sessionId, generation, afterSeq, endSeq, attempt } = range;
-    const current = () =>
-      !this.closed && generation === this.selectionGeneration && this.selectedSessionId === sessionId;
+    const { sessionId, generation, epoch, afterSeq, endSeq, attempt } = range;
+    // A turn read before the journal went back may hold the records it lost (`rewindEpoch`).
+    const current = () => this.readCurrent(sessionId, generation, epoch);
     this.turnRepairOut = true;
     void this.readTurnRecords(sessionId, generation, afterSeq, endSeq)
       .then(
@@ -16978,6 +17254,8 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
     const epoch = this.historyEpoch;
+    // Pre-rewind pages may hold lost records (`rewindEpoch`).
+    const rewinds = this.rewindEpoch;
     // First drawn: a mid-turn open's opener.
     const drawnFrom = this.turnOpener?.seq ?? this.firstSeq;
     const opensOlderTurn = (event: EventRecord) => startsTurn(event) && event.seq < drawnFrom;
@@ -16987,7 +17265,8 @@ export class AcpmuxDirectClient {
       !this.canPageOlder(pagingEpoch) ||
       generation !== this.selectionGeneration ||
       this.selectedSessionId !== sessionId ||
-      epoch !== this.historyEpoch;
+      epoch !== this.historyEpoch ||
+      rewinds !== this.rewindEpoch;
     // Publish each page on arrival; a long turn mustn't hide older records. Records before the
     // oldest turn start carry to the next ask (`olderCarry`); the last page keeps them (native
     // history can precede its first prompt).

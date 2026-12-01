@@ -12,6 +12,34 @@
 set -euo pipefail
 branch="${1:-feat-cmux-next}"
 dir="${2:-.}"
+# actions/checkout's depth-1 fetch marks the tip it fetched as a shallow boundary even in a reused pool
+# workspace that already holds the branch's full history, so every later job saw a shallow repository and
+# re-downloaded all of it with --unshallow (cmux ios verify on the fleet Macs: 17-74 s of a ~100 s job,
+# ~1,600 jobs a day). A boundary whose parent commits are all here is stale: a pack arrives with its
+# ancestry down to the boundaries listed then, so dropping it leaves the history as complete as it was.
+# GIT_NO_LAZY_FETCH keeps the presence check from fetching a missing parent from the promisor remote.
+drop_stale_shallow() {
+  local file kept s p missing
+  file="$(git -C "$dir" rev-parse --absolute-git-dir)/shallow"
+  [ -s "$file" ] || return 0
+  kept=()
+  while read -r s; do
+    [ -n "$s" ] || continue
+    missing=no
+    GIT_NO_LAZY_FETCH=1 git -C "$dir" cat-file -e "$s^{commit}" 2>/dev/null || missing=yes
+    while [ "$missing" = no ] && read -r p; do
+      GIT_NO_LAZY_FETCH=1 git -C "$dir" cat-file -e "$p^{commit}" 2>/dev/null || { missing=yes; break; }
+    done < <(GIT_NO_LAZY_FETCH=1 git -C "$dir" cat-file commit "$s" 2>/dev/null | sed -n '/^$/q; s/^parent //p')
+    if [ "$missing" = yes ]; then kept+=("$s"); fi
+  done < "$file"
+  if [ "${#kept[@]}" -eq 0 ]; then
+    rm -f "$file"
+  else
+    printf '%s\n' "${kept[@]}" > "$file"
+  fi
+  echo "shallow boundaries whose parents are missing: ${#kept[@]} (an incremental fetch when 0)" >&2
+}
+drop_stale_shallow
 # A reused pool workspace can hold full history already, and --unshallow refuses a complete repository.
 unshallow=()
 if [ "$(git -C "$dir" rev-parse --is-shallow-repository)" = true ]; then unshallow=(--unshallow); fi

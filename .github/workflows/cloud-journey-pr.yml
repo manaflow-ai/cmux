@@ -321,7 +321,9 @@ jobs:
         run: bash scripts/cmux-next/cloud-journey-ci.sh
       # cmux#55501: `cmux cloud start-chat` with no app (the direct route lane VMs take), on staging.
       - name: Headless start-chat (staging, no app, this pull request's CLI)
-        if: ${{ !cancelled() }}
+        # After a red journey step, yes; after a failed build, no: with no CLI (and no Bun, set up after the
+        # build) this step could only say `bun: command not found` and bury the build error.
+        if: ${{ !cancelled() && steps.build-cmux-tui.outcome == 'success' }}
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
@@ -331,7 +333,9 @@ jobs:
       # cmux#68203: `cmux vm usage --json` (direct route, no app) against the meter it reads, cloud.usage.current,
       # read just before and after it; each total must lie between the two readings. Dollars print as "$…".
       - name: Usage readback (staging, cmux vm usage vs the meter)
-        if: ${{ !cancelled() }}
+        # After a red journey step, yes; after a failed build, no: with no CLI (and no Bun, set up after the
+        # build) this step could only say `bun: command not found` and bury the build error.
+        if: ${{ !cancelled() && steps.build-cmux-tui.outcome == 'success' }}
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
@@ -342,7 +346,9 @@ jobs:
       # pass/fail rows, from one storage sync probe run with this pull request's daemon as the laptop. A report,
       # not a gate: its rows go to the job summary and the artifact, and its red never fails the job.
       - name: AutoCloud readiness (staging, this pull request's daemon)
-        if: ${{ !cancelled() }}
+        # After a red journey step, yes; after a failed build, no: with no CLI (and no Bun, set up after the
+        # build) this step could only say `bun: command not found` and bury the build error.
+        if: ${{ !cancelled() && steps.build-cmux-tui.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 14
         env:

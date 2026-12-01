@@ -165,7 +165,10 @@ fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf>
 fn signs_in_by_store(family: &str) -> Option<crate::agent_login::Agent> {
     use crate::agent_login::Agent;
     Agent::parse(login_family(family)).filter(|a| {
-        matches!(a, Agent::Gemini | Agent::Antigravity | Agent::Grok | Agent::Cursor | Agent::OpenCode)
+        matches!(
+            a,
+            Agent::Gemini | Agent::Antigravity | Agent::Grok | Agent::Cursor | Agent::OpenCode
+        )
     })
 }
 

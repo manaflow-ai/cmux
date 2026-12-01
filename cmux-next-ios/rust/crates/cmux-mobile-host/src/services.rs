@@ -303,6 +303,14 @@ impl Refusal {
 /// hostd refuses this service with `unknown_service`) and say so.
 pub const LINK_PROTOCOL: u32 = 2;
 
+/// The oldest phone link protocol this Mac still serves, sent as `link_min` in `version` once
+/// it is above 1. A reply without the field means "serves every older phone", so at 1 it stays
+/// off the wire and phones that predate it see nothing new. A phone that knows the field reads a
+/// value above its own protocol as "update this iPhone" (cmux-mobile-link-ffi `peer_window`).
+/// Raise it only when a Mac stops serving older phones: that puts `field:version#link_min` on
+/// the wire, and the mobile-link lockstep check then asks for it to be gated.
+pub const LINK_MIN: u32 = 1;
+
 /// The largest message the daemon's acpmux WebSocket sends or takes (acpmux `server/mod.rs`
 /// `WS_MAX_MESSAGE_BYTES`).
 const ACPMUX_MAX_MESSAGE_BYTES: usize = 64 << 20;
@@ -403,7 +411,12 @@ async fn api(config: &ServiceConfig, args: &Value, sender: &ChannelSender) -> Re
 
 /// Response on a version channel, including features enabled on this host.
 pub fn version_reply(config: &ServiceConfig) -> Value {
-    serde_json::json!({
+    version_reply_for(&capabilities(config), LINK_MIN)
+}
+
+/// The `version` reply for a host with `capabilities` that serves phones from `link_min` up.
+fn version_reply_for(capabilities: &[&str], link_min: u32) -> Value {
+    let mut reply = serde_json::json!({
         "hostd": env!("CARGO_PKG_VERSION"),
         // 2: control frames ahead of data, any frame counts as life, the
         // reader never stalls on one full channel, the `version` service.
@@ -411,8 +424,12 @@ pub fn version_reply(config: &ServiceConfig) -> Value {
         // What this host does that a phone may rely on. `removal-v1`: once its owner
         // removes this Mac (4002 `removed`) it stays off until allowed again on the Mac.
         // `browser-stream-v1`: it streams browser tabs (`browser`).
-        "capabilities": capabilities(config),
-    })
+        "capabilities": capabilities,
+    });
+    if link_min > 1 {
+        reply["link_min"] = link_min.into();
+    }
+    reply
 }
 
 async fn version(config: &ServiceConfig, sender: &ChannelSender) -> Result<(), Refusal> {
@@ -3711,6 +3728,29 @@ mod tests {
         let host: Vec<&str> =
             names::ALL.iter().filter(|c| c.side == names::Side::Host).map(|c| c.name).collect();
         assert_eq!(listed, host);
+    }
+
+    /// `link_min` is additive: at 1 (every phone served) it stays off the wire, so today's reply
+    /// is byte-for-byte what shipped phones read; once raised, a reader that knows only today's
+    /// fields still decodes the reply and a newer one sees the floor.
+    #[test]
+    fn an_old_reader_decodes_version_with_link_min() {
+        #[derive(serde::Deserialize)]
+        struct OldReply {
+            hostd: String,
+            link: u32,
+            capabilities: Vec<String>,
+        }
+        const { assert!(LINK_MIN <= LINK_PROTOCOL) };
+        let today: Value = version_reply_for(&[names::REMOVAL], LINK_MIN);
+        assert_eq!(today.get("link_min").is_some(), LINK_MIN > 1);
+        let raised = version_reply_for(&[names::REMOVAL], 2).to_string();
+        let old: OldReply = serde_json::from_str(&raised).expect("an old reader decodes it");
+        assert_eq!(old.link, LINK_PROTOCOL);
+        assert!(!old.hostd.is_empty());
+        assert_eq!(old.capabilities, vec![names::REMOVAL.to_owned()]);
+        let reply: Value = serde_json::from_str(&raised).unwrap();
+        assert_eq!(reply["link_min"], 2);
     }
 
     #[test]

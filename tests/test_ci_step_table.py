@@ -3706,7 +3706,10 @@ class FailFastTest(unittest.TestCase):
         text = (ROOT / ".github" / "workflows" / "pr-pipeline.yml").read_text(encoding="utf-8")
         self.assertIn("CI_RUN_FAIL_FAST:", text)
         self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text)
-        self.assertIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text)
+        # On a red base it stays on: the run leaves the base's red tooling-tests-N out, so nothing of the base's
+        # is in the run for fail-fast to stop on; only an unreadable route (every step runs) turns it off.
+        self.assertNotIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text)
+        self.assertIn("export CI_RUN_FAIL_FAST=0", text)
 
 
 # RFD 0212 (conflict-free by construction). Leo: "we ought to also have better architecture, better tests, etc. things

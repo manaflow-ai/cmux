@@ -12,6 +12,8 @@ pub(super) use resolve::{RemoteName, remote_closed, remote_match};
 #[cfg(test)]
 pub(super) use resolve::{names_remote, remote_segment};
 #[cfg(test)]
+mod rewound_tests;
+#[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
 pub(crate) use test_hooks::PeerNoticeProjectionHook;
@@ -1319,6 +1321,30 @@ impl Hub {
                             peer_batch: false,
                         });
                     }
+                }
+                PeerNotice::Notification { method: m, params, .. } if m == method::MUX_REWOUND => {
+                    let Some(id) = params.get("sessionId").and_then(Value::as_str) else { return };
+                    let Some(last) = params.get("lastSeq").and_then(Value::as_u64) else { return };
+                    let _ = self.events.send_remote(HubEvent {
+                        session_id: id.to_owned(),
+                        record: Arc::new(EventRecord {
+                            seq: 0,
+                            at: now_ms(),
+                            dir: "peer".into(),
+                            kind: crate::peer::PEER_REWOUND.into(),
+                            msg: json!({"sessionId": id, "lastSeq": last}),
+                            host_seq: None,
+                        }),
+                        remote: Some(RemoteRef {
+                            peer: peer.clone(),
+                            summary: PeerRow::new(&Value::Null),
+                        }),
+                        update_line: Default::default(),
+                        event_params: Default::default(),
+                        row: Default::default(),
+                        list_seq: 0,
+                        peer_batch: false,
+                    });
                 }
                 // A record of the peer's session its link is not sent live: the copy continues
                 // past its seq (`peer_snapshot.rs` `take_unsent`).
