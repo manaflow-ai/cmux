@@ -6,6 +6,7 @@ use super::*;
 
 mod link_wait;
 mod prompt_order;
+mod relayed_open;
 pub(super) use link_wait::{PROMPT_LINK_WAIT, await_link};
 use prompt_order::gated;
 
@@ -385,7 +386,11 @@ pub(super) async fn forward(
     {
         return Some(Err(e));
     }
+    let opening = relayed_open::Opening::begin(hub, conn, m, params);
     let reply = gated(hub, conn, m, params).await;
+    if let Some(opening) = opening {
+        opening.answered(reply.as_ref());
+    }
     // A message this daemon handed to a peer's session is a cross-host send (`xhost_audit.rs`).
     // A prompt kept for its peer's link (`queue_for_link`) is sent by the outbox, which records it.
     if matches!(m, method::SESSION_PROMPT | method::MUX_SEND_QUEUE)
