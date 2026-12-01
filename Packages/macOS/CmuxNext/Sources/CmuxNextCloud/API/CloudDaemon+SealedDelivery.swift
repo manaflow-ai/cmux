@@ -63,7 +63,7 @@ extension CloudDaemon {
             return .failed(code: "transport")
         }
         if let entry = GitHubLoginStates.Entry(answer: answer) {
-            await GitHubLoginStates.shared.record(id, entry)
+            await gitHubLogins.record(id, entry)
         }
         if let carry = answer["carry"] as? String { return carry == "forgotten" ? .forgotten : nil }
         if answer["ok"] as? Bool == true {

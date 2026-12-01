@@ -3,15 +3,8 @@
 // reconciler decides the state, its label and the one next step). Only the flagged sync
 // (`CMUX_GITHUB_LOGIN_SYNC=1`) answers with a state, so without it no row has one and this draws nothing.
 import { useSettingsState } from "../context";
-import type { HostListRow } from "../ops";
 import { t } from "../strings";
-
-export const USE_MY_GITHUB_LOGIN_KEY = "cloud.useMyGitHubLogin";
-
-/** The machines with a GitHub login state, in the host's order. */
-export function gitHubLoginMachines(machines: readonly HostListRow[] | undefined): HostListRow[] {
-  return (machines ?? []).filter((machine) => machine.github_login);
-}
+import { gitHubLoginMachines } from "./gitHubLoginStates";
 
 export function GitHubLoginStatesRow() {
   const machines = gitHubLoginMachines(useSettingsState().host?.machines);

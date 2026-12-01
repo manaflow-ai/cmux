@@ -1,3 +1,4 @@
+public import CmuxNextDaemon
 public import Foundation
 public import Observation
 
@@ -30,14 +31,21 @@ public final class GitHubLoginStates {
         }
     }
 
-    /// The app's one record (each carry, from any start or move, writes here).
-    public static let shared = GitHubLoginStates()
-
     public private(set) var byMachine: [String: Entry] = [:]
 
-    public init() {}
+    /// Nonisolated so a ``CloudDaemon`` (each copy shares it) makes one wherever it is built.
+    public nonisolated init() {}
 
     public func record(_ id: String, _ entry: Entry) {
         if byMachine[id] != entry { byMachine[id] = entry }
+    }
+
+    /// The machine row with its `github_login` member (`state`, `label`, `next_step`), which Settings > Cloud >
+    /// Use my GitHub login lists; a machine with no answer yet keeps its row as is.
+    public func row(_ row: JSONValue, id: String) -> JSONValue {
+        guard let entry = byMachine[id], case .object(var members) = row else { return row }
+        members["github_login"] = ["state": .string(entry.state), "label": .string(entry.label),
+                                   "next_step": entry.nextStep.map(JSONValue.string) ?? .null]
+        return .object(members)
     }
 }

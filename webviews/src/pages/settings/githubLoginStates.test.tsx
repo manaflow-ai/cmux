@@ -9,7 +9,7 @@ import type { Rendered } from "./testing";
 const restore = installDom();
 afterAll(() => restore());
 const { renderPage, rowElement, settle } = await import("./testing");
-const { USE_MY_GITHUB_LOGIN_KEY } = await import("./components/GitHubLoginStatesRow");
+const { USE_MY_GITHUB_LOGIN_KEY } = await import("./components/gitHubLoginStates");
 
 let page: Rendered | null = null;
 afterEach(() => {

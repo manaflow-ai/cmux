@@ -345,6 +345,8 @@ public struct CloudDaemon: Sendable {
     public typealias TeamID = @Sendable () async -> String?
 
     public let baseURL: URL
+    /// Each machine's last GitHub login state (RFD 0241, Settings states); every copy of this daemon shares it.
+    public let gitHubLogins = GitHubLoginStates()
     var tokens: Tokens
     private(set) var teamID: TeamID
     let appVersion: String
