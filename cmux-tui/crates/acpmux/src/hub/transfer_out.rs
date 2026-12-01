@@ -500,7 +500,6 @@ impl Hub {
                 self.transfer_history_export(&self.resolve(text("sessionId"))?, params)
             }
             "history" => self.transfer_history(&self.resolve(text("sessionId"))?, params),
-            "history_jit" => self.transfer_history_jit(&self.resolve(text("sessionId"))?, params),
             "base" => self.transfer_base(params),
             "stage" => self.transfer_stage(params),
             // Rewrites the staged prefix whole: off the runtime's workers too.

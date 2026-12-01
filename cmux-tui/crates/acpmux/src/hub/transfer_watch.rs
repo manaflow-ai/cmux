@@ -200,7 +200,7 @@ pub(super) fn note_activity(dir: &Path, eof_of: Option<&str>) {
 
 /// A unix socket this user owns: the source connects to the target it names.
 #[cfg(unix)]
-pub(in crate::hub) fn own_socket(path: &Path) -> bool {
+fn own_socket(path: &Path) -> bool {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     path.is_absolute()
         && std::fs::symlink_metadata(path).is_ok_and(|m| {
@@ -209,7 +209,7 @@ pub(in crate::hub) fn own_socket(path: &Path) -> bool {
         })
 }
 #[cfg(not(unix))]
-pub(in crate::hub) fn own_socket(_path: &Path) -> bool {
+fn own_socket(_path: &Path) -> bool {
     false
 }
 
