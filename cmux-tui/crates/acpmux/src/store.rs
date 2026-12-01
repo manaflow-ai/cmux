@@ -1316,44 +1316,8 @@ pub(crate) mod disk_fault;
 #[cfg(test)]
 pub(crate) mod test_write_fault;
 
-/// [`LocalStore::history_writer`]'s segment `000000`.
-struct SegmentZero {
-    /// Taken by `commit`.
-    file: Option<std::io::BufWriter<File>>,
-    tmp: PathBuf,
-    path: PathBuf,
-    dir: PathBuf,
-}
-
-impl HistoryWriter for SegmentZero {
-    fn write(&mut self, record: &EventRecord) -> Result<()> {
-        let Some(file) = self.file.as_mut() else { anyhow::bail!("history segment committed") };
-        serde_json::to_writer(&mut *file, record)?;
-        file.write_all(b"\n")?;
-        Ok(())
-    }
-    fn commit(mut self: Box<Self>) -> Result<()> {
-        let Some(file) = self.file.take() else { anyhow::bail!("history segment committed") };
-        let file = file.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?;
-        file.sync_all()?;
-        crate::home_fs::rename(&self.tmp, &self.path)?;
-        sync_directory(&self.dir)?;
-        // `events/`, and the chat's folder, may be new (a fork with no record of its own yet): the
-        // folders that name them are synced too, or a power loss could keep the meta that drops the
-        // reference and lose the history it now stands for (review of #37020).
-        for made in self.dir.ancestors().skip(1).take(2) {
-            sync_directory(made)?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for SegmentZero {
-    /// One never committed leaves nothing; a committed one was renamed away.
-    fn drop(&mut self) {
-        let _ = crate::home_fs::remove_file(&self.tmp);
-    }
-}
+mod segment_zero;
+use segment_zero::SegmentZero;
 
 impl Store for LocalStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
@@ -1532,7 +1496,7 @@ impl Store for LocalStore {
         let tmp = dir.join("000000.ndjson.history");
         let _ = crate::home_fs::remove_file(&tmp);
         let file = std::io::BufWriter::with_capacity(256 * 1024, open_private_append(&tmp)?);
-        Ok(Some(Box::new(SegmentZero { file: Some(file), tmp, path, dir })))
+        Ok(Some(Box::new(SegmentZero { store: self, file: Some(file), tmp, path, dir })))
     }
 
     /// Reads only past `after`: a segment whose successor starts at or before `after + 1`
