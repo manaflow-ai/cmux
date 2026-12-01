@@ -524,7 +524,9 @@ case "$cmd" in
     remote_shot="ios-live/shot.png"
     [[ -z "$slot" ]] || remote_shot="ios-live/slots/$slot/shot.png"
     [[ -z "$person" ]] || remote_shot="ios-live/people/$person/shot.png"
-    host_sh shot "$remote_shot" >/dev/null
+    # Under set -e a bare failing host_sh exited here with no word (c-7ad32b0e51): say the host's answer and its rc.
+    shot_out="$(host_sh shot "$remote_shot")" \
+      || { rc=$?; die "the shot failed on $host/${slot:-$person} (rc $rc): $(grep . <<<"$shot_out" | tail -n 3 | tr '\n' ' ')"; }
     pull_file "$remote_shot" "$out" || die "could not copy $host:$remote_shot here (rsync and the base64 pull both failed)"
     echo "$out" ;;
   slots) die "slots are off: IOS_LIVE_HOST is set and IOS_LIVE_HOSTS is not" ;;
