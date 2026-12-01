@@ -12,6 +12,10 @@ public final class WakeupLedger: Sendable {
     public static let shared = WakeupLedger()
     /// The deadlines that may run early on a wake that already happened (``DemandTimer`` `early`).
     public let coalescer = WakeCoalescer()
+    /// The serial queue every `RetryWake` recording here runs its vnode events on: one queue for all of them (a
+    /// session with hundreds of connections made a queue each), serial so one watch's events never overlap. Each
+    /// event costs a `stat` or two and a lock; it blocks on nothing else.
+    public let fileWatchQueue = DispatchQueue(label: "com.cmuxterm.next.retry-wake", qos: .utility)
 
     /// Seconds of history kept per owner; the rate covers the last
     /// `rateWindow` complete seconds.
