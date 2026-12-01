@@ -6372,6 +6372,42 @@ def test_the_helper_walk_widens_a_narrow_sparse_checkout_before_it_searches() ->
     module._tree_is_complete.cache_clear()
 
 
+def test_helper_walk_parses_each_python_text_once_across_tokens() -> None:
+    # A walk asks _python_names about the same file for many tokens; the
+    # census profile put most of a walk's time in re-parsing it.
+    source = (
+        '"""Docstring naming ghost."""\n'
+        "import pkg.alpha\n"
+        "from scripts.ci import beta\n"
+        "from . import gamma\n"
+        "PATHS = ['scripts/delta.sh', 'deltaX']\n"
+        "def f():\n"
+        '    """epsilon docstring"""\n'
+        "    return 'zeta-run'\n"
+    )
+    module._python_summary.cache_clear()
+    calls = []
+    real_parse = module.ast.parse
+
+    def counting_parse(*args, **kwargs):
+        calls.append(1)
+        return real_parse(*args, **kwargs)
+
+    module.ast.parse = counting_parse
+    try:
+        for token in ("alpha", "beta", "ci", "gamma", "delta"):
+            assert module._python_names(source, token) is True, token
+        for token in ("ghost", "epsilon", "pkg", "zeta", "deltaX2"):
+            assert module._python_names(source, token) is False, token
+        assert module._python_names(source, "deltaX") is True
+        assert module._python_names(source, "delta", imports_only=True) is False
+        assert module._python_names(source, "beta", imports_only=True) is True
+        assert module._python_names("def (:", "alpha") is None
+    finally:
+        module.ast.parse = real_parse
+    assert len(calls) == 2, calls
+
+
 def _main() -> int:
     names = sorted(name for name, value in globals().items() if name.startswith("test_") and callable(value))
     # Most of these tests wait on git and the router in subprocesses, so they
