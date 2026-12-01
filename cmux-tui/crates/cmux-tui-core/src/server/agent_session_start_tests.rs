@@ -94,13 +94,15 @@ fn timings_name_each_phase_reached() {
         agent_home: Some(240),
         session_new_warm: Some(false),
         session_new_unshaped: Some("not_person".to_owned()),
+        session_new_cold: Some("no_entry".to_owned()),
         step: Some("bind"),
     };
     assert_eq!(
         all.wire(),
         json!({"keyed_gate": 1, "acpmux_connect": 2, "acpmux_started": true, "checks": 3,
                "session_new": 1800, "settle": 4, "bind": 5, "total": 1815, "agent_home": 240,
-               "session_new_warm": false, "session_new_unshaped": "not_person"})
+               "session_new_warm": false, "session_new_unshaped": "not_person",
+               "session_new_cold": "no_entry"})
     );
     let gated = StartTimings { keyed_gate: Some(7), total: Some(7), ..Default::default() };
     assert_eq!(gated.wire(), json!({"keyed_gate": 7, "total": 7, "acpmux_started": false}));
@@ -531,6 +533,23 @@ fn session_new_unshaped_names_the_failed_pool_rule() {
     assert_eq!(session_new_unshaped(&json!({"sessionId": "s"})), None);
 }
 
+/// `session_new_cold` names which way a `cold` start's pool claim missed, and nothing for a warm
+/// or unshaped start, a malformed reason, or an older acpmux that does not say.
+#[test]
+fn session_new_cold_names_the_claim_miss() {
+    let of = |acpmux: Value| {
+        super::session_new_cold(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}))
+    };
+    let cold = |why: Value| of(json!({"startPool": "cold", "startPoolWhy": why}));
+    assert_eq!(cold(json!("no_entry")).as_deref(), Some("no_entry"));
+    let key = cold(json!("key_changed,machine,tool_servers"));
+    assert_eq!(key.as_deref(), Some("key_changed,machine,tool_servers"));
+    assert_eq!(cold(json!("Key Changed!")), None);
+    assert_eq!(of(json!({"startPool": "cold"})), None);
+    assert_eq!(of(json!({"startPool": "unshaped", "startPoolWhy": "not_person"})), None);
+    assert_eq!(of(json!({"startPool": "warm"})), None);
+}
+
 /// cloud-chat-replies-production, 2026-11-28 02:49Z: a chat started on a Cloud VM ran
 /// `background` (this daemon's unix socket proves no person to acpmux) and the gateway refused its
 /// turns from the interactive reserve with a 429. Every start on a Cloud machine, and a phone's,
@@ -732,4 +751,40 @@ fn an_unavailable_start_names_its_step() {
         super::super::refusal_text(Refusal::Unavailable, &data),
         "this daemon has no acpmux to attach to at trust"
     );
+}
+
+/// `hosted_mcp_servers` is a list of plain ids, at most 64: anything else makes the whole start a bad request.
+#[test]
+fn a_hosted_mcp_pick_is_a_list_of_plain_ids() {
+    let params = |servers: Value| -> StartParams {
+        serde_json::from_value(
+            json!({"surface": 1, "cwd": "/home/u/work", "hosted_mcp_servers": servers}),
+        )
+        .expect("params parse")
+    };
+    assert!(params(json!([])).valid());
+    assert!(params(json!(["cmux-hosted", "mcps_linear0000000000"])).valid());
+    for bad in [json!(["has space"]), json!(["a,b"]), json!([""])] {
+        assert_eq!(params(bad.clone()).invalid_field(), Some("hosted_mcp_servers"), "{bad}");
+    }
+    let many: Vec<String> = (0..65).map(|i| format!("mcps_{i}")).collect();
+    assert_eq!(params(json!(many)).invalid_field(), Some("hosted_mcp_servers"));
+}
+
+/// The pick reaches acpmux as the session's env only on the caller's own Cloud VM, never a phone's start:
+/// elsewhere the chat keeps every server. An empty pick is sent as empty (no `cmux-hosted`), not dropped.
+#[test]
+fn a_hosted_mcp_pick_becomes_session_env_only_on_the_callers_own_cloud_vm() {
+    let picked = vec!["cmux-hosted".to_owned(), "mcps_linear".to_owned()];
+    assert_eq!(
+        hosted_mcp_env(Some(&picked), true, false),
+        Some(json!({"CMUX_HOSTED_MCP_SERVERS": "cmux-hosted,mcps_linear"}))
+    );
+    assert_eq!(
+        hosted_mcp_env(Some(&[]), true, false),
+        Some(json!({"CMUX_HOSTED_MCP_SERVERS": ""}))
+    );
+    assert_eq!(hosted_mcp_env(None, true, false), None);
+    assert_eq!(hosted_mcp_env(Some(&picked), false, false), None);
+    assert_eq!(hosted_mcp_env(Some(&picked), true, true), None);
 }

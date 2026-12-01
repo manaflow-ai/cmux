@@ -63,6 +63,7 @@ import {
   type AccountsRun,
   type AllotmentSet,
   type AllotmentView,
+  type BillingSummary,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
@@ -136,6 +137,7 @@ import {
   type CreatedToken,
   type DeveloperTokensRun,
   type DeveloperTokensState,
+  type CloudPlanLimits,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -1087,7 +1089,8 @@ export class SettingsStore {
   /** One Settings > Models gesture, then a fresh read of the part and the host's result. */
   async runModels(run: ModelsRun): Promise<{ failure: string | null; verificationFailed?: boolean }> {
     const reply = await this.request("cmux.settings.models.run", run);
-    if (run.action !== "checkClaudeLogin" && run.action !== "closeKeyPage") await this.refreshModels();
+    if (run.action !== "checkClaudeLogin" && run.action !== "checkGoogleLogin" && run.action !== "closeKeyPage")
+      await this.refreshModels();
     return reply.ok
       ? { failure: reply.value.failure ?? null, verificationFailed: reply.value.verificationFailed }
       : {
@@ -1211,6 +1214,18 @@ export class SettingsStore {
     if (verb !== "status") await this.request("cmux.settings.customize.run", { verb });
     const reply = await this.request("cmux.settings.customize.run", { verb: "status" });
     return reply.ok ? (reply.value?.try_on ?? null) : null;
+  }
+
+  /** Settings > Accounts > Billing: the plan and this period's meters; the refusal when the host
+   * has no Billing part, the switch is off or the read failed. */
+  async billingSummary(): Promise<Reply<BillingSummary>> {
+    return this.request("cmux.settings.billing.summary", {});
+  }
+
+  /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
+  async cloudPlan(): Promise<CloudPlanLimits | null> {
+    const reply = await this.request("cmux.settings.cloud.plan.get", {});
+    return reply.ok ? reply.value : null;
   }
 
   /** Settings > Team > Compute: the team's Cloud allotment and the scheduler's proposal; null when

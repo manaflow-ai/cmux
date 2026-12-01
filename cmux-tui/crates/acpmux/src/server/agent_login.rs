@@ -133,6 +133,12 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         Agent::Gemini | Agent::Grok => p.argv.first().is_some_and(|program| {
             Path::new(program).file_name().and_then(|f| f.to_str()) == Some(agent.name())
         }),
+        Agent::Antigravity => p.argv.first().is_some_and(|program| {
+            matches!(
+                Path::new(program).file_name().and_then(|f| f.to_str()),
+                Some("agy" | "agy_acp_server.par")
+            )
+        }),
         // `cursor-agent acp` (or the `agent` link to it): the same program signs in.
         Agent::Cursor => p.kind == HarnessKind::Acp && cursor_launch(&p.argv),
         // `opencode acp`: its env (XDG_DATA_HOME) says where its `auth.json` is.
@@ -160,6 +166,7 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         Agent::Codex => env.get("CODEX_PATH").filter(|p| !p.is_empty()).cloned(),
         Agent::Claude
         | Agent::Gemini
+        | Agent::Antigravity
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
@@ -170,6 +177,7 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         Agent::Codex => crate::cli::harness_login::codex_globals(args).to_vec(),
         Agent::Claude
         | Agent::Gemini
+        | Agent::Antigravity
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
@@ -405,14 +413,25 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
     match m {
         method::MUX_AGENT_LOGIN_STATUS => {
             let agent = agent_of(params)?;
-            if agent != Agent::Claude || params.get("sessionId").is_some() {
+            if !matches!(agent, Agent::Claude | Agent::Gemini | Agent::Antigravity)
+                || params.get("sessionId").is_some()
+            {
                 return Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected Claude's machine login",
+                    "expected Claude, Gemini, or Antigravity machine login",
                 )));
             }
             let (cli, _) = cli(hub, agent, params).await?;
-            login::claude_status(&machine(hub), &cli).await.map_err(error)
+            match agent {
+                Agent::Claude => login::claude_status(&machine(hub), &cli).await.map_err(error),
+                Agent::Gemini | Agent::Antigravity => {
+                    login::google_oauth_status(&machine(hub), &cli, agent).map_err(error)
+                }
+                _ => Err(error(LoginError::new(
+                    reason::UNSUPPORTED,
+                    "expected Claude, Gemini, or Antigravity machine login",
+                ))),
+            }
         }
         // This machine's own login of one provider off, read back (`machine_sign_out.rs`):
         // Settings' Claude sign-out and the break glass `cmux vm logout`.
@@ -423,7 +442,7 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
             {
                 return Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected this machine's Claude, Codex or Gemini login",
+                    "expected this machine's Claude, Codex, Gemini, Antigravity, or OpenCode login",
                 )));
             }
             // A missing CLI does not stop a sign-out: its files are where it would keep them.
@@ -537,7 +556,7 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_server, unix))]
 mod tests {
     use super::*;
     use crate::agent_credentials::{AgentCredential, CLAUDE_OAUTH};
