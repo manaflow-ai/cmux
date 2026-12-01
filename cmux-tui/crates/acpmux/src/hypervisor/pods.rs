@@ -50,7 +50,13 @@ impl PodsDriver {
         Self { base, program }
     }
 
-    fn ask(&self, verb: &str, slot: Option<&SlotName>, extra: Value, env: &[(&str, &str)]) -> Result<Value> {
+    fn ask(
+        &self,
+        verb: &str,
+        slot: Option<&SlotName>,
+        extra: Value,
+        env: &[(&str, &str)],
+    ) -> Result<Value> {
         let mut request = self.base.clone();
         request["verb"] = json!(verb);
         if let Some(slot) = slot {
@@ -113,34 +119,47 @@ impl HypervisorDriver for PodsDriver {
 
     fn list(&self) -> Result<Vec<Slot>> {
         let reply = self.ask("list", None, json!({}), &[])?;
-        let slots = reply.get("slots").and_then(Value::as_array).context("cmux-pool-pod list: no slots")?;
+        let slots =
+            reply.get("slots").and_then(Value::as_array).context("cmux-pool-pod list: no slots")?;
         let mut out = Vec::new();
         for s in slots {
             // A pod name the host agent cannot address is not one of its slots.
-            let Some(name) = s.get("name").and_then(Value::as_str).and_then(|n| SlotName::parse(n).ok()) else {
+            let Some(name) =
+                s.get("name").and_then(Value::as_str).and_then(|n| SlotName::parse(n).ok())
+            else {
                 continue;
             };
-            out.push(Slot { name, state: state(s.get("state").and_then(Value::as_str).unwrap_or_default())? });
+            out.push(Slot {
+                name,
+                state: state(s.get("state").and_then(Value::as_str).unwrap_or_default())?,
+            });
         }
         Ok(out)
     }
 }
 
-fn program_path() -> std::ffi::OsString {
-    std::env::var_os("CMUX_POOL_POD_BIN").unwrap_or_else(|| "cmux-pool-pod".into())
+fn run_program(request: &Value, env: &[(&str, &str)]) -> Result<Value> {
+    let path = std::env::var_os("CMUX_POOL_POD_BIN").unwrap_or_else(|| "cmux-pool-pod".into());
+    run_program_at(&path, request, env)
 }
 
 /// One run of the program; the host agent's loop is synchronous, so this waits for it.
-fn run_program(request: &Value, env: &[(&str, &str)]) -> Result<Value> {
+fn run_program_at(
+    path: impl AsRef<std::ffi::OsStr>,
+    request: &Value,
+    env: &[(&str, &str)],
+) -> Result<Value> {
     use std::io::Write as _;
-    let path = program_path();
+    let path = path.as_ref();
     let mut child = cmux_process::Command::new(&path)
         .envs(env.iter().copied())
         .stdin(cmux_process::Stdio::piped())
         .stdout(cmux_process::Stdio::piped())
         .stderr(cmux_process::Stdio::piped())
         .spawn()
-        .with_context(|| format!("run {} (the plain-pod driver's program)", path.to_string_lossy()))?;
+        .with_context(|| {
+            format!("run {} (the plain-pod driver's program)", path.to_string_lossy())
+        })?;
     if let Some(mut input) = child.stdin.take() {
         input.write_all(request.to_string().as_bytes()).context("cmux-pool-pod stdin")?;
     }
