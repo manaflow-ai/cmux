@@ -834,8 +834,11 @@ class WorkflowTests(unittest.TestCase):
 
     def test_feat_cmux_next_ci_runs_start_no_plan(self) -> None:
         # feat-cmux-next has no tours, so its CI runs never ask for a planner runner.
-        condition = yaml.safe_load(WORKFLOW.read_text())["jobs"]["plan"]["if"]
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        condition = jobs["plan"]["if"]
         self.assertIn("github.event.workflow_run.pull_requests[0].base.ref != 'feat-cmux-next'", condition)
+        # The git-only gate in front of plan takes no runner for them either.
+        self.assertIn("github.event.workflow_run.pull_requests[0].base.ref != 'feat-cmux-next'", jobs["gate"]["if"])
         self.assertIn("github.event_name == 'workflow_dispatch' ||", condition)
 
     def test_gate_names_the_dogfood_job(self) -> None:
