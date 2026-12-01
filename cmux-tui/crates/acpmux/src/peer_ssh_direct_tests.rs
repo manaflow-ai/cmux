@@ -159,7 +159,7 @@ impl Sshd {
             .filter(|cmd| {
                 let args: Vec<&[u8]> = cmd.split(|b| *b == 0).collect();
                 args.first().is_some_and(|a| a.ends_with(b"ssh"))
-                    && args.iter().any(|a| *a == needle.as_bytes())
+                    && args.contains(&needle.as_bytes())
             })
             .count()
     }
@@ -218,7 +218,7 @@ fn named(name: &str, host: usize, echo: u16, mux: SshMux) -> Arc<Peer> {
 
 /// Open each peer's tunnel, prove it carries bytes, and hold them all open.
 async fn open_all(peers: &[Arc<Peer>]) -> Vec<crate::peer::carriers::BoxDuplex> {
-    let opened = futures::future::join_all(peers.iter().map(|p| async move {
+    futures::future::join_all(peers.iter().map(|p| async move {
         let (mut stream, _, _) = p.open_tunnel().await.expect("tunnel");
         stream.write_all(b"ping").await.unwrap();
         let mut back = [0u8; 4];
@@ -229,8 +229,7 @@ async fn open_all(peers: &[Arc<Peer>]) -> Vec<crate::peer::carriers::BoxDuplex> 
         assert_eq!(&back, b"ping");
         stream
     }))
-    .await;
-    opened
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
