@@ -583,6 +583,34 @@ export const ACTIONS: Record<string, ActionDef> = {
     cli: (a) => ["--json", "cloud", "machine-auth", "--machine", String(a.machine)],
   },
 
+  // ---- plan, metering and billing (ask-7cbb676167: "do we bill numbers properly") ----
+  "plan.get": {
+    lane: "base",
+    summary: "the team's plan: limits and VM hours this period, from the billing owner (cloud.plan.get)",
+    api: (_a, _ctx, actor) => actor.read("cloud.plan.get", {}),
+  },
+  "usage.current": {
+    lane: "base",
+    summary: "the team's metered usage this month: awake vCPU and memory seconds, paused disk, its price (cloud.usage.current)",
+    api: (_a, _ctx, actor) => actor.read("cloud.usage.current", {}),
+  },
+  // ---- machine lifecycle knobs AutoCloud leans on ----
+  "machine.keep": {
+    lane: "base",
+    summary: "keep a machine from automatic deletion, or let it go: {machine, keep} (cloud.machine.keep)",
+    api: (a, ctx, actor) => actor.op("cloud.machine.keep", { machine: a.machine, keep: a.keep !== false }, key(ctx, `keep-${a.keep !== false}`)),
+  },
+  "machine.idle_policy": {
+    lane: "base",
+    summary: "how long a machine sits idle before it pauses: {machine, idle_seconds} (cloud.machine.idle_policy.set)",
+    api: (a, ctx, actor) => actor.op("cloud.machine.idle_policy.set", { machine: a.machine, idle_seconds: Number(a.idle_seconds) }, key(ctx, `idle-${a.idle_seconds}`)),
+  },
+  "machine.resize": {
+    lane: "base",
+    summary: "grow a running machine: {machine, cpu, memory_mb, disk_mb} (cloud.machine.resize)",
+    timeoutMs: 300_000,
+    api: (a, ctx, actor) => actor.op("cloud.machine.resize", { machine: a.machine, size: { cpu: Number(a.cpu), memory_mb: Number(a.memory_mb), disk_mb: Number(a.disk_mb) } }, key(ctx, `resize-${a.cpu}-${a.memory_mb}`)),
+  },
   // ---- any verb with arguments as given (usage errors, no account needed) ----
   "cli.raw": {
     lane: "base",
