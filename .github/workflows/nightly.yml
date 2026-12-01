@@ -1086,7 +1086,6 @@ jobs:
         name: Checkout the promote guard from main
         uses: *a-checkout
         timeout-minutes: 20
-        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -1602,9 +1601,6 @@ jobs:
         if: steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
         timeout-minutes: 20
-        timeout-minutes: 20
-        timeout-minutes: 20
-        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -2083,7 +2079,6 @@ jobs:
         name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && (runner.environment != 'self-hosted' || needs.decide.outputs.track != 'nightly-next')
         uses: *a-checkout
-        timeout-minutes: 45
         timeout-minutes: 45
         with:
           persist-credentials: false
@@ -3355,7 +3350,6 @@ jobs:
         if: (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
         timeout-minutes: 20
-        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -4453,10 +4447,6 @@ jobs:
         name: Checkout publication tooling at the workflow commit
         uses: *a-checkout
         timeout-minutes: 20
-        timeout-minutes: 20
-        timeout-minutes: 20
-        timeout-minutes: 20
-        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -4557,11 +4547,6 @@ jobs:
       - &checkout-default
         name: Checkout
         uses: *a-checkout
-        timeout-minutes: 20
-        timeout-minutes: 20
-        timeout-minutes: 20
-        timeout-minutes: 20
-        timeout-minutes: 20
         timeout-minutes: 20
         with:
           persist-credentials: false
@@ -6374,8 +6359,6 @@ jobs:
         name: Checkout build ref
         uses: *a-checkout
         timeout-minutes: 20
-        timeout-minutes: 20
-        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
@@ -6387,7 +6370,6 @@ jobs:
       - &checkout-the-gh-token-wrapper
         name: Checkout the gh token wrapper at the workflow commit
         uses: *a-checkout
-        timeout-minutes: 20
         timeout-minutes: 20
         with:
           fetch-depth: 1

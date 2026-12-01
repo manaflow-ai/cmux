@@ -47,5 +47,35 @@ class CheckoutStepsBoundedTest(unittest.TestCase):
                 self.assertLessEqual(bound, 120, f"{wf} {job_name}: a checkout bound past 2 h bounds nothing")
 
 
+class _NoDuplicateKeysLoader(yaml.SafeLoader):
+    pass
+
+
+def _mapping_without_duplicates(loader, node, deep=False):
+    seen = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in seen:
+            raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key!r}", key_node.start_mark)
+        seen.add(key)
+    return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+
+_NoDuplicateKeysLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping_without_duplicates)
+
+
+class NoDuplicateStepKeysTest(unittest.TestCase):
+    # PyYAML keeps the last of a duplicated key, so the tests above pass on a step with timeout-minutes twice, but
+    # GitHub refuses the workflow and it never starts (a step reached through an anchor got the key once per alias).
+    def test_no_workflow_mapping_repeats_a_key(self) -> None:
+        bad = []
+        for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            try:
+                yaml.load(path.read_text(), Loader=_NoDuplicateKeysLoader)
+            except yaml.constructor.ConstructorError as e:
+                bad.append(f"{path.name}: {e.problem} {e.problem_mark}")
+        self.assertEqual(bad, [], "workflow files with a repeated key (GitHub will not start them)")
+
+
 if __name__ == "__main__":
     unittest.main()
