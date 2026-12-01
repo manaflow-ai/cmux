@@ -51,6 +51,14 @@ struct PagedListShiftLedger {
         return true
     }
 
+    /// A correction UIKit already applied where the measure does not see it as paid (in its own work
+    /// after a layout pass, inside the layer's layout): no longer pending, so no later offset move
+    /// pays it. Like `pays`, never past what is pending, and only a move the same way.
+    mutating func settle(_ delta: CGFloat) {
+        guard pending != 0, delta * pending > 0 else { return }
+        pending = abs(delta) >= abs(pending) - 0.5 ? 0 : pending - delta
+    }
+
     /// The offset the visible cells were last laid out against, from the offset now: a layout pass
     /// that keeps the reader in place holds them against it. Each pass takes it once.
     mutating func takeDrawnOffset(_ offset: CGFloat) -> CGFloat {

@@ -242,10 +242,14 @@ final class PagedListCollectionView: UICollectionView {
         didLayout?()
     }
 
+    /// The layer's layout ended (the outermost one): UIKit's own work after `layoutSubviews` is done.
+    var didLayoutLayer: (() -> Void)?
+
     override func layoutSublayers(of layer: CALayer) {
         layingLayer += 1
         defer { layingLayer -= 1 }
         super.layoutSublayers(of: layer)
+        if layingLayer == 1 { didLayoutLayer?() }
     }
 
     #if DEBUG
@@ -390,6 +394,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// row at its newest end. An update keeps it still first
     /// (``PagedListAnchorPick/candidates(count:reading:straddles:)``).
     private var passReading: CellID?
+    /// In UIKit's own work after a layout pass, inside the layer's layout: the layout's corrections
+    /// and the offset's moves (``didLayoutLayer()``).
+    private var layerCorrected: CGFloat = 0
+    private var layerMoved: CGFloat = 0
 
     init(direction: PagedListDirection, row: @escaping (Item) -> Row, edgeView: @escaping (PagedListEdge, PagedListEnd) -> AnyView) {
         self.direction = direction
@@ -414,6 +422,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         layout.corrected = { [weak self] delta, item in
             guard let self else { return }
             self.ledger.corrected(delta, item: item)
+            if !self.updating, self.collectionView.laying == 0, self.collectionView.layingLayer > 0 { self.layerCorrected += delta }
             self.note(self.collectionView.laying > 0 ? "AL" : self.collectionView.layingLayer > 0 ? "AS" : "A", delta)
         }
         collectionView.backgroundColor = .clear
@@ -460,6 +469,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         newest.jump = { [weak self] in self?.jumpToNewest() }
         collectionView.willLayout = { [weak self] in self?.willLayout() }
         collectionView.didLayout = { [weak self] in self?.didLayout() }
+        collectionView.didLayoutLayer = { [weak self] in self?.didLayoutLayer() }
         collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: PagedListCollectionView, _: UITraitCollection) in
             self?.textSizeChanged()
         }
@@ -512,9 +522,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var next: [Item.ID: Item] = [:]
         next.reserveCapacity(newItems.count)
         for item in newItems {
+            // A changed row's cached height stays until its cell measures the new value: the cache reads
+            // a height back only for the value it was measured for (``KnownHeight``), one rule for a row
+            // that changed on screen and one that changed away.
             if let old = items[item.id], old != item {
                 changed.append(.row(item.id))
-                heights[item.id] = nil
             }
             next[item.id] = item
         }
@@ -557,7 +569,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // Rows that changed height (an edit) count too: mid-scroll or mid-slide, no layout pass after
         // the update keeps the reader (`keepReader` waits for the scroll to end), and UIKit's own
         // self-sizing move keeps a different edge than the reader's.
-        let anchor = (rowsChanged || !changed.isEmpty) && loaded && (!follows || slidesDown || holdsForSlide)
+        // An edge that changes state changes its height too (the failure, with its Try Again, is taller
+        // than the spinner): above the rows of an `.up` list read at its oldest end, it moved every row
+        // the reader sees, and under a finger nothing put them back (review r3 of #45778, finding M4).
+        let edgeResized = (edgeChanged && showsEdge && newShowsEdge) || (newerEdgeChanged && showsNewerEdge && newShowsNewerEdge)
+        let anchor = (rowsChanged || !changed.isEmpty || edgeResized) && loaded && (!follows || slidesDown || holdsForSlide)
             ? captureAnchor(fromBottom: direction == .up && followsNewest) : nil
         items = next
         order = newOrder
@@ -976,6 +992,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
     }
 
+    /// The layer's layout ended: a correction the layout made in UIKit's own work after the pass (its
+    /// sample already taken) and UIKit paid there too is settled, not left owed. Left owed, the
+    /// person's next step paid it as UIKit's correction, and the next pass undid that step.
+    private func didLayoutLayer() {
+        defer {
+            layerCorrected = 0
+            layerMoved = 0
+        }
+        guard layerCorrected * layerMoved > 0 else { return }
+        ledger.settle(abs(layerMoved) < abs(layerCorrected) ? layerMoved : layerCorrected)
+    }
+
     /// Notes the row being read as this pass leaves the list (``passReading``): the row the frame-shift
     /// measure follows, so the restore keeps the row the measure reads.
     private func takePassReading() {
@@ -999,7 +1027,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// last pass, where it is now, less what the scroll explains. Skipped across a rotation, and
     /// when that row left or moved (a removal or move is not a shift of what is read).
     private func sampleShift(from source: String) {
-        guard !updating, loaded, collectionView.window != nil else { return }
+        guard !updating else { return }
+        guard loaded, collectionView.window != nil else {
+            // Off screen (or before the first page) nothing is measured, but the interval still ends:
+            // left open, a correction owed here took the person's first step on return for UIKit's.
+            ledger.reset()
+            return
+        }
         guard let report = probe?.frameShift else {
             // No measure (the app's lists): the ledger's interval still ends here, as it does when one
             // samples. Its `pending` decides whether an offset move pays UIKit's correction (`pays`,
@@ -1175,6 +1209,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // Inside an update or a layout pass: the layout's or UIKit's own move (a row above
             // that sized itself, a batch update), never the finger or a fling, which move the
             // offset between passes.
+            if !updating, collectionView.laying == 0 { layerMoved += delta }
             note(updating ? "U" : collectionView.laying > 0 ? "L" : "S", delta)
         } else if ledger.pays(delta) {
             // The layout's own correction for a row above that changed height (UIKit may apply

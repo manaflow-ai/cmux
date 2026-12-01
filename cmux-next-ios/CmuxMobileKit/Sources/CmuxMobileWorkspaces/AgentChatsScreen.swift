@@ -403,8 +403,10 @@ struct AgentChatsList: View {
     /// reader nears the end (no Show Older Chats button), and a page that lands never moves the row
     /// being read.
     private var list: some View {
-        let busyID = model.busyID
-        let rows = model.visible.map { AgentChatsListItem(chat: $0, busy: busyID == $0.id, locked: busyID != nil) }
+        // Each row's value changes only for its own work (`busy`): another row's work locks every row
+        // through the model (`AgentChatsRowLock`), so a tap does not change every row's value, which
+        // reconfigured every visible row and dropped every cached height, twice per action.
+        let rows = Self.items(model.visible, busyID: model.busyID)
         return PagedList(direction: .down, items: rows, phase: .loaded, edge: model.edge,
                          loadMore: { Task { await model.loadMore() } },
                          retry: { await model.loadMore() }) { item in
@@ -438,6 +440,11 @@ struct AgentChatsList: View {
         }
     }
 
+    /// The list's rows: a chat's value changes with its own work only, never with another row's.
+    static func items(_ chats: [AgentChatListing], busyID: String?) -> [AgentChatsListItem] {
+        chats.map { AgentChatsListItem(chat: $0, busy: busyID == $0.id) }
+    }
+
     private func row(_ item: AgentChatsListItem) -> some View {
         let chat = item.chat
         return Button {
@@ -451,7 +458,7 @@ struct AgentChatsList: View {
                 }
         }
         .buttonStyle(.cmuxPressFill)
-        .disabled(item.locked)
+        .modifier(AgentChatsRowLock(model: model))
         .contextMenu {
             Button("Open in This Workspace", systemImage: "plus.square.on.square") {
                 Task { await model.run(chat) { await openHere(chat) } }
@@ -477,9 +484,17 @@ struct AgentChatsListItem: Identifiable, Equatable {
     let chat: AgentChatListing
     /// This row's chat is being opened or archived (its row shows progress).
     let busy: Bool
-    /// Another row's work runs: rows wait.
-    let locked: Bool
     var id: String { chat.id }
+}
+
+/// While any row's work runs, every row waits: read from the model inside the row, so the lock
+/// redraws the rows on screen without changing their values (the list's height cache keeps them).
+struct AgentChatsRowLock: ViewModifier {
+    let model: AgentChatsModel
+
+    func body(content: Content) -> some View {
+        content.disabled(model.busyID != nil)
+    }
 }
 
 /// One chat: its agent's mark, title, folder and age, and whether it works or waits now.

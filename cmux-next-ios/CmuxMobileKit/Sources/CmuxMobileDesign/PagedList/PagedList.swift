@@ -323,7 +323,8 @@ extension PagedList where Item: Sendable {
 
 /// The edge's row: a spinner while more pages exist (the reader rarely reaches it: the page is read
 /// two screens ahead), Try Again after a failure, and the end label. One height for the spinner and
-/// the end, so the edge changing state moves nothing.
+/// the end; the failure is taller. The list keeps the rows being read when the edge changes state on
+/// screen (``PagedListEdgeStateTests``).
 struct PagedListEdgeView: View {
     let edge: PagedListEdge
     var end: PagedListEnd = .older
