@@ -514,6 +514,7 @@ dependencies = [
  "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -741,6 +742,7 @@ dependencies = [
  "memchr",
  "serde",
  "serde_json",
+ "smallvec",
  "unicode-general-category",
  "unicode-normalization",
 ]
@@ -801,6 +803,7 @@ dependencies = [
 name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "serde",
  "serde_json",
 ]
@@ -835,7 +838,7 @@ dependencies = [
 name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "cmux-rd-screen",
  "serde",
  "serde_json",
 ]

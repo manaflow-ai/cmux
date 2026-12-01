@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, startTransition, useMemo, useState } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
 import { SessionMark } from "../../shared/AgentMark";
 import { WithFacts } from "../chips/FactsHoverCard";
@@ -22,9 +22,62 @@ export const BrowserSidebar = memo(function BrowserSidebar({
   const t = useT();
   // Its rows ease out at an edge with more beyond it, as the app sidebar's do (Leo, 2026-11-22).
   const edges = useScrollEdges();
+  // The field's text is urgent: it is drawn in the keystroke's own frame. The filter the rows read is a
+  // transition (https://react.dev/reference/react/startTransition): the rows are their own memo, so the
+  // key's urgent render is the field alone; React renders the rows after it, yields to the next key, and
+  // drops a render a newer key made stale.
   const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(60);
-  const needle = query.trim().toLocaleLowerCase();
+  const [filter, setFilter] = useState("");
+  return (
+    <nav ref={edges} className="acpmux-browser-sidebar ui-scroll-edge-fade" aria-label={t("ledger.group.workspace")}>
+      <div className="acpmux-browser-sidebar-heading">
+        <h2>{t("ledger.group.workspace")}</h2>
+        {onRefresh && (
+          <button type="button" onClick={onRefresh}>
+            {t("permission.refresh")}
+          </button>
+        )}
+      </div>
+      <input
+        type="search"
+        value={query}
+        aria-label={t("sidebar.search")}
+        placeholder={t("sidebar.searchPlaceholder")}
+        onChange={(event) => {
+          const next = event.currentTarget.value;
+          setQuery(next);
+          startTransition(() => setFilter(next));
+        }}
+      />
+      <SidebarRows
+        sessions={sessions}
+        workspaces={workspaces}
+        selected={selected}
+        onSelect={onSelect}
+        filter={filter}
+      />
+    </nav>
+  );
+});
+
+/// The workspaces and sessions that match `filter`; a new filter shows the first 60 again.
+const SidebarRows = memo(function SidebarRows({
+  sessions,
+  workspaces,
+  selected,
+  onSelect,
+  filter,
+}: {
+  sessions: AcpmuxSessionEntry[];
+  workspaces?: BrowserWorkspaces;
+  selected?: string;
+  onSelect(id: string): void;
+  filter: string;
+}) {
+  const t = useT();
+  const [limit, setLimit] = useState({ filter, rows: 60 });
+  const shown = limit.filter === filter ? limit.rows : 60;
+  const needle = filter.trim().toLocaleLowerCase();
   const sessionById = useMemo(() => new Map(sessions.map((row) => [row.sessionId, row])), [sessions]);
   const linked = useMemo(() => linkedSessions(workspaces), [workspaces]);
   const matches = useMemo(
@@ -48,25 +101,7 @@ export const BrowserSidebar = memo(function BrowserSidebar({
   };
   const visibleWorkspaces = matchingWorkspaces(workspaces, needle, chatTitle);
   return (
-    <nav ref={edges} className="acpmux-browser-sidebar ui-scroll-edge-fade" aria-label={t("ledger.group.workspace")}>
-      <div className="acpmux-browser-sidebar-heading">
-        <h2>{t("ledger.group.workspace")}</h2>
-        {onRefresh && (
-          <button type="button" onClick={onRefresh}>
-            {t("permission.refresh")}
-          </button>
-        )}
-      </div>
-      <input
-        type="search"
-        value={query}
-        aria-label={t("sidebar.search")}
-        placeholder={t("sidebar.searchPlaceholder")}
-        onChange={(event) => {
-          setQuery(event.currentTarget.value);
-          setLimit(60);
-        }}
-      />
+    <>
       {workspaces && !workspaces.available && <output>{t("picker.unavailable")}</output>}
       {visibleWorkspaces.map((workspace) => (
         <details key={`${workspaces?.registryId}:${workspace.id}`} data-workspace={workspace.id} open>
@@ -112,8 +147,8 @@ export const BrowserSidebar = memo(function BrowserSidebar({
         </details>
       ))}
       <h2>{t("sidebar.sessions")}</h2>
-      {!matches.length && !visibleWorkspaces.length && <p>{t(query ? "sidebar.noMatches" : "sidebar.noSessions")}</p>}
-      {matches.slice(0, limit).map((row) => (
+      {!matches.length && !visibleWorkspaces.length && <p>{t(filter ? "sidebar.noMatches" : "sidebar.noSessions")}</p>}
+      {matches.slice(0, shown).map((row) => (
         <WithFacts
           key={row.sessionId}
           facts={[{ value: sessionTitle(row, t) }, { value: row.peer ?? "" }, { value: row.cwd ?? "", code: true }]}
@@ -132,11 +167,11 @@ export const BrowserSidebar = memo(function BrowserSidebar({
           )}
         </WithFacts>
       ))}
-      {matches.length > limit && (
-        <button type="button" onClick={() => setLimit(limit + 60)}>
+      {matches.length > shown && (
+        <button type="button" onClick={() => setLimit({ filter, rows: shown + 60 })}>
           {t("backgroundTasks.showMore")}
         </button>
       )}
-    </nav>
+    </>
   );
 });

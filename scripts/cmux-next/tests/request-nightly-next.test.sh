@@ -208,7 +208,7 @@ request() { # <args...> -> output in $out, exit in $status
   status=0
   : > "$TMP/gh.log"
   out=$(cd "$src" && env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u CMUX_TUI_TREE_DISPATCH PATH="$TMP/bin:$PATH" \
-    RUNNER_TEMP="$TMP/runner" GITHUB_RUN_ID="${RUN_ID:-1}" NIGHTLY_NEXT_PROMOTE="${PROMOTE-1}" \
+    RUNNER_TEMP="$TMP/runner" GITHUB_RUN_ID="${RUN_ID:-1}" NIGHTLY_NEXT_PROMOTE="${PROMOTE-1}" NIGHTLY_NEXT_PROMOTE_BUILDING_TREE="${BUILDING-1}" \
     bash scripts/cmux-next/request-nightly-next.sh --repo o/r "$@" 2>&1) || status=$?
 }
 mkdir -p "$TMP/runner"
@@ -1004,6 +1004,11 @@ for run in '{"status":"completed","conclusion":"cancelled","event":"workflow_dis
 done
 rm -f "$TMP/gh-runs-json"
 echo 1 > "$TMP/gh-runs"
+# By default (no NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=1) a tip whose tree is still building is never requested:
+# NIGHTLY 46565402781 (578ae30c) was, and failed its bundle step 20 min before the tree published.
+BUILDING= request --tree-ready "$pending"
+[[ "$status" == 0 ]] && ! dispatched "$pending" && grep -q "before its tree is published" <<<"$out" \
+  || fail "by default a building tree must not be requested:" "$out" "$(cat "$TMP/gh.log")"
 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && dispatched "$pending" || fail "the building tip with the line and an active run must be requested:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "its cmux-tui tree is building" <<<"$out" || fail "the request must say the tree is building:" "$out"
@@ -1015,10 +1020,9 @@ request --tree-ready "$pending"
 ! dispatched "$pending" || fail "only the feat-cmux-next tip is requested before its tree:" "$out"
 rm -f "$TMP/gh-runs"
 
-# An older tree (Leo, 2026-11-26: "cant we just accept the nightly using an older tui version"): a commit whose
-# tree is a confirmed 404 and that no run builds is promoted when the newest published tree within 24 h has its
-# daemon-capabilities.json (scripts/cmux-next/older-tree-for-tip.sh, the nightly's resolver asks the same), and
-# its own nightly.yml has the line and the script. No backfill: the request is the answer.
+# No older tree: a commit whose tree is a confirmed 404 and that no run builds is NOT promoted, even when the
+# newest published tree within 24 h has its daemon-capabilities.json (older-tree-for-tip.sh). NIGHTLY
+# 4633054079301 shipped such an older tree, which lacked `cmux carrier supervise-hub`.
 git_q -C "$src" checkout -q -b older-tree "$pending"
 cp "$ROOT/scripts/cmux-next/older-tree-for-tip.sh" "$src/scripts/cmux-next/"
 mkdir -p "$src/plans/cmux-next"; echo '{"capabilities": ["a"]}' > "$src/plans/cmux-next/daemon-capabilities.json"
@@ -1030,10 +1034,9 @@ older=$(git -C "$src" rev-parse HEAD)
 branch "$older"
 olderkey=$(key "$olderbase")
 RUN_ID=140 request --tree-ready "$older"
-[[ "$status" == 0 ]] && dispatched "$older" && ! backfilled \
-  || fail "a commit with an older matching published tree must be promoted:" "$out" "$(cat "$TMP/gh.log")"
-grep -q "older published tree ${olderkey:0:12} of ${olderbase:0:12}, same daemon-capabilities.json" <<<"$out" \
-  || fail "the request must name the older tree and its commit:" "$out"
+[[ "$status" == 0 ]] && ! dispatched "$older" \
+  || fail "a commit with only an older matching published tree must not be promoted:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "not promoting ${older:0:12}: the nightly cannot resolve" <<<"$out" || fail "the skip must say why:" "$out"
 # The helper answers the nightly's resolver the same way: the tip is the build commit, the tree is the older one.
 helper=$(cd "$src" && PATH="$TMP/bin:$PATH" bash scripts/cmux-next/older-tree-for-tip.sh 2>/dev/null)
 grep -qx "source_commit=$older" <<<"$helper" && grep -qx "key=$olderkey" <<<"$helper" && grep -qx "commit=$olderbase" <<<"$helper" \

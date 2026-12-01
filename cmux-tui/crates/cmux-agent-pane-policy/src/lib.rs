@@ -59,6 +59,7 @@
 //! `policy.json` needs that review.
 
 pub mod act_as_me;
+pub mod agent_pane_tunables;
 pub mod answers;
 pub mod build_identity;
 pub mod canonical;
@@ -76,6 +77,7 @@ mod new_tab_project_groups;
 pub mod new_tab_projects;
 pub mod page_request;
 pub mod params;
+pub mod path_policy;
 pub mod prompt;
 pub mod pull_request;
 pub mod reply;

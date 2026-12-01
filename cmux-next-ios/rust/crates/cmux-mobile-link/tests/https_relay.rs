@@ -213,7 +213,13 @@ async fn a_join_is_admitted_by_the_session_its_first_signal_bound() {
     let refused =
         RelayCarrier::join(&endpoint(&phone_id), &session, &mac_id, None).await.expect_err("no session");
     assert!(matches!(refused, RelayFailure::Refused { status: 403, .. }), "{refused:?}");
-    phone.send_signal(&mac_id, &session, cmux_mobile_link::signaling::SignalPayload::WgRelay {}).unwrap();
+    phone
+        .send_signal(
+            &mac_id,
+            &session,
+            cmux_mobile_link::signaling::SignalPayload::WgRelay { peer_relay: None },
+        )
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let _phone =
         RelayCarrier::join(&endpoint(&phone_id), &session, &mac_id, None).await.expect("the phone joins");
@@ -1172,7 +1178,13 @@ async fn early_cue_alone(
         let _ = done_tx.send((result.map(|_| ()), std::time::Instant::now()));
     });
     let started = std::time::Instant::now();
-    phone.send_signal(&mac_id, &session_id, cmux_mobile_link::signaling::SignalPayload::WgRelay {}).unwrap();
+    phone
+        .send_signal(
+            &mac_id,
+            &session_id,
+            cmux_mobile_link::signaling::SignalPayload::WgRelay { peer_relay: None },
+        )
+        .unwrap();
     // An answer that never opened (the cue was dropped) never ends.
     let (result, ended) = match tokio::time::timeout(timeout + Duration::from_secs(2), done_rx).await {
         Ok(Ok((result, ended))) => (Some(result), ended),
@@ -1768,4 +1780,113 @@ async fn a_direct_path_that_opens_just_after_the_relay_takes_over_within_a_spray
     );
     assert!(direct_after < Duration::from_millis(1500), "direct {direct_after:?} after UDP opened");
     connected.link.close("done");
+}
+
+/// Plain UDP for the warm relay test below, one switch per run (cold, warm).
+static UDP_CUT_COLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn udp_cut_cold(_: &std::net::SocketAddr) -> bool {
+    UDP_CUT_COLD.load(std::sync::atomic::Ordering::Relaxed)
+}
+static UDP_CUT_WARM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn udp_cut_warm(_: &std::net::SocketAddr) -> bool {
+    UDP_CUT_WARM.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One run of the warm relay test: a direct link that held the relay past the
+/// leave time (2 s here), then loses every plain UDP datagram. Returns whether
+/// both sides still held the relay at the cut, the relay joins after the
+/// dial, and how long the first echo after the cut took.
+async fn direct_path_dies(
+    warm: bool,
+    cut: fn(&std::net::SocketAddr) -> bool,
+    switch: &std::sync::atomic::AtomicBool,
+    fake: FakeOptions,
+) -> (bool, u64, Duration) {
+    let leave = Some(Duration::from_secs(2));
+    let mac_options =
+        DialOptions { drop_udp_to: Some(cut), relay_leave_after: leave, warm_relay: warm, ..options() };
+    let rig = rig(fake, mac_options, true).await;
+    let phone = DialOptions {
+        drop_udp_to: Some(cut),
+        relay: relay(&rig.server, &rig.phone_id),
+        relay_leave_after: leave,
+        warm_relay: warm,
+        ..options()
+    };
+    let connected =
+        dial::connect(&rig.phone, &rig.mac_id, TransportKind::WireGuard, &phone, LinkConfig::default())
+            .await
+            .expect("dial");
+    echo(&connected.link, 1).await;
+    // Both sides dial the relay first, so the dial can return on the relay and
+    // move to the direct path a moment later (later still on a loaded host).
+    let mut path = connected.path.clone();
+    tokio::time::timeout(Duration::from_secs(10), path.wait_for(|path| *path == LinkPath::Direct))
+        .await
+        .expect("the direct path within 10 s")
+        .expect("path watch");
+    let session = connected.session_id.clone();
+    // Past the leave time, with the link busy.
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < until {
+        echo(&connected.link, 1).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(*connected.path.borrow(), LinkPath::Direct);
+    let held = cmux_mobile_link::dial::wireguard::relay_held(&session, true) == Some(true)
+        && cmux_mobile_link::dial::wireguard::relay_held(&session, false) == Some(true);
+    let joins = rig.server.relay_joins();
+    let mut channel = connected.link.open("echo", serde_json::json!({})).await.unwrap();
+    switch.store(true, std::sync::atomic::Ordering::Relaxed);
+    let cut_at = std::time::Instant::now();
+    channel.send(Bytes::from_static(b"key")).await.unwrap();
+    match tokio::time::timeout(Duration::from_secs(30), channel.recv()).await.expect("echo after the cut") {
+        Some(ChannelEvent::Data(_)) => {}
+        other => panic!("unexpected {other:?}"),
+    }
+    let took = cut_at.elapsed();
+    let rejoins = rig.server.relay_joins() - joins;
+    connected.link.close("done");
+    (held, rejoins, took)
+}
+
+/// RFD 0229 Next 4: with `warm_relay` the relay stays joined beside a direct
+/// path that has no other fallback (no TURN here), so when the direct path
+/// dies the next keystroke rides the relay already joined, no new join; off,
+/// the leave rule let it go and the session must join it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_warm_relay_carries_the_keystroke_after_the_direct_path_dies_without_a_new_join() {
+    let (cold_held, cold_rejoins, cold_took) =
+        direct_path_dies(false, udp_cut_cold, &UDP_CUT_COLD, FakeOptions::default()).await;
+    let (warm_held, warm_rejoins, warm_took) =
+        direct_path_dies(true, udp_cut_warm, &UDP_CUT_WARM, FakeOptions::default()).await;
+    eprintln!(
+        "WARM_RELAY direct_cut cold: held={cold_held} rejoins={cold_rejoins} first_echo_ms={} warm: held={warm_held} rejoins={warm_rejoins} first_echo_ms={}",
+        cold_took.as_millis(),
+        warm_took.as_millis()
+    );
+    assert!(!cold_held, "off, the leave rule lets the relay go");
+    assert!(warm_held, "on, both sides keep the relay warm past the leave time");
+    assert_eq!(warm_rejoins, 0, "the warm relay carried the session without a new join");
+    assert!(warm_took < cold_took, "warm {warm_took:?} vs cold {cold_took:?}");
+}
+
+static UDP_CUT_SLOW_JOIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn udp_cut_slow_join(_: &std::net::SocketAddr) -> bool {
+    UDP_CUT_SLOW_JOIN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The warm relay's join is slower than the direct handshake (a loaded host,
+/// a slow network to the relay): the direct path is heard while the join
+/// runs. The joined relay is still kept warm, not left unused, so the
+/// keystroke after the cut rides it with no new join. Before this, the join
+/// was dropped as unneeded and nothing joined again until the cut (the flake
+/// of the warm relay test under load, made certain here).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_warm_relay_whose_join_lost_the_race_to_the_direct_path_stays_warm() {
+    let fake = FakeOptions { relay_join_delay: Duration::from_secs(1), ..FakeOptions::default() };
+    let (held, rejoins, took) = direct_path_dies(true, udp_cut_slow_join, &UDP_CUT_SLOW_JOIN, fake).await;
+    eprintln!("WARM_RELAY slow_join: held={held} rejoins={rejoins} first_echo_ms={}", took.as_millis());
+    assert!(held, "a join slower than the direct handshake still keeps the relay warm");
+    assert_eq!(rejoins, 0, "the warm relay carried the session without a new join");
 }
