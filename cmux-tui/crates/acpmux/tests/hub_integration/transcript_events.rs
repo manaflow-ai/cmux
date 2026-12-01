@@ -96,6 +96,9 @@ async fn events_and_attach_page_backwards_through_transcript_records() {
 async fn a_page_says_it_holds_to_the_log_end_only_when_it_reads_there() {
     let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
     let id = new_session(&mut c, "through").await;
+    // Shown while its turns end, so no read record lands after `last` when a later attach shows it
+    // (a prompt alone holds it hidden, cmux#66105).
+    c.request("_acpmux/view", json!({"sessionId": id, "visible": true})).await.unwrap();
     for text in ["one", "two", "three"] {
         c.request(method::SESSION_PROMPT, prompt(&id, text, None)).await.unwrap();
     }
@@ -127,7 +130,21 @@ async fn a_page_says_it_holds_to_the_log_end_only_when_it_reads_there() {
     // the log's last seq.
     let newest = a.request(method::MUX_ATTACH, ask(method::MUX_ATTACH, json!({})).1).await.unwrap();
     assert_eq!(newest["hasMore"], true);
+    // The person showing the chat with that attach may log a record of its own first.
+    let last = hub.resolve("through").unwrap().meta().last_seq;
     assert_eq!(newest["pageThrough"], json!(last));
+    // So does the app's tail-first ask, whose beforeSeq is a sentinel past the end, with or
+    // without its cursor: no confirming read is needed.
+    for extra in [
+        json!({"beforeSeq": 9007199254740991u64}),
+        json!({"afterSeq": 1, "beforeSeq": 9007199254740991u64}),
+    ] {
+        for m in [method::MUX_EVENTS, method::MUX_ATTACH] {
+            let params = ask(m, extra.clone()).1;
+            let page = a.request(m, params.clone()).await.unwrap();
+            assert_eq!(page["pageThrough"], json!(last), "{m} {params}: {page}");
+        }
+    }
     for (m, params) in [
         ask(method::MUX_EVENTS, json!({"afterSeq": 0, "limit": 10_000})),
         ask(method::MUX_ATTACH, json!({"afterSeq": 0, "limit": 10_000})),
@@ -230,31 +247,78 @@ async fn reply_chunks_carry_one_segment_per_run_of_text() {
     assert!(first.iter().all(|(_, a)| second.iter().all(|(_, b)| a != b)));
 }
 
-/// The pane cuts a reply's row at the turn's first TodoWrite call (shown until the turn has a
-/// checklist) and its first plan (a new checklist), and at a plan after the list was cleared, but
-/// not at a later TodoWrite or plan update, which it hides behind the checklist: the segments end
-/// at the same places (`stream.rs` `cuts_reply`). A new prompt starts a new checklist.
+/// TodoWrite calls and plans are never logged (`todo_tools.rs`), so none cuts a reply: every
+/// chunk of a turn's one message is one segment.
 #[tokio::test]
-async fn reply_segments_end_at_a_turns_first_checklist() {
+async fn todo_calls_and_plans_are_never_logged_nor_cut_a_reply() {
     let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
     let id = new_session(&mut c, "checklist").await;
     c.request(method::SESSION_PROMPT, prompt(&id, "reply-checklist", None)).await.unwrap();
     c.request(method::SESSION_PROMPT, prompt(&id, "reply-checklist", None)).await.unwrap();
     let events = hub.events(&id, 0, 1000).unwrap();
+    assert!(find(&events, "plan").is_empty());
+    assert!(find(&events, "tool_call").is_empty());
     let segs: Vec<String> = find(&events, "agent_message_chunk")
         .iter()
         .map(|e| e.msg["params"]["_meta"]["acpmux"]["segment"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(segs.len(), 14, "{segs:?}");
     for run in segs.chunks(7) {
-        // a | first TodoWrite | b | first plan | c, second TodoWrite, d, plan update, e | cleared,
-        // f | new plan | g.
-        assert_ne!(run[0], run[1], "{run:?}");
-        assert_ne!(run[1], run[2], "{run:?}");
-        assert_eq!(run[2], run[3], "{run:?}");
-        assert_eq!(run[3], run[4], "{run:?}");
-        assert_eq!(run[4], run[5], "{run:?}");
-        assert_ne!(run[5], run[6], "{run:?}");
+        assert!(run.iter().all(|s| s == &run[0]), "{run:?}");
+    }
+    assert_ne!(segs[0], segs[7], "each turn's segment is its own: {segs:?}");
+}
+
+/// A usage tick, a call's update and a plan between two reply chunks carry no turn, and none
+/// starts one: the message stays one segment, as the pane keeps it one row (#41540 review F1).
+#[tokio::test]
+async fn reply_segment_survives_ticks_between_chunks() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let id = new_session(&mut c, "checklist-ticks").await;
+    c.request(method::SESSION_PROMPT, prompt(&id, "reply-checklist-ticks", None)).await.unwrap();
+    c.request(method::SESSION_PROMPT, prompt(&id, "reply-checklist-ticks", None)).await.unwrap();
+    let events = hub.events(&id, 0, 1000).unwrap();
+    let segs: Vec<String> = find(&events, "agent_message_chunk")
+        .iter()
+        .map(|e| e.msg["params"]["_meta"]["acpmux"]["segment"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(segs.len(), 4, "{segs:?}");
+    for run in segs.chunks(2) {
+        assert_eq!(run[0], run[1], "{run:?}");
+        assert!(run[0].ends_with(".1"), "one reply segment in the turn: {run:?}");
+    }
+    assert_ne!(segs[0], segs[2], "each turn's segment is its own: {segs:?}");
+}
+
+/// A DeepSeek Harness todo call and its result are dropped before the log (`todo_tools.rs`): no
+/// row, no plan, and no cut in the reply, and a page of the log starting anywhere reads the same
+/// segment ids (#41540 review F2).
+#[tokio::test]
+async fn dropped_todo_calls_keep_the_reply_segment_across_pages() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let id = new_session(&mut c, "dsh-todo").await;
+    c.request(method::SESSION_PROMPT, prompt(&id, "reply-dsh-todo", None)).await.unwrap();
+    let events = hub.events(&id, 0, 1000).unwrap();
+    assert!(find(&events, "tool_call").is_empty());
+    assert!(find(&events, "tool_call_update").is_empty());
+    assert!(find(&events, "plan").is_empty());
+    let chunks: Vec<(u64, String)> = find(&events, "agent_message_chunk")
+        .iter()
+        .map(|e| {
+            (e.seq, e.msg["params"]["_meta"]["acpmux"]["segment"].as_str().unwrap().to_owned())
+        })
+        .collect();
+    assert_eq!(chunks.len(), 5, "{chunks:?}");
+    assert!(chunks.iter().all(|(_, s)| s == &chunks[0].1), "{chunks:?}");
+    for (start, _) in &chunks {
+        let page = hub.events(&id, start.saturating_sub(1), 1000).unwrap();
+        for e in find(&page, "agent_message_chunk") {
+            let whole = &chunks.iter().find(|(seq, _)| *seq == e.seq).unwrap().1;
+            assert_eq!(
+                e.msg["params"]["_meta"]["acpmux"]["segment"].as_str(),
+                Some(whole.as_str())
+            );
+        }
     }
 }
 
@@ -449,8 +513,11 @@ async fn turn_result_carries_error_text_and_streamed_error_chunks() {
     assert_eq!(r.msg["errorText"], "Selected model is at capacity.");
     assert_eq!(r.msg["errorCode"], json!({"serverOverloaded": {}}));
     assert_eq!(r.msg["errorSource"], "codex");
+    // The log keeps `failed`; the row of a turn acpmux holds for capacity reads `capacity` (#54477).
+    // The session row reads `capacity` while acpmux holds that turn to retry it (#54477,
+    // `hub/auto_resume.rs` `row_last_turn`); the turn's own result above stays `failed`.
     let summary = hub.session_summary(&hub.resolve("errs").unwrap());
-    assert_eq!(summary["lastTurn"]["status"], "failed");
+    assert_eq!(summary["lastTurn"]["status"], "capacity");
     assert_eq!(summary["lastTurn"]["turnId"], r.msg["turnId"]);
 
     // A clean turn has no error fields.
@@ -858,7 +925,18 @@ async fn an_attach_page_names_the_prompt_of_the_turn_it_starts_inside() {
             .unwrap();
         let expected =
             read["events"].as_array().unwrap().iter().rev().find(|e| starts_turn(e)).cloned();
-        assert_eq!(page["turnOpener"], expected.unwrap(), "limit {limit}: {page}");
+        assert_eq!(page["turnOpener"], expected.clone().unwrap(), "limit {limit}: {page}");
+        let warmed = a
+            .request(
+                method::MUX_EVENTS,
+                json!({
+                    "sessionId": id, "beforeSeq": 9007199254740991u64, "limit": limit,
+                    "kinds": ["transcript"], "turnOpener": true,
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(warmed["turnOpener"], expected.unwrap(), "read-ahead: {warmed}");
     }
     // The page that starts with the prompt itself needs none.
     let at_prompt = a.request(method::MUX_ATTACH, attach(inside as u64 + 1)).await.unwrap();

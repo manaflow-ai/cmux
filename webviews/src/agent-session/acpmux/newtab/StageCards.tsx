@@ -2,14 +2,16 @@
 // the composer sits at the foot of the page, and the empty space above it holds, centered, one card
 // that picks where the chat starts and, under it, one card of suggested actions. Rows are plain
 // text with an icon; only a hovered or focused row draws a wash, never a resting pill.
+import { useEffect, useState } from "react";
 import { Tooltip } from "../../../ui/Tooltip";
 import { Icon } from "../icons/Icon";
 import { useT } from "../i18n";
 import { ProjectBadge } from "../ProjectBadge";
 import { ProjectChooser, type Project } from "../ProjectChooser";
-import { projectRows } from "../projectRepos";
+import { inPlaces, projectRows, withPlaces } from "../projectRepos";
 import { isAgentHome } from "../sessionList";
 import type { ChatCard } from "./screenModel";
+import { NEW_TAB_ADOPT_EVENT } from "./adoption";
 import { useNt } from "./strings";
 
 /// How many of this Mac's other projects the card lists before Choose environment.
@@ -41,10 +43,22 @@ export function EnvironmentCard({
   // A chat with no project runs in a private agent-home folder (sessionList.ts isAgentHome); it is
   // no environment to offer, as recentProjects keeps it out too.
   // One row per repository: a lane's checkout or scratch folder is no project to offer here.
-  const local = projectRows(
+  // The rows keep the places this opening first drew them in (keepPlaces); a spare page adopted for a new tab
+  // is a new opening, placed again.
+  const [placed, setPlaced] = useState<readonly string[]>([]);
+  useEffect(() => {
+    const again = () => setPlaced([]);
+    window.addEventListener(NEW_TAB_ADOPT_EVENT, again);
+    return () => window.removeEventListener(NEW_TAB_ADOPT_EVENT, again);
+  }, []);
+  const rows = projectRows(
     projects.filter((project) => !project.peer && !isAgentHome(project.cwd)),
     current,
   );
+  const places = withPlaces(rows, placed);
+  // A new row's place is kept for the next render (React's state-from-props update: it renders again at once).
+  if (places !== placed) setPlaced(places);
+  const local = inPlaces(rows, places);
   const shown = current ? local.find((project) => project.cwd === current) : undefined;
   const others = local.filter((project) => project.cwd !== current).slice(0, OTHER_PROJECTS);
   const where = machineName ?? t("composer.thisMac");
@@ -143,22 +157,11 @@ function labelOf(cwd: string): string {
   return parts[parts.length - 1] ?? cwd;
 }
 
-/// The suggested actions card: the chats waiting on the user (needs input, failed, lost its agent),
-/// then New terminal, New browser tab and New chat (cx-ag5.7), as icon and text rows.
-export function SuggestionsCard({
-  attention,
-  onOpen,
-  onCreate,
-  onChat,
-}: {
-  attention: ChatCard[];
-  onOpen(sessionId: string): void;
-  /// A blank terminal or browser tab; absent where the page cannot open one.
-  onCreate?: (kind: "terminal" | "browser") => void;
-  onChat(): void;
-}) {
+/// Chats waiting on the user: needs input, failed, or lost its agent.
+export function SuggestionsCard({ attention, onOpen }: { attention: ChatCard[]; onOpen(sessionId: string): void }) {
   const t = useT();
   const nt = useNt();
+  if (!attention.length) return null;
   return (
     <section className="nt-stage-card nt-suggest" aria-label={nt("suggest.label")}>
       {attention.map((card) => {
@@ -196,41 +199,6 @@ export function SuggestionsCard({
           </Tooltip>
         );
       })}
-      {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role */}
-      <div className="nt-create" role="group" aria-label={nt("create.label")}>
-        {onCreate && (
-          <>
-            <button
-              type="button"
-              className="nt-stage-row nt-tool"
-              data-create="terminal"
-              onClick={() => onCreate("terminal")}
-            >
-              <span className="nt-stage-icon" aria-hidden="true">
-                <Icon name="terminal" size={14} />
-              </span>
-              <span className="nt-stage-text">{nt("create.terminal")}</span>
-            </button>
-            <button
-              type="button"
-              className="nt-stage-row nt-tool"
-              data-create="browser"
-              onClick={() => onCreate("browser")}
-            >
-              <span className="nt-stage-icon" aria-hidden="true">
-                <Icon name="browser" size={14} />
-              </span>
-              <span className="nt-stage-text">{nt("create.browser")}</span>
-            </button>
-          </>
-        )}
-        <button type="button" className="nt-stage-row nt-tool" data-create="chat" onClick={onChat}>
-          <span className="nt-stage-icon" aria-hidden="true">
-            <Icon name="agent.chat" size={14} />
-          </span>
-          <span className="nt-stage-text">{nt("create.chat")}</span>
-        </button>
-      </div>
     </section>
   );
 }

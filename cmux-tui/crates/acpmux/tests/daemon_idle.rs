@@ -22,8 +22,12 @@ use std::time::Duration;
 
 /// Quiet window over which wakeups are counted.
 const WINDOW: Duration = Duration::from_secs(10);
-/// Windows measured; a process is judged by its median window.
-const WINDOWS: u32 = 3;
+/// Windows measured; a process is judged by its median window, and its
+/// threads by the windows they ran in: over 60 s any timer with a period up
+/// to 30 s runs in 2 windows or more.
+const WINDOWS: u32 = 6;
+/// Windows a thread pool may run in: one, for a one-off event.
+const MAX_WINDOWS_A_POOL_RUNS: usize = 1;
 /// Time after startup for one-shot work (the first chat scan, the cache save).
 const SETTLE: Duration = Duration::from_secs(5);
 /// Context switches allowed per process in its median window: a 1 Hz wake gives 10.
@@ -31,6 +35,16 @@ const MAX_SWITCHES_PER_WINDOW: u64 = 5;
 /// CPU allowed per process in its median window: 0.5% of one core.
 const MAX_CPU_PER_WINDOW: Duration = Duration::from_millis(50);
 const CHATS: usize = 2000;
+/// The one wake an idle daemon keeps, on a thread of its own so it is named here: the worker-lag
+/// canary's idle watch (`gauges::CANARY_THREAD`, linux comm names stop at 15 bytes), which reads
+/// the runtime's metrics every 4 s (`gauges::CANARY_IDLE_PERIOD`) and wakes no runtime worker
+/// while they all sleep. Without it a worker held by blocking work at idle goes unseen. Its
+/// switches are not counted; any other thread that runs in more than one window still fails.
+const CANARY_THREAD: &str = "lag-canary";
+/// The canary watch's wakes in one window, where its switches cannot be told apart (macOS
+/// counts switches per process only): one per 4 s, plus one for the window's edges.
+#[cfg(target_os = "macos")]
+const CANARY_WAKES_PER_WINDOW: u64 = WINDOW.as_secs() / 4 + 1;
 
 #[derive(Clone, Copy, Debug)]
 struct Usage {
@@ -201,6 +215,28 @@ fn children(pid: u32) -> Vec<u32> {
         .collect()
 }
 
+/// Switches of the canary watch thread between two marks.
+#[cfg(target_os = "linux")]
+fn canary_switches(
+    before: &std::collections::HashMap<u64, (String, u64)>,
+    after: &std::collections::HashMap<u64, (String, u64)>,
+) -> u64 {
+    after
+        .iter()
+        .filter(|(_, (name, _))| name == CANARY_THREAD)
+        .map(|(id, (_, now))| now.saturating_sub(before.get(id).map_or(0, |(_, was)| *was)))
+        .sum()
+}
+
+/// macOS counts a thread's CPU time, not its switches: the watch's known wakes.
+#[cfg(target_os = "macos")]
+fn canary_switches(
+    _before: &std::collections::HashMap<u64, (String, u64)>,
+    after: &std::collections::HashMap<u64, (String, u64)>,
+) -> u64 {
+    if after.values().any(|(name, _)| name == CANARY_THREAD) { CANARY_WAKES_PER_WINDOW } else { 0 }
+}
+
 #[test]
 fn acpmux_daemon_idle_has_no_periodic_wakeups() {
     let dir = scratch("daemon");
@@ -252,20 +288,41 @@ fn acpmux_daemon_idle_has_no_periodic_wakeups() {
         threads.push(thread_activity::thread_activity(pid));
     }
     let mut failures = Vec::new();
+    // The canary watch's own switches, per window, taken off the daemon's.
+    let canary: Vec<u64> =
+        threads.windows(2).map(|pair| canary_switches(&pair[0], &pair[1])).collect();
     for (at, (name, _)) in processes.iter().enumerate() {
-        let windows: Vec<Usage> =
+        let mut windows: Vec<Usage> =
             marks.windows(2).map(|pair| delta(pair[0][at], pair[1][at])).collect();
+        if at == 0 {
+            for (used, canary) in windows.iter_mut().zip(&canary) {
+                used.switches = used.switches.saturating_sub(*canary);
+            }
+        }
         // Not captured by libtest, so CI logs carry the numbers on success too.
         eprintln!("idle acpmux {name}: {windows:?} ({WINDOWS} windows of {WINDOW:?})");
         if woke(&windows) {
             failures.push(format!("{name}: {windows:?}"));
         }
     }
-    // A thread that runs in every window is woken by a timer, however
-    // little each wake costs (a 5-second loop is 2 switches per window).
-    let periodic = thread_activity::periodic_threads(&threads);
+    // A thread pool that runs in more than one window is woken by a timer,
+    // however little each wake costs and whichever of its threads takes it:
+    // the desktop bridge's 15 s setting reread ran in 2 of each 3 windows and
+    // the peer cache's 30 s tick in 1 of 3, on any runtime worker, so neither
+    // ran in every window nor on one thread.
+    let periodic: Vec<String> =
+        thread_activity::names_in_windows(&threads, MAX_WINDOWS_A_POOL_RUNS + 1)
+            .into_iter()
+            .filter(|name| !name.starts_with(&format!("{CANARY_THREAD} ")))
+            .collect();
+    for name in &periodic {
+        eprintln!("idle acpmux daemon thread pool woke in more than one window: {name}");
+    }
     if !periodic.is_empty() {
-        failures.push(format!("daemon threads that ran in every window: {}", periodic.join(", ")));
+        failures.push(format!(
+            "daemon threads that ran in more than {MAX_WINDOWS_A_POOL_RUNS} window: {}",
+            periodic.join(", ")
+        ));
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -351,4 +408,72 @@ fn acpmux_daemon_writes_its_usage_counts_when_it_stops() {
         .sum();
     let _ = fs::remove_dir_all(&dir);
     assert!(counted >= 1, "the connection counted before the stop was not written");
+}
+
+/// Waits up to 20 s for a daemon log line that holds `text`.
+fn log_line(lines: &std::sync::mpsc::Receiver<String>, text: &str, what: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match lines.recv_timeout(left) {
+            Ok(line) if line.contains(text) => return,
+            Ok(_) => {}
+            Err(_) => panic!("{what}: no log line '{text}' within 20 s"),
+        }
+    }
+}
+
+/// The desktop bridge sets no timer while it is off (it used to reread its setting every
+/// 15 s), so it must follow `agents.desktopBridge.enabled` through the settings watch with no
+/// restart: a settings file absent at start and created later in a folder made later, a file
+/// replaced by rename (editors and the settings writer save that way), and one written in
+/// place, each turn it on or off.
+#[test]
+fn acpmux_desktop_bridge_follows_its_setting_with_no_restart() {
+    let dir = scratch("bridge");
+    let home = daemon_env::home(&dir);
+    fs::create_dir_all(&home).unwrap();
+    let folder = home.join(".config").join("cmux");
+    let settings = folder.join("cmux-next.json");
+    let socket = dir.join("s.sock");
+    let mut child = daemon_env::acpmux(&dir)
+        .args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "info"])
+        .env("ACPMUX_HOME", &dir)
+        .env("ACPMUX_SOCKET", &socket)
+        .env("ACPMUX_LOGIN_ENV", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let (sent, lines) = std::sync::mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sent.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let bridge = |on: bool| format!("{{\"agents\":{{\"desktopBridge\":{{\"enabled\":{on}}}}}}}");
+    let replace = |on: bool| {
+        let staged = folder.join("cmux-next.json.tmp");
+        fs::write(&staged, bridge(on)).unwrap();
+        fs::rename(&staged, &settings).unwrap();
+    };
+    log_line(&lines, "\"ready\"", "start");
+    assert!(!folder.exists(), "the test home has a settings folder");
+    // Absent at start, its folder too: created later.
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&settings, bridge(true)).unwrap();
+    log_line(&lines, "desktop bridge: on", "a settings file created later");
+    replace(false);
+    log_line(&lines, "desktop bridge: off", "a settings file replaced by rename");
+    fs::write(&settings, bridge(true)).unwrap();
+    log_line(&lines, "desktop bridge: on", "a settings file written in place");
+    replace(false);
+    log_line(&lines, "desktop bridge: off", "a second replace by rename");
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = fs::remove_dir_all(&dir);
 }

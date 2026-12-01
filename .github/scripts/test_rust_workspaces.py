@@ -20,8 +20,15 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("rust-workspaces.py")
 FAKE_CARGO = """#!/usr/bin/env bash
+# The script's probes are not logged: `nextest --version` says nextest is installed only under FAKE_NEXTEST=1, and
+# `metadata` prints nothing, which the script reads as "may have a library" and so runs the doctests.
+[[ "$1 $2" == "nextest --version" ]] && { [[ -n "${FAKE_NEXTEST:-}" ]]; exit; }
+[[ "$1" == "metadata" ]] && exit 0
 printf '%s|%s\\n' "$PWD" "$*" >> "$CARGO_LOG"
-[[ "$1" == "${FAIL_SUBCOMMAND:-none}" ]] && exit 101
+if [[ "$1" == "${FAIL_SUBCOMMAND:-none}" ]]; then
+  [[ -n "${STALE_LOCK:-}" ]] && echo "error: cannot update the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2
+  exit 101
+fi
 exit 0
 """
 LIST = """
@@ -162,6 +169,17 @@ class RustWorkspacesTests(unittest.TestCase):
         result = self.script("check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_a_workspace_listed_as_run_and_skip_fails_the_check(self) -> None:
+        path = ".github/rust-workspaces.toml"
+        original = (self.repo / path).read_text()
+        self.write(path, original + '\n[[workspace]]\nroot = "solo"\nskip = "separate benchmark gate"\n')
+        result = self.script("check")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("solo is listed more than once", result.stdout)
+        self.write(path, original)
+        result = self.script("check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_a_new_workspace_without_an_entry_fails_the_check(self) -> None:
         self.change("tools/new/Cargo.toml", '[package]\nname = "new"\n')
         result = self.script("check")
@@ -187,6 +205,19 @@ class RustWorkspacesTests(unittest.TestCase):
         result = self.script("check")
         self.assertEqual(result.returncode, 1)
         self.assertIn("solo needs exactly one of", result.stdout)
+
+    def test_a_key_a_merge_left_twice_fails_check_and_plan_naming_file_and_line(self) -> None:
+        # cmux#58656: a merge left `url.workspace = true` twice in one Cargo.toml; cargo said
+        # "duplicate key" and these steps died in a traceback. Every bad manifest gets one line.
+        self.write("ws/crates/a/Cargo.toml", '[package]\nname = "a"\n\n[dependencies]\nurl.workspace = true\n'
+                   'serde.workspace = true\nurl.workspace = true\n')
+        self.change("ws/crates/c/Cargo.toml", '[package]\nname = "c"\nname = "c"\n')
+        for args in (("check",), ("plan", "--base", self.base)):
+            result = self.script(*args)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn("::error file=ws/crates/a/Cargo.toml,line=7,title=Cargo.toml does not parse::", result.stdout)
+            self.assertIn("::error file=ws/crates/c/Cargo.toml,line=3,", result.stdout)
 
     # plan
 
@@ -244,6 +275,69 @@ class RustWorkspacesTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.base = self.head()
                 self.change(path, "{\"v\": 2}\n")
+                self.assertEqual(self.planned(), planned)
+
+    def test_reads_only_plans_a_workspace_only_for_a_file_it_reads_from_elsewhere(self) -> None:
+        # A pull request into feat-cmux-next skips this workflow's jobs (affected-jobs.json pull_request_skip), so
+        # #53827 changed DaemonLanePolicy.swift, which a cmux-next-ios/rust test include_str!s, and landed with that
+        # test red. --reads-only is what such a pull request still runs: the readers of a file it changes.
+        cases = {
+            "schemas/s.json": ["solo"],              # include_str! relative to the source file
+            "proto/v1_y.json": ["solo"],             # a concat! prefix: its directory
+            "fixtures/f.json": ["ws/crates/own"],    # CARGO_MANIFEST_DIR joined with a path
+            "tokens/t.json": ["term", "solo/tool"],  # a "../" const naming a tracked file; include_str!
+            "docs/vws-protocol.json": [],            # an entry's inputs: the push runs them
+            "solo/src/main.rs": [],                  # a workspace's own file: the push runs it
+            "ws/crates/a/src/lib.rs": [],            # a path dependency's file: the push runs it
+            ".github/rust-workspaces.toml": [],      # the planner's own files: its own job tests them
+        }
+        for path, planned in cases.items():
+            with self.subTest(path=path):
+                self.base = self.head()
+                self.change(path, "// changed\n" if path.endswith(".rs") else "{\"v\": 2}\n"
+                            if path.endswith(".json") else LIST + "\n# changed\n")
+                result = self.script("plan", "--base", self.base, "--reads-only")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([job["root"] for job in json.loads(result.stdout)], planned)
+
+    def test_a_dependencys_own_tests_reads_are_not_its_users_inputs(self) -> None:
+        # cmux-action-catalog's tests join CARGO_MANIFEST_DIR with "../../.." (the repository root) and then a path:
+        # read as a read of the whole tree, every change planned cmux-app-ffi, the cloud server and three more
+        # workspaces that use it by path, whose `cargo test --workspace` never builds a dependency's tests.
+        self.write("ws/crates/a/tests/root.rs", 'let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");\n'
+                   'let menu = root.join("menus/main.json");\n')
+        self.write("ws/crates/a/benches/b.rs", 'const B: &str = include_str!("../../../../bench/data.json");\n')
+        self.write("bench/data.json", "{}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "a reads the tree in its own tests and benches")
+        for path in ("docs/other.md", "bench/data.json"):
+            with self.subTest(path=path):
+                self.base = self.head()
+                self.change(path, "changed\n")
+                self.assertEqual(self.planned(), [])
+        # A dependency's own sources and build script still count: they are built into the workspace.
+        self.base = self.head()
+        self.write("ws/crates/a/src/lib.rs", 'const D: &str = include_str!("../../../../bench/data.json");\n')
+        self.git("add", "-A")
+        self.git("commit", "-qm", "a embeds the file")
+        self.base = self.head()
+        self.change("bench/data.json", "{\"v\": 3}\n")
+        self.assertEqual(self.planned(), ["ws/crates/own", "solo"])
+
+    def test_a_root_reference_reads_what_its_comment_lists(self) -> None:
+        # CARGO_MANIFEST_DIR/../../.. is the repository root: unannotated, every path reaches its reader (five
+        # workspaces ran on 325 of 327 merged PRs, 2026-11-17); `// affected-reads:` names what it reads.
+        root = 'let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");\n'
+        cases = (("", "README.md", ["ws/crates/own"]),
+                 ("// affected-reads: fixtures/f.json\n", "README.md", []),
+                 ("// affected-reads: fixtures/f.json\n", "fixtures/f.json", ["ws/crates/own"]),
+                 ("// affected-reads: none\n", "README.md", []),
+                 ("// affected-reads: fixtures/gone.json\n", "README.md", ["ws/crates/own"]))  # stale: every path
+        for i, (note, path, planned) in enumerate(cases):
+            with self.subTest(note=note, path=path):
+                self.change("ws/crates/own/tests/t.rs", f"// case {i}\n{note}{root}")
+                self.base = self.head()
+                self.change(path, f"changed {i}\n")
                 self.assertEqual(self.planned(), planned)
 
     def test_no_usable_base_or_a_list_change_plans_every_run_entry(self) -> None:
@@ -322,6 +416,37 @@ class RustWorkspacesTests(unittest.TestCase):
                                                                      else "// changed\n"))
                 self.assertEqual(self.planned(), planned)
 
+    def test_a_member_beside_the_root_plans_the_root(self) -> None:
+        # As cmux-app-ffi's workspace takes in ../cmux-rd-ffi: a member named with "../" and no path dependency on it.
+        self.write("sib/root/Cargo.toml", '[package]\nname = "root"\n\n[workspace]\nmembers = ["../mem"]\n')
+        self.write("sib/mem/Cargo.toml", '[package]\nname = "mem"\nworkspace = "../root"\n')
+        self.write("sib/mem/src/lib.rs", "pub fn mem() {}\n")
+        self.write(".github/rust-workspaces.toml", (self.repo / ".github/rust-workspaces.toml").read_text()
+                   + '\n[[workspace]]\nroot = "sib/root"\nrun = true\n')
+        self.git("add", ".")
+        self.git("commit", "-qm", "sibling member")
+        self.base = self.head()
+        self.change("sib/mem/src/lib.rs")
+        self.assertEqual(self.planned(), ["sib/root"])
+        self.assertEqual(self.script("check").returncode, 0)
+
+    def test_a_member_beside_the_root_inherits_its_path_dependencies(self) -> None:
+        # cmux#42082 review F1: mem sits under ws's tree, but names sib/root as its workspace; its
+        # `{ workspace = true }` dependency resolves from sib/root's [workspace.dependencies], not ws's.
+        self.write("sib/root/Cargo.toml", '[package]\nname = "root"\n\n[workspace]\nmembers = ["../../ws/crates/mem"]\n\n'
+                   '[workspace.dependencies]\nlib = { path = "../lib" }\n')
+        self.write("sib/lib/Cargo.toml", '[package]\nname = "lib"\n\n[workspace]\n')
+        self.write("sib/lib/src/lib.rs", "pub fn lib() {}\n")
+        self.write("ws/crates/mem/Cargo.toml", '[package]\nname = "mem"\nworkspace = "../../../sib/root"\n\n'
+                   '[dependencies]\nlib = { workspace = true }\n')
+        self.write(".github/rust-workspaces.toml", (self.repo / ".github/rust-workspaces.toml").read_text()
+                   + '\n[[workspace]]\nroot = "sib/root"\nrun = true\n\n[[workspace]]\nroot = "sib/lib"\nskip = "test"\n')
+        self.git("add", ".")
+        self.git("commit", "-qm", "inherited path")
+        self.base = self.head()
+        self.change("sib/lib/src/lib.rs")
+        self.assertIn("sib/root", self.planned())
+
     def test_a_nested_workspaces_reads_are_not_the_outer_ones(self) -> None:
         # solo/tool's source reads tokens/t.json; solo does not.
         self.change("tokens/t.json", "{\"v\": 3}\n")
@@ -346,6 +471,29 @@ class RustWorkspacesTests(unittest.TestCase):
             ("solo", "test --workspace --features x"),
         ])
 
+    def test_with_nextest_the_tests_run_side_by_side_then_the_doctests(self) -> None:
+        result = self.script("run", "ws/crates/own", env={**self.env, "FAKE_NEXTEST": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [
+            ("own", "clippy --locked --workspace --all-targets -- -D warnings"),
+            ("own", "nextest run --locked --workspace --no-tests=pass"),
+            ("own", "test --locked --workspace --doc"),
+        ])
+
+    def test_with_nextest_a_test_jobs_entry_runs_nextest_as_is(self) -> None:
+        # cmux-next-ios/rust (test_jobs = 4) asked nextest for --no-run --message-format=json-render-diagnostics,
+        # which nextest refuses (post-merge batch run 46246862008, job 141296532519).
+        listed = self.repo / ".github/rust-workspaces.toml"
+        listed.write_text(listed.read_text().replace('root = "ws/crates/own"\nrun = true\n',
+                                                     'root = "ws/crates/own"\nrun = true\ntest_jobs = 4\n', 1))
+        result = self.script("run", "ws/crates/own", env={**self.env, "FAKE_NEXTEST": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [
+            ("own", "clippy --locked --workspace --all-targets -- -D warnings"),
+            ("own", "nextest run --locked --workspace --no-tests=pass"),
+            ("own", "test --locked --workspace --doc"),
+        ])
+
     def test_run_is_locked_when_the_workspace_tracks_a_lockfile(self) -> None:
         result = self.script("run", "ws/crates/own")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -361,10 +509,83 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertIn("::error title=solo clippy::", result.stdout)
         self.assertIn("solo: red (clippy)", result.stdout)
 
+    def test_a_stale_lock_is_named_as_the_cause_and_an_ordinary_red_is_not(self) -> None:
+        stale = self.script("run", "ws/crates/own", env={**self.env, "FAIL_SUBCOMMAND": "clippy", "STALE_LOCK": "1"})
+        self.assertEqual(stale.returncode, 1)
+        self.assertIn("--locked was passed", stale.stderr)  # cargo's own line still reaches the log
+        said = stale.stdout + stale.stderr
+        self.assertIn("stale Cargo.lock: ws/crates/own/Cargo.lock does not match its manifests on this ref", said)
+        self.assertIn("scripts/cmux-next/cargo-locks.py fix", said)
+        self.assertIn("::error title=ws/crates/own clippy::a stale Cargo.lock in ws/crates/own", stale.stdout)
+        self.assertNotIn("` failed in ws/crates/own", stale.stdout)
+        self.assertEqual([args.split()[0] for _, args in self.calls()], ["clippy", "test"])
+        red = self.script("run", "ws/crates/own", env={**self.env, "FAIL_SUBCOMMAND": "clippy"})
+        self.assertEqual(red.returncode, 1)
+        self.assertIn("` failed in ws/crates/own", red.stdout)
+        self.assertNotIn("stale Cargo.lock", red.stdout + red.stderr)
+
     def test_run_refuses_a_root_that_is_not_a_run_entry(self) -> None:
         result = self.script("run", "ws")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.calls(), [])
+
+
+class ShortTmpdirTests(unittest.TestCase):
+    """/tmp on a shared pool VM vanished for a moment under a neighbour's cleanup: mkdtemp raised
+    FileNotFoundError and the run crashed with a Traceback (the 11-26/27 false reds)."""
+
+    def load(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("rust_workspaces_under_test", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_a_scratch_directory_that_cannot_be_made_at_first_is_retried(self) -> None:
+        from unittest import mock
+        module = self.load()
+        real, calls = tempfile.mkdtemp, []
+
+        def flaky(*args, **kwargs):
+            calls.append(kwargs.get("dir"))
+            if len(calls) <= 2:
+                raise FileNotFoundError(2, "No such file or directory", "/tmp/rw.x")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(module.tempfile, "mkdtemp", flaky), mock.patch.object(module.time, "sleep"):
+            with module.short_tmpdir() as path:
+                self.assertTrue(Path(path).is_dir())
+                self.assertEqual(calls[:2], ["/tmp", "/dev/shm"])
+        self.assertFalse(Path(path).exists())
+
+
+class LockCheckGateTests(unittest.TestCase):
+    """cmux#67155 bumped cmux-rd-host to 0.2.11 without cmux-tui/Cargo.lock and passed: the lock check was gated on
+    the tier, which the post-merge tier (RFD 0013) makes none on a pull request. feat-cmux-next and every base merge
+    (cmux#64369) went red under --locked. The check is gated on the diff (a manifest or lock changed) alone."""
+
+    WORKFLOW = Path(__file__).resolve().parents[1] / "workflows" / "rust-workspaces.yml"
+
+    def steps(self) -> dict[str, str]:
+        found, name = {}, None
+        for line in self.WORKFLOW.read_text().splitlines():
+            stripped = line.strip()
+            if stripped.startswith("- name:"):
+                name = stripped[len("- name:"):].strip()
+            elif name and stripped.startswith("if:"):
+                found[name] = stripped[len("if:"):].strip()
+                name = None
+        return found
+
+    def test_the_lock_check_runs_on_every_manifest_change_whatever_the_tier(self) -> None:
+        steps = self.steps()
+        for name in ("Set up pinned Rust (lock check)", "Every Cargo.lock matches its manifests"):
+            self.assertIn(name, steps, f"{name}: step or its if: is gone")
+            self.assertIn("steps.diff.outputs.locks", steps[name], name)
+            self.assertNotIn("steps.tier", steps[name], f"{name}: a tier of none must not skip the lock check")
+
+    def test_a_change_to_this_workflow_runs_these_tests(self) -> None:
+        self.assertIn(r"workflows/rust-workspaces\.yml", self.WORKFLOW.read_text())
 
 
 if __name__ == "__main__":
