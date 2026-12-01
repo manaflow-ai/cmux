@@ -38,10 +38,12 @@ pub const STAGED_STATE_FILE: &str = "/run/cmux-tailnet/node.state";
 /// the caller holds in memory and writes, whatever a broken machine prints.
 pub const MAX_STATE_BYTES: usize = 256 * 1024;
 
-/// Stops `tailscaled` (a systemd unit, else the process), as used by both scripts.
+/// Stops `tailscaled` (a systemd unit, else the process), as used by both scripts. Looks every
+/// 50 ms (10 s at most): on the old holder this wait is inside the user's gap, and a 200 ms look
+/// added ~100 ms to every move on average.
 const STOP: &str = "if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then root systemctl disable --now tailscaled >/dev/null 2>&1 || root systemctl stop tailscaled >/dev/null 2>&1 || true; fi; \
 root pkill -x tailscaled >/dev/null 2>&1 || true; \
-i=0; while pgrep -x tailscaled >/dev/null 2>&1; do i=$((i+1)); [ $i -gt 50 ] && { echo 'cmux-tailnet: tailscaled did not stop' >&2; exit 3; }; sleep 0.2; done";
+i=0; while pgrep -x tailscaled >/dev/null 2>&1; do i=$((i+1)); [ $i -gt 200 ] && { echo 'cmux-tailnet: tailscaled did not stop' >&2; exit 3; }; sleep 0.05; done";
 
 /// Starts `tailscaled` on [`STATE_FILE`]: the systemd unit where there is one, else a detached
 /// process with the package's default flags.
