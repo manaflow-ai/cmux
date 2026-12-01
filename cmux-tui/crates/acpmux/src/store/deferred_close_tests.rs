@@ -9,7 +9,7 @@ const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn store() -> (tempfile::TempDir, Arc<LocalStore>) {
     let home = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
-    let store = LocalStore::new(home.path().join("sessions"), 4096)
+    let store = LocalStore::new(home.path().join("sessions"), 64 * 1024)
         .unwrap_or_else(|e| panic!("store: {e:#}"));
     (home, Arc::new(store))
 }
@@ -20,13 +20,13 @@ fn line(n: usize) -> Vec<u8> {
     line
 }
 
-/// Chat A's append rotates its full segment and is held right before the old segment's sync, as
+/// Chat A fills its first segment (the store's smallest, 64 KiB); its next append rotates it and is held right before the old segment's sync, as
 /// a slow disk would hold it. Chat B's append must still return meanwhile; then A's close
 /// completes, synced, with no failure noted.
 #[test]
 fn another_chats_append_never_waits_on_a_rotations_sync() {
     let (_home, store) = store();
-    store.append_line("a", &line(5000)).unwrap_or_else(|e| panic!("{e:#}"));
+    store.append_line("a", &line(70 * 1024)).unwrap_or_else(|e| panic!("{e:#}"));
     let (arrived_tx, arrived) = std::sync::mpsc::channel();
     let (release, release_rx) = std::sync::mpsc::channel();
     let rotating = {
@@ -65,7 +65,7 @@ fn another_chats_append_never_waits_on_a_rotations_sync() {
 #[test]
 fn a_deferred_close_whose_sync_fails_is_noted() {
     let (_home, store) = store();
-    store.append_line("a", &line(5000)).unwrap_or_else(|e| panic!("{e:#}"));
+    store.append_line("a", &line(70 * 1024)).unwrap_or_else(|e| panic!("{e:#}"));
     super::log_sync::FAIL_NEXT_LOG_SYNC.with(|fail| fail.set(true));
     store.append_line("a", &line(10)).unwrap_or_else(|e| panic!("{e:#}"));
     super::log_sync::FAIL_NEXT_LOG_SYNC.with(|fail| fail.set(false));
