@@ -916,6 +916,7 @@ fn through_hub_only(host: &str, why: &str) -> String {
 #[path = "mesh_read_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+// It imports `tests`' stand-in hub, so it builds only where that module does (ACPMUX_TEST_SHARD).
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "mesh_read_reach_tests.rs"]
 mod reach_tests;

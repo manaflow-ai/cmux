@@ -34,9 +34,8 @@ fn a_spawn_inside_a_connection_lands_on_the_main_runtime() {
     let (tx, rx) = std::sync::mpsc::channel();
     let fut = async move {
         let here = std::thread::current().name().map(str::to_owned);
-        let spawned = tokio::spawn(async { std::thread::current().name().map(str::to_owned) })
-            .await
-            .unwrap();
+        let spawned =
+            tokio::spawn(async { std::thread::current().name().map(str::to_owned) }).await.unwrap();
         tx.send((here, spawned)).unwrap();
     };
     control.spawn(OnMain { main: main.handle().clone(), inner: Box::pin(fut) });
