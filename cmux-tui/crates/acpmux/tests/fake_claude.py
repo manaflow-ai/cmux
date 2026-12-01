@@ -190,7 +190,7 @@ if os.environ.get("FAKE_CLAUDE_RENAMED"):
 # every_hidden_context_tag_is_one_each_fake_agent_hides_or_passes_through); a new tag goes in one.
 CONTEXT_TAGS_SEEN_AS_IS = ("<cmux-btw-context>", "<cmux-rules-context>", "<cmux-workspace-context>",
                            "<cmux-tools-context>", "<cmux-attachments-context>",
-                           "<cmux-folder-context>", "<cmux-left-on-mac-context>")
+                           "<cmux-folder-context>", "<cmux-left-on-mac-context>", "<cmux-github-access-context>")
 
 
 def is_cmux_guidance(block):
