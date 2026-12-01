@@ -37,7 +37,13 @@ extension AppStore {
         guard tracksMacData, let macID, !macID.isEmpty else { return .untracked }
         switch macConnection[macID] {
         case .connected: return .up
-        case .connecting: return .coming
+        case .connecting:
+            // A redial of a Mac the service lists offline whose last dial got no answer is offline,
+            // as MacReachability says (Rust `mac_reachability_resolve`), not an endless
+            // "Connecting…" (Leo, 2026-12-01: "it can't connect right now maybe we can debug why").
+            let mac = activeTeam?.macs.first { $0.id == macID }
+            if macFailure[macID] == .hostUnreachable, mac?.isOnline == false { return .down(listedOnline: false) }
+            return .coming
         case .failed, nil:
             let mac = activeTeam?.macs.first { $0.id == macID }
             return .down(listedOnline: mac?.isOnline)

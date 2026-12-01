@@ -68,6 +68,24 @@ import Testing
         #expect(screens.macViewSaysOffline)
     }
 
+    /// Leo, 2026-12-01: his Mac signed out, its phone host stopped, and the phone read
+    /// "Connecting…" while it redialed. Listed offline after a dial got no answer: offline on
+    /// every screen, redial or not. Listed online, a redial still reads as coming.
+    @Test func aRedialOfAnOfflineMacThatDidNotAnswerIsOffline() throws {
+        let store = store(listedOnline: false)
+        store.macConnection["m1"] = .connecting
+        #expect(store.macPresence("m1") == .coming)
+        store.macFailure["m1"] = .hostUnreachable
+        #expect(store.macPresence("m1") == .down(listedOnline: false))
+        let screens = try walk(store)
+        #expect(screens.homeSaysOffline)
+        #expect(screens.macViewSaysOffline)
+        let online = self.store(listedOnline: true)
+        online.macConnection["m1"] = .connecting
+        online.macFailure["m1"] = .hostUnreachable
+        #expect(online.macPresence("m1") == .coming)
+    }
+
     /// The link down but the service says online: a reach problem, never "offline".
     @Test func anUnreachableOnlineMacIsNotOffline() throws {
         let store = store(listedOnline: true)

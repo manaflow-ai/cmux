@@ -73,6 +73,13 @@ fn a_dial_that_got_no_answer_says_so_with_what_the_service_said() {
     assert_eq!(resolve(true, None, Some(L::Failed), None), K::NoAnswer { listed_online: true });
     // A new dial under way is connecting, whatever the last one did.
     assert_eq!(resolve(true, None, Some(L::Connecting), Some(F::HostUnreachable)), K::Connecting);
+    // Unless the service lists the Mac offline: a redial of a Mac that already did not answer
+    // stays offline, never an endless "Connecting…" (Leo, 2026-12-01, his Mac signed out).
+    assert_eq!(resolve(false, None, Some(L::Connecting), Some(F::HostUnreachable)), K::Offline);
+    // A first dial of a Mac listed offline, with no failure yet, is still connecting.
+    assert_eq!(resolve(false, None, Some(L::Connecting), None), K::Connecting);
+    // A link that came up wins over everything.
+    assert_eq!(resolve(false, None, Some(L::Connected), Some(F::HostUnreachable)), K::Connected);
 }
 
 #[test]

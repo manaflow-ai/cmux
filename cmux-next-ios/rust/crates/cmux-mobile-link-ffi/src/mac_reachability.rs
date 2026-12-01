@@ -17,9 +17,7 @@ pub enum MacLinkFailureKind {
     /// The Mac refused this iPhone.
     NotAllowed,
     /// Tailscale only: the tailnet could not carry the dial, and why.
-    Tailscale {
-        problem: crate::TailnetFailure,
-    },
+    Tailscale { problem: crate::TailnetFailure },
 }
 
 /// This phone's link to the Mac.
@@ -111,7 +109,16 @@ pub fn mac_reachability_resolve(input: MacReachabilityInput) -> MacReachabilityK
         {
             return K::Tailscale { problem };
         }
-        // A Mac the service lists offline is offline, whatever the dial said (cmux#52200).
+        // A Mac the service lists offline is offline, whatever the dial said (cmux#52200), and
+        // stays offline while this phone redials it: once a dial got no answer, a redial of a Mac
+        // the service lists offline is not news. It read "Connecting…" for as long as the phone
+        // kept redialing (Leo, 2026-12-01: "it can't connect right now maybe we can debug why";
+        // his Mac's app was signed out, so its phone host never started).
+        Some(MacLinkFailureKind::HostUnreachable)
+            if !is_online && connection != Some(MacLinkState::Connected) =>
+        {
+            return K::Offline;
+        }
         Some(MacLinkFailureKind::HostUnreachable)
             if !matches!(connection, Some(MacLinkState::Connected | MacLinkState::Connecting)) =>
         {
@@ -253,7 +260,8 @@ pub fn mac_recovery_advanced(
         }
         // A Tailscale-only dial that the tailnet could not carry never reached the Mac.
         O::Offline
-        | O::Failed { failure: MacLinkFailureKind::HostUnreachable | MacLinkFailureKind::Tailscale { .. } } => {
+        | O::Failed { failure: MacLinkFailureKind::HostUnreachable | MacLinkFailureKind::Tailscale { .. } } =>
+        {
             next.result = failed(MacRecoveryStep::Mac);
         }
         O::Failed { failure: MacLinkFailureKind::ServiceDown } => {
