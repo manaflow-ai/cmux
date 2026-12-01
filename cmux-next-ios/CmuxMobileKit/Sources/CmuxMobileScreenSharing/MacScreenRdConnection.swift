@@ -47,11 +47,7 @@ final class MacScreenRdConnection: BrowserStreamConnection, @unchecked Sendable 
                     case .hello:
                         guard !offered else { continue }
                         offered = true
-                        // Cellular and Low Data Mode cap the stream (StreamCostPolicy).
-                        let caps = StreamCostPolicy.current()
-                        try await signaling.send(.offer(rd.offer(display: nil, displayId: displayID,
-                                                                 maxWidth: caps.maxWidth.map { UInt32($0) },
-                                                                 maxFps: UInt32(caps.maxFps))))
+                        try await signaling.send(.offer(rd.offer(display: nil, displayId: displayID, maxWidth: nil, maxFps: 60)))
                     case let .answer(text):
                         guard !connected else { continue }
                         connected = true

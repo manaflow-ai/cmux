@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
-import CmuxMobileTransport
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -12,7 +11,6 @@ private let theme = CmuxMobileTheme.standard
 /// Automatic what it decides for each kind of page.
 struct BrowserSettingsPage: View {
     let settings: SettingsStore
-    @AppStorage(StreamCostPolicy.fullQualityOnCellularKey) private var fullQualityOnCellular = false
 
     var body: some View {
         @Bindable var settings = settings
@@ -79,14 +77,6 @@ struct BrowserSettingsPage: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-            }
-            Section {
-                Toggle("Full Quality on Cellular", isOn: $fullQualityOnCellular)
-                    .accessibilityIdentifier("settings.browser.fullQualityOnCellular")
-            } header: {
-                Text("Streamed Video")
-            } footer: {
-                Text("Off: on cellular, a streamed browser or Mac screen sends at most 15 frames a second at 1280 pixels wide, to save data. Low Data Mode always sends at most 5.")
             }
         }
         .settingsPage("Browser")
