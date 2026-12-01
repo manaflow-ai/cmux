@@ -174,6 +174,6 @@ pub(super) fn check(hub: &Hub, conn: &Conn, request: &Value, target: &str) -> Re
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "script_fanout_tests.rs"]
 mod tests;
