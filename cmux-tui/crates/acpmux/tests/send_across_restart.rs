@@ -1047,7 +1047,8 @@ fn restarts_under_live_ephemeral_runs_cut_no_turn() {
     let (restarts, turns) = (env_n("ACPMUX_DURESS_RESTARTS", 20), env_n("ACPMUX_DURESS_TURNS", 3));
     let dir = scratch("duress");
     let _shutdown = Shutdown(&dir);
-    let mut daemon = start_custom_daemon(&dir, &[]);
+    let started = cli(&dir, &["daemon", "start"]);
+    assert!(started.status.success(), "start: {}", text(&started));
     let mut cut = Vec::new();
     for round in 0..restarts {
         let mut runs = Vec::new();
@@ -1084,8 +1085,9 @@ fn restarts_under_live_ephemeral_runs_cut_no_turn() {
             );
             std::thread::sleep(Duration::from_millis(100));
         }
-        daemon.stop();
-        daemon = start_custom_daemon(&dir, &[]);
+        // The restart an update's swap asks for (`cli: daemon restart`), agents handed on.
+        let restarted = cli(&dir, &["daemon", "restart"]);
+        assert!(restarted.status.success(), "round {round}: restart: {}", text(&restarted));
         for (i, (run, writer)) in runs.into_iter().enumerate() {
             drop(writer);
             let out = run.wait_with_output().unwrap();
@@ -1095,10 +1097,22 @@ fn restarts_under_live_ephemeral_runs_cut_no_turn() {
             }
         }
     }
+    // Every run purged its session after its reply, through the daemon the restart left.
+    let start = Instant::now();
+    let left = loop {
+        let ls = cli(&dir, &["--json", "ls"]);
+        let v: serde_json::Value = serde_json::from_slice(&ls.stdout).unwrap_or_default();
+        let left = v["sessions"].as_array().map_or(0, Vec::len);
+        if left == 0 || start.elapsed() > Duration::from_secs(15) {
+            break left;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
     eprintln!(
-        "duress: {restarts} restarts, {} turns in flight, {} cut",
+        "duress: {restarts} restarts, {} turns in flight, {} cut, {left} sessions left behind",
         restarts * turns,
         cut.len()
     );
+    assert_eq!(left, 0, "ephemeral sessions left behind after their runs");
     assert!(cut.is_empty(), "{} of {} turns cut:\n{}", cut.len(), restarts * turns, cut.join("\n"));
 }
