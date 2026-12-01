@@ -466,9 +466,13 @@ impl Hub {
         // it is a watched chat's, the other app's). Read for a hosted chat too: a restore point
         // is saved only where no turn is open.
         let closed = session.status() == SessionStatus::Closed;
-        let open = if closed { None } else { self.open_turn(session, after) };
+        // A closed chat's is read too, only to know it ended with none: its restore point then
+        // lets the next start skip its log, and a chat reopened later has no turn behind the point.
+        let open = self.open_turn(session, after);
         let continued = match &open {
-            Some(Some(turn)) if !hosted && session.read_meta(|m| m.watching.clone()).is_none() => {
+            Some(Some(turn))
+                if !closed && !hosted && session.read_meta(|m| m.watching.clone()).is_none() =>
+            {
                 self.settle_open_turn(session, turn.clone(), from_copy.is_some())
             }
             _ => None,
@@ -505,7 +509,7 @@ impl Hub {
         if tokio::runtime::Handle::try_current().is_ok() {
             self.start_watch(session);
         }
-        let open_quiet = !closed && matches!(open, Some(None));
+        let open_quiet = matches!(open, Some(None));
         (from_copy.is_none() && written && open_quiet).then_some(carry).flatten()
     }
 

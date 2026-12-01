@@ -66,7 +66,12 @@ GATEWAY_MAC = frozenset({
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY (its fallback cmux-linux has no route to the controller);
     # linux-pickers-gone (gateway) froze them to the label.
     "first-run-setup-check.yml#walk-fleet",
+    # Reads the head's scheme-debug app from the tailnet-only controller and hands it to a Blacksmith VM as an
+    # Actions artifact; cmux-linux has no route (test_no_fleet_client_job_names_only_the_pool), as walk-fleet above.
+    "first-run-decisions-check.yml#app-fleet",
     "nightly-pr-build.yml#swift-fleet",
+    # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
+    "cmux-next.yml#release-compile-fleet",
 })
 
 MOVED = {
