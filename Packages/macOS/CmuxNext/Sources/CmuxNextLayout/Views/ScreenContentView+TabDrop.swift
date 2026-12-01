@@ -17,16 +17,14 @@ extension ScreenContentView {
         -> (target: DropTarget, hit: DropTarget, highlight: CGRect, region: CGRect, companions: [CGRect])? {
         // The top band starts below the tab bar of the pane under the pointer.
         let (topInset, bottomInset) = dockInsets(at: localPoint)
+        // One screen handle in the Rust rules serves every question of every move until the layout changes (`dropScreen()`).
+        guard let rules = dropScreen() else { return nil }
         if context.model.acceptsEdgeDockDrops,
-           let dock = DropZoneGeometry.dockTarget(atView: localPoint, screen: screenID, geometry: geometry, style: context.style,
-                                                  topInset: topInset, bottomInset: bottomInset, previous: previous),
-           let rect = DropZoneGeometry.highlightRectInView(for: dock, offset: scroll.value, geometry: geometry, style: context.style) {
+           let dock = rules.dock(atView: localPoint, topInset: topInset, bottomInset: bottomInset, screen: screenID, previous: previous),
+           let rect = rules.rects(for: dock, offset: scroll.value)?.highlight {
             return (dock, dock, rect, rect, [])
         }
-        let (headers, footers) = paneChromeBands()
-        guard var zoneHit = DropZoneGeometry.target(atView: localPoint, offset: scroll.value, screen: screenID, geometry: geometry,
-                                                    headers: headers, footers: footers, style: context.style,
-                                                    previous: previous) else { return nil }
+        guard var zoneHit = rules.target(atView: localPoint, offset: scroll.value, screen: screenID, previous: previous) else { return nil }
         // A pinned dock (the Home Chief pane) never splits: a tab dropped anywhere over it joins it.
         // One that takes no other tab (`allow_tabs` off) takes no drop at all: the join would only be
         // refused (`dock-column-pinned`), so nothing promises one.
@@ -41,43 +39,43 @@ extension ScreenContentView {
         } else {
             target = roomAdjusted(hit, removing: removing)
         }
-        guard var rect = DropZoneGeometry.highlightRectInView(for: target, offset: scroll.value, geometry: geometry,
-                                                              style: context.style) else { return nil }
+        guard let rects = rules.rects(for: target, offset: scroll.value) else { return nil }
+        var rect = rects.highlight
         var companions: [CGRect] = []
         // An edge shows the layout the drop makes (DESIGN.md (c)1): the new pane filled, and every pane the
         // split resizes or moves outlined at its final frame.
         if case let .pane(pane, zone) = target, zone != .center, let preview = finalLayoutPreview(splitting: pane, zone: zone, removing: removing) {
             rect = preview.newPane
             companions = preview.resized
-        } else if case let .pane(pane, zone) = target, let body = paneBody(pane, headers: headers, footers: footers) {
+        } else if case let .pane(pane, zone) = target, let body = paneBody(pane) {
             rect = DropZoneGeometry.classicPaneHighlight(body: body, zone: zone)
         }
         // A strip target's highlight never draws over a docked column.
         if case let .pane(pane, _) = target, !geometry.scrolls(pane: pane) {} else { rect = rect.intersection(uncoveredRect) }
         guard !rect.isNull else { return nil }
-        let region = DropZoneGeometry.regionRectInView(for: target, offset: scroll.value, geometry: geometry, style: context.style) ?? rect
+        let region = rects.region
         return (target, hit, rect, region, companions)
     }
 
     /// `pane`'s body in view coordinates: its content rect below its tab bar (and above a bottom
     /// tab bar), the area its drop zones divide.
-    func paneBody(_ pane: PaneID, headers: [PaneID: CGFloat], footers: [PaneID: CGFloat]) -> CGRect? {
-        guard let cell = geometry.panes[pane],
-              let content = DropZoneGeometry.regionRectInView(for: .pane(pane, .center), offset: scroll.value, geometry: geometry,
-                                                              style: context.style) else { return nil }
-        let shown = geometry.scrolls(pane: pane) ? cell.offsetBy(dx: geometry.viewShift(offset: scroll.value), dy: 0) : cell
-        let top = max(content.minY, shown.minY + DropZoneGeometry.header(of: pane, in: cell, headers, context.style))
-        let bottom = min(content.maxY, shown.maxY - DropZoneGeometry.footer(of: pane, in: cell, footers, context.style))
-        return CGRect(x: content.minX, y: top, width: content.width, height: max(0, bottom - top))
+    func paneBody(_ pane: PaneID) -> CGRect? {
+        dropScreen()?.rects(for: .pane(pane, .center), offset: scroll.value)?.body
+    }
+
+    /// The drop rules' screen for this layout and its tab bar bands (`dropScreens`): one per layout, reused by every
+    /// question of every pointer move of a drag. The bands are read each time (a pane's tab bar can change height
+    /// with no layout change), and a change builds a new screen.
+    func dropScreen() -> DropScreen? { // perf-hot: drag-frame (every pointer move of a tab, link or Finder drag)
+        let (headers, footers) = paneChromeBands()
+        return dropScreens.screen(geometry: geometry, headers: headers, footers: footers, style: context.style)
     }
 
     /// The join preview of `pane` (view coordinates): the same body fill a tab dropped in its center
     /// shows. A pane drag previews its target with it, so both drags share one preview.
     func joinHighlight(_ pane: PaneID) -> (highlight: CGRect, region: CGRect)? {
-        let (headers, footers) = paneChromeBands()
-        guard let body = paneBody(pane, headers: headers, footers: footers),
-              let region = DropZoneGeometry.regionRectInView(for: .pane(pane, .center), offset: scroll.value, geometry: geometry,
-                                                             style: context.style) else { return nil }
+        guard let rects = dropScreen()?.rects(for: .pane(pane, .center), offset: scroll.value), let body = rects.body else { return nil }
+        let region = rects.region
         var rect = DropZoneGeometry.classicPaneHighlight(body: body, zone: .center)
         if geometry.scrolls(pane: pane) { rect = rect.intersection(uncoveredRect) }
         return rect.isNull || rect.isEmpty ? nil : (rect, region)
@@ -110,6 +108,61 @@ extension ScreenContentView {
             resized.append(now)
         }
         return (newPane, resized.sorted { ($0.minX, $0.minY) < ($1.minX, $1.minY) })
+    }
+
+    /// Exact pane bounds for an idle New Tab pre-render, using the drop's final split geometry.
+    func newSplitPaneSize(splitting pane: PaneID, zone: PaneDropZone) -> CGSize? {
+        // Canvas splits retain the source pane's size. Strip splits can move the camera, which
+        // suppresses a drop highlight but does not change the new pane's content size.
+        if isCanvas { return geometry.panes[pane].map { PaneChromeGeometry.contentRect(forCell: $0, style: context.style).size } }
+        guard let split = DropPreviewLayout(splitting: pane, zone: zone, in: layout, removing: nil,
+                                           evenSizing: context.model.splitSizing == .even, equalizesClose: !zoomed) else { return nil }
+        let after = ScreenGeometry.compute(split.layout, viewport: bounds.size, style: context.style, scale: window?.backingScaleFactor ?? 2)
+        guard let cell = after.panes[DropPreviewLayout.newPane] else { return nil }
+        return PaneChromeGeometry.contentRect(forCell: cell, style: context.style).size
+    }
+
+    /// Exact content size of the pane inserted at a divider. The divider keeps its old axis,
+    /// moves to `ratio`, and the new pane is the second child of the first side; this mirrors
+    /// `DividerInsertPlan` before the daemon creates the pane.
+    func newDividerPaneSize(splitting split: SplitID, ratio: Double) -> CGSize? {
+        let newPane = PaneID(rawValue: "__divider-prefetch-pane")
+        let newSplit = SplitID(rawValue: "__divider-prefetch-split")
+        func inserting(_ node: SplitNode) -> SplitNode {
+            switch node {
+            case .leaf: return node
+            case let .split(id, axis, old, a, b):
+                guard id == split else {
+                    return .split(id, axis: axis, ratio: old, a: inserting(a), b: inserting(b))
+                }
+                let wrapped = SplitNode.split(newSplit, axis: axis, ratio: 0.5, a: a, b: .leaf(newPane))
+                return .split(id, axis: axis, ratio: ratio, a: wrapped, b: b)
+            }
+        }
+        let after: ScreenLayout
+        switch layout {
+        case let .splits(root): after = .splits(inserting(root))
+        case let .columns(columns):
+            var changed = columns
+            var found = false
+            for index in changed.indices {
+                if changed[index].hasRows {
+                    for row in changed[index].rows.indices where changed[index].rows[row].root.node(for: split) != nil {
+                        changed[index].rows[row].root = inserting(changed[index].rows[row].root)
+                        found = true
+                    }
+                } else if changed[index].root.node(for: split) != nil {
+                    changed[index].root = inserting(changed[index].root)
+                    found = true
+                }
+            }
+            guard found else { return nil }
+            after = .columns(changed)
+        }
+        let computed = ScreenGeometry.compute(after, viewport: bounds.size, style: context.style,
+                                              scale: window?.backingScaleFactor ?? 2)
+        guard let cell = computed.panes[newPane] else { return nil }
+        return PaneChromeGeometry.contentRect(forCell: cell, style: context.style).size
     }
 
     /// The screen's geometry after a split of `pane` at `zone` (the edge preview), or nil when no preview shows: once
