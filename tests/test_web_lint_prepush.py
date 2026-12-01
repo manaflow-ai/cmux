@@ -198,6 +198,7 @@ class WebLintPrePushTests(unittest.TestCase):
             INSTALLER,
             "scripts/web_lint_prepush.py",
             "scripts/ci/fast_gate_webviews_checks.py",
+            "scripts/ci/ci_scratch.py",
             "scripts/cmux-next/prepush-gate.py",
             "scripts/cmux-next/push_range.py",
             "scripts/cmux-next/git_batch.py",
