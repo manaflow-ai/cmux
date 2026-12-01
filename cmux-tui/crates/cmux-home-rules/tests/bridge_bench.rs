@@ -155,6 +155,11 @@ fn stress_bench_bridge_bytes_and_time_per_call() {
             })
             .collect();
         let bytes_in: usize = requests.iter().map(Vec::len).sum();
+        // The same snapshot as one `mapping.summaries` call (RFD 0226 slice 8).
+        let heads: Vec<Value> =
+            requests.iter().map(|r| parsed(r)["summary"].clone()).collect();
+        let batch_request =
+            serde_json::to_vec(&json!({"summaries": heads, "chiefName": "Chief"})).unwrap();
         // A conversation's first page.
         let messages = 1_000 * scale;
         let page_request = serde_json::to_vec(&page(&mut rng, messages)).unwrap();
@@ -164,6 +169,11 @@ fn stress_bench_bridge_bytes_and_time_per_call() {
             for _ in 0..5 {
                 bytes_out = snapshot
                     .time(|| requests.iter().map(|r| run(path, "mapping.summary", r).len()).sum());
+            }
+            let mut batch = Samples::default();
+            let mut batch_out = 0;
+            for _ in 0..5 {
+                batch_out = batch.time(|| run(path, "mapping.summaries", &batch_request).len());
             }
             let mut open = Samples::default();
             let mut page_out = 0;
@@ -179,6 +189,9 @@ fn stress_bench_bridge_bytes_and_time_per_call() {
                         "bytes_per_call": (bytes_in + bytes_out) / conversations as usize,
                         "wall": snapshot.summary(),
                         "us_per_call": snapshot.pct(0.5) * 1e3 / conversations as f64},
+                    "batch": {"op": "mapping.summaries", "calls": 1, "conversations": conversations,
+                        "bytes_in": batch_request.len(), "bytes_out": batch_out,
+                        "wall": batch.summary()},
                     "page": {"op": "mapping.conversationPage", "messages": messages,
                         "bytes_in": page_request.len(), "bytes_out": page_out,
                         "wall": open.summary(),
@@ -217,12 +230,50 @@ fn the_bytes_path_answers_what_the_value_path_answers() {
     }
 }
 
+/// Model check: `mapping.summaries` answers, in order, what `mapping.summary` answers for each
+/// head, on both paths; an empty list answers an empty list.
+#[test]
+fn summaries_answers_what_summary_answers_per_head() {
+    let mut rng = Rng(11);
+    for n in [0u64, 1, 2, 9, 64] {
+        let heads: Vec<Value> = (0..n).map(|i| summary(&mut rng, i)).collect();
+        for chief in [None, Some("Ada")] {
+            let mut request = json!({"summaries": heads});
+            let mut one = json!({});
+            if let Some(chief) = chief {
+                request["chiefName"] = json!(chief);
+                one["chiefName"] = json!(chief);
+            }
+            let bytes = serde_json::to_vec(&request).unwrap();
+            let want: Vec<Value> = heads
+                .iter()
+                .map(|head| {
+                    one["summary"] = head.clone();
+                    let reply = call_json("mapping.summary", &serde_json::to_vec(&one).unwrap());
+                    parsed(&reply.unwrap())["summary"].clone()
+                })
+                .collect();
+            let fast = parsed(&call_json("mapping.summaries", &bytes).unwrap());
+            assert_eq!(fast, json!({"summaries": want}), "bytes path, {n} heads, {chief:?}");
+            let slow = parsed(&through_value("mapping.summaries", &bytes).unwrap());
+            assert_eq!(slow, fast, "value path, {n} heads, {chief:?}");
+        }
+    }
+    assert!(call_json("mapping.summaries", b"{\"summaries\": 3}").is_err());
+}
+
 /// Requests the `Value` path refused, the bytes path refuses too; ops off the fast path still answer.
 #[test]
 fn the_bytes_path_refuses_what_the_value_path_refused() {
     for bad in [&b""[..], b"[]", b"[{\"summary\": 1}]", b"null", b"{", b"{\"summary\": 3}", b"\xff"]
     {
-        for op in ["mapping.summary", "mapping.conversationPage", "mapping.historyPage", "ops.list"]
+        for op in [
+            "mapping.summary",
+            "mapping.summaries",
+            "mapping.conversationPage",
+            "mapping.historyPage",
+            "ops.list",
+        ]
         {
             assert_eq!(
                 through_value(op, bad).is_some(),
