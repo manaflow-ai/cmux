@@ -172,8 +172,8 @@
 				CE7A0000000000000000001B /* Bundle CLI resources */,
 				CE7A0000000000000000001C /* Build Diff Sidecar */,
 				CE7A00000000000000000016 /* Bundle cmux-tui */,
-				CE7A00000000000000000020 /* Bundle acpmux */,
 				CE7A00000000000000000032 /* Bundle optchat-chief */,
+				CE7A0000000000000000004B /* Bundle engine */,
 				CE7A00000000000000000044 /* Bundle cmux-mobile-host */,
 				CE7A00000000000000000045 /* Bundle Screen Sharing helper */,
 				CE7A00000000000000000046 /* Bundle Share extension */,
@@ -449,32 +449,6 @@
 			shellPath = /bin/sh;
 			shellScript = "exec \"${SRCROOT}/scripts/cmux-next/bundle-cmux-tui.sh\"\n";
 		};
-		CE7A00000000000000000020 /* Bundle acpmux */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-
-			inputPaths = (
-				"$(SRCROOT)/scripts/cmux-next/bundle-acpmux.sh",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/cmux",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/cmux-tui.version",
-				"$(CMUX_NEXT_ACPMUX_BIN)",
-				"$(CMUX_NEXT_ACPMUX_BIN).ref",
-			);
-			name = "Bundle acpmux";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/acpmux",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/acpmux.version",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "exec \"${SRCROOT}/scripts/cmux-next/bundle-acpmux.sh\"\n";
-		};
 		CE7A00000000000000000032 /* Bundle optchat-chief */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -531,6 +505,32 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "exec \"${SRCROOT}/scripts/cmux-next/bundle-optchat-chief.sh\"\n";
+		};
+		CE7A0000000000000000004B /* Bundle engine */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/cmux-next/bundle-engine.sh",
+				"$(CMUX_NEXT_ENGINE_BUNDLE_DIR)",
+				"$(CMUX_NEXT_ENGINE_CACHE)",
+				"$(CMUX_NEXT_REQUIRE_ENGINE)",
+				"$(ARCHS)",
+				"$(CONFIGURATION)",
+			);
+			name = "Bundle engine";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/engine",
+				"$(TARGET_TEMP_DIR)/bundle-engine.stamp",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec \"${SRCROOT}/scripts/cmux-next/bundle-engine.sh\"\n";
 		};
 		CE7A00000000000000000044 /* Bundle cmux-mobile-host */ = {
 			isa = PBXShellScriptBuildPhase;

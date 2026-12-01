@@ -729,6 +729,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextDesignTokens",
                 "CmuxNextDictation",
+                "CmuxNextEngine",
                 "CmuxNextErrorJournal",
                 "CmuxNextHibernation",
                 "CmuxNextIcons",
@@ -2208,6 +2209,13 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         // Cloud machines: auth, REST client, tunnel and link processes. The
         // App turns each connected machine's link socket into a DaemonService.
+        // The cmux engine sidecar: locate the bundled engine, spawn and supervise it, own its token and
+        // the page bridge (`cmuxEngine`) that carries the agent pane's socket and HTTP calls. No UI.
+        .target(
+            name: "CmuxNextEngine",
+            dependencies: ["CmuxNextCompat"],
+            swiftSettings: daemonSwiftSettings
+        ),
         .target(
             name: "CmuxNextAccount",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Step 0 and 1 of scripts/sign-cmux-bundle.sh: stamp the cmux server launchd
 # plists from the FINAL bundle id, then Developer ID sign every Mach-O helper
-# under Contents/Resources/bin and Contents/Resources/libexec.
+# under Contents/Resources/bin and Contents/Resources/libexec, and every Mach-O
+# of the cmux engine under Contents/Resources/engine (its node and native addons).
 #
 #   scripts/sign-cmux-bundle-helpers.sh <app-path> <helper-entitlements> <signing-identity>
 #
 # Helpers get minimal hardened-runtime entitlements (no application-identifier).
 # libexec/cmux-server-helper is a root LaunchDaemon and gets none, with the
-# identifier cmux-server-helper. Symlinks (bin/cmux-tui, bin/acpmux -> cmux)
+# identifier cmux-server-helper. Symlinks (bin/cmux-tui -> cmux)
 # and scripts are left to the bundle seal: a codesigned script stores its
 # signature in an extended attribute, which Sparkle's BinaryDelta refuses to
 # diff. Plists under Contents/Library carry no signature of their own; the app
@@ -42,7 +43,7 @@ COMMON=(--force --options runtime "${TS_FLAG[@]}" --sign "$IDENTITY")
 # 1. CLI and private helpers
 for helper_dir in bin libexec; do
   for helper in "$APP_PATH/Contents/Resources/$helper_dir"/*; do
-    # bin/cmux-tui and bin/acpmux are relative symlinks to bin/cmux, which is
+    # bin/cmux-tui is a relative symlink to bin/cmux, which is
     # signed as itself; the bundle seal records the links.
     if [[ -L "$helper" ]]; then
       echo "==> leaving symlink $(basename "$helper") -> $(readlink "$helper") to the bundle seal"
@@ -63,3 +64,15 @@ for helper_dir in bin libexec; do
     "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$HELPER_ENTITLEMENTS" "$helper"
   done
 done
+
+# 2. The cmux engine (scripts/cmux-next/bundle-engine.sh): node and every native
+# addon or dylib under Resources/engine, deepest first, with the helper
+# entitlements (node's JIT needs allow-jit and allow-unsigned-executable-memory).
+engine_dir="$APP_PATH/Contents/Resources/engine"
+if [[ -d "$engine_dir" ]]; then
+  while IFS= read -r -d '' file; do
+    "$FILE_TOOL" -b "$file" | grep -q 'Mach-O' || continue
+    echo "==> signing engine ${file#"$engine_dir/"}"
+    "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$HELPER_ENTITLEMENTS" "$file"
+  done < <(find "$engine_dir" -depth -type f -print0)
+fi

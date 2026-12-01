@@ -96,7 +96,7 @@ on_exit() {
 }
 trap on_exit EXIT
 rm -f "$stamp"
-aliases=(cmux-tui acpmux)
+aliases=(cmux-tui)
 
 # Names other than the real file point at it, relative so the bundle stays
 # relocatable and codesign treats them as links, not second copies.

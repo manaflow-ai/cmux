@@ -161,7 +161,7 @@ for kind in ("addressbook", "calendars", "location", "photos-library"):
 if any("networkextension" in key for key in app) or any("application-identifier" in key for key in helper):
     sys.exit("error: NetworkExtension in the app, or application-identifier in the helper entitlements")
 PY
-for alias in cmux-tui acpmux; do   # sign-cmux-bundle.sh:204-211
+for alias in cmux-tui; do   # sign-cmux-bundle.sh:204-211
   link="$APP_PATH/Contents/Resources/bin/$alias"
   if [[ -e "$link" || -L "$link" ]] && [[ "$(readlink "$link" || true)" != cmux ]]; then
     echo "error: bin/$alias is not a symlink to cmux" >&2; exit 1
@@ -218,6 +218,11 @@ for helper in "$APP_PATH/Contents/Resources/"{bin,libexec}/*; do
   else
     ent["$rel"]="$HELPER_ENTITLEMENTS"
   fi
+done
+# The cmux engine (scripts/cmux-next/bundle-engine.sh): node and every native
+# addon or dylib under Resources/engine get the helper entitlements.
+for rel in "${machos[@]}"; do
+  [[ "$rel" == Contents/Resources/engine/* ]] && ent["$rel"]="$HELPER_ENTITLEMENTS"
 done
 
 # The cmux-tui SSH payloads (scripts/sign-cmux-tui-ssh-payloads.sh): signed
