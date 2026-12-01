@@ -250,8 +250,14 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
     // The daemon outranks the work it supervises (`daemon_priority.rs`): its nice before any
     // runtime thread starts (they inherit it), and each runtime thread's QoS on macOS.
     if daemon {
+        crate::control_plane::mark_daemon_process();
         crate::daemon_priority::raise();
-        builder.on_thread_start(crate::daemon_priority::thread_start);
+        // Each main-runtime thread also steps below the socket's control plane
+        // (`control_plane.rs`), which serves accept, hello and requests at the daemon's rank.
+        builder.on_thread_start(|| {
+            crate::daemon_priority::thread_start();
+            crate::control_plane::batch_thread_start();
+        });
         // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
         // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
         builder.on_thread_park(crate::daemon::runtime_stall::parked);

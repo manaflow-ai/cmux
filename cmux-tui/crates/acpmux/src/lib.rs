@@ -115,6 +115,7 @@ pub mod conn_origin;
 #[cfg(feature = "hub-carrier")]
 pub mod consent_grant_service;
 pub mod context_inventory;
+pub mod control_plane;
 pub mod cpu_class;
 pub mod customize_run;
 pub mod cwd_pin;
