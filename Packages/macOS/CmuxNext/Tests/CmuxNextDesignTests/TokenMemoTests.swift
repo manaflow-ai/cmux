@@ -27,13 +27,46 @@ import Testing
         #expect(computes == 1)
 
         input.value = 2
-        // Before the main queue turns: fresh, not kept.
+        // Before the main queue turns: computed fresh once, kept for this turn.
+        #expect(read() == 20 && read() == 20)
+        #expect(computes == 2)
+
+        // The turn ends with one tracked recompute; then it is kept.
+        await mainTurn()
+        #expect(computes == 3)
         #expect(read() == 20 && read() == 20)
         #expect(computes == 3)
 
+        // Still tracked after the settle: the next change is seen.
+        input.value = 3
         await mainTurn()
-        #expect(read() == 20 && read() == 20)
-        #expect(computes == 4)
+        #expect(read() == 30)
+    }
+
+    /// A read inside the change's `willSet` sees the old value; the turn's end corrects it and tells the memo's readers.
+    @Test func aReadBeforeTheChangeLandsIsCorrectedAtTheTurnsEnd() async {
+        nonisolated(unsafe) let input = Input()
+        let memo = TokenMemo<Int>()
+        let read = { memo.value { input.value } }
+        #expect(read() == 1)
+        await mainTurn()
+        let inWillSet = Fired()
+        withObservationTracking { _ = input.value } onChange: {
+            MainActor.assumeIsolated { inWillSet.count = memo.value { input.value } }
+        }
+        let fired = Fired()
+        _ = withObservationTracking { read() } onChange: { fired.count += 1 }
+        input.value = 7
+        #expect(inWillSet.count == 1)
+        #expect(fired.count == 1)
+        await mainTurn()
+        #expect(read() == 7)
+        let refired = Fired()
+        _ = withObservationTracking { read() } onChange: { refired.count += 1 }
+        input.value = 8
+        #expect(refired.count == 1)
+        await mainTurn()
+        #expect(read() == 8)
     }
 
     @Test func aCallerThatReadAKeptValueHearsTheChange() async {
