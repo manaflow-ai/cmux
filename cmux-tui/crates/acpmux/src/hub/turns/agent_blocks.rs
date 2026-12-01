@@ -33,3 +33,7 @@ pub(in crate::hub) async fn agent_blocks(
     let _ = hub;
     acp_prompt_blocks(session, if web() { blocks } else { &copied })
 }
+
+#[cfg(test)]
+#[path = "inline_fit_tests.rs"]
+mod inline_fit_tests;

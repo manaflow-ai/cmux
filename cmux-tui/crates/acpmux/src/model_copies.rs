@@ -108,6 +108,21 @@ pub async fn fit_inline(family: Option<&str>, blocks: &[Value]) -> Vec<Value> {
         .unwrap_or(fallback)
 }
 
+/// The params a request forwarded to `peer` carries: `params` (`{}` for none), with a prompt's
+/// images fitted when the peer is on an older build. Such a peer writes a prompt's images to its
+/// agent as they come, and the composer's full-size picture would pass the model's limits; its
+/// agent family is not known here, so Claude's limits, the strictest, apply ([`FEATURE`]).
+pub async fn peer_params(peer: &crate::peer::Peer, m: &str, params: &Value) -> Value {
+    let mut p = if params.is_null() { json!({}) } else { params.clone() };
+    if m == crate::rpc::method::SESSION_PROMPT
+        && !peer.lists(FEATURE)
+        && let Some(blocks) = p.get_mut("prompt").and_then(Value::as_array_mut)
+    {
+        *blocks = fit_inline(None, blocks).await;
+    }
+    p
+}
+
 /// [`fit_inline`], blocking.
 pub fn fit_inline_blocking(limits: Limits, mut blocks: Vec<Value>) -> Vec<Value> {
     for block in &mut blocks {

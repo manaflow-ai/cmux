@@ -742,17 +742,7 @@ async fn forward_inner(
         if m == method::MUX_INFO && row_will_do(params) && peer.rows_current() && !row.is_null() {
             return Ok(Some(from_row(&row, &peer.name)));
         }
-        let mut p = if params.is_null() { json!({}) } else { params.clone() };
-        // A peer on an older build writes a prompt's images to its agent as they come: the
-        // composer's full-size picture would pass the model's limits. Fitted here for it
-        // (`model_copies::FEATURE`), as that peer's agent family is not known here: Claude's
-        // limits, the strictest.
-        if m == method::SESSION_PROMPT
-            && !peer.lists(crate::model_copies::FEATURE)
-            && let Some(blocks) = p.get_mut("prompt").and_then(Value::as_array_mut)
-        {
-            *blocks = crate::model_copies::fit_inline(None, blocks).await;
-        }
+        let mut p = crate::model_copies::peer_params(&peer, m, params).await;
         // A fork's top-level `name` beside its chat's id is the child's name, not a selector: it
         // goes as `_meta.acpmux.name`, which the peer reads first (cmux#50023).
         if matches!(m, method::SESSION_FORK | method::ACP_SESSION_FORK) {

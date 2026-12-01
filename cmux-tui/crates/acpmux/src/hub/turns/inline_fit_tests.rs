@@ -52,7 +52,7 @@ async fn a_pasted_checkerboard_reaches_the_agent_at_half_its_light() {
         json!({"type": "image", "mimeType": "image/png", "name": "checker.png",
                "data": checkerboard(3136)}),
     ];
-    let written = super::turns::agent_blocks(&hub, &session, &blocks).await.unwrap();
+    let written = super::agent_blocks(&hub, &session, &blocks).await.unwrap();
     let image = written.iter().find(|b| b["type"] == "image").expect("the image reaches the agent");
     let (w, h, px) = decode(image["data"].as_str().unwrap());
     assert_eq!((w, h), (1568, 1568), "the agent gets it at the model's edge");

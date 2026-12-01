@@ -1693,7 +1693,3 @@ mod first_acceptance_tests;
 #[cfg(test)]
 #[path = "set_mode_unchanged_tests.rs"]
 mod set_mode_unchanged_tests;
-
-#[cfg(test)]
-#[path = "turns_inline_fit_tests.rs"]
-mod turns_inline_fit_tests;
