@@ -167,7 +167,9 @@ def run_policy(event, ref, message, dispatch_daemon_tests="", extra=None):
         output = os.path.join(tmp, "github-output")
         open(output, "w").close()
         env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": output,
-               "EVENT_NAME": event, "REF": ref, "DISPATCH_DAEMON_TESTS": dispatch_daemon_tests})
+               "EVENT_NAME": event, "REF": ref, "DISPATCH_DAEMON_TESTS": dispatch_daemon_tests,
+               # The step reads the push's head message from github.event.head_commit.message.
+               "HEAD_MESSAGE": message})
         head = subprocess.run(["git", "-C", tmp, "rev-parse", "HEAD"], check=True, capture_output=True,
                               text=True).stdout.strip()
         for name, value in (extra or {}).items():

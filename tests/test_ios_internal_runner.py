@@ -274,7 +274,9 @@ class ArchiveSource(unittest.TestCase):
             media = "cmux-next-ios/verify/nested/recording.mp4"
             build_dirs = ("Packages", "vendor/stack-auth-swift-sdk-prerelease", "AppIcon.icon", "cmux-tui",
                           "schemas", "backend/catalog", "backend/packages", "plans/cmux-next", "skills", "mux", "samples")
-            build_inputs = [f"{directory}/input" for directory in build_dirs]
+            # #43444's device-glyph generator and its kinds file: the build's source step names them as files.
+            build_inputs = [f"{directory}/input" for directory in build_dirs] + [
+                "scripts/cmux-next/gen-device-glyph-swift.py", "webviews/src/ui/deviceGlyphKinds.json"]
             for name in [input_file, catalog, media, "web/unrelated.bin", ".gitmodules", *build_inputs]:
                 path = seed / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -288,9 +290,9 @@ class ArchiveSource(unittest.TestCase):
             output = root / "output"
             env = dict(os.environ, ARCHIVE_PATHS=patterns, SHA=sha, RUNNER_TEMP=tmp,
                        GITHUB_OUTPUT=str(output), GLAEDA_GIT_MIRROR_DIR=tmp, REPO_URL="https://invalid.example/cmux")
-            def warm():
+            def warm(check=True):
                 output.write_text("")
-                subprocess.run(["bash", "-c", kept], cwd=root, env=env, check=True)
+                subprocess.run(["bash", "-c", kept], cwd=root, env=env, check=check, capture_output=not check)
                 return output.read_text().strip()
             self.assertEqual(warm(), "")
             marker.touch()
@@ -298,7 +300,10 @@ class ArchiveSource(unittest.TestCase):
             self.assertEqual(warm(), "")
             (mirror / "glaeda-repair-pending").unlink()
             env["SHA"] = "1" * 40
-            self.assertEqual(warm(), "")
+            # #69216: a commit the mirror lacks comes from GitHub; when GitHub is out of reach the step fails, and
+            # continue-on-error leaves the directory unset, so the cold checkout runs.
+            self.assertIs(steps["Checkout from the verified fleet mirror"].get("continue-on-error"), True)
+            self.assertEqual(warm(check=False), "")
             env["SHA"] = sha
             for mode in ("full", "sparse", "mirror"):
                 start = time.monotonic()

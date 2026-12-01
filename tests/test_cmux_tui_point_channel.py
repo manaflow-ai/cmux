@@ -151,6 +151,8 @@ def run(current=None, race=None, channel="feat-cmux-next", **env):
             os.makedirs(d)
         script = os.path.join(ci, "cmux-tui-point-channel.sh")
         shutil.copy(SCRIPT, script)
+        # The git fallback runs its fetch under the sibling timeout.sh.
+        shutil.copy(os.path.join(os.path.dirname(SCRIPT), "timeout.sh"), os.path.join(ci, "timeout.sh"))
         for path, text in ((os.path.join(bin_dir, "curl"), FAKE_CURL), (os.path.join(ci, "upload-r2-object.py"), FAKE_UPLOAD)):
             with open(path, "w") as handle:
                 handle.write(text)
