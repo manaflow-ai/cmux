@@ -20,18 +20,49 @@ use crate::remote_relay_state::{
 
 use super::super::{ClientTransport, Mux, disconnect_client};
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxRevocationExt {
     /// The control plane confirmed `install` (the 5-minute recheck or a new
     /// stream's check). A poisoned revocation lock records nothing.
-    pub fn record_remote_check(&self, install: &str) -> Result<(), RelayStateError> {
+    fn record_remote_check(&self, install: &str) -> Result<(), RelayStateError>;
+    /// Record the issue time supplied by an authenticated link token verifier.
+    /// An invalid time, revoked install or poisoned state records nothing.
+    fn record_remote_check_at(
+        &self,
+        install: &str,
+        issued_at_ms: u64,
+    ) -> Result<bool, RelayStateError>;
+    /// Revoke `install` in one step: mark it revoked, delete its pairing
+    /// record and close every stream it has open. On a poisoned relay lock
+    /// it closes every remote stream and still deletes the pairing record
+    /// when it can.
+    fn revoke_remote_install(self: &Arc<Self>, install: &str) -> Result<(), RelayStateError>;
+    /// Apply the offline limits now: close the streams of every install whose
+    /// last good check is older than 72 hours (or that is revoked). Returns
+    /// the installs it closed. An unreachable cloud records nothing, so it
+    /// closes nothing before the limit. On a poisoned relay lock it closes
+    /// every remote stream and returns the error.
+    fn enforce_remote_limits(self: &Arc<Self>) -> Result<Vec<String>, RelayStateError>;
+    /// Replace the revocation clock (the recheck driver and tests). A
+    /// poisoned revocation lock keeps the old clock.
+    fn set_remote_revocation_clock(
+        &self,
+        clock: Arc<dyn RevocationClock>,
+    ) -> Result<(), RelayStateError>;
+    fn close_remote_clients(self: &Arc<Self>, clients: Vec<u64>);
+    /// Close every remote stream: each client the registry lists as remote
+    /// and each client with a peer record.
+    fn close_every_remote_client(self: &Arc<Self>);
+}
+
+impl MuxRevocationExt for Mux {
+    fn record_remote_check(&self, install: &str) -> Result<(), RelayStateError> {
         lock_checked(&self.remote_relay().revocation, RelayLock::Revocation)?
             .record_good_check(install);
         Ok(())
     }
 
-    /// Record the issue time supplied by an authenticated link token verifier.
-    /// An invalid time, revoked install or poisoned state records nothing.
-    pub fn record_remote_check_at(
+    fn record_remote_check_at(
         &self,
         install: &str,
         issued_at_ms: u64,
@@ -40,11 +71,7 @@ impl Mux {
             .record_good_check_at(install, issued_at_ms))
     }
 
-    /// Revoke `install` in one step: mark it revoked, delete its pairing
-    /// record and close every stream it has open. On a poisoned relay lock
-    /// it closes every remote stream and still deletes the pairing record
-    /// when it can.
-    pub fn revoke_remote_install(self: &Arc<Self>, install: &str) -> Result<(), RelayStateError> {
+    fn revoke_remote_install(self: &Arc<Self>, install: &str) -> Result<(), RelayStateError> {
         // Mark revoked and collect the streams under the revocation lock
         // (then peers), so no new stream of the install can slip between.
         let marked = lock_checked(&self.remote_relay().revocation, RelayLock::Revocation).and_then(
@@ -68,12 +95,7 @@ impl Mux {
         pairing.map(|_| ())
     }
 
-    /// Apply the offline limits now: close the streams of every install whose
-    /// last good check is older than 72 hours (or that is revoked). Returns
-    /// the installs it closed. An unreachable cloud records nothing, so it
-    /// closes nothing before the limit. On a poisoned relay lock it closes
-    /// every remote stream and returns the error.
-    pub fn enforce_remote_limits(self: &Arc<Self>) -> Result<Vec<String>, RelayStateError> {
+    fn enforce_remote_limits(self: &Arc<Self>) -> Result<Vec<String>, RelayStateError> {
         let collected = (|| {
             let revocation = lock_checked(&self.remote_relay().revocation, RelayLock::Revocation)?;
             let peers = self.remote_relay().peers_checked()?;
@@ -103,9 +125,7 @@ impl Mux {
         }
     }
 
-    /// Replace the revocation clock (the recheck driver and tests). A
-    /// poisoned revocation lock keeps the old clock.
-    pub fn set_remote_revocation_clock(
+    fn set_remote_revocation_clock(
         &self,
         clock: Arc<dyn RevocationClock>,
     ) -> Result<(), RelayStateError> {
@@ -119,8 +139,6 @@ impl Mux {
         }
     }
 
-    /// Close every remote stream: each client the registry lists as remote
-    /// and each client with a peer record.
     fn close_every_remote_client(self: &Arc<Self>) {
         let mut clients: Vec<u64> = {
             // Safety: this list only closes streams; a stale id closes

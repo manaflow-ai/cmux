@@ -206,8 +206,8 @@ pub struct SessionMeta {
     pub cold_batch_due: Option<u64>,
     /// Latest Claude /context (`claude_stdio::context_breakdown`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_breakdown: Option<Value>,
-    /// Cmux additions from creation.
+    pub context_breakdown: Option<SharedValue>,
+    /// Cmux-owned additions captured when this chat was created. Older chats have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmux_context: Option<Vec<crate::context_inventory::ContextPart>>,
     /// Preset override fixed at creation.

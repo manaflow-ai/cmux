@@ -407,7 +407,11 @@ pub mod method {
     pub const MUX_PROJECT_NEW: &str = "_acpmux/project_new";
     /// Auto placement for a new chat (`server/place.rs`, `cmux_host_budget::place::decide`).
     pub const MUX_PLACE_CHAT: &str = "_acpmux/place_chat";
-    /// Reconnect an MCP server (`hub/tools.rs`).
+    /// Merge-back of a fork's work into its parent's checkout (`server/fork_merge.rs`, RFD 0168
+    /// row 7): `{op: base|pack|apply, sessionId, ...}`.
+    pub const MUX_FORK_MERGE: &str = "_acpmux/fork_merge";
+    /// Reconnect one of a Claude Code chat's MCP servers (`hub/tools.rs`):
+    /// `{sessionId, server}`.
     pub const MUX_MCP_RECONNECT: &str = "_acpmux/mcp/reconnect";
     pub const SESSION_UPDATE: &str = "session/update";
     pub const SESSION_REQUEST_PERMISSION: &str = "session/request_permission";

@@ -830,7 +830,7 @@ impl Hub {
         // On shutdown the next daemon continues (`restart_resume.rs`); Quit: nothing.
         let cut = cut.filter(|_| !self.shutting_down());
         // Read before the mark's lock: the chat's meta is never taken under it.
-        let cause = cut.as_ref().and_then(|c| super::goal_watch::cut_cause(session, c.error));
+        let (cause, once) = super::goal_watch::cut_plan(session, cut.as_ref().map(|c| c.error));
         let compaction = Self::take_compaction(session, turn_id);
         let mut pending = session.auto_resume.lock();
         let ending = match pending.as_ref() {
@@ -903,7 +903,7 @@ impl Hub {
         // Off the turn's path: the turn lock is still held here.
         tokio::spawn(async move {
             let configured = hub.config.read().await.auto_resume_delays_ms.clone();
-            let delays = effective_delays(configured);
+            let delays = super::goal_watch::once_capped(once, effective_delays(configured));
             // A chat past its context window goes on only once compacted, and at once.
             let context = reason == RetryReason::Context;
             if context && !hub.can_compact(&session).await {

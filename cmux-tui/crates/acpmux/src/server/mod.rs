@@ -96,12 +96,16 @@ mod fanout_encode_tests;
 mod fanout_row_tests;
 // Fan-out wakeups and cost at 4/16/64 conns.
 #[cfg(test)]
+#[path = "ephemeral_restart_tests.rs"]
+mod ephemeral_restart_tests;
+#[cfg(test)]
 #[path = "fanout_interest_tests.rs"]
 mod fanout_interest_tests;
 mod felt;
 mod fill;
 mod fix_from_link;
 mod follow;
+mod fork_merge;
 mod fork_through;
 mod forum;
 mod github_lane;
@@ -221,6 +225,7 @@ mod requests;
 mod review_queue;
 mod routes;
 mod run_elsewhere;
+pub(crate) mod script_fanout;
 mod secrets;
 mod send_check;
 mod send_hop;

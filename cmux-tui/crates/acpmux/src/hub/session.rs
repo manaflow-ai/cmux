@@ -2,7 +2,11 @@
 
 use super::*;
 
-/// Steers `Session::steer_now` hurries.
+#[path = "meta_cell.rs"]
+mod meta_cell;
+pub(super) use meta_cell::MetaCell;
+
+/// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
 #[derive(Default)]
 pub(super) struct SteerNow {
     /// Sent, unanswered (read at step end); author (`author.rs`), `None` = owner.
@@ -53,7 +57,7 @@ impl Drop for PreparationWait<'_> {
 
 pub struct Session {
     pub id: String,
-    pub(super) meta: StdMutex<SessionMeta>,
+    pub(super) meta: MetaCell,
     pub(super) child: Mutex<Option<Arc<ChildAgent>>>,
     /// So concurrent starts spawn one agent.
     pub(super) spawn_lock: Arc<Mutex<()>>,
@@ -69,7 +73,10 @@ pub struct Session {
     pub(super) append_lock: crate::worker_lock::Mutex<()>,
     /// Per-chat time/tokens, lazily seeded.
     pub(super) time_breakdown: StdMutex<super::time_breakdown::State>,
-    /// Sole metadata writer, in version order (fuzz g2).
+    /// The running turn's timing, for its `turn_result`'s receipt (`history_timing.rs`).
+    pub(super) turn_clock: StdMutex<super::history_timing::TurnClock>,
+    /// The one writer of its metadata (`meta_save.rs`): versioned changes, committed to
+    /// `session.json` in version order (fuzz row g finding g2).
     pub(super) meta_writer: super::meta_save::MetaWriter,
     /// Lazy from journal; message accept/recovery only. Key: id + target for sender copies.
     pub(super) message_ids: StdMutex<Option<std::collections::HashSet<String>>>,
@@ -668,7 +675,12 @@ impl Session {
     pub fn meta(&self) -> SessionMeta {
         self.meta.lock().unwrap().clone()
     }
-    /// For outside tests that can't see `pub(super)`; tells no row change.
+    /// Its metadata as it is now, shared instead of copied (`meta_cell.rs`): what a row reads.
+    pub(crate) fn meta_shared(&self) -> Arc<SessionMeta> {
+        self.meta.shared()
+    }
+    /// Edits the metadata in place, as a test outside the crate sets up a saved state (an
+    /// integration test sees no `pub(super)` field). No row change is told.
     #[doc(hidden)]
     pub fn edit_meta_for_test(&self, edit: impl FnOnce(&mut SessionMeta)) {
         edit(&mut self.meta.lock().unwrap_or_else(|e| e.into_inner()));
