@@ -5,7 +5,7 @@
 //! `cargo test -p acpmux --release changed_row_bench -- --ignored --nocapture`; with
 //! `CHANGED_ROW_HOGS=8`, eight spinning threads run alongside (the duress number).
 
-use super::*;
+use crate::hub::*;
 use crate::peer::{Peer, PeerNotice};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;

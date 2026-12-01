@@ -71,10 +71,6 @@ pub(crate) mod cancel;
 mod capacity_retry;
 /// A chat waiting for capacity: the one calm state every client draws.
 pub(crate) mod capacity_wait;
-#[cfg(test)]
-mod changed_row_bench;
-#[cfg(test)]
-mod accept_cost_bench;
 // A turn ends when its agent ends it; the steers it runs on with are the next turn's.
 mod carried_turn;
 mod catalog_reload;

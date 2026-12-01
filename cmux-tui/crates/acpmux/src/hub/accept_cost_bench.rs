@@ -4,8 +4,8 @@
 //! notice averaged ~284 ms each after a daemon restart.
 //! `cargo test -p acpmux --release accept_cost_bench -- --ignored --nocapture`.
 
-use super::*;
 use crate::config::{Config, StoreMode};
+use crate::hub::*;
 use std::time::Instant;
 
 fn chat(root: &std::path::Path, records: usize) -> Config {
@@ -48,7 +48,14 @@ fn first_accept_ms(records: usize, warm_index: bool) -> (f64, f64) {
         let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
         let s = hub.resolve("c1").unwrap();
         let _ = hub.append_message_event_scoped(
-            &s, json!({}), "w".into(), "warm".into(), 1, Some("t"), Some("p"));
+            &s,
+            json!({}),
+            "w".into(),
+            "warm".into(),
+            1,
+            Some("t"),
+            Some("p"),
+        );
         hub.seal();
     }
     let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
