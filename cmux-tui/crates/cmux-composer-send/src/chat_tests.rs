@@ -6,13 +6,7 @@ fn ms(n: u64) -> Duration {
 }
 
 fn done(id: &str, outcome: PromptOutcome, text: &str) -> PromptDone {
-    PromptDone {
-        id: id.into(),
-        outcome,
-        text: text.into(),
-        attachments: vec![],
-        cancel_uploads: vec![],
-    }
+    PromptDone::for_test(id, outcome, text)
 }
 
 /// The old fixed hold, which the older tests' times are written for.
