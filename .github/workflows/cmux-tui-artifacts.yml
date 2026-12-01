@@ -673,6 +673,9 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           # Set (a sha or 'unknown') only when this push is its coalescing window's one build.
           COALESCE_BASE: ${{ needs.coalesce.outputs.base }}
+          # The window's one build skips when a feat-cmux-next dispatch (nightly-next backfill) started within this
+          # many minutes and has not failed: 3 of 7 window builds rebuilt it 3-27 min later (2026-11-30). '0': off.
+          CMUX_TUI_WINDOW_DISPATCH_GAP_MIN: ${{ vars.CMUX_TUI_WINDOW_DISPATCH_GAP_MIN || '40' }}
         # --trunk-tip-only: a feat-cmux-next push that is no longer the tip skips its builds on its first attempt;
         # the newer push builds the tip, and cmux-tui-tree-request.yml's re-run builds this commit on demand.
         # Not a coalescing window's one build (--coalesce-base): the window's later pushes build nothing.
