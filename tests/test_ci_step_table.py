@@ -2499,7 +2499,10 @@ class PipelineTest(unittest.TestCase):
 
             def ran(red: str, route: str) -> str:
                 env = dict(os.environ, TOOLING_TESTS_BASE_RED=red, ROUTE=route, TIER="pr")
-                env.pop("PATHS_FILE", None)
+                # The step's other inputs come from the job's env, so a run of this test inside that job (a nightly
+                # gate sets ROUTER_ONLY, a scoped run CI_PR_PIPELINE_LINUX_PR_SCOPE) must not leak them in.
+                for leaked in ("PATHS_FILE", "ROUTER_ONLY", "CI_PR_PIPELINE_LINUX_PR_SCOPE"):
+                    env.pop(leaked, None)
                 return subprocess.run(["bash", "-e", "-c", run["run"]], cwd=tmp, env=env, capture_output=True,
                                       text=True, check=True).stdout
 
