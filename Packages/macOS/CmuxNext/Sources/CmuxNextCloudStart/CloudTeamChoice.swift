@@ -1,6 +1,6 @@
 public import CmuxNextCloud
+import CmuxNextCompat
 import Foundation
-import Observation
 
 /// The team new Cloud machines and chats are made for (the `cloud.activeTeam` setting). Rust decides
 /// (cmux-cloud-config `identity::cloud_team`, op `cloud_identity_cloud_team`): this carries the setting's value
@@ -9,22 +9,16 @@ import Observation
 /// This Mac's mesh routes never ask it (``CloudAuth/machineRoutesToken(identity:)`` stays in the personal team).
 @MainActor
 public final class CloudTeamChoice {
-    private static var held: [ObjectIdentifier: CloudTeamChoice] = [:]
     private weak var auth: CloudAuth?
     /// The setting's value now; the app gives it once its settings exist (``follow(read:write:)``).
     private var setting: (@MainActor () -> String?)?
     /// The last team token, for the install token and team it was minted from.
     private var minted: (own: String, team: String, token: String, expiresAt: Date)?
+    /// Writes the setting on each team switch (``follow(read:write:)``).
+    private var following: Task<Void, Never>?
 
-    private init(auth: CloudAuth) { self.auth = auth }
-
-    static func of(_ auth: CloudAuth) -> CloudTeamChoice {
-        let key = ObjectIdentifier(auth)
-        if let choice = held[key], choice.auth === auth { return choice }
-        let choice = CloudTeamChoice(auth: auth)
-        held[key] = choice
-        return choice
-    }
+    /// The Cloud service owns the one choice of an account.
+    public init(auth: CloudAuth) { self.auth = auth }
 
     /// The team to mint a Cloud token for, given the install token's own team; nil keeps the install token.
     private func team(installTeam: String?) -> String? {
@@ -61,24 +55,17 @@ public final class CloudTeamChoice {
     /// menu, the palette, Settings > Accounts) picks the Cloud team too, so the app has one active team.
     public func follow(read: @escaping @MainActor () -> String?, write: @escaping @MainActor (String) -> Void) {
         setting = read
-        watch(write)
-    }
-
-    /// One observation of the active team's id; each change writes the setting and watches again.
-    private func watch(_ write: @escaping @MainActor (String) -> Void) {
-        withObservationTracking { _ = auth?.activeTeam.id } onChange: { [weak self] in
-            Task { @MainActor in // task-owner: one hop back to the main actor per team switch; nothing waits on it
-                guard let self, let active = self.auth?.activeTeam else { return }
-                if let team = active.id {
-                    write(active.rows.first(where: { $0.id == team })?.kind == .personal ? "personal" : team)
-                }
-                self.watch(write)
+        following?.cancel()
+        following = Task { [weak self] in // task-owner: this choice; one write per team switch, replaced by the next follow
+            for await team in ObservationStream({ [weak self] in self?.switched }).dropFirst() {
+                if let team { write(team) }
             }
         }
     }
-}
 
-extension CloudAuth {
-    /// The team new Cloud machines and chats are made for (`cloud.activeTeam`).
-    public var cloudTeam: CloudTeamChoice { CloudTeamChoice.of(self) }
+    /// What the setting is after a switch to the active team: `personal` for the person's own team, else the team's id.
+    private var switched: String? {
+        guard let active = auth?.activeTeam, let team = active.id else { return nil }
+        return active.rows.first(where: { $0.id == team })?.kind == .personal ? "personal" : team
+    }
 }
