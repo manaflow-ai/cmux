@@ -15,7 +15,9 @@ use std::time::Instant;
 const READS: usize = 2_000;
 
 fn data(rows: usize) -> LaunchRecordData {
+    // struct-literal-ok: an integration test, where no test-only Default reaches; a real record's whole shape
     LaunchRecordData {
+        // struct-literal-ok: as above, a real window record
         windows: vec![WindowRecord {
             id: "front".into(),
             frame: Frame { x: 0., y: 0., width: 1280., height: 800. },
@@ -34,6 +36,7 @@ fn data(rows: usize) -> LaunchRecordData {
             visible_tab_ids: vec!["chat".into()],
         }],
         sidebar_rows: (0..rows)
+            // struct-literal-ok: as above, a real sidebar row
             .map(|i| SidebarRow {
                 id: format!("018f6e21-7b70-7e70-8000-{i:012}"),
                 title: format!("A workspace title of a typical length {i}"),

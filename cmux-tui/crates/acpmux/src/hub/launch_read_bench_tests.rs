@@ -105,7 +105,7 @@ fn store_dir(sessions: usize) -> tempfile::TempDir {
                 dir: "in".into(),
                 kind: if seq == 8 { "turn_result".into() } else { "agent_message_chunk".into() },
                 msg: json!({"text": "a synthetic agent message chunk of a typical length"}),
-                host_seq: None,
+                ..Default::default()
             };
             Store::append(&store, &meta.id, &record).unwrap();
         }

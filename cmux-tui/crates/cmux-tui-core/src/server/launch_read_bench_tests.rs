@@ -10,7 +10,7 @@
 //!
 //! cd cmux-tui && cargo test --release -p cmux-tui-core --lib launch_read_bench -- --ignored --nocapture
 
-use super::tests::captured_writer;
+use super::super::tests::captured_writer;
 use super::*;
 use crate::mux::tests::workspace_close_cost::file_session_for_bench;
 
