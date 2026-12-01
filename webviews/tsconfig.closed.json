@@ -14,6 +14,7 @@
   },
   "include": [
     "src/global.d.ts",
+    "src/chat/transcript/hostGlobals.ts",
     "src/kit/closed",
     "src/kit/presets",
     "src/chat/transcript/session-info/native",
