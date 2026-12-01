@@ -160,6 +160,14 @@ pub const WARM_MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub const UNSYNCED: &str = "projection.unsynced";
 /// How much of the folder this machine holds (module docs).
 pub const SYNC_STATUS: &str = "projection.sync_status";
+#[path = "projection_bulk.rs"]
+mod bulk;
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
+use bulk::bulk_copy_enabled;
+#[cfg(test)]
+use bulk::bulk_copy_line;
+#[cfg(target_os = "linux")]
+use bulk::spawn_bulk_copy;
 #[path = "projection_sync_status.rs"]
 mod sync_status;
 /// How long after the daemon starts the first reaper pass runs (acpmux starts beside it).
@@ -1406,6 +1414,14 @@ fn attach(
     }) {
         attached_in(&state, &at);
         drop(table);
+        // The Mac is back: a bulk copy its absence stopped goes on from where it stopped, instead
+        // of leaving the folder half synced until the next mount.
+        #[cfg(target_os = "linux")]
+        if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref())
+            && projected.overlay.bulk_resume_after_away()
+        {
+            spawn_bulk_copy(projected.overlay.clone(), projected.link.clone(), line.name);
+        }
         let data = json!({"at": at, "attached": true, "read_only": projected.read_only});
         return Ok((projected.clone(), with_pins(data, &projected)));
     }
@@ -1702,20 +1718,7 @@ fn mount(
     // the agent's reads are never behind it. Its report is logged, so a copy that stopped short
     // says why.
     if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref()) {
-        let copying = overlay.clone();
-        let named = name.to_owned();
-        let _ = std::thread::Builder::new().name("projection-bulk-copy".into()).spawn(move || {
-            cmux_projection::overlay::bulk::lower_priority();
-            let started = std::time::Instant::now();
-            let report = copying.bulk_copy(
-                &cmux_projection::overlay::bulk::BulkOptions::default(),
-                &std::sync::atomic::AtomicBool::new(false),
-            );
-            eprintln!(
-                "cmux projection: bulk copy of {named}: {}",
-                bulk_copy_line(&report, started.elapsed())
-            );
-        });
+        spawn_bulk_copy(overlay.clone(), link.clone(), name.to_owned());
     }
     let projected = Arc::new(Projected {
         link,
@@ -2040,40 +2043,6 @@ fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     })
-}
-
-/// Whether a projected start copies the rest of its tree behind the mount: on unless
-/// `CMUX_PROJECTION_BULK_COPY` is `0`, `false` or `off`.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn bulk_copy_enabled(value: Option<&std::ffi::OsStr>) -> bool {
-    !value.is_some_and(|value| {
-        let value = value.to_string_lossy();
-        ["0", "false", "off"].iter().any(|off| value.eq_ignore_ascii_case(off))
-    })
-}
-
-/// The log line of a finished bulk copy: what it moved, how long it took, and why it ended.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn bulk_copy_line(
-    report: &cmux_projection::overlay::bulk::BulkReport,
-    took: std::time::Duration,
-) -> String {
-    let ended = if report.complete {
-        "complete"
-    } else if report.away {
-        "stopped: the Mac went away"
-    } else if report.full {
-        "stopped: the rest does not fit the cache"
-    } else {
-        "stopped: no disk cache, or a fetch failed"
-    };
-    format!(
-        "{ended}; {} files, {} bytes in {} requests, {} ms",
-        report.files,
-        report.bytes,
-        report.requests,
-        took.as_millis()
-    )
 }
 
 #[cfg(test)]

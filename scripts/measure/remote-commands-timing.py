@@ -70,7 +70,9 @@ CLI = str(Path(APP, "Contents", "Resources", "bin", "cmux"))
 SOCKET = f"/tmp/cmux-debug-{ARGS.tag}.sock"
 ENV = {**os.environ, "CMUX_SOCKET_PATH": SOCKET, "CMUX_NEXT_SOCKET_PATH": SOCKET}
 with open(Path(APP, "Contents", "Info.plist"), "rb") as handle:
-    BUNDLE = plistlib.load(handle)["CFBundleIdentifier"]
+    _plist = plistlib.load(handle)
+    BUNDLE = _plist["CFBundleIdentifier"]
+    BUNDLE_EXE = _plist.get("CFBundleExecutable")
 LOG = open(OUT / "driver.log", "a", encoding="utf-8")
 RESULTS: dict = {"target": ARGS.target, "runs": ARGS.runs, "bundle": BUNDLE, "steps": [], "samples": []}
 
@@ -403,6 +405,18 @@ hub_seen = {"connection": hub.get("connection"), "status": hub.get("status"), "s
                         for d in (hub.get("devices") or []) if isinstance(d, dict)]}
 if not hub_ok:
     why = ("hub.not_connected" if hub.get("connection") != "connected" else "hub.target_missing")
+    # Run 46678213816's probe: from this same VM the hub's WebSocket upgrade answers 401 in 10 ms over IPv4 and
+    # IPv6, with no proxy, so the network is not it. The app's connect bounds more than the upgrade (the signed
+    # handshake: a device key read, the account token exchange; then the first pong), so its own log says which
+    # part never finished. Only the hub, socket, keychain and egress lines, and never a token (none is logged).
+    exe = BUNDLE_EXE or ""
+    if exe:
+        _, app_log, _ = run(["/usr/bin/log", "show", "--last", "8m", "--style", "compact", "--info", "--debug",
+                             "--predicate", f'process == "{exe}"'], timeout=120)
+        keep = [ln for ln in app_log.splitlines()
+                if re.search(r"(?i)device.?hub|socket|keychain|SecItem|egress|websocket|handshake|auth/stack|pong", ln)]
+        (OUT / "app-hub.log").write_text("\n".join(keep[-400:]) + "\n")
+        hub_seen["log_lines"] = len(keep)
     step("hub lists target", False, why=f"{why}: the app's device hub {'never connected' if why == 'hub.not_connected' else 'does not list ' + str(RESULTS.get('hub_device'))} in 300 s", hub=hub_seen)
     finish(3)
 step("hub lists target", True, connection=hub_seen["connection"])
