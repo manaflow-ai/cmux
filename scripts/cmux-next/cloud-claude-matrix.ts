@@ -20,13 +20,21 @@
  * Times: `create→reply` is from the start of `create machine` to the end of `reply`; `reply` is the send-to-reply
  * time of the first chat, the time to first token as the journey sees it (it reads whole replies, not a stream).
  *
+ * No row calls a real model: every journey runs `--model stub`, the shared model stub (tests/fixtures/model-stub) on
+ * the machine, scripted with the shell call and reply a real Claude turn makes. Leo, 2026-11-30: "id rather we just
+ * remove all the true calls to models cuz we've basically got a handle on what kinds of tools and folders they expect
+ * at this point". What each row still proves is the sign-in route: the stub logs each request's credential SHA-256
+ * and the journey asserts it, and the model each chat turn asked for (`session model`).
+ *
  * Auth:
- *   sr2           no login passed: the machine's team mode, the SR2/CodeRouter gateway (the default)
- *   subscription  a Claude Pro/Max login, CLAUDE_CODE_OAUTH_TOKEN (the Mac's login copy; dev and dogfood only)
- *   api-key       ANTHROPIC_API_KEY, put in Claude's settings on the machine (the chat card's API-key route)
- *   team-key      a key from the team's settings (CMUX_MATRIX_TEAM_KEY_TEAM names the team that has one)
- * A row whose credential is absent is SKIP with the reason, never a pass. Exit 0 only when no run cell failed.
- * Secrets come from the environment or --credentials only and are never printed (the journey scrubs its output).
+ *   sr2           no login passed (`--stub-login none`): the machine's team mode; every request carries only the
+ *                 machine's own route key, never a person's login (the default)
+ *   subscription  a made-up Claude setup-token login, sent with the agent's start as the app sends a Cloud model
+ *                 connection (cmux#40159); every chat turn must carry it
+ *   api-key       the chat card's API-key route: skip, the journey has no API-key leg yet
+ *   team-key      a key from the team's settings: skip, the journey has no team-key leg yet
+ * A row that cannot run is SKIP with the reason, never a pass. Exit 0 only when no run cell failed. No model secret is
+ * read; the account's own sign-in comes from the environment or --credentials and is never printed.
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -45,18 +53,30 @@ export type Row = { auth: Auth; model: string; cells: Record<Chat, Cell>; replyM
 
 const STEP: Record<Exclude<Chat, "parallel">, string> = { first: "reply", followup: "turn 2 (same session)", resume: "turn after resume" };
 
-/** Why a row of this auth cannot run here, or null when it can. */
-export function authBlocker(auth: Auth, env: Record<string, string | undefined>): string | null {
+/** Why a row of this auth cannot run, or null when it can. No row needs a real credential: the model is the stub. */
+export function authBlocker(auth: Auth): string | null {
   switch (auth) {
     case "sr2":
-      return null;
     case "subscription":
-      return env.CLAUDE_CODE_OAUTH_TOKEN ? null : "no CLAUDE_CODE_OAUTH_TOKEN (a Claude Pro/Max login) in the environment";
+      return null;
     case "api-key":
-      return env.ANTHROPIC_API_KEY ? "the journey has no API-key leg yet (the chat card's api_key route is not driven headless)" : "no ANTHROPIC_API_KEY in the environment";
+      return "the journey has no API-key leg yet (the chat card's api_key route is not driven headless)";
     case "team-key":
-      return env.CMUX_MATRIX_TEAM_KEY_TEAM ? "the journey has no team-key leg yet" : "no team with a key in its settings (CMUX_MATRIX_TEAM_KEY_TEAM)";
+      return "the journey has no team-key leg yet";
   }
+}
+
+/** The journey arguments of one row: always the model stub; sr2 passes no login, subscription a made-up one. */
+export function rowJourneyArgs(auth: Auth, model: string, backend: string, extra: string[]): string[] {
+  return ["--backend", backend, "--agent", `claude/${MODELS[model]}`, "--model", "stub", ...(auth === "sr2" ? ["--stub-login", "none"] : []), "--prompt", `Reply with one short sentence that says matrix ${auth} ${model} is here.`, ...extra];
+}
+
+/** The environment a row's journey gets: never a real model credential, whatever this shell holds. */
+export const MODEL_SECRETS = ["CLAUDE_CODE_OAUTH_TOKEN", "CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN", "CMUX_JOURNEY_CLAUDE_OAUTH_POOL", "CLAUDE_CODE_OAUTH_TOKEN_FALLBACK", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_AUTH_JSON"] as const;
+export function rowEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const out = { ...env };
+  for (const name of MODEL_SECRETS) delete out[name];
+  return out;
 }
 
 /** One row's cells from its journey steps (the parallel cell is filled in by [`parallelCell`]). */
@@ -151,7 +171,7 @@ async function main(argv: string[]): Promise<number> {
   const extra = ["--chat-timeout", argValue("--chat-timeout", argv) ?? "300", ...(argValue("--cmux", argv) ? ["--cmux", argValue("--cmux", argv)!] : [])];
   const rows: Row[] = [];
   for (const auth of auths) {
-    const blocked = authBlocker(auth, env);
+    const blocked = authBlocker(auth);
     if (blocked || argv.includes("--plan")) {
       for (const model of models) {
         const cell: Cell = { status: "skip", detail: blocked ?? "--plan: not run" };
@@ -159,8 +179,7 @@ async function main(argv: string[]): Promise<number> {
       }
       continue;
     }
-    const authEnv: Record<string, string | undefined> = { ...env };
-    if (auth === "sr2") delete authEnv.CLAUDE_CODE_OAUTH_TOKEN;
+    const authEnv = rowEnv(env);
     const authRows: Row[] = [];
     for (let i = 0; i < models.length; i += parallel) {
       const batch = models.slice(i, i + parallel);
@@ -168,7 +187,7 @@ async function main(argv: string[]): Promise<number> {
         await sleep(k * 1500); // the journey tags its machine with the start time: no two runs in one millisecond
         const dir = path.join(out, `${auth}-${model}`);
         mkdirSync(dir, { recursive: true });
-        const args = ["--backend", backend, "--agent", `claude/${MODELS[model]}`, "--prompt", `Reply with one short sentence that says matrix ${auth} ${model} is here.`, ...extra];
+        const args = rowJourneyArgs(auth, model, backend, extra);
         if (credFile) args.push("--credentials", credFile);
         const { code, steps } = await runJourney(args, authEnv, dir);
         return rowFromSteps(auth, model, steps, code);

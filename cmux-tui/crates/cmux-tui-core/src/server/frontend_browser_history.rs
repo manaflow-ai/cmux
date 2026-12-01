@@ -6,6 +6,7 @@
 use super::conversation_tabs_wire::ConversationTabSplitParams;
 use super::*;
 use crate::Actor;
+use crate::mux::tab_strip::tab_place::{CreateRequest, TabPlaceRequest};
 
 /// Opaque per-tab session history (back/forward entries, scroll) for
 /// frontend-rendered browsers: `set-frontend-browser-history` and
@@ -121,6 +122,16 @@ pub(crate) struct NewTabParams {
     /// holds only the tab, so `activate` has no effect and `after` is refused.
     #[serde(default)]
     split: Option<ConversationTabSplitParams>,
+    /// `tab-create-place-v1`: where the tab goes in the strip of `pane`; it
+    /// wins over `after`. Refused with `workspace` or `split`.
+    #[serde(default)]
+    place: Option<TabPlaceRequest>,
+    /// `tab-create-place-v1`: the name of this creation. The `tab-added` of
+    /// the tab and the reply carry it, and a later request of the connection
+    /// names the creation by it (`place.after_creation`). Refused with
+    /// `workspace` or `split`.
+    #[serde(default)]
+    transaction: Option<String>,
 }
 
 const fn activate_by_default() -> bool {
@@ -143,11 +154,18 @@ pub(super) fn create(mux: &Arc<Mux>, client: u64, params: NewTabParams) -> anyho
         activate,
         after,
         split,
+        place,
+        transaction,
     } = params;
     anyhow::ensure!(
         workspace.is_none() || (pane.is_none() && split.is_none()),
         "bad request: send pane or workspace, not both; split goes with pane, not workspace"
     );
+    anyhow::ensure!(
+        (place.is_none() && transaction.is_none()) || (workspace.is_none() && split.is_none()),
+        "bad request: place and transaction go with pane, not with workspace or split"
+    );
+    validate_client_transaction(transaction.as_deref())?;
     let split = split.map(|split| split.tab_split(pane)).transpose()?;
     anyhow::ensure!(
         split.is_none() || after.is_none(),
@@ -172,6 +190,9 @@ pub(super) fn create(mux: &Arc<Mux>, client: u64, params: NewTabParams) -> anyho
     let size = paired_surface_size("new-frontend-browser-tab", cols, rows)?;
     let actor = origin_gate::connection_actor(mux, client);
     let placement = crate::mux::FrontendTabPlacement { activate, after, index: None };
+    let request =
+        CreateRequest { client, pane, place: place.as_ref(), transaction: transaction.as_deref() };
+    let placing = mux.place_tab_creation(request, None, true)?;
     let (surface, replayed) = match (idempotency_key, split, workspace) {
         (Some(key), None, Some(workspace)) => {
             let outcome = mux.new_frontend_browser_tab_in_workspace_keyed_as(
@@ -200,13 +221,18 @@ pub(super) fn create(mux: &Arc<Mux>, client: u64, params: NewTabParams) -> anyho
             (mux.new_frontend_browser_tab_split_as(&actor, split, record, size)?, false)
         }
     };
+    placing.made(surface.id);
     let identity = surface.resource_identity();
-    Ok(json!({
+    let mut reply = json!({
         "surface": surface.id,
         "tab_resource_id": identity.map(|identity| identity.tab_id.as_str()),
         "content_resource_id": identity.map(|identity| identity.content_id.as_str()),
         "replayed": replayed,
-    }))
+    });
+    if let (Some(transaction), Some(fields)) = (transaction, reply.as_object_mut()) {
+        fields.insert("transaction".to_string(), Value::String(transaction));
+    }
+    Ok(reply)
 }
 
 /// `update-frontend-browser-tab`: record a frontend-rendered browser's URL,
@@ -283,107 +309,8 @@ pub(super) fn get(mux: &Mux, params: GetParams) -> anyhow::Result<Value> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_mux() -> Arc<Mux> {
-        Mux::new_for_test("frontend-browser-history", crate::SurfaceOptions::default())
-    }
-
-    fn run_json_command(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
-        let command: Command = serde_json::from_value(request)?;
-        let writer = MessageWriter::new(QueuedSink {
-            outbound: Arc::new(BoundedOutbound::default()),
-            control: None,
-        });
-        handle_command(mux, mux.local_test_client(0), command, &writer)
-    }
-
-    #[test]
-    fn cmux_next_frontend_browser_history_commands_round_trip() {
-        let mux = test_mux();
-        assert!(advertised_capabilities(false).contains(&FRONTEND_BROWSER_HISTORY_CAPABILITY));
-        let terminal = mux.new_workspace(None, None).unwrap().id;
-        let pane = mux.with_state(|state| state.pane_of(terminal)).unwrap();
-        let created = run_json_command(
-            &mux,
-            json!({
-                "cmd":"new-frontend-browser-tab",
-                "pane": pane,
-                "url":"https://cmux.com",
-                "engine":"webkit",
-            }),
-        )
-        .unwrap();
-        let surface = created["surface"].as_u64().unwrap();
-        let get = json!({"cmd":"get-frontend-browser-history","surface":surface});
-        assert!(run_json_command(&mux, get.clone()).unwrap()["history"].is_null());
-
-        let history = json!({
-            "entries": [{"url":"https://cmux.com"}, {"url":"https://cmux.com/docs"}],
-            "index": 1,
-            "scroll": {"x": 0, "y": 480.5},
-        });
-        let stored = run_json_command(
-            &mux,
-            json!({"cmd":"set-frontend-browser-history","surface":surface,"history":history}),
-        )
-        .unwrap();
-        assert_eq!(stored["surface"], surface);
-        let read = run_json_command(&mux, get.clone()).unwrap();
-        assert_eq!(read["surface"], surface);
-        assert_eq!(read["history"], history);
-        // The history stays out of the tree.
-        let tree = run_json_command(&mux, json!({"cmd":"list-workspaces"})).unwrap();
-        assert!(!tree.to_string().contains("cmux.com/docs"));
-
-        // Non-object and oversized values are bad requests that keep the
-        // stored history; `history` is required, and `null` clears it.
-        for rejected in [json!([]), json!("text"), json!(1), json!(true)] {
-            let error = run_json_command(
-                &mux,
-                json!({"cmd":"set-frontend-browser-history","surface":surface,"history":rejected}),
-            )
-            .unwrap_err();
-            assert!(error.to_string().contains("bad request"), "{error}");
-        }
-        let oversized = json!({
-            "pad": "x".repeat(64 * 1024),
-        });
-        let error = run_json_command(
-            &mux,
-            json!({"cmd":"set-frontend-browser-history","surface":surface,"history":oversized}),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("exceeds"), "{error}");
-        assert!(
-            run_json_command(&mux, json!({"cmd":"set-frontend-browser-history","surface":surface}))
-                .is_err()
-        );
-        assert_eq!(run_json_command(&mux, get.clone()).unwrap()["history"], history);
-        run_json_command(
-            &mux,
-            json!({"cmd":"set-frontend-browser-history","surface":surface,"history":null}),
-        )
-        .unwrap();
-        assert!(run_json_command(&mux, get).unwrap()["history"].is_null());
-
-        // A PTY tab is not a frontend browser.
-        let error = run_json_command(
-            &mux,
-            json!({"cmd":"set-frontend-browser-history","surface":terminal,"history":{}}),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("frontend-rendered"), "{error}");
-        assert!(
-            run_json_command(
-                &mux,
-                json!({"cmd":"get-frontend-browser-history","surface":terminal}),
-            )
-            .is_err()
-        );
-    }
-}
+#[path = "frontend_browser_history_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "frontend_browser_keys_tests.rs"]
