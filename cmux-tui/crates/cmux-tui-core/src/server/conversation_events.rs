@@ -13,6 +13,7 @@ use super::{EventsStart, owner_error};
 use crate::conversation_store::ConversationEvent;
 use crate::resource_router::ParsedResourceRequest;
 use crate::server::message_writer::long_connection::stream_start_error;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::{
     MessageWriter, Mux, MuxEvent, ResourceError, ResourceOperation, register_resource_outbound,
     resource_stream_end, resource_stream_id, send_resource_stream_item,
