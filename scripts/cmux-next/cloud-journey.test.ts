@@ -811,6 +811,9 @@ describe("cloud journey: login preflight", () => {
     const none = async (command: string) => { seen3.push(command); return { code: OWNER_KIND_GATE_EXIT, stdout: "vm-kind=team\n", stderr: "" }; };
     await expect(startAfterOwnerKind(none, "START", 120_000, async () => { throw new Error("vm-kind reads team"); }, () => {})).rejects.toThrow(/vm-kind reads team/);
     expect(seen3).toHaveLength(1);
+    // A gated exec that throws (503 vm_unavailable) is an owner read with no answer: the wait runs and names it.
+    const gone = async () => { throw new Error("the machine did not take its first exec: vm_unavailable"); };
+    await expect(startAfterOwnerKind(gone, "START", 120_000, async () => { throw new Error("machine kind owner: vm_unavailable"); }, () => {})).rejects.toThrow(/machine kind owner/);
     // The gate itself, in a shell: a record that is not owner stops before the start.
     const dir = mkdtempSync(join(tmpdir(), "owner-gate-"));
     const program = (kind: string) => ownerKindGated(`echo STARTED`).replaceAll("/etc/cmux/vm-kind", join(dir, kind)).replaceAll("/usr/local/bin/cmux-vm-kind-sync", join(dir, "no-sync"));
@@ -4214,6 +4217,10 @@ open(out, 'w').write(json.dumps(seen))
     const a = launchCredentialStartProgram("journey-jr-1", "claude", null, null, "hi");
     expect(a).toContain("uuid.uuid5(uuid.NAMESPACE_URL, 'cmux-journey-first-prompt:'");
     expect(a).not.toContain("uuid.uuid4()");
+    // A prompt cut by acpmux's restart whose resend reads "stopped" (run 46442117519) goes again under the name's
+    // second id, only after a restart was seen.
+    expect(a).toContain("'cmux-journey-first-prompt-reissue:'");
+    expect(a).toContain("if restarted and (err.get('data') or {}).get('reason') == 'stopped':");
   });
   test("no acpmux socket is a failed start that names the paths it tried, after the retry window", { timeout: 30_000 }, () => {
     const home = mkdtempSync(join(tmpdir(), "journey-launch-"));
