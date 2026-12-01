@@ -8,7 +8,7 @@
 //! A gap the audit found is pinned as it is today (`NO_SIGN_OUT`, `PRESENCE_ONLY`), so the
 //! fix that closes it has to update this test, and the page, in the same PR.
 
-use super::*;
+use crate::agent_login::*;
 use std::path::{Path, PathBuf};
 
 /// Agents whose sign-out cmux cannot run (no `logout_args`, no Google OAuth logout): the

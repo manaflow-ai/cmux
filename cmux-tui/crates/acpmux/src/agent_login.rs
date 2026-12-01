@@ -90,12 +90,12 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
+#[path = "agent_login/antigravity.rs"]
+mod antigravity;
 mod cursor_keychain;
 pub mod github;
 mod hot;
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "agent_login/lifecycle_journey_tests.rs"]
-mod lifecycle_journey_tests;
+use antigravity::antigravity_token_paths;
 pub mod machine_sign_out;
 pub mod parse;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -1084,22 +1084,6 @@ async fn claude_auth_command(cli: &Cli, args: &[&str]) -> Result<std::process::O
             LoginError::new(reason::FAILED, "Claude Code could not start")
         }
     })
-}
-
-/// Every file an Antigravity sign-in can live in: the ACP token, and the `agy` CLI's token
-/// both in the store (`GEMINI_HOME` moved) and under the home's `.gemini`. Status reads them
-/// all and sign-out removes them all, so a sign-out leaves no token [`signed_in_at`] still
-/// reads (the lifecycle journey's moved-store step).
-fn antigravity_token_paths(cli: &Cli, store: &Path) -> Vec<PathBuf> {
-    let mut paths = vec![
-        store.join("antigravity-acp/acp_token.json"),
-        store.join("antigravity-cli/antigravity-oauth-token"),
-    ];
-    let home_token = cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token");
-    if !paths.contains(&home_token) {
-        paths.push(home_token);
-    }
-    paths
 }
 
 /// Google OAuth sign-in status for Gemini CLI or Antigravity on this machine.

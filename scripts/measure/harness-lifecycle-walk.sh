@@ -54,7 +54,7 @@ app="$work/app/cmux NIGHTLY.app"
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app" || exit 3
 hdiutil detach "$mnt" >/dev/null || exit 3
 mnt=""
-pb() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }
+pb() { [[ -f "$1/Contents/Info.plist" ]] || return 0; /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }
 echo "HLW app version $(pb "$app" CFBundleShortVersionString) build $(pb "$app" CFBundleVersion) commit $(pb "$app" CMUXCommit)"
 
 "$side" make "$name" --from "$app" --label "cmux hlw" >"$out/side.log" 2>&1 || { echo "HLW side make failed"; exit 3; }
