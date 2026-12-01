@@ -402,13 +402,29 @@ public actor AgentSessionAttachClient {
     /// an agent that start never took. An older daemon would warm the plain agent instead, so none is sent to it.
     public static let prewarmClaudeAuthCapability = "agent-session-prewarm-claude-auth-v1"
 
+    /// ``prewarmAnswer(cwd:harness:ownerLink:model:permissionMode:startMode:credentials:launchEndpoint:credentialConnection:claudeAuth:trustCopied:)``
+    /// with `trustCopied`: the daemon records the copied folder's trust (what ``trust(cwd:level:homeConfirmed:ownerLink:)`` sends
+    /// for it) and warms behind it over the one call. An older daemon ignores the field and refuses the untrusted folder, so it is
+    /// sent only where this is served.
+    public static let prewarmTrustCapability = "agent-session-prewarm-trust-v1"
+
     /// Warms the agent a coming ``start(...)`` will run on the owner's own Cloud VM, keyed by the same ``startParams`` (a different start runs cold).
     /// Saved API keys and Claude tokens prewarm only with a connection binding for withdrawal; never sent to a teammate's machine.
     public func prewarm(cwd: String?, harness: String?, ownerLink: @escaping OwnerLink, model: String? = nil, permissionMode: String? = nil,
                         startMode: String? = nil, credentials: [String: String]? = nil, launchEndpoint: LaunchEndpoint? = nil,
                         credentialConnection: String? = nil, claudeAuth: ClaudeAuth? = nil) async throws -> Bool {
+        try await prewarmAnswer(cwd: cwd, harness: harness, ownerLink: ownerLink, model: model, permissionMode: permissionMode, startMode: startMode,
+                                credentials: credentials, launchEndpoint: launchEndpoint, credentialConnection: credentialConnection, claudeAuth: claudeAuth).accepted
+    }
+
+    /// ``prewarm(cwd:harness:ownerLink:model:permissionMode:startMode:credentials:launchEndpoint:credentialConnection:claudeAuth:)``, answering
+    /// also whether the daemon recorded the copied folder's trust (`trustCopied`, ``prewarmTrustCapability``): `trusted` is false for any
+    /// prewarm that was not sent, was refused or did not carry it, and the caller then records the trust itself.
+    public func prewarmAnswer(cwd: String?, harness: String?, ownerLink: @escaping OwnerLink, model: String? = nil, permissionMode: String? = nil,
+                              startMode: String? = nil, credentials: [String: String]? = nil, launchEndpoint: LaunchEndpoint? = nil,
+                              credentialConnection: String? = nil, claudeAuth: ClaudeAuth? = nil, trustCopied: Bool = false) async throws -> (accepted: Bool, trusted: Bool) {
         let needsBinding = Self.needsKeyWithdrawal(launchEndpoint, credentials) || credentials?["ANTHROPIC_AUTH_TOKEN"] != nil || credentials?["CLAUDE_CODE_OAUTH_TOKEN"] != nil
-        guard mode == .attach, launchEndpoint == nil, !needsBinding || credentialConnection?.contains(":") == true else { return false }
+        guard mode == .attach, launchEndpoint == nil, !needsBinding || credentialConnection?.contains(":") == true, !trustCopied || cwd != nil else { return (false, false) }
         let (transport, served, callerOwnsVM) = try await ownedConnection(ownerLink) { served in
             guard served.start, model == nil || served.model else {
                 throw AgentSessionAttachError(code: Self.startUnsupported, message: "the daemon does not serve this start")
@@ -416,17 +432,19 @@ public actor AgentSessionAttachClient {
         }
         guard callerOwnsVM, !Self.needsSubscriptionCapability(credentials) || served.subscriptionCredentials,
               !needsBinding || (served.boundCredentials && served.credentialReattach),
-              claudeAuth == nil || (credentials == nil && served.vmKind) else { return false }
+              claudeAuth == nil || (credentials == nil && served.vmKind) else { return (false, false) }
         let connection = credentialConnection.map { served.boundCredentials ? $0 : String($0.prefix(while: { $0 != ":" })) }
-        let params = Self.startParams(cwd: cwd, harness: harness, homeConfirmed: false, personKey: nil,
+        var params = Self.startParams(cwd: cwd, harness: harness, homeConfirmed: false, personKey: nil,
                                       servesKeyedReason: served.keyedReason, callerOwnsVM: callerOwnsVM, servesVMKind: served.vmKind,
                                       model: model, servesModel: served.model, servesPermissionMode: served.permissionMode, permissionMode: permissionMode,
                                       startMode: startMode, servesStartMode: served.startMode,
                                       servesCredentials: served.credentials, credentials: credentials, servesBoundCredentials: served.boundCredentials,
                                       servesEndpointCredentials: served.endpointCredentials, launchEndpoint: launchEndpoint,
                                       credentialConnection: served.credentialReattach ? connection : nil, claudeAuth: claudeAuth)
+        if trustCopied { params["trust_copied"] = true }
         let data = try await call("agent-session-prewarm", params, timeout: requestTimeout, on: transport)
-        return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["accepted"] as? Bool == true
+        let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return (answer?["accepted"] as? Bool == true, trustCopied && answer?["trusted"] as? Bool == true)
     }
 
     /// `timings_ms`'s known phases as whole milliseconds (``machineTimings(_:)``'s names), `acpmux_started` and

@@ -360,6 +360,48 @@ fn the_owners_prewarm_hints_the_starts_own_agent_and_binds_nothing() {
     assert_eq!(meta.get("workspaceId"), hint.get("workspaceId"));
 }
 
+/// A Cloud start's copied folder: the prewarm records its trust as `agent-session-trust` would
+/// (`acp.trust.set`, before the trust check and the hint) and says so, over one call; a start
+/// and a no-folder prewarm refuse it (`agent-session-prewarm-trust-v1`).
+#[test]
+fn a_prewarm_records_the_copied_folders_trust_before_it_warms() {
+    let mut chat = connect("prewarm-trust", AgentStartHost::OwnerCloud, false);
+    let frame = json!({"cmd":"agent-session-prewarm","surface":chat.surface,"cwd":chat.cwd,
+        "harness":"claude","vm_kind":"owner","trust_copied":true});
+    let warmed = chat.client.request(frame);
+    assert_eq!(warmed["ok"], json!(true), "{warmed}");
+    assert_eq!(warmed["data"], json!({"accepted": true, "trusted": true}), "{warmed}");
+    let mut methods = Vec::new();
+    while let Ok(frame) = chat.fake.frames.recv_timeout(Duration::from_millis(300)) {
+        if let Some(method) = frame["method"].as_str() {
+            if method == "acp.trust.set" {
+                assert_eq!(frame["params"], json!({"cwd": chat.cwd, "level": "trusted"}));
+            }
+            methods.push(method.to_owned());
+        }
+    }
+    let at = |name: &str| methods.iter().position(|m| m == name);
+    let (set, get, hint) = (at("acp.trust.set"), at("acp.trust.get"), at("_acpmux/prewarm"));
+    assert!(
+        set.is_some() && set < get && get < hint,
+        "trust, then its check, then the hint: {methods:?}"
+    );
+
+    // Without it, a prewarm records no trust and answers as before.
+    let plain = chat.prewarm(Value::Null, json!("owner"));
+    assert_eq!(plain["data"], json!({"accepted": true}), "{plain}");
+    assert!(chat.sent("acp.trust.set").is_empty());
+
+    // Never on a start, nor for a chat's own folder.
+    let start = json!({"cmd":"agent-session-start","surface":chat.surface,"cwd":chat.cwd,
+        "harness":"claude","vm_kind":"owner","trust_copied":true});
+    assert_code(&chat.client.request(start), "agent_session.bad_request");
+    let no_folder = json!({"cmd":"agent-session-prewarm","surface":chat.surface,
+        "harness":"claude","vm_kind":"owner","trust_copied":true});
+    assert_code(&chat.client.request(no_folder), "agent_session.bad_request");
+    assert!(chat.sent("acp.trust.set").is_empty());
+}
+
 #[test]
 fn withdrawal_by_binding_reaches_only_the_owners_guest_without_a_bound_tab() {
     let bindings = json!([format!("saved-key:{}", "a".repeat(64))]);

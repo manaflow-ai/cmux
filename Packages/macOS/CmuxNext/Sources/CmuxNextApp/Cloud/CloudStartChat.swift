@@ -254,6 +254,9 @@ struct CloudStartChat {
         defer { handOff(false) }
         // The chat's agent launch reads this choice (AgentTabs+RemoteStart): set before the tab exists, under the tab's key.
         services.cloud.agentCredentials.use(choice: choice, chat: tabKey, machine: machine.machineID, harness: start.harness, claudeAuth: claudeAuth)
+        // The prewarm's credential, read beside the tab's creation where the copied folder's trust rides the prewarm (CloudStartTrustBeside).
+        let read = CloudStartTrustBeside.reader(services.cloud.agentCredentials, choice: choice, machine: machine.machineID, harness: start.harness, model: start.model) { [services, account = origin.account] in account == services.cloud.account }
+        let prewarm = CloudAgentPrewarm.served(cwd: cwd, harness: start.harness, model: start.model, mode: start.mode, claudeAuth: claudeAuth, supports: { daemon.supports($0) }), early = CloudStartTrustBeside.early(prewarm, trusted: trusted, supports: { daemon.supports($0) }) { try await read(tabKey) }; defer { early?.cancel() }
         let inPlace = Self.frontsInPlace(origin.tab, workspace: CloudMachineWorkspace.chatKey(tabKey: tabKey).rawValue, services: services); let open = { (workspace: WorkspaceHandle) in try await services.agentTabs.openFirstPage(workspace: workspace, cwd: cwd, on: daemon, source: seed, mutationID: tabKey) }
         // The chat's own workspace, the chat its only tab: never the machine's first workspace and its starter terminal. The link can be down or drop under this (CloudMachineWorkspace.chatRelinked): it opens once more on the new link, under the same key.
         let (anchor, tab, opened) = try await CloudMachineWorkspace.chatRelinked(in: daemon.store, held: machine.linkHeld) {
@@ -269,20 +272,9 @@ struct CloudStartChat {
         if let timeline { services.cloud.sendTimelines.bind(timeline, machine: daemon.machineID, tabs: [tabKey, opened.key]) }
         if let copy { services.cloud.movedChats.copied(copy) }; services.cloudStartTitles.hand(from: origin.tab, to: tab) // the chat keeps the start's title
         try Self.checkAccount(origin.account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
-        await AgentSessionAttachClient.trustCopiedFolder(cwd, sourceTrusted: trusted, surface: opened.surface.rawValue, ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink, endpoint: AgentTabRemoteHost.endpoint(on: machine.daemon))
-        // The agent the page's first send will start, warmed now beside the page's load and its first send (cmux#45953): after the copied folder's trust, which the daemon's prewarm checks as the start does. A background step, logged with its own time and kept off the send's steps.
-        let credentials = services.cloud.agentCredentials, machineID = machine.machineID, logger = services.cloud.logger
-        CloudAgentPrewarm.begin(cwd: cwd, harness: start.harness, model: start.model, mode: start.mode, claudeAuth: claudeAuth,
-                                supports: { daemon.supports($0) }, surface: opened.surface.rawValue,
-                                endpoint: AgentTabRemoteHost.endpoint(on: daemon), ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink,
-                                permissionMode: services.agentTabs.startPermissionMode(), credentials: { [services, account = origin.account] in
-            guard account == services.cloud.account else { throw CancellationError() }
-            let credential = try await (choice.connectionID != nil
-                ? credentials.launchCredentialOrMachineRoute(for: choice, harness: start.harness, model: start.model)
-                : credentials.launchCredential(chat: opened.key, machine: machineID, harness: start.harness, model: start.model))
-            guard account == services.cloud.account else { throw CancellationError() }
-            return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? start.model, connection: credentials.credentialBinding($0) ?? $0.connectionID) }
-        }) { logger.info("cloud start prewarm: \($0, privacy: .public)") }
+        // The copied folder's trust and the agent the page's first send will start, warmed beside the page's load (cmux#45953): one call where the daemon records the trust on the prewarm.
+        await CloudStartTrustBeside.trustAndPrewarm(prewarm, early: early, cwd: cwd, trusted: trusted, surface: opened.surface.rawValue, endpoint: AgentTabRemoteHost.endpoint(on: daemon), ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink,
+                                                    permissionMode: services.agentTabs.startPermissionMode(), read: { try await read(opened.key) }) { [logger = services.cloud.logger] in logger.info("cloud start prewarm: \($0, privacy: .public)") }
         if let gateway { _ = await gateway.value } // a first turn through this Mac's gateway waits for it here, after the tab, trust and prewarm
         try Self.checkAccount(origin.account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
         timeline?.mark("gateway"); handOff(true) // gateway: 0 ms when it came up beside the open or the prompt goes straight to the provider. The draft is handed off before the draw, not after: the page's handshake waits for it, so it could not paint parked and the draw waited its whole 20 s bound (cmux#55519)
