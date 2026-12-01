@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
 import Testing
@@ -243,6 +244,76 @@ import Testing
         await sync.bind(nil, macID: mac)
     }
 
+    /// A chat's ask comes while a catch-up waits for the drain before it (`waited`). No drain runs
+    /// while a catch-up does, so the ask is still waiting to be mapped as the Mac goes, with no line
+    /// after it. The line hands the ask on (`handOnAsks`) to the projection it left, and the chat's
+    /// row shows the ask while the Mac is away. The catch-up goes on after the line went and writes
+    /// nothing to that projection. Had it reset the projection with the roster that holds the ask,
+    /// the hand-on would find no change and publish nothing, and the ask would never reach its row
+    /// (review M2 on #68703: the `waited` check's case beyond a line that takes the tree back).
+    @Test func anAskHandedOnWhileACatchUpWaitsReachesItsRow() async throws {
+        let mac = "mac-catch-up-ask-\(UUID().uuidString)"
+        defer { WorkspaceSync.noteHeld(nil, macID: mac) }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        // Frames run at the next main-actor turn, as on a host without a display.
+        sync.nextFrame = { work in Task { @MainActor in work() } }
+        let (rows, rowsContinuation) = AsyncStream<DaemonTree>.makeStream()
+        defer { rowsContinuation.finish() }
+        sync.onTree = { rowsContinuation.yield($0) }
+        sync.onRows = { tree, _, _ in rowsContinuation.yield(tree) }
+        let line = KnownDaemonChannel(workspaces: 3, advertisesKnown: true, chat: true)
+        defer { line.finish() }
+        await sync.bind(await WorkspaceSync.prepare(line, deviceID: "test", deviceName: "iPhone",
+                                                    macID: mac, sendsKnown: true), macID: mac)
+        _ = try await sync.listNow()
+        #expect(Self.chat(sync.tree)?.agentStatus != .waiting)
+        let start = try #require(await sync.catchUpStart(), "the catch-up did not start")
+
+        // The catch-up is held after its drain wait, and the hand-on as it is about to write.
+        let (held, heldContinuation) = AsyncStream<String>.makeStream()
+        let (catchUpGate, catchUpGateContinuation) = AsyncStream<Void>.makeStream()
+        let (handOnGate, handOnGateContinuation) = AsyncStream<Void>.makeStream()
+        defer {
+            heldContinuation.finish()
+            catchUpGateContinuation.finish()
+            handOnGateContinuation.finish()
+        }
+        sync.onCatchUp = { step in
+            guard step == .waited else { return }
+            heldContinuation.yield("catch-up")
+            for await _ in catchUpGate { break }
+        }
+        sync.onHandOn = { step in
+            guard step == .checked else { return }
+            heldContinuation.yield("hand-on")
+            for await _ in handOnGate { break }
+        }
+        // A whole answer, marked (four workspaces where the line listed three).
+        let applying = Task {
+            await sync.applyCatchUp(Self.tree(workspaces: 4, chat: true), unchanged: false,
+                                    coveredThrough: start.coveredThrough, line: start.line)
+        }
+        _ = try await Self.first(in: held) { $0 == "catch-up" }
+
+        // The ask comes, and the Mac goes with no line after it: the line hands the ask on.
+        sync.setPending(["sess-1": true])
+        await sync.bind(nil, macID: mac)
+        _ = try await Self.first(in: held) { $0 == "hand-on" }
+
+        // The catch-up goes on, then the hand-on writes.
+        catchUpGateContinuation.finish()
+        let applied = await applying.value
+        #expect(!applied, "the catch-up was applied after its line went")
+        handOnGateContinuation.finish()
+        let shown = try await Self.first(in: rows) { Self.chat($0)?.agentStatus == .waiting }
+        #expect(shown.workspaces.count == 3, "the hand-on published the catch-up's tree")
+    }
+
+    /// The chat tab (surface 100) in `tree`.
+    nonisolated static func chat(_ tree: DaemonTree?) -> WorkspaceTab? {
+        tree?.workspaces.lazy.flatMap(\.tabs).first { $0.id == "s100" }
+    }
+
     /// What follows line A while its catch-up is held.
     enum Redial: Sendable {
         /// No line: the Mac goes (`bind(nil)`) and no client is bound after it.
@@ -276,10 +347,12 @@ import Testing
         tree?.workspaces.lazy.flatMap(\.tabs).first { $0.id == "s\(surface)" }?.title
     }
 
-    /// A `list-workspaces` answer with `workspaces` rows, as `KnownDaemonChannel` lists them.
-    static func tree(workspaces: Int) -> Data {
+    /// A `list-workspaces` answer with `workspaces` rows, as `KnownDaemonChannel` lists them (with
+    /// `chat`, its chat tab in the first workspace).
+    static func tree(workspaces: Int, chat: Bool = false) -> Data {
         let rows = (0..<workspaces).map { index in
-            #"{"id":\#(index + 1),"key":"ws\#(index)","name":"Workspace \#(index)","screens":[{"id":\#(index + 1),"active":true,"panes":[{"id":\#(index + 1),"tabs":[{"surface":\#(index + 1),"kind":"pty","title":"zsh \#(index)"}]}]}]}"#
+            let chatTab = chat && index == 0 ? "," + KnownDaemonChannel.chatTab : ""
+            return #"{"id":\#(index + 1),"key":"ws\#(index)","name":"Workspace \#(index)","screens":[{"id":\#(index + 1),"active":true,"panes":[{"id":\#(index + 1),"tabs":[{"surface":\#(index + 1),"kind":"pty","title":"zsh \#(index)"}\#(chatTab)]}]}]}"#
         }.joined(separator: ",")
         return Data(#"{"ok":true,"data":{"registry_id":"r","generation":"g","workspace_revision":1,"pane_revision":1,"terminal_revision":1,"tree_revision":"boot.1","workspaces":[\#(rows)]}}"#.utf8)
     }

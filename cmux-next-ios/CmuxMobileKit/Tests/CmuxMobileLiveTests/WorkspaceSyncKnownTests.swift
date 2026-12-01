@@ -189,12 +189,17 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
     var wholeReplyBytes: Int { lock.withLock { lastWholeBytes } }
     var knownSent: [[String: Any]] { lock.withLock { sentKnown } }
 
-    init(workspaces: Int, advertisesKnown: Bool) {
+    /// With `chat`, the first workspace also has a chat (surface 100, agent session `sess-1`).
+    init(workspaces: Int, advertisesKnown: Bool, chat: Bool = false) {
         self.advertisesKnown = advertisesKnown
         rows = (0..<workspaces).map { index in
-            #"{"id":\#(index + 1),"key":"ws\#(index)","name":"Workspace \#(index)","screens":[{"id":\#(index + 1),"active":true,"panes":[{"id":\#(index + 1),"tabs":[{"surface":\#(index + 1),"kind":"pty","title":"zsh \#(index)","cwd":"/Users/leo/projects/repo-\#(index)","git_branch":"feature/branch-\#(index)"}]}]}]}"#
+            let chatTab = chat && index == 0 ? "," + Self.chatTab : ""
+            return #"{"id":\#(index + 1),"key":"ws\#(index)","name":"Workspace \#(index)","screens":[{"id":\#(index + 1),"active":true,"panes":[{"id":\#(index + 1),"tabs":[{"surface":\#(index + 1),"kind":"pty","title":"zsh \#(index)","cwd":"/Users/leo/projects/repo-\#(index)","git_branch":"feature/branch-\#(index)"}\#(chatTab)]}]}]}"#
         }.joined(separator: ",")
     }
+
+    /// A chat tab (surface 100) bound to the agent session `sess-1`.
+    static let chatTab = #"{"surface":100,"kind":"conversation","title":"","conversation":{"agent_session":{"host":"install:x","session":"sess-1","harness":"claude"}}}"#
 
     func bumpRevision() { lock.withLock { revision += 1 } }
 

@@ -1044,6 +1044,9 @@ extension WorkspaceSync {
     func catchUpStart() async -> (known: WorkspaceProjection.KnownTree?, coveredThrough: UInt64, line: Int)? {
         guard let client, !initializing, refreshTask == nil, listsKnown else { return nil }
         let line = connectionSerial
+        // The line's projection, named with it: a test that binds another line at `named` still
+        // reads this line's `known`.
+        let projection = projection
         await onCatchUp?(.named)
         let known = await projection.known
         return (known, await client.receivedPosition, line)
@@ -1058,9 +1061,10 @@ extension WorkspaceSync {
     /// the events below it. The line is checked as it starts and again after each await (`owns`;
     /// a line that still owns the rows still has its client).
     ///
-    /// False when it was not applied: the line changed, or as it starts the line is setting up or
-    /// a list is running. A list that ran and ended since ``catchUpStart()`` is not seen. The
-    /// foreground caller then lists, on the line that holds the rows; the relay's caller ignores it.
+    /// False when it was not applied: the line changed, as it starts the line is setting up or a
+    /// list is running, or a whole tree failed to parse. A list that ran and ended since
+    /// ``catchUpStart()`` is not seen. The foreground caller then lists, on the line that holds the
+    /// rows; the relay's caller ignores it.
     @discardableResult
     func applyCatchUp(_ data: Data, unchanged: Bool, coveredThrough: UInt64, line: Int) async -> Bool {
         guard owns(line), !initializing, refreshTask == nil else { return false }
