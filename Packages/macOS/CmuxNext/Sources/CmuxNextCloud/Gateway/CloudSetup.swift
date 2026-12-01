@@ -493,6 +493,17 @@ public final class CloudSetup {
         }
     }
 
+    /// Whether a home chat with no pick (the default harness and model) would launch on this Mac's own connection
+    /// credential (``Choice/connection(id:family:credentialInstance:)``), from the same read a start makes. A spare's
+    /// home warm (acpmux `warm-home`, `CloudSpareReadiness`) carries no credential, and acpmux's pool hands an agent
+    /// only to a `session/new` with the same credential (`hub/pool/mod.rs` `pool_spec_for`): for such a person the
+    /// warmed agent is never taken, and on a fresh lease's two cores it only competed with the first chat's start
+    /// (2026-11-30: load 7 on 2 cores while the chat waited ~40 s for its `session/new`). False when unread.
+    public func homeChatCarriesConnection() async -> Bool {
+        guard let read, let family = Self.family(of: nil) else { return false }
+        return routed(await read()).choice(family: family, model: nil, account: nil).connectionID != nil
+    }
+
     /// The credential requirements of the chosen connection.
     public func launchConnection(_ connection: String?) async -> Connection? {
         guard let connection, let read else { return nil }
