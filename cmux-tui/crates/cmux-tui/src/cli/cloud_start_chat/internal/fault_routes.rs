@@ -37,9 +37,16 @@ use crate::carrier::fault::Route;
 const ATTACH: &str = "agent-session-attach-v1";
 /// Records asked per page.
 const PAGE: u64 = 500;
-/// A resume's open waits for the session to come back on the next carrier this long at most, a try at a time.
-const RESUME_TRIES: u32 = 40;
+/// A resume's open waits for the session to come back on the next carrier this long at most, a try every
+/// [`RESUME_PAUSE`], and never past the drill's deadline (`run_drill`): the session's whole resume window
+/// (`carrier::resume_window`, 25 s with an ssh route) and a margin. A fixed 40 tries (10 s) gave up while the
+/// session was still failing over onto a slow ssh route.
+const RESUME_WAIT: Duration = Duration::from_secs(30);
 const RESUME_PAUSE: Duration = Duration::from_millis(250);
+/// How long the first stream waits, before the turn starts, for the session's ssh route to be able to take over
+/// (its carrier key authorized, `CarrierSession::ssh_ready`): past a fresh VM's mesh admission, which took over 25 s
+/// on Nightly b38d70c9.
+const SSH_READY_WAIT: Duration = Duration::from_secs(90);
 
 /// Dials the session, once.
 pub(crate) type Connect = Box<
@@ -127,21 +134,23 @@ impl EventRoutes for SessionRoutes {
                 route.name()
             ));
         }
-        let tries = if index == 0 { 1 } else { RESUME_TRIES };
-        let mut last = String::new();
-        for _ in 0..tries {
+        // A connect tries once; a resume until the session's resume window is over.
+        let until = Instant::now() + if index == 0 { Duration::ZERO } else { RESUME_WAIT };
+        loop {
             match attach(session.clone(), route, self.surface, after_seq.unwrap_or(0)).await {
                 Ok(opened) => {
                     if let Some(send) = self.send.take() {
+                        // The turn starts once ssh could take over at once: a kill then times the
+                        // failover, not a fresh VM's mesh admitting this device's key.
+                        session.ssh_ready(Instant::now() + SSH_READY_WAIT).await?;
                         send_off(send).await?;
                     }
                     return Ok(opened);
                 }
-                Err(why) => last = why,
+                Err(why) if Instant::now() >= until => return Err(why),
+                Err(_) => tokio::time::sleep(RESUME_PAUSE).await,
             }
-            tokio::time::sleep(RESUME_PAUSE).await;
         }
-        Err(last)
     }
 }
 
