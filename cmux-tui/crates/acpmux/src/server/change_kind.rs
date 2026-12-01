@@ -68,6 +68,6 @@ pub(crate) fn session_change_kind(record_kind: &str) -> Option<&str> {
     })
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "change_kind_tests.rs"]
 mod tests;

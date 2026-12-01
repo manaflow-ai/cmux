@@ -53,7 +53,7 @@ pub fn part(cwd: &Path) -> Option<ContextPart> {
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

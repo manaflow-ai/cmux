@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 use super::web_url_for_session;
 
 #[test]

@@ -54,24 +54,11 @@ impl HubCarrier {
     }
 }
 
-/// How a relay words a circuit it refused for the far machine's slot capacity. Both relays: the
-/// Cloudflare relay's slot circuit quota or allocation rate (`slot-circuit-capacity`) and busy slot
-/// (`slot-busy`), and every code the self-hosted `cmux-relay` sends through `RelayError::capacity`
-/// (close 1013, retryable): its slot, control, active, pending and rate limits. A lease, a pending
-/// join or the second's window frees room within seconds. Before, only the Cloudflare two counted,
-/// so a move through `cmux-relay` failed on its first `slot-allocation-rate-limit` (the
-/// 2026-11-30 13:14Z session-move-gcp run: "transfer.unreachable: link transport failed: relay
-/// allocation is temporarily unavailable"). `every_relay_capacity_code_counts` reads both relays'
-/// sources so a new capacity code cannot be missed again.
-pub(crate) const CAPACITY_CODES: [&str; 7] = [
-    "(relay code slot-circuit-capacity)",
-    "(relay code slot-busy)",
-    "(relay code slot-limit)",
-    "(relay code slot-control-limit)",
-    "(relay code slot-active-circuit-limit)",
-    "(relay code slot-pending-circuit-limit)",
-    "(relay code slot-allocation-rate-limit)",
-];
+/// How a relay words a circuit it refused for the far machine's slot capacity: the slot's circuit
+/// quota or its allocation rate (relay `abuse.rs`, code `slot-circuit-capacity`), or a busy slot
+/// (`slot-busy`). The relay marks both retryable; a lease, a pending join or the minute's window
+/// frees room within seconds.
+const CAPACITY_CODES: [&str; 2] = ["(relay code slot-circuit-capacity)", "(relay code slot-busy)"];
 
 /// The waits between a dial's tries while the relay answers with a capacity refusal: about 16 s in
 /// all, inside a move's own wait (`hub/transfer_pull.rs` `MOVE_WAIT`). Before, the first refusal

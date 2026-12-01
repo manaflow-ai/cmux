@@ -478,6 +478,6 @@ pub(super) fn release_all(hub: &Hub, conn: &Conn) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "view_seen_tests.rs"]
 mod seen_tests;

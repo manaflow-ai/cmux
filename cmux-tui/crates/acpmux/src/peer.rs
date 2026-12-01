@@ -27,7 +27,7 @@ mod carried;
 mod carriers;
 #[path = "peer_dual.rs"]
 mod dual;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_dual_tests.rs"]
 mod dual_tests;
 pub(crate) use carriers::paired_install;
@@ -43,8 +43,6 @@ pub use features::{PEER_FEATURES, PeerFeature, gating as features_gating};
 pub(crate) mod health;
 #[path = "peer_overlay.rs"]
 pub(crate) mod overlay;
-#[path = "peer_second_route.rs"]
-mod second_route;
 #[path = "peer_tailnet.rs"]
 mod tailnet_path;
 #[path = "peer_wg_learn.rs"]
@@ -81,42 +79,42 @@ pub(crate) use runtime_io::{
     ATTACH_RETRY_AFTER, attach_failure_class, lends_over, page_max_seq, refuses_attach, replayable,
 };
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_features_tests.rs"]
 mod features_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_state_tests.rs"]
 mod state_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_prompt_tests.rs"]
 mod prompt_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_restart_tests.rs"]
 mod restart_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_handshake_tests.rs"]
 mod handshake_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_hub_behind_tests.rs"]
 mod hub_behind_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_link_quality_tests.rs"]
 mod link_quality_tests;
 #[path = "peer_liveness.rs"]
 pub mod liveness;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_liveness_tests.rs"]
 mod liveness_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_abi_range_tests.rs"]
 mod peer_abi_range_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_pipeline_tests.rs"]
 mod pipeline_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_quiet_ping_tests.rs"]
 mod quiet_ping_tests;
 
@@ -1369,27 +1367,27 @@ pub fn lift_query_token(url: &str) -> (String, Option<String>) {
     (out, token)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_attach_tests.rs"]
 mod attach_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_remote_config_tests.rs"]
 mod remote_config_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_briefs_tests.rs"]
 mod briefs_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_link_epoch_tests.rs"]
 mod link_epoch_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_frame_epoch_tests.rs"]
 mod frame_epoch_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_watch_order_tests.rs"]
 mod watch_order_tests;
 

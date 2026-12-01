@@ -216,6 +216,6 @@ fn rows_reply(
     Ok(json!({"rows": rows, "missing": missing, "rest": rest}))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "info_rows_tests.rs"]
 mod tests;

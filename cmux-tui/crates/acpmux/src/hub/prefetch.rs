@@ -735,6 +735,6 @@ impl super::Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "prefetch_tests.rs"]
 mod tests;

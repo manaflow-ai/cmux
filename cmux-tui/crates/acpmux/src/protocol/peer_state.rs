@@ -360,6 +360,6 @@ pub struct PeerStateChanged {
     pub at: u64,
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_state_tests.rs"]
 mod tests;

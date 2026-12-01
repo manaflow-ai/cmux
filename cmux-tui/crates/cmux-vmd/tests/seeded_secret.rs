@@ -93,7 +93,6 @@ async fn the_credproxy_secret_rides_only_in_the_upstream_authorization() {
         prefix: "Bearer ".into(),
         secret_file,
         slots: None,
-        model_wait: true,
     };
     let proxy = Proxy::with_peer_slot(Rules { rules: vec![rule] }, |_| Some(3)).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

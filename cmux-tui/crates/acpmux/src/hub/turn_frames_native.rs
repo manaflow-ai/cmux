@@ -224,6 +224,6 @@ pub(crate) fn native_shot(session: &str, app: &str, out: &Path) -> bool {
     })
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "turn_frames_native_tests.rs"]
 mod tests;

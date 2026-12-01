@@ -593,6 +593,6 @@ fn launchd_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "exe_swap_tests.rs"]
 mod tests;

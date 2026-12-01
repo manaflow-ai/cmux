@@ -201,6 +201,6 @@ fn end_process(status: i32) -> ! {
     std::process::exit(status)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "stop_watchdog_tests.rs"]
 mod tests;

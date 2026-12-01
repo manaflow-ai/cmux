@@ -986,9 +986,7 @@ export class MockSettingsProvider {
         }
         if (
           (run.action === "signIn" || run.action === "check" || run.action === "autoUpdate") &&
-          !this.harnesses.harnesses.some((h) => h.id === run.id) &&
-          // Like the host: Antigravity's sign-in installs agy first when it isn't here.
-          !(run.action === "signIn" && run.id === "antigravity")
+          !this.harnesses.harnesses.some((h) => h.id === run.id)
         ) {
           throw new ProtocolError("cmux.settings.invalid", "id must be a listed harness");
         }

@@ -2,7 +2,6 @@
 //! lost, and give its agent a new one in its place.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::health::{Lost, LostReason, Symptom};
@@ -95,7 +94,7 @@ impl Host {
     /// old machine is deleted first so its memory counts toward the new one. Returns the new
     /// machine, why the old one was lost (if it was) and the create timing.
     pub async fn replace(
-        self: &Arc<Self>,
+        &self,
         id: &str,
     ) -> Result<(MachineMeta, Option<Lost>, serde_json::Value)> {
         let old = self.machine(id)?;

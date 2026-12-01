@@ -188,7 +188,7 @@ pub(super) fn names() -> BTreeSet<String> {
             mapped_by: Some("pcp".into()),
             hop: Some("127.0.0.1:2".into()),
         },
-        SignalPayload::WgRelay { peer_relay: Some("vm".into()) },
+        SignalPayload::WgRelay {},
         SignalPayload::WgTicket {},
         SignalPayload::Bye { reason: "closed".into() },
     ];

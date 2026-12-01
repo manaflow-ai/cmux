@@ -1140,15 +1140,12 @@ pub(crate) struct Incoming {
     allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
 }
 
-/// A connection to this machine's own cmux-tui session socket: a unix socket, or on Windows the
-/// daemon's AF_UNIX socket bridged to a duplex (`hub_carrier_session_windows.rs`).
+/// A connection to this machine's own cmux-tui session socket (unix only; elsewhere none).
 #[cfg(unix)]
 async fn connect_session(path: &std::path::Path) -> std::io::Result<tokio::net::UnixStream> {
     tokio::net::UnixStream::connect(path).await
 }
-#[cfg(windows)]
-use crate::hub_carrier_session_windows::connect_session;
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 async fn connect_session(_path: &std::path::Path) -> std::io::Result<tokio::io::DuplexStream> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }

@@ -122,6 +122,6 @@ impl Store for Files {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "store_account_tests.rs"]
 mod account_tests;

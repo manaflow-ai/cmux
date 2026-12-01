@@ -571,6 +571,6 @@ pub fn request(sample: &Value) -> Value {
     report(usize::try_from(top).unwrap_or(20))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "heap_sample_tests.rs"]
 mod tests;

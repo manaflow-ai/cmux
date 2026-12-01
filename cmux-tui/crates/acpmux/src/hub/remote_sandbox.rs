@@ -1580,10 +1580,10 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "remote_sandbox_vm_host_tests.rs"]
 mod vm_host_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "remote_sandbox_endpoint_tests.rs"]
 mod endpoint_tests;

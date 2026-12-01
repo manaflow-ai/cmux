@@ -73,6 +73,6 @@ pub(crate) fn arrived() {
     clear_in(&crate::config::home());
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "owner_relaunch_tests.rs"]
 mod tests;

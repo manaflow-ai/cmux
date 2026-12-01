@@ -742,10 +742,10 @@ fn query_component(value: &str) -> String {
     encoded
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "mesh_http_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "mesh_http_team_tests.rs"]
 mod team_tests;

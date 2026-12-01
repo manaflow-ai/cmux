@@ -130,6 +130,6 @@ pub(super) fn sr2_plan(
     Ok((program, args, profile))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "remote_sandbox_sr2_tests.rs"]
 mod tests;

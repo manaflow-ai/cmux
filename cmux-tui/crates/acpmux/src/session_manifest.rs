@@ -585,6 +585,6 @@ pub fn rebind(meta: &mut Value, cwd: &str) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "session_manifest_tests.rs"]
 mod tests;

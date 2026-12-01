@@ -589,25 +589,8 @@ class Loop:
         drift = {"launch": label, "front": front}
         if self.front_tab not in tabs:
             if not tabs:
-                # 2026-11-30 steps b849d03055316459f904fd61 and e380f783 (after #69587): floor1 restored the seeded
-                # workspace with only its conversation tab; the terminal the seed opened with newSurface in the priming
-                # launch was not in the restored session. Open one again (untimed, before the quit's clock), counted
-                # in front_drift as "opened", so the next launch restores a terminal for the probe's key.
-                census = [self.tab_census(w) for w in top.get("workspaces") or []]
-                seed.action("newSurface")
-                end = time.time() + FRONT_WAIT_S
-                while time.time() < end and not seed.front_is_terminal():  # bounded wait for the app's own tab
-                    time.sleep(0.1)
-                front = seed.front()
-                if not seed.front_is_terminal():
-                    raise RuntimeError("launch %s: no terminal tab restored to keep in front, and newSurface opened none "
-                                       "in %d s (front %s; workspaces %s)" % (label, FRONT_WAIT_S, json.dumps(front),
-                                                                             json.dumps(census)[:900]))
-                drift["opened"] = {"from": self.front_tab, "to": front.get("tab"), "restored": census}
-                self.front_tab, self.front_workspace = front.get("tab"), front.get("workspace") or self.front_workspace
-                self.front_drift.append(drift)
-                log(label, "no terminal tab restored; opened one", json.dumps(drift)[:600])
-                return
+                raise RuntimeError("launch %s: no terminal tab restored to keep in front (front %s; workspaces %s)" % (
+                    label, json.dumps(front), json.dumps([self.tab_census(w) for w in top.get("workspaces") or []])[:900]))
             drift["retargeted"] = {"from": self.front_tab, "to": tabs[0]}
             self.front_tab = tabs[0]
             if front.get("tab") == self.front_tab and not front.get("home"):
@@ -634,19 +617,6 @@ class Loop:
             raise RuntimeError("launch %s: app %d ended by itself" % (label, pid))
         self.hold_front(label)
         return p, outp, pid
-
-    def settle_session(self):
-        """One untimed launch after the priming one, quit with the same SIGTERM as the floors: hold_front puts (or opens) a
-        terminal tab in front before that quit, so floor1 starts from a session a quit-and-relaunch has kept, not only
-        from the seed's. 2026-11-30 steps b849d030 and e380f783: the seed's terminal was not restored at floor1."""
-        p, outp, pid = self.idle_instance("settle")
-        os.kill(pid, signal.SIGTERM)
-        if wait_exit(pid, 60) is None:
-            raise RuntimeError("settle: app %d did not quit in 60 s" % pid)
-        try:
-            p.wait(timeout=90)
-        except subprocess.TimeoutExpired:
-            p.terminate()
 
     def run_floors_launch(self, n):
         """quit, launch and ready floors: n no-change launches; each is quit idle with one SIGTERM, as reload's quit."""
@@ -807,7 +777,6 @@ def main():
     try:
         loop = Loop(args)
         loop.prepare()
-        loop.settle_session()
         loop.run_floors_launch(args.rounds)
         loop.run_rounds(args.rounds)
         loop.restore()

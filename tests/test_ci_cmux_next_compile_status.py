@@ -545,12 +545,13 @@ class Placement(unittest.TestCase):
                        "needs.path_route.outputs.mac_release == 'true'", "(github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true')"):
             self.assertIn(needle, release)
 
-    def test_same_repository_prs_and_base_pushes_only_with_step_scripts_checkout(self):
+    def test_same_repository_prs_and_base_pushes_only_with_no_checkout(self):
         j = job()
         for needle in ("github.event.pull_request.head.repo.full_name == github.repository",
                        "github.ref == 'refs/heads/feat-cmux-next'", "needs.path_route.outputs.native == 'true'"):
             self.assertIn(needle, j["if"])
-        assert_only_step_scripts_checked_out(self, j)
+        self.assertEqual(j["permissions"], {})
+        self.assertFalse(any("actions/checkout" in str(step.get("uses", "")) for step in j["steps"]))
         mint = next(step for step in j["steps"] if "create-github-app-token" in str(step.get("uses", "")))
         self.assertEqual(mint["with"]["permission-statuses"], "write")
         self.assertIn("secrets.CMUX_BOT_APP_KEY", mint["with"]["private-key"])
@@ -808,7 +809,7 @@ class ResultsServiceDown(unittest.TestCase):
         code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1", SUPERSEDED_GATE="0")
         self.assertEqual((code, output.strip()), (0, "verdict=unavailable"))
 
-    def test_the_handoff_job_waits_on_the_fallback_and_checks_out_only_step_scripts(self):
+    def test_the_handoff_job_waits_on_the_fallback_and_checks_nothing_out(self):
         j = handoff_job()
         self.assertEqual(j["needs"], ["compile-status", "release-compile-fast", "release-compile", "release-compile-fleet"])
         # The PR fleet step's verdict stands in for the Mac result when that step gave one.
@@ -818,17 +819,9 @@ class ResultsServiceDown(unittest.TestCase):
         self.assertTrue(mac.endswith("|| needs.release-compile.result }}"))
         self.assertIn("needs.compile-status.outputs.handoff != ''", j["if"])
         self.assertIn("always()", j["if"])
-        assert_only_step_scripts_checked_out(self, j)
+        self.assertEqual(j["permissions"], {})
+        self.assertFalse(any("actions/checkout" in str(step.get("uses", "")) for step in j["steps"]))
         self.assertNotEqual(j["name"], job()["name"])  # one check run per name: the gate's red stays compile-status's
-
-
-def assert_only_step_scripts_checked_out(case: unittest.TestCase, j: dict) -> None:
-    """#69420: the job reads its step scripts from a sparse scripts/ci checkout, no credentials kept; nothing else."""
-    case.assertEqual(j["permissions"], {"contents": "read"})
-    checkouts = [step for step in j["steps"] if "actions/checkout" in str(step.get("uses", ""))]
-    case.assertEqual(len(checkouts), 1)
-    case.assertEqual(checkouts[0]["with"]["sparse-checkout"].split(), ["scripts/ci"])
-    case.assertIs(checkouts[0]["with"]["persist-credentials"], False)
 
 
 # Our own endpoints: a cmux.com host, named in the curl or through a variable this workflow sets to one.

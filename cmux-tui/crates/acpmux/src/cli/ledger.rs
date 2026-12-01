@@ -128,6 +128,6 @@ pub async fn run(args: LedgerArgs, json_out: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "ledger_tests.rs"]
 mod tests;

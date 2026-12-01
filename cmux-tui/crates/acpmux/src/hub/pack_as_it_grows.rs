@@ -223,7 +223,7 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "pack_as_it_grows_tests.rs"]
 mod tests;
 

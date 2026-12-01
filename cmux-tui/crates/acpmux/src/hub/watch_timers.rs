@@ -166,6 +166,6 @@ pub(super) fn delivery(w: &Watch, id: String, text: String, done: bool) -> Deliv
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "watch_timers_tests.rs"]
 mod tests;

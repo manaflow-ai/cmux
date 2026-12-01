@@ -179,6 +179,6 @@ pub(crate) fn add_warning(warning: Option<Value>, text: &str, lane: &Lane) -> Va
     warning
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "lane_fanout_tests.rs"]
 mod tests;

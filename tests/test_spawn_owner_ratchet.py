@@ -189,30 +189,6 @@ class SpawnOwnerRatchet(unittest.TestCase):
         listed = sorted(l.split(":")[0].rsplit("/", 1)[1] for l in out.splitlines() if ".rs:" in l)
         self.assertEqual(listed, ["commented.rs", "either.rs", "plain.rs", "release_only.rs"], out)
 
-    def test_an_inline_module_under_a_cfg_all_test_is_test_code(self):
-        # acpmux's shard gates (cmux#66007) write `#[cfg(all(test, acpmux_tests_hub))] mod tests { ... }`;
-        # only `#[cfg(test)]` was read as an inline test module, so its spawns counted as product code.
-        self.baseline({})
-        self.write(HUB, "\n".join([
-            "#[cfg(all(test, acpmux_tests_hub))]",
-            "mod tests {",
-            "    fn t() { tokio::spawn(async {}); }",
-            "}",
-            "#[cfg(all(test, acpmux_tests_hub, unix))]",
-            "#[allow(dead_code)]",
-            "mod unix_tests {",
-            "    fn t() { std::thread::spawn(|| {}); }",
-            "}",
-            "",
-        ]))
-        code, out = self.check()
-        self.assertEqual(code, 0, out)
-        self.assertIn("check-spawn-owner: ok (0 baselined line(s) in 0 file(s))", out)
-        # `any(test, ...)` and `not(test)` still compile outside tests, so their spawns still count.
-        self.write(HUB, "#[cfg(any(test, unix))]\nmod m {\n    fn t() { tokio::spawn(async {}); }\n}\n")
-        code, out = self.check()
-        self.assertEqual(code, 1, out)
-
     def test_the_sibling_ratchets_skip_cfg_test_mod_files_too(self):
         # The same name-only test rule sat in check-no-raw-spawn.py, check-no-process-scan.py,
         # check-app-id-special-cases.py and check-capability-text.py; all four now read rust_test_modules.py.

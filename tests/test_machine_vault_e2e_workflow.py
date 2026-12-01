@@ -3,7 +3,7 @@
 
 The workflow holds the repo's dev stack account and the team's Claude subscription login, adds a macOS
 user and opens ssh to it, so these hold for good: manual dispatch only; feat-cmux-next only; top-level
-`permissions: contents: read` and nothing else; the two stack secrets reach exactly one step, through `env`;
+`permissions: contents: read` and nothing else; the three secrets reach exactly one step, through `env`;
 no Anthropic API key at all, and the Claude login never goes to the vault (only to the user's ssh stdin);
 no `set -x`; the platform origin is development's; the runner is an ephemeral Blacksmith macOS VM named
 as a literal label (never a runner variable or a RUNNER_POOLS pool, which can name a persistent Mac); the channel must contain the
@@ -56,8 +56,9 @@ class MachineVaultE2EWorkflow(unittest.TestCase):
     def test_manual_dispatch_only(self) -> None:
         self.assertEqual(list(load()["on"].keys()), ["workflow_dispatch"])
         inputs = load()["on"]["workflow_dispatch"]["inputs"]
-        self.assertEqual(sorted(inputs), ["acpmux_ref", "bench", "calls", "join_channel", "name", "share", "share_install", "suite"])
-        # Always the model stub: no input brings back a real model (Leo, 11-30: "remove all the true calls to models").
+        self.assertEqual(sorted(inputs), ["acpmux_ref", "bench", "calls", "join_channel", "model", "name", "share", "share_install", "suite"])
+        # The model stub by default; the team's login only on a model: real dispatch (the canary).
+        self.assertEqual((inputs["model"]["default"], inputs["model"]["options"]), ("stub", ["stub", "real"]))
         self.assertEqual(inputs["join_channel"]["default"], "feat-cmux-next")
         self.assertEqual((inputs["suite"]["default"], inputs["suite"]["options"]), ("machine-vault", ["billing", "machine-join", "machine-vault"]))
 
@@ -91,9 +92,9 @@ class MachineVaultE2EWorkflow(unittest.TestCase):
             self.assertNotIn("permissions", job, name)
 
     def test_secrets_reach_one_step_through_env(self) -> None:
-        self.assertEqual(len(re.findall(r"\bsecrets\.[A-Z]", str(load()["jobs"]["e2e"]))), 2)
+        self.assertEqual(len(re.findall(r"\bsecrets\.[A-Z]", str(load()["jobs"]["e2e"]))), 3)
         self.assertEqual(workflow_jobs.secret_names(load()["jobs"]["e2e"]),
-                         {"CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD"})
+                         {"CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD", "CLAUDE_CODE_OAUTH_TOKEN"})
         selected = workflow_jobs.copy_job(load()["jobs"]["e2e"], {"steps": workflow_jobs.DROP})
         self.assertEqual(workflow_jobs.secret_names(selected), set())
         holders = [s for s in steps() if workflow_jobs.secret_names(s)]
@@ -101,10 +102,8 @@ class MachineVaultE2EWorkflow(unittest.TestCase):
         run = holders[0]
         self.assertEqual(run["env"]["CMUX_UITEST_STACK_EMAIL"], "${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}")
         self.assertEqual(run["env"]["CMUX_UITEST_STACK_PASSWORD"], "${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}")
-        # No model login reaches the run: the stub always answers, with a login the script makes up.
-        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", run["env"])
-        self.assertEqual(run["env"]["MODEL_STUB_URL"], "${{ steps.stub.outputs.url }}")
-        self.assertNotIn("if", next(s for s in steps() if s.get("id") == "stub"))
+        # The subscription login reaches the run only on a model: real dispatch (the canary).
+        self.assertEqual(run["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "${{ inputs.model == 'real' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}")
         self.assertNotIn("secrets", run["run"])
         self.assertNotIn("CMUX_UITEST_STACK", run["run"])
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", run["run"])

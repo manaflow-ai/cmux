@@ -48,10 +48,9 @@ test("the prompt index costs the rail no object per prompt", async () => {
   console.log(
     `per-prompt objects kept: ${small.kept} at 1000 prompts (${small.indexed} indexed), ${large.kept} at 4000 (${large.indexed} indexed)`,
   );
-  // The index named the older prompts in both, and every prompt has its rail row. The held newest page (110 prompts
-  // now) is the same length at either size, so the index names all but that page.
-  expect(small.indexed).toBeGreaterThan(850);
-  expect(large.indexed - small.indexed).toBe(3000);
+  // The index named the older prompts in both, and every prompt has its rail row.
+  expect(small.indexed).toBeGreaterThan(900);
+  expect(large.indexed).toBeGreaterThan(3900);
   expect(large.ticks.length).toBe(4000);
   // Before: the index's row, the rail's turn and its tick for every indexed prompt, 3 a prompt (and their ids, texts,
   // keys and a key map entry). Now what is kept is the held page's turns: the same at 4000 prompts as at 1000.

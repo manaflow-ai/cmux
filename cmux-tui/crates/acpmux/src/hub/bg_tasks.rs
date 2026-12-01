@@ -986,7 +986,7 @@ async fn bg_spawn(
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod workflow_output_tests {
     use super::*;
     use base64::Engine;
@@ -1073,7 +1073,7 @@ mod workflow_output_tests {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod wait_lock_tests {
     use super::*;
 

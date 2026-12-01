@@ -474,6 +474,6 @@ async fn save_csv(body: &[u8], disposition: Option<&str>) -> Value {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "team_audit_tests.rs"]
 mod tests;

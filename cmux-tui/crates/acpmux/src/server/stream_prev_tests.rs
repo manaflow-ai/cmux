@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! `Conn::stream_prev` on the wire: each event-stream record names the one this stream sent
 //! before it (`prev`), so a client that lost records on the way sees the hole at the next one
 //! and reads it from its cursor, instead of drawing it until a reload (cmuxterm-hq#27887).

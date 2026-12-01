@@ -401,8 +401,6 @@ def prepare(args: argparse.Namespace) -> int:
             log(f"fast-gates: pull request #{args.pr} ({head}) does not merge cleanly into {BRANCH} ({base}): "
                 f"merge conflict in {', '.join(conflicts) or 'the tree'}. Merge {BRANCH} into the branch, "
                 "push, and the gates run again.")
-            # Recorded for the post job: a conflict gave the gates no merge to judge, so it posts no failure.
-            write_outputs(args.output, {"unmergeable": "true"})
             return 1
         merge = rev(repo, "HEAD")
         ratchet = ratchet_needed(repo, args.event, base, head)

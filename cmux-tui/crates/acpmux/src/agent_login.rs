@@ -95,7 +95,7 @@ pub mod github;
 mod hot;
 pub mod machine_sign_out;
 pub mod parse;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;
 
 /// Listed in `initialize`'s `_meta.acpmux.features`: this daemon answers

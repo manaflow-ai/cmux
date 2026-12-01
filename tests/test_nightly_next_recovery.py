@@ -307,8 +307,7 @@ class WorkflowTests(unittest.TestCase):
         # token spread (#64981) also hands it the cmux-bot App and the quota pool's read tokens.
         self.assertEqual(workflow_jobs.resolve(jobs["find-nightly-next-recovery"]).environment,
                          {"name": "ci-routing-agent", "deployment": False})
-        self.assertEqual(workflow_jobs.secret_names(jobs["find-nightly-next-recovery"]), {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"})
-        # #69078 reverted #64981's quota-pool read tokens here: the routing App, then cmux-bot.
+        self.assertEqual(workflow_jobs.secret_names(jobs["find-nightly-next-recovery"]), {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY", "CI_POOL_TOKEN_1", "CI_POOL_TOKEN_2"})
         recover_text = json.dumps(jobs["recover-nightly-next-notarization"])
         self.assertNotIn("CF_R2_", recover_text)
         self.assertFalse(workflow_jobs.reads_secret(jobs["recover-nightly-next-notarization"],

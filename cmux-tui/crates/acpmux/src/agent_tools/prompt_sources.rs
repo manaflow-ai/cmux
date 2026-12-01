@@ -180,6 +180,6 @@ impl AgentTools {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "prompt_sources_tests.rs"]
 mod tests;

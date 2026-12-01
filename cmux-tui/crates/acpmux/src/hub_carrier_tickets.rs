@@ -304,6 +304,6 @@ impl Tickets for CachedTickets {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "hub_carrier_tickets_tests.rs"]
 mod tests;

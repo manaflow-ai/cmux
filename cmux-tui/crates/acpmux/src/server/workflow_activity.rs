@@ -358,6 +358,6 @@ pub(crate) fn owner_call<'a>(
     })
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "workflow_activity_tests.rs"]
 mod tests;

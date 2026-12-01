@@ -720,7 +720,7 @@ pub enum Control {
     Peer,
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "web_control_mode_write_tests.rs"]
 mod mode_write_tests;
 

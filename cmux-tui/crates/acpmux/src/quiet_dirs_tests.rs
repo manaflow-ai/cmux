@@ -23,7 +23,6 @@ fn named(rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>, path: &P
 /// A folder standing in for a missing one (watched for its entries) sends nothing for a read
 /// or a write of a file in it, and sends a folder made in it; a followed folder sends a
 /// write. Dropping the watch ends the thread, which drops its sender.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn an_entries_watch_ignores_opens_and_writes_and_sees_a_folder_made() {
     let base = tempfile::tempdir().unwrap();
@@ -64,7 +63,6 @@ fn an_entries_watch_ignores_opens_and_writes_and_sees_a_folder_made() {
 /// `~/.config/cmux` made between `sync`'s look (which found only the home) and the home's
 /// watch: no event ever names it, so the folder must be watched by that same look, or a
 /// later write of a file in it is never seen.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_folder_made_while_sync_looks_is_watched_by_that_sync() {
     let base = tempfile::tempdir().unwrap();
@@ -84,7 +82,6 @@ fn a_folder_made_while_sync_looks_is_watched_by_that_sync() {
 /// A followed folder removed between `sync`'s look (which found it) and its watch: the add
 /// fails, so that same sync watches its nearest existing ancestor instead, or nothing is
 /// watched and the folder made again is never seen (#42594 F1).
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_folder_removed_while_sync_looks_falls_back_to_its_ancestor() {
     let base = tempfile::tempdir().unwrap();
@@ -109,7 +106,6 @@ fn a_folder_removed_while_sync_looks_falls_back_to_its_ancestor() {
 
 /// A followed folder replaced under its name (`mv` away, `mv` another in) is watched again:
 /// a write into the new folder is sent, and the kernel holds one watch, not two.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_folder_replaced_by_mv_is_watched_again() {
     let base = tempfile::tempdir().unwrap();
@@ -134,7 +130,6 @@ fn a_folder_replaced_by_mv_is_watched_again() {
 
 /// A link to a folder not made yet: making the folder watches it, and a file written into it
 /// is sent.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_link_to_a_folder_made_later_is_followed() {
     let base = tempfile::tempdir().unwrap();

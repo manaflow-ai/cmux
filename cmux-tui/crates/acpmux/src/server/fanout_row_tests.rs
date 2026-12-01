@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! A record's row is built, and a peer's row parsed, once however many connections watch it
 //! (`SharedRow`, `HubEvent::row`): the fan-out tasks send it one after another, and each found the
 //! row let go by the one before and built it again (a symbolized sample of a 45-peer host: the

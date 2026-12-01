@@ -1157,11 +1157,11 @@ fn truncate_last_message(text: &str) -> String {
 #[path = "subagent_expiry.rs"]
 pub mod expiry;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "subagents_codex_tests.rs"]
 mod codex_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "subagents_background_tests.rs"]
 mod background_tests;
 

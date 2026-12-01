@@ -135,7 +135,6 @@
 .github/workflows/cmux-next-notices.yml
 .github/workflows/cmux-next-post-merge.yml
 .github/workflows/cmux-next-pr-autofix.yml
-.github/workflows/cmux-next-pr-pipeline-ios-batch.yml
 .github/workflows/cmux-next-pr-pipeline-linux-batch.yml
 .github/workflows/cmux-next-scale-fixture.yml
 .github/workflows/cmux-next-shell-integration.yml

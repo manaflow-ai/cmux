@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! What a peer's refresh costs every other peer: the rows walked and built while the rows writer
 //! lock is held (`remote_table::under_writer`), for a peer with 2,000 live chats, the count a
 //! goal's attached chats reach.

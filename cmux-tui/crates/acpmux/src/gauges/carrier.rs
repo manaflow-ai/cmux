@@ -169,6 +169,6 @@ pub fn status_line(carrier: &Value) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "carrier_tests.rs"]
 mod tests;

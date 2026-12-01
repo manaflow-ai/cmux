@@ -231,6 +231,6 @@ impl LocalStore {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "text_index_tests.rs"]
 mod tests;

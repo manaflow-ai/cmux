@@ -79,7 +79,7 @@ pub fn lines(report: &Value) -> Vec<String> {
         .collect()
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

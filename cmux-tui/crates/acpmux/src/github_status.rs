@@ -319,6 +319,6 @@ async fn from_gh(gh: &OsString) -> Option<Value> {
     Some(status)
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "github_status_tests.rs"]
 mod tests;

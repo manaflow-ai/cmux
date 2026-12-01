@@ -450,14 +450,13 @@ describe("agent page variants", () => {
     const release = "https://cmux-docs-release.vercel.app";
     const fromRelease = buildLlmsText(release, { CMUX_DOCS_CHANNEL: "release" });
     expect(fromRelease).toContain(`(${release}/docs/cloud.md)`);
-    // cmux-next docs are only in the nightly zone, and cmux.com/docs/nightly/next/* answers 404: the repository copy.
-    expect(fromRelease).toContain("(https://raw.githubusercontent.com/manaflow-ai/cmux/feat-cmux-next/docs/cmux-next/guide/own-keys.md)");
-    expect(fromRelease).not.toContain("/docs/nightly/next");
+    // cmux-next docs are only in the nightly zone: their public cmux.com URL.
+    expect(fromRelease).toContain("(https://cmux.com/docs/nightly/next/own-keys.md)");
     expect(fromRelease).not.toContain(`${release}/docs/next`);
     expect(fromRelease).toContain("(https://cmux.com/pricing.md)");
 
     const fromSite = buildLlmsText("https://preview.example", {});
-    expect(fromSite).toContain("(https://raw.githubusercontent.com/manaflow-ai/cmux/feat-cmux-next/docs/cmux-next/guide/own-keys.md)");
+    expect(fromSite).toContain("(https://preview.example/docs/nightly/next/own-keys.md)");
     expect(fromSite).toContain("(https://preview.example/docs/cloud.md)");
   });
 
