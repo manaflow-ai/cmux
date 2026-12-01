@@ -595,6 +595,22 @@ class FetchSelectionTests(unittest.TestCase):
         self.assertEqual((usage.queued, usage.running), (2, 1))
         self.assertEqual(janitor.format_age(NOW - usage.oldest_queued_at), "1h30m")
 
+    def test_environment_approval_waiting_job_does_not_count_as_pool_demand(self):
+        waiting = {"status": "waiting", "name": "macos / shard", "labels": [MAC], "created_at": iso(90)}
+        usage = janitor.macos_usage([waiting])
+        self.assertEqual((usage.queued, usage.running), (0, 0))
+        self.assertEqual(usage.held_by_pool, {})
+        self.assertEqual(usage.queued_by_pool, {})
+
+    def test_waiting_job_does_not_trigger_pool_pressure_or_cancellation(self):
+        run = make_run(event="push", branch="exp/incremental-waiting")
+        jobs = {run["id"]: [{"status": "waiting", "name": "macos / shard", "labels": [MAC],
+                              "created_at": iso(90)}]}
+        result = plan([run], jobs, threshold=0)
+        self.assertEqual(result.queued_macos_jobs, 0)
+        self.assertFalse(result.over_threshold)
+        self.assertEqual(result.to_cancel(), [])
+
 
 class GraphQLTests(unittest.TestCase):
     def test_single_query_for_all_branches(self):
@@ -714,7 +730,7 @@ class WorkflowShapeTests(unittest.TestCase):
         self.assertIn("\npermissions: {}\n", text)
         # The ci-bot environment holds the sweep's dispatch credentials (118e52e14907).
         self.assertIn("  sweep:\n    environment:\n      name: ci-bot\n      deployment: false\n    permissions:\n      actions: write\n      pull-requests: read\n      contents: read\n", text)
-        self.assertIn("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}", text)
+        self.assertIn("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}", text)
         # Every sweep that may cancel shares one group; only a dispatched dry run, which cancels
         # nothing, gets its own, so the next cron sweep cannot replace it while it waits.
         self.assertIn("concurrency:\n  group: ci-queue-janitor${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && format('-dry-run-{0}', github.run_id) || '' }}\n  cancel-in-progress: false\n", text)

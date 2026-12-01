@@ -51,6 +51,7 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
     static let fade: CGFloat = 16
 
     /// A plan over `blocks` (``blocks(of:)`` of the base) for a card `card` tall whose top was at `groupTop`.
+    /// The origin and the accepted slots are the reducer's (`sidebar_group_drag`, op `make`).
     ///
     /// - Parameters:
     ///   - lead: The spacing above the card in the slot past the last block.
@@ -65,45 +66,36 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
         self.card = card
         self.lead = lead
         self.trail = trail
-        let origin = Self.rawSlot(top: groupTop, in: blocks)
-        self.origin = origin
-        var accepts = allowed ?? Array(repeating: true, count: blocks.count + 1)
-        if accepts.count != blocks.count + 1 { accepts = Array(repeating: false, count: blocks.count + 1) }
-        accepts[origin] = true
-        self.allowed = accepts
+        let wire = Wire.Plan(blocks: Wire.blocks(blocks), group_top: Double(groupTop), card: Double(card),
+                             lead: Double(lead), trail: Double(trail), allowed: allowed, origin: 0)
+        let made = Self.call(Wire.Make(blocks: wire.blocks, group_top: wire.group_top, card: wire.card,
+                                       lead: wire.lead, trail: wire.trail, allowed: allowed), as: Wire.PlanReply.self)?.plan
+        self.origin = made?.origin ?? 0
+        self.allowed = made?.allowed ?? Array(repeating: true, count: blocks.count + 1)
     }
 
     /// The slot a card whose centre is at `centre` (list coordinates) takes.
     ///
     /// The card's centre in base space is its top (the gap the card stands in collapses to the slot's top): the
-    /// slot is the number of blocks whose base midpoint is above it. Moving down, the card goes past a block once
-    /// its bottom reaches that block's drawn middle (less the spacing); moving up, once its top reaches the drawn
-    /// middle of the block above. A slot the drop cannot take gives the nearest one that can (the upper on a tie).
+    /// slot is the number of blocks whose base midpoint is above it. A slot the drop cannot take gives the nearest
+    /// one that can (the upper on a tie). The reducer decides (`sidebar_group_drag`, op `slot`).
     func slot(cardCentre centre: CGFloat) -> Int {
-        let raw = Self.rawSlot(top: centre - card / 2, in: blocks)
-        if allowed[raw] { return raw }
-        for distance in 1...max(1, blocks.count) {
-            if raw - distance >= 0, allowed[raw - distance] { return raw - distance }
-            if raw + distance <= blocks.count, allowed[raw + distance] { return raw + distance }
-        }
-        return origin
+        Self.call(Wire.Slot(plan: wire, centre: Double(centre)), as: Wire.SlotReply.self)?.slot ?? origin
     }
 
-    /// The number of blocks whose midpoint is above `y` (binary search: the midpoints rise top to bottom).
-    private static func rawSlot(top y: CGFloat, in blocks: [Block]) -> Int {
-        var low = 0, high = blocks.count
-        while low < high {
-            let mid = (low + high) / 2
-            let block = blocks[mid].range
-            if (block.lowerBound + block.upperBound) / 2 < y { low = mid + 1 } else { high = mid }
-        }
-        return low
+    /// A whole group entering this list goes between top-level blocks. The section header is its first slot.
+    static func externalDrop(at y: CGFloat, in blocks: [Block]) -> SidebarTabDrop? {
+        guard let drop = call(Wire.Drop(blocks: Wire.blocks(blocks), y: Double(y)), as: Wire.DropReply.self)?.drop,
+              blocks.indices.contains(drop.head) else { return nil }
+        return .newWorkspace(section: blocks[drop.head].head.section, group: nil, index: drop.index)
     }
 
     /// The top of the card standing in `slot` (base and drawn coordinates: nothing above it moves).
     func top(of slot: Int) -> CGFloat {
-        if blocks.indices.contains(slot) { return blocks[slot].range.lowerBound }
-        return blocks.last.map { $0.range.upperBound + lead } ?? groupTop
+        guard slot >= 0, let top = Self.call(Wire.Top(plan: wire, slot: slot), as: Wire.TopReply.self)?.top else {
+            return groupTop
+        }
+        return CGFloat(top)
     }
 
     /// The list as drawn with the card in `slot`: `base` with every row at or below the slot's top moved down by
@@ -135,9 +127,9 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
     ///   - top: The card's top.
     ///   - full: The card's uncut height.
     static func cardHeight(rows: [ClosedRange<CGFloat>], top: CGFloat, full: CGFloat, maxRows: Int = 3) -> CGFloat {
-        let shown = rows.filter { $0.upperBound > $0.lowerBound }
-        guard shown.count > maxRows + 1 else { return full }
-        return min(full, shown[maxRows].upperBound - top)
+        let request = Wire.CardHeight(rows: rows.map { [Double($0.lowerBound), Double($0.upperBound)] }, top: Double(top),
+                                      full: Double(full), max_rows: max(0, maxRows))
+        return call(request, as: Wire.HeightReply.self).map { CGFloat($0.height) } ?? full
     }
 
     /// The top-level blocks of `rows` (a laid-out list), top to bottom.
@@ -146,24 +138,113 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
     /// its members, its "Done" and "Show more" rows and every subgroup under it (rows deeper than the top level),
     /// so a parent and its subgroups are one block. A loose workspace's block is its row.
     static func blocks(of rows: [SidebarRow]) -> [Block] {
-        var blocks: [Block] = []
-        var openGroup: GroupID?
-        for case var row in rows where row.height > 0 {
-            // A group's one row starts its group's block, as its header did (`SidebarLayout+SoleMember`).
-            if let header = row.standingHeader { row = header }
-            let inOpenGroup = openGroup != nil && (row.group == openGroup || row.depth > 0)
-            let joins: Bool = switch row.key {
-            case .workspace, .item, .group, .doneFold, .showMore: inOpenGroup
-            default: false
-            }
-            if joins, let last = blocks.last {
-                blocks[blocks.count - 1].range = last.range.lowerBound...max(last.range.upperBound, row.maxY)
-                if case .group = row.key { blocks[blocks.count - 1].nextIndex = max(last.nextIndex, row.siblingIndex + 1) }
-                continue
-            }
-            blocks.append(Block(range: row.y...row.maxY, head: row, nextIndex: row.siblingIndex + 1))
-            openGroup = if case let .group(id) = row.key { id } else { nil }
+        // A group's one row starts its group's block, as its header did (`SidebarLayout+SoleMember`).
+        let heads = rows.map { $0.standingHeader ?? $0 }
+        guard let answer = call(Wire.Blocks(rows: heads.map(Wire.Row.init)), as: Wire.BlocksReply.self) else { return [] }
+        return answer.blocks.compactMap { block in
+            guard heads.indices.contains(block.head) else { return nil }
+            return Block(range: CGFloat(block.low)...CGFloat(max(block.low, block.high)), head: heads[block.head],
+                         nextIndex: block.next_index)
         }
-        return blocks
+    }
+
+    /// This plan as the reducer reads it.
+    private var wire: Wire.Plan {
+        Wire.Plan(blocks: Wire.blocks(blocks), group_top: Double(groupTop), card: Double(card), lead: Double(lead),
+                  trail: Double(trail), allowed: allowed, origin: origin)
+    }
+
+    private static func call<Request: Encodable, Response: Decodable>(_ request: Request, as: Response.Type) -> Response? {
+        RustSidebarClient.call("sidebar_group_drag", request, as: Response.self)
+    }
+
+    /// The `sidebar_group_drag` op's JSON (cmux-layout-reducer `sidebar_group_drag.rs`).
+    private enum Wire {
+        /// A row's kind as block grouping reads it; any other row opens its own block.
+        static func kind(_ key: SidebarRowKey) -> String {
+            switch key {
+            case .section: "section"
+            case .emptySection: "empty_section"
+            case .group: "group"
+            case .workspace: "workspace"
+            case .item: "item"
+            case .doneFold: "done_fold"
+            case .showMore: "show_more"
+            default: "other"
+            }
+        }
+
+        struct Row: Encodable {
+            var kind: String
+            var group: String?
+            var group_id: String?
+            var depth: Int
+            var y: Double
+            var height: Double
+            var sibling_index: Int
+            init(_ row: SidebarRow) {
+                kind = Wire.kind(row.key)
+                group = row.group?.rawValue
+                group_id = if case let .group(id) = row.key { id.rawValue } else { nil }
+                (depth, y, height, sibling_index) = (row.depth, Double(row.y), Double(row.height), row.siblingIndex)
+            }
+        }
+
+        struct Block: Codable {
+            var low: Double
+            var high: Double
+            var head: Int
+            var head_kind: String
+            var head_sibling_index: Int
+            var next_index: Int
+        }
+
+        /// Swift's blocks sent back; `head` is the block's own index, so an answer's head names a block.
+        static func blocks(_ blocks: [SidebarGroupDragPlan.Block]) -> [Block] {
+            blocks.enumerated().map { index, block in
+                Block(low: Double(block.range.lowerBound), high: Double(block.range.upperBound), head: index,
+                      head_kind: kind(block.head.key), head_sibling_index: block.head.siblingIndex,
+                      next_index: block.nextIndex)
+            }
+        }
+
+        struct Plan: Codable {
+            var blocks: [Block]
+            var group_top: Double
+            var card: Double
+            var lead: Double
+            var trail: Double
+            var allowed: [Bool]?
+            var origin: Int
+        }
+
+        struct Blocks: Encodable { let op = "blocks"; var rows: [Row] }
+        struct Make: Encodable {
+            let op = "make"
+            var blocks: [Block]
+            var group_top: Double
+            var card: Double
+            var lead: Double
+            var trail: Double
+            var allowed: [Bool]?
+        }
+        struct Slot: Encodable { let op = "slot"; var plan: Plan; var centre: Double }
+        struct Top: Encodable { let op = "top"; var plan: Plan; var slot: Int }
+        struct CardHeight: Encodable {
+            let op = "card_height"
+            var rows: [[Double]]
+            var top: Double
+            var full: Double
+            var max_rows: Int
+        }
+        struct Drop: Encodable { let op = "external_drop_blocks"; var blocks: [Block]; var y: Double }
+
+        struct BlocksReply: Decodable { var blocks: [Block] }
+        struct PlanReply: Decodable { var plan: Plan }
+        struct SlotReply: Decodable { var slot: Int }
+        struct TopReply: Decodable { var top: Double }
+        struct HeightReply: Decodable { var height: Double }
+        struct DropAnswer: Decodable { var head: Int; var index: Int }
+        struct DropReply: Decodable { var drop: DropAnswer? }
     }
 }

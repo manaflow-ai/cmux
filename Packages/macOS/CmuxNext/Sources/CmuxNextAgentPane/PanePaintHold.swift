@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
 
@@ -21,6 +22,20 @@ public protocol PaneFirstPaintGated: AnyObject {
 extension PaneFirstPaintGated {
     public var neverPainted: Bool { awaitsFirstPaint }
     public func standInUntilPainted() -> Bool { false }
+}
+
+/// Content that draws in a window of its own over its view (a Chromium page). A hold's alpha does not hide such a
+/// window, so the hold has it hidden, and a hidden Chromium page draws no frame: one that waits to draw again at a new
+/// size (a chat or New Tab page moved to another pane) never answered, and its pane showed the tab before it until
+/// the hold's limit, 500 ms (Leo 2026-11-22: "panes moving back and forth between splits ... slow ... jitters").
+/// It draws out of sight for the hold instead, and comes back in the transaction that ends the hold.
+@MainActor
+public protocol PanePaintHoldUnseen: AnyObject {
+    /// A hold made this content unseen until it painted. True when it now draws out of sight; the hold then calls
+    /// ``endDrawingUnseen()`` when it ends. False: it stays as it is (nothing of its own to draw, or held already).
+    func drawUnseenForPaintHold() -> Bool
+    /// The hold ended: back in place, in the caller's transaction.
+    func endDrawingUnseen()
 }
 
 /// The outgoing view a container (a pane, or the window's content area
@@ -64,6 +79,15 @@ public final class PanePaintHold {
     private var place: KeptPlace?
     /// Work that waits for the kept view to stop showing (``afterHold(of:_:)``); it outlives a hand-off to the next hold.
     private var afterEnd: [() -> Void] = []
+    /// Brings back the incoming view that draws out of sight for this hold (``PanePaintHoldUnseen``).
+    private var unseen: (() -> Void)?
+
+    /// The incoming view that drew out of sight is back in place.
+    private func showUnseen() {
+        let back = unseen
+        unseen = nil
+        back?()
+    }
 
     private struct KeptPlace {
         weak var view: NSView?
@@ -116,6 +140,12 @@ public final class PanePaintHold {
             host.addSubview(incoming, positioned: .above, relativeTo: outgoing)
         }
         incoming.alphaValue = 0
+        showUnseen() // a hold that this one replaces
+        // The incoming view itself, which its container judged to wait for its frame (``holds(_:replacing:)``): a page
+        // inside a larger view that a hold keeps unseen (a workspace) stays hidden in place, as before.
+        if let content = incoming as? any PanePaintHoldUnseen, content.drawUnseenForPaintHold() {
+            unseen = { [weak content] in content?.endDrawingUnseen() }
+        }
         PageWebView.syncChromiumVisibility(in: incoming)
         #if DEBUG || CMUX_BENCH_HOOKS
         ChatOpenTrace.shared.mark(.holdBegin, view: incoming)
@@ -182,6 +212,7 @@ public final class PanePaintHold {
         deadline.cancel()
         release = nil
         ended = nil
+        showUnseen()
         if let incoming {
             remove(incoming)
             // Page views are reused: one shown later must not stay invisible.
@@ -190,6 +221,16 @@ public final class PanePaintHold {
         }
         outgoing = nil
         incoming = nil
+    }
+
+    /// Ends the hold when the view waiting to show is an agent page opening on a subagent of its chat, and says true:
+    /// the chat it keeps moves to its dock beside the subagent at once (main pane layout). Held, the chat showed in the
+    /// subagent's pane, at the subagent's width, while its dock waited for it (Lucas 2026-11-30: the parent's page in
+    /// the subagent pane, then a shift). The subagent shows its own loading state until its page paints.
+    public func endForSubagentPage() -> Bool {
+        guard holding, (incoming as? AgentPaneView)?.model.opensOnSubagent == true else { return false }
+        end()
+        return true
     }
 
     /// Ends the hold (only hold `token`, when given): the outgoing view goes
@@ -206,6 +247,8 @@ public final class PanePaintHold {
         CATransaction.setDisableActions(true)
         releasePlace()
         if let outgoing { release?(outgoing) }
+        // Shown first: a page back from out of sight never lies in place under a clear view (hidden to Chromium).
+        showUnseen()
         incoming?.alphaValue = 1
         if let incoming { PageWebView.syncChromiumVisibility(in: incoming) }
         if let outgoing { PageWebView.syncChromiumVisibility(in: outgoing) }
@@ -257,17 +300,6 @@ public final class PanePaintHold {
     }
 }
 
-/// A page in a workspace that draws its own frames (a chat's web page). Parked with its workspace,
-/// it draws nothing, and shown again it shows the last frame it drew, at the size it drew it, until
-/// it lays out again.
-@MainActor
-public protocol WorkspacePageRedrawing: AnyObject {
-    /// It drew before. One that has not covers itself with its own loading state.
-    var hasDrawnFrame: Bool { get }
-    /// Runs `body` once it drew at the size it shows at after the next layout.
-    func whenRedrawn(_ body: @escaping () -> Void)
-}
-
 extension AgentPaneView: WorkspacePageRedrawing {
     public var hasDrawnFrame: Bool { model.hasPainted }
     public func whenRedrawn(_ body: @escaping () -> Void) { redraw.when(self, body) }
@@ -305,6 +337,11 @@ public struct DrawnPages {
                 if left == 0 { body() }
             }
         }
+    }
+
+    /// The layout ``whenRedrawn(_:)`` was asked before is done.
+    public func layoutDone() {
+        for page in pages { page.revealLayoutDone() }
     }
 }
 

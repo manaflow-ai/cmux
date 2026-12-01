@@ -27,6 +27,10 @@ public final class ChildPageFocus {
     public weak var page: AnyObject?
     /// A grant is running (``focus(_:)``).
     private var granting = false
+    /// A click into `window` returned the keys while ``page`` stayed focused (``keysReturned(to:during:)``):
+    /// the one case ``refocus(_:)`` grants the same page again (CMUX-655). Any other key change to the
+    /// cmux window (activation, an accessibility raise, a menu) keeps the keys where they went.
+    public private(set) var clickReturnedKeys = false
     private let keys: any KeyWindowSwitching
     /// Gives (true) or takes (false) a page's focus; giving a Chromium page focus makes its window key.
     private let setFocus: (AnyObject, Bool) -> Void
@@ -65,7 +69,28 @@ public final class ChildPageFocus {
     public func focus(_ next: AnyObject) {
         guard page !== next else { return }
         blurPage()
+        clickReturnedKeys = false
         page = next
+        granting = true
+        defer { granting = false }
+        setFocus(next, true)
+    }
+
+    /// Re-grants a page that remains the focus target after its Chromium child window lost the keys
+    /// during a click. The regular `focus` method is intentionally idempotent, but an owner-window
+    /// mouse-down can return the keys without changing the focus target.
+    ///
+    /// - Parameters:
+    ///   - next: The page that stays focused.
+    ///   - afterClick: Grant only if a click returned the keys (``clickReturnedKeys``); `false` when
+    ///     another page window took them, which always asks again.
+    public func refocus(_ next: AnyObject, afterClick: Bool = true) {
+        guard page === next, !granting, !afterClick || clickReturnedKeys else { return }
+        clickReturnedKeys = false
+        guard canTakeKeys(next) else {
+            keepAsk(next)
+            return
+        }
         granting = true
         defer { granting = false }
         setFocus(next, true)
@@ -88,7 +113,11 @@ public final class ChildPageFocus {
     /// - Returns: Whether a page lost focus; the caller then re-applies its target.
     public func keysReturned(to window: NSWindow, during event: NSEvent? = NSApplication.shared.currentEvent) -> Bool {
         let clicks: [NSEvent.EventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        guard !granting, let page, keys.isKey(window), !clicks.contains(where: { $0 == event?.type }) else { return false }
+        guard !granting, let page, keys.isKey(window) else { return false }
+        if clicks.contains(where: { $0 == event?.type }) {
+            noteClickReturnedKeys()
+            return false
+        }
         // The page's window was ordered out (its host hidden or empty): a grant now would order it in and take the keys
         // again, and the next layout pass would order it out again (31 key changes per Cmd-N, INSTANT OWNER #36474).
         // It keeps focus and its ask; it is granted once it can take the keys.
@@ -104,11 +133,20 @@ public final class ChildPageFocus {
     /// click chose a page). The old page drops a kept ask, so it cannot take the keys later.
     public func replace(with next: AnyObject?) {
         if let old = page, old !== next { dropAsk(old) }
+        if page !== next { clickReturnedKeys = false }
         page = next
+    }
+
+    /// A click into the cmux window took the keys while a page stays focused: the next ``refocus(_:)``
+    /// of that page grants it again.
+    public func noteClickReturnedKeys() {
+        guard page != nil else { return }
+        clickReturnedKeys = true
     }
 
     /// The focused page loses focus. The key window does not change.
     public func blurPage() {
+        clickReturnedKeys = false
         guard let old = page else { return }
         page = nil
         setFocus(old, false)
