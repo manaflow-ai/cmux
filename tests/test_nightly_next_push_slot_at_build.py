@@ -378,7 +378,7 @@ else:
 
 
 def leave_in_slot(heads: list[str], tip: str, *, feat: str = "", asked_min_ago: float = 0.5, calls: list | None = None,
-                  gh_prelude: str = "", admitted_min_ago: float | None = None, **env_extra) -> tuple:
+                  gh_prelude: str = "", admitted_min_ago: float | None = None, root: Path = ROOT, **env_extra) -> tuple:
     """resolve-leave-build-slot.sh with IN_SLOT=1: the fake gh answers `heads` for nightly-next in turn (the last one
     repeats), `feat` for feat-cmux-next and, for the run's jobs, resolve's end `asked_min_ago` minutes ago. Every gh
     call, with the GH_BUDGET_WAIT_MAX_SECONDS it saw, is appended to `calls`; `gh_prelude` runs first in the fake.
@@ -419,8 +419,10 @@ echo $((n + 1)) > {tmp}/n
         env.update(PATH=f"{tmp}:{os.environ['PATH']}", GITHUB_OUTPUT=str(out), GITHUB_ENV=str(envfile), TIP_SHA=tip,
                    REPOSITORY="o/r", GITHUB_RUN_ID="1", YIELD_MINUTES="1", YIELD_POLL_SECONDS="0", IN_SLOT="1")
         env.update(env_extra)
+        if "PATH" in env_extra:  # extra fakes (curl) go after this helper's gh and git
+            env["PATH"] = f"{tmp}:{env_extra['PATH']}"
         try:
-            subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/resolve-leave-build-slot.sh")], env=env,
+            subprocess.run(["bash", str(root / "scripts/ci/nightly-steps/resolve-leave-build-slot.sh")], env=env,
                            check=True, capture_output=True, timeout=120)
         except subprocess.TimeoutExpired:
             return "still running after 120 s", ""
@@ -527,6 +529,62 @@ for kept in ("Upload nightly variant artifacts", "Keep the nightly-next dSYMs fo
              "Wipe this job's credentials and temp files"):
     if kept not in names[release_at:]:
         failures.append(f"{kept!r} stays in nightly-next-one after the feed (the next build reuses its workspace)")
+
+# A newer commit counts as buildable only when main's tick would promote it: its tree-commit marker and a passing
+# Release compile (the tick's precheck). 2026-12-01: baa7ead8 left the free signing Mac at 06:19 and 06:53 for marked
+# commits whose compile verdicts were "superseded" with no pass yet; the tick promoted nothing, retry 2 built baa7ead8
+# from 07:00 and the NEXT feed sat 144 min behind main. The fake curl answers each commit's verdict from VERDICTS.
+MARKED = "e95bf246b8e95bf246b8e95bf246b8e95bf246b8"
+COVER = "ed2fc0a4e183c18f83b175c8d49f4b57b1d4efce"
+
+
+def leave_with_verdicts(verdicts: dict[str, tuple[int, dict]]) -> tuple:
+    import json
+    import shutil
+    with tempfile.TemporaryDirectory() as tree:
+        root = Path(tree)
+        for rel in ("scripts/ci/nightly-steps/resolve-leave-build-slot.sh", "scripts/ci/timeout.sh",
+                    "scripts/cmux-next/lib/origin-net.sh"):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, root / rel)
+        (root / "scripts/cmux-next/tree-commit-marker.sh").write_text(
+            f'#!/bin/sh\n[ "$2" = {MARKED} ] && exit 0\nexit 1\n')
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        for sha, (code, body) in verdicts.items():
+            (bin_dir / f"verdict-{sha}").write_text(json.dumps(body) + "\n" + str(code))
+        (bin_dir / "curl").write_text(f"""#!/bin/sh
+for a in "$@"; do case "$a" in http*) url="$a" ;; esac; done
+sha="${{url##*/}}"; sha="${{sha%%\\?*}}"
+[ -f {bin_dir}/verdict-$sha ] && cat {bin_dir}/verdict-$sha || printf '{{}}\\n404'
+""")
+        (bin_dir / "curl").chmod(0o755)
+        compare = f'*/compare/*) printf "%s\\n" {MARKED} {FEAT_TIP} ;; esac; case "$2" in'
+        return leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, root=root,
+                             gh_prelude=f'case "$2" in {compare} esac', PATH=f"{bin_dir}:{os.environ['PATH']}")
+
+
+def compile_result(sha: str, state: str, by: str = "") -> tuple[int, dict]:
+    return 200, {"sha": sha, "repo": "o/r", "recipe_version": 2, "configuration": "release-onone", "state": state,
+                 "superseded_by": by or None}
+
+
+BUILDS = ("superseded=false", "")
+LEAVES = ("superseded=true\npending=true", "LEFT_SLOT=1")
+for name, verdicts, want in (
+        ("a marked commit with no compile verdict yet", {}, BUILDS),
+        ("a marked commit whose compile is pending", {MARKED: compile_result(MARKED, "running")}, BUILDS),
+        ("a marked commit whose compile failed", {MARKED: compile_result(MARKED, "fail")}, BUILDS),
+        ("a marked commit superseded by a push still compiling",
+         {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "running")}, BUILDS),
+        ("a marked commit that compiled", {MARKED: compile_result(MARKED, "pass")}, LEAVES),
+        ("a marked commit superseded by a push that compiled",
+         {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "pass")}, LEAVES),
+        ("a marked commit while the results service is down", {MARKED: (502, {})}, LEAVES)):
+    got = leave_with_verdicts(verdicts)
+    if got != want:
+        failures.append(f"at the slot, {name}: {'build its own commit' if want == BUILDS else 'leave'} "
+                        f"({want!r}), got {got!r}")
 
 if failures:
     print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
