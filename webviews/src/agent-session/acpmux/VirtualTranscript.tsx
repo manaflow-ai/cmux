@@ -22,6 +22,7 @@ import { LayeredMap } from "./conversation/layeredMap";
 import { setEffectKeyframes } from "./conversation/keyframeKinds";
 import { dockClearSpans, dockClearStops } from "./conversation/dockClear";
 import { keptLayouts } from "./transcriptKeptLayouts";
+import { turnRenderCache } from "./conversation/turnRenderCache";
 import { isAgentMotionOff } from "../shared/motion";
 import { LoadFadeWindow } from "../shared/loadFade";
 import { entranceAllowed, pageAway } from "../shared/pageReveal";
@@ -3796,9 +3797,14 @@ function TranscriptView({
       rowWidth,
       cache,
       (row, measureWidth) => registry[rowKind(row)]?.measure?.(row, measureWidth),
-      // A chat shown again takes row heights from the layout it left, by id, version and text, so its estimate
-      // measures only changed rows (conversation/keptLayouts.ts).
-      sameSession ? keptLayouts.seed(sessionId, rows, rowHeights.current.heights, gridScale()) : undefined,
+      // A chat shown again takes row heights from the layout it left, by id, version and text, or from
+      // the disk-backed per-turn render cache by content hash (conversation/turnRenderCache.ts).
+      sameSession
+        ? keptLayouts.seed(sessionId, rows, rowHeights.current.heights, gridScale(), {
+            width: rowWidth,
+            lookKey: `${String(chatLook)}:${String(attachmentView)}`,
+          })
+        : undefined,
       kept,
       sessionId,
       resizing,
@@ -3845,7 +3851,24 @@ function TranscriptView({
       view: attachmentView,
       registry: rowHeights.current.registry,
     });
+    turnRenderCache.putRowHeights(
+      last.rows,
+      rowHeights.current.heights,
+      last.width,
+      gridScale(),
+      `${String(chatLook)}:${String(attachmentView)}`,
+    );
   }, [sessionId, drawn, estimated, chatLook, attachmentView]);
+  // Batch-hydrate finished turns' parsed markdown and measured heights from IndexedDB on chat open / older page.
+  useEffect(() => {
+    if (scaledRowWidth <= 0 || rows.length === 0) return;
+    void turnRenderCache.hydrateRows(
+      rows,
+      scaledRowWidth,
+      gridScale(),
+      `${String(chatLook)}:${String(attachmentView)}`,
+    );
+  }, [sessionId, rows, scaledRowWidth, chatLook, attachmentView]);
   // Chats offered ahead (`layoutAhead`) are measured here, one per idle slot, with the current look, so a
   // first show measures none of the unchanged rows (settled-page bench, chat_switch: the estimate measured every row's text).
   const aheadWith = useRef({ sessionId, chatLook, attachmentView, registry, width: scaledRowWidth });
