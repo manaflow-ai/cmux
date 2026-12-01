@@ -927,6 +927,18 @@ class Side:
     def dir(self) -> Path:
         return self.app().parent
 
+    def running_pid(self) -> int | None:
+        """The copy's pid while the process side-instance.sh launch recorded still runs from the copy (its
+        `running`: the pid file, then that pid's executable under the copy); else None."""
+        try:
+            app = self.app()
+            pid = int((app.parent / "pid").read_text().strip())
+        except (OSError, ValueError, LookError):
+            return None
+        done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
+        exe = done.stdout.strip()
+        return pid if exe.startswith(f"{app}/Contents/MacOS/") else None
+
     def env(self) -> dict:
         """The copy's web overlay environment (side-instance.sh env)."""
         found = {}
@@ -3159,7 +3171,15 @@ def command_run(args) -> int:
             if side.exists():
                 remake = "an app was built" if built_app is not None else \
                     reusable_copy(side.state(), the_app, label, layers)
-                side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                # A reused copy that still runs and takes only web: no stop and no relaunch. The overlay install
+                # below rewrites web-dev.json, which the running copy watches and reloads every page on
+                # (web-overlay.sh), so its session, windows and daemon stay up. A stop and warm relaunch cost a
+                # re-try 2.2 s of side phase and 3.5 s more before the copy answered signed in (goal
+                # team-dev-build-is-swap, row 2026-11-30T18:12Z: 7120 ms against its 5000 ms bound).
+                if remake is None and layers == ["web"] and side.running_pid() is not None:
+                    result["copy_kept_running"] = True
+                else:
+                    side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True
