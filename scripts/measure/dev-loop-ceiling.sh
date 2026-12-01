@@ -26,6 +26,9 @@ cd "$root"
 # A fleet step checks out no submodules (only their empty gitlink directories), and every loop builds the app:
 # reload.sh needs Ghostty's headers and the ghostty-next tree, and GhosttyKit.xcframework (a prebuilt download).
 # 2026-11-21 step 8c4a9182f450ab59d9b0a93c: "ghostty/include/ghostty.h is missing. Run ./scripts/setup.sh".
+# protocol.file.allow: the step's git config may point a submodule at a local mirror (file transport), which git refuses
+# for submodules by default. 2026-12-01: 14 of 14 runs in 24 h failed "fatal: transport 'file' not allowed" on
+# ghostty-next (step 0c7707f64ff12e794526328d), each after holding a whole fleet Mac.
 # A warm slot deinitializes a step's submodules but keeps their git dirs (.git/modules/NAME), and `submodule update
 # --init` reuses that dir with whatever origin an earlier step gave it. 2026-12-01 steps dd0823954a7f17c8d2546988 and
 # 0c7707f64ff12e794526328d on cmux33: "fatal: transport 'file' not allowed", then "Fetched in submodule path
@@ -34,7 +37,7 @@ cd "$root"
 dlc_submodule() {  # NAME (its path in .gitmodules is its name here)
   local sub=$1 url pin moddir
   [ -e "$sub/.git" ] && git -C "$sub" cat-file -e "HEAD^{commit}" 2>/dev/null && return 0
-  git submodule update --init --depth 1 "$sub" && return 0
+  git -c protocol.file.allow=always submodule update --init --depth 1 "$sub" && return 0
   url=$(git config -f .gitmodules --get "submodule.$sub.url") || return 1
   pin=$(git rev-parse "HEAD:$sub") || return 1
   moddir=$(git rev-parse --path-format=absolute --git-path "modules/$sub")
