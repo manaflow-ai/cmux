@@ -241,7 +241,10 @@ async fn send_now_stops_the_step_beside_background_subagents_and_shells() {
                 else {
                     panic!()
                 };
-                let now = Message::request(9, method::MUX_STEP_NOW, json!({"sessionId": "acp-1"}));
+                // The person's Send now (the hub's `personSteerNow`): no note goes with it.
+                let params =
+                    json!({"sessionId": "acp-1", "_meta": {super::PERSON_STEER_NOW: true}});
+                let now = Message::request(9, method::MUX_STEP_NOW, params);
                 let Outbound::Lines(more) = t.outbound(&now).await else {
                     panic!("{work:?}: Send now stopped nothing")
                 };
