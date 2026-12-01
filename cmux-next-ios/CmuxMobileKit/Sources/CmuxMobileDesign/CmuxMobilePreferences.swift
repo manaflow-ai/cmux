@@ -42,6 +42,12 @@ public enum CmuxMobilePreferences {
         /// Settings → Transport → Align Keepalives (off by default); read at each dial and by
         /// the app's keepalive timers (`KeepaliveBeat.defaultsKey`, the same key).
         public static let alignKeepalives = "cmuxMobile.settings.alignKeepalives"
+        /// Settings → Transport → Fast Relay Failover (off by default); read at each dial
+        /// (`FFIMacLinkDialer.applyLinkSwitchesToCore`, the same key).
+        public static let fastRelayFailover = "cmuxMobile.settings.fastRelayFailover"
+        /// Settings → Transport → Warm Relay (off by default); read at each dial
+        /// (`FFIMacLinkDialer.applyLinkSwitchesToCore`, the same key).
+        public static let warmRelay = "cmuxMobile.settings.warmRelay"
         /// Settings → Transport → Direct on Wi-Fi (on by default); read at each dial
         /// (`FFIMacLinkDialer.applyLanDirectToCore`, the same key).
         public static let lanDirect = "cmuxMobile.settings.lanDirect"

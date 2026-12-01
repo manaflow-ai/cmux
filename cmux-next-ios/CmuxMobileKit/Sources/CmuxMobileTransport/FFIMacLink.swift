@@ -38,6 +38,15 @@ public struct FFIMacLinkDialer: MacLinkDialer {
         setLanMemoryDir(dir: dir.path)
     }
 
+    /// Settings → Transport → Fast Relay Failover and Warm Relay (`CmuxMobilePreferences.Key`
+    /// `fastRelayFailover` and `warmRelay`, the same `UserDefaults` keys; off when unset). Link
+    /// behaviour that was env-only (`CMUX_FAST_RELAY_FAILOVER`, `CMUX_LINK_WARM_RELAY`), which a
+    /// phone has no way to set; off until tested on a real phone. Called at each dial.
+    static func applyLinkSwitchesToCore(_ defaults: UserDefaults = .standard) {
+        setFastRelayFailover(on: defaults.bool(forKey: "cmuxMobile.settings.fastRelayFailover"))
+        setWarmRelay(on: defaults.bool(forKey: "cmuxMobile.settings.warmRelay"))
+    }
+
     /// Settings → Transport → Tailnet (UserDefaults key `cmuxMobile.settings.tailnetCarrier`; the Settings
     /// row adds it to `CmuxMobilePreferences.Key`): "off", "direct-only" or "on".
     /// Off when unset; Rust reads anything else as off (`set_tailnet_carrier`, RFD 0164 T5). Called
@@ -62,6 +71,7 @@ public struct FFIMacLinkDialer: MacLinkDialer {
         // Settings → Transport → Align Keepalives, read at each dial like Ultra mode.
         KeepaliveBeat.applySettingToCore()
         Self.applyLanDirectToCore()
+        Self.applyLinkSwitchesToCore()
         Self.applyTailnetCarrierToCore()
         try applyBuildSpaceToCore()
         #if DEBUG
@@ -107,6 +117,7 @@ public struct FFIMacLinkDialer: MacLinkDialer {
         // The signaling socket opened here reads the setting at its ticks.
         KeepaliveBeat.applySettingToCore()
         Self.applyLanDirectToCore()
+        Self.applyLinkSwitchesToCore()
         Self.applyTailnetCarrierToCore()
         guard (try? applyBuildSpaceToCore()) != nil else { return [] }
         return await CmuxMobileLinkFFI.prewarm(baseUrl: baseURL.absoluteString, token: accessToken, teamId: teamID, deviceId: deviceID)
