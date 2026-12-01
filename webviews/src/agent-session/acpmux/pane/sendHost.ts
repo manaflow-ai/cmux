@@ -50,8 +50,12 @@ export const removeQueued = (promptId: string) =>
 /// `gesture`: the Enter or click the composer bound to a send it held for its files.
 /// `chat`: the chat it must go to; a pane showing another one by then refuses it (`startCancelled`).
 /// While the pane reconnects it waits for the link, never refused for it (offlineSends.ts).
+/// `steered`: read as it goes: its queued row's Steer was pressed by then (startingSends.ts `steer`),
+/// so it goes as a steer.
+/// `drawnAs`: the id its queued row was drawn under: the chat's row for it is that row.
 const sendWhenTaken =
-  (steer: boolean, chat?: string) => (text: string, attachments: ComposerAttachment[], gesture?: SendGesture) =>
+  (steer: boolean, chat?: string) =>
+  (text: string, attachments: ComposerAttachment[], gesture?: SendGesture, steered?: () => boolean, drawnAs?: string) =>
     untilLinked().then(
       () =>
         new Promise<void>((resolve, reject) => {
@@ -59,9 +63,10 @@ const sendWhenTaken =
             text,
             attachments,
             accepted: () => resolve(),
-            steer,
+            steer: steer || steered?.() === true,
             ...(chat ? { expectedSessionId: chat } : {}),
             ...(gesture ? { gesture } : {}),
+            ...(drawnAs ? { drawnAs } : {}),
           }).then(
             () => resolve(),
             (error: unknown) => (heldRefusal(error) ? resolve() : reject(error)),

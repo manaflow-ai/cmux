@@ -5,6 +5,34 @@
 use super::*;
 
 wire_enum! {
+    CloudSessionActivity {
+        Working = "working",
+        NeedsAttention = "needs_attention",
+        Idle = "idle",
+    }
+}
+
+/// The chat's acpmux session id, or the workspace's id on its VM.
+pub type CloudSessionId = String;
+
+wire_enum! {
+    CloudSessionKind {
+        Workspace = "workspace",
+        Chat = "chat",
+    }
+}
+
+wire_enum! {
+    CloudSessionMachineState {
+        Running = "running",
+        Asleep = "asleep",
+        Waking = "waking",
+        Unresponsive = "unresponsive",
+        Gone = "gone",
+    }
+}
+
+wire_enum! {
     CloudSessionScope {
         Mine = "mine",
         Team = "team",
@@ -124,6 +152,8 @@ pub struct CloudUsageCurrent {
     pub gaps: Vec<String>,
     pub payment_method: CloudUsageCurrentPaymentMethod,
     pub stripe_mode: CloudUsageCurrentStripeMode,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub plan: Option<Option<CloudUsagePlan>>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -154,6 +184,29 @@ wire_enum! {
     CloudUsageCurrentStripeMode {
         Test = "test",
         Live = "live",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudUsagePlan {
+    pub plan_id: String,
+    pub kind: CloudUsagePlanKind,
+    pub included_minutes: WireNumber,
+    pub released_minutes: WireNumber,
+    pub next_release_at: Option<i64>,
+    pub used_minutes: WireNumber,
+    pub remaining_minutes: WireNumber,
+    pub percent: WireNumber,
+    pub overage_minutes: WireNumber,
+    pub overage_usd: WireNumber,
+    pub overage_vcpu_hour_usd: WireNumber,
+    pub ends_at: Option<i64>,
+}
+
+wire_enum! {
+    CloudUsagePlanKind {
+        Monthly = "monthly",
+        Pass = "pass",
     }
 }
 
@@ -677,7 +730,7 @@ pub struct HomeChief {
     pub owner_user: String,
     pub display_name: String,
     pub is_default: bool,
-    pub brain: LitCloud,
+    pub brain: HomeChiefBrain,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
     pub brain_place: Option<Option<ChiefBrainPlace>>,
     pub main_conversation: Option<ConversationId>,
@@ -688,6 +741,12 @@ pub struct HomeChief {
     pub archived_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<HomeChiefChannel>,
+}
+
+wire_enum! {
+    HomeChiefBrain {
+        Cloud = "cloud",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -839,68 +898,4 @@ wire_enum! {
         Audio = "audio",
         File = "file",
     }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeInboxEntryPreviewAttachments {
-    pub kind: HomeInboxEntryPreviewAttachmentsKind,
-    pub count: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeInvite {
-    pub id: InviteId,
-    pub address: AddressId,
-    pub channel: HomeInviteChannel,
-    pub display_name: String,
-    pub invited_by: ParticipantId,
-    pub created_at: Timestamp,
-    pub expires_at: Timestamp,
-    pub status: HomeInviteStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accepted_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accepted_at: Option<Timestamp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_at: Option<Timestamp>,
-    pub delivery: HomeInviteDelivery,
-    pub copy_variant: String,
-    pub locale: String,
-}
-
-wire_enum! {
-    HomeInviteChannel {
-        Email = "email",
-        Sms = "sms",
-    }
-}
-
-wire_enum! {
-    HomeInviteStatus {
-        Pending = "pending",
-        PendingApproval = "pending_approval",
-        Accepted = "accepted",
-        Revoked = "revoked",
-        Expired = "expired",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeInviteDelivery {
-    pub state: HomeDeliveryState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider_id: Option<String>,
-    pub at: Timestamp,
-}
-
-/// An ordinary image attachment the sender uploaded to this conversation (intent, then PUT; image/jpeg or image/webp, at most 512000 bytes); the owner refuses a hash it does not hold with the same type and size. Fetch it with POST /v1/home/attachments/url {hash: image.hash}.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeLinkPreviewImage {
-    pub hash: HomeSha256,
-    pub mime_type: HomeLinkPreviewImageMimeType,
-    pub byte_count: i64,
 }

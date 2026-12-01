@@ -10,7 +10,10 @@ SESSION --on PLACE --json`. A move is timed from the command to the point where 
 `already` with `from` the place asked: the chat's row (`_acpmux/chat_move` reads it before it decides) says
 that place, so the read back is the product's own. A move answering `moving` is polled that way until it
 lands. Then the chat's own agent is asked to run `cmux chat move --on cloud --json` from its shell (the
-agent half: AutoCloud is on in the copy's settings), read back the same way.
+agent half: AutoCloud is on in the copy's settings), read back the same way. Right after the person's
+L->C (the hard move, ask-9337ad71cb) the chat must keep its history (`cmux chat read`), answer its next
+prompt on the Cloud machine (the agent's `hostname` is not this Mac's), and a terminal opened on the chat's
+machine (`cmux cloud ssh --target machine:ID`) must print that same hostname.
 
 Prints CMV PASS/FAIL lines and `CHAT_MOVE_READBACK {json}`; exit 0 all passed, 1 a product failure, 3 rig.
 """
@@ -20,6 +23,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import time
@@ -162,10 +166,43 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
                 first = attempts[0]
                 print(f"CMV start: attempt 1 timed out after {first['ms'] / 1000:.0f}s but created {sid}")
                 return sid
+        if "no harnesses configured" in text and "--harness" not in words:
+            # A runner Mac with no Claude Code or Codex has no default harness (default_harness.rs: Chief is never
+            # one), so a plain `chat` refuses (run 46490762267, 96 tries). Chief is built into the copy: name it.
+            words += ["--harness", "chief"]
+            print("CMV start: the copy has no default harness (no Claude/Codex on this Mac); starting with --harness chief")
         first_text = first_text or text
         last = text if n == 1 else f"try 1: {first_text[-280:]} | try {n}: {text[-280:]}"
         time.sleep(3)  # the copy's daemon may still be starting
+    diagnose(cli, env, out)
     raise NoChat(last[-600:])
+
+
+# The names whose values decide which acpmux socket the CLI and the copy reach (never a token's value).
+SOCKET_ENV = ("HOME", "TMPDIR", "ACPMUX_HOME", "ACPMUX_SOCKET", "ACPMUX_BIN", "CMUX_BUNDLE_ID", "CMUX_TAG",
+              "CMUX_NEXT_SOCKET_PATH", "CMUX_SOCKET_PATH", "CMUX_AGENTS_DISABLED", "ACPMUX_AGENT_LAUNCH")
+
+
+def diagnose(cli: str, env: dict, out: Path) -> None:
+    """Why no chat started: the socket each side names, what listens, and the copy's own words (diagnose.txt)."""
+    lines = ["# CLI env (socket-deciding names)"]
+    lines += [f"{k}={env[k]!r}" for k in SOCKET_ENV if k in env]
+    lines += [f"inherited {k} (not in LSEnvironment)" for k in sorted(os.environ) if k.startswith("ACPMUX_")]
+    for words in (["app", "health", "--json"], ["acp", "--json", "daemon", "status"]):
+        code, _, text = call(cli, env, words, timeout=60)
+        lines += [f"# cmux {' '.join(words)} -> exit {code}", text[-3000:]]
+    uid = os.getuid()
+    for folder in (Path(f"/tmp/acpmux-{uid}"), Path.home() / ".acpmux" / "builds"):
+        try:
+            lines += [f"# ls {folder}"] + sorted(p.name for p in folder.iterdir())
+        except OSError as error:
+            lines += [f"# ls {folder}: {error}"]
+    ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    lines += ["# acpmux processes"] + [l for l in ps.splitlines() if "acpmux" in l or "acp daemon" in l]
+    for log in sorted((Path.home() / ".acpmux" / "builds").glob("*side-chatmove*/daemon.log")):
+        lines += [f"# tail {log}"] + log.read_text(errors="replace").splitlines()[-60:]
+    (out / "diagnose.txt").write_text("\n".join(lines) + "\n")
+    print("CMV diagnose: " + " | ".join(l for l in lines if l.startswith("# cmux") or "=" in l)[:1500])
 
 
 def read_place(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict]:
@@ -315,6 +352,96 @@ def agent_move(cli: str, env: dict, sid: str, to: str, out: Path) -> tuple[int, 
     return 2, {}, f"the agent's reply carried no move answer: {reply[-800:]}"
 
 
+def _rows(answer) -> list:
+    """The list an answer carries (items, messages, ...), or []."""
+    if isinstance(answer, list):
+        return answer
+    for key in ("items", "messages", "turns", "entries", "history", "result", "data", "value"):
+        if isinstance(answer, dict) and isinstance(answer.get(key), list):
+            return answer[key]
+        if isinstance(answer, dict) and isinstance(answer.get(key), dict):
+            inner = _rows(answer[key])
+            if inner:
+                return inner
+    return []
+
+
+def surface_of(answer: dict) -> str:
+    """The new tab's surface id in a `cloud ssh` answer (under result/data or not)."""
+    for node in (answer, answer.get("result") or {}, answer.get("data") or {}):
+        if isinstance(node, dict):
+            for key in ("surface_id", "surfaceId", "terminal_id", "surface"):
+                if node.get(key):
+                    return str(node[key])
+    return ""
+
+
+def hard_move_proof(cli: str, env: dict, sid: str, out: Path, machine: str) -> list:
+    """Leo, 2026-12-01 (ask-9337ad71cb): "i supposed a hard move to cloud is doable". After L->C by the
+    person: the chat keeps its history, its next prompt is answered on the Cloud machine (the agent's
+    `hostname` is not this Mac's), and a terminal opened on the chat's machine runs there (same `hostname`)."""
+    steps = []
+    mac = os.uname().nodename.split(".")[0].lower()
+    # 1. History: the start turn ("ready") is still in the chat's transcript after the move.
+    code, answer, text = call(cli, env, ["chat", "read", sid, "--json"], timeout=120)
+    (out / "cloud-history.json").write_text(text + "\n")
+    step = {"step": "history on C", "exit": code, "items": len(_rows(answer))}
+    step["ok"] = code == 0 and "ready" in text.lower()
+    if not step["ok"]:
+        step["why"] = f"exit {code}: the moved chat's transcript lacks the first turn's reply: {text[-400:]}"
+    steps.append(step)
+    print(f"CMV {'PASS' if step['ok'] else 'FAIL'} history on C: {step['items']} items"
+          + ("" if step["ok"] else f" ({step['why']})"))
+    # 2. The next prompt is answered on the Cloud machine.
+    t0 = time.monotonic()
+    code, answer, text = call(cli, env, ["chat", "send", sid, "--wait", "--timeout", "300s", "--json",
+                                         "Run the shell command `hostname` once and reply with only "
+                                         "HOST=<its output>, nothing else."], timeout=330)
+    (out / "cloud-hostname-turn.json").write_text(text + "\n")
+    blob = json.dumps(answer) if answer else text
+    # The prompt itself carries "HOST=<its output>", which the pattern skips; the reply's is the last.
+    hosts = re.findall(r"HOST=([A-Za-z0-9][A-Za-z0-9._-]*)", blob)
+    agent_host = hosts[-1].split(".")[0].lower() if hosts else ""
+    step = {"step": "turn on C", "exit": code, "reply_ms": round((time.monotonic() - t0) * 1000),
+            "agent_host": agent_host, "mac_host": mac}
+    step["ok"] = code == 0 and bool(agent_host) and agent_host != mac
+    if not step["ok"]:
+        step["why"] = (f"exit {code}: agent host {agent_host or '?'} (Mac {mac}): {text[-400:]}")
+    steps.append(step)
+    print(f"CMV {'PASS' if step['ok'] else 'FAIL'} turn on C: agent hostname {agent_host or '?'} "
+          f"(Mac {mac}) in {step['reply_ms']} ms" + ("" if step["ok"] else f" ({step['why']})"))
+    # 3. A terminal opened on the chat's machine runs there.
+    step = {"step": "terminal on C", "machine": machine}
+    if not machine:
+        step.update(ok=False, why="the chat's row names no machine after L->C (autoSession.machine)")
+        steps.append(step)
+        print(f"CMV FAIL terminal on C: {step['why']}")
+        return steps
+    code, answer, text = call(cli, env, ["cloud", "ssh", "--target", f"machine:{machine}", "--json"],
+                              timeout=180)
+    (out / "cloud-terminal-open.json").write_text(text + "\n")
+    surface = surface_of(answer)
+    step.update(open_exit=code, surface=surface)
+    screen = ""
+    if code == 0 and surface:
+        call(cli, env, ["send", "--surface", surface, "hostname\n"], timeout=30)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            time.sleep(2.0)
+            _, _, screen = call(cli, env, ["read-screen", "--surface", surface], timeout=30)
+            if agent_host and agent_host in screen.lower():
+                break
+        (out / "cloud-terminal-screen.txt").write_text(screen + "\n")
+    step["ok"] = bool(agent_host) and agent_host in screen.lower()
+    if not step["ok"]:
+        step["why"] = (f"open exit {code} surface {surface or '?'}; screen lacks {agent_host or '?'}: "
+                       f"{(screen or text)[-400:]}")
+    steps.append(step)
+    print(f"CMV {'PASS' if step['ok'] else 'FAIL'} terminal on C: machine {machine} prints "
+          f"{agent_host or '?'}" + ("" if step["ok"] else f" ({step['why']})"))
+    return steps
+
+
 def _json_objects(text: str):
     """Every JSON object in TEXT, also inside a JSON string (the reply's text)."""
     seen = [text]
@@ -352,6 +479,8 @@ def main() -> int:
     parser.add_argument("--dmg", default="")
     parser.add_argument("--out", required=True)
     parser.add_argument("--control-socket", default="", help="side-instance.sh socket NAME")
+    parser.add_argument("--local-only", action="store_true",
+                        help="stop once the chat started and reads local (the rig's own check, signed out)")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -389,15 +518,32 @@ def main() -> int:
         receipt["start_ms"] = round((time.monotonic() - t0) * 1000)
         print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
         status, read, tries = read_place_settled(cli, env, sid, "local")
+        # With cloud.autoCloud on (as the .sh sets it), a new chat starts on AutoCloud, and read_place is a move:
+        # run 46523868758 answered {"status":"moved","from":"auto","to":"local"} and failed though the chat then
+        # read local. Record where it started; when the read moved it, poll until it reads local.
+        receipt["start_place"] = "local" if status == "already" else read.get("from")
+        if status in ("moved", "moving") and read.get("to") == "local":
+            print(f"CMV start: the new chat started on {read.get('from')}; moved it to local to begin")
+            deadline = time.monotonic() + LAND_DEADLINE_S
+            while time.monotonic() < deadline:
+                status, read = read_place(cli, env, sid, "local")
+                tries += 1
+                if status == "already" and read.get("from") == "local":
+                    break
+                time.sleep(1.0)
         receipt["start_read_tries"] = tries
         if not (status == "already" and read.get("from") == "local"):
             print(f"CMV FAIL start: the new chat does not read local after {tries} reads "
                   f"({status} {json.dumps(read)[:300]})")
-            receipt["start_place"] = read
+            receipt["start_read"] = read
             return finish(receipt, out, 1)
     except Rig as rig:
         print(f"CMV FAIL rig: {rig}")
         return finish(receipt, out, 3)
+    if args.local_only:
+        receipt["local_only"] = True
+        print("CMV PASS local-only: the chat started on the copy and reads local (no move was asked)")
+        return finish(receipt, out, 0)
     failed, paused = False, False
     for n, (frm, to) in enumerate(DIRECTIONS, 1):
         step = move(cli, env, sid, frm, to, out, n)
@@ -406,6 +552,16 @@ def main() -> int:
         if step["ok"]:
             print(f"CMV PASS {label} {step['status']} answered {step['answered_ms']} ms, reads {step['read_back']} "
                   f"at {step['landed_ms']} ms ({step['polls']} reads)")
+            if n == 1 and to == "cloud":
+                # The hard move (ask-9337ad71cb): history kept, reply on the machine, terminal there.
+                proof = hard_move_proof(cli, env, sid, out, str((step.get("row") or {}).get("machine")
+                                                                  or (read_place(cli, env, sid, "cloud")[1]
+                                                                      .get("autoSession") or {}).get("machine")
+                                                                  or ""))
+                receipt["steps"].extend(proof)
+                if not all(p["ok"] for p in proof):
+                    failed = True
+                    break
             if to == "auto":
                 # AutoCloud is only done when a prompt there gets its reply (autocloud-rc journey).
                 said = turn(cli, env, sid, to, out, f"pong{n}")

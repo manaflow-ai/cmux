@@ -16,7 +16,8 @@
 //   TURNS=1000 STEPS=60 STEP=120 bun bench/transcript-scroll-roundtrip.bench.ts
 /// <reference types="bun" />
 import path from "node:path";
-import { chromium, webkit, type Page } from "playwright";
+import type { Page } from "playwright";
+import { chromium, webkit } from "./browsers";
 import { servePane } from "./composer-arms";
 import { devHighlightWorker } from "../test/support/devHighlightWorker";
 import {
@@ -298,7 +299,7 @@ export async function roundTrip(
       (seconds) => (window as any).cmuxAcpmuxDebug.loadStreamStart({ seconds }),
       // A step takes up to ~400 ms in headless WebKit (its round trip outlived a 120 ms-per-step stream, HOLD saw
       // deltas=0): the reply keeps streaming through the hold in every engine.
-      Math.ceil((HOLD_MS + steps * 2 * 400) / 1000) + 10,
+      Number(process.env.STREAM_SECONDS ?? Math.ceil((HOLD_MS + steps * 2 * 400) / 1000) + 10),
     )) as Record<string, unknown>;
     if (started.error) throw new Error(`loadStreamStart: ${String(started.error)}`);
     await settle(page, 300); // fixed-wait: the turn's first rows land below before the counted window.
@@ -343,6 +344,27 @@ export async function roundTrip(
     hold = await renderCountsTake(page);
     if (TRACE) await writesTake(page, "hold");
     deltas = (await deltasAt()) - first;
+    if (process.env.WHERE === "1")
+      console.log(
+        "WHERE " +
+          JSON.stringify(
+            await page.evaluate(() => {
+              const sc = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+              const v = sc.getBoundingClientRect();
+              const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-row")];
+              return {
+                scrollTop: sc.scrollTop,
+                fromEnd: sc.scrollHeight - sc.clientHeight - sc.scrollTop,
+                view: [Math.round(v.top), Math.round(v.bottom)],
+                mounted: rows.length,
+                last: rows.slice(-4).map((r) => {
+                  const b = r.getBoundingClientRect();
+                  return [r.dataset.rowId ?? r.id, r.className.slice(0, 60), Math.round(b.top), Math.round(b.bottom)];
+                }),
+              };
+            }),
+          ),
+      );
     const after = await rowTop(page, before.id);
     holdDrift = after === null ? null : Math.round((after - before.top) * 10) / 10;
   }
