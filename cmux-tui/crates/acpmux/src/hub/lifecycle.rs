@@ -401,8 +401,8 @@ impl Hub {
         let pooled = if shaped {
             // The priority this chat's own start would give its agent (`lifecycle_cold_start.rs`):
             // only an entry warmed at it matches (`pool_spec_for`).
+            // fleet-only-ok: every Pro user's Cloud chat rides this model route; the pool matches #68936's cold start
             let pool_priority = crate::subrouter_priority::classify_role(
-                // fleet-only-ok: every Pro user's Cloud chat rides this model route; the pool matches #68936's cold start
                 &meta.name,
                 super::host_level::made_for_a_person(meta.created_by.as_ref(), person),
                 0,
