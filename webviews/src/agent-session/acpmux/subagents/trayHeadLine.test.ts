@@ -52,8 +52,49 @@ test("with nothing running, a finished background command is the completion noti
   expect(trayHeadLine(translate, { items: [], finished, waiting: none })).toBe("2 background commands finished");
 });
 
-test("what ended is not counted while something still runs, but a failure is", () => {
+test("what ended is counted while something still runs, so the header agrees with its lines", () => {
   const items = trayItems([subagent("a")] as never, [], [], true);
   const finished = finishedTrayItems([subagent("b", "failed"), subagent("c", "completed")] as never, []);
-  expect(trayHeadLine(translate, { items, finished, waiting: none })).toBe("1 subagent working, 1 failed");
+  expect(trayHeadLine(translate, { items, finished, waiting: none })).toBe(
+    "1 subagent working, 1 subagent finished, 1 failed",
+  );
+});
+
+test("the reported hat: four commands running and a finished subagent's line read as five", () => {
+  const items = trayItems([], [1, 2, 3, 4].map((n) => command(String(n), "running")) as never, [], true);
+  const finished = finishedTrayItems([subagent("done", "completed")] as never, []);
+  expect(trayHeadLine(translate, { items, finished, waiting: none })).toBe(
+    "4 background commands running, 1 subagent finished",
+  );
+});
+
+test("cancelled and disconnected subagents read as stopped, never finished", () => {
+  const cancelled = finishedTrayItems(
+    [subagent("a", "cancelled"), subagent("b", "cancelled"), subagent("c", "disconnected")] as never,
+    [],
+  );
+  expect(trayHeadLine(translate, { items: [], finished: cancelled, waiting: none })).toBe("3 subagents stopped");
+
+  const one = finishedTrayItems([subagent("a", "cancelled")] as never, []);
+  expect(trayHeadLine(translate, { items: [], finished: one, waiting: none })).toBe("1 subagent stopped");
+});
+
+test("stopped background commands and mixed finished/stopped/failed subagents stay distinct", () => {
+  const stoppedCommands = [command("1", "stopped"), command("2", "stopped")].map((ended) => ({
+    kind: "command" as const,
+    id: ended.id,
+    command: ended,
+  }));
+  expect(trayHeadLine(translate, { items: [], finished: stoppedCommands, waiting: none })).toBe(
+    "2 background commands stopped",
+  );
+
+  const items = trayItems([subagent("run")] as never, [], [], true);
+  const finished = finishedTrayItems(
+    [subagent("done", "completed"), subagent("stop", "cancelled"), subagent("fail", "failed")] as never,
+    [],
+  );
+  expect(trayHeadLine(translate, { items, finished, waiting: none })).toBe(
+    "1 subagent working, 1 subagent finished, 1 subagent stopped, 1 failed",
+  );
 });

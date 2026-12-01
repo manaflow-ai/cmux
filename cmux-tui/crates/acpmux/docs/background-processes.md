@@ -171,6 +171,15 @@ harness itself exited. Its last output is kept and its command is shown with
   the `processId`, `origin` `background`), so the hub's registry folds it as
   it folds Claude's. A later `item/completed` ends it (`exited` or `failed`,
   with its `exitCode`).
+- Codex starts no turn when a background terminal ends, so such an end (it
+  exited or failed on its own: not killed, not lost) comes to the chat as a
+  daemon task's does (`hub/harness_end_wake.rs`, cmux#66011): the bridge
+  marks the update `endWakes` with `outputTail`, the last 4 KiB of its
+  `aggregatedOutput`, and while no turn runs the hub sends an `acpmux`
+  notice, prompt id `bg-done-codex-<processId>`, naming the command, its exit
+  and its last 20 lines. One that went well waits five minutes in an idle
+  chat's inbox (`OWN_END_HOLD_MS`); a failure wakes it at once. Before, an
+  agent that ended its turn on a CI wait in a terminal never heard of it.
 - At session load, `thread/backgroundTerminals/list` (experimental) rebuilds
   the set. Not built: the hub rebuilds from the session log, and a
   terminal left running at a daemon restart stays `running` until the
@@ -201,11 +210,19 @@ no background shell for it. Such a task, and one an agent starts with
   `lost`) logs the ended row; a daemon start watches every task still
   running and logs its row; each `process/list` first checks every row it
   holds as running against the folder, so an end while no daemon ran never
-  stays `running`. A row is logged only when it changed.
+  stays `running`, and gives a row to a task that runs with none. A row is
+  logged only when it changed, and put in the table only once the log took
+  it. Publishes are ordered per chat.
+- A wait moved with its chat (`server/bg_rearm.rs`) runs again as a new task
+  that keeps its call; the old task's row ends (`killed`, reason `moved`)
+  and gives the call up.
+- Its row's records are bookkeeping for the idle clock (`idle.rs`): they
+  start no idle period, as the task keeps no chat awake.
 - It outlives the harness and never keeps a chat awake: a harness exit loses
   none, and the idle checks count none.
-- `process/kill` stops it through its runner (`bg_stop`); `process/tail`
-  reads its spool (`bg_output`).
+- `process/kill` stops it through its runner (`bg_stop`), and refuses when
+  it still runs after the stop; `process/tail` reads its spool (`bg_output`),
+  in a Codex chat too.
 - A workflow's machine task (a stable id with its claim) is no row: its
   workflow shows it.
 
@@ -317,7 +334,9 @@ The regression detectors are `a_recent_reply_refuses_running_rows_that_only_fit_
   the person, once, also when Codex ends the item before answering; a
   subagent's terminal is terminated on its own thread; a terminal Codex no
   longer has is refused and ended; an interrupted turn lists nothing; the
-  app-server's exit marks it `lost`; `process/tail` on one is refused.
+  app-server's exit marks it `lost`; `process/tail` on one is refused; a
+  wait that fails after its turn wakes the chat once with its output, and a
+  killed one wakes nothing.
 
 ## Open questions
 

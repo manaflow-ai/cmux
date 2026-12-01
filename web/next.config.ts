@@ -5,6 +5,7 @@ import { withSentryConfig } from "@sentry/nextjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { poweredByHeader, securityHeaderRules } from "./security-headers";
+import { nextBuildWorkers } from "./build-workers";
 import { directDevBackendHost } from "./app/lib/direct-dev-backend-origin";
 import {
   docsZoneSelfRewrites,
@@ -14,6 +15,7 @@ import {
 } from "./app/lib/docs-channel";
 
 const withNextIntl = createNextIntlPlugin("./i18n/request.ts");
+const buildWorkers = nextBuildWorkers();
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
 const docsChannel = process.env.CMUX_DOCS_CHANNEL;
 const isDocsZone = isDocsZoneDeployment();
@@ -105,6 +107,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
+    // Under a cgroup memory cap (a 14 GiB cmux-linux CI slot), as many build workers as the cap holds (build-workers.ts).
+    ...(buildWorkers === undefined ? {} : { cpus: buildWorkers }),
     exposeTestingApiInProductionBuild: process.env.NEXT_INSTANT_TEST === "1",
     // Vercel restores .next/cache between deployments. Local and CI builds do
     // not have a durable cache, so avoid writing and compacting a large cache

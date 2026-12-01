@@ -4,6 +4,7 @@ import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextPalette
 import CmuxNextSettings
+import CmuxNextTabs
 import CmuxNextWindowRules
 
 /// The code editor page's actions (diff-host S7; the markdown page's are PageCommandHandlers').
@@ -76,7 +77,7 @@ enum FilePageHandlers {
             let look = services.viewers.editorPages.look
             let writer = SettingWriter(invocation.origin)
             registry.track(Task { @MainActor in
-                guard let from = look.importedFrom?.name else { return ActionWorkFailure(FilePageStrings.noEditorSettings) }
+                guard let from = look.importedFrom else { return ActionWorkFailure(FilePageStrings.noEditorSettings) }
                 do {
                     let written = try await settings.copyEditorSettings(look.importedSection, by: writer)
                     if let window = services.windows.active?.window {

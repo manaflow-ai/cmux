@@ -145,6 +145,9 @@ struct Source {
     /// Requests left that find the daemon still restarting: lost, or (for a tab named by its
     /// public id) "not an agent tab" while its restore has not run.
     outage: u32,
+    /// Requests left, after a restart, that find the tab back in its slot but its chat record
+    /// not restored yet: "not an agent tab", by slot or by public id alike.
+    restoring: u32,
 }
 
 /// How many requests find a killed source still restarting.
@@ -166,6 +169,13 @@ impl Source {
             } else {
                 Reply::Drop
             };
+        }
+        if self.restarted
+            && self.restoring > 0
+            && (request.get("surface").is_some() || request.get("tab").is_some())
+        {
+            self.restoring -= 1;
+            return Reply::Error("agent_transfer.unknown_tab", "not an agent tab".into());
         }
         let slot = if self.restarted { self.slot } else { Some(SURFACE) };
         if request
@@ -393,6 +403,9 @@ struct Target {
     vm_kinds: Vec<Value>,
     /// Serves `agent-transfer-credentials-v1` too.
     takes_credentials: bool,
+    takes_bound_credentials: bool,
+    /// Withdraw the saved key as the frozen chat's bundle is copied.
+    turn_off_cloud: Option<PathBuf>,
     /// Every request's text, as the target read it.
     requests: Vec<String>,
     /// Receive-aborts still answered "cannot say yet" before the running finish lands the chat.
@@ -418,6 +431,9 @@ impl Target {
         }
         self.requests.push(request.to_string());
         match cmd {
+            "identify" if self.takes_bound_credentials => Reply::Data(json!({"capabilities":
+                ["agent-transfer-v1", "agent-transfer-vm-kind-v1", "agent-transfer-credentials-v1",
+                "agent-session-credential-withdrawal-v1"]})),
             "identify" if self.takes_credentials => Reply::Data(json!({"capabilities":
                 ["agent-transfer-v1", "agent-transfer-vm-kind-v1", "agent-transfer-credentials-v1"]})),
             "identify" if self.later => Reply::Data(json!({"capabilities":
@@ -568,6 +584,11 @@ impl Target {
             return Reply::Error("agent_transfer.unknown_receive", "no receive".into());
         };
         self.writes += 1;
+        if let Some(dir) = self.turn_off_cloud.take() {
+            let mut file = acpmux::routes::find(Some(&dir), "move-key").unwrap().file;
+            file.cloud_enabled = Some(false);
+            acpmux::routes::add(Some(&dir), "move-key", &file, true).unwrap();
+        }
         if self.fail_write_at == Some(self.writes) {
             return refused("transfer.write: disk full");
         }
@@ -730,6 +751,40 @@ impl World {
         );
         assert_eq!(self.source.lock().unwrap().attached, 0, "the pump never attaches the chat");
         (output.status.code().unwrap(), serde_json::from_str(lines[0]).unwrap())
+    }
+
+    fn saved_move_key(&self, provider: &str) -> (PathBuf, Value) {
+        let dir = self._dir.path().join("routes");
+        let file = serde_json::from_value(json!({
+            "kind": "direct-api-key", "provider": provider, "secret": "env:CMUX_TEST_MOVE_KEY",
+            "cloud_enabled": true
+        }))
+        .unwrap();
+        let route = acpmux::routes::add(Some(&dir), "move-key", &file, false).unwrap();
+        let socket = self._dir.path().join("acp.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let route_path = route.path;
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            for line in BufReader::new(stream).lines() {
+                let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                let Some(id) = request.get("id") else { continue };
+                let result = match request["method"].as_str() {
+                    Some("initialize") => json!({"protocolVersion": 1}),
+                    Some("_acpmux/route/show") => {
+                        assert_eq!(request["params"]["id"], "move-key");
+                        json!({"path": route_path})
+                    }
+                    other => panic!("unexpected method {other:?}"),
+                };
+                writeln!(writer, "{}", json!({"jsonrpc": "2.0", "id": id, "result": result}))
+                    .unwrap();
+            }
+        });
+        let consent = json!({"socket": socket, "id": "move-key",
+                            "instance": route.file.credential_instance.unwrap()});
+        (dir, consent)
     }
 
     fn calls(&self) -> Vec<String> {
@@ -925,6 +980,41 @@ mod agent_move {
             source.slot = Some(SURFACE + 60);
         }
         world.surface.store(SURFACE + 60, Ordering::SeqCst);
+        world.target_down.store(false, Ordering::SeqCst);
+        let (code, answer) = world.run_move();
+        assert_eq!(code, 0, "{answer}");
+        assert_eq!(answer["transfer_id"], json!("xfer_1"));
+        let source = world.source.lock().unwrap();
+        assert_eq!(source.committed.as_deref(), Some("xfer_1"), "closed here: {answer}");
+        assert_eq!(source.begun, 1, "no second move of the landed chat");
+        assert!(source.aborted.is_empty());
+        assert_eq!(world.target.lock().unwrap().landed.len(), 1, "landed once");
+    }
+
+    #[test]
+    fn a_rerun_by_the_new_slot_before_the_source_restores_the_tab_closes_the_landed_chat() {
+        // kill-mid-move drill off-src, run 46223036523 (cloud-local after-finish): the chat
+        // landed, the source was powered off before its commit, and the Retry named the tab's
+        // new slot (17 -> 23) while the restarted source listed it but had not restored its chat
+        // record yet. The slot read answered "not an agent tab", so the rerun found no record of
+        // the move, began a second one, was refused, and the chat stayed open in two places.
+        let world = World::new(Target { finish: Finish::LandThenGoDown, ..Target::default() });
+        {
+            let mut source = world.source.lock().unwrap();
+            source.tab_ids = true;
+            source.keeps_token = true;
+        }
+        let (code, answer) = world.run_move();
+        assert_eq!(code, 1);
+        assert_eq!(answer["error_code"], json!("move_unresolved"), "{answer}");
+
+        {
+            let mut source = world.source.lock().unwrap();
+            source.restarted = true;
+            source.slot = Some(SURFACE + 6);
+            source.restoring = 3;
+        }
+        world.surface.store(SURFACE + 6, Ordering::SeqCst);
         world.target_down.store(false, Ordering::SeqCst);
         let (code, answer) = world.run_move();
         assert_eq!(code, 0, "{answer}");
@@ -1250,6 +1340,70 @@ mod agent_move {
         assert_eq!(answer["error_code"], json!("agent_session.login_unreadable"), "{answer}");
         assert!(!answer.to_string().contains(TOKEN), "{answer}");
         assert_eq!(world.count("source:agent-transfer-begin"), 0, "the chat froze");
+    }
+
+    #[test]
+    fn a_bound_login_needs_guest_withdrawal_before_the_source_freezes() {
+        let token = "sk-ant-api03-bound-fixture";
+        let credentials = json!({"env":{"ANTHROPIC_API_KEY":token},
+            "connection":format!("move-key:{}", "a".repeat(64))});
+        let input = |world: &World| {
+            let mut input = credentials.clone();
+            input["consent"] = world.saved_move_key("anthropic").1;
+            input.to_string()
+        };
+        let args = ["--vm-kind", "owner", "--login-stdin"];
+        let older = World::new(Target { takes_credentials: true, ..Target::default() });
+        let (code, refused) = older.run_move_stdin(&args, input(&older).as_bytes());
+        assert_eq!(code, 1);
+        assert_eq!(refused["error_code"], "machine_outdated");
+        assert_eq!(refused["side"], "target");
+        assert_eq!(older.count("source:agent-transfer-begin"), 0);
+        assert!(!refused.to_string().contains(token));
+
+        let current = World::new(Target { takes_bound_credentials: true, ..Target::default() });
+        let (code, reply) = current.run_move_stdin(&args, input(&current).as_bytes());
+        assert_eq!(code, 0, "{reply}");
+        assert!(!reply.to_string().contains(token));
+        let target = current.target.lock().unwrap();
+        let finish = target
+            .requests
+            .iter()
+            .filter_map(|request| serde_json::from_str::<Value>(request).ok())
+            .find(|request| request["cmd"] == "agent-transfer-finish")
+            .unwrap();
+        assert_eq!(finish["credentials"], credentials);
+    }
+
+    #[test]
+    fn a_key_turned_off_during_the_copy_never_reaches_finish() {
+        for (provider, variable) in
+            [("anthropic", "ANTHROPIC_API_KEY"), ("openai", "OPENAI_API_KEY")]
+        {
+            let world = World::new(Target { takes_bound_credentials: true, ..Target::default() });
+            let (dir, consent) = world.saved_move_key(provider);
+            world.target.lock().unwrap().turn_off_cloud = Some(dir);
+            let key = "sk-fixture-cloud-move";
+            let input = json!({
+                "env": {(variable): key},
+                "connection": format!("move-key:{}", "a".repeat(64)),
+                "consent": consent,
+            });
+            let (code, reply) = world.run_move_stdin(
+                &["--vm-kind", "owner", "--login-stdin"],
+                input.to_string().as_bytes(),
+            );
+            assert_eq!(code, 1, "{reply}");
+            assert_eq!(reply["error_code"], "connections.not_cloud", "{reply}");
+            assert!(world.count("target:agent-transfer-write") > 0);
+            assert_eq!(world.count("target:agent-transfer-finish"), 0);
+            assert_eq!(world.count("source:agent-transfer-abort"), 1);
+            let source = world.source.lock().unwrap();
+            assert!(source.moving.is_none() && source.committed.is_none());
+            let target = world.target.lock().unwrap();
+            assert!(target.landed.is_empty());
+            assert!(target.requests.iter().all(|request| !request.contains(key)));
+        }
     }
 
     /// `--to-pid`: the owner word belongs to the link process the caller read
