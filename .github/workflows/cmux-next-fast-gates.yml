@@ -1569,6 +1569,7 @@ jobs:
         env:
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
           CMUX_CLIPPY_BASE_VERDICT: ${{ steps.base-verdict.outputs.file }}
+          COMPILE_SIZE_GIB: ${{ steps.compile-size.outputs.gib || 6 }}
         run: |
           set -uo pipefail
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
@@ -1583,7 +1584,7 @@ jobs:
           # The -j1 pass is the next step, with its own bound: inline, it shared this step's, and the kill lands late
           # (16-56 min into the first pass), so 15 of 34 timed-out compiles in 6 h (08-14Z 2026-11-30, jobs 141856847619,
           # 141864169478) were killed by the step bound mid -j1 pass, with no compile error, 3-5 units from done.
-          CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-${{ steps.compile-size.outputs.gib || 6 }}}" --max 4)"
+          CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-$COMPILE_SIZE_GIB}" --max 4)"
           export CARGO_BUILD_JOBS
           echo "- cmux-tui compile jobs: $CARGO_BUILD_JOBS" >> "$GITHUB_STEP_SUMMARY"
           base="$(git rev-parse HEAD^1)"
