@@ -8,7 +8,7 @@ extension SidebarBridge {
     /// sign-in failed, unreachable, install needed, installing), then the
     /// daemon's connection and capability level, like a Cloud machine.
     static func sshMachine(_ session: SSHMachineSession, machines: MachineRegistry) -> SidebarMachine {
-        let compat = machines.compatibility(of: session.daemon), header = sshHeader(session, compatibility: compat), status = header?.status ?? .connecting
+        let compat = machines.compatibility(of: session.daemon), header = sshHeader(session, compatibility: compat, rules: machines.headerRules), status = header?.status ?? .connecting
         let detail = header?.compatibilityDetail == true ? compat.map(CloudStrings.compatibility) : RemoteStrings.detail(session)
         let tooltip = sshTooltip(destination: session.host.destination, session: session.host.session, detail: detail, updates: machines.updates)
         _ = session.personConnectPending // tracked here: the pass reruns when its "Connecting to…" row comes or goes
@@ -59,9 +59,9 @@ extension SidebarBridge {
     }
 
     /// The link's status, except a connected machine offered a newer cmux-tui says Update Available (`SidebarBridgeRules.sshStatus`).
-    private static func sshHeader(_ session: SSHMachineSession, compatibility: DaemonCompatibility?) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
+    private static func sshHeader(_ session: SSHMachineSession, compatibility: DaemonCompatibility?, rules: SidebarHeaderCache = SidebarHeaderCache()) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
         let connected = if case .connected = session.daemon.store.connectionState { true } else { false }
         let link = session.linkStatus.sidebarStatus(startupFailed: session.daemonFailure != nil, daemonConnected: connected, compatibility: compatibility, retriesSpent: session.retriesSpent)
-        return SidebarBridgeRules().sshStatus(link: link, updateOffered: session.updateOffered, compatibilityKnown: compatibility != nil)
+        return rules.sshStatus(link: link, updateOffered: session.updateOffered, compatibilityKnown: compatibility != nil)
     }
 }

@@ -44,10 +44,10 @@ enum CloudCreationRows {
     /// (link or daemon gave up, the provider failed it) with its reason as
     /// the tooltip, so it keeps its header in the one list instead of
     /// "connecting" for ever.
-    static func machine(_ session: CloudMachineSession, compatibility: DaemonCompatibility?, limits: CloudMachineLimits? = nil,
+    static func machine(_ session: CloudMachineSession, compatibility: DaemonCompatibility?, rules: SidebarHeaderCache = SidebarHeaderCache(), limits: CloudMachineLimits? = nil,
                         updates: DaemonUpdateBoard) -> SidebarMachine {
         var header = SidebarBridge.machine(for: session.daemon, name: session.machine.title, kind: .cloud, live: session.machine.status.isLive,
-                             compatibility: compatibility)
+                             compatibility: compatibility, rules: rules)
         header.cost = cost(session.machine, limits: limits)
         let stage = session.stage
         if let changing = changeStatus(stage) {

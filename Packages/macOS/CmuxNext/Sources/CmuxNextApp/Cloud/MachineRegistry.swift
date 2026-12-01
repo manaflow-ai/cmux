@@ -4,6 +4,7 @@ import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
+import CmuxNextSidebar
 import CmuxNextWorkspaceRepair
 import Foundation
 import Observation
@@ -54,6 +55,7 @@ final class MachineRegistry {
 
     /// Every machine's daemon update state (the app's ``DaemonUpdates/board``; a test's registry has its own).
     let updates: DaemonUpdateBoard
+    let headerRules = SidebarHeaderCache() // sidebar machine headers once per distinct input, not per machine per pass (RFD 0226 row 5)
 
     init(local: DaemonService, updates: DaemonUpdateBoard = DaemonUpdateBoard()) {
         self.local = local
