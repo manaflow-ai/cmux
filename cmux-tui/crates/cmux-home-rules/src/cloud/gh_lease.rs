@@ -4,6 +4,8 @@
 
 use super::lease;
 use crate::mapping::{cloud::worker_user_id, sha256};
+use crate::ops::Cost::{Constant, Derived};
+use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
