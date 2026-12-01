@@ -19,10 +19,13 @@ PAIRS = (
 # tasks_deep2h: the same build for claude/haiku, the only attempt model while Codex is capped: haiku solves 22 of
 # tasks_deep's 27 modules every time, so these join the five it misses (keyring 0, hunkapply 0.5, envexpand,
 # globmatch and tokenize2 0.75; results/tasks_deep-haiku4-sonnet-identical.json), products 0.28-0.56.
+# 2026-11-30 run (haiku x4 plans-diverse, sonnet judge: single 0.6875, pick 1.0): every miss was tokenize2,
+# hunkapply or keyring, and envexpand_globmatch and envexpand_globmatch_tokenize2 were solved by all 4 attempts, so
+# those two give the judge nothing to pick. They are replaced by groups of the three modules haiku still misses.
 HAIKU = (
-    ("hunkapply", "envexpand"), ("hunkapply", "globmatch"), ("hunkapply", "tokenize2"), ("envexpand", "globmatch"),
-    ("envexpand", "tokenize2"), ("globmatch", "tokenize2"), ("envexpand", "globmatch", "tokenize2"),
-    ("keyring", "envexpand"),
+    ("hunkapply", "envexpand"), ("hunkapply", "globmatch"), ("hunkapply", "tokenize2"), ("envexpand", "tokenize2"),
+    ("globmatch", "tokenize2"), ("keyring", "envexpand"), ("keyring", "tokenize2"), ("keyring", "hunkapply"),
+    ("hunkapply", "keyring", "tokenize2"), ("globmatch", "keyring"),
 )
 SETS = {"tasks_deep2": PAIRS, "tasks_deep2h": HAIKU}
 HIDDEN = '''import importlib.util, pathlib
