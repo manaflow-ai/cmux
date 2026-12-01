@@ -107,9 +107,13 @@ die() { echo "ios-live: $*" >&2; exit 1; }
 # two pairs on the shared agent account never see each other's Mac.
 pair_tag() { local h; h="$(hostname -s | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-' | sed 's/--*/-/g; s/^-//; s/-$//')"; echo "livepair-$h-$1"; }
 signin_file="$base_root/signin/agent.json"
-# The Mac app's web bundles (pair-e2e, pair-up) need the host's own bun (~/.bun/bin), which a reach command's PATH
-# lacks: on aws-m4pro-7 (2026-12-01) the tagged Mac build stopped at "need bun 1.4.4 or newer" with 1.4.4 there.
+# The Mac app's web bundles (pair-e2e, pair-up) need bun at webviews' pin, which a reach command's PATH lacks: the
+# fleet's newest (/Users/Shared/cmux-build-fleet/tools/bun-X.Y.Z), else the account's ~/.bun/bin. 2026-12-01: the
+# tagged Mac build stopped at "need bun 1.4.4 or newer" on aws-m4pro-7 (1.4.4 in ~/.bun, not on PATH) and on
+# cmux10s-mac-mini (~/.bun had 1.3.6; the fleet tools had 1.4.4).
 if [[ -x "$HOME/.bun/bin/bun" ]]; then export PATH="$HOME/.bun/bin:$PATH"; fi
+fleet_bun="$(ls -d /Users/Shared/cmux-build-fleet/tools/bun-[0-9]* 2>/dev/null | sort -t- -k2 -V | tail -n 1)"
+if [[ -n "$fleet_bun" && -x "$fleet_bun/bun" ]]; then export PATH="$fleet_bun:$PATH"; fi
 
 # own_home DIR: a run's own HOME, as build-fleet gives each step one (HOME=<job>/home): pair-e2e's keychain refuses the
 # account's ("the rig's keychain needs the step's own HOME"), so a held pair and an ios-live pair-e2e run use DIR. The
@@ -1084,7 +1088,13 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     build_ffi; gen_project; build_app; ensure_device; t1=$(now_ms)
     state_set base="$base" patch="${patch:+$(shasum -a 256 "$patch" | cut -c1-12)}" owner="$owner" udid="$udid" \
       bundle_id="$bundle_id" app="$app" build_kind=plain last_kind=pair-up phone_build_ms=$((t1-t0)) >/dev/null
-    bash "$self" _pair-mac-build "$tag" || die "the Mac app did not build (log $root/logs/mac-build.log)"
+    # A warm mac-dd from another tip can fail on its own stale modules ("cannot find 'AccountsModel' in scope" on
+    # cmux11s-mac-mini, 2026-12-01): one more build after clearing them, as cmux-next-ios-sim.sh does for dd-test.
+    if ! bash "$self" _pair-mac-build "$tag"; then
+      mv "$root/logs/mac-build.log" "$root/logs/mac-build.first.log"
+      (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") >/dev/null 2>&1 || true
+      bash "$self" _pair-mac-build "$tag" || die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"
+    fi
     state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" \
       mac_build_ms=$(( $(now_ms) - t1 )) total_ms=$(( $(now_ms) - t0 )) >/dev/null
     bash "$self" pair-install
