@@ -19,7 +19,7 @@
      (tailGlide.ts, followChase.ts arrivalStepMs): one step, so all of it rests together, within
      120 ms of the event (Leo 2026-11-09: "thinking, tool calls, etc... cannot lag nor can they take
      long"; row-arrival-settle.test.ts). */
-  --agent-motion-arrive: var(--cmux-motion-arrive, var(--cmux-motion-quick, 80ms));
+  --agent-motion-arrive: var(--cmux-motion-arrive, var(--cmux-motion-quick, 80ms)); /* motion-allow: a look's own arrive step, falling back to the scale */
   --agent-motion-out: var(--cmux-motion-quick, 80ms);
   /* The native move spring's timed equivalent (MotionSpring.move: visibly at rest by 180 ms). */
   --agent-motion-move: var(--cmux-motion-standard, 180ms);
@@ -598,7 +598,7 @@
   :root:not([data-agent-motion="off"]) .acpmux-send > .acpmux-send-layer {
     /* A look may time the glyph turn itself (--cmux-motion-morph, --cmux-ease-morph,
        cmux.agentPane.style/1); unset, the move step on the host's ease-out. */
-    animation-duration: var(--cmux-motion-morph, var(--agent-motion-move, 180ms));
+    animation-duration: var(--cmux-motion-morph, var(--agent-motion-move, 180ms)); /* motion-allow: a look's own morph step, falling back to the scale */
     animation-timing-function: var(--cmux-ease-morph, var(--agent-ease-out));
     animation-fill-mode: both;
   }

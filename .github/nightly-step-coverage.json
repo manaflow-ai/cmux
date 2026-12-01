@@ -69,6 +69,8 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Every routing label has an online runner": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly runner preflight fails a run whose routing label has no online runner", "note": "tests/test_nightly_runner_preflight.py runs scripts/ci/nightly_runner_preflight.py on the 2026-11-10 census and variables"}},
       "decide": {
+        "Take a CI pool token over the routing App (decide-spare-token)": {"plumbing": true},
+        "Routing read token (decide-spare-token)": {"plumbing": true},
         "Record the job's deadline for rate-limit waits": {"plumbing": true},
         "Read the Node pins": {"plumbing": true},
         "Shadow the app-input digest": {"nightly_only": "shadow-computes the app-input digest of the nightly's head and published commits for the nightly build manifest; continue-on-error, gates nothing, and pull requests publish no nightly"},
@@ -113,6 +115,8 @@
         "libghostty-vt Zig packages are covered by the notices": {"pr": "cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures", "note": "check_ghostty_vt_notices.py --license-manifest on fixture manifests; the real manifests come from the source archive"},
         "Strip the Ghostty CLI helper": {"nightly_only": "Apple strip -S -x of the Zig-built helper (the pass prepare-nightly-variant made, now on Linux); only the nightly builds this helper for macOS"}},
       "build-nightly-app": {
+        "Take a CI pool token over the routing App (resume-read-token)": {"plumbing": true},
+        "Routing read token (resume-read-token)": {"plumbing": true},
         "Start building in-tree acpmux for the compilation cache": {"pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle", "note": "split into a start and a finish step around the other build steps (#56668)"},
         "Finish building in-tree acpmux for the compilation cache": {"pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle", "note": "split into a start and a finish step around the other build steps (#56668)"},
         "Restore pinned Bun 1.4.4 from the CI cache bucket": {"plumbing": true, "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"},
@@ -215,6 +219,7 @@
         "Rebuild the variant artifact from R2": {"nightly_only": "rebuilds the variant artifact from this nightly's R2 uploads with the release credentials; no pull request publishes to R2", "note": "tests/test_nightly_next_variant_from_r2.py checks scripts/ci/nightly-steps/variant-from-r2.sh"}
       },
       "resolve-nightly-cmux-tui-client": {
+        "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},
         "Pack the build source for later jobs": {"plumbing": true},
         "Pack this workflow commit's scripts": {"plumbing": true},
         "Drop the reused git store after a failed checkout": {"plumbing": true, "note": "removes a reused runner's broken .git so the fresh-store checkout after it can run; no product check"},
@@ -457,6 +462,8 @@
         "Find the attempt that compiled the published build": {"nightly_only": "looks up the published binary's producing run and artifact; a pull request has no published nightly build"},
         "Keep the published build's dSYMs on R2": {"nightly_only": "archives the published build's symbols to R2 with release credentials after publication"}},
       "pick-nightly-build-runner": {
+        "Take a CI pool token over the routing App (snapshot-read-token)": {"plumbing": true},
+        "Routing read token (snapshot-read-token)": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next build takes an idle owned Mac or a moving Blacksmith label"},
         "Mint the owned-pool routing token": {"nightly_only": "mints a glaeda-route GitHub App token from GLAEDA_ROUTE_APP_KEY, only on nightly-next push and dispatch runs (any attempt) with owned pools on; its guard is checked by tests/test_nightly_build_runner.py"},
@@ -464,6 +471,8 @@
         "Mint the glaeda read token": {"nightly_only": "mints a glaeda-route GitHub App token with actions read only, for the pool snapshot reads, on nightly-next push and dispatch runs with owned pools on; its scope and the GITHUB_TOKEN fallback are checked by tests/test_nightly_sign_runner.py"},
         "Write the owned-pool watch marker": {"nightly_only": "writes the owned-pool rescue's watch marker only when a nightly-next dispatch or re-run picked an owned Mac; its guard is checked by tests/test_nightly_build_runner.py"}},
       "pick-nightly-next-signer": {
+        "Take a CI pool token over the routing App (pick-spare-token)": {"plumbing": true},
+        "Routing read token (pick-spare-token)": {"plumbing": true},
         "Mint a spare read token for the pick": {"nightly_only": "mints an optional glaeda-route GitHub App token for the signer pick's rate-limit fallback (#56394); pull requests do not pick a nightly-next signer"},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Pick an idle signer Mac, else the one whose build ends soonest": {"nightly_only": "chooses the live nightly-next run's signer from the runner census and active jobs; tests/test_nightly_next_signer_pick.py exercises the same decision with fixtures"}},
@@ -665,6 +674,8 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Rebuild the variant artifact from R2": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the variant artifact rebuilt from R2 requires the tested DMG", "note": "scripts/ci/nightly-steps/variant-from-r2.sh with a stand-in downloader (tests/test_nightly_next_variant_from_r2.py); the R2 read itself needs the nightly's keys"}},
       "nightly-next-one": {
+        "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},
+        "Checkout publication tooling at the workflow commit (host git mirror)": {"plumbing": true},
         "Write the build manifest for this app-input digest": {"plumbing": true},
         "Hand the deltas job its inputs": {"plumbing": true},
         "Refuse stray processes before the notary key": {"pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain", "note": "refuse_stray_processes.py before the .pkg's notary key (tests/test_nightly_next_one_job.py, tests/test_nightly_next_pkg_in_one.py)"},
@@ -830,6 +841,9 @@
         "Build the deltas without the key": {"nightly_only": "diffs the published DMG against earlier releases' DMGs with BinaryDelta (tests/test_nightly_deltas_keyless_prebuild.py)"},
         "Yield the signer Mac to the nightly-next build loop": {"nightly_only": "waits on the live nightly-next feed and refs between two builds (logic tested by tests/test_nightly_deltas_yield.py)"}},
       "published-in": {
+        "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},
+        "Checkout the scripts at the build commit (host git mirror)": {"plumbing": true},
+        "Drop the mirror-borrowing git store": {"plumbing": true},
         "Install gh if this runner lacks it": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Add the workflow commit's new step scripts to an older build tree": {"plumbing": true, "note": "only runs when the build tree predates the step scripts it calls"},
@@ -838,6 +852,9 @@
         "Mint the comments' App token": {"nightly_only": "mints the cmux-bot App token the PR comments write with, so they never wait on github.token's shared hourly budget"},
         "Comment the build on its PRs": {"nightly_only": "posts comments on merged PRs (published_in_comments.py tested by tests/test_published_in_comments.py)"}},
       "sign-release-notes": {
+        "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},
+        "Checkout the build commit (host git mirror)": {"plumbing": true},
+        "Drop the mirror-borrowing git store": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Add the workflow commit's new step scripts to an older build tree": {"plumbing": true, "note": "only runs when the build tree predates the step scripts it calls"},
         "Wait through GitHub API rate limits in this job's gh calls": {"pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"},
@@ -845,6 +862,9 @@
         "Fetch the commits since the newest published notes": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next release notes fetch (published span only)"},
         "Build and sign the release notes": {"nightly_only": "signs notes with content key"}},
       "publish-release-notes": {
+        "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},
+        "Checkout the build's CI scripts (host git mirror)": {"plumbing": true},
+        "Checkout the gh token wrapper at the workflow commit (host git mirror)": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Take the nightly-next publish lease": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next feed writers' R2 lease"},
         "Release the nightly-next publish lease": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next feed writers' R2 lease"},
@@ -854,6 +874,9 @@
         "Recheck the NEXT publication head": {"nightly_only": "reads live published tag, feed"},
         "Upload the signed release notes to R2": {"nightly_only": "uploads signed notes to R2"}},
       "publish-nightly-reel": {
+        "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},
+        "Checkout the scripts and the media action at the build commit (host git mirror)": {"plumbing": true},
+        "Drop the mirror-borrowing git store": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Add the workflow commit's new step scripts to an older build tree": {"plumbing": true, "note": "only runs when the build tree predates the step scripts it calls"},
         "Wait through GitHub API rate limits in this job's gh calls": {"pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"},
