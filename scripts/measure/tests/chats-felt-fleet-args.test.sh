@@ -83,6 +83,27 @@ m = f.bounds({"rows": kr, "drive_scroll": True})["key_to_glyph_p99<50ms @1000000
 assert m["reading"] is None and m["met"] is False and m["unreadable"], m
 assert "unreadable" in f.bounds({"rows": rows, "drive_scroll": True})["key_to_glyph_p99<50ms"]
 assert f.find_tab({"result": {"session": "s", "tab": "tab-9"}}) == "tab-9" and f.find_tab({"x": [1]}) is None
+# The launch's landing is its own failed field (12-01: a New Tab after "window rule window_launch_fresh_landing did not
+# answer" read nothing): measured anyway, never a pass, and no landing read is a miss too.
+import time, types
+def topo(page):
+    return {"topology": {"windows": [{"workspace": "w", "visible": True}], "workspaces": [{"id": "w", "screens": [
+        {"panes": [{"selected_tab": "t", "tabs": [{"id": "t", "page": page}]}]}]}]}}
+smoke = types.SimpleNamespace(read_marks=lambda path: {"first_window_frame_committed": 1.0},
+                              visible_windows=lambda snap: 1, system_log_errors=lambda pid, since: [
+                                  "F cmux[1:2] [com.cmuxterm.app.next:window-rules] window rule window_launch_fresh_landing did not answer",
+                                  "E cmux[1:2] [other] unrelated"])
+smoke.snapshot = lambda sock: topo("new-tab")
+smoke.home_rendered = lambda snap, marks: (snap or {}) == topo("home-dock")
+miss = f.landing(smoke, "s", "m", time.monotonic() - 200, 120, pid=1, poll=0)
+assert miss["verdict"] == "fail" and miss["shown"] == ["new-tab"] and "new-tab, not Home" in miss["why"], miss
+assert len(miss["window_rule_faults"]) == 1 and "did not answer" in miss["window_rule_faults"][0], miss
+assert f.landing_failed({"landing": miss}).startswith("launch landing: the launch landed on new-tab"), miss
+assert f.landing_failed({}) and "not read" in f.landing_failed({})
+smoke.snapshot = lambda sock: topo("home-dock")
+hit = f.landing(smoke, "s", "m", time.monotonic(), 120, pid=1, poll=0)
+assert hit["verdict"] == "pass" and f.landing_failed({"landing": hit}) is None, hit
+assert f.shown_pages(topo("new-tab")) == ["new-tab"] and f.shown_pages(None) == []
 PY
 grep -q 'sys.exit(5)' "$root/scripts/measure/chats-felt-nightly.sh" || { echo "chats-felt-nightly.sh lost its no-frames exit 5" >&2; exit 1; }
-echo "ok: chats-felt-nightly --fleet refuses off the fleet; a 60 Hz panel never passes a frame bound; a drive that never scrolled is unreadable; zero frames exits 5; key-to-glyph is judged per size and no key is null"
+echo "ok: chats-felt-nightly --fleet refuses off the fleet; a 60 Hz panel never passes a frame bound; a drive that never scrolled is unreadable; zero frames exits 5; a launch landing miss is its own failure; key-to-glyph is judged per size and no key is null"
