@@ -15,7 +15,9 @@ import { importWithDom } from "./support/importWithDom";
 const { ShellBlock } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ShellBlock"));
 const { ToolOutput } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolOutputBody"));
 const { FileResultCard } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/FileResultCard"));
-const { OUTPUT_BOX_LINES } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/blockPartsModel"));
+const { OUTPUT_BOX_LINES } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/blockPartsModel"),
+);
 
 const LINE = 18;
 const BOX = OUTPUT_BOX_LINES * LINE;
