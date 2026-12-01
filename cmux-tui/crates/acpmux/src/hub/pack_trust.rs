@@ -18,7 +18,7 @@
 //! moved chat, and a history that arrived (`unpack_staged`) forget it, on disk too.
 //!
 //! A kept trust also holds in a daemon of another build when both write a chat's lines by the
-//! same rules ([`PACK_LINE_RULES`], pinned by `pack_line_rules_tests.rs`): a NIGHTLY that
+//! same rules ([`PACK_LINE_RULES`], pinned by `pack_reuse_tests.rs`): a NIGHTLY that
 //! changed nothing of them does not render and hash every packed chat's whole log again at its
 //! first seal or compaction. Before, every install did, on two threads at a whole core each
 //! (cosmic-gray, 2026-11-30: `acpmux-pack-grow` and `acpmux-compaction-outline`, 2,316 of 2,316
@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the rules a chat's lines are written by for its pack (`transfer_history.rs`
 /// `emit_lines`: the line format, `display_logged`): a kept trust of the same rules holds in any
-/// build. A change to those lines bumps it (`pack_line_rules_tests.rs` fails until it does).
+/// build. A change to those lines bumps it (`pack_reuse_tests.rs` fails until it does).
 pub(in crate::hub) const PACK_LINE_RULES: u32 = 1;
 
 /// The kept trust's file in a chat's pack store.
