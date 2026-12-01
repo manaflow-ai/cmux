@@ -1,7 +1,7 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
 import CryptoKit
-import Foundation
+public import Foundation
 import OSLog
 public import CmuxNextWakeups
 
