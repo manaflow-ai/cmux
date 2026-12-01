@@ -146,7 +146,8 @@ async function drag(target: HTMLElement, dx: number, dy: number, end: "pointerup
   const win = dom!.window;
   await act(async () => {
     target.dispatchEvent(new win.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 500, clientY: 500 }));
-    target.dispatchEvent(new win.MouseEvent("pointermove", { clientX: 500 + dx, clientY: 500 + dy }));
+    // The button is held through the move: a move with no button down ends the press (watchPress, #47611).
+    target.dispatchEvent(new win.MouseEvent("pointermove", { buttons: 1, clientX: 500 + dx, clientY: 500 + dy }));
     target.dispatchEvent(new win.MouseEvent(end, { clientX: 500 + dx, clientY: 500 + dy }));
   });
   await settle();

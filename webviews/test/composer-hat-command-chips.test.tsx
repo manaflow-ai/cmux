@@ -4,7 +4,7 @@
 // now a chip after the sentence that names it (its description, else its short command: Claude's
 // Bash calls carry a description, Codex's terminals do not), says how long it has run, opens its live
 // output on a click, and stops only itself from its stop. With nothing running the hat is gone.
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, mock, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom, trackReactScheduler } from "./support/domTeardown";
 
@@ -48,8 +48,18 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { config
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 
 trackReactScheduler();
-const { act, createElement } = await import("react");
+const { act, cloneElement, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
+// A chip's tooltip is a ui/Tooltip (#65414; the surface check refuses a bare `title`). Base UI mounts
+// its popup only on a real hover, so here a Tooltip writes its label on its control instead: the
+// checks below read what each control's tooltip says.
+const realTooltip = await import("../src/ui/Tooltip");
+mock.module("../src/ui/Tooltip", () => ({
+  ...realTooltip,
+  Tooltip: ({ label, children }: { label: unknown; children: import("react").ReactElement }) =>
+    cloneElement(children as import("react").ReactElement<Record<string, unknown>>, { "data-tooltip": String(label) }),
+}));
+const tooltip = (node: Element) => node.getAttribute("data-tooltip");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
 const { finishedTrayItems, trayItems } = await import("../src/agent-session/acpmux/subagents/runningTray");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
@@ -140,7 +150,7 @@ describe("the one-line hat's background commands", () => {
       expect(times[0]).toMatch(/1m/);
       expect(times[1]).toMatch(/^1\ds$/);
       // The whole command is the chip's tooltip; no bare terminal mark is left on the line.
-      expect(chips()[0]!.getAttribute("title")).toBe(claudeServer.command);
+      expect(tooltip(chips()[0]!)).toBe(claudeServer.command);
       expect(host.querySelectorAll(".acpmux-hat-deck__mark:not([data-command-chip]):not([data-blank])").length).toBe(0);
     } finally {
       await done();
@@ -173,12 +183,12 @@ describe("the one-line hat's background commands", () => {
       },
     });
     try {
-      const server = chips().find((chip) => chip.title === claudeServer.command)!;
-      const tail = chips().find((chip) => chip.title === transcriptOnly.command)!;
+      const server = chips().find((chip) => tooltip(chip) === claudeServer.command)!;
+      const tail = chips().find((chip) => tooltip(chip) === transcriptOnly.command)!;
       // A command only the transcript knows has no process to kill: no stop on its chip.
       expect(tail.querySelector("[data-command-stop]")).toBeNull();
       const stop = server.querySelector<HTMLElement>("[data-command-stop]")!;
-      expect(stop.getAttribute("title")).toBe("Stop only this command");
+      expect(tooltip(stop)).toBe("Stop only this command");
       await click(stop);
       expect(stopped).toEqual(["s/1"]);
       expect(opened).toEqual([]);
@@ -202,7 +212,7 @@ describe("the one-line hat's background commands", () => {
       await click(stop());
       await act(async () => {});
       expect(stop().getAttribute("data-state")).toBe("failed");
-      expect(stop().getAttribute("title")).toContain("Couldn’t stop");
+      expect(tooltip(stop())).toContain("Couldn’t stop");
       // The same call's command under a new process (the chip keeps its key): no inherited failure.
       await render(trayItems([], [{ ...claudeServer, id: "s/9", processId: "s/9" }], [], true));
       expect(stop().getAttribute("data-state")).toBe("idle");
