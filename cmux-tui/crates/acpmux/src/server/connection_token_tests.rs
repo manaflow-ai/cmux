@@ -146,7 +146,7 @@ async fn a_cloud_key_is_checked_before_the_broker_relies_on_the_guest_to_accept_
 }
 
 #[tokio::test]
-async fn new_keys_wait_for_cloud_opt_in_and_openrouter_never_delivers() {
+async fn new_keys_wait_for_cloud_opt_in_and_an_opted_in_openrouter_key_delivers() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("model-key");
     let fixture = "fixture-api-key";
@@ -173,24 +173,30 @@ async fn new_keys_wait_for_cloud_opt_in_and_openrouter_never_delivers() {
             .iter()
             .find(|row| row["id"] == id)
             .unwrap();
-        assert_eq!(row["serves_cloud"], false);
         let model = if provider == "openrouter" { "openrouter/default" } else { "default" };
         let request = json!({"id": id, "model": model});
+        if provider == "openrouter" {
+            // An OpenRouter key added with servesCloud serves Cloud (cmux#69330) and delivers
+            // OPENROUTER_API_KEY.
+            assert_eq!(row["serves_cloud"], true);
+            let credential = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, request).await;
+            assert_eq!(credential["result"]["env"]["OPENROUTER_API_KEY"], fixture, "{credential}");
+            continue;
+        }
+        assert_eq!(row["serves_cloud"], false);
         let refused = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, request.clone()).await;
         assert_eq!(refused["error"]["data"]["reason"], "connections.not_cloud");
         assert!(!refused.to_string().contains(fixture));
-        if provider == "google" {
-            let enabled = rpc
-                .call(
-                    method::MUX_ACCOUNT_SET,
-                    json!({"id": id, "instance": row["credential_instance"], "cloudUse": true,
-                           "keyRevision": row["key_revision"]}),
-                )
-                .await;
-            assert!(enabled.get("error").is_none(), "{enabled}");
-            let credential = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, request).await;
-            assert_eq!(credential["result"]["env"], json!({"GEMINI_API_KEY": fixture}));
-        }
+        let enabled = rpc
+            .call(
+                method::MUX_ACCOUNT_SET,
+                json!({"id": id, "instance": row["credential_instance"], "cloudUse": true,
+                       "keyRevision": row["key_revision"]}),
+            )
+            .await;
+        assert!(enabled.get("error").is_none(), "{enabled}");
+        let credential = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, request).await;
+        assert_eq!(credential["result"]["env"], json!({"GEMINI_API_KEY": fixture}));
     }
 }
 
