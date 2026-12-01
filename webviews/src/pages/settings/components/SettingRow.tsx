@@ -8,8 +8,9 @@ import { Icon } from "../icons";
 import { revealRow } from "../keyboard";
 import { rowsByKey, type SchemaRow } from "../schema";
 import { managedText, type SettingsStore } from "../store";
-import { t, text } from "../strings";
+import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
+import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
@@ -68,31 +69,38 @@ export const SettingRow = memo(function SettingRow({
   filtered?: boolean;
 }) {
   const state = useRowState(row.key);
+  const condition = PHASE1_CONDITIONAL[row.key];
+  const parentState = useRowState(condition?.parent ?? row.key);
   const store = useStore();
   const labelId = useId();
-  const disabled = inactive || !state.connected || !state.readable || state.managed !== null;
+  const isInactive = inactive || Boolean(condition && !condition.active(parentState.value));
+  const disabled = isInactive || !state.connected || !state.readable || state.managed !== null;
   const menu = rowMenu(row.key, state, store);
   const beta = useBetaChips() && isExperimentalRow(row);
   const consent = asksConsent(row);
   const [asking, setAsking] = useState(false);
+  const isEnglish = locale() === "en";
+  const titleText = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
+  const summaryText = (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
   return (
     <RowFrame
       settingKey={row.key}
       kind={row.kind}
       state={state}
       filtered={filtered}
+      data-inactive={isInactive ? "" : undefined}
       // Revealed once the owner's values arrive: before that every control is disabled.
       rowRef={focused && state.readable ? revealRow : undefined}
     >
       <div className="row-main">
         <ContextMenu className="row-label" items={menu}>
           <div className="row-title" id={labelId}>
-            <Highlight text={text(row.title)} query={query} />
+            <Highlight text={titleText} query={query} />
             {beta && <BetaChip />}
           </div>
-          {row.summary && (
+          {summaryText && (
             <div className="row-help">
-              <Highlight text={text(row.summary)} query={query} />
+              <Highlight text={summaryText} query={query} />
             </div>
           )}
           {(searching || query) && (

@@ -295,6 +295,7 @@ export type HostLists = {
     collection?: string;
     collection_title?: string;
     video?: boolean;
+    live?: boolean;
     downloaded?: boolean;
     /** macOS dynamic wallpaper (frames by sun or clock): Switch Automatically's Sun. */
     dynamic?: boolean;
