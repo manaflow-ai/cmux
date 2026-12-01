@@ -295,9 +295,7 @@ fn older_head_stops_at_two_hundred_rows() {
     let old_key = RowRef { origin: "local".into(), chat_id: "old".into() };
     driver.heads.get_mut("s").unwrap().rows.push(old_key.clone());
     driver.members.entry("s".into()).or_default().insert(old_key.clone());
-    driver
-        .row_values
-        .insert(old_key, json!({"chatId":"old", "origin":"local", "updatedMs": 0}));
+    driver.row_values.insert(old_key, json!({"chatId":"old", "origin":"local", "updatedMs": 0}));
     driver.questions.insert(
         "q".into(),
         Question {
@@ -419,15 +417,8 @@ fn list_batch_fixture_bytes_are_the_driver_json() {
 #[test]
 fn wanted_keys_for_unknown_sid_are_rejected_as_sid() {
     let mut driver = ListDriver::new();
-    let key = ListKey {
-        last_activity: 1,
-        chat_id: "chat".into(),
-        origin: "local".into(),
-        past: false,
-    };
-    assert_eq!(
-        driver.want("missing", [key.clone()]),
-        Err(DriverError::Invalid(InvalidCode::Sid))
-    );
+    let key =
+        ListKey { last_activity: 1, chat_id: "chat".into(), origin: "local".into(), past: false };
+    assert_eq!(driver.want("missing", [key.clone()]), Err(DriverError::Invalid(InvalidCode::Sid)));
     assert_eq!(driver.unwant("missing", [key]), Err(DriverError::Invalid(InvalidCode::Sid)));
 }
