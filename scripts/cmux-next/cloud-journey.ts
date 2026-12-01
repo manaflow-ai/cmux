@@ -7219,6 +7219,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   /** A check the app does not run before the first text: the journey runs it after, outside the timed window. */
   let afterFirstText: (() => Promise<void>) | undefined;
   let createAnsweredAt: number | null = null;
+  /** The create answer's spare_skipped (cmux-platform spareSkipRecorder: each passed-over spare's id and reason), read on a preclaim miss. */
+  let createSpareSkipped: ReadonlyArray<{ id?: unknown; reason?: unknown }> = [];
   let createSentAt: number | null = null;
   // The chat machine's exec once the run has one, for the failure facts below.
   let machineExec: Exec | null = null;
@@ -7928,6 +7930,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           J.firstText.mark("created");
           // The claim's report (cmux-platform#1418): null until the answer carries it; claimed_spare once the guest says.
           const spare = spareFields(v);
+          if (Array.isArray(v?.spare_skipped)) createSpareSkipped = v.spare_skipped;
           const server = createServerMs(v, createSentAt, createAnsweredAt);
           Object.assign(probeExtra, spare, { claimed_spare: null, create_server_ms: server });
           console.log(`create machine: ${createServerLine(server)}`);
@@ -8788,11 +8791,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const warmed = prepared.spare;
         if (warmed !== created.id) afterFirstText = async () => {
           const t0 = Date.now();
+          const passed = createSpareSkipped.find((x) => x?.id === warmed);
+          const why = passed ? String(passed.reason) : `not listed (${createSpareSkipped.length} listed)`;
           const row = await api.read("cloud.machine.get", { machine: warmed }).then(
             (m: any) => short({ status: m?.status, claimed: m?.claimed ?? m?.claimed_by ?? null, paused_at: m?.paused_at ?? null, reason: m?.status_reason ?? m?.reason ?? null, last_op: m?.last_op ?? m?.op ?? null }),
             (e: unknown) => `row unread: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
           );
-          J.record({ step: "preclaim spare claimed", status: "skip", ms: Date.now() - t0, detail: `miss: preclaim warmed ${warmed}, create claimed ${created.id}; the warmed spare now ${row}` });
+          J.record({ step: "preclaim spare claimed", status: "skip", ms: Date.now() - t0, detail: `miss: preclaim warmed ${warmed}, create claimed ${created.id}; the claim passed it over as ${why}; the warmed spare now ${row}` });
         };
       }
       // The journey's own login install on a Worker machines client: preflight (which also makes and checks the staging
