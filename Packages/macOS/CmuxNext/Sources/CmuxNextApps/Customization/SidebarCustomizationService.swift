@@ -21,6 +21,10 @@ public final class SidebarCustomizationService: SidebarCustomization {
     @ObservationIgnored private let isPresented: (String) -> Bool
     /// Each decorated row's overrides; the sidebar bridge reads it inside its row observation.
     public private(set) var rowDecorations: [String: SidebarRowDecoration] = [:]
+    /// Bumped on each change of `rowDecorations`: a sidebar pass keys its decorated rows on it (SidebarDecorationCache).
+    @ObservationIgnored public private(set) var rowDecorationsVersion = 0
+    /// `rowDecorations` with its version, read together by a sidebar pass (RFD 0226 section 5, item 3).
+    public var versionedRowDecorations: ([String: SidebarRowDecoration], Int) { (rowDecorations, rowDecorationsVersion) }
     @ObservationIgnored public var onRowDecorationsChange: (() -> Void)?
     @ObservationIgnored private var rowsMount: AppMount?
     @ObservationIgnored private var rowsKey: String?
@@ -107,6 +111,7 @@ public final class SidebarCustomizationService: SidebarCustomization {
 
     private func setDecorations(_ next: [String: SidebarRowDecoration]) {
         guard next != rowDecorations else { return }
+        rowDecorationsVersion &+= 1
         rowDecorations = next
         onRowDecorationsChange?()
     }
