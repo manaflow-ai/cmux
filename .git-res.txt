@@ -1,3 +1,2 @@
-late-gh-reads/cmux-tui/crates/cmux-tcp-listeners)
-   Compiling cmux-place-cost v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--collate-gh-reads/cmux-tui/crates/cmux-place-cost)
-   Compiling cmux-image-linear v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--collate-gh-reads/cmux-tui/crates/cmux-image-linear)
+0
+public-body-guard: refused: [pr-body-style-footer] manaflow-ai/cmux is public (or not known private) and this text names fleet host 'scw-1'; (why: guard-why); override: GUARD_OVERRIDE="why" or add pr-body-style-footer to ~/.config/agent-guards/off

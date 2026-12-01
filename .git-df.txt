@@ -1,16 +1,75 @@
+1821022 /bin/bash -c set -x; T=/mnt/lane-data/checkouts/cmux/.p3tmp-01a22de2; mkdir -p $T && export TMPDIR=$T TMP=$T TEMP=$T || exit 9 cd /mnt/lane-data/checkou
+1843454 /bin/bash -c source /home/cmux/.claude/shell-snapshots/snapshot-bash-1796097676906-v0a0pj.sh 2>/dev/null || true && \builtin shopt -u extglob 2>/dev/nul
+1855343 /bin/bash -c source /home/cmux/.claude/shell-snapshots/snapshot-bash-1796094254651-4scist.sh 2>/dev/null || true && \builtin shopt -u extglob 2>/dev/nul
+1855345 /bin/bash -c . "$1"; rm -f "$1"; eval "$2" warm-call /tmp/acpmux-1001/t/8ca84dc7/01a22f8f-4038-7413-b89f-03e8d89d1566/warm-call-wFt8LO.sh cd /mnt/lane-d
+1885000 /bin/bash -c pkill -f -P 1877188 2>/dev/null; kill 1877188 2>/dev/null; W=/mnt/lane-data/checkouts/cmux/lane--ios-link-bytes-dgram-media; T=$W/.tmp-cell
+1960321 /usr/bin/time -p nice -n 10 /usr/bin/python3 scripts/ci/crash_ratchet_compare.py --script scripts/cmux-next/crash_ratchet.py --head /mnt/lane-data/check
+1960322 /usr/bin/python3 scripts/ci/crash_ratchet_compare.py --script scripts/cmux-next/crash_ratchet.py --head /mnt/lane-data/checkouts/cmux/lane--swift-ui-lay
+1961486 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+1962768 /bin/bash -c source /home/cmux/.claude/shell-snapshots/snapshot-bash-1796098538948-3vca6s.sh 2>/dev/null || true && \builtin shopt -u extglob 2>/dev/nul
+1996252 timeout 1500 git push origin HEAD:lane/neutral-gateway-app
+2006643 /usr/bin/time -p nice -n 10 /usr/bin/python3 scripts/ci/crash_ratchet_compare.py --script scripts/cmux-next/crash_ratchet.py --head /tmp/acpmux-1001/t/8
+2006647 /usr/bin/python3 scripts/ci/crash_ratchet_compare.py --script scripts/cmux-next/crash_ratchet.py --head /tmp/acpmux-1001/t/8ca84dc7/01a22f98-b183-730a-b
+2013178 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013196 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013211 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013216 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013219 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013221 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013225 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013227 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013256 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013259 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013348 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013363 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013364 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013370 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013373 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2013400 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2015473 /bin/bash -c cd /tmp/m45031 && WT_PUSH_NOW="lane fast gates on 5991ac92 died of ENOSPC/137 (receipt log shows 'No space left on device' in web lint, web
+2015491 timeout 900 git push origin HEAD:lane/gamma-composer-image-fit
+2025581 /bin/bash -c source /home/cmux/.claude/shell-snapshots/snapshot-bash-1796094539504-m3cqgr.sh 2>/dev/null || true && \builtin shopt -u extglob 2>/dev/nul
+2049841 /bin/bash -c cd /mnt/lane-data/checkouts/cmux/lane--ci14-minimap-reds; T=/mnt/lane-data/checkouts/cmux/lane--ci14-web-react-reds/.tmp; git status --shor
+2049877 /usr/bin/time -p nice -n 10 /usr/bin/python3 scripts/ci/crash_ratchet_compare.py --script scripts/cmux-next/crash_ratchet.py --head /mnt/lane-data/check
+2049879 /usr/bin/python3 scripts/ci/crash_ratchet_compare.py --script scripts/cmux-next/crash_ratchet.py --head /mnt/lane-data/checkouts/cmux/lane--ios-link-byt
+2086179 /usr/bin/time -p nice -n 10 /usr/bin/python3 scripts/ci/crash_ratchet_compare.py --script scripts/cmux-next/crash_ratchet.py --head /tmp/acpmux-1001/t/8
+2086191 /usr/bin/python3 scripts/ci/crash_ratchet_compare.py --script scripts/cmux-next/crash_ratchet.py --head /tmp/acpmux-1001/t/8ca84dc7/01a22dca-ec7f-7799-a
+2099817 timeout 600 git push -u origin HEAD:lane/rfd-0207-composer-corner
+2105917 /usr/bin/time -p nice -n 10 /usr/bin/python3 scripts/ci/crash_ratchet_compare.py --script scripts/cmux-next/crash_ratchet.py --head /mnt/lane-data/check
+2105924 /usr/bin/python3 scripts/ci/crash_ratchet_compare.py --script scripts/cmux-next/crash_ratchet.py --head /mnt/lane-data/checkouts/cmux/.p3tmp-01a22de2/ci
+2106691 /usr/bin/python3 scripts/cmux-next/crash_ratchet.py --repo /mnt/lane-data/checkouts/cmux/.p3tmp-01a22de2/ci-receipt-tgc4l5po/merge
+2136032 /bin/bash -c source /home/cmux/.claude/shell-snapshots/snapshot-bash-1796090474676-kom8bx.sh 2>/dev/null || true && \builtin shopt -u extglob 2>/dev/nul
+2136034 /bin/bash -c . "$1"; rm -f "$1"; eval "$2" warm-call /tmp/acpmux-1001/t/8ca84dc7/01a22d04-214e-759d-ba1c-f5022d3f433f/warm-call-jCyNxl.sh cd /mnt/lane-d
+2139496 /bin/sh /home/cmux/Projects/leo-workspace/tools/git-hooks/pre-push origin git@github.com:manaflow-ai/cmux.git
+2141293 /bin/sh /home/cmux/Projects/leo-workspace/tools/git-hooks/pre-push origin git@github.com:manaflow-ai/cmux.git
+2153925 /bin/sh /home/cmux/Projects/leo-workspace/tools/git-hooks/pre-push origin git@github.com:manaflow-ai/cmux.git
+2164994 /home/cmux/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/bin/python3.15 -I -c  import fcntl import os import signal import subprocess import sy
+2166731 /home/cmux/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/bin/python3.15 -I -c  import fcntl import os import signal import subprocess import sy
+2170409 /home/cmux/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/bin/python3.15 -I -c  import fcntl import os import signal import subprocess import sy
+2178982 /bin/sh /home/cmux/Projects/leo-workspace/tools/git-hooks/pre-push origin git@github.com:manaflow-ai/cmux.git
+2188847 /bin/sh /home/cmux/Projects/leo-workspace/tools/git-hooks/pre-push origin git@github.com:manaflow-ai/cmux.git
+2190373 /home/cmux/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/bin/python3.15 -I -c  import fcntl import os import signal import subprocess import sy
+2201079 /home/cmux/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/bin/python3.15 -I -c  import fcntl import os import signal import subprocess import sy
+2210219 /bin/bash /home/cmux/Projects/.wt-mirrors/manaflow-ai/cmux.git/cmux-git-hooks/pre-push origin git@github.com:manaflow-ai/cmux.git
+2210470 /bin/sh /home/cmux/Projects/leo-workspace/tools/git-hooks/pre-push origin git@github.com:manaflow-ai/cmux.git
+2222514 /usr/bin/python3 -I scripts/cmux-next/check-objc-selectors.py --root /mnt/lane-data/checkouts/cmux/.p3tmp-01a22de2/ci-receipt-tgc4l5po/merge
+2224547 /home/cmux/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/bin/python3.15 -I -c  import fcntl import os import signal import subprocess import sy
+2237331 /usr/bin/python3 -I scripts/cmux-next/check-objc-selectors.py --root /mnt/lane-data/checkouts/cmux/lane--swift-ui-layout-reds/ci-receipt-2algbwnf/merge
+2238129 /bin/bash /home/cmux/Projects/.wt-mirrors/manaflow-ai/cmux.git/cmux-git-hooks/pre-push origin git@github.com:manaflow-ai/cmux.git
+2240468 /home/cmux/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/bin/python3.15 -I -c  import os import signal import subprocess import sys import time
+2240562 /home/cmux/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/bin/python3.15 -I /home/cmux/Projects/.wt-mirrors/manaflow-ai/cmux.git/cmux-git-hooks/
+2252519 /home/cmux/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/bin/python3.15 -I -c  import os import signal import subprocess import sys import time
+2252529 /home/cmux/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/bin/python3.15 -I /home/cmux/Projects/.wt-mirrors/manaflow-ai/cmux.git/cmux-git-hooks/
+2252832 /usr/bin/python3 -I /mnt/lane-data/checkouts/cmux/lane--rfd-0207-composer-corner/ci-receipt-056_39n5/merge/scripts/ci/oops/fixit_compile.py run --kind t
+2252930 /bin/bash -c for pair in "lane--fleet-down-verdict-infra:lane/fleet-down-verdict-infra:" "lane--swift-ui-layout-reds:lane/palette-vocab-titles:-f"; do I
+2253113 node /mnt/lane-data/checkouts/cmux/lane--rfd-0207-composer-corner/ci-receipt-056_39n5/merge/webviews/node_modules/.bin/vp check --no-fmt --no-lint
+2256402 /home/cmux/.local/opt/node-v24.22.1-linux-x64/bin/node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON /mnt/lane-data/checkouts/cmux/lane--rfd-0207-compo
+2259030 /bin/sh /home/cmux/Projects/leo-workspace/tools/git-hooks/pre-push origin git@github.com:teamleaderleo/leo-workspace.git
+2259737 /usr/bin/git -C /mnt/lane-data/checkouts/cmux/lane--fleet-down-verdict-infra worktree add --quiet --detach /mnt/lane-data/checkouts/cmux/lane--fleet-dow
+2260333 /bin/sh /home/cmux/Projects/leo-workspace/tools/git-hooks/pre-push origin git@github.com:teamleaderleo/leo-workspace.git
+2263962 /usr/bin/python3 -I scripts/cmux-next/check-cef-objc-contract.py --root /tmp/acpmux-1001/t/8ca84dc7/01a22f98-b183-730a-b107-06182eb5ec71/ci-receipt-hd0l
+2267395 node /mnt/lane-data/checkouts/cmux/lane--rfd-0207-composer-corner/ci-receipt-056_39n5/merge/webviews/node_modules/oxlint-tsgolint/bin/tsgolint.js headle
+2267451 /mnt/lane-data/checkouts/cmux/lane--rfd-0207-composer-corner/ci-receipt-056_39n5/merge/webviews/node_modules/@oxlint-tsgolint/linux-x64/tsgolint headles
+2267474 /bin/bash -c source /home/cmux/.claude/shell-snapshots/snapshot-bash-1796094254651-4scist.sh 2>/dev/null || true && \builtin shopt -u extglob 2>/dev/nul
 Filesystem      Size  Used Avail Use% Mounted on
-/dev/md1p1       96G   92G     0 100% /
-/dev/md1p1       96G   92G     0 100% /
-/dev/md1p1       96G   92G     0 100% /
-/dev/loop0       77G   56G   22G  73% /mnt/lane-data
-du: cannot access '/home/cmux/.cache/target-collate-gh': No such file or directory
-acpmux-follow
-acpmux-ls-paged
-acpmux-store-reclaim
-actions-stall
-agent-forum
-agent-guards
-agent-heartbeat
-agent-hooks
-agent-identity
-agent-memory
+/dev/md1p1       96G   88G  2.7G  98% /
