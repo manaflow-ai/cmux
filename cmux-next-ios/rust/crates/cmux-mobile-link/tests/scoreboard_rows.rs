@@ -635,8 +635,18 @@ async fn first_view_at_200_kbit() {
                     extra["dial_ms"] = json!(dial_ms);
                     extra["first_echo_ms"] = json!(echo_ms);
                     extra["wire_bytes_both_ways"] = json!(wire);
-                    extra["overhead_ratio"] = json!((wire as f64 / screen_bytes as f64 * 100.0).round() / 100.0);
-                    row("200 kbit/s cell", "iOS→Mac", "first_view_ms", Some(screen_ms), "ms", run, rig, extra);
+                    extra["overhead_ratio"] =
+                        json!((wire as f64 / screen_bytes as f64 * 100.0).round() / 100.0);
+                    row(
+                        "200 kbit/s cell",
+                        "iOS→Mac",
+                        "first_view_ms",
+                        Some(screen_ms),
+                        "ms",
+                        run,
+                        rig,
+                        extra,
+                    );
                 }
                 Err(error) => {
                     let mut extra = extra;
