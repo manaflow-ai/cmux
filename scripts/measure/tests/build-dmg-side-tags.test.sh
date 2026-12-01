@@ -7,13 +7,15 @@
 # its arguments builds base, then head; each must pass its own --tag.
 set -euo pipefail
 
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../cmux-next/tests/lib/git-fixture.sh"  # drops inherited GIT_DIR/GIT_CONFIG redirects; turns off background maintenance
 measure="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 root="$(mktemp -d)"
-trap 'rm -rf "$root"' EXIT
+git_fixture_trap_exit 'rm -rf "$root"'
 repo="$root/repo" out="$root/out"
 mkdir -p "$repo/scripts" "$repo/GhosttyKit.xcframework" "$root/bin" "$out"
 touch "$repo/GhosttyKit.xcframework/Info.plist"
-git -C "$repo" init -q
+git_fixture_init "$repo"
 git -C "$repo" -c user.email=test@example.com -c user.name=test commit -q --allow-empty -m stand-in
 cat >"$repo/scripts/reload.sh" <<EOF
 #!/usr/bin/env bash
@@ -32,6 +34,8 @@ export PATH="$root/bin:$PATH" CMUX_NEXT_ACPMUX_BIN=/stand-in/acpmux CMUX_NEXT_AC
 fail() { echo "build-dmg-side-tags: $*" >&2; exit 1; }
 
 sed '/^main "\$@"; exit \$?$/d' "$measure/nightly-fresh-launch.sh" >"$root/lib.sh"
+# This library copy is outside the checkout, just as a saved carrier can be.
+export NFL_BUILD_PROGRESS="$measure/build-progress.sh"
 # shellcheck disable=SC1091 # the library copy made above
 source "$root/lib.sh"
 declare -F build_dmg >/dev/null || fail "no build_dmg in nightly-fresh-launch.sh"
