@@ -598,8 +598,7 @@ fn chat_row_without_a_name_falls_back_to_the_workspace() {
     let nothing = chat_row(json!({ "id": "c", "title": "", "harness": "codex" }));
     assert_eq!(nothing["title"], "Untitled Chat");
     // A name that is its workspace's is not said twice.
-    let same =
-        chat_row(json!({ "id": "c", "title": "acme-web", "workspace": "acme-web" }));
+    let same = chat_row(json!({ "id": "c", "title": "acme-web", "workspace": "acme-web" }));
     assert_eq!(same["title"], "acme-web");
 }
 
