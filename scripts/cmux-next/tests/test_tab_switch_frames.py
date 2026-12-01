@@ -321,5 +321,27 @@ class SetupFaultRows(unittest.TestCase):
         self.assertIn("agents setup", by[("terminal-return", "agents")]["budget_fail"][0])
 
 
+
+class ChatTabsByAnswerTest(unittest.TestCase):
+    """Diag 4f0fe012 (2026-12-01): the two chats drew one picture; each chat is the tab its open answered."""
+
+    def test_reads_the_answered_tab(self):
+        self.assertEqual(tsf.answered_tab({"tab": "t2", "session": "s"}), "t2")
+        self.assertEqual(tsf.answered_tab({"result": {"tab": "t3"}}), "t3")
+        self.assertIsNone(tsf.answered_tab({"error": "no"}))
+
+    def test_rebinds_a_chat_the_pane_put_elsewhere(self):
+        me = types.SimpleNamespace(ids={"terminal": "a", "chat": "b", "chat2": "c", "chromium": "d"},
+                                   index={"terminal": 1, "chat": 2, "chat2": 3, "chromium": 4})
+        tabs = [{"id": "a"}, {"id": "c"}, {"id": "b"}, {"id": "d"}]
+        tsf.Harness.bind_answered(me, tabs, {"chat": "b", "chat2": "c"})
+        self.assertEqual((me.ids["chat"], me.index["chat"]), ("b", 3))
+        self.assertEqual((me.ids["chat2"], me.index["chat2"]), ("c", 2))
+
+    def test_an_answer_naming_no_tab_keeps_the_guess(self):
+        me = types.SimpleNamespace(ids={"chat": "b"}, index={"chat": 2})
+        tsf.Harness.bind_answered(me, [{"id": "a"}, {"id": "b"}], {"chat": "zz"})
+        self.assertEqual((me.ids["chat"], me.index["chat"]), ("b", 2))
+
 if __name__ == "__main__":
     unittest.main()

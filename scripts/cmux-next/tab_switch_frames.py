@@ -437,6 +437,13 @@ def daemon_home_from_lock(socket_path, rows, open_files=None):
     return None
 
 
+def answered_tab(reply):
+    """The tab id an agent.openSessionTab run answered (AgentSessionOpenAnswer `tab`), at the top or under `result`."""
+    reply = reply if isinstance(reply, dict) else {}
+    inner = reply.get("result") if isinstance(reply.get("result"), dict) else {}
+    return reply.get("tab") or inner.get("tab")
+
+
 class Agents:
     """Chats on the app's own acpmux (the test agents registered as harnesses of the app)."""
 
@@ -701,8 +708,10 @@ class Harness:
         self.pane_id = (pane or {}).get("id")
         # The chat is optional: without it the terminal and page scenarios still run, the chat's reported unmeasured.
         order = ["terminal"]
+        answered = {}  # name -> the tab id agent.openSessionTab answered for its session
         if chat_session:
             reply = self.c.action("agent.openSessionTab", session=chat_session)
+            answered["chat"] = answered_tab(reply)
             if reply.get("error"):
                 self.chat_note = f"agent.openSessionTab: {reply['error']}"
             else:
@@ -711,6 +720,7 @@ class Harness:
                 time.sleep(4)  # test script: the long transcript loads
                 if second_session:
                     reply = self.c.action("agent.openSessionTab", session=second_session)
+                    answered["chat2"] = answered_tab(reply)
                     if reply.get("error"):
                         self.chat2_note = f"agent.openSessionTab (second chat): {reply['error']}"
                     else:
@@ -738,10 +748,32 @@ class Harness:
             raise Unmeasurable(f"the workspace's pane has {len(tabs)} tabs, want {len(order)} ({', '.join(order)}): {json.dumps(tabs)[:600]}")
         self.index = {name: i + 1 for i, name in enumerate(order)}
         self.ids = {name: tabs[i].get("id") for i, name in enumerate(order)}
+        # A chat is the tab its open answered, wherever the pane put it: the positions are only open order, and the
+        # two chats of chat-chat-return drew one picture (diag 4f0fe012, 2026-12-01: 0.16% differ).
+        self.bind_answered(tabs, answered)
+        for i, tab in enumerate(tabs):
+            named = [n for n, t in self.ids.items() if t == tab.get("id")]
+            say(f"  tab {i + 1}: id {tab.get('id')} {json.dumps({k: tab.get(k) for k in sorted(tab) if k != 'id'})[:300]}"
+                f" -> {','.join(named) or '-'}")
         pages = [n for n in ("chromium", "webkit") if n in self.ids]
         if not wait_until(lambda: self.pages_loaded(pages), "the pages loaded", timeout=30, raise_on_timeout=False):
             say(f"  note: {'+'.join(pages)} not readyState complete in 30 s")
         self.calibrate()
+
+    def bind_answered(self, tabs, answered):
+        """Point each chat at the tab its open answered (`answered`: name -> tab id or resource id), with its 1-based
+        position; a name whose answer names no tab of `tabs` keeps its open-order guess and says so."""
+        for name, want in answered.items():
+            if not want or name not in self.ids:
+                continue
+            at = next((i for i, t in enumerate(tabs) if want in (t.get("id"), t.get("resource_id"), t.get("resourceID"))),
+                      None)
+            if at is None:
+                say(f"  note: {name}'s answered tab {want} is not in the pane; keeping tab {self.index[name]}")
+                continue
+            if tabs[at].get("id") != self.ids[name]:
+                say(f"  note: {name} is tab {at + 1} (answered {want}), not tab {self.index[name]} by open order")
+            self.ids[name], self.index[name] = tabs[at].get("id"), at + 1
 
     def calibrate(self):
         """Each tab's picture, from one recorded block (a flip once the tab settled marks the frame that shows it), and
