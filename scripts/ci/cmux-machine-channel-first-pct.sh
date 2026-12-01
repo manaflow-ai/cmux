@@ -25,5 +25,7 @@ if [[ -s "$dir/first-current.json" ]]; then
     [[ -s "$dir/first-inventory.json" ]] && args+=(--inventory "$dir/first-inventory.json")
   fi
 fi
+# With the internal ring on (vars.CLOUD_MACHINE_INTERNAL_FIRST_PCT), customers never inherit: each build waits for ours.
+[[ $ring == customer && -n "${CLOUD_MACHINE_INTERNAL_FIRST_PCT:-}" ]] && args+=(--internal-ring)
 python3 scripts/ci/cmux-machine-channel.py first-pct --first "$CLOUD_MACHINE_FIRST_PCT" --commit "$GITHUB_SHA" \
   --ring "$ring" --keys "$keys" "${args[@]}"
