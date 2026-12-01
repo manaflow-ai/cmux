@@ -476,6 +476,10 @@ extension WindowManager {
     func reconcileMembership() {
         var live: [String] = []
         var cloud: [[String]] = []
+        // The ids the stores so far list, in `MachineRegistry.workspace(id:)`'s order (this Mac, then each remote):
+        // an id resolves to the first store listing it. One set per pass, not a walk over every remote per id
+        // (Leo's beachball, 2026-11-30: 35 of 47 main-thread samples were that walk here).
+        var listed: Set<String> = []
         for daemon in services.machines.daemons {
             installWorkspaceListHook(on: daemon)
             let ids = registry.orderBuild { Self.orderedIDs(of: daemon, machines: services.machines, doc: services.sidebarDoc) }
@@ -486,8 +490,9 @@ extension WindowManager {
             // Only the ids that resolve to this machine: a VM made from another's snapshot keeps its
             // workspace keys, and a window holding the other machine's copy does not open this one.
             if services.machines.session(daemon.machineID) != nil {
-                cloud.append(ids.filter { services.machines.workspace(id: $0)?.1 === daemon })
+                cloud.append(ids.filter { !listed.contains($0) && daemon.store.workspace(indexedID: $0) != nil })
             }
+            listed.formUnion(daemon.store.indexedWorkspaceIDs)
         }
         let liveSet = Set(live)
         var placements = claims.pending
@@ -526,7 +531,7 @@ extension WindowManager {
         }
         for id in claims.quiet where liveSet.contains(id) && !held.contains(id) { claims.quiet.remove(id) }
         let members = before.windows.flatMap(\.workspaceIDs)
-        let dead = Set(members.filter(isDead))
+        let dead = Set(members.filter { isDead($0, listed: listed.contains($0)) })
         settleRestoreClosed()
         let fallback = launchWindowID ?? closedLaunchWindowID ?? UUID().uuidString.lowercased()
         transition(select: preferred, gesture: false, order: live) { registry in // a delta: never the person's gesture, whatever run is current
@@ -573,8 +578,11 @@ extension WindowManager {
 
     /// True when `id` is known gone: its machine is loaded and lacks it, or
     /// it was never seen and every machine that could hold it has loaded.
-    func isDead(_ id: String) -> Bool {
-        if claims.pending[id] != nil || services.machines.workspace(id: id) != nil { return false }
+    func isDead(_ id: String) -> Bool { isDead(id, listed: services.machines.workspace(id: id) != nil) }
+
+    /// ``isDead(_:)`` with whether some machine's store lists `id` already answered (a reconcile pass's set).
+    private func isDead(_ id: String, listed: Bool) -> Bool {
+        if claims.pending[id] != nil || listed { return false }
         if let machine = seenMachine[id] {
             // Its machine connected and loaded without it: gone. Connecting or paused: it waits.
             if let daemon = services.machines.daemon(machine: machine) { return daemon.store.isLoaded }
