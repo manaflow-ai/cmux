@@ -246,10 +246,6 @@
       "fallback": "the route-defined owned-pool or Blacksmith fallback",
       "after_minutes": 5
     },
-    "CI_TRUSTED_RUNNER": {
-      "fallback": "the route-defined owned-pool or Blacksmith fallback",
-      "after_minutes": 5
-    },
     "LINUX_POOL_OVERFLOW_RUNNER": {
       "fallback": "the route-defined owned-pool or Blacksmith fallback",
       "after_minutes": 5

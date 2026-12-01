@@ -47,9 +47,6 @@ REMAINING: dict[str, int] = {
     # swift-canary and fast-tier: Mac pickers whose skip arm names cmux-linux; fast-tier-fleet-mac: the
     # CI_FAST_TIER_FLEET_MAC_ON_LINUX switch.
     "cmux-next.yml": 3,
-    # A pull_request_target control-plane job that needs a VM destroyed after one job: main's literal Blacksmith
-    # label fails tests/test_ci_same_repo_linux_owned_first.py here, and cmux-linux is persistent.
-    "language-boundaries.yml": 1,
     # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
     "nightly.yml": 4,
 }
