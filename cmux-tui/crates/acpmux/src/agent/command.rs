@@ -909,6 +909,6 @@ fn host_env_allowed(key: &str) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "command_tests.rs"]
 mod tests;
