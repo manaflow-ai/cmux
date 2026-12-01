@@ -1,3 +1,5 @@
+import CmuxNextCloud
+import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextTabs
 import Foundation
@@ -100,5 +102,133 @@ struct CloudFrontedChatsTests {
         #expect(!titles.isNewTabPage(macTab))
         #expect(titles.title(macTab) == titles.title(cloudTab))
         #expect(titles.title(macTab) != Strings.untitledBrowser)
+    }
+
+    @Test func aDisconnectedFrontedTabReadsAsItsFallbackTitleNeverNewTab() throws {
+        let daemon = DaemonService()
+        let ref = AgentSessionRef(host: "install:this-mac", session: nil, harness: "claude")
+        var page = TabSnapshot(surface: 1, kind: .conversation, title: "about:blank", url: "about:blank")
+        page.conversation = ConversationTabRef(agentSession: ref)
+        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [page])])
+        daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "w", screens: [screen])]))
+        let macTab = try #require(daemon.store.tab(surface: 1))
+        var titles = TabTitleResolver(newTabPages: [macTab.id])
+        titles.fronted = { _ in nil }
+        titles.frontedFallbackTitle = { $0.id == macTab.id ? "cloud-chats-7" : nil }
+        #expect(!titles.isNewTabPage(macTab))
+        #expect(titles.title(macTab) == "cloud-chats-7")
+        #expect(titles.title(macTab) != Strings.untitledBrowser)
+    }
+
+    @Test func pruneMissingMacTabsRemovesStalePersistedFronts() throws {
+        let suite = "CloudFrontedChatsTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fronts = CloudFrontedChats()
+        fronts.defaults = { defaults }
+        let liveMac = AgentTabKey(machine: "local", key: "live-tab")
+        let staleMac = AgentTabKey(machine: "local", key: "stale-tab")
+        fronts.front(liveMac, with: front)
+        fronts.front(staleMac, with: CloudFrontedChats.Front(machine: "vm-2", key: "cloud-2", workspace: "ws-2"))
+        let pruned = fronts.pruneMissingMacTabs(machine: "local") { $0 == "live-tab" }
+        #expect(pruned == 1)
+        #expect(fronts.front(of: liveMac) == front)
+        #expect(fronts.front(of: staleMac) == nil)
+        let relaunched = CloudFrontedChats()
+        relaunched.defaults = { defaults }
+        relaunched.restore()
+        #expect(relaunched.front(of: liveMac) == front)
+        #expect(relaunched.front(of: staleMac) == nil)
+    }
+
+    @Test func machineGoneUnfrontsEveryTabOnThatMachineAndReshows() {
+        let fronts = CloudFrontedChats()
+        var reshown: [String] = []
+        fronts.reshow = { mac, cloud in reshown.append("\(mac.key)->\(cloud.key)") }
+        let mac1 = AgentTabKey(machine: "local", key: "mac-1")
+        let mac2 = AgentTabKey(machine: "local", key: "mac-2")
+        let macOther = AgentTabKey(machine: "local", key: "mac-other")
+        fronts.front(mac1, with: CloudFrontedChats.Front(machine: "vm-1", key: "cloud-1", workspace: "ws-1"))
+        fronts.front(mac2, with: CloudFrontedChats.Front(machine: "vm-1", key: "cloud-2", workspace: "ws-2"))
+        fronts.front(macOther, with: CloudFrontedChats.Front(machine: "vm-2", key: "cloud-3", workspace: "ws-3"))
+        fronts.machineGone("vm-1")
+        #expect(reshown == ["mac-1->cloud-1", "mac-2->cloud-2"])
+        #expect(fronts.front(of: mac1) == nil)
+        #expect(fronts.front(of: mac2) == nil)
+        #expect(fronts.front(of: macOther)?.machine == "vm-2")
+    }
+
+    @Test func autoRetryClaimsOnceUntilCleared() {
+        let fronts = CloudFrontedChats()
+        #expect(fronts.claimAutoRetry(machine: "vm-1"))
+        #expect(!fronts.claimAutoRetry(machine: "vm-1"))
+        fronts.clearAutoRetry(machine: "vm-1")
+        #expect(fronts.claimAutoRetry(machine: "vm-1"))
+    }
+
+    @Test func unavailableStateCoversEveryMachineCondition() {
+        #expect(CloudFrontedChatAvailability.state(
+            machineName: "cloud-chats-7", hasSession: true, status: .paused, resuming: false,
+            connected: false, linkEnded: false, liveTabMissing: false,
+            signedIn: true, restoring: false, listLoaded: true, listed: true
+        ) == .paused(machine: "cloud-chats-7"))
+
+        #expect(CloudFrontedChatAvailability.state(
+            machineName: "cloud-chats-7", hasSession: true, status: .paused, resuming: true,
+            connected: false, linkEnded: false, liveTabMissing: false,
+            signedIn: true, restoring: false, listLoaded: true, listed: true
+        ) == .resuming(machine: "cloud-chats-7"))
+
+        #expect(CloudFrontedChatAvailability.state(
+            machineName: "cloud-chats-7", hasSession: true, status: .running, resuming: false,
+            connected: false, linkEnded: true, liveTabMissing: false,
+            signedIn: true, restoring: false, listLoaded: true, listed: true
+        ) == .disconnected(machine: "cloud-chats-7"))
+
+        #expect(CloudFrontedChatAvailability.state(
+            machineName: "cloud-chats-7", hasSession: true, status: .running, resuming: false,
+            connected: false, linkEnded: false, liveTabMissing: false,
+            signedIn: true, restoring: false, listLoaded: true, listed: true
+        ) == .connecting(machine: "cloud-chats-7"))
+
+        #expect(CloudFrontedChatAvailability.state(
+            machineName: "cloud-chats-7", hasSession: true, status: .running, resuming: false,
+            connected: true, linkEnded: false, liveTabMissing: true,
+            signedIn: true, restoring: false, listLoaded: true, listed: true
+        ) == .chatEnded)
+
+        #expect(CloudFrontedChatAvailability.state(
+            machineName: nil, hasSession: false, status: nil, resuming: false,
+            connected: false, linkEnded: false, liveTabMissing: false,
+            signedIn: true, restoring: false, listLoaded: true, listed: false
+        ) == .machineDeleted)
+
+        #expect(CloudFrontedChatAvailability.state(
+            machineName: nil, hasSession: false, status: nil, resuming: false,
+            connected: false, linkEnded: false, liveTabMissing: false,
+            signedIn: true, restoring: false, listLoaded: false, listed: false
+        ) == .connecting(machine: nil))
+
+        #expect(CloudFrontedChatAvailability.state(
+            machineName: nil, hasSession: false, status: nil, resuming: false,
+            connected: false, linkEnded: false, liveTabMissing: false,
+            signedIn: false, restoring: false, listLoaded: false, listed: false
+        ) == .signedOut)
+    }
+
+    @Test func noticeViewShowsMessageAndTriggersAction() {
+        var clicked = 0
+        let notice = CloudFrontedChatNoticeView(message: "cloud-chats-7 is paused", actionTitle: "Resume") {
+            clicked += 1
+        }
+        #expect(notice.message == "cloud-chats-7 is paused")
+        #expect(notice.actionTitle == "Resume")
+        #expect(notice.glyph != nil)
+        notice.triggerAction()
+        #expect(clicked == 1)
+
+        let connecting = CloudFrontedChatNoticeView(message: "Connecting to cloud-chats-7…")
+        #expect(connecting.message == "Connecting to cloud-chats-7…")
+        #expect(connecting.actionTitle == nil)
     }
 }

@@ -750,11 +750,26 @@ class NightlyTourTests(unittest.TestCase):
             self.assertEqual([(r["id"], r["roles"], r["before"]) for r in rows],
                              [("w1", ["before"], floor), ("w2", ["before"], floor)])
             self.assertIn("w0: no before", out.getvalue())
+            # A tour on an older Xcode builds w0's tree: nothing is dropped.
+            with mock.patch.object(clips, "BEFORE_BUILD_FLOOR", floor), mock.patch("sys.stdout"):
+                rows = clips.plan(previous, tip, Path(tmp, "t1"), exists=lambda url: url in done, root=repo,
+                                  tips=lambda until: [old_tip], xcode="/Applications/Xcode_26.6.app")
+            self.assertEqual({(r["id"], r["before"]) for r in rows}, {(n, old_tip) for n in ("w0", "w1", "w2")})
             # A floor this checkout lacks changes nothing.
             with mock.patch.object(clips, "BEFORE_BUILD_FLOOR", "e" * 40), mock.patch("sys.stdout"):
                 rows = clips.plan(previous, tip, Path(tmp, "t2"), exists=lambda url: url in done, root=repo,
                                   tips=lambda until: [old_tip])
             self.assertEqual({(r["id"], r["before"]) for r in rows}, {(n, old_tip) for n in ("w0", "w1", "w2")})
+
+    def test_an_older_tour_xcode_builds_befores_under_the_floor(self):
+        # 2026-11-30: no 27.2 gui runner, so the tour takes 26.6 (cmux_next_media_runner.tour_xcode_app()),
+        # which builds trees older than the floor: their befores stay.
+        self.assertEqual(clips.build_floor(None), clips.BEFORE_BUILD_FLOOR)
+        self.assertEqual(clips.build_floor(""), clips.BEFORE_BUILD_FLOOR)
+        self.assertEqual(clips.build_floor("/Applications/Xcode_27.2.app"), clips.BEFORE_BUILD_FLOOR)
+        self.assertEqual(clips.build_floor("27.3"), clips.BEFORE_BUILD_FLOOR)
+        self.assertEqual(clips.build_floor("/Applications/Xcode_26.6.app"), "")
+        self.assertEqual(clips.build_floor("26.6"), "")
 
     def test_the_before_build_floor_moves_with_the_pool_xcode_pin(self):
         pins = (Path(__file__).resolve().parents[1] / "scripts/ci/xcode-pins.txt").read_text()
