@@ -94,7 +94,7 @@ impl<'a> RecordHead<'a> {
 
     /// Whether the record's line may hold `needle`: true for a record held parsed, so a reader
     /// uses it only to pass a record it surely does not need.
-    pub fn may_contain(&self, needle: &Needle) -> bool {
+    pub(crate) fn may_contain(&self, needle: &Needle) -> bool {
         match self.body {
             HeadBody::Line(line) => needle.in_line(line),
             HeadBody::Parsed(_) => true,
