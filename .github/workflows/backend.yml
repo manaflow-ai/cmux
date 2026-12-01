@@ -465,6 +465,22 @@ jobs:
       - name: Release rails migration lint (expand-only, numbering, hash lock)
         working-directory: scripts/cmux-next/release
         run: bun install --frozen-lockfile && bun lint.ts --tree backend
+      # The production promote's G3 before the merge (hq#44000): cmux#68122 added DO tag v23 without a
+      # production-approvals.json entry, merged green, and production held at G3 for hours (hosted#1677).
+      # A pull request that adds a tag now needs its approval in the same tree. Pushes keep the promote's own G3.
+      - name: New Durable Object migration tags carry a production approval (G3 before merge)
+        if: ${{ github.event_name == 'pull_request' }}
+        working-directory: .
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          for try in 1 2 3; do
+            if git -c protocol.version=2 fetch --no-filter --no-tags --no-recurse-submodules --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"; then break; fi
+            if [ "$try" = 3 ]; then echo "::error::fetch of ${BASE_REF} failed 3 times"; exit 1; fi
+            sleep $((try * 15))
+          done
+          bun scripts/cmux-next/release/prod-promote.ts do-tags --base "origin/${BASE_REF}"
       - name: Migrations apply from zero (scratch Postgres)
         working-directory: backend/db
         env:
