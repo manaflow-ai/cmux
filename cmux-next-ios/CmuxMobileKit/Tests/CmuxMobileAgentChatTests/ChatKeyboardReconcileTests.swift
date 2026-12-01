@@ -4,6 +4,7 @@ import Testing
 import UIKit
 @testable import CmuxMobileAgentChat
 import CmuxMobileSupport
+import CmuxMobileDesign
 
 /// A chat controller can outlive its window while the app-wide tracker hears a
 /// keyboard hide. The controller's own notification observer then has no hide
@@ -11,6 +12,35 @@ import CmuxMobileSupport
 /// (`MobileKeyboardFrameTracker.dropKeyboardWithoutOwner`).
 @MainActor
 @Suite(.serialized) struct ChatKeyboardReconcileTests {
+    private static func look(background: String, picture: UIImage?) throws -> CmuxMobileChatLook {
+        let appearance = CmuxMobileMacAppearance(
+            theme: .init(background: background, foreground: "#cdd6f4",
+                         palette: ["#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+                                   "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8"]),
+            chat: .init(background: background, foreground: "#cdd6f4", backgroundOpacity: 0.45))
+        let palette = try #require(CmuxMobileMacPalette(appearance))
+        return CmuxMobileChatLook(chat: try #require(appearance.chat), palette: palette, picture: picture)
+    }
+
+    private func ownedController() -> (ChatTranscriptController, UIWindow) {
+        let controller = ChatTranscriptController(
+            placement: .owned, surface: AgentChatSurface(), store: AgentChatStore(source: SmoothChatTests.Silent()),
+            empty: AnyView(EmptyView()), dock: AnyView(Color.clear.frame(height: 96)), jump: nil
+        )
+        controller.topInset = 44
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        return (controller, window)
+    }
+
+    private func rgba(_ color: UIColor?, _ controller: UIViewController) -> [CGFloat]? {
+        guard let color = color?.resolvedColor(with: controller.traitCollection) else { return nil }
+        var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        return [r, g, b, a].map { ($0 * 255).rounded() }
+    }
+
     @Test func aDetachedHideReturnsTheChatDockToTheBottom() throws {
         let center = NotificationCenter()
         let tracker = MobileKeyboardFrameTracker(notificationCenter: center)
@@ -18,16 +48,14 @@ import CmuxMobileSupport
         // This test's window has no scene, so UIKit's keyboard layout guide never
         // moves for a posted frame (the iOS 26 simulator kept the dock at rest, CI run
         // 45364817994). The dock then follows the notified frames, the path a stalled
-        // guide takes; set before the controller is made, restored after.
-        let stalled = ChatTranscriptController.layoutGuideStalls
-        ChatTranscriptController.layoutGuideStalls = true
-        defer { ChatTranscriptController.layoutGuideStalls = stalled }
+        // guide takes. The override is this controller's own, so no other suite's
+        // controller sees it (the shared probe latch stays untouched).
         let store = AgentChatStore(source: SmoothChatTests.Silent())
         let surface = AgentChatSurface()
         let controller = ChatTranscriptController(
             placement: .owned, surface: surface, store: store,
             empty: AnyView(EmptyView()), dock: AnyView(Color.clear.frame(height: 96)), jump: nil,
-            keyboardTracker: tracker
+            keyboardTracker: tracker, assumesStalledLayoutGuide: true
         )
         // The kit's test host has no window scene (connectedScenes is empty there), so the window
         // is made without one when none exists. The posted frame is then built from the view's

@@ -44,11 +44,19 @@ pub(super) const REPO: &str = "manaflow-ai/cmux";
 const FORK_TAG: &str = "cmux-web-layer-";
 /// The largest web bundle archive a layer fetches (they are about 30 MB).
 const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
-/// Where each overlay surface sits in a published archive.
-pub(super) const SURFACES: [(&str, &str); 3] = [
+/// Where each overlay surface sits in a published archive, and the layer
+/// folder the app serves it from (`WebDevOverride.overlayRoot(for:bundledRoot:)`:
+/// `pages/<page>` for a page of the Pages bundle, else the bundled folder's
+/// own name). Every web folder the app bundles is one: a folder left out is
+/// served from the bundle with the layer on (`surfaces_tests.rs`).
+pub(super) const SURFACES: [(&str, &str); 4] = [
     ("Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/", "agent-pane"),
     ("Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages/", "pages"),
     ("Resources/markdown-viewer/webviews-app/", "webviews-app"),
+    (
+        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity/",
+        "agent-activity",
+    ),
 ];
 pub(super) const APP_ABI: &str =
     "Contents/Resources/CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/web-abi.json";
@@ -158,9 +166,15 @@ pub(super) fn is_sha(text: &str) -> bool {
 }
 
 fn base_url() -> String {
-    std::env::var("CMUX_WEB_BUNDLES_BASE")
-        .ok()
+    base_url_from(std::env::var("CMUX_WEB_BUNDLES_BASE").ok())
+}
+
+/// The bundles base: `CMUX_WEB_BUNDLES_BASE` when set, else files.cmux.com.
+fn base_url_from(named: Option<String>) -> String {
+    named
         .filter(|base| !base.is_empty())
+        // The person named this base (CMUX_WEB_BUNDLES_BASE); a redirect off it is still checked.
+        .inspect(|base| cmux_egress::allow_named(base))
         .unwrap_or_else(|| DEFAULT_BASE.to_owned())
         .trim_end_matches('/')
         .to_owned()
@@ -1100,3 +1114,7 @@ pub(super) fn refresh_with(
 #[cfg(test)]
 #[path = "pr_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "surfaces_tests.rs"]
+mod surfaces_tests;

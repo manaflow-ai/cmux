@@ -30,6 +30,7 @@ pub const PROBE_CAPABILITIES: &[&str] = &[
     cmux_remote::provider::REMOTE_LINK_STRICT_FLAGS_CAPABILITY,
     cmux_remote::SSH_PAYLOAD_DOWNLOAD_CAPABILITY,
     cmux_remote::SSH_PAYLOAD_MACOS_FROM_CLIENT_CAPABILITY,
+    cmux_remote::ssh_bootstrap::REMOTE_NEGOTIATED_FRAMES_CAPABILITY,
 ];
 
 /// `remote update-need --probe-json <file|->` (cx-3r9mt): whether the machine
@@ -61,8 +62,8 @@ pub(super) fn run_update_need(args: &[String]) -> anyhow::Result<()> {
             .map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
     };
     let local = BuildFacts {
-        commit: Some(BUILD_IDENTITY.to_owned()),
-        time: cmux_build_identity::BUILD_TIME,
+        commit: Some(crate::build_identity::identity().to_owned()),
+        time: crate::build_identity::time(),
         capabilities: Some(
             cmux_tui_core::server::build_capabilities().into_iter().map(str::to_owned).collect(),
         ),
@@ -96,10 +97,11 @@ pub(super) fn run_probe(args: &[String]) -> anyhow::Result<()> {
         "version": env!("CARGO_PKG_VERSION"),
         "distribution_version": DISTRIBUTION_VERSION,
         "npm_bootstrap_version": NPM_BOOTSTRAP_VERSION,
-        "build_identity": BUILD_IDENTITY,
+        "build_identity": crate::build_identity::identity(),
         // cx-3r9mt: what `remote update-need` orders builds by.
-        "build_time": cmux_build_identity::BUILD_TIME,
+        "build_time": crate::build_identity::time(),
         "remote_protocol": REMOTE_PROTOCOL_VERSION,
+        "remote_protocol_min": cmux_remote_protocol::REMOTE_PROTOCOL_MIN,
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         // Client-side transport capabilities a control plane can key routing on.

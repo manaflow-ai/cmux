@@ -10,9 +10,20 @@ description = "The shared command-palette core: the ranker (match tiers, typos, 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+# Search All Windows' byte search (src/global_search.rs).
+memchr = { workspace = true }
+# Inline small buffers on the per-keystroke path (src/tier.rs).
+smallvec = { workspace = true }
 unicode-normalization = { workspace = true }
 unicode-general-category = "1.1"
 unicode-segmentation = { workspace = true }
 
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true
+
+[[bench]]
+name = "rank"
+harness = false
