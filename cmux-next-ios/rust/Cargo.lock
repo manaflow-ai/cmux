@@ -534,10 +534,12 @@ name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
  "cmux-unix-socket",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
  "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -608,6 +610,15 @@ dependencies = [
  "cmux-cloud-start-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cmux-cloud-phone-acp"
+version = "0.1.0"
+dependencies = [
+ "cmux-deadline",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -696,6 +707,7 @@ dependencies = [
  "base64 0.22.1",
  "cmux-scope",
  "cmux-transport",
+ "cmux-unix-socket",
  "getrandom 0.3.4",
  "hmac",
  "serde_json",
@@ -763,6 +775,7 @@ dependencies = [
  "cmux-api-compat",
  "cmux-build-space",
  "cmux-bundle",
+ "cmux-cloud-phone-acp",
  "cmux-deadline",
  "cmux-egress",
  "cmux-fault",
@@ -778,6 +791,7 @@ dependencies = [
  "cmux-rd-proto",
  "cmux-relay-snapshot",
  "cmux-tab-snapshots",
+ "cmux-tailnet-local",
  "cmux-terminal-projection",
  "cmux-transport",
  "cmux-wg",
@@ -838,6 +852,7 @@ dependencies = [
  "cmux-terminal-projection",
  "cmux-transport",
  "cmux-wg",
+ "cmux-wire-lockstep",
  "flate2",
  "futures-util",
  "getrandom 0.3.4",
@@ -1017,6 +1032,7 @@ dependencies = [
 name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
 ]
@@ -1114,6 +1130,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tailnet-local"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cmux-process",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-terminal-prediction"
 version = "0.1.0"
 dependencies = [
@@ -1205,8 +1231,17 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
+]
+
+[[package]]
+name = "cmux-wire-lockstep"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

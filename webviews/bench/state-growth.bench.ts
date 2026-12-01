@@ -3,7 +3,7 @@
 // repeats one operation that should leave nothing behind and fits a line over full-GC samples after warm-up.
 //   bun bench/state-growth.bench.ts [OPS] [--scale small|god|both] [--only a,b]
 // Prints a table, then one PERF_ROW per scenario, scale and series (bytes, objects and entries per operation; the
-// target is the slope's band), and exits 1 when a slope is over its band (rows in KNOWN excepted, until they pass).
+// target is the slope's band), and exits 1 when a slope is over its band (rows in KNOWN excepted).
 // perf-cron.py's web-ui-growth part runs it.
 /// <reference types="bun" />
 import { PERF_ROW_MARK, type PerfRow } from "./perfRow";
@@ -34,9 +34,12 @@ if (unknown?.length) {
 }
 
 /// Rows known to grow, each with its handoff: they still print and still fail their row on the cron, but the bench
-/// exits 1 only for a failure not listed here or a listed one that passes (fixed: take it off this list).
-/// tool-output-stream/god is off the list: it passes (64 KB/op against its 267 KB band on the perf cron since
-/// 2026-11-12 and in run 43370377084), and a listed row that passes exits 1, which failed every web-ui-growth part.
+/// exits 1 only for a failure not listed here. A listed row that passes prints "take it off KNOWN" and exits 0: a
+/// stale entry is a note for whoever reads the log, not a failed measurement. It used to exit 1, and twice that
+/// failed every web-ui-growth part until someone edited this list: tool-output-stream/god (passing since 2026-11-12,
+/// off the list) and reconnect-mid-stream/god, which passed in every perf cron measurement from 2026-11-24 to
+/// 2026-11-28. That one stays listed: it passes within a tenth of its band (39.7 KB/op at e21b12629599, 44.3 KB/op
+/// of 48.5 KB/op at 0b2d61b8a8f3), so off the list a noisy run would fail the part again.
 const KNOWN: Record<string, string> = {
   "reconnect-mid-stream/god": "manaflow-ai/cmuxterm-hq#8951",
 };
@@ -82,9 +85,8 @@ const failing = results.flatMap((growth) => {
   const known = KNOWN[key];
   if (known && growth.failures.length) console.log(`state-growth: ${key} grows as known (${known})`);
   if (known && !growth.failures.length)
-    console.log(`state-growth: ${key} passes: ${known} is fixed, take it off KNOWN`);
-  const fails = known ? growth.failures.length === 0 : growth.failures.length > 0;
-  return fails ? [`${key}: ${known ? `passes, take it off KNOWN (${known})` : growth.failures.join("; ")}`] : [];
+    console.log(`state-growth: ${key} passes: if ${known} is fixed, take it off KNOWN`);
+  return !known && growth.failures.length ? [`${key}: ${growth.failures.join("; ")}`] : [];
 });
 // Why it exits 1, last and on stderr, so the suite's report carries the reason (web-ui-suite.ts failureTail).
 for (const line of failing) console.error(`state-growth: FAIL ${line}`);

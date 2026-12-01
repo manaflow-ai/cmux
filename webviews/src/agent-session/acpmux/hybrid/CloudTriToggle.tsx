@@ -3,6 +3,7 @@
 // runs on this Mac and continues in Cloud when the Mac cannot serve it. The two others pin it.
 // `segments` shows all three glyphs with the chosen one lit; `cycle` is one button that shows the
 // chosen glyph and steps to the next on a click.
+import { DisclosureFace } from "../DisclosureFace";
 import { useId, useState } from "react";
 import { useT } from "../i18n";
 import { Tooltip } from "../../../ui/Tooltip";
@@ -17,6 +18,7 @@ import type {
   HybridStartState,
 } from "./hybridModel";
 import "./cloudToggle.css";
+import { cssEscape } from "../../../cssEscape";
 
 const ORDER = ["auto", "cloud", "local"] as const;
 const NAMES = { auto: "hybrid.mode.hybrid", cloud: "hybrid.pin.cloud", local: "hybrid.pin.local" } as const;
@@ -104,9 +106,9 @@ function Glyph({ mode, paint }: { mode: HybridPin; paint: string }) {
       </defs>
       {mode === "auto" ? (
         <>
-          <path className="acpmux-hybrid-tri__cloud" d={CLOUD} clipPath={`url(#${CSS.escape(`${clip}a`)})`} />
+          <path className="acpmux-hybrid-tri__cloud" d={CLOUD} clipPath={`url(#${cssEscape(`${clip}a`)})`} />
           <g transform="translate(6 0)">
-            <path className="acpmux-hybrid-tri__laptop" d={LAPTOP} clipPath={`url(#${CSS.escape(`${clip}b`)})`} />
+            <path className="acpmux-hybrid-tri__laptop" d={LAPTOP} clipPath={`url(#${cssEscape(`${clip}b`)})`} />
           </g>
         </>
       ) : mode === "cloud" ? (
@@ -224,7 +226,7 @@ export function CloudTriToggle({
       : pin === "auto" && lit
         ? t("hybrid.keepRunning")
         : t(NAMES[pin]);
-  const style = { "--acpmux-hybrid-paint": `url(#${CSS.escape(paint)})` } as React.CSSProperties;
+  const style = { "--acpmux-hybrid-paint": `url(#${cssEscape(paint)})` } as React.CSSProperties;
   if (form === "cycle") {
     const next = ORDER[(ORDER.indexOf(pin) + 1) % ORDER.length]!;
     return (
@@ -330,10 +332,7 @@ export function CloudTriToggle({
             label={t("hybrid.holders.label")}
             data-menu="Slots"
           >
-            {name}
-            <span className="acpmux-hybrid-tri__chevron" aria-hidden="true">
-              ⌄
-            </span>
+            <DisclosureFace>{name}</DisclosureFace>
           </MenuButton>
           <MenuPopup className="acpmux-menu acpmux-hybrid-holders" label={t("hybrid.holders.label")} side="top">
             <MenuGroup label={t("hybrid.holders.label")}>

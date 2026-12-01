@@ -77,7 +77,7 @@ mod space;
 #[cfg(test)]
 pub(crate) use space::{RESERVE as DISK_RESERVE, set_test_free};
 pub(super) mod repair;
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod seal_tests;
 
 use checkpoint::{frozen_marker, read_checkpoint, remove_checkpoint_temporaries};
@@ -127,6 +127,8 @@ const SEAL_WAIT: Duration = Duration::from_secs(5);
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// The longest a repair waits for the lines it journals before it cuts a log.
 const REPAIR_WAIT: Duration = Duration::from_secs(60);
+/// At most this many threads repair the replayed chats' logs at an open (`Inner::repair_all`).
+const REPAIR_THREADS: usize = 8;
 
 /// Tests: the seams of one store's checkpointer (`journal_store/checkpoint.rs`), by the store's
 /// home: under `cargo test` the tests are threads of one process, and each sees only its own.
@@ -343,6 +345,9 @@ struct Inner {
     appending: std::sync::RwLock<()>,
     /// One checkpoint at a time.
     checkpointing: Mutex<()>,
+    /// The seal began (`Store::seal`): a checkpoint writes no `session.json` from here on, and one
+    /// under way stops before its next one ([`checkpoint`] module, `Inner::last_checkpoint`).
+    sealing: AtomicBool,
     timer: Mutex<Timer>,
     wake: Condvar,
     /// Why the daemon must stop (`Store::stop_reason`).
@@ -454,6 +459,10 @@ struct Order {
     /// The shutdown's last checkpoint ran (`Inner::last_checkpoint`): the home is the next
     /// daemon's, so no checkpoint, metadata image or retirement is written from here on.
     sealed: bool,
+    /// The shutdown's last checkpoint left the chats' new lines and metadata images to the next
+    /// daemon's replay of the journal (`checkpoint::Inner::checkpoint_once`): no LSN written, and
+    /// no work undone.
+    left_to_replay: bool,
 }
 
 impl Order {
@@ -544,6 +553,7 @@ impl JournalStore {
             chats_fallback: Mutex::new(()),
             appending: std::sync::RwLock::new(()),
             checkpointing: Mutex::new(()),
+            sealing: AtomicBool::new(false),
             timer: Mutex::new(Timer::default()),
             wake: Condvar::new(),
             stop,
@@ -964,6 +974,18 @@ impl Store for JournalStore {
             Store::scan_back_indexed(&self.inner.local, id, after, before, skip, visit)
         })
     }
+    fn scan_back_checked(
+        &self,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.inner.fenced(id, || {
+            Store::scan_back_checked(&self.inner.local, id, after, before, skip, visit)
+        })
+    }
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
         self.inner.fenced(id, || Store::tail_after(&self.inner.local, id, after))
     }
@@ -1053,10 +1075,18 @@ impl Store for JournalStore {
     ) -> Result<()> {
         self.inner.fenced(id, || Store::scan_heads_from(&self.inner.local, id, from, hint, visit))
     }
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        self.inner.fenced(id, || Store::scan_adoption_heads(&self.inner.local, id, raw_from, visit))
+    }
     fn adoption_checkpoint(&self, id: &str) -> Option<Vec<u8>> {
         Store::adoption_checkpoint(&self.inner.local, id)
     }
-    fn save_adoption_checkpoint(&self, id: &str, bytes: &[u8]) -> Result<()> {
+    fn save_adoption_checkpoint(&self, id: &str, bytes: Vec<u8>) -> Result<()> {
         Store::save_adoption_checkpoint(&self.inner.local, id, bytes)
     }
     /// A checkpoint: every log written so far is synced and the journal before it retired.
@@ -1076,6 +1106,9 @@ impl Store for JournalStore {
     }
     fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
         Some(self.inner.stop.subscribe())
+    }
+    fn appended_lsn(&self) -> Option<u64> {
+        Some(self.inner.journal.last_lsn())
     }
     fn durability(&self) -> Option<Durability> {
         let inner = Arc::downgrade(&self.inner);
@@ -1141,6 +1174,7 @@ impl Store for JournalStore {
             let _order = self.inner.order.lock_or_recover();
             Store::seal(&self.inner.local);
         }
+        self.inner.sealing.store(true, std::sync::atomic::Ordering::SeqCst);
         self.inner.last_checkpoint();
         // Its threads end on their own (the drop joins them): the checkpointer and the folder
         // syncer have nothing left to do once the last checkpoint synced the logs and folders.
@@ -1150,7 +1184,12 @@ impl Store for JournalStore {
         // The writer's end at the handover is the seal's, not a failure (`WriterEnded`).
         self.inner.ending.store(true, std::sync::atomic::Ordering::SeqCst);
         let order = self.inner.order.lock_or_recover();
-        if let Err(error) = self.inner.journal.seal(SEAL_WAIT) {
+        // The last checkpoint covered everything (nothing frozen, no work left): the journal is
+        // handed over holding no record, so the next start reads none of it again (a clean
+        // restart read the newest segment whole, up to 64 MiB: cmux-next-degenerate-lab's god
+        // chat, 22.7 MB at store open for a 20.9 MB log).
+        let compacted = if order.frozen || order.has_work() { 0 } else { order.checkpointed };
+        if let Err(error) = self.inner.journal.seal_compacted(SEAL_WAIT, compacted) {
             tracing::error!("seal the event journal: {error}");
             // Fail closed: a frozen store's record may not be durable.
             let frozen = order.frozen;
