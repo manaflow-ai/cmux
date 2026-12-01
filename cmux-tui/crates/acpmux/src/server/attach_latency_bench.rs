@@ -318,7 +318,8 @@ async fn phone_open(hub: &Arc<crate::hub::Hub>, id: &str) -> (usize, f64) {
 /// open time. The first read of a chat with no point folds its whole log; the daemon saves a
 /// point after it where it can (a closed chat's only once it is given one).
 ///
-/// `ACPMUX_ATTACH_BENCH=1 cargo test -p acpmux --release attach_restore_bench -- --nocapture`;
+/// `ACPMUX_TEST_SHARD=server ACPMUX_ATTACH_BENCH=1 cargo test -p acpmux --lib --release attach_restore_bench -- --nocapture`
+/// (the shard keeps rustc under a runner's memory: unsharded, the lib test build was OOM-killed);
 /// `ACPMUX_ATTACH_BENCH_OPENS=N` sets the opens per case (default 15).
 async fn restore_run(opens: usize) -> Vec<String> {
     let dir = std::env::temp_dir().join(format!("acpmux-restore-bench-{}", uuid::Uuid::now_v7()));
