@@ -87,7 +87,7 @@ impl Record {
 /// The record in upload folder `dir`, if it has one (an upload from before the store has none).
 pub(crate) fn record(dir: &Path) -> Option<Record> {
     let file = crate::config::private_state_file(&dir.join(RECORD)).ok()?;
-    Record::from_json(&serde_json::from_reader(file).ok()?)
+    Record::from_json(&serde_json::from_reader(std::io::BufReader::new(file)).ok()?)
 }
 
 #[cfg(test)]
@@ -317,7 +317,7 @@ pub(crate) fn is_stored_link(root: &Path, path: &Path, file: &std::fs::File) -> 
     held.is_file() && open.dev() == held.dev() && open.ino() == held.ino()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;

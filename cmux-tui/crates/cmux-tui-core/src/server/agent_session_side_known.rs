@@ -50,7 +50,7 @@ pub(super) fn tagged(page: &Value) -> bool {
 /// tags): what the daemon's memory cannot say after a restart. They are remembered from here
 /// on. `None` when the list cannot be read whole: the caller then shows no chat at all.
 pub(super) fn tagged_now(mux: &Mux) -> Option<HashSet<String>> {
-    let sessions = &mux.control_clients.agent_sessions;
+    let sessions = &mux.control_clients().agent_sessions;
     let socket = sessions.socket()?;
     let link = AcpmuxLink::connect(&socket, |_| {}).ok()?;
     let list = link.call_whole_list("_acpmux/sessions", json!({}), CALL_TIMEOUT);
