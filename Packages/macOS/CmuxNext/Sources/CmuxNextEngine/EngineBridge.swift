@@ -455,8 +455,10 @@ nonisolated final class EngineSocketEvents: NSObject, URLSessionWebSocketDelegat
         sink(Event(taskIdentifier: task.taskIdentifier, kind: .completed(status: status)))
     }
 
+    // The completion-handler form, not `async -> URLRequest?`: the async form's Objective-C thunk
+    // crashes the Swift 6.3 cross-compiler (signal 11 in emitNativeToForeignThunk).
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest) async -> URLRequest? {
-        nil
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
