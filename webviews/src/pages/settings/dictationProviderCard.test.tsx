@@ -4,6 +4,7 @@
 // the field and checks at once; Check shows its progress and one message per error code; a state the
 // app could not read says so with Try Again; the page coming back reads the state again.
 import { afterAll, afterEach, expect, test } from "bun:test";
+import { act } from "react";
 import { installDom } from "./testDom";
 import type { MockSettingsProvider } from "./mockProvider";
 import type { Rendered } from "./testing";
@@ -15,6 +16,7 @@ const { DictationProviderCard } = await import("./components/DictationProviderCa
 const { dictationCardAnchor } = await import("./components/dictationProviderView");
 const { mockDictationState } = await import("./mockDictation");
 const { t } = await import("./strings");
+const { LASTING_MS, setLastingGrace } = await import("../../ui/lasting");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -207,24 +209,20 @@ test("Check shows its progress while it runs and keeps the button from a second 
 const ERRORS: Array<[string, string, string]> = [
   ["key_missing", "", "No key is saved. Paste your API key and choose Save."],
   ["key_invalid", "", "The provider didn't accept the key. Save a valid API key, then check again."],
-  ["offline", "", "Couldn't reach api.openai.com. Check your network connection and the URL, then try again."],
-  ["timeout", "", "api.openai.com didn't answer in time. Try again in a moment."],
-  ["rate_limited", "", "The provider is limiting requests. Wait a minute, then try again."],
-  [
-    "bad_endpoint",
-    "",
-    "This URL can't be used for dictation. Use an https address, or http only for a server on this Mac or your local network.",
-  ],
+  ["offline", "", "Couldn't reach api.openai.com. Check your network connection and the URL."],
+  ["timeout", "", "api.openai.com didn't answer in time. Check the URL."],
+  ["rate_limited", "", "The provider is limiting requests. Wait a minute before checking again."],
+  ["bad_endpoint", "", "Use an https URL, or http only for a server on this Mac or your local network."],
   [
     "rejected",
     "unknown model whisper-9",
     "The provider refused the request (unknown model whisper-9). Check the model name and the URL.",
   ],
   ["rejected", "", "The provider refused the request. Check the model name and the URL."],
-  ["provider_error", "", "The provider had a problem on its side. Try again later."],
+  ["provider_error", "", "The provider had a problem on its side."],
   ["bad_response", "", "The server answered, but not like a transcription service. Check the URL."],
   ["not_configured", "", "Choose a dictation provider above, and its URL if it needs one, then check again."],
-  ["something_new", "", "Couldn't check the connection. Try again."],
+  ["something_new", "", "Couldn't check the connection."],
 ];
 
 for (const [code, detail, words] of ERRORS) {
@@ -258,18 +256,28 @@ test("every error message has a translation in every shipped language", () => {
   for (const key of keys) expect(t(key)).not.toBe(key);
 });
 
-test("a state the app could not read says so, and Try Again reads it again", async () => {
+test("a state the app could not read is read again on its own, and said only once it lasts", async () => {
   let provider!: MockSettingsProvider;
-  await open((p) => {
-    provider = p;
-    p.dictationFails = "cmux.protocol.closed";
-  });
-  expect(card()!.dataset.dictationView).toBe("unavailable");
-  expect(card()!.textContent).toContain("Couldn't read the dictation provider.");
-  provider.dictationFails = null;
-  provider.dictation = mockDictationState("groq");
-  await click(action("retry")!);
-  expect(card()!.dataset.dictationView).toBe("keyForm");
+  setLastingGrace(0);
+  try {
+    await open((p) => {
+      provider = p;
+      p.dictationFails = "cmux.protocol.closed";
+    });
+    expect(card()!.dataset.dictationView).toBe("unavailable");
+    expect(card()!.textContent).toContain("Couldn't read the dictation provider.");
+    expect(card()!.querySelector("button")).toBeNull();
+    provider.dictationFails = null;
+    provider.dictation = mockDictationState("groq");
+    // The first ask again waits 0.5-1 s (AUTO_RETRY_FIRST_MS with jitter).
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+    });
+    await settle();
+    expect(card()!.dataset.dictationView).toBe("keyForm");
+  } finally {
+    setLastingGrace(LASTING_MS);
+  }
 });
 
 test("the page becoming visible reads the state again (a key saved elsewhere shows)", async () => {

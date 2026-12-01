@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "عنوان URL لخادم الإملاء"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL servera za diktiranje"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL til dikteringsserver"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL des Diktierservers"
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL del servidor de dictado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL du serveur de dictée"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL del server di dettatura"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "音声入力サーバーの URL"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL ម៉ាស៊ីនមេនិយាយតាមសំឡេង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "받아쓰기 서버 URL"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL til dikteringsserver"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL serwera dyktowania"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL do servidor de ditado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL сервера диктовки"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL เซิร์ฟเวอร์การป้อนด้วยเสียง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "Dikte sunucusu URL'si"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL сервера диктування"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "URL máy chủ đọc chính tả"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "听写服务器 URL"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Server URL"
+            "state" : "translated",
+            "value" : "聽寫伺服器 URL"
           }
         }
       }

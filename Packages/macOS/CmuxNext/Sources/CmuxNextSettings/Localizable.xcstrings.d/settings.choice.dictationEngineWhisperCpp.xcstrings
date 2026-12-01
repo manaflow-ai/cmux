@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "خادم whisper.cpp"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "whisper.cpp server"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "whisper.cpp-server"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "whisper.cpp-Server"
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "Servidor whisper.cpp"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "Serveur whisper.cpp"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "Server whisper.cpp"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "whisper.cpp サーバー"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីនមេ whisper.cpp"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "whisper.cpp 서버"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "whisper.cpp-server"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "Serwer whisper.cpp"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "Servidor whisper.cpp"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "Сервер whisper.cpp"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "เซิร์ฟเวอร์ whisper.cpp"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "whisper.cpp sunucusu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "Сервер whisper.cpp"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "Máy chủ whisper.cpp"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "whisper.cpp 服务器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "whisper.cpp Server"
+            "state" : "translated",
+            "value" : "whisper.cpp 伺服器"
           }
         }
       }

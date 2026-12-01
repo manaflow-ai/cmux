@@ -29,7 +29,7 @@ async function load() {
         <section className="group">
           <div className="rows">
             {shape.unavailable ? (
-              <DictationUnavailableRow onRetry={() => {}} />
+              <DictationUnavailableRow />
             ) : (
               <DictationProviderRows
                 state={state}

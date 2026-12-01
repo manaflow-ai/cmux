@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "خادم محلي"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Lokalni server"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Lokal server"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Lokaler Server"
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Servidor local"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Serveur local"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Server locale"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "ローカルサーバー"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីនមេមូលដ្ឋាន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "로컬 서버"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Lokal server"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Serwer lokalny"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Servidor local"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Локальный сервер"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "เซิร์ฟเวอร์ภายในเครื่อง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Yerel sunucu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Локальний сервер"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "Máy chủ cục bộ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "本地服务器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Local Server"
+            "state" : "translated",
+            "value" : "本機伺服器"
           }
         }
       }

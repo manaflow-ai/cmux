@@ -11,10 +11,12 @@ extension HomeVoiceDictation {
         case "key_invalid":
             String(localized: "home.voice.provider.keyInvalid", defaultValue: "The dictation service refused the API key. Check it in Settings > Agent Chat.", bundle: .localizedModule)
         case "offline":
-            String(localized: "home.voice.provider.offline", defaultValue: "Could not reach the dictation service. Check the connection, or switch Dictation Engine to On This Mac.", bundle: .localizedModule)
+            String(localized: "home.voice.provider.offline", defaultValue: "Could not reach the dictation service. Check your network connection.", bundle: .localizedModule)
         case "timeout":
+            // retry-prompt-ok: dictating again re-sends the recording, a paid request to the person's own provider.
             String(localized: "home.voice.provider.timeout", defaultValue: "The dictation service took too long to answer. Try again.", bundle: .localizedModule)
         case "rate_limited":
+            // retry-prompt-ok: dictating again re-sends the recording, a paid request to the person's own provider.
             String(localized: "home.voice.provider.rateLimited", defaultValue: "The dictation service is busy or over its limit. Try again in a moment.", bundle: .localizedModule)
         case "bad_endpoint":
             String(localized: "home.voice.provider.badEndpoint", defaultValue: "The dictation server URL is not usable. Check it in Settings > Agent Chat.", bundle: .localizedModule)
@@ -25,6 +27,7 @@ extension HomeVoiceDictation {
         case "too_large":
             String(localized: "home.voice.provider.tooLarge", defaultValue: "That recording is too long for the dictation service.", bundle: .localizedModule)
         case "provider_error", "bad_response":
+            // retry-prompt-ok: dictating again re-sends the recording, a paid request to the person's own provider.
             String(localized: "home.voice.provider.providerError", defaultValue: "The dictation service had a problem. Try again.", bundle: .localizedModule)
         default:
             String(localized: "home.voice.provider.failed", defaultValue: "Dictation failed. Check Dictation Engine in Settings > Agent Chat.", bundle: .localizedModule)

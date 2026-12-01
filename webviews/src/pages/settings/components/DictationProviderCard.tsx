@@ -11,6 +11,7 @@
 // took runs it at once. The status line under the form keeps its height, so a result never moves
 // the rows below it.
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useAutoRetry } from "../../../agent-session/acpmux/autoRetry";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { userMessage } from "../../shared/userMessage";
@@ -114,9 +115,13 @@ export function DictationProviderCard() {
     }
   };
 
+  // acpmux not answering clears by itself (a daemon starting, a link back): the card reads again on its
+  // own and says so only once it has lasted, with no button to press.
+  const { stillTrying } = useAutoRetry(read.kind === "failed" ? read : undefined, () => void load());
+
   if (source !== undefined && source !== "cmux") return null;
   if (read.kind === "loading") return null;
-  if (read.kind === "failed") return <DictationUnavailableRow onRetry={() => void load()} />;
+  if (read.kind === "failed") return stillTrying ? <DictationUnavailableRow /> : null;
   return (
     <DictationProviderRows
       state={read.state}
@@ -152,18 +157,13 @@ export function DictationProviderCard() {
   );
 }
 
-/** acpmux did not answer: a plain line and Try Again, never a blank card. */
-export function DictationUnavailableRow({ onRetry }: { onRetry(): void }) {
+/** acpmux has not answered for a while: one quiet line, never a blank card; the card keeps asking. */
+export function DictationUnavailableRow() {
   return (
     <div className="row" tabIndex={-1} data-dictation-provider="" data-dictation-view="unavailable">
       <div className="row-main">
         <div className="row-label">
           <div className="row-help">{t("settingsPage.dictationEngine.unavailable")}</div>
-        </div>
-        <div className="row-control">
-          <Button type="button" className="button" data-dictation-action="retry" onClick={onRetry}>
-            {t("settingsPage.dictationEngine.tryAgain")}
-          </Button>
         </div>
       </div>
     </div>

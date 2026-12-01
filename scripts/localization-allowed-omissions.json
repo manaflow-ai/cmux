@@ -8586,5 +8586,13 @@
       "it": "Reviewed native word: Cache is the established term in this language.",
       "pt-BR": "Reviewed native word: Cache is the established term in this language."
     }
+  },
+  "settings.choice.dictationEngineGroq": {
+    "class": "brand",
+    "source": "Groq"
+  },
+  "settings.choice.dictationEngineOpenai": {
+    "class": "brand",
+    "source": "OpenAI"
   }
 }

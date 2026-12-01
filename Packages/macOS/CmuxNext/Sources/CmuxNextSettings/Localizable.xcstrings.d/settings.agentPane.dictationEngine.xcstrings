@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "محرك الإملاء"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Mehanizam diktiranja"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Dikteringsmotor"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Diktier-Engine"
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Motor de dictado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Moteur de dictée"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Motore di dettatura"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "音声入力エンジン"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីននិយាយតាមសំឡេង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "받아쓰기 엔진"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Dikteringsmotor"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Silnik dyktowania"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Mecanismo de ditado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Движок диктовки"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "เอนจินการป้อนด้วยเสียง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Dikte motoru"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Рушій диктування"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "Công cụ đọc chính tả"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "听写引擎"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dictation Engine"
+            "state" : "translated",
+            "value" : "聽寫引擎"
           }
         }
       }

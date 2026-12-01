@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextDesignTokens
 import CmuxNextDictation
 import CmuxNextSettings
 
@@ -45,6 +46,8 @@ final class AgentPaneVoiceRelay {
     private var drain: Task<Void, Never>?
     private var startTask: Task<Void, Never>?
     private var meterTask: Task<Void, Never>?
+    private var connectingQuiet: Task<Void, Never>?
+    private var connectingLasted = false
     private var microphone: DictationSession?
     private var captureID = ""
     private var captureText = ""
@@ -77,11 +80,14 @@ final class AgentPaneVoiceRelay {
     private var message: String {
         if restartRequired { return String(localized: "agentPane.voice.restartRequired", defaultValue: "Voice provider changed. Restart to use it.", bundle: .localizedModule) }
         switch shownPhase {
-        case "connecting": return String(localized: "agentPane.voice.connecting", defaultValue: "Connecting", bundle: .localizedModule)
+        // A blip says nothing: the word shows once connecting has lasted the shared bound (the Stop button acts on it).
+        case "connecting":
+            guard connectingLasted else { return "" }
+            return String(localized: "agentPane.voice.connecting", defaultValue: "Connecting", bundle: .localizedModule)
         case "listening", "interrupted", "finalizing": return String(localized: "agentPane.voice.listening", defaultValue: "Listening", bundle: .localizedModule)
         case "thinking": return String(localized: "agentPane.voice.thinking", defaultValue: "Agent is working", bundle: .localizedModule)
         case "speaking": return String(localized: "agentPane.voice.speaking", defaultValue: "Speaking", bundle: .localizedModule)
-        case "error": return String(localized: "agentPane.voice.stopped", defaultValue: "Voice stopped. Try again.", bundle: .localizedModule)
+        case "error": return String(localized: "agentPane.voice.stopped", defaultValue: "Voice stopped.", bundle: .localizedModule)
         default: return ""
         }
     }
@@ -105,6 +111,7 @@ final class AgentPaneVoiceRelay {
         wireTask?.cancel(); wireTask = nil
         wireFrames.removeAll(); wireBytes = 0
         meterTask?.cancel(); meterTask = nil
+        connectingQuiet?.cancel(); connectingQuiet = nil; connectingLasted = false
         microphone?.onUpdate = nil
         microphone?.cancel(); microphone = nil
         DictationMicrophoneClaims.shared.release(self)
@@ -121,12 +128,19 @@ final class AgentPaneVoiceRelay {
         epoch += 1
         let lease = epoch
         scope = (session, connection); local = environment
-        shownPhase = "connecting"; push()
+        shownPhase = "connecting"; connectingLasted = false; push()
+        connectingQuiet?.cancel()
+        // task-owner: this lease; cancel() cancels it, and a later phase makes it a no-op.
+        connectingQuiet = Task { [weak self] in
+            try? await Task.sleep(for: NoticeTiming.connectionQuiet)
+            guard let self, !Task.isCancelled, self.valid(lease), self.shownPhase == "connecting" else { return }
+            self.connectingLasted = true; self.push()
+        }
         // task-owner: this lease; cancel/navigation/close cancels it and rejects its late result.
         startTask = Task { [weak self] in
             do {
                 let data = try await environment.harness(.voiceState)
-                let reply = try JSONDecoder().decode(JSONValue.self, from: data)
+                let reply = try await Self.decoded(data)
                 guard let self, self.valid(lease) else { return }
                 guard let snapshot = reply["settings"]?.objectValue else { self.fail(); return }
                 self.captured = snapshot.compactMapValues(\.stringValue)
@@ -142,7 +156,7 @@ final class AgentPaneVoiceRelay {
                 if self.captured["engine"] != "onDevice" {
                     let checked = try await environment.harness(.voiceCheck, params: ["settings": self.captured])
                     guard self.valid(lease) else { return }
-                    let result = try JSONDecoder().decode(JSONValue.self, from: checked)
+                    let result = try await Self.decoded(checked)
                     if let error = result["error"], !error.isNull {
                         self.fail(AgentPaneDictation.failureMessage(.providerFailed(code: error["code"]?.stringValue ?? "provider_error", detail: "")))
                         return
@@ -179,7 +193,7 @@ final class AgentPaneVoiceRelay {
                 scripts: updates.compactMap(AgentPaneDictation.script))
         }
         shownPhase = "error"
-        failureMessage = message ?? String(localized: "agentPane.voice.failed", defaultValue: "Voice stopped. Check your voice provider and try again.", bundle: .localizedModule)
+        failureMessage = message ?? String(localized: "agentPane.voice.failed", defaultValue: "Voice stopped. Check your voice provider in Settings.", bundle: .localizedModule)
         push()
     }
     /// Start supplies the existing composer anchor; failure keeps the words without triggering
@@ -210,7 +224,7 @@ final class AgentPaneVoiceRelay {
             do {
                 let reply = try await local.harness(.voiceRelay, params: ["state": state.voiceObject, "event": event.voiceObject])
                 guard valid(lease) else { return }
-                let result = try JSONDecoder().decode(JSONValue.self, from: reply)
+                let result = try await Self.decoded(reply)
                 guard let next = result["state"], let effects = result["effects"]?.arrayValue else { fail(); return }
                 state = next
                 shownPhase = next["phase"]?.stringValue ?? "error"
@@ -241,7 +255,7 @@ final class AgentPaneVoiceRelay {
             }) { [weak self] error in
                 guard let self, self.valid(lease) else { return }
                 if error == nil { self.unsent.removeAll { $0.id == id }; return }
-                self.fail(String(localized: "agentPane.voice.sendFailed", defaultValue: "Voice could not send your message. Try again.", bundle: .localizedModule))
+                self.fail(String(localized: "agentPane.voice.sendFailed", defaultValue: "Voice couldn't send your message. It's back in the message field.", bundle: .localizedModule))
             }
         case "speak":
             guard let id = effect["id"]?.stringValue, let text = effect["text"]?.stringValue else { return }
@@ -321,6 +335,10 @@ final class AgentPaneVoiceRelay {
             }
         }
         if valid(lease) { wireTask = nil }
+    }
+    /// acpmux's voice replies are parsed off the main actor: a long live chat sends one per event.
+    @concurrent nonisolated private static func decoded(_ data: Data) async throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: data)
     }
 }
 

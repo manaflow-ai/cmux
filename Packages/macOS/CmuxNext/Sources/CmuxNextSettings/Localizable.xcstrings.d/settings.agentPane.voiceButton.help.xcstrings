@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "تحدّث إلى وكيل المحادثة باستخدام محرك الإملاء المحدد واستمع إلى الردود بصوت النظام."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Razgovarajte s agentom chata putem odabranog mehanizma diktiranja i slušajte odgovore sistemskim glasom."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Tal med chattens agent via den valgte dikteringsmotor, og hør svarene med systemstemmen."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Sprich mit dem Agenten des Chats über die gewählte Diktier-Engine und hör die Antworten in der Systemstimme."
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Habla con el agente del chat usando el motor de dictado elegido y escucha las respuestas con la voz del sistema."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Parlez à l’agent de la discussion avec le moteur de dictée choisi et écoutez ses réponses avec la voix du système."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Parla con l’agente della chat usando il motore di dettatura scelto e ascolta le risposte con la voce di sistema."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "選んだ音声入力エンジンでチャットのエージェントに話しかけ、返答をシステムの音声で聞きます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "និយាយទៅកាន់ភ្នាក់ងាររបស់ការជជែក ដោយប្រើម៉ាស៊ីននិយាយតាមសំឡេងដែលបានជ្រើស ហើយស្ដាប់ចម្លើយជាសំឡេងប្រព័ន្ធ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "선택한 받아쓰기 엔진으로 채팅 에이전트에게 말하고 답변을 시스템 음성으로 듣습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Snakk med chattens agent via den valgte dikteringsmotoren, og hør svarene med systemstemmen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Mów do agenta czatu za pomocą wybranego silnika dyktowania i słuchaj odpowiedzi głosem systemu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Fale com o agente do chat usando o mecanismo de ditado escolhido e ouça as respostas na voz do sistema."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Говорите с агентом чата через выбранный движок диктовки и слушайте ответы системным голосом."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "พูดกับเอเจนต์ของแชตด้วยเอนจินการป้อนด้วยเสียงที่เลือก และฟังคำตอบด้วยเสียงของระบบ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Seçili dikte motoruyla sohbetin ajanıyla konuşun ve yanıtları sistem sesiyle dinleyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Говоріть з агентом чату через вибраний рушій диктування й слухайте відповіді системним голосом."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "Nói với tác tử của cuộc trò chuyện bằng công cụ đọc chính tả đã chọn và nghe câu trả lời bằng giọng hệ thống."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "使用所选的听写引擎与对话的智能体交谈，并用系统语音收听回复。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice."
+            "state" : "translated",
+            "value" : "使用所選的聽寫引擎與對話的代理交談，並用系統語音收聽回覆。"
           }
         }
       }

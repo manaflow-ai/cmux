@@ -668,127 +668,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Voice stopped. Try again."
+            "value": "Voice stopped."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "توقّف الصوت. حاول مرة أخرى."
+            "value": "توقّف الصوت."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Glas je zaustavljen. Pokušajte ponovo."
+            "value": "Glas je zaustavljen."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stemmen stoppede. Prøv igen."
+            "value": "Stemme stoppet."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sprache gestoppt. Versuche es erneut."
+            "value": "Sprache gestoppt."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La voz se detuvo. Inténtalo de nuevo."
+            "value": "La voz se detuvo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La voix s’est arrêtée. Réessayez."
+            "value": "La voix s’est arrêtée."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La voce si è interrotta. Riprova."
+            "value": "Voce interrotta."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "音声が停止しました。もう一度お試しください。"
+            "value": "音声を停止しました。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "សំឡេងបានឈប់។ សូមព្យាយាមម្ដងទៀត។"
+            "value": "សំឡេងបានឈប់។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "음성이 중지되었습니다. 다시 시도하세요."
+            "value": "음성이 중지되었습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Talen stoppet. Prøv igjen."
+            "value": "Stemme stoppet."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Głos zatrzymany. Spróbuj ponownie."
+            "value": "Głos zatrzymany."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A voz parou. Tente novamente."
+            "value": "Voz interrompida."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Воспроизведение голоса остановлено. Повторите попытку."
+            "value": "Голос остановлен."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เสียงหยุดแล้ว ลองอีกครั้ง"
+            "value": "หยุดเสียงแล้ว"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ses durdu. Yeniden deneyin."
+            "value": "Ses durdu."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Голос зупинено. Спробуйте ще раз."
+            "value": "Голос зупинено."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Giọng nói đã dừng. Hãy thử lại."
+            "value": "Đã dừng giọng nói."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "语音已停止。请重试。"
+            "value": "语音已停止。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "語音已停止。請再試一次。"
+            "value": "語音已停止。"
           }
         }
       }
@@ -800,127 +800,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Voice stopped. Check your voice provider and try again."
+            "value": "Voice stopped. Check your voice provider in Settings."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "توقّف الصوت. تحقق من موفر الصوت وحاول مرة أخرى."
+            "value": "توقّف الصوت. تحقّق من مزوّد الصوت في الإعدادات."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Glas je zaustavljen. Provjerite svog davatelja glasa i pokušajte ponovo."
+            "value": "Glas je zaustavljen. Provjerite pružaoca glasa u Postavkama."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stemmen stoppede. Kontrollér din stemmeudbyder, og prøv igen."
+            "value": "Stemme stoppet. Tjek din stemmeudbyder i Indstillinger."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sprache gestoppt. Prüfe deinen Sprachanbieter und versuche es erneut."
+            "value": "Sprache gestoppt. Prüfe deinen Sprachanbieter in den Einstellungen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La voz se detuvo. Comprueba tu proveedor de voz e inténtalo de nuevo."
+            "value": "La voz se detuvo. Revisa tu proveedor de voz en Ajustes."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La voix s’est arrêtée. Vérifiez votre fournisseur vocal et réessayez."
+            "value": "La voix s’est arrêtée. Vérifiez votre fournisseur vocal dans les Réglages."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La voce si è interrotta. Controlla il provider vocale e riprova."
+            "value": "Voce interrotta. Controlla il fornitore vocale nelle Impostazioni."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "音声が停止しました。音声プロバイダーを確認して、もう一度お試しください。"
+            "value": "音声を停止しました。設定で音声プロバイダを確認してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "សំឡេងបានឈប់។ ពិនិត្យអ្នកផ្តល់សេវាសំឡេង ហើយសូមព្យាយាមម្ដងទៀត។"
+            "value": "សំឡេងបានឈប់។ សូមពិនិត្យអ្នកផ្ដល់សេវាសំឡេងរបស់អ្នកក្នុងការកំណត់។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "음성이 중지되었습니다. 음성 제공업체를 확인하고 다시 시도하세요."
+            "value": "음성이 중지되었습니다. 설정에서 음성 제공업체를 확인하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Talen stoppet. Sjekk taleleverandøren og prøv igjen."
+            "value": "Stemme stoppet. Sjekk stemmeleverandøren i Innstillinger."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Głos zatrzymany. Sprawdź dostawcę głosu i spróbuj ponownie."
+            "value": "Głos zatrzymany. Sprawdź dostawcę głosu w Ustawieniach."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A voz parou. Verifique o provedor de voz e tente novamente."
+            "value": "Voz interrompida. Verifique seu provedor de voz em Ajustes."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Воспроизведение голоса остановлено. Проверьте поставщика голосовых услуг и повторите попытку."
+            "value": "Голос остановлен. Проверьте голосового провайдера в настройках."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เสียงหยุดแล้ว ตรวจสอบผู้ให้บริการเสียงแล้วลองอีกครั้ง"
+            "value": "หยุดเสียงแล้ว ตรวจสอบผู้ให้บริการเสียงในการตั้งค่า"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ses durdu. Ses sağlayıcınızı kontrol edip yeniden deneyin."
+            "value": "Ses durdu. Ayarlar’da ses sağlayıcınızı kontrol edin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Голос зупинено. Перевірте постачальника голосу й спробуйте ще раз."
+            "value": "Голос зупинено. Перевірте постачальника голосу в Налаштуваннях."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Giọng nói đã dừng. Kiểm tra nhà cung cấp giọng nói rồi thử lại."
+            "value": "Đã dừng giọng nói. Hãy kiểm tra nhà cung cấp giọng nói trong Cài đặt."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "语音已停止。请检查语音提供商后重试。"
+            "value": "语音已停止。请在设置中检查语音服务商。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "語音已停止。請檢查語音供應商後再試。"
+            "value": "語音已停止。請在設定中檢查語音服務商。"
           }
         }
       }
@@ -932,127 +932,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Voice could not send your message. Try again."
+            "value": "Voice couldn't send your message. It's back in the message field."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر إرسال رسالتك صوتيًا. حاول مرة أخرى."
+            "value": "تعذّر على الصوت إرسال رسالتك. أُعيدت إلى حقل الرسالة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Glasovna poruka nije poslana. Pokušajte ponovo."
+            "value": "Glas nije mogao poslati vašu poruku. Vraćena je u polje za poruku."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Din besked kunne ikke sendes som tale. Prøv igen."
+            "value": "Stemme kunne ikke sende din besked. Den er tilbage i beskedfeltet."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deine Nachricht konnte nicht als Sprache gesendet werden. Versuche es erneut."
+            "value": "Sprache konnte deine Nachricht nicht senden. Sie steht wieder im Nachrichtenfeld."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo enviar tu mensaje de voz. Inténtalo de nuevo."
+            "value": "La voz no pudo enviar tu mensaje. Volvió al campo de mensaje."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Votre message vocal n’a pas pu être envoyé. Réessayez."
+            "value": "La voix n’a pas pu envoyer votre message. Il est de retour dans le champ de message."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Non è stato possibile inviare il messaggio vocale. Riprova."
+            "value": "La voce non ha potuto inviare il messaggio. È di nuovo nel campo del messaggio."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "音声メッセージを送信できませんでした。もう一度お試しください。"
+            "value": "音声でメッセージを送信できませんでした。メッセージ欄に戻しました。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចផ្ញើសារសំឡេងរបស់អ្នកបានទេ។ សូមព្យាយាមម្ដងទៀត។"
+            "value": "សំឡេងមិនអាចផ្ញើសាររបស់អ្នកបានទេ។ វាត្រឡប់មកក្នុងប្រអប់សារវិញហើយ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "음성 메시지를 보낼 수 없습니다. 다시 시도하세요."
+            "value": "음성으로 메시지를 보내지 못했습니다. 메시지 입력란으로 되돌렸습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Talemeldingen kunne ikke sendes. Prøv igjen."
+            "value": "Stemme kunne ikke sende meldingen. Den er tilbake i meldingsfeltet."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się wysłać wiadomości głosowej. Spróbuj ponownie."
+            "value": "Głos nie mógł wysłać wiadomości. Wróciła do pola wiadomości."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível enviar sua mensagem de voz. Tente novamente."
+            "value": "A voz não conseguiu enviar sua mensagem. Ela voltou para o campo de mensagem."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось отправить голосовое сообщение. Повторите попытку."
+            "value": "Голосу не удалось отправить сообщение. Оно снова в поле ввода."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ส่งข้อความเสียงของคุณไม่ได้ ลองอีกครั้ง"
+            "value": "เสียงส่งข้อความของคุณไม่ได้ ข้อความกลับไปอยู่ในช่องข้อความแล้ว"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sesli mesajınız gönderilemedi. Yeniden deneyin."
+            "value": "Ses mesajınızı gönderemedi. Mesaj alanına geri kondu."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося надіслати голосове повідомлення. Спробуйте ще раз."
+            "value": "Голосу не вдалося надіслати повідомлення. Воно знову в полі введення."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể gửi tin nhắn thoại của bạn. Hãy thử lại."
+            "value": "Giọng nói không gửi được tin nhắn. Tin nhắn đã trở lại ô nhập."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法发送语音消息。请重试。"
+            "value": "语音未能发送你的消息，已放回输入框。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法傳送語音訊息。請再試一次。"
+            "value": "語音未能傳送你的訊息，已放回輸入框。"
           }
         }
       }
@@ -1328,127 +1328,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر الوصول إلى خدمة الإملاء. تحقق من الاتصال، أو غيّر محرك الإملاء إلى «على هذا الـ Mac»."
+            "value": "تعذّر الوصول إلى خدمة الإملاء. تحقّق من اتصالك بالشبكة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usluga diktata nije dostupna. Provjerite vezu ili prebacite Mehanizam diktata na Na ovom Macu."
+            "value": "Servis za diktiranje nije dostupan. Provjerite mrežnu vezu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dikteringstjenesten kunne ikke nås. Tjek forbindelsen, eller skift Dikteringsmotor til På denne Mac."
+            "value": "Kunne ikke nå dikteringstjenesten. Tjek din netværksforbindelse."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Diktierdienst ist nicht erreichbar. Prüfe die Verbindung oder stelle die Diktier-Engine auf „Auf diesem Mac“."
+            "value": "Der Diktierdienst ist nicht erreichbar. Prüfe deine Netzwerkverbindung."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not reach the dictation service. Check the connection, or switch Dictation Engine to On This Mac."
+            "value": "Could not reach the dictation service. Check your network connection."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo conectar con el servicio de dictado. Revisa la conexión o cambia el motor de dictado a En este Mac."
+            "value": "No se pudo conectar con el servicio de dictado. Comprueba tu conexión de red."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de joindre le service de dictée. Vérifiez la connexion ou réglez le moteur de dictée sur Sur ce Mac."
+            "value": "Impossible de joindre le service de dictée. Vérifiez votre connexion réseau."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile raggiungere il servizio di dettatura. Controlla la connessione o imposta il motore di dettatura su Su questo Mac."
+            "value": "Impossibile raggiungere il servizio di dettatura. Controlla la connessione di rete."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "音声入力サービスに接続できませんでした。接続を確認するか、音声入力エンジンを「この Mac」に切り替えてください。"
+            "value": "音声入力サービスに接続できません。ネットワーク接続を確認してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចភ្ជាប់ទៅសេវាសរសេរតាមសំឡេងបានទេ។ ពិនិត្យការតភ្ជាប់ ឬប្ដូរម៉ាស៊ីនសរសេរតាមសំឡេងទៅ នៅលើ Mac នេះ។"
+            "value": "មិនអាចភ្ជាប់ទៅសេវានិយាយតាមសំឡេងបានទេ។ សូមពិនិត្យការតភ្ជាប់បណ្ដាញរបស់អ្នក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "받아쓰기 서비스에 연결할 수 없습니다. 연결을 확인하거나 받아쓰기 엔진을 이 Mac에서로 바꾸세요."
+            "value": "받아쓰기 서비스에 연결할 수 없습니다. 네트워크 연결을 확인하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fikk ikke kontakt med dikteringstjenesten. Sjekk tilkoblingen, eller bytt Dikteringsmotor til På denne Mac-en."
+            "value": "Fikk ikke kontakt med dikteringstjenesten. Sjekk nettverkstilkoblingen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie można połączyć się z usługą dyktowania. Sprawdź połączenie lub przełącz silnik dyktowania na Na tym Macu."
+            "value": "Nie można połączyć się z usługą dyktowania. Sprawdź połączenie sieciowe."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível acessar o serviço de ditado. Verifique a conexão ou mude o mecanismo de ditado para Neste Mac."
+            "value": "Não foi possível acessar o serviço de ditado. Verifique sua conexão de rede."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось связаться с сервисом диктовки. Проверьте подключение или выберите движок диктовки «На этом Mac»."
+            "value": "Не удалось связаться со службой диктовки. Проверьте подключение к сети."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ติดต่อบริการป้อนตามคำบอกไม่ได้ ตรวจสอบการเชื่อมต่อ หรือเปลี่ยนเอนจินป้อนตามคำบอกเป็น บน Mac เครื่องนี้"
+            "value": "เชื่อมต่อบริการป้อนด้วยเสียงไม่ได้ ตรวจสอบการเชื่อมต่อเครือข่ายของคุณ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dikte hizmetine ulaşılamadı. Bağlantıyı kontrol edin veya Dikte Motoru’nu Bu Mac’te olarak değiştirin."
+            "value": "Dikte hizmetine ulaşılamadı. Ağ bağlantınızı kontrol edin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося зв’язатися із сервісом диктування. Перевірте з’єднання або виберіть рушій диктування «На цьому Mac»."
+            "value": "Не вдалося зв’язатися зі службою диктування. Перевірте підключення до мережі."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không kết nối được dịch vụ đọc chính tả. Kiểm tra kết nối hoặc chuyển Bộ máy đọc chính tả sang Trên máy Mac này."
+            "value": "Không kết nối được dịch vụ đọc chính tả. Hãy kiểm tra kết nối mạng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法连接听写服务。请检查网络连接，或将“听写引擎”切换为“在这台 Mac 上”。"
+            "value": "无法连接听写服务。请检查网络连接。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法連線至聽寫服務。請檢查連線，或將「聽寫引擎」切換為「在這部 Mac 上」。"
+            "value": "無法連線至聽寫服務。請檢查網路連線。"
           }
         }
       }

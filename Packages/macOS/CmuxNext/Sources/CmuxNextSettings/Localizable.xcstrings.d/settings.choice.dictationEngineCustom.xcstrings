@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "نقطة نهاية مخصصة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Prilagođena krajnja tačka"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Brugerdefineret endepunkt"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Eigener Endpunkt"
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Endpoint personalizado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Point de terminaison personnalisé"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Endpoint personalizzato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "カスタムエンドポイント"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "ចំណុចបញ្ចប់ផ្ទាល់ខ្លួន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "사용자 지정 엔드포인트"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Egendefinert endepunkt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Własny punkt końcowy"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Endpoint personalizado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Свой адрес"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "ปลายทางที่กำหนดเอง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Özel uç nokta"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Власна адреса"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "Điểm cuối tùy chỉnh"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "自定义端点"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Custom Endpoint"
+            "state" : "translated",
+            "value" : "自訂端點"
           }
         }
       }

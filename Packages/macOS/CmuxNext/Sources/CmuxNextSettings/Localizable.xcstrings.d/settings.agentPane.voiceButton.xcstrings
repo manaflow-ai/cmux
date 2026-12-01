@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "إظهار زر وضع الصوت"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Prikaži dugme glasovnog načina"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Vis knap til stemmetilstand"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Taste für Sprachmodus anzeigen"
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Mostrar botón de modo de voz"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Afficher le bouton du mode vocal"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Mostra pulsante modalità vocale"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "音声モードボタンを表示"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "បង្ហាញប៊ូតុងរបៀបសំឡេង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "음성 모드 버튼 표시"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Vis knapp for stemmemodus"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Pokaż przycisk trybu głosowego"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Mostrar botão do modo de voz"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Показывать кнопку голосового режима"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "แสดงปุ่มโหมดเสียง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Ses modu düğmesini göster"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Показувати кнопку голосового режиму"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "Hiện nút chế độ giọng nói"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "显示语音模式按钮"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Voice Mode Button"
+            "state" : "translated",
+            "value" : "顯示語音模式按鈕"
           }
         }
       }

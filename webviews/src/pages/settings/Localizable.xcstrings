@@ -536,127 +536,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يمكن استخدام عنوان URL هذا للإملاء. استخدم عنوان https، أو http فقط لخادم على هذا الـMac أو على شبكتك المحلية."
+            "value": "استخدم عنوان URL يبدأ بـ https، أو http فقط لخادم على هذا الـMac أو على شبكتك المحلية."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ovaj URL se ne može koristiti za diktiranje. Koristite https adresu, ili http samo za server na ovom Macu ili vašoj lokalnoj mreži."
+            "value": "Koristite https URL, ili http samo za server na ovom Macu ili u vašoj lokalnoj mreži."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Denne URL kan ikke bruges til diktering. Brug en https-adresse, eller kun http til en server på denne Mac eller dit lokale netværk."
+            "value": "Brug en https-URL, eller kun http til en server på denne Mac eller dit lokale netværk."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Diese URL kann nicht zum Diktieren verwendet werden. Verwende eine https-Adresse oder http nur für einen Server auf diesem Mac oder in deinem lokalen Netzwerk."
+            "value": "Verwende eine https-URL, oder http nur für einen Server auf diesem Mac oder in deinem lokalen Netzwerk."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This URL can't be used for dictation. Use an https address, or http only for a server on this Mac or your local network."
+            "value": "Use an https URL, or http only for a server on this Mac or your local network."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esta URL no se puede usar para el dictado. Usa una dirección https, o http solo para un servidor en este Mac o en tu red local."
+            "value": "Usa una URL https, o http solo para un servidor en este Mac o en tu red local."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cette URL ne peut pas servir à la dictée. Utilisez une adresse https, ou http uniquement pour un serveur sur ce Mac ou sur votre réseau local."
+            "value": "Utilisez une URL https, ou http uniquement pour un serveur sur ce Mac ou votre réseau local."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Questo URL non può essere usato per la dettatura. Usa un indirizzo https, oppure http solo per un server su questo Mac o sulla tua rete locale."
+            "value": "Usa un URL https, oppure http solo per un server su questo Mac o nella tua rete locale."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このURLは音声入力に使えません。httpsのアドレスを使ってください。httpはこのMacまたはローカルネットワーク上のサーバに限り使えます。"
+            "value": "https の URL を使用してください。http はこの Mac またはローカルネットワーク上のサーバに限ります。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "URL នេះមិនអាចប្រើសម្រាប់ការសរសេរតាមសំឡេងបានទេ។ ប្រើអាសយដ្ឋាន https ឬ http សម្រាប់តែម៉ាស៊ីនមេនៅលើ Mac នេះ ឬបណ្តាញមូលដ្ឋានរបស់អ្នក។"
+            "value": "សូមប្រើ URL https ឬ http សម្រាប់តែម៉ាស៊ីនមេនៅលើ Mac នេះ ឬបណ្ដាញមូលដ្ឋានរបស់អ្នកប៉ុណ្ណោះ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 URL은 받아쓰기에 사용할 수 없습니다. https 주소를 사용하고, http는 이 Mac 또는 로컬 네트워크의 서버에만 사용하십시오."
+            "value": "https URL을 사용하세요. http는 이 Mac이나 로컬 네트워크의 서버에만 사용할 수 있습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Denne URL-en kan ikke brukes til diktering. Bruk en https-adresse, eller http bare for en server på denne Macen eller det lokale nettverket."
+            "value": "Bruk en https-URL, eller http bare for en server på denne Macen eller ditt lokale nettverk."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tego URL nie można użyć do dyktowania. Użyj adresu https albo http tylko dla serwera na tym Macu lub w sieci lokalnej."
+            "value": "Użyj adresu URL https, a http tylko dla serwera na tym Macu lub w sieci lokalnej."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esta URL não pode ser usada para ditado. Use um endereço https, ou http apenas para um servidor neste Mac ou na sua rede local."
+            "value": "Use uma URL https, ou http apenas para um servidor neste Mac ou na sua rede local."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Этот URL нельзя использовать для диктовки. Используйте адрес https, а http — только для сервера на этом Mac или в вашей локальной сети."
+            "value": "Используйте URL с https, а http — только для сервера на этом Mac или в локальной сети."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ใช้ URL นี้สำหรับการป้อนตามคำบอกไม่ได้ ใช้ที่อยู่ https หรือใช้ http เฉพาะกับเซิร์ฟเวอร์บน Mac เครื่องนี้หรือในเครือข่ายภายในของคุณ"
+            "value": "ใช้ URL แบบ https หรือใช้ http เฉพาะเซิร์ฟเวอร์บน Mac เครื่องนี้หรือในเครือข่ายภายในของคุณ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu URL dikte için kullanılamaz. Bir https adresi kullanın; http’yi yalnızca bu Mac’teki veya yerel ağınızdaki bir sunucu için kullanın."
+            "value": "https URL’si kullanın; http yalnızca bu Mac’teki veya yerel ağınızdaki bir sunucu için."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Цей URL не можна використати для диктування. Використовуйте адресу https, а http — лише для сервера на цьому Mac або у вашій локальній мережі."
+            "value": "Використовуйте URL з https, а http — лише для сервера на цьому Mac або в локальній мережі."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể dùng URL này để đọc chính tả. Hãy dùng địa chỉ https, hoặc http chỉ cho máy chủ trên máy Mac này hoặc mạng cục bộ của bạn."
+            "value": "Hãy dùng URL https, hoặc http chỉ cho máy chủ trên máy Mac này hay trong mạng cục bộ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此 URL 无法用于听写。请使用 https 地址；http 仅可用于这台 Mac 或本地网络上的服务器。"
+            "value": "请使用 https URL；http 仅限此 Mac 或本地网络上的服务器。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "此 URL 無法用於聽寫。請使用 https 位址；http 僅可用於這部 Mac 或區域網路上的伺服器。"
+            "value": "請使用 https URL；http 僅限此 Mac 或區域網路上的伺服器。"
           }
         }
       }
@@ -1196,127 +1196,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر الوصول إلى %@. تحقّق من اتصال الشبكة وعنوان URL، ثم أعد المحاولة."
+            "value": "تعذّر الوصول إلى %@. تحقّق من اتصالك بالشبكة ومن عنوان URL."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nije moguće doći do %@. Provjerite mrežnu vezu i URL, pa pokušajte ponovo."
+            "value": "%@ nije dostupan. Provjerite mrežnu vezu i URL."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke nå %@. Tjek din netværksforbindelse og URL'en, og prøv igen."
+            "value": "Kunne ikke nå %@. Tjek din netværksforbindelse og URL’en."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ist nicht erreichbar. Prüfe deine Netzwerkverbindung und die URL und versuche es erneut."
+            "value": "%@ ist nicht erreichbar. Prüfe deine Netzwerkverbindung und die URL."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't reach %@. Check your network connection and the URL, then try again."
+            "value": "Couldn't reach %@. Check your network connection and the URL."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo conectar con %@. Comprueba tu conexión de red y la URL, y vuelve a intentarlo."
+            "value": "No se pudo conectar con %@. Comprueba tu conexión de red y la URL."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de joindre %@. Vérifiez votre connexion réseau et l’URL, puis réessayez."
+            "value": "Impossible de joindre %@. Vérifiez votre connexion réseau et l’URL."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile raggiungere %@. Controlla la connessione di rete e l’URL, poi riprova."
+            "value": "Impossibile raggiungere %@. Controlla la connessione di rete e l’URL."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ に接続できませんでした。ネットワーク接続とURLを確認してから、もう一度お試しください。"
+            "value": "%@ に接続できません。ネットワーク接続と URL を確認してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចទៅដល់ %@ បានទេ។ ពិនិត្យការតភ្ជាប់បណ្តាញ និង URL រួចព្យាយាមម្តងទៀត។"
+            "value": "មិនអាចភ្ជាប់ទៅ %@ បានទេ។ សូមពិនិត្យការតភ្ជាប់បណ្ដាញ និង URL។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에 연결할 수 없습니다. 네트워크 연결과 URL을 확인한 후 다시 시도하십시오."
+            "value": "%@에 연결할 수 없습니다. 네트워크 연결과 URL을 확인하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke nå %@. Sjekk nettverkstilkoblingen og URL-en, og prøv igjen."
+            "value": "Fikk ikke kontakt med %@. Sjekk nettverkstilkoblingen og URL-en."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie można połączyć się z %@. Sprawdź połączenie sieciowe i URL, a następnie spróbuj ponownie."
+            "value": "Nie można połączyć się z %@. Sprawdź połączenie sieciowe i adres URL."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível acessar %@. Verifique sua conexão de rede e a URL e tente novamente."
+            "value": "Não foi possível acessar %@. Verifique sua conexão de rede e a URL."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось связаться с %@. Проверьте сетевое подключение и URL, затем повторите попытку."
+            "value": "Не удалось связаться с %@. Проверьте подключение к сети и URL."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เชื่อมต่อ %@ ไม่ได้ ตรวจสอบการเชื่อมต่อเครือข่ายและ URL แล้วลองอีกครั้ง"
+            "value": "เชื่อมต่อ %@ ไม่ได้ ตรวจสอบการเชื่อมต่อเครือข่ายและ URL"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ adresine ulaşılamadı. Ağ bağlantınızı ve URL’yi denetleyip yeniden deneyin."
+            "value": "%@ adresine ulaşılamadı. Ağ bağlantınızı ve URL’yi kontrol edin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося звʼязатися з %@. Перевірте мережеве зʼєднання та URL, потім спробуйте ще раз."
+            "value": "Не вдалося зв’язатися з %@. Перевірте підключення до мережі та URL."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể kết nối tới %@. Hãy kiểm tra kết nối mạng và URL rồi thử lại."
+            "value": "Không kết nối được %@. Hãy kiểm tra kết nối mạng và URL."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法连接到 %@。请检查网络连接和 URL，然后重试。"
+            "value": "无法连接 %@。请检查网络连接和 URL。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法連線到 %@。請檢查網路連線和 URL，然後再試一次。"
+            "value": "無法連線至 %@。請檢查網路連線和 URL。"
           }
         }
       }
@@ -1328,127 +1328,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر فحص الاتصال. أعد المحاولة."
+            "value": "تعذّر التحقق من الاتصال."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nije moguće provjeriti vezu. Pokušajte ponovo."
+            "value": "Provjera veze nije uspjela."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke tjekke forbindelsen. Prøv igen."
+            "value": "Kunne ikke tjekke forbindelsen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Verbindung konnte nicht geprüft werden. Versuche es erneut."
+            "value": "Die Verbindung konnte nicht geprüft werden."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't check the connection. Try again."
+            "value": "Couldn't check the connection."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo comprobar la conexión. Vuelve a intentarlo."
+            "value": "No se pudo comprobar la conexión."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de vérifier la connexion. Réessayez."
+            "value": "Impossible de vérifier la connexion."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile verificare la connessione. Riprova."
+            "value": "Impossibile controllare la connessione."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "接続を確認できませんでした。もう一度お試しください。"
+            "value": "接続を確認できませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចពិនិត្យការតភ្ជាប់បានទេ។ ព្យាយាមម្តងទៀត។"
+            "value": "មិនអាចពិនិត្យការតភ្ជាប់បានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "연결을 확인할 수 없습니다. 다시 시도하십시오."
+            "value": "연결을 확인할 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke sjekke tilkoblingen. Prøv igjen."
+            "value": "Kunne ikke sjekke tilkoblingen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie można sprawdzić połączenia. Spróbuj ponownie."
+            "value": "Nie można sprawdzić połączenia."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível verificar a conexão. Tente novamente."
+            "value": "Não foi possível verificar a conexão."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось проверить подключение. Повторите попытку."
+            "value": "Не удалось проверить подключение."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ตรวจสอบการเชื่อมต่อไม่ได้ ลองอีกครั้ง"
+            "value": "ตรวจสอบการเชื่อมต่อไม่ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bağlantı denetlenemedi. Yeniden deneyin."
+            "value": "Bağlantı kontrol edilemedi."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося перевірити зʼєднання. Спробуйте ще раз."
+            "value": "Не вдалося перевірити підключення."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể kiểm tra kết nối. Hãy thử lại."
+            "value": "Không kiểm tra được kết nối."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法检查连接。请重试。"
+            "value": "无法检查连接。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法檢查連線。請再試一次。"
+            "value": "無法檢查連線。"
           }
         }
       }
@@ -1460,127 +1460,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "حدثت مشكلة لدى المزوّد. أعد المحاولة لاحقًا."
+            "value": "واجه المزوّد مشكلة من جهته."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pružatelj ima problem na svojoj strani. Pokušajte ponovo kasnije."
+            "value": "Pružalac je imao problem na svojoj strani."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Udbyderen havde et problem i sin ende. Prøv igen senere."
+            "value": "Udbyderen havde et problem i egen ende."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beim Anbieter ist ein Problem aufgetreten. Versuche es später erneut."
+            "value": "Beim Anbieter ist ein Problem aufgetreten."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The provider had a problem on its side. Try again later."
+            "value": "The provider had a problem on its side."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El proveedor tuvo un problema por su parte. Vuelve a intentarlo más tarde."
+            "value": "El proveedor tuvo un problema por su parte."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le fournisseur a rencontré un problème de son côté. Réessayez plus tard."
+            "value": "Le fournisseur a rencontré un problème de son côté."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il fornitore ha avuto un problema. Riprova più tardi."
+            "value": "Il fornitore ha avuto un problema dal suo lato."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "プロバイダ側で問題が発生しました。後でもう一度お試しください。"
+            "value": "プロバイダ側で問題が発生しました。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "អ្នកផ្តល់សេវាមានបញ្ហានៅខាងខ្លួន។ ព្យាយាមម្តងទៀតពេលក្រោយ។"
+            "value": "អ្នកផ្ដល់សេវាមានបញ្ហានៅខាងខ្លួន។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "제공자 측에 문제가 발생했습니다. 나중에 다시 시도하십시오."
+            "value": "제공업체 측에 문제가 발생했습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Leverandøren hadde et problem på sin side. Prøv igjen senere."
+            "value": "Leverandøren hadde et problem på sin side."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wystąpił problem po stronie dostawcy. Spróbuj ponownie później."
+            "value": "Dostawca miał problem po swojej stronie."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O provedor teve um problema do lado dele. Tente novamente mais tarde."
+            "value": "O provedor teve um problema do lado dele."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "На стороне провайдера произошла ошибка. Повторите попытку позже."
+            "value": "У провайдера возникла проблема на его стороне."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ผู้ให้บริการเกิดปัญหาทางฝั่งของตน ลองอีกครั้งในภายหลัง"
+            "value": "ผู้ให้บริการมีปัญหาทางฝั่งของตน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sağlayıcı tarafında bir sorun oluştu. Daha sonra yeniden deneyin."
+            "value": "Sağlayıcı kendi tarafında bir sorun yaşadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "На боці постачальника сталася помилка. Спробуйте пізніше."
+            "value": "У постачальника виникла проблема на його боці."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nhà cung cấp gặp sự cố ở phía họ. Hãy thử lại sau."
+            "value": "Nhà cung cấp gặp sự cố ở phía họ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "提供商那边出现了问题。请稍后重试。"
+            "value": "服务商那边出现了问题。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "供應商端發生問題。請稍後再試一次。"
+            "value": "服務商那邊出現了問題。"
           }
         }
       }
@@ -1592,127 +1592,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يحدّ المزوّد من الطلبات حاليًا. انتظر دقيقة، ثم أعد المحاولة."
+            "value": "المزوّد يحدّ من الطلبات. انتظر دقيقة قبل التحقق مرة أخرى."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pružatelj ograničava zahtjeve. Sačekajte minutu, pa pokušajte ponovo."
+            "value": "Pružalac ograničava zahtjeve. Sačekajte minut prije nove provjere."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Udbyderen begrænser anmodninger. Vent et minut, og prøv igen."
+            "value": "Udbyderen begrænser forespørgsler. Vent et minut, før du tjekker igen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Anbieter begrenzt gerade Anfragen. Warte eine Minute und versuche es dann erneut."
+            "value": "Der Anbieter begrenzt Anfragen. Warte eine Minute, bevor du erneut prüfst."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The provider is limiting requests. Wait a minute, then try again."
+            "value": "The provider is limiting requests. Wait a minute before checking again."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El proveedor está limitando las solicitudes. Espera un minuto y vuelve a intentarlo."
+            "value": "El proveedor está limitando las solicitudes. Espera un minuto antes de volver a comprobar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le fournisseur limite les requêtes. Patientez une minute, puis réessayez."
+            "value": "Le fournisseur limite les requêtes. Attendez une minute avant de vérifier à nouveau."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il fornitore sta limitando le richieste. Attendi un minuto, poi riprova."
+            "value": "Il fornitore sta limitando le richieste. Attendi un minuto prima di ricontrollare."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "プロバイダがリクエストを制限しています。1分ほど待ってからもう一度お試しください。"
+            "value": "プロバイダがリクエストを制限しています。1 分待ってから再度確認してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "អ្នកផ្តល់សេវាកំពុងកំណត់សំណើ។ រង់ចាំមួយនាទី រួចព្យាយាមម្តងទៀត។"
+            "value": "អ្នកផ្ដល់សេវាកំពុងកំណត់សំណើ។ សូមរង់ចាំមួយនាទីមុននឹងពិនិត្យម្ដងទៀត។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "제공자가 요청을 제한하고 있습니다. 1분 후 다시 시도하십시오."
+            "value": "제공업체가 요청을 제한하고 있습니다. 1분 후에 다시 확인하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Leverandøren begrenser forespørsler. Vent et minutt, og prøv igjen."
+            "value": "Leverandøren begrenser forespørsler. Vent et minutt før du sjekker igjen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dostawca ogranicza liczbę żądań. Odczekaj minutę i spróbuj ponownie."
+            "value": "Dostawca ogranicza żądania. Odczekaj minutę przed ponownym sprawdzeniem."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O provedor está limitando as solicitações. Aguarde um minuto e tente novamente."
+            "value": "O provedor está limitando as solicitações. Aguarde um minuto antes de verificar de novo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Провайдер ограничивает запросы. Подождите минуту и повторите попытку."
+            "value": "Провайдер ограничивает запросы. Подождите минуту перед повторной проверкой."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ผู้ให้บริการกำลังจำกัดจำนวนคำขอ รอหนึ่งนาที แล้วลองอีกครั้ง"
+            "value": "ผู้ให้บริการกำลังจำกัดคำขอ รอสักนาทีก่อนตรวจสอบอีกครั้ง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sağlayıcı istekleri sınırlıyor. Bir dakika bekleyip yeniden deneyin."
+            "value": "Sağlayıcı istekleri sınırlıyor. Yeniden kontrol etmeden önce bir dakika bekleyin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Постачальник обмежує запити. Зачекайте хвилину й спробуйте ще раз."
+            "value": "Постачальник обмежує запити. Зачекайте хвилину перед повторною перевіркою."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nhà cung cấp đang giới hạn yêu cầu. Hãy đợi một phút rồi thử lại."
+            "value": "Nhà cung cấp đang giới hạn yêu cầu. Hãy đợi một phút trước khi kiểm tra lại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "提供商正在限制请求。请等待一分钟后重试。"
+            "value": "服务商正在限制请求。请等一分钟再检查。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "供應商正在限制要求。請等待一分鐘後再試一次。"
+            "value": "服務商正在限制請求。請等一分鐘再檢查。"
           }
         }
       }
@@ -1988,127 +1988,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم يُجب %@ في الوقت المحدد. أعد المحاولة بعد قليل."
+            "value": "لم يردّ %@ في الوقت المناسب. تحقّق من عنوان URL."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ nije odgovorio na vrijeme. Pokušajte ponovo za trenutak."
+            "value": "%@ nije odgovorio na vrijeme. Provjerite URL."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ svarede ikke i tide. Prøv igen om et øjeblik."
+            "value": "%@ svarede ikke i tide. Tjek URL’en."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ hat nicht rechtzeitig geantwortet. Versuche es gleich noch einmal."
+            "value": "%@ hat nicht rechtzeitig geantwortet. Prüfe die URL."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ didn't answer in time. Try again in a moment."
+            "value": "%@ didn't answer in time. Check the URL."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ no respondió a tiempo. Vuelve a intentarlo en un momento."
+            "value": "%@ no respondió a tiempo. Revisa la URL."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ n’a pas répondu à temps. Réessayez dans un instant."
+            "value": "%@ n’a pas répondu à temps. Vérifiez l’URL."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ non ha risposto in tempo. Riprova tra un momento."
+            "value": "%@ non ha risposto in tempo. Controlla l’URL."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ から時間内に応答がありませんでした。少し待ってからもう一度お試しください。"
+            "value": "%@ から時間内に応答がありません。URL を確認してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ មិនបានឆ្លើយតបទាន់ពេលទេ។ ព្យាយាមម្តងទៀតបន្តិចទៀត។"
+            "value": "%@ មិនបានឆ្លើយទាន់ពេលទេ។ សូមពិនិត្យ URL។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@이(가) 제시간에 응답하지 않았습니다. 잠시 후 다시 시도하십시오."
+            "value": "%@이(가) 제시간에 응답하지 않았습니다. URL을 확인하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ svarte ikke i tide. Prøv igjen om et øyeblikk."
+            "value": "%@ svarte ikke i tide. Sjekk URL-en."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ nie odpowiedział na czas. Spróbuj ponownie za chwilę."
+            "value": "%@ nie odpowiedział na czas. Sprawdź adres URL."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ não respondeu a tempo. Tente novamente em instantes."
+            "value": "%@ não respondeu a tempo. Verifique a URL."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ не ответил вовремя. Повторите попытку чуть позже."
+            "value": "%@ не ответил вовремя. Проверьте URL."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ไม่ตอบกลับภายในเวลาที่กำหนด ลองอีกครั้งในอีกสักครู่"
+            "value": "%@ ไม่ตอบกลับภายในเวลาที่กำหนด ตรวจสอบ URL"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ zamanında yanıt vermedi. Biraz sonra yeniden deneyin."
+            "value": "%@ zamanında yanıt vermedi. URL’yi kontrol edin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ не відповів вчасно. Спробуйте ще раз за мить."
+            "value": "%@ не відповів вчасно. Перевірте URL."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ không phản hồi kịp. Hãy thử lại sau giây lát."
+            "value": "%@ không phản hồi kịp. Hãy kiểm tra URL."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 未及时响应。请稍后重试。"
+            "value": "%@ 未及时响应。请检查 URL。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 未及時回應。請稍後再試一次。"
+            "value": "%@ 未及時回應。請檢查 URL。"
           }
         }
       }
@@ -3297,138 +3297,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "錄音會傳送到位於 %@ 的伺服器。"
-          }
-        }
-      }
-    },
-    "settingsPage.dictationEngine.tryAgain": {
-      "comment": "Reads the engine's state again.",
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "إعادة المحاولة"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pokušaj ponovo"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prøv igen"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erneut versuchen"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try Again"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reintentar"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Réessayer"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Riprova"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "再試行"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ព្យាយាមម្តងទៀត"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "다시 시도"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prøv igjen"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spróbuj ponownie"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tentar Novamente"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Повторить"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ลองอีกครั้ง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Yeniden Dene"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Спробувати ще раз"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thử lại"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重试"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "再試一次"
           }
         }
       }
