@@ -95,8 +95,12 @@ if [[ -n "$promisor" ]]; then
       git -C "$root" config remote.upl-public.partialclonefilter "$filter"
       promisor=upl-public
     fi
-    git -C "$root" config "remote.$promisor.url" https://github.com/manaflow-ai/cmux.git
-    echo "UPL promisor $gone is gone: lazy fetches go to the public repository"
+    # The controller's git proxy when the worker names it (CMUX_CI_GIT_PROXY): GitHub from the office address stalled
+    # the looks of steps 89f83cfe and 61c58ce4 (2026-12-01); the proxy fetches with the controller's own token.
+    lazy=https://github.com/manaflow-ai/cmux.git
+    [[ -z "${CMUX_CI_GIT_PROXY:-}" ]] || lazy="${CMUX_CI_GIT_PROXY%/}/manaflow-ai/cmux.git"
+    git -C "$root" config "remote.$promisor.url" "$lazy"
+    echo "UPL promisor $gone is gone: lazy fetches go to $lazy"
   fi
 fi
 
