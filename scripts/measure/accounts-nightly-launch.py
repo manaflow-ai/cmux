@@ -187,7 +187,11 @@ def main():
                 if phase == "relaunch":
                     # Step 5: quit the app we launched and open it again on the same state root.
                     os.kill(owned_pid, signal.SIGTERM)
-                    launcher.wait(timeout=60)
+                    try:
+                        launcher.wait(timeout=60)
+                    except subprocess.TimeoutExpired:
+                        # owned_pid stays set, so the finally block below stops the app and its open -W helper.
+                        raise RuntimeError("NIGHTLY did not quit within 60 seconds of SIGTERM before the relaunch")
                     owned_pid = None
                     launcher, owned_pid = launch_app(app, values, env, cli_env)
                     if owned_pid is None:
@@ -204,8 +208,8 @@ def main():
         print(f"Accounts NIGHTLY probe failed: {reason}", flush=True)
     finally:
         cleanup_ok = True
+        owned_now = False
         if owned_pid:
-            owned_now = False
             try:
                 if cli_env and app:
                     check = subprocess.run([str(app / "Contents/Resources/bin/cmux"), "app", "identify", "--json"],
@@ -228,7 +232,16 @@ def main():
                 stopped = True
             except subprocess.TimeoutExpired:
                 cleanup_ok = False
-                launcher.terminate()  # Only our open -W helper; retain app files when app exit is unknown.
+                if owned_pid and owned_now:
+                    # The app this run launched (identity checked above) ignored SIGTERM: stop it outright.
+                    try:
+                        os.kill(owned_pid, signal.SIGKILL)
+                        launcher.wait(timeout=10)
+                        stopped = True
+                    except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
+                        pass
+                if not stopped:
+                    launcher.terminate()  # Only our open -W helper; retain app files when app exit is unknown.
         if mounted:
             try:
                 detached = subprocess.run(["hdiutil", "detach", str(work / "mount")], capture_output=True, timeout=30)
