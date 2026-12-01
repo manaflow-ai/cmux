@@ -2489,6 +2489,7 @@ dependencies = [
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
+ "cmux-build-space",
  "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
@@ -3770,7 +3771,6 @@ dependencies = [
  "cmux-vault-e2e",
  "cmux-view-rows",
  "cmux-vm",
- "cmux-vm-pool",
  "cmux-vnc",
  "cmux-web-pieces",
  "cmux-wg",
@@ -4112,7 +4112,6 @@ dependencies = [
  "cmux-vault-e2e",
  "cmux-view-rows",
  "cmux-vm",
- "cmux-vm-pool",
  "cmux-vnc",
  "cmux-web-pieces",
  "cmux-wg",
@@ -4370,19 +4369,6 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "cmux-vm-pool"
-version = "0.1.0"
-dependencies = [
- "cmux-egress",
- "futures-util",
- "reqwest",
- "rustls",
- "serde_json",
- "tokio",
- "url",
 ]
 
 [[package]]
