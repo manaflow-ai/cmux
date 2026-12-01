@@ -5,9 +5,11 @@ import Testing
 /// A sparse `ObservedMap`: reads of keys with no value make no slot (NIGHTLY a4a8e83: every tab's
 /// title read `SubagentTabTitles`, 152 ms of `_AccessList.addAccess` on the main thread), yet a
 /// reader of an absent key still hears it get a value, and a reader of a present key hears only it.
+/// Outside the `@MainActor` suite, so the observation's `@Sendable` onChange may set it.
+private final class Flag: @unchecked Sendable { var fired = false }
+
 @MainActor
 struct ObservedMapSparseTests {
-    final class Flag: @unchecked Sendable { var fired = false }
 
     private func observe(_ read: @escaping () -> Void) -> Flag {
         let flag = Flag()
