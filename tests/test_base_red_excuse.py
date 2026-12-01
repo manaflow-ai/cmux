@@ -315,6 +315,142 @@ class StaleTestedBaseIsWordingOnly(unittest.TestCase):
                 self.assertEqual(verdict, "refused")
                 self.assertIn(f"'{SWIFT}' is not red on feat-cmux-next run 20", said)
 
+RED_BEFORE_SHA = "e" * 40  # the base commit whose verdict, before the tested base, was red (run 30)
+FIX_SHA = "f" * 40  # the base commit after the tested base whose verdict is the first green one (run 32)
+TESTED_AT = "2026-11-29T02:40:01Z"
+
+
+class FixedAfterTestedBaseGitHub(StaleTestedBaseGitHub):
+    """Another repo's PR, 2026-11-29 (fixed_after_tested_base): the head's run merged it into STALE_TESTED_BASE
+    (committed 02:40:01). The base's newest verdict at or before it (run 30, at RED_BEFORE_SHA) failed with the head's
+    failure; the tested base's own run 31 was cancelled with no verdict; the first verdict after it (run 32, at
+    FIX_SHA, the commit that fixed it) passed, and so did the newest (run 20). RED: run 30's conclusion and log;
+    AFTER: run 32's job conclusion; FIX_STATUS: the compare of the tested base with FIX_SHA."""
+
+    def __init__(self, red="failure", red_log=None, after="success", fix_status="ahead", commit_time=TESTED_AT):
+        super().__init__()
+        self.commit_time, self.fix_status = commit_time, fix_status
+        self.base_runs[0]["created_at"] = "2026-11-29T05:00:00Z"
+        self.jobs[3] = {**failed_job(3, 30, RED_BEFORE_SHA), "conclusion": red}
+        self.jobs[4] = {**failed_job(4, 32, FIX_SHA), "conclusion": after}
+        for job in (3, 4):
+            if self.jobs[job]["conclusion"] == "success":
+                for step in self.jobs[job]["steps"]:
+                    step["conclusion"] = "success"
+        self.logs[3] = red_log or log(SWIFT, TEST_STEP, ISSUE, "##[error]1 red tests: writesTheRequest()")
+        self.logs[4] = log(SWIFT, TEST_STEP, "all tests passed")
+
+    @staticmethod
+    def run(run_id, sha, at, conclusion):
+        return {"id": run_id, "event": "push", "head_branch": "feat-cmux-next", "status": "completed",
+                "conclusion": conclusion, "head_sha": sha, "created_at": at}
+
+    def json(self, route, *, paginate=False):
+        if route == f"repos/{REPO}/commits/{STALE_TESTED_BASE}":
+            self.routes.append(route)
+            if self.commit_time is None:
+                raise RuntimeError("HTTP 502")
+            return {"sha": STALE_TESTED_BASE, "commit": {"committer": {"date": self.commit_time}}}
+        if f"/compare/{RED_BEFORE_SHA}...{STALE_TESTED_BASE}" in route:
+            self.routes.append(route)
+            return {"status": "ahead"}
+        if f"/compare/{STALE_TESTED_BASE}...{FIX_SHA}" in route:
+            self.routes.append(route)
+            return {"status": self.fix_status}
+        if "/check-suites/" in route:
+            # A cancelled run's suite holds no check run of the name (fixed_after_tested_base's REST hint).
+            self.routes.append(route)
+            assert "check_name=" in route, route
+            return {"total_count": 0, "check_runs": []}
+        if "/actions/workflows/7/runs?" in route and ("head_sha=" in route or "created=" in route):
+            self.routes.append(route)
+            assert "branch=feat-cmux-next" in route, route
+            cancelled = {**self.run(31, STALE_TESTED_BASE, "2026-11-29T02:40:05Z", "cancelled"),
+                         "check_suite_id": 3100}
+            if f"head_sha={STALE_TESTED_BASE}" in route:
+                return {"workflow_runs": [cancelled]}
+            if "head_sha=" in route:
+                return {"workflow_runs": []}
+            query = urllib.parse.unquote(route.split("created=", 1)[1].split("&", 1)[0])
+            if query.startswith("<="):
+                return {"workflow_runs": [self.run(30, RED_BEFORE_SHA, "2026-11-29T02:35:47Z", self.jobs[3]["conclusion"])]}
+            return {"workflow_runs": [copy.deepcopy(self.base_runs[0]),
+                                      self.run(32, FIX_SHA, "2026-11-29T02:43:21Z", self.jobs[4]["conclusion"]),
+                                      cancelled]}
+        return super().json(route, paginate=paginate)
+
+
+class FixedAfterTestedBase(unittest.TestCase):
+    """A head red on a stale tested base is excused when the base was red there with the same failure and the first
+    base verdict after it is green at a commit ahead of it, whose sha the receipt names; every other shape keeps the
+    stale-base refusal (merge the base and rerun)."""
+
+    def judged(self, gh):
+        try:
+            return "excused", excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        except excuse.Refused as refused:
+            return "refused", str(refused)
+
+    def test_a_red_the_base_had_at_its_tested_base_and_fixed_after_it_is_excused_naming_the_fix(self):
+        verdict, said = self.judged(FixedAfterTestedBaseGitHub())
+        self.assertEqual(verdict, "excused", said)
+        line = "\n".join(said)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it (fix in {STALE_TESTED_BASE}..{FIX_SHA}: "
+                      f"feat-cmux-next run 32 at {FIX_SHA} is the first verdict after the tested base, green; red at "
+                      "or before it in run 30", line)
+
+    def test_the_time_after_the_tested_base_is_read_forward_in_slices(self):
+        # The newest base verdict came 7 h later (the live case's reread): a window up to it would hold more runs than
+        # one page (the live base ran 187 in the hour after), and GitHub lists newest first, so the first verdict after
+        # the tested base would go unread.
+        gh = FixedAfterTestedBaseGitHub()
+        gh.base_runs[0]["created_at"] = "2026-11-29T09:40:00Z"
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "excused", said)
+        spans = [urllib.parse.unquote(route.split("created=", 1)[1].split("&", 1)[0])
+                 for route in gh.routes if "created=" in route and "<=" not in urllib.parse.unquote(route)]
+        # Ten-minute slices, oldest first, stopping at the slice that holds the first verdict (run 32, 02:43:21).
+        self.assertEqual(spans, [f"{TESTED_AT}..2026-11-29T02:50:01Z"])
+
+    def test_a_cancelled_run_whose_suite_holds_no_such_check_costs_no_job_list(self):
+        gh = FixedAfterTestedBaseGitHub()
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "excused", said)
+        self.assertIn(f"repos/{REPO}/check-suites/3100/check-runs?check_name={urllib.parse.quote(SWIFT, safe='')}"
+                      "&filter=all&per_page=100", gh.routes)
+        self.assertFalse(any("/actions/runs/31/jobs" in route for route in gh.routes))
+
+    def test_a_read_that_never_happened_is_the_timed_retry_not_the_stale_refusal(self):
+        gh = FixedAfterTestedBaseGitHub()
+        json = gh.json
+
+        def cut(route, *, paginate=False):
+            if route == f"repos/{REPO}/commits/{STALE_TESTED_BASE}":
+                raise excuse.JobBudgetCut(24, SWIFT)
+            return json(route, paginate=paginate)
+        gh.json = cut
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "refused")
+        self.assertIn(excuse.INCOMPLETE, said)
+        self.assertNotIn("tested a stale base", said)
+
+    def test_every_other_shape_keeps_the_stale_base_refusal(self):
+        cases = {
+            "base green at or before the tested base": dict(red="success"),
+            "the head's failure is not the base's": dict(red_log=log(SWIFT, TEST_STEP, OTHER,
+                                                                     "##[error]1 red tests: palette()")),
+            "first verdict after it red": dict(after="failure"),
+            "fix not ahead of the tested base": dict(fix_status="behind"),
+            "commit time unread": dict(commit_time=None),
+        }
+        for case, kwargs in cases.items():
+            with self.subTest(case=case):
+                verdict, said = self.judged(FixedAfterTestedBaseGitHub(**kwargs))
+                self.assertEqual(verdict, "refused")
+                self.assertIn(f"'{SWIFT}' tested a stale base", said)
+                self.assertIn("not fixed after its tested base", said)
+
+
 class TwoWorkflowGitHub(FakeGitHub):
     """FakeGitHub with a second workflow (8, its head run 11), GraphQL refused, and glaeda-gh's sweep guard on job-list
     reads: past GUARD distinct lists read live it refuses as glaeda-gh does. live_lists: the run ids read live."""
@@ -6971,8 +7107,12 @@ class NoVerdictCompileStatus(InheritedCompileRed):
                         self.judge_status()
 
     def test_the_marker_is_what_cmux_next_yml_posts(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")
-        self.assertGreaterEqual(workflow.count(f'"{excuse.COMPILE_STATUS_NO_VERDICT_MARKER} '), 5)
+        # cmux-next.yml moved its step bodies into scripts/ci/cmux-next-steps/ (its size budget), so the posts
+        # are read from the workflow and the step scripts it runs.
+        root = Path(__file__).resolve().parents[1]
+        texts = [(root / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")]
+        texts += [p.read_text(encoding="utf-8") for p in sorted((root / "scripts/ci/cmux-next-steps").glob("*.sh"))]
+        self.assertGreaterEqual(sum(t.count(f'"{excuse.COMPILE_STATUS_NO_VERDICT_MARKER} ') for t in texts), 5)
 
     def test_a_no_verdict_status_with_nothing_compiled_is_refused(self):
         for description in ("No compile result for this head in 40 minutes (last: running)",
@@ -9240,6 +9380,8 @@ class WsCheckGitHub:
 
     def __init__(self):
         self.statuses, self.runs, self.jobs, self.logs, self.routes = {}, {}, {}, {}, []
+        # fast-checks.yml's runs a workflow listing names (WsCheckMovedRun: a cancelled run's replacement).
+        self.listed: list[dict] = []
         self.base_commits = [self.TIP, self.OLDER, self.MERGE_BASE]
         # Paths each diff changes: the PR's (main...HEAD) and the base's from the merge-base to OLDER (a fix).
         self.pr_files, self.fix_files, self.fix_status = ["tools/guards.py"], ["tools/test_lane_place.py"], "ahead"
@@ -9286,6 +9428,9 @@ class WsCheckGitHub:
                 return [{"jobs": copy.deepcopy(self.jobs[run_id])}]
         if route == f"repos/{self.REPO}/commits?sha=main&per_page={excuse.WS_CHECK_COMMITS}":
             return [{"sha": sha} for sha in self.base_commits]
+        if route.startswith(f"repos/{self.HOST}/actions/workflows/fast-checks.yml/runs?"):
+            assert paginate, route
+            return [{"workflow_runs": copy.deepcopy(self.listed)}]
         if route.startswith(f"repos/{self.REPO}/commits/") and "/check-runs?" in route:
             sha = route.split("/commits/", 1)[1].split("/", 1)[0]
             return {"check_runs": copy.deepcopy(getattr(self, "check_runs", {}).get(sha, []))}
@@ -10132,6 +10277,140 @@ class WsCheckPerTest(unittest.TestCase):
                          [f"no red run or check named on {HEAD}: no failure to excuse"])
 
 
+class WsCheckMovedRun(unittest.TestCase):
+    """2026-11-18: ws-check run 44334431026 (manaflow-ai/cmuxterm-hq) sat queued with no runner on its label, so its
+    dispatcher (the lane-gh broker's ci_reroute, or cmux-ci test's reroute, hq scripts/lib/testbox_test.py finish_move)
+    dispatched the same snapshot again on another label, the build fleet's, and cancelled it. The `ws-check` status
+    still linked the cancelled run, read as "cancelled: no result to read", so no red judged there could ever be
+    excused as a base red. The replacement carries the cancelled run's run-name (`Fast checks SNAPSHOT job ID`), and
+    its verdict is read instead; a cancelled run with no replacement still has no result."""
+    DEPLOY = WsCheckPerTest.DEPLOY
+    TITLE = f"Fast checks {'5' * 40} job {'6' * 32}"
+    CREATED, CANCELLED = "2026-11-18T15:00:00Z", "2026-11-18T15:04:00Z"
+
+    @staticmethod
+    def red(*tests):
+        printed = []
+        for test in tests:
+            printed += ["=" * 70, f"ERROR: {test} (__main__.FastForward.{test})", "-" * 70,
+                        "Traceback (most recent call last):", "subprocess.CalledProcessError: exit status 128."]
+        return {WsCheckPerTest.DEPLOY: printed + ["-" * 70, "Ran 77 tests in 41.360s", "",
+                                                  f"FAILED (errors={len(tests)})"]}
+
+    def setUp(self):
+        self.gh = WsCheckGitHub()
+        self.gh.verdict(HEAD, 1, self.red("test_a"))
+        self.gh.verdict(self.gh.TIP, 2, self.red("test_a"))
+
+    def record(self, run, title=None, **fields):
+        return {"id": run, "display_title": self.TITLE if title is None else title, "head_sha": "f" * 40,
+                "event": "workflow_dispatch", "path": ".github/workflows/fast-checks.yml", "workflow_id": 77, **fields}
+
+    def move(self, sha, old, new, red, *, status="completed", created="2026-11-18T15:03:30Z", title=None):
+        """SHA's ws-check status links run OLD, cancelled once its snapshot was dispatched again as run NEW on another
+        label; NEW holds the verdict, RED ({step: printed lines})."""
+        self.gh.verdict(sha, new, red)
+        self.gh.statuses[sha][0]["target_url"] = f"https://github.com/{self.gh.HOST}/actions/runs/{old}"
+        self.gh.runs[old] = self.record(old, status="completed", conclusion="cancelled", created_at=self.CREATED,
+                                        updated_at=self.CANCELLED)
+        self.gh.jobs[old] = [{"id": old * 10, "run_id": old, "name": "checks", "status": "completed",
+                              "conclusion": "cancelled", "run_attempt": 1}]
+        done = status == "completed"
+        self.gh.runs[new] = self.record(new, title, status=status, conclusion=("failure" if red else "success")
+                                        if done else None, created_at=created, updated_at="2026-11-18T15:30:00Z")
+        if not done:
+            for job in self.gh.jobs[new]:
+                job.update(status=status, conclusion=None)
+        self.gh.listed = [run for run in self.gh.listed if run["id"] not in (old, new)] + [
+            copy.deepcopy(self.gh.runs[old]), copy.deepcopy(self.gh.runs[new])]
+
+    def judge(self):
+        return excuse.judge(self.gh.REPO, "main", HEAD, [], self.gh)
+
+    def test_a_head_red_in_its_moved_run_is_judged_there(self):
+        self.move(HEAD, 11, 13, self.red("test_a"))
+        audit = self.judge()
+        self.assertIn(f"excused 'ws-check': every failure on {HEAD[:12]} is red on main too", audit[0])
+        # The replacement is looked for only among fast-checks runs made while the cancelled run stood.
+        listing = [route for route in self.gh.routes if "/actions/workflows/" in route]
+        self.assertEqual(listing, [f"repos/{self.gh.HOST}/actions/workflows/fast-checks.yml/runs?"
+                                   "event=workflow_dispatch&created=2026-11-18T15:00:00Z..2026-11-18T15:19:00Z"
+                                   "&per_page=100"])
+        # Its own red is still its own: a test main does not fail is refused, read from the replacement.
+        self.move(HEAD, 11, 13, self.red("test_a", "test_b"))
+        with self.assertRaisesRegex(excuse.Refused, r"1 failure\(s\) not on main: .*test_b"):
+            self.judge()
+
+    def test_a_base_verdict_in_a_moved_run_is_compared(self):
+        self.move(self.gh.TIP, 21, 23, self.red("test_a"))
+        audit = self.judge()
+        self.assertIn(f"excused 'ws-check' test '{self.DEPLOY} :: test_a (__main__.FastForward.test_a)': red on main "
+                      f"{self.gh.TIP[:12]} too (https://github.com/{self.gh.HOST}/actions/runs/23, moved from run 21)",
+                      audit)
+
+    def test_a_cancelled_run_with_no_replacement_has_no_result(self):
+        self.move(HEAD, 11, 13, self.red("test_a"))
+        self.gh.listed = [run for run in self.gh.listed if run["id"] == 11]
+        with self.assertRaisesRegex(excuse.Refused, r"'ws-check' has no result on .*run 11 is completed/cancelled.*"
+                                                    r"no run took its run-name"):
+            self.judge()
+
+    def test_a_replacement_still_running_has_no_result_yet(self):
+        self.move(HEAD, 11, 13, self.red("test_a"), status="in_progress")
+        with self.assertRaisesRegex(excuse.Refused, r"'ws-check' has no result on .*run 11 moved to run 13.*"
+                                                    r"in_progress"):
+            self.judge()
+
+    def test_a_replacement_cancelled_again_is_followed_to_the_next(self):
+        # Moved twice: the first replacement was stuck too and cancelled for a third run, which holds the verdict.
+        self.move(HEAD, 11, 13, self.red("test_a"))
+        self.gh.listed.insert(1, self.record(12, status="completed", conclusion="cancelled",
+                                             created_at="2026-11-18T15:01:00Z", updated_at="2026-11-18T15:03:40Z"))
+        self.assertIn("every failure", self.judge()[0])
+
+    def test_two_replacements_with_verdicts_are_refused(self):
+        self.move(HEAD, 11, 13, self.red("test_a"))
+        self.gh.listed.append(self.record(14, status="completed", conclusion="success",
+                                          created_at="2026-11-18T15:03:50Z", updated_at="2026-11-18T15:20:00Z"))
+        with self.assertRaisesRegex(excuse.Refused, r"run 11 .*2 runs .*13, 14"):
+            self.judge()
+        # A verdict beside a run still going is as unknown: either may be the one the status meant.
+        self.gh.listed[-1].update(status="in_progress", conclusion=None)
+        with self.assertRaisesRegex(excuse.Refused, r"run 11 .*2 runs .*13, 14"):
+            self.judge()
+
+    def test_a_snapshot_run_is_held_to_its_receipt_naming_the_replacement(self):
+        # Run 44334431026 was a cmux-ci snapshot run: its WS_CHECK_RESULT names the snapshot, not the commit, so the
+        # replacement's own FAST_CHECKS_RECEIPT must name the snapshot and the replacement, and its run-name the
+        # snapshot (the base commit's verdict here, read as before: no tested-tree check).
+        snapshot = "5" * 40
+        for receipt_run, excused in ((23, True), (21, False)):
+            with self.subTest(receipt_run=receipt_run):
+                self.move(self.gh.TIP, 21, 23, self.red("test_a"))
+                log = self.gh.logs[231].replace(f'"head": "{self.gh.TIP}"', f'"head": "{snapshot}"')
+                receipt = json.dumps({"source_sha": snapshot, "run_id": receipt_run, "source_tree": "7" * 40})
+                self.gh.logs[231] = f"{log}\n2026-11-05T04:39:28.0000000Z FAST_CHECKS_RECEIPT={receipt}"
+                if excused:
+                    self.assertIn("every failure", self.judge()[0])
+                else:
+                    with self.assertRaisesRegex(excuse.Refused, r"WS_CHECK_RESULT of run 23 is from another checkout"):
+                        self.judge()
+
+    def test_only_a_later_run_of_its_own_run_name_is_its_replacement(self):
+        for kwargs in ({"title": f"Fast checks {'5' * 40} job {'7' * 32}"}, {"created": "2026-11-18T14:59:00Z"}):
+            with self.subTest(**kwargs):
+                self.move(HEAD, 11, 13, self.red("test_a"), **kwargs)
+                with self.assertRaisesRegex(excuse.Refused, r"has no result on .*no run took its run-name"):
+                    self.judge()
+        # A cancelled run with no cmux-ci run-name (fleet-reconciler's, one run for many heads) is never followed.
+        self.move(HEAD, 11, 13, self.red("test_a"), title="fleet-reconciler ws-check")
+        self.gh.runs[11]["display_title"] = "fleet-reconciler ws-check"
+        self.gh.routes.clear()
+        with self.assertRaisesRegex(excuse.Refused, r"has no result on .*cancelled: no result to read"):
+            self.judge()
+        self.assertFalse([route for route in self.gh.routes if "/actions/workflows/" in route])
+
+
 class WsCheckFleetRun(unittest.TestCase):
     """2026-11-18: leo-workspace#5962 at 60199fb5. The lane-gh broker moved its ws-check to the build fleet's Linux
     pool (hq#12237): Actions run 44400654026's one job, 135142434118, was cancelled before any runner took it (runner_id
@@ -10894,6 +11173,81 @@ subprocess.run(["git", "--git-dir", where, "fetch", "-q", os.environ["FAKE_LANE_
         excuse.ws_check_tested_tree(self.REPO, "main", self.late,
                                     {"run": "7", "tree": self.squashed(self.late, self.tip)}, self.tip, github)
         self.assertEqual(self.fetched(), [self.lane_gh_fetch()])
+
+
+class SetupFailsAsRefused(unittest.TestCase):
+    """dep-fleet-6 on cmux#41386 (F1 follow-up): a cache, mirror, temp dir or git setup that fails is a Refused (or,
+    for a cache that only saves reads, no cache), never a traceback out of the classifier. Each setup call runs inside
+    the block that guards it. An unwritable place is a path under a regular file, which refuses root as well (chmod
+    does not), and, when not root, also a directory with no write permission."""
+    REPO = "teamleaderleo/leo-workspace"
+    HEAD_SHA, TIP_SHA = "a" * 40, "c" * 40
+
+    def setUp(self):
+        top = tempfile.TemporaryDirectory(prefix="bre-setup-")
+        self.addCleanup(top.cleanup)
+        self.top = Path(top.name)
+        blocker = self.top / "a-file"
+        blocker.write_text("not a directory\n")
+        self.unwritable = [blocker / "cache"]
+        if os.geteuid() != 0:
+            locked = self.top / "locked"
+            locked.mkdir()
+            locked.chmod(0o500)
+            self.addCleanup(locked.chmod, 0o700)
+            self.unwritable.append(locked / "cache")
+
+    def no_home(self):
+        """Path.home() as on a host with no HOME and no passwd entry: RuntimeError."""
+        def home():
+            raise RuntimeError("Could not determine home directory.")
+        env = {k: v for k, v in os.environ.items() if k not in ("XDG_CACHE_HOME", "GH_MIRROR_ROOT",
+                                                                 excuse.SOURCE_CACHE_ENV, excuse.JOBS_CACHE_ENV)}
+        return (unittest.mock.patch.object(Path, "home", staticmethod(home)),
+                unittest.mock.patch.dict(os.environ, env, clear=True))
+
+    def test_an_unwritable_cache_path_refuses_the_squash_tree_check(self):
+        for where in self.unwritable:
+            with self.subTest(where=str(where)), unittest.mock.patch.dict(os.environ, {
+                    excuse.SOURCE_CACHE_ENV: str(where), "GH_MIRROR_ROOT": str(self.top / "no-mirrors")}):
+                with self.assertRaisesRegex(excuse.Refused, "no git repository for teamleaderleo/leo-workspace"):
+                    excuse.ws_check_squash_tree(self.REPO, self.HEAD_SHA, self.TIP_SHA)
+                with self.assertRaisesRegex(excuse.Refused, "no git repository"):
+                    excuse.ws_check_tested_tree(self.REPO, "main", self.HEAD_SHA, {"run": "7", "tree": "5" * 40},
+                                                self.TIP_SHA)
+                self.assertIsNone(excuse.git_cache(self.REPO))
+                self.assertIsNone(excuse.git_commit(self.REPO, "main"))
+                self.assertIsNone(excuse.git_text(self.REPO, "main", "README.md"))
+
+    def test_no_home_for_the_cache_or_the_mirror_refuses_and_never_raises(self):
+        home, env = self.no_home()
+        with home, env:
+            self.assertIsNone(excuse.ws_check_mirror(self.REPO))
+            self.assertIsNone(excuse.git_cache(self.REPO))
+            self.assertIsNone(excuse.git_commit(self.REPO, "main"))
+            with self.assertRaisesRegex(excuse.Refused, "no git repository"):
+                excuse.ws_check_squash_tree(self.REPO, self.HEAD_SHA, self.TIP_SHA)
+
+    def test_no_home_for_the_jobs_cache_reads_the_jobs_uncached(self):
+        page = {"jobs": [{"id": 1, "name": "a", "run_id": 77, "run_attempt": 1}]}
+        run = {"id": 77, "status": "completed", "run_attempt": 1, "updated_at": "2026-11-08T11:00:00Z"}
+
+        class Reader:
+            def json(self, route, paginate=False):
+                return [page]
+        home, env = self.no_home()
+        with home, env:
+            self.assertEqual(excuse.base_run_jobs("manaflow-ai/cmux", run, Reader())[0]["id"], 1)
+
+    def test_an_artifact_download_with_no_temp_dir_is_refused(self):
+        with unittest.mock.patch.object(tempfile, "tempdir", str(self.unwritable[0])), \
+                self.assertRaisesRegex(excuse.Refused, "artifact 7 could not be downloaded: .*Error"):
+            excuse.GitHub().artifact_file_whole("manaflow-ai/cmux", 7, "health.json")
+
+    def test_an_artifact_download_with_no_gh_is_refused(self):
+        with unittest.mock.patch.dict(os.environ, {"PATH": str(self.top / "no-bin")}), \
+                self.assertRaisesRegex(excuse.Refused, "artifact 7 could not be downloaded: FileNotFoundError"):
+            excuse.GitHub().artifact_file_whole("manaflow-ai/cmux", 7, "health.json")
 
 
 class WsCheckFixedOnBase(unittest.TestCase):
@@ -14664,7 +15018,7 @@ VIEW_COMPARATORS = frozenset({
     "ratchet_unmatched", "package_tests", "guard_tests", "fixed_on_base", "guard_group", "guard_group_truncated", "quarantined_only",
     "journey",
     "ffi_pin_step_a", "validate_guard_routes", "judge", "view_text", "fixed_on_base_by_step", "step_evidence",
-    "owned_unnamed", "cited_red", "compile_errors_verdict", "setup_errors"})
+    "owned_unnamed", "cited_red", "compile_errors_verdict", "setup_errors", "fixed_after_tested_base"})
 # The only readers of step_owners: failed_view (every comparator's) and failed_steps_log (what a comment shows, never
 # compared).
 STEP_OWNERS_READERS = frozenset({"failed_view", "failed_steps_log"})
@@ -18808,6 +19162,132 @@ class WsCheckStepIsLinear(unittest.TestCase):
                         "linear is about 4x and quadratic 16x")
 
 
+# How far an input grows in AdversarialInputsScale, and the most each step may cost over the smaller input: linear is
+# FACTOR, quadratic FACTOR squared (100 and 10,000), so the bound is three times linear, never seconds.
+ADVERSARIAL_FACTORS = (10, 100)
+ADVERSARIAL_SLACK = 3
+
+
+def growth_failure(build, n, factor, label, attempts=3, ceiling=SCALING_CEILING):
+    """None when BUILD's call at FACTOR*N costs under ADVERSARIAL_SLACK*FACTOR times its cost at N in one of ATTEMPTS
+    measurements, else why not: scaling_ratio's protocol (CPU seconds, MIN_SECONDS samples, the two sizes in turn,
+    best of three) at FACTOR rather than 4, and its hang guard."""
+    import gc
+    import math
+    import signal
+    import time
+
+    def expire(signum, frame):
+        raise ScalingHang()
+
+    def sample(run, loops):
+        enabled = gc.isenabled()
+        gc.disable()
+        try:
+            began = time.process_time()
+            for _ in range(loops):
+                run()
+            return (time.process_time() - began) / loops
+        finally:
+            if enabled:
+                gc.enable()
+    tries = []
+    old = signal.signal(signal.SIGALRM, expire)
+    signal.setitimer(signal.ITIMER_REAL, ceiling)
+    try:
+        small, large = build(n), build(factor * n)
+        loops = max(1, math.ceil(0.005 / max(sample(small, 1), 1e-9)))
+        for _ in range(attempts):
+            best_small = best_large = math.inf
+            for _ in range(3):
+                best_small = min(best_small, sample(small, loops))
+                best_large = min(best_large, sample(large, loops))
+            ratio = best_large / max(best_small, 1e-9)
+            if ratio < ADVERSARIAL_SLACK * factor:
+                return None
+            tries.append(f"{ratio:,.0f}x ({best_small:.4f} CPU s at {n:,}, {best_large:.4f} at {factor * n:,})")
+    except ScalingHang:
+        tries.append(f"still running after {ceiling} s (a hang guard, not a timing bound)")
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
+    return (f"{label}: {factor}x the input took {', then '.join(tries)}; linear is about {factor}x and quadratic "
+            f"{factor * factor:,}x, the bound is {ADVERSARIAL_SLACK * factor}x")
+
+
+def _forged_error_log(letters):
+    """A job whose failing step prints one error line holding a forged keep-list marker of LETTERS letters."""
+    job = {"name": "job", "steps": framed_steps([("Tests", "failure", 20, 40)])}
+    log = framed_log([("Tests", 20, "##[group]Run tests"),
+                      ("Tests", 21, f"##[error]\0{'z' * letters}\0 Sources/A1.swift:3 failed"), ("Tests", 39, EXIT)])
+    return job, log
+
+
+def _same_second_headers(n):
+    """A job whose failing step prints N `##[group]Run` headers in one second (step_owners' hardest placement)."""
+    job = {"name": "job", "steps": framed_steps([("Build", "success", 3, 5), ("Tests", "failure", 20, 40)])}
+    rows = [("Build", 3, "##[group]Run make"), ("Tests", 20, "##[group]Run tests")]
+    rows += [("Tests", 21, f"##[group]Run case {i}") for i in range(n)]
+    return job, framed_log([*rows, ("Tests", 39, EXIT)])
+
+
+# The excuse's public parser entry points, each on the input shape an attacker controls that makes it work hardest,
+# as BUILD(N) for growth_failure: (N, BUILD). A PR's log is attacker-shaped text read all the way through, so each
+# must cost linear in it. test_reds.plain joins once cmux#41382 (where it comes in) is on this base.
+ADVERSARIAL = {
+    "base_red_excuse.normalise_error, one forged marker (\\0 z...z \\0)": (
+        1_600, lambda n: (lambda text=f"\0{'z' * n}\0 Sources/A1.swift:3 failed": excuse.normalise_error(text))),
+    "base_red_excuse.normalise_error, many forged markers": (
+        200, lambda n: (lambda text="\0zzzz\0 " * n + "Sources/A1.swift": excuse.normalise_error(text))),
+    "base_red_excuse.normalise_error, a forged marker among many paths": (
+        200, lambda n: (lambda text=" ".join(f"S/A{i}.swift" for i in range(n)) + f" \0{'z' * n}\0":
+                        excuse.normalise_error(text))),
+    "base_red_excuse.unplaced_signature, a forged marker in an error line": (
+        1_600, lambda n: (lambda case=_forged_error_log(n): excuse.unplaced_signature(*case))),
+    "base_red_excuse.step_owners, same-second step headers": (
+        40, lambda n: (lambda case=_same_second_headers(n): excuse.step_owners(*case, **UNKNOWN))),
+    "base_red_excuse.failed_steps_log, same-second step headers": (
+        40, lambda n: (lambda case=_same_second_headers(n): excuse.failed_steps_log(*case, **UNKNOWN))),
+    "test_reds.log_lines, CSI introducers": (
+        2_000, lambda n: (lambda text="\x1b[" * n + "\x1b[1;" * n: excuse.test_reds.log_lines(text))),
+}
+
+
+class AdversarialInputsScale(unittest.TestCase):
+    """#41220's follow-up (dep-fleet-6): "F1 follow-up (base_red_excuse.py:1082): a forged marker (a NUL, many 'z',
+    then a NUL) makes _marker_index decode an ever-growing integer, which is quadratic: 160k letters take 5 s of CPU.
+    ... Reject any marker longer than the largest real keep-list index before decoding it, and add that input to the
+    scaling tests. The meta-problem and its detector: the excuse classifier reads attacker-shaped log text all the way
+    through. Add one scaling test that feeds every public parser entry point (plain, unplaced_signature, the step
+    mapper, the marker decoders) 10x and 100x adversarial inputs, and fails when the time grows faster than
+    linearly." PrLogReadersScale times every reader at 4x on one hostile log; this times each entry point on the
+    shape that makes it work hardest, at 10x and 100x (ADVERSARIAL)."""
+
+    def test_every_entry_point_costs_linear_in_adversarial_input(self):
+        for label, (n, build) in ADVERSARIAL.items():
+            for factor in ADVERSARIAL_FACTORS:
+                failure = growth_failure(build, n, factor, label)
+                with self.subTest(entry=label, factor=factor):
+                    if failure:
+                        self.fail(failure)
+                if failure:
+                    break  # 100x of what 10x already showed super-linear only costs time
+
+
+class ForgedMarkersAreNeverDecoded(unittest.TestCase):
+    """The marker half of the follow-up above: a marker longer than the keep list's largest index is the log's own
+    text, left as it is and never decoded."""
+
+    def test_a_forged_marker_longer_than_any_kept_index_is_left_as_text(self):
+        forged = f"\0{'z' * 40}\0"
+        said = excuse.normalise_error(f"Sources/A1.swift:3 {forged} failed")
+        self.assertEqual(said, f"Sources/A1.swift:# {forged} failed")
+
+    def test_a_real_marker_still_restores_its_id(self):
+        paths = " ".join(f"S/A{i}.swift" for i in range(30))  # 30 kept: two-letter markers
+        self.assertEqual(excuse.normalise_error(paths + " at 12"), paths + " at #")
+
+
 # The characters an opener (regex_openers) tries for a character class, in order: the first the class takes.
 OPENER_CANDIDATES = "xa0 _-./:<>\"'=#@!,;()[]{}|*+?$^%&~`\\Z9A"
 
@@ -19345,9 +19825,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-scale-fixture.yml",
             # iPhone DEV built ahead (#51721): an advisory fleet build per PR head; never a required check.
             "cmux-next-ios-try-ahead.yml",
-            # The Cloud VM image canary (#65993): bakes and boots the PR's image payload on a throwaway image; a red
-            # reads that payload.
-            "cloud-vm-image-canary.yml",
+            # PagedList stress (cmux#45778): an iOS simulator run over product code, never a guard.
+            "cmux-next-ios-pagedlist-stress.yml",
             # cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
             # ios-flows proof record; cmux/ios-fast (pr-router.yml) is the gate, this job never is.
             "cmux-next-ios-verify-auto.yml",
@@ -19380,9 +19859,11 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
             "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml", "cloud-chief-start.yml",
             "cloud-chief-turn-proof.yml", "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
-            "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml", "migrate-journey-pr.yml",
-            "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
+            "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml",
+            "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
             "vm-hassle.yml", "zero-to-going.yml",
+            # RFD 0087 §9.3 two-owner forum run on staging (#69483), path-gated on its own script.
+            "forum-two-owner-run.yml",
             # RFD 0166's cas/1 replay: cmux-cas's tests and the web bundle replay (reports, does not gate).
             "cas-replay.yml",
             # Its W1 row (RFD 0166): the web OTA bundles replayed through cas/1, path-gated on cmux-cas (reports).
@@ -19414,7 +19895,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Closes the issues a feat-cmux-next merge fixes ("Fixes #N" closes only on main).
             "cmux-next-closes-issues.yml",
             # Cancels a pull request's runs on its older heads (scripts/ci/cancel_superseded_pr_runs.py).
-            "ci-pr-superseded-cancel.yml"),
+            "ci-pr-superseded-cancel.yml",
+            # Runs on a feat-cmux-next merge (closed), reads the merged head's compile jobs over the API and
+            # comments; it checks out only its own script (scripts/ci/merged_before_compile.py), never base's tree.
+            "cmux-next-merged-before-compile.yml"),
         "guard checks of their own whose reds are judged as any job's: no guard test declares its reads yet": (
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",

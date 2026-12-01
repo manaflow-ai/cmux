@@ -67,14 +67,8 @@ step() {
   return "$status"
 }
 
-if command -v timeout >/dev/null 2>&1; then
-  timeout_cmd=(timeout --kill-after=30)
-elif command -v gtimeout >/dev/null 2>&1; then
-  timeout_cmd=(gtimeout --kill-after=30)
-else
-  # No timeout(1) on this Mac: perl's alarm gives the same bound (exit 142 past it).
-  timeout_cmd=(perl -e 'alarm shift; exec @ARGV or die "exec: $!"')
-fi
+# scripts/ci/timeout.sh: GNU timeout, gtimeout or a perl watchdog, so a Mac runner bounds the step the same way.
+timeout_cmd=(bash "$root/scripts/ci/timeout.sh" --kill-after=30)
 
 pkg=Packages/macOS/CmuxNext
 
@@ -135,7 +129,15 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
   fi
 fi
 
-pkill -u "$(id -u)" -f "$ACPMUX_HOME" 2>/dev/null || true
+# The tests' daemon records its PID in its home (acpmux daemon.rs writes daemon.pid): end it and its
+# children by that PID, not by a name match that could reach another job's daemon.
+if [[ -s "$ACPMUX_HOME/daemon.pid" ]]; then
+  acpmux_pid="$(tr -dc '0-9' < "$ACPMUX_HOME/daemon.pid")"
+  if [[ -n "$acpmux_pid" ]]; then
+    pkill -P "$acpmux_pid" 2>/dev/null || true
+    kill "$acpmux_pid" 2>/dev/null || true
+  fi
+fi
 rm -rf "$ACPMUX_HOME"
 echo "cmux-next swift test (fleet step):"
 printf -- '- %s\n' "${results[@]}"

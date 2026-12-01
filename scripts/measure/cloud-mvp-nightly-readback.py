@@ -95,6 +95,8 @@ def prepare(app: Path, config: Path, out: Path) -> int:
         print(f"CMR FAIL rig: sign-in: {stop.code}")
         return 3
     (out / "token-store-path").write_text(store + "\n")
+    # The plan read names the app's team the way the app does (team_header), which needs the Stack project.
+    (out / "stack-project").write_text(str(session["project"]) + "\n")
     print(f"CMR sign-in: the step's agent session in the copy's own token store ({session['email'].split('@')[-1]} account)")
     return 0
 
@@ -385,6 +387,27 @@ def keychain_locked(gate: dict) -> str:
     return ""
 
 
+PLAN_LINE = re.compile(r"plan: (\S+) state=(\S+) pays=")
+
+
+def plan_answer(pid: int | None, log: str | None = None) -> dict | None:
+    """The app's last cloud.plan.get answer, from its own `app.cloud` log (CloudService.planRead): `plan: ID state=S
+    pays=B`, or `plan read failed: WHY`. None when the build logs no state (one before it) or no read landed."""
+    if log is None:
+        if not pid:
+            return None
+        log = _run(["log", "show", "--last", "15m", "--style", "compact", "--info", "--predicate",
+                    f'processID == {int(pid)} AND subsystem == "com.cmuxterm.app.next" AND category == "app.cloud"'],
+                   timeout=90)
+    plan = None
+    for line in log.splitlines():
+        if m := PLAN_LINE.search(line):
+            plan = {"state": m.group(2), "id": None if m.group(1) == "unreadable" else m.group(1), "read_error": None}
+        elif "plan read failed: " in line:
+            plan = {"state": "unknown", "id": None, "read_error": line.split("plan read failed: ", 1)[1][:200]}
+    return plan
+
+
 def cloud_gate(sock: str) -> dict:
     """What the copy's Cloud account read when AutoCloud stayed off: signed in, machine list loaded, its error.
 
@@ -395,7 +418,11 @@ def cloud_gate(sock: str) -> dict:
     gate = {"auth": {k: auth.get(k) for k in ("signed_in", "restoring", "email", "team_id", "backend",
                                                "cloud_environment", "cloud_unavailable", "error")},
             "machines": {"loaded": machines.get("loaded"), "count": len(machines.get("machines") or []),
-                         "last_error": machines.get("last_error"), "error": machines.get("error")}}
+                         "last_error": machines.get("last_error"), "error": machines.get("error"),
+                         # the app's own cloud.plan.get answer (its route, its team), not this script's imitation of it
+                         "plan_id": machines.get("plan_id"), "plan_read_error": machines.get("plan_read_error")}}
+    plan = plan_answer(COPY.get("pid"))
+    gate["plan"] = plan
     if auth.get("error"):
         cause = f"auth.status did not answer ({auth['error']})"
     elif not auth.get("signed_in"):
@@ -407,9 +434,24 @@ def cloud_gate(sock: str) -> dict:
     elif not machines.get("loaded") or machines.get("last_error"):
         cause = ("the Cloud machine list never loaded, so the page never read the plan"
                  + (f" (last error: {machines['last_error']})" if machines.get("last_error") else ""))
-    else:
+    elif machines.get("plan_read_error"):
+        cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, but the app's "
+                 f"own cloud.plan.get failed: {machines['plan_read_error']}")
+    elif plan is None:
         cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, so "
-                 "cloud.plan.get answered a plan that is not active for this team")
+                 f"cloud.plan.get answered a plan that is not active for this team (the app holds plan_id {machines.get('plan_id')}; "
+                 "this build logs no cloud.plan.get state, so a plan that is not active is assumed, not read)")
+    elif plan.get("state") == "none":
+        cause = (f"cloud.plan.get answered plan_state none (plan {plan.get('id')}) for team {auth.get('team_id')}: the "
+                 "readback account's team holds no Cloud plan (a shared team's plan is its own record's, not the "
+                 "account's), so AutoCloud stays off as designed")
+        gate["rig"] = True
+    elif plan.get("state") == "active":
+        cause = (f"cloud.plan.get answered plan_state active (plan {plan.get('id')}) for team {auth.get('team_id')}, "
+                 "yet the control is missing")
+    else:
+        cause = (f"cloud.plan.get answered plan_state {plan.get('state')} (plan {plan.get('id')}, read error "
+                 f"{plan.get('read_error')}) for team {auth.get('team_id')}: not active, so AutoCloud stays off")
     if "Mac app connected" in str(machines.get("last_error") or ""):
         gate["app_trust"] = app_trust(COPY.get("app"), COPY.get("pid"))
         cause += f"; app trust: {trust_text(gate['app_trust'])}"
@@ -418,7 +460,21 @@ def cloud_gate(sock: str) -> dict:
     return gate
 
 
-def server_plan(sock: str, store: Path | None) -> dict:
+STACK_TEAM_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def team_header(project: str | None, team: str) -> str:
+    """The x-cmux-team the app sends for its active team (cmux-cloud-config identity.rs team_header): a backend
+    `team_` id as is, a Stack team UUID as its backend id, `team_` + sha256("stack-team:<project>:<uuid>")[:20]
+    (backend domains/user.ts stackTeamIdFor). Run 46256755950 sent auth.status's raw Stack UUID and read the
+    server's "x-cmux-team must name a team id" 403 as the page's refusal, which the app never sends."""
+    import hashlib
+    if project and STACK_TEAM_UUID.fullmatch(team):
+        return "team_" + hashlib.sha256(f"stack-team:{project}:{team.lower()}".encode()).hexdigest()[:20]
+    return team
+
+
+def server_plan(sock: str, store: Path | None, project: str | None = None) -> dict:
     """The Cloud plan the server answers this copy's account, read-only: `POST {backend}/v1/read cloud.plan.get` with the
     access token the copy traded into its own token store (the op the page and CloudService.readPlan ask). The Runs On
     control mounts only on `plan_state` `active` (AgentPaneCloudPlan.swift, autoCloud.ts), so a run that misses it names
@@ -438,7 +494,7 @@ def server_plan(sock: str, store: Path | None) -> dict:
         for team in teams:
             headers = {"authorization": f"Bearer {token}", "content-type": "application/json"}
             if team:
-                headers["x-cmux-team"] = team
+                headers["x-cmux-team"] = team_header(project, team)
             request = urllib.request.Request(f"{backend}/v1/read", data=json.dumps({"op": "cloud.plan.get", "params": {}}).encode(),
                                              headers=headers, method="POST")
             try:
@@ -448,6 +504,9 @@ def server_plan(sock: str, store: Path | None) -> dict:
             except urllib.error.HTTPError as error:
                 plan["http"] = error.code
                 plan["error"] = error.read(300).decode("utf-8", "replace")
+                if team:  # the app asks with its team (x-cmux-team); a refusal there is the one the page meets
+                    plan["team_refused"] = {"team": team, "header": team_header(project, team), "http": error.code,
+                                            "error": plan["error"]}
                 continue
             value = body.get("value") if isinstance(body, dict) and "value" in body else body
             value = value if isinstance(value, dict) else {}
@@ -462,7 +521,11 @@ def server_plan(sock: str, store: Path | None) -> dict:
 
 def plan_text(plan: dict) -> str:
     if plan.get("plan_state") is not None or plan.get("plan_id") is not None:
-        return f"{plan.get('plan_state')} (plan_id {plan.get('plan_id')}, max_size {plan.get('max_size')})"
+        text = f"{plan.get('plan_state')} (plan_id {plan.get('plan_id')}, max_size {plan.get('max_size')})"
+        refused = plan.get("team_refused")
+        if refused and plan.get("team") is None:  # active only without the team the app sends
+            text += f" without a team; with team {refused['team']} the server answered HTTP {refused['http']}: {refused['error'][:200]}"
+        return text
     return f"unread ({plan.get('error') or 'no plan_state in the reply'})"
 
 
@@ -549,6 +612,11 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
         if locked:
             raise RigFailure(f"{name}: no Runs On control: {locked}; {gate['cause']}")
         plan = PLAN.get("read") or {}
+        # No active plan for the account's team, from the server (server_plan) or the app's own read (cloud_gate):
+        # AutoCloud stays off by design, so the rig's account is at fault, not the product.
+        if gate.get("rig") or plan.get("plan_state") == "none":
+            raise RigFailure(f"{name}: no Runs On control: the server reads the account's Cloud plan as "
+                             f"{plan_text(plan)}; {gate['cause']}")
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
                              f"autoCloud on); the server reads the account's Cloud plan as {plan_text(plan)}; "
                              f"{gate['cause']}; {read_note()}")
@@ -713,7 +781,9 @@ def run(args) -> int:
             raise ProductFailure("settings: the keys did not read back on")
 
         # The plan before the auto check: every "no Runs On" then says whether the account or the app is at fault.
-        plan = server_plan(sock, None if UNSIGNED else Path((out / "token-store-path").read_text().strip()))
+        project_file = out / "stack-project"
+        project = project_file.read_text().strip() if project_file.is_file() else None
+        plan = server_plan(sock, None if UNSIGNED else Path((out / "token-store-path").read_text().strip()), project)
         PLAN["read"] = plan
         receipt["cloud_plan"] = {k: v for k, v in plan.items() if k != "backend"}
         print(f"CMR plan {plan_text(plan)} (source {plan['source']} at {plan.get('backend')}, team {plan.get('team')})", flush=True)

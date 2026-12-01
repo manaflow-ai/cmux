@@ -1063,6 +1063,27 @@ class GreenPreviousTests(unittest.TestCase):
         self.assertFalse(head_tier.green_previous(list(reversed([self.run_(1, "ci.yml", "success"),
                                                                  self.run_(5, "ci.yml", "failure")]))))
 
+    def test_a_later_skipped_run_does_not_hide_an_earlier_failure(self) -> None:
+        # cmux#66206 at 24e25b3f4a: pr-router.yml failed (ios fast verdict hung), then a body edit started a
+        # skipped run of it; the base merge after read "every run green" and carried land-tier and ios-fast.
+        runs = [self.run_(46224822372, "pr-router.yml", "failure"), self.run_(46228835848, "pr-router.yml", "skipped"),
+                self.run_(1, "ci.yml", "success")]
+        self.assertFalse(head_tier.green_previous(runs))
+        self.assertEqual(head_tier.newest_runs(runs)["pr-router.yml"]["id"], 46224822372)
+        self.assertFalse(head_tier.passed_there(list(reversed(runs)), "pr-router.yml"))
+        ok = [self.run_(5, "pr-router.yml", "success"), self.run_(9, "pr-router.yml", "skipped")]
+        self.assertTrue(head_tier.passed_there(ok, "pr-router.yml"))
+        self.assertTrue(head_tier.green_previous(ok))
+
+    def test_only_skipped_runs_stay_green(self) -> None:
+        runs = [self.run_(3, "x.yml", "skipped"), self.run_(7, "x.yml", "skipped")]
+        self.assertTrue(head_tier.green_previous(runs))
+        self.assertEqual(head_tier.newest_runs(runs)["x.yml"]["id"], 7)
+
+    def test_a_running_run_after_a_skipped_one_is_not_green(self) -> None:
+        runs = [self.run_(9, "ci.yml", "skipped"), self.run_(4, "ci.yml", None, "in_progress")]
+        self.assertFalse(head_tier.green_previous(runs))
+
     def test_red_running_cancelled_or_empty_is_not_green(self) -> None:
         self.assertFalse(head_tier.green_previous([]))
         self.assertFalse(head_tier.green_previous(None))
@@ -1149,8 +1170,9 @@ RERUN_ONLY_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "repair")}
 NEVER_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "push"), ("cmux-next-guards.yml", "tooling-tests-verdict")}
 # Runs on every head: deletes the pull request's preview when it closes; ios-placeholder-bounds (seconds of Python)
 # records a pass on every pull request so land-judge's required list can name it; spec-checks (about 35 s of Python)
-# catches a spec inventory red before the merge (#56203 merged one on the affected tier); egress-new-sites (under a
-# second of git) catches a new ungated outbound site before the merge (#54956 merged two with no fast-gates run).
+# catches a spec inventory red before the merge (#56203 merged one on the affected tier); workflow-start-lint's
+# egress-new-sites step (under a second of git) catches a new ungated outbound site before the merge (#54956 merged
+# two with no fast-gates run).
 # Run only on what a gated job they need produced on this head, so that job's gate is theirs: a cheap head whose
 # fast-gates or resolve never ran never starts them. fast-gates-fail-fast (#54837) runs once fast-gates failed;
 # lane-receipt-audit (#55512) runs once resolve asked for an audit.
@@ -1166,8 +1188,8 @@ KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("cmux-next-guards.yml
                       ("cmux-next-guards.yml", "app-store-shelf-pr"), ("cmux-next-guards.yml", "spec-checks"),
                       # workflow-start-lint (#56527): a workflow-only diff ends after its checkout; it gates the heads it
                       # lints, so a land-tier gate on it would skip exactly the pull requests it guards.
-                      ("cmux-next-guards.yml", "workflow-start-lint"),
-                      ("cmux-next-guards.yml", "egress-new-sites")}
+                      # Its egress-new-sites step (a job of its own until 2026-11-30) inherits this.
+                      ("cmux-next-guards.yml", "workflow-start-lint")}
 # The full-ci base merge carry job (head_tier.full_carry): runs only on the full-ci or ready-to-land label event the
 # land tier itself runs on, before that tier's jobs, so it carries the label condition instead of the land condition. It runs only
 # where those jobs would (full-ci or CI_LAND_FULL_PER_PR; ios-e2e's PR tailnet gate too), or its runner decides nothing.
@@ -1867,10 +1889,12 @@ class RustWorkspacesTierTests(unittest.TestCase):
         self.assertLess(names.index("CI tier of this head"), names.index("Plan the workspaces this change reaches"))
 
     def test_only_none_skips_the_lock_check_and_the_plan(self) -> None:
-        # #61781 also skips them when the diff touches no Cargo manifest, lock or toolchain file.
+        # #61781 also skips them when the diff touches no Cargo manifest, lock or toolchain file. The post-merge
+        # tier's none still checks the locks: #67155 left cmux-tui/Cargo.lock stale under it.
         for name in ("Set up pinned Rust (lock check)", "Every Cargo.lock matches its manifests"):
             self.assertEqual(self.steps[name].get("if"),
-                             "${{ steps.tier.outputs.tier != 'none' && steps.diff.outputs.locks != 'false' }}", name)
+                             "${{ (steps.tier.outputs.tier != 'none' || startsWith(steps.tier.outputs.reason, "
+                             "'post-merge tier')) && steps.diff.outputs.locks != 'false' }}", name)
         plan = self.steps["Plan the workspaces this change reaches"]
         self.assertEqual(plan["env"]["TIER"], "${{ steps.tier.outputs.tier }}")
         self.assertIn('if [[ "$TIER" == none ]]; then\n  echo "jobs=[]" >> "$GITHUB_OUTPUT"', plan["run"])
@@ -2261,6 +2285,50 @@ class ReadSparesTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {head_tier.READ_TOKENS_VAR: "  "}):
             self.assertEqual(head_tier.read_with_spares(self._req(), lambda r: self.LIMITED), self.LIMITED)
 
+    def test_the_app_token_reads_first_and_the_job_token_is_not_asked(self) -> None:
+        """The shared GITHUB_TOKEN hour (about 30k/h of demand on a 5k/h budget, 2026-11-29) is asked only when the
+        App's own hour cannot answer."""
+        seen: list[str] = []
+
+        def call(req):
+            seen.append(req.get_header("Authorization"))
+            return 200, b'{"ok": 1}', {}
+
+        with mock.patch.dict(os.environ, {head_tier.READ_FIRST_VAR: "app", head_tier.READ_TOKENS_VAR: "app pool1"}):
+            self.assertEqual(head_tier.read_with_spares(self._req(), call)[0], 200)
+        self.assertEqual(seen, ["Bearer app"])
+
+    def test_an_app_refusal_falls_back_to_the_job_token_then_the_pool(self) -> None:
+        """The App read token has no checks: read, so a check-runs read it refuses is asked on the job token; a spent
+        job hour then moves to the pool tokens, never back to the App."""
+        for app_answer in ((403, b'{"message": "Resource not accessible by integration"}', {}), self.LIMITED,
+                           OSError("reset")):
+            seen: list[str] = []
+
+            def call(req, app_answer=app_answer):
+                seen.append(req.get_header("Authorization"))
+                if seen[-1] == "Bearer app":
+                    if isinstance(app_answer, Exception):
+                        raise app_answer
+                    return app_answer
+                return self.LIMITED if seen[-1] == "Bearer job" else (200, b"{}", {})
+
+            with mock.patch.dict(os.environ, {head_tier.READ_FIRST_VAR: "app",
+                                              head_tier.READ_TOKENS_VAR: "app pool1 pool2"}):
+                self.assertEqual(head_tier.read_with_spares(self._req(), call)[0], 200)
+            self.assertEqual(seen, ["Bearer app", "Bearer job", "Bearer pool1"])
+
+    def test_no_first_token_keeps_the_job_token_first(self) -> None:
+        seen: list[str] = []
+
+        def call(req):
+            seen.append(req.get_header("Authorization"))
+            return 200, b"{}", {}
+
+        with mock.patch.dict(os.environ, {head_tier.READ_FIRST_VAR: "", head_tier.READ_TOKENS_VAR: "app"}):
+            head_tier.read_with_spares(self._req(), call)
+        self.assertEqual(seen, ["Bearer job"])
+
     def test_runs_at_reads_through_a_spent_job_token(self) -> None:
         """The green and carry rules' previous-head runs read (run 46159124593's case): the job token is rate
         limited, the App spare answers, so runs_at returns the runs rather than None (which kept the affected tier)."""
@@ -2283,6 +2351,7 @@ class ReadSparesTests(unittest.TestCase):
         text = (ROOT / ".github" / "workflows" / "pr-router.yml").read_text()
         route = text.split("      - name: Route\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("CI_ROUTER_READ_TOKENS: ${{ steps.route-read-token.outputs.token }}", route)
+        self.assertIn("CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}", route)
         mint = text.split("      - name: Mint the route read token\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("continue-on-error: true", mint)
         self.assertIn("permission-actions: read", mint)
