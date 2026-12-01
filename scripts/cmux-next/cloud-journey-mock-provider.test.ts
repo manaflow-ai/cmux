@@ -82,3 +82,21 @@ describe("stubFaultsProgram against the shared stub", () => {
     }
   });
 });
+
+describe("the stub stays the only model when managed settings name the edge", () => {
+  const { claudeStubSettingsProgram, stubSettingsKeepDetail, stubSettingsKeepProgram, CLAUDE_MANAGED_SETTINGS } = require("./cloud-journey");
+  test("the stub settings program points managed settings at the stub", () => {
+    const prog: string = claudeStubSettingsProgram(false);
+    expect(prog).toContain(CLAUDE_MANAGED_SETTINGS);
+    expect(prog).toContain("'sudo', '-n', 'tee'");
+    expect(prog.indexOf("print('stub-ready')")).toBeGreaterThan(prog.indexOf("managed-stub"));
+  });
+  test("the keep check counts managed settings naming another endpoint as a lost stub", () => {
+    expect(stubSettingsKeepProgram("4321", false)).toContain(CLAUDE_MANAGED_SETTINGS);
+  });
+  test("a managed rewrite that failed is a red with its cause", () => {
+    const v = stubSettingsKeepDetail("@@stub-lost\nmanaged-edge sudo: a password is required\nstub-ready\n", "4321");
+    expect(v.ok).toBe(false);
+    expect(v.detail).toContain("a password is required");
+  });
+});

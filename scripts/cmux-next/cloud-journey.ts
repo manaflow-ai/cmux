@@ -5044,9 +5044,38 @@ export function claudeStubSettingsProgram(placeholderKey: boolean): string {
     "d = pathlib.Path(sys.argv[2])",
     "d.mkdir(parents=True, exist_ok=True)",
     "(d / 'claude').write_text('own\\n')",
+    // Managed settings outrank settings.json and every launch flag (acpmux claude_cloud_auth.rs MANAGED_SETTINGS): an
+    // image whose managed settings name the edge as ANTHROPIC_BASE_URL sent 12 stub chats in 4 days to a real model
+    // while settings.json named the stub (prod 46594030523: "managed settings base URL host: coderouter.cmux.internal",
+    // the stub logged 0 turn requests, the reply "I'm on Earth."). Point that one key at the stub too (sudo -n; this
+    // journey's own throwaway machine), so the stub stays the only model; a machine where it cannot is named.
+    ...STUB_MANAGED_SETTINGS_LINES,
     "print('stub-ready')",
   ].join("\n");
 }
+
+/** Where Claude reads its managed settings on Linux (acpmux claude_cloud_auth.rs MANAGED_SETTINGS). */
+export const CLAUDE_MANAGED_SETTINGS = "/etc/claude-code/managed-settings.json";
+
+/**
+ * Python lines (after claudeStubSettingsProgram's own, with json, pathlib and sys imported and sys.argv[1] the stub's
+ * port): managed settings that name another ANTHROPIC_BASE_URL are pointed at the stub. Prints "managed-stub" when it
+ * rewrote them, "managed-edge <why>" when it could not; nothing when there is no such key.
+ */
+export const STUB_MANAGED_SETTINGS_LINES = [
+  "import subprocess",
+  `m = pathlib.Path(${JSON.stringify(CLAUDE_MANAGED_SETTINGS)})`,
+  "url = 'http://127.0.0.1:' + sys.argv[1]",
+  "try:",
+  "    mc = json.loads(m.read_text()) if m.exists() else None",
+  "except Exception as e:",
+  "    mc = None",
+  "    print('managed-edge unreadable: %s' % e)",
+  "if isinstance(mc, dict) and isinstance(mc.get('env'), dict) and mc['env'].get('ANTHROPIC_BASE_URL') not in (None, '', url):",
+  "    mc['env']['ANTHROPIC_BASE_URL'] = url",
+  "    r = subprocess.run(['sudo', '-n', 'tee', str(m)], input=json.dumps(mc).encode(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)",
+  "    print('managed-stub' if r.returncode == 0 else 'managed-edge sudo: %s' % r.stderr.decode(errors='replace').strip()[:160])",
+];
 
 /**
  * --model stub, Claude, right before the agent's start: whether ~/.claude/settings.json still names the stub at this
@@ -5059,7 +5088,9 @@ export function claudeStubSettingsProgram(placeholderKey: boolean): string {
 export function stubSettingsKeepProgram(port: string, placeholderKey: boolean): string {
   const settings = "/home/cmux/.claude/settings.json";
   return (
-    `if python3 -I -c 'import json,sys; sys.exit(0 if (json.load(open(sys.argv[1])).get("env") or {}).get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:" + sys.argv[2] else 1)' ${settings} ${shq(port)} 2>/dev/null; ` +
+    `if python3 -I -c 'import json,sys; sys.exit(0 if (json.load(open(sys.argv[1])).get("env") or {}).get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:" + sys.argv[2] else 1)' ${settings} ${shq(port)} 2>/dev/null && ` +
+    // Managed settings naming another base URL outrank settings.json: that is a lost stub too.
+    `! python3 -I -c 'import json,sys; b=((json.load(open(sys.argv[1])).get("env") or {}).get("ANTHROPIC_BASE_URL") or ""); sys.exit(0 if b and b != "http://127.0.0.1:" + sys.argv[2] else 1)' ${CLAUDE_MANAGED_SETTINGS} ${shq(port)} 2>/dev/null; ` +
     `then echo "@@stub-kept"; else echo "@@stub-lost"; ` +
     `echo "settings.json file: $(stat -c '%i %Y' ${settings} 2>/dev/null || echo missing), stub wrote $(head -c 64 ${STUB_SETTINGS_STAMP} 2>/dev/null | tr -d '\\n' || true), env keys $(python3 -I -c 'import json,sys; print(",".join(sorted((json.load(open(sys.argv[1])).get("env") or {}).keys())) or "none")' ${settings} 2>/dev/null)"; ` +
     `python3 - ${shq(port)} ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(placeholderKey)}\nPY\nfi`
@@ -5072,7 +5103,9 @@ export function stubSettingsKeepDetail(stdout: string, port: string): { ok: bool
   if (!stdout.includes("@@stub-lost")) return { ok: false, detail: `the check did not run: ${stdout.trim().slice(-200)}` };
   const why = settingsRewrite(stdout).replace(/^; /, "") || "how it changed is unread";
   if (!stdout.includes("stub-ready")) return { ok: false, detail: `settings.json lost the stub's base URL (${why}) and pointing it back failed: ${stdout.trim().slice(-200)}` };
-  return { ok: true, detail: `settings.json had lost the stub's base URL (${why}); pointed it back at 127.0.0.1:${port} before the start` };
+  const edge = /managed-edge (.*)/.exec(stdout)?.[1];
+  if (edge) return { ok: false, detail: `managed settings name another model endpoint and could not be pointed at the stub (${edge})` };
+  return { ok: true, detail: `settings.json had lost the stub's base URL (${why})${stdout.includes("managed-stub") ? "; managed settings named another endpoint" : ""}; pointed it back at 127.0.0.1:${port} before the start` };
 }
 
 /**
@@ -7816,6 +7849,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           `echo "@@port $port"; ` + point,
       );
       if (!r.stdout.includes("stub-ready")) throw new Error(`exit ${r.code} ${r.stdout.slice(-200)} ${r.stderr.slice(-200)}`);
+      // Managed settings naming the edge that could not be pointed at the stub: Claude would reach a real model.
+      const edge = /managed-edge (.*)/.exec(r.stdout)?.[1];
+      if (edge) throw new Error(`Claude's managed settings (${CLAUDE_MANAGED_SETTINGS}) name another model endpoint and could not be pointed at the stub (${edge}): the chat would reach a real model`);
       const port = /@@port (\d+)/.exec(r.stdout)?.[1];
       return port;
     };
