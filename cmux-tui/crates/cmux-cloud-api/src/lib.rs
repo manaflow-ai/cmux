@@ -76,6 +76,7 @@ mod artifacts;
 pub mod auto_sessions;
 pub mod background;
 mod chat;
+pub mod daemon_wire;
 pub mod chief_machine;
 pub mod chief_resize;
 pub mod chief_turn;
