@@ -1,7 +1,7 @@
 import type { ChiefBrainDO } from "../chief-brain/brain-do.ts"
 import { writeConfig } from "../chief-brain/brain-store.ts"
 import { CcError, freestyle } from "./vm.ts"
-import { BackgroundLost, BACKGROUND_AFTER, settleBackground } from "../providers/freestyle/background.ts"
+import { BackgroundLost, BACKGROUND_AFTER, settleBackground } from "./background.ts"
 
 /**
  * Client sessions for the Chief's sandboxes (Lawrence, 2026-10-21; freestyle.sh/docs/vms/client-sessions): one

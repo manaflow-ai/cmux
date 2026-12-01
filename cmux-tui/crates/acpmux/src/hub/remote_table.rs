@@ -22,6 +22,8 @@ pub(crate) struct RemoteTable {
     /// One writer at a time; also the ordering fence.
     writer: Mutex<()>,
     current: arc_swap::ArcSwap<RemoteRows>,
+    /// One stored wake per publish (coalesced): the lane-death watch waits on it, not a timer.
+    changed: Arc<tokio::sync::Notify>,
 }
 
 impl RemoteTable {
@@ -30,6 +32,11 @@ impl RemoteTable {
     /// a reader that keeps the rows for long takes [`Self::snapshot`].
     pub(crate) fn read(&self) -> arc_swap::Guard<Arc<RemoteRows>> {
         self.current.load()
+    }
+
+    /// Wakes (one stored wake: writes before the waiter runs are one) when a write publishes.
+    pub(crate) fn changes(&self) -> Arc<tokio::sync::Notify> {
+        self.changed.clone()
     }
 
     /// [`Self::read`] as an owned handle, for a reader that keeps the rows through a long walk.
@@ -207,9 +214,10 @@ impl Drop for WriteGuard<'_> {
     fn drop(&mut self) {
         under_writer::leave();
         self.replaced = Some(self.table.current.swap(Arc::new(std::mem::take(&mut self.rows))));
+        self.table.changed.notify_one();
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "remote_table_tests.rs"]
 mod tests;
