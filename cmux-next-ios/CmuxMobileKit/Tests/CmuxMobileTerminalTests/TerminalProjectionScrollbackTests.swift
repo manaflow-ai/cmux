@@ -47,7 +47,7 @@ import Testing
 
     @Test func scrollingUpReachesLineOne() async {
         let mac = MacPaneMockSession(columns: 120, rows: 24, transcript: Self.lines)
-        // The projection is the session with Fit to Phone off (on by default since cmux#69185).
+        // Projection is opt-in since #69185 (Fit to Phone on by default): built as the opt-in does.
         let session = TerminalProjectingSession(inner: mac)
         let page = Page()
         session.resize(columns: 54, rows: 38)
