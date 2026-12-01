@@ -14,7 +14,8 @@
 //!   null, and whether that is a folder) and calls again with them in
 //!   `resolved`;
 //! - `{"ensure_agent_home": true}`: the host makes the agent-home folder and
-//!   calls again with `ensured` (its path, or null when it could not);
+//!   calls again with `ensured` (its path, or null when it could not, with
+//!   `unmade`: the rule that broke, Swift `AgentHome.Unmade.why`);
 //! - `{"text": null|text, "gesture_roots_used": [..], "notes": [..]}` or
 //!   `{"refusal": {..}, "notes": [..]}`: the answer.
 //!
@@ -31,6 +32,12 @@ use crate::frame::raw_id;
 
 /// The reason of a refusal for a folder that no longer exists (Swift `missingReason`).
 pub const MISSING_REASON: &str = "path.missing";
+/// The reason of a local start with no folder to start in and no agent-home
+/// fill (Swift `noStartFolderReason`).
+pub const NO_START_FOLDER_REASON: &str = "path.no_start_folder";
+/// As [`NO_START_FOLDER_REASON`], with the agent-home fill known but not made
+/// (Swift `agentHomeUnmadeReason`).
+pub const AGENT_HOME_UNMADE_REASON: &str = "path.agent_home_unmade";
 /// The reason of a session/new for a GitHub repository with no folder (Swift
 /// `AgentPaneGitHubFolder.cloudOnlyReason`).
 pub const CLOUD_ONLY_REASON: &str = "github.cloud_only";
@@ -64,11 +71,13 @@ pub const PATH_OUTSIDE_ROOTS: &str = "transport.path_outside_roots";
 pub const INVALID_FRAME: &str = "transport.invalid_frame";
 
 /// What the host read for one path: Swift `canonical(path)` and
-/// `isDirectory(canonical)`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `isDirectory(canonical)`, and whether the pane's agent-home folders hold
+/// it as text (Swift `AgentHome.contains`, no disk read).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resolved {
     pub canonical: Option<String>,
     pub dir: bool,
+    pub in_agent_home: bool,
 }
 
 /// The pane's folders (Swift `AcpmuxPathPolicy.Scope`, with the agent-home
@@ -82,6 +91,8 @@ pub struct Scope {
     pub has_agent_home: bool,
     /// Its path (Swift `home.path(for: workspace)`).
     pub agent_home_path: Option<String>,
+    /// Its workspace (Swift `agentHome.workspace`), for the refusal's log line.
+    pub agent_home_workspace: Option<String>,
     pub home: Option<String>,
     pub granted: Vec<String>,
     pub workspace_id: Option<String>,
@@ -98,6 +109,8 @@ pub struct Refusal {
     pub outside_is_home_or_above: bool,
     pub reason: Option<String>,
     pub missing_path: Option<String>,
+    /// Which rule refused, in words the page shows after the code (Swift `detail`).
+    pub detail: Option<String>,
 }
 
 impl Refusal {
@@ -110,6 +123,7 @@ impl Refusal {
             outside_is_home_or_above: false,
             reason: None,
             missing_path: None,
+            detail: None,
         }
     }
 
@@ -365,14 +379,18 @@ fn wanted(scope: &Scope, params: Option<&Value>) -> BTreeSet<String> {
     out
 }
 
+/// The host's answer to [`Outcome::EnsureAgentHome`]: the folder made, or why
+/// not (None when the host named no rule).
+pub type Ensured<'a> = Result<&'a str, Option<&'a str>>;
+
 /// One run of the folder rule on `text` (Swift `AcpmuxPathPolicy.checkNow`)
 /// over the host's reads. `ensured` is the agent-home folder once the host
-/// was asked to make it: `Some(None)` when it could not.
+/// was asked to make it: `Some(Err(why))` when it could not.
 pub fn check(
     text: &str,
     scope: &Scope,
     resolved: &HashMap<String, Resolved>,
-    ensured: Option<Option<&str>>,
+    ensured: Option<Ensured>,
 ) -> Outcome {
     // Parsed every time: a substring test would miss an escaped key ("cwd").
     let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(text) else {
@@ -420,7 +438,7 @@ fn run(
     method: Option<&str>,
     scope: &Scope,
     disk: &mut Disk,
-    ensured: Option<Option<&str>>,
+    ensured: Option<Ensured>,
     notes: &mut Vec<Note>,
 ) -> Result<Option<(bool, Vec<String>)>, Stop> {
     let is = |name: &str| method.is_some_and(|m| same(m, name));
@@ -516,7 +534,11 @@ fn run(
             if let Some(cwd) = fields.get("cwd").and_then(Value::as_str).map(str::to_owned)
                 && disk.canonical(&cwd)?.is_none()
             {
-                if !scope.inherited_cwds.iter().any(|c| same(c, &cwd)) {
+                // A cwd in the agent-home folders is "No folder", never the person's pick:
+                // made again rather than refused (cmux#66940).
+                if !scope.inherited_cwds.iter().any(|c| same(c, &cwd))
+                    && !disk.read(&cwd)?.in_agent_home
+                {
                     notes.push(Note {
                         level: "error",
                         text: format!("agent pane start refused: folder {cwd} no longer exists"),
@@ -579,13 +601,25 @@ fn run(
                     // Every read first: the folder is made only by a run that reaches here.
                     return Err(if disk.missing.is_empty() { Stop::Ensure } else { Stop::Missing });
                 };
-                let Some(path) = made else { return Err(refused()) };
+                let path = match made {
+                    Ok(path) => path,
+                    Err(why) => {
+                        return Err(no_start_folder(
+                            scope,
+                            no_project,
+                            home,
+                            disk,
+                            Some(why),
+                            notes,
+                        )?);
+                    }
+                };
                 fields.insert("cwd".to_owned(), Value::String(path.to_owned()));
                 if !context.roots.iter().any(|r| same(r, path)) {
                     context.roots.push(path.to_owned());
                 }
             } else {
-                return Err(refused());
+                return Err(no_start_folder(scope, no_project, home, disk, None, notes)?);
             }
             context.changed = true;
         } else if on_peer && fields.contains_key("cwd") {
@@ -624,6 +658,52 @@ fn run(
     Ok(Some((context.changed, context.used.into_iter().collect())))
 }
 
+/// The refusal of a local start with no folder to fill, named so the page and
+/// `chat.composer.get`'s start_refused say which fill failed (cmux#67246), with
+/// the agent-home rule that broke (cmux#68711). `unmade`: the host could not
+/// make the agent-home folder, and why when it said.
+fn no_start_folder(
+    scope: &Scope,
+    no_project: bool,
+    home: Option<&str>,
+    disk: &mut Disk,
+    unmade: Option<Option<&str>>,
+    notes: &mut Vec<Note>,
+) -> Result<Stop, Stop> {
+    let reason =
+        if scope.has_agent_home { AGENT_HOME_UNMADE_REASON } else { NO_START_FOLDER_REASON };
+    let workspace_folder = match scope.fill_cwd.as_deref() {
+        None => "none".to_owned(),
+        Some(fill) if no_project => format!("{fill} (no project asked)"),
+        Some(fill) => match disk.canonical(fill)? {
+            Some(real) if home_or_above(&real, home) => {
+                format!("{real} (the home folder or above)")
+            }
+            Some(real) => real,
+            None => format!("{fill} (gone)"),
+        },
+    };
+    let mut agent_home = "unknown (no workspace holds the chat)".to_owned();
+    let mut detail = None;
+    if scope.has_agent_home
+        && let Some(why) = unmade
+    {
+        let workspace = scope.agent_home_workspace.as_deref().unwrap_or("");
+        let why = why.unwrap_or("not made");
+        agent_home = format!("{workspace} not made: {why}");
+        detail = Some(format!("agent-home not made: {why}"));
+    }
+    notes.push(Note {
+        level: "error",
+        text: format!(
+            "agent pane start refused: {reason}, workspace folder {workspace_folder}, agent-home {agent_home}"
+        ),
+    });
+    let mut refusal = Refusal::new(PATH_INVALID).with_reason(reason);
+    refusal.detail = detail;
+    Ok(refusal.into())
+}
+
 fn strings(value: Option<&Value>) -> Option<Vec<String>> {
     match value {
         None | Some(Value::Null) => Some(Vec::new()),
@@ -654,6 +734,11 @@ pub fn scope_of(value: &Value) -> Option<Scope> {
         } else {
             None
         },
+        agent_home_workspace: if has_agent_home {
+            text(agent_home.and_then(|a| a.get("workspace")))?
+        } else {
+            None
+        },
         home: text(value.get("home"))?,
         granted: strings(value.get("granted"))?,
         workspace_id: text(value.get("workspace_id"))?,
@@ -672,7 +757,9 @@ pub fn resolved_of(value: Option<&Value>) -> Option<HashMap<String, Resolved>> {
             let path = entry.get("path")?.as_str()?.to_owned();
             let canonical = text(entry.get("canonical"))?;
             let dir = entry.get("dir").and_then(Value::as_bool).unwrap_or(false);
-            Some((path, Resolved { canonical, dir }))
+            let in_agent_home =
+                entry.get("in_agent_home").and_then(Value::as_bool).unwrap_or(false);
+            Some((path, Resolved { canonical, dir, in_agent_home }))
         })
         .collect()
 }
@@ -686,6 +773,7 @@ pub fn refusal_json(refusal: &Refusal) -> Value {
         "outside_is_home_or_above": refusal.outside_is_home_or_above,
         "reason": refusal.reason,
         "missing_path": refusal.missing_path,
+        "detail": refusal.detail,
     })
 }
 
@@ -709,15 +797,15 @@ pub fn outcome_json(outcome: &Outcome) -> Value {
 }
 
 /// The `path_check` op: `{frame, scope, resolved, ensured?}` to one [`Outcome`].
-/// `ensured` absent: not made yet; null: could not be made.
+/// `ensured` absent: not made yet; null: could not be made, `unmade` naming why.
 pub fn call(request: &Value) -> Option<Value> {
     let frame = request.get("frame")?.as_str()?;
     let scope = scope_of(request.get("scope")?)?;
     let resolved = resolved_of(request.get("resolved"))?;
     let ensured = match request.get("ensured") {
         None => None,
-        Some(Value::Null) => Some(None),
-        Some(Value::String(path)) => Some(Some(path.as_str())),
+        Some(Value::Null) => Some(Err(request.get("unmade").and_then(Value::as_str))),
+        Some(Value::String(path)) => Some(Ok(path.as_str())),
         Some(_) => return None,
     };
     Some(outcome_json(&check(frame, &scope, &resolved, ensured)))
