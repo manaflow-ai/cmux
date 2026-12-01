@@ -3,7 +3,13 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
 import { compareToBaseline } from "../scripts/check-whole-list-rows";
-import { byDirectory, findUnregisteredLists, registerFixture } from "../scripts/check-unregistered-lists";
+import {
+  byDirectory,
+  findUnregisteredLists,
+  formatListBaseline,
+  readListBaseline,
+  registerFixture,
+} from "../scripts/check-unregistered-lists";
 
 const file = path.resolve(import.meta.dir, "a.tsx");
 const lines = (found: string[]) => found.map((at) => Number(at.split(":").at(-1)));
@@ -180,4 +186,64 @@ test("the baseline reads as one count per directory under src/, most first, and 
     ["src/Root.tsx", 1],
   ]);
   expect(byDirectory(counts)).toEqual(["  a/b 5", "  . 1", "  a 1", "  total 7 unregistered list loops in 4 files"]);
+});
+
+test("a virtualizer's drawn window is not a list, and a list beside it still is", () => {
+  const source = [
+    "export function Rows({ rows }: Props) {",
+    "  const virtualizer = useVirtualizer({ count: rows.length });",
+    "  const items = virtualizer.getVirtualItems();",
+    "  const out = [];",
+    "  for (const item of virtualizer.getVirtualItems()) out.push(<Row key={item.key} row={rows[item.index]} />);",
+    "  return (",
+    "    <>",
+    "      {items.map((item) => <Row key={item.key} row={rows[item.index]} />)}",
+    "      {items.filter((item) => item.index > 0).map((item) => <Row key={item.key} />)}",
+    "      {rows.map((row) => <Row key={row.id} row={row} />)}",
+    "      {out}",
+    "    </>",
+    "  );",
+    "}",
+  ];
+  const verdicts: string[] = [];
+  const found = find(source, { trace: (_at, verdict) => verdicts.push(verdict) });
+  expect(lines(found.loops)).toEqual([10]);
+  expect(verdicts.filter((verdict) => verdict === "virtualized").length).toBe(3);
+});
+
+test("the one baseline holds both counts per file and round-trips", () => {
+  const baseline = readListBaseline("# header\nsrc/A.tsx\t3\t1\nsrc/B.tsx\t2\t0\nsrc/C.tsx\t0\t1\n");
+  expect([...baseline.loops]).toEqual([
+    ["src/A.tsx", 3],
+    ["src/B.tsx", 2],
+  ]);
+  expect([...baseline.dataMaps]).toEqual([
+    ["src/A.tsx", 1],
+    ["src/C.tsx", 1],
+  ]);
+  expect(readListBaseline(formatListBaseline(baseline))).toEqual(baseline);
+  // A row from before the fold (two columns) is refused, not read as zero data maps.
+  expect(() => readListBaseline("src/A.tsx\t3\n")).toThrow("bad row");
+});
+
+test("a table imported from a generated module is constant whether or not the file is there", () => {
+  const source = [
+    'import { COLORS, type Role } from "./designTokens.generated";',
+    'import { tips } from "../generated/tips";',
+    'import { sessions } from "./store";',
+    "export function Sheet({ rows }: Props) {",
+    "  return (",
+    "    <>",
+    "      {COLORS.map((role) => <Chip key={role.name} />)}",
+    "      {tips.filter((tip) => tip.shown).map((tip) => <Tip key={tip.id} />)}",
+    "      {sessions.map((session) => <Row key={session.id} />)}",
+    "      {rows.map((COLORS) => COLORS.map((c) => <Chip key={c} />))}",
+    "    </>",
+    "  );",
+    "}",
+  ];
+  const generated = "export const COLORS = load();\nexport const tips = load();\n";
+  // Line 10: the outer map over `rows`, and the inner one over a parameter that only shares the table's name.
+  for (const read of [() => undefined, (file: string) => (file.includes("enerated") ? generated : undefined)])
+    expect(lines(find(source, { read }).loops)).toEqual([9, 10, 10]);
 });

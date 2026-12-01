@@ -60,7 +60,6 @@ CHECKS = (
     "check:browser-lanes",
     "check:fixed-waits",
     "check:whole-list-rows",
-    "check:list-contract",
     "check:unbounded-list-maps",
     "check:design-tokens",
     "check:ui-review",
@@ -95,7 +94,6 @@ CHECK_CLASSES = {
     "check:fixed-waits": LINT,
     "check:whole-list-rows": LINT,
     "check:unbounded-list-maps": LINT,
-    "check:list-contract": LINT,
     "check:design-tokens": LINT,
     "check:ui-review": LINT,
     "typecheck": ("blocks", "#32056's TS2448 broke every agent pane and was published 2026-11-02"),
@@ -111,7 +109,6 @@ CHECK_CLASSES = {
 }
 # Ratchets introduced together with their baseline and package script: a base without the script cannot run them.
 NEW_CHECK_SCRIPTS = {
-    "check:list-contract": "scripts/check-unregistered-lists.ts",
     "check:design-tokens": "scripts/check-design-tokens.ts",
     "check:ui-review": "scripts/check-ui-review.ts",
     "check:surface-bypass": "scripts/check-surface-bypass.ts",

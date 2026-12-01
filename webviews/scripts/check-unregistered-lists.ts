@@ -1,10 +1,24 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
-import { compareToBaseline, componentName, productSources, readBaseline, writeBaseline } from "./check-whole-list-rows";
+import { compareToBaseline, componentName, productSources } from "./check-whole-list-rows";
+import {
+  compareToBaseline as compareDataMaps,
+  scanSources as scanUnboundedListMaps,
+} from "./check-unbounded-list-maps";
 
 /**
+ * The list gate (`check:unbounded-list-maps`), the one check for "a list draws its visible rows, not all of them".
+ * Leo, 2026-11-28: "there are so many places where I'm pretty sure we're just, like, drawing the whole list. And
+ * we need to be able to, like, guard against that". It holds two rules against one baseline file
+ * (list-contract-baseline.tsv, `file<TAB>loops<TAB>data maps`), and both counts only move down:
+ *   every JSX list loop is constant, registered, a virtualizer's window, capped, or counted (this file);
+ *   a JSX `.map(` over a receiver named like the app's data (`sessions`, `rows`, `messages`) is cut, windowed,
+ *   marked `// visible-only-ok: <why>`, or counted (check-unbounded-list-maps.ts, #66002's rule, unchanged).
+ * The second is kept beside the first so a file cannot trade a small enumeration for a new data list at the
+ * same loop count.
+ *
  * Unregistered-list ratchet: a JSX list loop in src/ is a list the list contract measures, a list with a
  * named hard cap, or one from before the rule. A loop over the person's data that draws every entry
  * costs more with every session, message or file they add, and the list contract
@@ -20,8 +34,12 @@ import { compareToBaseline, componentName, productSources, readBaseline, writeBa
  *   `Array(K)`, `.slice(0, K)` or `.slice(-K)`, or a for loop up to K, with K a number or a const number
  *   <= 100; a filter, sort or map of a constant collection is constant too. `React.Children.map` is the
  *   caller's own JSX and is not a list.
+ *   A named import from a generated module (`./designTokens.generated`) is constant by its import line: the
+ *   file is gitignored, so the check never reads it and gives the same answer before and after codegen.
  *   it sits in the component a list fixture registers (test/list-contract/<name>.fixture.tsx, whose
  *   `source: "path#Export"` names a function in webviews/src), so the contract measures it.
+ *   its collection is a virtualizer's drawn window: `getVirtualItems()`, a const bound to it, or a filter,
+ *   sort, map or slice of one. That is the rows on screen, not the list.
  *   it has a `// list-cap: NAME` (or `{/* list-cap: NAME *\/}`) comment on its first line or the comment
  *   lines just above it, NAME a const number <= 100 in the file or its direct import. The comment is the
  *   claim that the collection never holds more than NAME entries; a NAME over 100, or one that does not
@@ -29,7 +47,8 @@ import { compareToBaseline, componentName, productSources, readBaseline, writeBa
  *
  * Files from before the rule have a count in list-contract-baseline.tsv, which moves only down, as
  * whole-list-rows-baseline.tsv does: a file fails above its row, and below it until the row is lowered
- * (`--update-baseline`), which refuses to raise a row.
+ * (`--update-baseline`), which refuses to raise a row. A passing run prints how many loops it saw and how
+ * many were constant, registered, windowed, capped and counted; `--list` prints every counted loop.
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -54,6 +73,8 @@ const SAME_OR_SHORTER = new Set([
   "entries",
   "fill",
 ]);
+/** An import path that names a generated module: `./designTokens.generated`, `../generated/tips`. */
+const GENERATED_MODULE = /^\.{1,2}\/(?:.*\/)?(?:generated\/[^/]+|[^/]+\.generated(?:\.[cm]?[jt]sx?|\.json)?)$/;
 /** How deep a name or helper function is followed before the check gives up and calls it unknown. */
 const DEPTH = 6;
 
@@ -178,6 +199,34 @@ class Resolver {
     return other ? this.resolve(other, other.source, (element.propertyName ?? element.name).text, false) : undefined;
   }
 
+  /**
+   * Whether a name is a named import from a generated module (`./designTokens.generated`, `../generated/x`):
+   * a table codegen writes at build time, which the person's data cannot grow. Decided from the import line
+   * alone, never from the file.
+   */
+  fromGenerated(module: Module, at: ts.Identifier): boolean {
+    for (let scope: ts.Node | undefined = at.parent; scope; scope = scope.parent) {
+      if (ts.isFunctionLike(scope) && scope.parameters.some((p) => p.name.getText(module.source) === at.text))
+        return false;
+      if (
+        (ts.isBlock(scope) || ts.isSourceFile(scope)) &&
+        scope.statements.some((statement) => declares(statement, at.text))
+      )
+        return false;
+    }
+    return module.source.statements.some((statement) => {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) return false;
+      if (!GENERATED_MODULE.test(statement.moduleSpecifier.text)) return false;
+      const bindings = statement.importClause?.namedBindings;
+      return (
+        !!bindings &&
+        ts.isNamedImports(bindings) &&
+        !statement.importClause?.isTypeOnly &&
+        bindings.elements.some((element) => !element.isTypeOnly && element.name.text === at.text)
+      );
+    });
+  }
+
   /** The value of a numeric expression, following const names; undefined when it is not one. */
   number(module: Module, node: ts.Expression, depth = 0): number | undefined {
     node = unwrap(node);
@@ -255,6 +304,9 @@ class Resolver {
     if (ts.isArrayLiteralExpression(node))
       return node.elements.every((e) => !ts.isSpreadElement(e) || this.constant(module, e.expression, depth + 1));
     if (ts.isIdentifier(node)) {
+      // Before the file is read: a generated module is gitignored, so reading it would give one answer on a
+      // checkout that has run codegen and another on one that has not.
+      if (this.fromGenerated(module, node)) return true;
       const found = this.resolve(module, node, node.text);
       if (!found) return false;
       if (ts.isEnumDeclaration(found.node)) return true;
@@ -330,6 +382,31 @@ class Resolver {
           return this.constant(module, receiver, depth + 1) && args.every((a) => this.constant(module, a, depth + 1));
         if (SAME_OR_SHORTER.has(method)) return this.constant(module, receiver, depth + 1);
       }
+    }
+    return false;
+  }
+
+  /** Whether an expression is a virtualizer's drawn window: `getVirtualItems()`, a const bound to it, or a cut of one. */
+  window(module: Module, node: ts.Expression, depth = 0): boolean {
+    node = unwrap(node);
+    if (depth > DEPTH) return false;
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text;
+      if (method === "getVirtualItems") return true;
+      return (
+        (SAME_OR_SHORTER.has(method) || method === "slice") &&
+        this.window(module, node.expression.expression, depth + 1)
+      );
+    }
+    if (ts.isIdentifier(node)) {
+      const found = this.resolve(module, node, node.text);
+      return (
+        !!found &&
+        ts.isVariableDeclaration(found.node) &&
+        !!found.node.initializer &&
+        !!(ts.getCombinedNodeFlags(found.node) & ts.NodeFlags.Const) &&
+        this.window(found.module, found.node.initializer, depth + 1)
+      );
     }
     return false;
   }
@@ -458,13 +535,15 @@ export type ListFindings = {
   badCaps: string[];
 };
 
+export type Verdict = "constant" | "registered" | "virtualized" | "capped" | "unregistered";
+
 export type ListOptions = {
   /** Components this file registers with the list contract (readRegistry's entry for it). */
   registered?: ReadonlySet<string>;
   /** Reads an imported file, for a cap or a constant defined there. */
   read?: Reader;
   /** Called with each list loop's `file:line` and what the check made of it, for a spot check. */
-  trace?: (at: string, verdict: "constant" | "registered" | "capped" | "unregistered") => void;
+  trace?: (at: string, verdict: Verdict) => void;
 };
 
 /** The list loops in one .tsx source that are not constant, registered or capped. */
@@ -501,10 +580,11 @@ export function findUnregisteredLists(file: string, text: string, options: ListO
     return false;
   };
 
-  const consider = (node: ts.Node, constant: () => boolean) => {
+  const consider = (node: ts.Node, constant: () => boolean, collection?: ts.Expression) => {
     const at = `${name}:${line(node.getStart(source)) + 1}`;
     if (constant()) return options.trace?.(at, "constant");
     if (inRegistered(node)) return options.trace?.(at, "registered");
+    if (collection && resolver.window(module, collection)) return options.trace?.(at, "virtualized");
     const marker = capAt(node);
     if (marker) {
       options.trace?.(at, "capped");
@@ -533,14 +613,17 @@ export function findUnregisteredLists(file: string, text: string, options: ListO
       const receiver = node.expression.expression;
       const children = /^(?:React\.)?Children$/.test(receiver.getText(source));
       if ((method === "map" || method === "flatMap") && !children && resolver.returnsJsx(module, node.arguments[0]))
-        consider(node, () => resolver.constant(module, receiver));
+        consider(node, () => resolver.constant(module, receiver), receiver);
       else if (calleeName(node) === "Array.from" && resolver.returnsJsx(module, node.arguments[1]))
-        consider(node, () => resolver.constant(module, node));
+        consider(node, () => resolver.constant(module, node), node.arguments[0]);
     } else if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && pushesJsx(resolver, module, node.statement))
-      consider(node, () =>
-        ts.isForInStatement(node)
-          ? !!resolver.object(module, node.expression, 0) || resolver.constant(module, node.expression)
-          : resolver.constant(module, node.expression),
+      consider(
+        node,
+        () =>
+          ts.isForInStatement(node)
+            ? !!resolver.object(module, node.expression, 0) || resolver.constant(module, node.expression)
+            : resolver.constant(module, node.expression),
+        ts.isForOfStatement(node) ? node.expression : undefined,
       );
     else if (ts.isForStatement(node) && pushesJsx(resolver, module, node.statement))
       consider(node, () => {
@@ -564,16 +647,52 @@ export function findUnregisteredLists(file: string, text: string, options: ListO
 }
 
 /** Every product .tsx's unregistered list loops (files with none are left out) and bad caps. */
-export function scanSources(registry = readRegistry()): { found: Map<string, string[]>; badCaps: string[] } {
+export function scanSources(registry = readRegistry()): {
+  found: Map<string, string[]>;
+  badCaps: string[];
+  verdicts: Record<Verdict, number>;
+} {
   const found = new Map<string, string[]>();
   const badCaps: string[] = [];
+  const verdicts: Record<Verdict, number> = { constant: 0, registered: 0, virtualized: 0, capped: 0, unregistered: 0 };
   for (const file of productSources()) {
     const relative = path.relative(root, file);
-    const result = findUnregisteredLists(file, readFileSync(file, "utf8"), { registered: registry.get(relative) });
+    const result = findUnregisteredLists(file, readFileSync(file, "utf8"), {
+      registered: registry.get(relative),
+      trace: (_at, verdict) => verdicts[verdict]++,
+    });
     if (result.loops.length) found.set(relative, result.loops);
     badCaps.push(...result.badCaps);
   }
-  return { found, badCaps };
+  return { found, badCaps, verdicts };
+}
+
+export type Baseline = { loops: Map<string, number>; dataMaps: Map<string, number> };
+
+/** The one baseline: `file<TAB>list loops<TAB>whole-list data maps` per row, `#` lines skipped. */
+export function readListBaseline(text: string): Baseline {
+  const loops = new Map<string, number>();
+  const dataMaps = new Map<string, number>();
+  for (const row of text.split("\n")) {
+    if (!row || row.startsWith("#")) continue;
+    const [file, loopCount, mapCount] = row.split("\t");
+    if (!file || !/^\d+$/.test(loopCount ?? "") || !/^\d+$/.test(mapCount ?? ""))
+      throw new Error(`list-contract-baseline.tsv: bad row "${row}"`);
+    if (Number(loopCount)) loops.set(file, Number(loopCount));
+    if (Number(mapCount)) dataMaps.set(file, Number(mapCount));
+  }
+  return { loops, dataMaps };
+}
+
+export function formatListBaseline({ loops, dataMaps }: Baseline): string {
+  const files = [...new Set([...loops.keys(), ...dataMaps.keys()])]
+    .filter((file) => (loops.get(file) ?? 0) + (dataMaps.get(file) ?? 0) > 0)
+    .sort((a, b) => a.localeCompare(b));
+  return (
+    "# JSX list loops per file from before the rule (scripts/check-unregistered-lists.ts): file, unregistered list loops, whole-list data maps. Both only move down.\n" +
+    files.map((file) => `${file}\t${loops.get(file) ?? 0}\t${dataMaps.get(file) ?? 0}`).join("\n") +
+    "\n"
+  );
 }
 
 /** Registry entries that name a file or component that is not there: a renamed list falls out of the contract. */
@@ -612,36 +731,45 @@ export function byDirectory(counts: Map<string, number>): string[] {
 const HOW =
   'A list over the person\'s data registers with the list contract (test/support/listContract.ts): add test/list-contract/<name>.fixture.tsx (see test/list-contract/listFixture.ts) whose `source: "path#Export"` names the component that draws it. A collection that can never pass a fixed size says so with "// list-cap: NAME" on the loop\'s line or the line above, NAME a const number <= 100.';
 
+const HOW_DATA =
+  'A JSX .map( draws every entry of a data list, so the list costs O(N) however little is on screen. Draw it through ui/VirtualList (only the rows near the viewport mount); a list with a small bound by construction says why in a "// visible-only-ok: <why>" comment:';
+
 if (import.meta.main) {
   const registry = readRegistry();
-  const { found, badCaps } = scanSources(registry);
-  const counts = new Map([...found].map(([file, loops]) => [file, loops.length]));
-  const { grew, shrank } = compareToBaseline(
-    found,
-    readBaseline(existsSync(baselinePath) ? readFileSync(baselinePath, "utf8") : "", "list-contract-baseline.tsv"),
-    (file) => existsSync(path.join(root, file)),
-    "unregistered list loops",
-  );
+  const { found, badCaps, verdicts } = scanSources(registry);
+  const dataFound = scanUnboundedListMaps();
+  const counts: Baseline = {
+    loops: new Map([...found].map(([file, loops]) => [file, loops.length])),
+    dataMaps: new Map([...dataFound].map(([file, maps]) => [file, maps.length])),
+  };
+  const baseline = readListBaseline(existsSync(baselinePath) ? readFileSync(baselinePath, "utf8") : "");
+  const onDisk = (file: string) => existsSync(path.join(root, file));
+  const { grew, shrank } = compareToBaseline(found, baseline.loops, onDisk, "unregistered list loops");
+  const data = compareDataMaps(dataFound, baseline.dataMaps, onDisk);
   const stale = staleRegistrations(registry);
+  if (process.argv.includes("--list")) {
+    for (const loops of found.values()) console.log(loops.join("\n"));
+    process.exit(0);
+  }
   if (process.argv.includes("--update-baseline")) {
-    if (grew.length && existsSync(baselinePath)) {
+    if ((grew.length || data.grew.length) && existsSync(baselinePath)) {
       console.error("check-unregistered-lists: refusing to raise the baseline; register the list instead.");
       console.error(HOW);
-      console.error(grew.join("\n"));
+      console.error([...grew, ...data.grew].join("\n"));
       process.exit(1);
     }
-    writeBaseline(
-      counts,
-      baselinePath,
-      "Unregistered JSX list loops per file from before the rule (scripts/check-unregistered-lists.ts). Only moves down.",
-    );
-    console.log(`check-unregistered-lists: baseline written (${counts.size} files), per directory under src/:`);
-    console.log(byDirectory(counts).join("\n"));
+    writeFileSync(baselinePath, formatListBaseline(counts));
+    console.log(`check-unregistered-lists: baseline written (${counts.loops.size} files), per directory under src/:`);
+    console.log(byDirectory(counts.loops).join("\n"));
     process.exit(0);
   }
   if (grew.length) {
     console.error(`check-unregistered-lists: a JSX list loop is not in the list contract. ${HOW}`);
     console.error(grew.join("\n"));
+  }
+  if (data.grew.length) {
+    console.error(`check-unbounded-list-maps: ${HOW_DATA}`);
+    console.error(data.grew.join("\n"));
   }
   if (badCaps.length) {
     console.error(`check-unregistered-lists: a list-cap names no const number <= ${MAX_CAP}:`);
@@ -653,15 +781,22 @@ if (import.meta.main) {
     );
     console.error(stale.join("\n"));
   }
-  if (shrank.length) {
+  if (shrank.length || data.shrank.length) {
     console.error(
-      "check-unregistered-lists: fewer unregistered list loops than the baseline; lower it (bun scripts/check-unregistered-lists.ts --update-baseline):",
+      "check-unregistered-lists: fewer list loops than the baseline; lower it (bun scripts/check-unregistered-lists.ts --update-baseline):",
     );
-    console.error(shrank.join("\n"));
+    console.error([...shrank, ...data.shrank].join("\n"));
   }
-  if (grew.length || shrank.length || badCaps.length || stale.length) process.exitCode = 1;
+  if (grew.length || shrank.length || data.grew.length || data.shrank.length || badCaps.length || stale.length)
+    process.exitCode = 1;
   else {
-    console.log("Unregistered list loops checked; the baseline per directory under src/:");
-    console.log(byDirectory(counts).join("\n"));
+    const seen = Object.values(verdicts).reduce((a, b) => a + b, 0);
+    const dataTotal = [...counts.dataMaps.values()].reduce((a, b) => a + b, 0);
+    console.log("List loops checked; the baseline per directory under src/:");
+    console.log(byDirectory(counts.loops).join("\n"));
+    console.log(
+      `  ${seen} JSX list loops: ${verdicts.constant} constant, ${verdicts.registered} registered with the list contract, ${verdicts.virtualized} a virtualizer's window, ${verdicts.capped} capped, ${verdicts.unregistered} on the baseline`,
+    );
+    console.log(`  ${dataTotal} whole-list maps over a data-named list in ${counts.dataMaps.size} files`);
   }
 }
