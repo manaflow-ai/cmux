@@ -8,7 +8,13 @@
 //! `carrier_faults`, `cli_disk_writes`); this file walks each flow whole, through the CLI a
 //! person or the app drives:
 //! - a daemon killed with SIGKILL in the middle of a turn: the next send starts a daemon of its
-//!   own, the chat is still there, and the send is delivered once.
+//!   own, the turn that was streaming finishes, and the send is delivered once.
+//! - the disk fills in the middle of a turn (the store's debug seam `ACPMUX_TEST_DISK_FAULT_FILE`)
+//!   and frees 3 s later: the turn the disk filled in ends as the agent ended it, not with
+//!   `disk.full`, and the next send works (a full disk is a pause, not a failure).
+//!
+//! Each turn is the stand-in agent's `carrier-sweep: TOTAL CUT GATE`: it streams `ev-1 ` to
+//! `ev-CUT `, waits for the file GATE, then streams the rest, so "mid-turn" is exact.
 #![cfg(unix)]
 
 #[path = "support/daemon_env.rs"]
@@ -45,6 +51,8 @@ fn scratch(tag: &str) -> PathBuf {
 fn cli(dir: &Path, args: &[&str]) -> Output {
     daemon_env::command(dir, daemon_env::Agents::StandIn, &[])
         .args(args)
+        // Every call carries the switch, so whichever call starts a daemon hands it on.
+        .env("ACPMUX_TEST_DISK_FAULT_FILE", dir.join("disk-fault"))
         .env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
         .current_dir(dir.join("p"))
@@ -72,6 +80,29 @@ fn alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
+/// Polls the chat until `needle` is in what it streamed, within `bound`.
+fn wait_for(dir: &Path, chat: &str, needle: &str, bound: Duration) {
+    let start = Instant::now();
+    loop {
+        let tail = cli(dir, &["tail", chat, "--last", "400"]);
+        if String::from_utf8_lossy(&tail.stdout).contains(needle) {
+            return;
+        }
+        assert!(start.elapsed() < bound, "no {needle:?} in {bound:?}: {}", text(dir, &tail));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Starts a `carrier-sweep` turn and returns once it streamed chunk `cut` and waits on its gate.
+fn sweep_to_the_gate(dir: &Path, chat: &str, total: u32, cut: u32) -> PathBuf {
+    let gate = dir.join("gate");
+    let prompt = format!("carrier-sweep: {total} {cut} {}", gate.display());
+    let busy = cli(dir, &["send", "--no-wait", chat, &prompt]);
+    assert!(busy.status.success(), "the streaming turn: {}", text(dir, &busy));
+    wait_for(dir, chat, &format!("ev-{cut} "), Duration::from_secs(15));
+    gate
+}
+
 struct Shutdown<'a>(&'a Path);
 
 impl Drop for Shutdown<'_> {
@@ -90,9 +121,7 @@ fn a_daemon_killed_mid_turn_comes_back_and_the_next_send_is_delivered_once() {
     assert!(made.status.success(), "the chat: {}", text(&dir, &made));
 
     // A turn that is still streaming when the daemon dies.
-    let busy = cli(&dir, &["send", "--no-wait", "lane", "slow"]);
-    assert!(busy.status.success(), "the slow turn: {}", text(&dir, &busy));
-    std::thread::sleep(Duration::from_millis(300));
+    let gate = sweep_to_the_gate(&dir, "lane", 40, 20);
 
     let pid = daemon_pid(&dir);
     // SAFETY: the daemon this test's CLI started, in this test's own home.
@@ -114,6 +143,11 @@ fn a_daemon_killed_mid_turn_comes_back_and_the_next_send_is_delivered_once() {
     );
     assert_ne!(daemon_pid(&dir), pid, "a new daemon answered");
 
+    // The agent goes on with the turn the dead daemon was carrying: the rest of it reaches the
+    // chat, then the held send runs.
+    fs::write(&gate, "").unwrap();
+    wait_for(&dir, "lane", "ev-40 ", Duration::from_secs(30));
+
     let waited = cli(&dir, &["wait", "lane", "--timeout", "30"]);
     assert!(waited.status.success(), "the chat's turn: {}", text(&dir, &waited));
     let last = cli(&dir, &["last", "lane"]);
@@ -134,5 +168,41 @@ fn a_daemon_killed_mid_turn_comes_back_and_the_next_send_is_delivered_once() {
         1,
         "the send is in the chat once: {}",
         String::from_utf8_lossy(&tail.stdout)
+    );
+}
+
+#[test]
+fn a_disk_that_fills_mid_turn_pauses_the_turn_and_it_finishes_once_space_returns() {
+    let dir = scratch("df");
+    let _shutdown = Shutdown(&dir);
+    let fault = dir.join("disk-fault");
+
+    let made = cli(&dir, &["run", "-n", "lane", "warm up"]);
+    assert!(made.status.success(), "the chat: {}", text(&dir, &made));
+
+    let gate = sweep_to_the_gate(&dir, "lane", 40, 20);
+    // The disk fills with the turn half streamed, and the agent goes on writing into it.
+    fs::write(&fault, "enospc").unwrap();
+    fs::write(&gate, "").unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    // Space returns.
+    fs::remove_file(&fault).unwrap();
+
+    let waited = cli(&dir, &["wait", "lane", "--timeout", "45"]);
+    let out = text(&dir, &waited);
+    assert!(waited.status.success(), "the turn the disk filled in: {out}");
+    assert!(
+        !out.contains("disk.full"),
+        "the turn ended on the full disk, not as the agent ended it: {out}"
+    );
+    wait_for(&dir, "lane", "ev-40 ", Duration::from_secs(10));
+
+    let sent = cli(&dir, &["send", "--prompt-id", "after-disk", "lane", "after the disk"]);
+    assert!(sent.status.success(), "the send after space returned: {}", text(&dir, &sent));
+    let last = cli(&dir, &["last", "lane"]);
+    assert!(
+        String::from_utf8_lossy(&last.stdout).contains("echo: after the disk"),
+        "the send after space returned: {}",
+        text(&dir, &last)
     );
 }
