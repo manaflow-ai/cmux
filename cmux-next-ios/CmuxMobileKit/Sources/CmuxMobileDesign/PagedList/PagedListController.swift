@@ -891,15 +891,21 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard loaded, !updating, !keeping, !laying,
               sliding || (scrolling && !followsNewest && !spring.isRunning) else { return }
         let top = drawnOffset + collectionView.adjustedContentInset.top
+        // The row being read, as the rest of the list reads it (``firstReadable()``): the first row whose
+        // top is in view, the row cut by the top edge only when no row's top is. Holding the cut row's top
+        // undid the layout's own correction when that row changed height mid-scroll (it moves the offset
+        // by the change, for a row that starts above the top edge), and moved every row below by it.
         var best: (id: CellID, minY: CGFloat)?
+        var cut: (id: CellID, minY: CGFloat)?
         // The cells as drawn: their frames are the last pass's (the layout may already hold the next).
         for cell in collectionView.visibleCells where cell.frame.maxY > top + 0.5 {
-            guard best == nil || cell.frame.minY < best!.minY,
+            let isCut = cell.frame.minY < top - 0.5
+            guard isCut ? (cut == nil || cell.frame.minY < cut!.minY) : (best == nil || cell.frame.minY < best!.minY),
                   let indexPath = collectionView.indexPath(for: cell),
                   let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
-            best = (id, cell.frame.minY)
+            if isCut { cut = (id, cell.frame.minY) } else { best = (id, cell.frame.minY) }
         }
-        if let best { passHold = (best.id, best.minY - drawnOffset) }
+        if let hold = best ?? cut { passHold = (hold.id, hold.minY - drawnOffset) }
     }
 
     private func holdAcrossPass() {

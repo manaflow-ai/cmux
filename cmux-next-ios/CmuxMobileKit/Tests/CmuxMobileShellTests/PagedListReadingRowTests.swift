@@ -159,5 +159,27 @@ import UIKit
         #expect(abs(after - scrolled) <= 0.5, "the row being read moved \(after - scrolled) pt under the insert")
         #expect(abs(host.worst) <= 0.5, "the measure read a \(host.worst) pt shift: \(host.worstDetail)")
     }
+
+    /// Mid-drag, the row cut by the top edge sizes itself in a layout pass (its content grew, its value
+    /// the same): the rows below it stay put. The layout moves the offset by the growth for a row that
+    /// starts above the top edge; the per-pass hold that kept the cut row's top put the offset back and
+    /// moved every row below by the growth (review r3 of #45778, finding M2).
+    @Test func aCutRowThatSizesItselfMidDragMovesNothingBelowIt() throws {
+        // No height cache: the row's value does not change, so a cached height would hold it at 60.
+        let host = Host(cachesHeights: false)
+        try host.rest(at: 10, cut: 20)
+        host.list.tracksInTests = true
+        defer { host.list.tracksInTests = false }
+        host.settle()
+        let below = try #require(host.top(11))
+        host.measure()
+        host.grown.heights[10] = 82
+        host.settle()
+        let grown = try #require(host.height(10))
+        #expect(abs(grown - 82) < 0.5, "row 10 measured \(grown) pt: the growth did not land")
+        let after = try #require(host.top(11))
+        #expect(abs(after - below) <= 0.5, "the row under the cut row moved \(after - below) pt mid-drag")
+        #expect(abs(host.worst) <= 0.5, "the measure read a \(host.worst) pt shift: \(host.worstDetail)")
+    }
 }
 #endif
