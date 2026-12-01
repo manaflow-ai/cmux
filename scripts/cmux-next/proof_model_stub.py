@@ -39,11 +39,15 @@ GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth"
 # Codex's OAuth client: acpmux's CODEX_CLIENT_ID (cmux-tui/crates/acpmux/src/chatgpt/mod.rs); a test pins the two.
 CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 ACPMUX_CODEX_CLIENT_RS = ROOT / "cmux-tui/crates/acpmux/src/chatgpt/mod.rs"
+# acpmux saves a Claude login with this prefix without asking Anthropic (key_check.rs
+# MODEL_STUB_CLAUDE_TOKEN_PREFIX; a test pins the two), so the made-up login can be added as a connection.
+CLAUDE_LOGIN_PREFIX = "sk-ant-oat01-proofstub"
+ACPMUX_KEY_CHECK_RS = ROOT / "cmux-tui/crates/acpmux/src/key_check.rs"
 
 
 def claude_login() -> str:
     """A made-up `claude setup-token` login (claude_login_cache.valid's shape)."""
-    return "sk-ant-oat01-proofstub" + secrets.token_hex(24)
+    return CLAUDE_LOGIN_PREFIX + secrets.token_hex(24)
 
 
 def codex_login(now: float | None = None) -> str:

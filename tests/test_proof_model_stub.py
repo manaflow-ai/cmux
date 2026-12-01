@@ -123,6 +123,13 @@ class StubShape(unittest.TestCase):
         self.assertEqual(proof_model_stub.bearer(False, login), json.loads(login)["tokens"]["access_token"])
         self.assertEqual(proof_model_stub.bearer(True, "tok"), "tok")
 
+    def test_claude_login_is_one_acpmux_saves_without_asking_anthropic(self):
+        # Run 46450242852: acpmux asked Anthropic about the made-up login, which refused it, so the proof's Claude
+        # connection was never added. key_check.rs saves a login with the stub's prefix unasked.
+        rs = proof_model_stub.ACPMUX_KEY_CHECK_RS.read_text(encoding="utf-8")
+        self.assertIn(f'pub const MODEL_STUB_CLAUDE_TOKEN_PREFIX: &str = "{proof_model_stub.CLAUDE_LOGIN_PREFIX}";', rs)
+        self.assertTrue(proof_model_stub.claude_login().startswith(proof_model_stub.CLAUDE_LOGIN_PREFIX))
+
     def test_codex_login_passes_acpmux_import_checks(self):
         # Run 46450289766: acpmux refused the stub's Codex login (chatgpt.wrong_client): its ID token had no `aud`.
         # The import (chatgpt/import.rs, jwt::unverified + claims_of) needs aud = CODEX_CLIENT_ID, a sub, an account.
