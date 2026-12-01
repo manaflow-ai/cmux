@@ -84,7 +84,10 @@ public actor EngineSidecar {
     }
 
     private var run: Run? {
-        didSet { livePID.withLock { $0 = run?.pid } }
+        didSet {
+            let pid = run?.pid
+            livePID.withLock { $0 = pid }
+        }
     }
     /// The running engine's process id, for ``terminateForAppExit()`` (the app's quit cannot await).
     private nonisolated let livePID = OSAllocatedUnfairLock<pid_t?>(initialState: nil)
