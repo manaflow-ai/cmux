@@ -12,13 +12,16 @@
 //! and is held only for the call. Time is the source's own monotonic clock in milliseconds
 //! (`now_ms`, from any origin, never going back), so a test's clock drives the hold too.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use cmux_composer_send::chat::{
-    Attachment, CancelStep, DEFAULT_HOLD, EditStep, PendingSend, PromptDone, PromptLook, PromptOutbox,
-    PromptOutcome, Refusal, ResendState, UploadState, is_transient_refusal,
+    Attachment, CancelStep, DEFAULT_HOLD, DurablePrompt, EditStep, PendingSend, PromptDone, PromptLook,
+    PromptOutbox, PromptOutcome, Refusal, ResendState, UploadState, is_transient_refusal,
 };
+use serde::{Deserialize, Serialize};
 
 /// How a prompt ended.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -161,6 +164,116 @@ struct Inner {
     outbox: PromptOutbox,
     /// `now_ms` 0 on the outbox's clock.
     origin: Instant,
+    /// Where held prompts are kept across an app kill ("Keep Sends While Offline"), if on.
+    store: Option<Store>,
+}
+
+/// The chat's held prompts on disk: one JSON file per chat, rewritten (temp file, then rename)
+/// whenever what is held changes, removed when nothing is.
+struct Store {
+    path: PathBuf,
+    /// The source's own encoding of each prompt (what it writes when the prompt goes).
+    payloads: HashMap<String, String>,
+    /// An instant on the outbox's clock and the wall clock's milliseconds at it.
+    anchor: (Instant, u64),
+    written: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoreFile {
+    v: u32,
+    prompts: Vec<StoredPrompt>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredPrompt {
+    id: String,
+    text: String,
+    resend: bool,
+    tapped_wall_ms: u64,
+    payload: String,
+}
+
+impl Store {
+    fn wall_ms(&self, at: Instant) -> u64 {
+        let (instant, wall) = self.anchor;
+        if at >= instant {
+            wall.saturating_add(ms_duration(at - instant))
+        } else {
+            wall.saturating_sub(ms_duration(instant - at))
+        }
+    }
+
+    fn instant(&self, wall_ms: u64) -> Instant {
+        let (instant, wall) = self.anchor;
+        if wall_ms >= wall {
+            instant + Duration::from_millis(wall_ms - wall)
+        } else {
+            instant.checked_sub(Duration::from_millis(wall - wall_ms)).unwrap_or(instant)
+        }
+    }
+}
+
+impl Inner {
+    /// Writes what is held now when it changed. Best effort: a failed write keeps the prompts in
+    /// memory, where they go as before.
+    fn persist(&mut self) {
+        let Some(store) = self.store.as_mut() else { return };
+        let durable = self.outbox.durable();
+        store.payloads.retain(|id, _| durable.iter().any(|d| d.id == *id));
+        let prompts: Vec<StoredPrompt> = durable
+            .into_iter()
+            .filter_map(|d| {
+                let payload = store.payloads.get(&d.id)?.clone();
+                Some(StoredPrompt {
+                    tapped_wall_ms: store.wall_ms(d.tapped),
+                    id: d.id,
+                    text: d.text,
+                    resend: d.resend,
+                    payload,
+                })
+            })
+            .collect();
+        let body = if prompts.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(&StoreFile { v: 1, prompts }).unwrap_or_default()
+        };
+        if body == store.written {
+            return;
+        }
+        let wrote = if body.is_empty() {
+            match std::fs::remove_file(&store.path) {
+                Ok(()) => true,
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            }
+        } else {
+            write_atomic(&store.path, body.as_bytes()).is_ok()
+        };
+        if wrote {
+            store.written = body;
+        }
+    }
+}
+
+fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// A held prompt read back from disk at launch: the source rebuilds what it writes from
+/// `payload` (its own encoding).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatRestoredPrompt {
+    pub prompt_id: String,
+    pub text: String,
+    pub resend: bool,
+    pub tapped_ms: u64,
+    pub payload: String,
 }
 
 impl Inner {
@@ -198,6 +311,34 @@ pub struct ChatPromptOutbox {
 impl ChatPromptOutbox {
     fn inner(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The outbox for a call that may change what is held: kept on disk when it is dropped.
+    fn changing(&self) -> Changing<'_> {
+        Changing(self.inner())
+    }
+}
+
+/// A lock whose release writes the held prompts to the store (when there is one and they
+/// changed).
+struct Changing<'a>(MutexGuard<'a, Inner>);
+
+impl std::ops::Deref for Changing<'_> {
+    type Target = Inner;
+    fn deref(&self) -> &Inner {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Changing<'_> {
+    fn deref_mut(&mut self) -> &mut Inner {
+        &mut self.0
+    }
+}
+
+impl Drop for Changing<'_> {
+    fn drop(&mut self) {
+        self.0.persist();
     }
 }
 
@@ -249,8 +390,67 @@ impl ChatPromptOutbox {
             inner: Mutex::new(Inner {
                 outbox: PromptOutbox::new(Duration::from_millis(hold_ms), seed),
                 origin: Instant::now(),
+                store: None,
             }),
         }
+    }
+
+    /// "Keep Sends While Offline": unwritten prompts are held while the link is down, however
+    /// long, instead of coming back past the hold (which then bounds only a stall on a live
+    /// link). Off by default.
+    pub fn set_wait_offline(&self, on: bool) {
+        self.inner().outbox.set_wait_offline(on);
+    }
+
+    /// Keeps held prompts at `path` (one file per chat) so they survive an app kill, and gives
+    /// back the ones a previous run kept there, now queued again in tap order (each one that may
+    /// already be on the Mac as a resend: acpmux runs a `promptId` once). `wall_now_ms`: the
+    /// wall clock's milliseconds at `now_ms`. Turns on ``set_wait_offline``.
+    pub fn open_store(&self, path: String, now_ms: u64, wall_now_ms: u64) -> Vec<ChatRestoredPrompt> {
+        let mut inner = self.inner();
+        let now = inner.at(now_ms);
+        inner.outbox.set_wait_offline(true);
+        let mut store = Store {
+            path: PathBuf::from(path),
+            payloads: HashMap::new(),
+            anchor: (now, wall_now_ms),
+            written: String::new(),
+        };
+        let file: Option<StoreFile> = std::fs::read_to_string(&store.path).ok().and_then(|body| {
+            let file = serde_json::from_str(&body).ok();
+            if file.is_some() {
+                store.written = body;
+            }
+            file
+        });
+        let mut restored = Vec::new();
+        for p in file.map(|f| f.prompts).unwrap_or_default() {
+            let tapped = store.instant(p.tapped_wall_ms);
+            let durable = DurablePrompt { id: p.id.clone(), text: p.text.clone(), resend: p.resend, tapped };
+            if inner.outbox.restore(durable, now) {
+                store.payloads.insert(p.id.clone(), p.payload.clone());
+                restored.push(ChatRestoredPrompt {
+                    tapped_ms: inner.ms(tapped),
+                    prompt_id: p.id,
+                    text: p.text,
+                    resend: p.resend,
+                    payload: p.payload,
+                });
+            }
+        }
+        inner.store = Some(store);
+        inner.persist();
+        restored
+    }
+
+    /// What the source writes for `prompt_id` (its own encoding), kept beside it on disk. Without
+    /// a store, or for a prompt not here, nothing happens.
+    pub fn set_payload(&self, prompt_id: String, payload: String) {
+        let mut inner = self.inner();
+        if let Some(store) = inner.store.as_mut() {
+            store.payloads.insert(prompt_id, payload);
+        }
+        inner.persist();
     }
 
     pub fn set_hold_ms(&self, hold_ms: u64) {
@@ -275,7 +475,7 @@ impl ChatPromptOutbox {
         tapped_ms: u64,
         now_ms: u64,
     ) -> bool {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let (tapped, now) = (inner.at(tapped_ms), inner.at(now_ms));
         if upload_ids.is_empty() {
             // On the phone this is the prepared payload, handed off after all uploads or the
@@ -303,7 +503,7 @@ impl ChatPromptOutbox {
 
     /// The upload `upload_id` ended on the Mac at `mac_path`. Unknown ids are ignored.
     pub fn uploaded(&self, upload_id: String, mac_path: String, now_ms: u64) {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let now = inner.at(now_ms);
         inner.outbox.uploaded(&upload_id, mac_path, now);
     }
@@ -311,7 +511,7 @@ impl ChatPromptOutbox {
     /// The uploader gave up on `upload_id`: the prompt holding it, given up (`UploadFailed`),
     /// with its other uploads to cancel.
     pub fn upload_failed(&self, upload_id: String, reason: String) -> Option<ChatPromptDone> {
-        self.inner().outbox.upload_failed(&upload_id, reason).map(done)
+        self.changing().outbox.upload_failed(&upload_id, reason).map(done)
     }
 
     /// The next prompt to write, if one may go now.
@@ -333,31 +533,31 @@ impl ChatPromptOutbox {
 
     /// Its write took; its answer is awaited.
     pub fn wrote(&self, prompt_id: String) {
-        self.inner().outbox.wrote(&prompt_id);
+        self.changing().outbox.wrote(&prompt_id);
     }
 
     /// Its write failed: it goes again after a backoff, its wait aged from the failure (first) or moved on by what the write took.
     pub fn write_failed(&self, prompt_id: String, now_ms: u64) {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let now = inner.at(now_ms);
         inner.outbox.write_failed(&prompt_id, now);
     }
 
     /// Written, and its answer was lost: it goes again as a resend.
     pub fn lost(&self, prompt_id: String, now_ms: u64) {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let now = inner.at(now_ms);
         inner.outbox.lost(&prompt_id, now);
     }
 
     /// The Mac answered it.
     pub fn answered(&self, prompt_id: String) -> Option<ChatPromptDone> {
-        self.inner().outbox.answered(&prompt_id).map(done)
+        self.changing().outbox.answered(&prompt_id).map(done)
     }
 
     /// The Mac refused it.
     pub fn refused(&self, prompt_id: String) -> Option<ChatPromptDone> {
-        self.inner().outbox.refused(&prompt_id).map(done)
+        self.changing().outbox.refused(&prompt_id).map(done)
     }
 
     /// The Mac answered it with an error (`origin`, `code`, `reason`: `error.data`'s). A "not now"
@@ -372,7 +572,7 @@ impl ChatPromptOutbox {
         reason: Option<String>,
         now_ms: u64,
     ) -> Option<ChatRefusal> {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let now = inner.at(now_ms);
         let transient = is_transient_refusal(origin.as_deref(), code.as_deref(), reason.as_deref());
         Some(match inner.outbox.refusal(&prompt_id, transient, now)? {
@@ -393,7 +593,7 @@ impl ChatPromptOutbox {
         retry_in_ms: Option<u64>,
         now_ms: u64,
     ) -> Option<ChatPromptDone> {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let now = inner.at(now_ms);
         let state = ResendState::parse(&state, retry_in_ms)?;
         inner.outbox.resend_notice(&prompt_id, state, now).map(done)
@@ -407,17 +607,17 @@ impl ChatPromptOutbox {
 
     /// The person cancels it, at any point.
     pub fn cancel(&self, prompt_id: String) -> Option<ChatCancelStep> {
-        self.inner().outbox.cancel(&prompt_id).map(cancel_step)
+        self.changing().outbox.cancel(&prompt_id).map(cancel_step)
     }
 
     /// The Mac's answer to `_acpmux/queue_remove`: `removed` from its queue, or not.
     pub fn remove_answered(&self, prompt_id: String, removed: bool) -> Option<ChatPromptDone> {
-        self.inner().outbox.remove_answered(&prompt_id, removed).map(done)
+        self.changing().outbox.remove_answered(&prompt_id, removed).map(done)
     }
 
     /// Cancel without a failed mark left behind.
     pub fn delete(&self, prompt_id: String) -> Option<ChatCancelStep> {
-        self.inner().outbox.delete(&prompt_id).map(cancel_step)
+        self.changing().outbox.delete(&prompt_id).map(cancel_step)
     }
 
     /// The person edits it: in place, or (it may be on the Mac) as `new_prompt_id` in its place.
@@ -429,7 +629,7 @@ impl ChatPromptOutbox {
         upload_ids: Vec<String>,
         now_ms: u64,
     ) -> Option<ChatEditStep> {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let now = inner.at(now_ms);
         Some(match inner.outbox.edit(&prompt_id, new_prompt_id, text, upload_ids, now)? {
             EditStep::Edited { cancel_uploads } => ChatEditStep::Edited { cancel_upload_ids: cancel_uploads },
@@ -448,19 +648,19 @@ impl ChatPromptOutbox {
 
     /// Unwritten prompts given up at `now_ms` (all of them once one is past the hold), in order.
     pub fn expire(&self, now_ms: u64) -> Vec<ChatPromptDone> {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let now = inner.at(now_ms);
         inner.outbox.expire(now).into_iter().map(done).collect()
     }
 
     /// Gives up on `prompt_id` and every unwritten prompt after it, in order.
     pub fn give_up_from(&self, prompt_id: String) -> Vec<ChatPromptDone> {
-        self.inner().outbox.give_up_from(&prompt_id).into_iter().map(done).collect()
+        self.changing().outbox.give_up_from(&prompt_id).into_iter().map(done).collect()
     }
 
     /// Every unwritten prompt that never left, handed over (out of this outbox), in tap order.
     pub fn drain_unwritten(&self) -> Vec<ChatPromptTaken> {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let taken = inner.outbox.drain_unwritten();
         taken
             .into_iter()
@@ -680,5 +880,47 @@ mod tests {
         assert_eq!(outbox.resend_notice("a".into(), "weird".into(), None, 3_000), None);
         let refused = outbox.resend_notice("a".into(), "refused".into(), None, 4_000).unwrap();
         assert_eq!(refused.outcome, ChatPromptOutcome::Refused);
+    }
+
+    // Leo, 2026-12-01: "you can just type and you can just send". A send made offline is kept
+    // on disk, survives the app being killed, and goes once, in order, on the next launch.
+    #[test]
+    fn a_send_kept_on_disk_survives_an_app_kill_and_goes_once_in_order() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("chat.json").to_string_lossy().into_owned();
+        let wall = 1_700_000_000_000u64;
+        let first = ChatPromptOutbox::new(30_000, 1);
+        assert!(first.open_store(path.clone(), 0, wall).is_empty());
+        first.set_link(false, 0);
+        assert!(first.push("a".into(), "first".into(), vec![], false, 0, 0));
+        first.set_payload("a".into(), "{\"blocks\":1}".into());
+        assert!(first.push("b".into(), "second".into(), vec![], false, 5, 5));
+        first.set_payload("b".into(), "{\"blocks\":2}".into());
+        assert!(first.expire(3_600_000).is_empty(), "held offline for an hour");
+        drop(first); // the app is killed
+
+        let next = ChatPromptOutbox::new(30_000, 2);
+        let restored = next.open_store(path.clone(), 0, wall + 3_600_000);
+        assert_eq!(restored.iter().map(|r| r.prompt_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(restored[1].payload, "{\"blocks\":2}");
+        next.set_link(true, 10);
+        let a = next.next_request(10).expect("a goes first");
+        assert_eq!(a.prompt_id, "a");
+        next.wrote("a".into());
+        assert!(next.answered("a".into()).is_some());
+        let b = next.next_request(10).expect("then b");
+        assert_eq!(b.prompt_id, "b");
+        next.wrote("b".into());
+        // Killed again after b was written: b may be on the Mac, so it comes back as a resend.
+        drop(next);
+        let third = ChatPromptOutbox::new(30_000, 3);
+        let again = third.open_store(path.clone(), 0, wall + 3_700_000);
+        assert_eq!(again.len(), 1);
+        assert!(again[0].resend, "a written prompt goes again only as a resend (acpmux runs it once)");
+        third.set_link(true, 1);
+        assert!(third.next_request(1).is_some_and(|r| r.resend));
+        third.wrote("b".into());
+        third.answered("b".into());
+        assert!(!std::path::Path::new(&path).exists(), "nothing held, nothing kept");
     }
 }
