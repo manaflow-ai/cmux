@@ -12,6 +12,7 @@ use tokio_tungstenite::tungstenite::handshake::server::Request;
 use tokio_tungstenite::tungstenite::protocol::frame::Frame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
 
+use super::liveness::RETRY_AFTER_MAX;
 use super::*;
 
 /// The wall clock of [`a_pause_longer_than_the_backoff_resets_the_counters_whichever_wakeup_fires`]:
@@ -167,6 +168,51 @@ pub async fn accept_with_authorization(stream: TcpStream) -> (WebSocketStream<Tc
     .unwrap();
     let authorization = authorization.lock().unwrap().take().unwrap();
     (socket, authorization)
+}
+
+/// What a relay that predates Standby answers one: `unexpected-control`, not retryable, which the
+/// daemon reads as `StandbyEnd::Unsupported`.
+async fn refuse_standby(socket: &mut WebSocketStream<TcpStream>) {
+    send_test_control(
+        socket,
+        &RelayControl::Error {
+            code: "unexpected-control".into(),
+            message: "relay control message is not valid here".into(),
+            retryable: false,
+        },
+    )
+    .await;
+}
+
+/// The next socket that is not a Standby: upgraded, with its authorization and first control. A
+/// registered daemon also opens `STANDBY_SOCKETS` Standby sockets on every relay route; each is
+/// refused as a relay older than Standby would ([`refuse_standby`]), so a mock relay that is not
+/// about Standby behaves like one that predates it.
+async fn accept_skipping_standbys(
+    listener: &TcpListener,
+) -> (WebSocketStream<TcpStream>, String, RelayControl) {
+    loop {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (mut socket, authorization) = accept_with_authorization(stream).await;
+        let control = receive_test_control(&mut socket).await;
+        if matches!(control, RelayControl::Standby { .. }) {
+            refuse_standby(&mut socket).await;
+            continue;
+        }
+        return (socket, authorization, control);
+    }
+}
+
+/// Accept and refuse the `STANDBY_SOCKETS` Standbys a daemon opens once it is registered, as a
+/// relay that predates Standby would: the daemon asks again only after 600 s, so every later
+/// socket is the test's own.
+async fn refuse_standbys(listener: &TcpListener) {
+    for _ in 0..standby::STANDBY_SOCKETS {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (mut socket, _) = accept_with_authorization(stream).await;
+        assert!(matches!(receive_test_control(&mut socket).await, RelayControl::Standby { .. }));
+        refuse_standby(&mut socket).await;
+    }
 }
 
 /// A relay that takes the TCP connection and never answers the upgrade (a
@@ -606,6 +652,71 @@ async fn timed_out_credential_command_reports_its_stderr_length() {
     assert!(message.ends_with("timed out after 200 ms; stderr: 19 bytes"), "{message}");
 }
 
+/// A client ticket command whose answer comes only when the test writes it:
+/// `cat` of a FIFO, a slow peer on tokio's paused clock. The writer is a
+/// blocking task, which keeps the clock from moving on its own (tokio holds
+/// auto-advance while one runs) until `done` is sent: only `advance` moves it.
+#[cfg(unix)]
+fn fifo_ticket_command() -> (
+    tempfile::TempDir,
+    RelayCredentialSource,
+    std::sync::mpsc::Sender<Option<&'static str>>,
+    std::sync::mpsc::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("ticket");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let source = RelayCredentialSource::command("/bin/cat", [fifo.as_os_str().to_owned()]);
+    let (answer_tx, answer_rx) = std::sync::mpsc::channel::<Option<&'static str>>();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let writer = tokio::task::spawn_blocking(move || {
+        if let Ok(Some(answer)) = answer_rx.recv() {
+            std::fs::write(&fifo, answer).unwrap();
+        }
+        let _ = done_rx.recv();
+    });
+    (dir, source, answer_tx, done_tx, writer)
+}
+
+/// A client's ticket command that answers 12 s in (a busy machine, a slow
+/// service) is used: it was killed at a fixed 10 s and asked again from
+/// scratch, so a slow answer never came. No real time passes.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_client_ticket_command_answering_after_10_s_is_used() {
+    let (_dir, source, answer, done, writer) = fifo_ticket_command();
+    let started = Instant::now();
+    let fetch = tokio::spawn(async move { source.fetch().await });
+    // The fetch starts its command and its timeout before the clock moves.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::advance(Duration::from_secs(12)).await;
+    answer.send(Some("slow-ticket\n")).unwrap();
+    let credential = fetch.await.unwrap().unwrap();
+    assert_eq!(credential.expose(), "slow-ticket");
+    assert!(started.elapsed() >= Duration::from_secs(12), "{:?}", started.elapsed());
+    done.send(()).unwrap();
+    writer.await.unwrap();
+}
+
+/// A client's ticket command that never answers still ends, at its bound.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_hung_client_ticket_command_still_ends() {
+    let (_dir, source, answer, done, writer) = fifo_ticket_command();
+    let fetch = tokio::spawn(async move { source.fetch().await });
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::advance(DAEMON_TICKET_COMMAND_TIMEOUT).await;
+    let message = fetch.await.unwrap().unwrap_err().to_string();
+    assert!(message.contains("timed out after 35000 ms"), "{message}");
+    drop(answer);
+    done.send(()).unwrap();
+    writer.await.unwrap();
+}
 #[cfg(unix)]
 #[tokio::test]
 async fn background_registration_retries_a_failing_ticket_command_until_shutdown() {
@@ -816,19 +927,18 @@ async fn daemon_registers_again_when_the_relay_stops_answering_pings() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let (mut silent, authorization) = accept_with_authorization(stream).await;
+        let (mut silent, authorization, register) = accept_skipping_standbys(&listener).await;
         assert_eq!(authorization, "Bearer ticket-1");
-        assert!(matches!(receive_test_control(&mut silent).await, RelayControl::Register { .. }));
+        assert!(matches!(register, RelayControl::Register { .. }));
         // A 3 s lease pings every second; this relay never answers.
         send_test_control(&mut silent, &RelayControl::Registered { lease_seconds: 3 }).await;
-        let (stream, _) = tokio::time::timeout(Duration::from_secs(8), listener.accept())
-            .await
-            .expect("the daemon did not register again after its pings went unanswered")
-            .unwrap();
-        let (mut second, authorization) = accept_with_authorization(stream).await;
+        // The registration's Standbys are refused on the way (this relay predates them).
+        let (mut second, authorization, register) =
+            tokio::time::timeout(Duration::from_secs(8), accept_skipping_standbys(&listener))
+                .await
+                .expect("the daemon did not register again after its pings went unanswered");
         assert_eq!(authorization, "Bearer ticket-2");
-        assert!(matches!(receive_test_control(&mut second).await, RelayControl::Register { .. }));
+        assert!(matches!(register, RelayControl::Register { .. }));
         send_test_control(&mut second, &RelayControl::Registered { lease_seconds: 30 }).await;
         drop(silent);
         while second.next().await.is_some() {}
@@ -1872,6 +1982,111 @@ async fn an_inline_ready_makes_the_control_socket_the_circuit() {
     tokio::time::timeout(Duration::from_secs(10), server).await.unwrap().unwrap();
 }
 
+/// An early Connect (`with_early_connect`): `open` hands the control socket back before the
+/// relay answers, so the first frame reaches the relay *before* its `Ready`, one round trip
+/// sooner; the link's first receive reads that `Ready`, then the frames.
+#[tokio::test]
+async fn an_early_connect_sends_the_first_frame_before_the_ready() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (mut control, _) = accept_with_authorization(stream).await;
+        let RelayControl::Connect { lane, generation, inline, .. } =
+            receive_test_control(&mut control).await
+        else {
+            panic!("expected client connect");
+        };
+        assert!(inline, "an early Connect is an inline one");
+        // Nothing answered yet, and the first frame is already here.
+        let message = control.next().await.unwrap().unwrap();
+        let Message::Binary(payload) = message else {
+            panic!("expected the first frame behind the Connect, got {message:?}");
+        };
+        let circuit = CircuitId("early-circuit".into());
+        send_test_control(&mut control, &RelayControl::Ready { circuit, lane, generation }).await;
+        control.send(Message::Binary(payload)).await.unwrap();
+        let _ = control.next().await;
+    });
+
+    let group = early_provider().connect(early_request(address)).await.unwrap();
+    let link = tokio::time::timeout(
+        Duration::from_secs(10),
+        group.open(LinkRequest { lane: Lane::Control, generation: 0 }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    link.send(Bytes::from_static(b"msg1")).await.unwrap();
+    assert_eq!(link.receive().await.unwrap().unwrap(), &b"msg1"[..]);
+    link.close().await.unwrap();
+    group.close().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), server).await.unwrap().unwrap();
+}
+
+/// An early Connect the relay answers with `Allocated` (no Standby free) or an error: the link
+/// fails with `EARLY_CONNECT_NOT_INLINE`, the caller's cue to dial again with it off.
+#[tokio::test]
+async fn an_early_connect_answered_without_a_circuit_fails_for_the_redial() {
+    for answer in ["allocated", "error"] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut control, _) = accept_with_authorization(stream).await;
+            let RelayControl::Connect { lane, generation, .. } =
+                receive_test_control(&mut control).await
+            else {
+                panic!("expected client connect");
+            };
+            let reply = if answer == "allocated" {
+                RelayControl::Allocated {
+                    circuit: CircuitId("two-hop".into()),
+                    lane,
+                    generation,
+                    join_ticket: "join".into(),
+                }
+            } else {
+                RelayControl::Error {
+                    code: "slot-offline".into(),
+                    message: "no daemon".into(),
+                    retryable: true,
+                }
+            };
+            send_test_control(&mut control, &reply).await;
+            let _ = control.next().await;
+        });
+
+        let group = early_provider().connect(early_request(address)).await.unwrap();
+        let link = group.open(LinkRequest { lane: Lane::Control, generation: 0 }).await.unwrap();
+        let error = link.receive().await.unwrap_err().to_string();
+        assert!(error.contains(EARLY_CONNECT_NOT_INLINE), "{answer}: {error}");
+        let _ = link.close().await;
+        group.close().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), server).await.unwrap().unwrap();
+    }
+}
+
+fn early_provider() -> RelayProvider {
+    RelayProvider::new(RelayClientConfig {
+        slot: "test-slot".into(),
+        ticket: "client-ticket".into(),
+        maximum_frame_bytes: 64,
+        control_timeout: Duration::from_secs(5),
+    })
+    .unwrap()
+    .with_early_connect(true)
+}
+
+fn early_request(address: std::net::SocketAddr) -> ConnectRequest {
+    ConnectRequest {
+        endpoint: Url::parse(&format!("relay+ws://{address}/v1/relay")).unwrap(),
+        session: SessionId::ZERO,
+        lane_policy: LanePolicy::Isolated,
+        routing: BTreeMap::new(),
+    }
+}
+
 /// A registration's config as its loop holds it: the endpoint already the WebSocket URL.
 fn standby_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
     RelayDaemonConfig {
@@ -1890,22 +2105,35 @@ fn standby_ticket() -> standby::StandbyTicket {
     }
 }
 
-/// A Standby sends `Standby` with the registration's ticket, answers pings while it waits, and
-/// becomes the daemon's end of a circuit when the relay pairs it (`Ready`).
+/// A registration keeps `STANDBY_SOCKETS` Standbys on every relay route, the single-framed one
+/// included (`cmux-relay` pairs them too). Each sends `Standby` with the registration's ticket,
+/// answers pings while it waits, and becomes the daemon's end of a circuit when the relay pairs it
+/// (`Ready`).
 #[tokio::test]
 async fn a_standby_waits_registered_and_becomes_the_circuit_the_relay_pairs() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let (mut socket, authorization) = accept_with_authorization(stream).await;
-        assert_eq!(authorization, "Bearer registration-ticket");
-        let RelayControl::Standby { slot, ticket, .. } = receive_test_control(&mut socket).await
-        else {
-            panic!("expected standby");
-        };
-        assert_eq!((slot.as_str(), ticket.as_str()), ("standby-slot", "registration-ticket"));
-        send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 }).await;
+        let mut waiting = Vec::new();
+        for _ in 0..standby::STANDBY_SOCKETS {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut socket, authorization) = accept_with_authorization(stream).await;
+            assert_eq!(authorization, "Bearer registration-ticket");
+            let RelayControl::Standby { slot, ticket, .. } =
+                receive_test_control(&mut socket).await
+            else {
+                panic!("expected standby");
+            };
+            assert_eq!((slot.as_str(), ticket.as_str()), ("standby-slot", "registration-ticket"));
+            send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 }).await;
+            waiting.push(socket);
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), listener.accept()).await.is_err(),
+            "more than STANDBY_SOCKETS Standbys were opened"
+        );
+        // Pair one; the others stay registered and unpaired.
+        let mut socket = waiting.remove(0);
         send_test_control(&mut socket, &RelayControl::Ping { nonce: 9 }).await;
         assert!(matches!(receive_test_control(&mut socket).await, RelayControl::Pong { nonce: 9 }));
         send_test_control(
@@ -1925,9 +2153,7 @@ async fn a_standby_waits_registered_and_becomes_the_circuit_the_relay_pairs() {
     let tls = RelayTls::default();
     let mut standbys =
         standby::Standbys::new(&config, RelayCircuitFraming::Single, &tls, &standby_ticket());
-    // A self-hosted relay's framing keeps none.
-    assert!(standbys.is_empty());
-    standbys.replace(&standby::StandbyEnd::Lapsed, standby_ticket());
+    assert!(!standbys.is_empty(), "a single-framed relay route keeps Standbys too");
     let end = tokio::time::timeout(Duration::from_secs(5), standbys.next()).await.unwrap();
     let Some(standby::StandbyEnd::Paired(circuit, link)) = end else {
         panic!("the standby was not paired");
@@ -1938,36 +2164,30 @@ async fn a_standby_waits_registered_and_becomes_the_circuit_the_relay_pairs() {
     tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
 }
 
-/// A relay older than Standby refuses it (`unexpected-control`, not retryable): the daemon keeps
-/// the circuit-DO route and does not ask again soon.
+/// A relay older than Standby refuses it (`unexpected-control`, not retryable): each of the
+/// registration's `STANDBY_SOCKETS` ends `Unsupported`, the daemon keeps the circuit-DO route, and
+/// it does not ask again soon (`STANDBY_UNSUPPORTED_WAIT`).
 #[tokio::test]
 async fn a_relay_that_refuses_standby_leaves_the_circuit_route() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let (mut socket, _) = accept_with_authorization(stream).await;
-        assert!(matches!(receive_test_control(&mut socket).await, RelayControl::Standby { .. }));
-        send_test_control(
-            &mut socket,
-            &RelayControl::Error {
-                code: "unexpected-control".into(),
-                message: "relay control message is not valid here".into(),
-                retryable: false,
-            },
-        )
-        .await;
+        refuse_standbys(&listener).await;
         // Not asked again within the test.
-        assert!(tokio::time::timeout(Duration::from_millis(500), listener.accept()).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), listener.accept()).await.is_err(),
+            "a refused Standby was asked again"
+        );
     });
     let config = standby_config(address);
     let tls = RelayTls::default();
     let mut standbys =
         standby::Standbys::new(&config, RelayCircuitFraming::Single, &tls, &standby_ticket());
-    standbys.replace(&standby::StandbyEnd::Lapsed, standby_ticket());
-    let end = tokio::time::timeout(Duration::from_secs(5), standbys.next()).await.unwrap();
-    assert!(matches!(end, Some(standby::StandbyEnd::Unsupported)));
-    standbys.replace(&standby::StandbyEnd::Unsupported, standby_ticket());
+    for _ in 0..standby::STANDBY_SOCKETS {
+        let end = tokio::time::timeout(Duration::from_secs(5), standbys.next()).await.unwrap();
+        assert!(matches!(end, Some(standby::StandbyEnd::Unsupported)));
+        standbys.replace(&standby::StandbyEnd::Unsupported, standby_ticket());
+    }
     assert!(tokio::time::timeout(Duration::from_millis(600), standbys.next()).await.is_err());
     server.await.unwrap();
 }
@@ -2139,6 +2359,9 @@ async fn a_daemon_joins_an_incoming_circuit_on_a_second_socket_when_the_first_ha
         let (mut control, _) = accept_with_authorization(stream).await;
         assert!(matches!(receive_test_control(&mut control).await, RelayControl::Register { .. }));
         send_test_control(&mut control, &RelayControl::Registered { lease_seconds: 30 }).await;
+        // This relay predates Standby: the registration's Standbys are refused before the
+        // Incoming, so the next sockets are the circuit's.
+        refuse_standbys(&listener).await;
         let circuit = CircuitId("first-circuit".into());
         let lane = LaneToken("lane-0".into());
         send_test_control(
@@ -2328,4 +2551,130 @@ async fn a_daemon_registers_on_a_second_socket_when_the_first_open_hangs() {
         .await
         .expect("relay registration shutdown did not complete");
     server.abort();
+}
+
+#[test]
+fn retryable_allocation_error_carries_the_relays_reason() {
+    let error = relay_unavailable_detail(
+        "relay allocation is temporarily unavailable",
+        "slot-circuit-capacity",
+        "slot live circuit limit reached: 30 leased (2 unjoined, 28 active) + 2 inline of 32",
+    );
+    assert_eq!(
+        error.to_string(),
+        relay_unavailable("relay allocation is temporarily unavailable", "slot-circuit-capacity")
+            .to_string()
+            + ": slot live circuit limit reached: 30 leased (2 unjoined, 28 active) + 2 inline of 32"
+    );
+    assert!(error.to_string().contains("(relay code slot-circuit-capacity): slot live"));
+    for hostile in ["", "line\nbreak", &"x".repeat(201)] {
+        assert_eq!(
+            relay_unavailable_detail("prefix", "slot-busy", hostile).to_string(),
+            relay_unavailable("prefix", "slot-busy").to_string(),
+            "{hostile:?} is not shown"
+        );
+    }
+}
+
+#[test]
+fn retry_after_is_read_in_seconds_and_capped() {
+    let mut headers = http::HeaderMap::new();
+    assert_eq!(retry_after_of(&headers), None);
+    headers.insert(http::header::RETRY_AFTER, "1".parse().unwrap());
+    assert_eq!(retry_after_of(&headers), Some(Duration::from_secs(1)));
+    headers.insert(http::header::RETRY_AFTER, " 7 ".parse().unwrap());
+    assert_eq!(retry_after_of(&headers), Some(Duration::from_secs(7)));
+    headers.insert(http::header::RETRY_AFTER, "86400".parse().unwrap());
+    assert_eq!(retry_after_of(&headers), Some(RETRY_AFTER_MAX));
+    headers.insert(http::header::RETRY_AFTER, "Wed, 21 Oct 2026 07:28:00 GMT".parse().unwrap());
+    assert_eq!(retry_after_of(&headers), None);
+}
+
+/// A Connect refused for its ticket or its CarrierGrant is retryable and names the relay's code,
+/// so the dial's next attempt fetches a fresh pair (cloud-link-connect-production, 2026-11-30
+/// 09:55Z: one refusal ended dial 19 of both runners as "relay rejected the authenticated
+/// operation", with no code). A refusal no fresh credential cures stays terminal, with its code.
+#[test]
+fn a_refused_ticket_or_grant_is_retryable_and_names_its_code() {
+    for code in [
+        "unauthorized",
+        "ticket-expired",
+        "grant-replayed",
+        "grant-expired",
+        "grant-rejected",
+        "grant-required",
+    ] {
+        assert!(relay_credential_refusal(code), "{code}");
+        let error = relay_credential_rejection(code);
+        assert!(error.is_retryable_carrier_failure(), "{code}: {error}");
+        assert!(error.to_string().contains(&format!("(relay code {code})")), "{error}");
+    }
+    for code in ["grant-unverifiable", "invalid-connect", "slot-busy"] {
+        assert!(!relay_credential_refusal(code), "{code}");
+    }
+    let terminal = relay_rejection("invalid-connect");
+    assert!(!terminal.is_retryable_carrier_failure());
+    assert!(terminal.to_string().contains("(relay code invalid-connect)"), "{terminal}");
+}
+
+#[test]
+fn relay_close_words_name_the_code_and_a_clean_reason() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    assert_eq!(relay_close_words(None), "the relay closed the circuit with no close code");
+    let empty = CloseFrame { code: CloseCode::Away, reason: "".into() };
+    assert_eq!(relay_close_words(Some(&empty)), "the relay closed the circuit (close 1001)");
+    let noisy = CloseFrame {
+        code: CloseCode::Error,
+        reason: format!("peer\n\u{7}gone{}", "x".repeat(400)).into(),
+    };
+    let words = relay_close_words(Some(&noisy));
+    assert!(words.starts_with("the relay closed the circuit (close 1011: peergone"), "{words}");
+    assert!(!words.contains('\n') && !words.contains('\u{7}'), "{words}");
+    assert!(words.len() < 200, "reason was not bounded: {words}");
+}
+
+// Every session-move page dial that failed since 19:09Z said only
+// "link closed during handshake": the relay's close code and reason were dropped, so nobody
+// could tell a relay-side close from the source dropping the link. The link keeps them now,
+// and the handshake error carries them (keeping the prefix the carrier contract matches).
+#[tokio::test]
+async fn relay_circuit_close_frame_reaches_the_handshake_error() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        socket
+            .close(Some(CloseFrame {
+                code: CloseCode::Error,
+                reason: "circuit peer disconnected".into(),
+            }))
+            .await
+            .unwrap();
+        while socket.next().await.is_some() {}
+    });
+    let socket =
+        match connect_relay_socket_once(&endpoint, None, 1 << 16, &RelayTls::default()).await {
+            Ok(socket) => socket,
+            Err(_) => panic!("relay WebSocket dial failed"),
+        };
+    let link =
+        RelayCircuitLink::new_with_framing("test", 1 << 16, RelayCircuitFraming::Single, socket);
+    assert_eq!(link.closed_by(), None);
+    assert!(link.receive().await.unwrap().is_none(), "a Close frame ends the link");
+    let who = link.closed_by().expect("the relay's close was not kept");
+    assert!(who.contains("close 1011: circuit peer disconnected"), "{who}");
+
+    let error = crate::crypto::CryptoError::UnexpectedEof { closed_by: Some(who) };
+    let text = error.to_string();
+    assert!(
+        text.starts_with("link closed during handshake: the relay closed the circuit"),
+        "{text}"
+    );
+    server.await.unwrap();
 }
