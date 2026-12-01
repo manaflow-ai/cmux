@@ -1692,27 +1692,37 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # whatever"): build-for-testing once, then test-without-building runs its .xctestrun, so the build and the tests
   # each get their own time in the summary and a test-only rerun on this DerivedData builds nothing.
   # Guard: tests/test_ios_sim_kit_build_test_split.py.
+  # A stale precompiled module in the kept dd-test is cleared and the build runs ONE more time, as dd and dd-ui are
+  # built again: the FFI header this step rebuilt changed under dd-test's modules ("CmuxMobileLinkFFIFFI.h has been
+  # modified since the module file ... (size changed from expected 307661 to 307670)", steps 5c6e1116 and 7e3195c5
+  # on aws-m4pro-7, 2026-11-30) and the suite died at compile time with no test run. Any other failure is the
+  # verdict. xcodebuild refuses a result bundle path that exists. Guard: tests/test_ios_sim_warm_dd.py.
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
     -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"})
-  set +e
   kit_build_t0=$SECONDS
   compile_open "CmuxMobileKit tests, build-for-testing"
-  (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing "${kit_xcb[@]}") >"$work/test.log" 2>&1
-  test_status=$?
+  for kit_try in 1 2; do
+    test_status=0
+    (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing "${kit_xcb[@]}") >"$work/test.log" 2>&1 || test_status=$?
+    if [[ $test_status -eq 0 || $kit_try -eq 2 ]] || ! "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/test.log"; then
+      break
+    fi
+    note "- stale precompiled modules in $dd_root/dd-test: cleared, built again"
+    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"
+  done
   compile_close
   kit_build_s=$((SECONDS - kit_build_t0))
   kit_test_s=0
   if [[ $test_status -eq 0 ]]; then
     kit_test_t0=$SECONDS
     kit_env+=("TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}")
+    rm -rf "$work/kit.xcresult"
     (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test-without-building "${kit_xcb[@]}" \
-      -resultBundlePath "$work/kit.xcresult") >>"$work/test.log" 2>&1
-    test_status=$?
+      -resultBundlePath "$work/kit.xcresult") >>"$work/test.log" 2>&1 || test_status=$?
     kit_test_s=$((SECONDS - kit_test_t0))
   else
     tail -60 "$work/test.log"
   fi
-  set -e
   note "- CmuxMobileKit tests: build-for-testing ${kit_build_s} s, test-without-building ${kit_test_s} s"
   xcrun simctl shutdown "$test_udid" >/dev/null 2>&1 || true
   xcrun simctl delete "$test_udid" >/dev/null 2>&1 || true
