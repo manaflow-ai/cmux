@@ -62,18 +62,61 @@ fn a_worktree_shares_its_main_checkouts_fetches() {
     run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
     let wt = repo.path().join("wt");
     run(&["worktree", "add", "-q", wt.to_str().unwrap()]);
-    let Intent::Fetch { key: main, .. } =
-        classify("git", &words("fetch origin"), repo.path(), "git")
-    else {
-        panic!()
+    let key = |w: &str, at: &std::path::Path| match classify("git", &words(w), at, "git") {
+        Intent::Fetch { key, git_dir, .. } => (key, git_dir),
+        other => panic!("{w}: {other:?}"),
     };
-    let Intent::Fetch { key: other, git_dir, .. } =
-        classify("git", &words("fetch origin"), &wt, "git")
-    else {
-        panic!()
-    };
-    assert_eq!(main, other, "one repository, one key");
+    let (main, _) = key("fetch origin main", repo.path());
+    let (other, git_dir) = key("fetch origin main", &wt);
+    assert_eq!(main, other, "a named refspec: one repository, one key");
     assert!(git_dir.to_string_lossy().contains("worktrees"), "own FETCH_HEAD: {git_dir:?}");
+    // With no refspec, a fetch's FETCH_HEAD merge marks follow the branch's upstream: branches
+    // with none (an agent's own branch) share it, ...
+    let (plain_main, _) = key("fetch origin", repo.path());
+    let (plain_wt, _) = key("fetch origin", &wt);
+    assert_eq!(plain_main, plain_wt, "no upstream on either branch: shared");
+    // ... and a branch tracking something else does not.
+    run(&["config", "branch.wt.remote", "origin"]);
+    run(&["config", "branch.wt.merge", "refs/heads/feature"]);
+    let (tracking, _) = key("fetch origin", &wt);
+    assert_ne!(plain_main, tracking, "another upstream: its own FETCH_HEAD marks");
+    assert_eq!(tracking, key("fetch -q origin", &wt).0, "but shared on that upstream");
+}
+
+#[test]
+fn a_fetch_names_a_refspec_only_after_its_remote() {
+    for (w, named) in [
+        ("origin main", true),
+        ("origin", false),
+        ("", false),
+        ("-j 4 origin", false),
+        ("--jobs 4 origin main", true),
+        ("--all", false),
+        ("--multiple origin upstream", false),
+        ("--prune origin +refs/heads/*:refs/remotes/origin/*", true),
+    ] {
+        let ws: Vec<&str> = w.split_whitespace().collect();
+        assert_eq!(super::intent::fetch_names_refspec(&ws), named, "{w}");
+    }
+}
+
+#[test]
+fn the_real_program_is_never_a_collate_shim() {
+    let shims = tempfile::tempdir().unwrap();
+    let dir = shims.path().join(SHIM_DIR);
+    install(&dir, std::path::Path::new("/bin/false")).unwrap();
+    let real = tempfile::tempdir().unwrap();
+    let git = real.path().join("git");
+    std::fs::write(&git, "#!/bin/sh\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // A shim folder from another acpmux home first on PATH: still skipped.
+    let path = format!("{}:{}", dir.display(), real.path().display());
+    assert_eq!(which("git", &path), Some(git));
+    assert!(shim_script(std::path::Path::new("/x/acpmux"), &dir, "rg").contains(SHIM_DIR_ENV));
 }
 
 #[test]

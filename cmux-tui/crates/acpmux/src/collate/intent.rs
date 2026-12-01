@@ -1,7 +1,7 @@
 //! What a call is, for collation: [`classify`] over a program's argv.
 
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// What one call is, for collation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +79,77 @@ fn noise_option(a: &str) -> bool {
     matches!(a, "-q" | "--quiet" | "-v" | "--verbose" | "--progress" | "--no-progress")
 }
 
+/// Fetch options that take their value as the next word.
+fn fetch_value_option(a: &str) -> bool {
+    matches!(a, "-j" | "--jobs" | "--negotiation-tip" | "--recurse-submodules-default" | "--filter")
+}
+
+/// Whether a fetch's words (`git fetch` aside) name a refspec after the remote: then what it
+/// takes and writes to `FETCH_HEAD` is the same from any worktree. `--all` and `--multiple`
+/// name remotes, not refspecs.
+pub fn fetch_names_refspec(words: &[&str]) -> bool {
+    let mut positional = 0;
+    let mut i = 0;
+    while i < words.len() {
+        let a = words[i];
+        if a == "--all" || a == "--multiple" {
+            return false;
+        }
+        if a == "--" {
+            positional += words.len() - i - 1;
+            break;
+        }
+        if fetch_value_option(a) {
+            i += 2;
+            continue;
+        }
+        if !a.starts_with('-') {
+            positional += 1;
+        }
+        i += 1;
+    }
+    positional >= 2
+}
+
+/// What decides a bare fetch's merge marks for the worktree at `repo`: its branch's
+/// `branch.X.remote` and `branch.X.merge` (none when detached or with no upstream), or, when they
+/// cannot be read, the git dir itself, so the fetch is shared with no other worktree.
+fn upstream_of(git: &str, repo: &Path, git_dir: &Path) -> Value {
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).unwrap_or_default();
+    let Some(branch) = head.trim().strip_prefix("ref: refs/heads/") else {
+        return json!({"detached": true});
+    };
+    let escaped: String = branch
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '/' || c == '-' || c == '_' {
+                c.to_string()
+            } else {
+                format!("\\{c}")
+            }
+        })
+        .collect();
+    let out = cmux_process::Command::new(git)
+        .arg("-C")
+        .arg(repo)
+        .args(["config", "--get-regexp"])
+        .arg(format!("^branch\\.{escaped}\\.(remote|merge)$"))
+        .env(DONE_ENV, "1")
+        .stdin(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
+        .output();
+    match out {
+        // 0: found; 1: no such keys (no upstream). Anything else: unknown, so not shared.
+        Ok(o) if o.status.code() == Some(0) || o.status.code() == Some(1) => {
+            let mut lines: Vec<String> =
+                String::from_utf8_lossy(&o.stdout).lines().map(str::to_owned).collect();
+            lines.sort();
+            json!(lines)
+        }
+        _ => json!({"gitDir": git_dir}),
+    }
+}
+
 /// What `git` at `repo` says its git dir and common git dir are, absolute.
 fn git_dirs(git: &str, repo: &Path) -> Option<(PathBuf, PathBuf)> {
     let out = cmux_process::Command::new(git)
@@ -147,7 +218,16 @@ fn classify_git(args: &[String], cwd: &Path, git: &str) -> Intent {
             let Some((git_dir, common)) = git_dirs(git, &repo) else { return Intent::Pass };
             let words: Vec<&str> =
                 rest.iter().map(String::as_str).filter(|a| !noise_option(a)).collect();
-            let key = json!({"common": common, "c": configs, "args": words}).to_string();
+            // With no refspec of its own, which `FETCH_HEAD` lines a fetch marks for merge follow
+            // the checked-out branch's upstream (`branch.X.remote`, `branch.X.merge`): such a
+            // fetch is shared only by callers whose branches have the same upstream (or none).
+            let key = if fetch_names_refspec(&words) {
+                json!({"common": common, "c": configs, "args": words}).to_string()
+            } else {
+                let upstream = upstream_of(git, &repo, &git_dir);
+                json!({"common": common, "upstream": upstream, "c": configs, "args": words})
+                    .to_string()
+            };
             Intent::Fetch { common, git_dir, key }
         }
         "ls-remote" => {
@@ -158,7 +238,10 @@ fn classify_git(args: &[String], cwd: &Path, git: &str) -> Intent {
                 rest.iter().map(String::as_str).filter(|a| !noise_option(a)).collect();
             let first = words.iter().find(|a| !a.starts_with('-'));
             let key = if first.is_some_and(|w| is_url(w)) {
-                json!({"c": configs, "args": words}).to_string()
+                // A URL's answer can still follow the repository's own config (`insteadOf`,
+                // credentials): inside a repository, its common dir is part of the key.
+                let common = git_dirs(git, &repo).map(|(_, c)| c);
+                json!({"common": common, "c": configs, "args": words}).to_string()
             } else {
                 let Some((_, common)) = git_dirs(git, &repo) else { return Intent::Pass };
                 json!({"common": common, "c": configs, "args": words}).to_string()
