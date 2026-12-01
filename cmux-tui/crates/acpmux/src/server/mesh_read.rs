@@ -42,6 +42,9 @@ use std::time::Duration;
 #[path = "mesh_read_parts.rs"]
 pub(crate) mod parts;
 
+#[path = "mesh_read_mirror.rs"]
+pub(crate) mod mirror;
+
 /// The methods a read may run: each answers a page of a session and changes nothing.
 const READ_METHODS: &[&str] = &[
     method::MUX_INFO,
@@ -413,7 +416,19 @@ pub(crate) async fn forward(
         return Some(Ok(json!({})));
     }
     let reply = if READ_METHODS.contains(&m) {
-        read_shared(hub, mesh, host, rest, m, params).await
+        // An older page read before with this daemon's own identity is answered from its copy
+        // (`mesh_read_mirror.rs`); a device's read always goes to the hub.
+        let kept = device.is_none().then(|| mirror::Key::of(host, rest, m, params)).flatten();
+        match kept.as_ref().and_then(|key| hub.mesh_read_mirror.get(key)) {
+            Some(page) => Ok(page),
+            None => {
+                let reply = read_shared(hub, mesh, host, rest, m, params).await;
+                if let (Some(key), Ok(reply)) = (&kept, &reply) {
+                    hub.mesh_read_mirror.keep(params, key, reply);
+                }
+                reply
+            }
+        }
     } else {
         read(mesh.as_ref(), host, rest, m, params).await
     };
