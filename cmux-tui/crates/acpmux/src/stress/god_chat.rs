@@ -423,6 +423,13 @@ fn costs(bytes: u64) -> Costs {
         let stalled_seen = stalled_seen.len() as u64;
         drop((stalled_tx, stalled_rx));
         drop(session);
+        // The daemon's shutdown (`shutdown.rs`): the journal's last checkpoint, then the seal. A
+        // bare drop is a kill: the store then checkpoints only on its 30 s timer, so the second
+        // restart below replayed the streamed deltas' journal or not by how long the stream ran,
+        // not by the history (chat-x0.1-cpu, run 46557553719: small 24.5 MB, god 37.5 MB, and
+        // god 23.1 MB on run 46536891430), as `fill` ends its home.
+        hub.flush();
+        hub.seal();
         drop(hub);
         Costs {
             log_mb,
