@@ -244,6 +244,18 @@ pub enum SessionCmd {
     /// worktree, a plain folder under the home maps to the same path under the machine's home. The
     /// chat here never runs again, and `resolve` and agent links lead to its new place.
     Move(MoveSessionsArgs),
+    /// List the copies of a checkout that earlier versions of `session move` left beside a
+    /// folder (`NAME.moved.XXXXXX`), and with --remove remove those that lose nothing: clean git
+    /// checkouts no chat here runs in, whose commits are also elsewhere.
+    #[command(name = "move-leftovers")]
+    MoveLeftovers {
+        /// Remove the copies that can go (without it nothing changes).
+        #[arg(long)]
+        remove: bool,
+        /// Also look in this folder (copies sit beside the folder they were made for).
+        #[arg(long = "in", value_name = "DIR")]
+        dirs: Vec<PathBuf>,
+    },
     /// Place an existing chat as the place menu does: `--mode auto`, `--mode cloud` or `--mode machine --machine NAME`. A chat moves only between turns (mid-turn it
     /// moves after the turn); a move that leaves something behind lists it and needs `--yes`;
     /// each move writes one line in the chat. `--undo` moves back; `--status` reads the pin.

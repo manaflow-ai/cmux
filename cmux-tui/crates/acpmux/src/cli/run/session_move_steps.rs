@@ -240,7 +240,7 @@ pub(super) async fn move_steps(
     let prepared = waiting(
         &name,
         "making its folder on the target",
-        prepare(&cwd, &home, &target, &remote, args, source, o),
+        prepare(&cwd, &home, &target, &remote, args, source, dst_end.client(), o),
     )
     .await;
     let record = match prepared {

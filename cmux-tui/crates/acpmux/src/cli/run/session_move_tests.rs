@@ -873,6 +873,11 @@ fn a_move_from_main_pushes_a_snapshot_ref_never_main_and_lands_detached() {
     let (notes, _) = target("no-wt", None);
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(notes[0].starts_with("no wt on PATH; cloning"), "{notes:?}");
+    // A second move to the same machine seeds its clone from the first: no whole clone again,
+    // and the move says so.
+    let (notes, _) = target("no-wt", None);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[1].starts_with(&format!("seeded the clone of {url} from ")), "{notes:?}");
     // A `wt` that refuses the commit as the real one does (a commit on no branch is not in its
     // partial-clone mirror): the clone, and a line naming why, never a silent fallback.
     let refusing = "#!/bin/sh\necho \"$*\" >> \"$WT_STANDIN_LOG\"\n\
@@ -1141,7 +1146,8 @@ fn a_chat_that_did_not_move_names_its_reason_in_the_moves_error() {
 
 /// A chat in a git repository with no remote (dirty) moves: its branches go as a bundle into a
 /// fresh repository at the same path under the target's home, its uncommitted work applied, and
-/// no remote is added on either side. A second move to the same place goes beside it. Before,
+/// no remote is added on either side. A second move to the same place, its folder holding
+/// uncommitted work, goes beside it. Before,
 /// every such chat failed with "has no origin remote to push".
 #[cfg(unix)]
 #[test]
@@ -1190,7 +1196,7 @@ fn a_repo_with_no_remote_moves_as_a_bundle_with_its_changes_and_no_remote() {
     assert_eq!(commit, head);
     let read = carry::snapshot(&|script, input| run_here(script, input), &c.top, true).unwrap();
     carry::check_base(&read, &commit).unwrap();
-    let there = unbundle_folder("", top, branch, subdir, &commit, &bundle).unwrap();
+    let there = unbundle_folder("", top, branch, subdir, &commit, &bundle, Some(&[])).unwrap();
     assert_eq!(Path::new(&there), target_home.join("scratch/demo/sub"));
     apply_carry("", &there, &read).unwrap();
 
@@ -1204,8 +1210,8 @@ fn a_repo_with_no_remote_moves_as_a_bundle_with_its_changes_and_no_remote() {
     assert!(git(&src, &["remote"]).is_empty(), "no remote added to the person's repository");
     assert_eq!(git(&src, &["rev-parse", "HEAD"]), head, "the source is as it was");
 
-    // The folder is taken now: a second move makes a fresh one beside it, never into it.
-    let again = unbundle_folder("", top, branch, "", &commit, &bundle).unwrap();
+    // The folder holds uncommitted work now: a second move makes one beside it, never into it.
+    let again = unbundle_folder("", top, branch, "", &commit, &bundle, Some(&[])).unwrap();
     assert_ne!(Path::new(&again), new.as_path());
     assert!(again.starts_with(&format!("{top}.moved.")), "{again}");
     assert_eq!(std::fs::read_to_string(new.join("sub/a.txt")).unwrap(), "a2", "untouched");

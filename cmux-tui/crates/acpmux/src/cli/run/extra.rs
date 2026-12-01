@@ -985,6 +985,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             };
             super::session_move::run(args, json_out).await
         }
+        Command::MoveLeftovers { remove, dirs } => {
+            super::session_move::leftovers::run(remove, dirs, json_out).await
+        }
         Command::Transfer { session, to, cwd, name, interrupt, after_turn } => {
             super::transfer::run(&session, &to, cwd, name, interrupt, after_turn, json_out).await
         }

@@ -1252,6 +1252,14 @@ pub enum Command {
     /// `session rebalance`'s flat form.
     #[command(hide = true)]
     Rebalance(RebalanceArgs),
+    /// `session move-leftovers`'s flat form.
+    #[command(hide = true)]
+    MoveLeftovers {
+        #[arg(long)]
+        remove: bool,
+        #[arg(long = "in", value_name = "DIR")]
+        dirs: Vec<PathBuf>,
+    },
     #[command(hide = true)]
     Transfer {
         session: String,
@@ -1668,6 +1676,7 @@ pub fn flatten(c: Command) -> Command {
                 Command::Transfer { session, to, cwd, name, interrupt, after_turn }
             }
             SessionCmd::Move(args) => Command::MoveSessions(args),
+            SessionCmd::MoveLeftovers { remove, dirs } => Command::MoveLeftovers { remove, dirs },
             SessionCmd::Rebalance(args) => Command::Rebalance(args),
             SessionCmd::LastMessage(a) => Command::LastMessage(a),
             SessionCmd::Tail { session, last, follow, since } => {
