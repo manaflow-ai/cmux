@@ -213,6 +213,7 @@ fn a_kept_result_answers_only_its_key_and_when_fresh() {
         stdout: String::new(),
         stderr: String::new(),
         fetch_head: None,
+        etag: None,
     };
     assert!(reusable(&kept, "k", 900, 2_100, 0), "began after the ask");
     assert!(reusable(&kept, "k", 1_500, 2_500, 30_000), "fresh success");
