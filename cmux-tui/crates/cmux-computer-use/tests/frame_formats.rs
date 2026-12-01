@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use cmux_computer_use::desktop::{Point, RawFrame};
+use cmux_computer_use::desktop::RawFrame;
 use cmux_computer_use::frame;
 
 const FIXTURES: &[&str] = &[
@@ -156,8 +156,7 @@ fn inputs() -> Vec<(String, u32, u32, Vec<u8>)> {
             println!("skip {rel}: not readable");
             continue;
         };
-        let raw =
-            RawFrame { width: w, height: h, rgba, scale: 1.0, origin: Point { x: 0.0, y: 0.0 } };
+        let raw = RawFrame { width: w, height: h, rgba, scale: 1.0, ..Default::default() };
         let (w, h, px) = frame::downscale(&raw, frame::DEFAULT_MAX_EDGE);
         let name = Path::new(rel).file_stem().unwrap().to_string_lossy().into_owned();
         inputs.push((name, w, h, px));
