@@ -980,6 +980,9 @@ pub mod geometry;
 pub mod group_hover_summary;
 pub mod keep_awake;
 pub mod layout_state;
+pub mod layout_tree;
+#[cfg(test)]
+mod layout_tree_tests;
 pub mod new_placement;
 pub mod optimistic;
 pub mod pane_drop_zones;
