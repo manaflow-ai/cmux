@@ -60,7 +60,39 @@ export function takeExternalInto(
 export type ComposerReadback = {
   text: string;
   attachments: { name: string; mimeType: string; bytes: number; source: string }[];
+  /// Why this page's last chat start was refused or failed, its prompt handed back to the composer
+  /// (App.tsx's two restore paths), or null. A composer that reads the prompt it sent with no
+  /// session says the start failed; this says why (feature-flows walk 46193898742 could not).
+  start_refused: { error: string; at: number } | null;
 };
+
+let lastStartRefusal: { error: string; at: number } | null = null;
+
+/// The words of a refused start: the error's message, with its code, reason and detail when it has
+/// them (a host refusal's reason names which start folder failed, `path.no_start_folder`).
+export function startRefusalText(error: unknown): string {
+  const fields = error as { code?: unknown; reason?: unknown; detail?: unknown } | null;
+  const code = fields?.code;
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error);
+  let text =
+    (typeof code === "string" || typeof code === "number") && !String(message).includes(String(code))
+      ? `${code}: ${message}`
+      : String(message);
+  for (const extra of [fields?.reason, fields?.detail]) {
+    if (typeof extra === "string" && extra !== "" && !text.includes(extra)) text += ` (${extra})`;
+  }
+  return text.slice(0, 300);
+}
+
+/// Notes a start whose prompt went back to the composer, for `chat.composer.get`.
+export function noteStartRefused(error: unknown, now: number = Date.now()): void {
+  lastStartRefusal = { error: startRefusalText(error), at: now };
+}
+
+/// Test seam: forget the last refusal.
+export function resetStartRefused(): void {
+  lastStartRefusal = null;
+}
 
 export function composerReadback(draft: {
   text: string;
@@ -74,5 +106,6 @@ export function composerReadback(draft: {
       bytes: chip.size,
       source: chip.source?.name ?? "",
     })),
+    start_refused: lastStartRefusal,
   };
 }
