@@ -605,6 +605,21 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const showsCard = failed && !waiting && !row.recovered && !dismissed;
   const promptOnly = row.toolCount === 0 && !text && !copy && !row.turnWork?.length && !row.changedFiles;
   if (!failed && promptOnly && !stoppedWord) return null;
+  // A failed turn that said nothing, whose card went (the chat went on, or its × closed it) and that
+  // offers no Retry, is that turn ended without an answer: no row, not a lone Fork glyph held open in
+  // its own line (Leo, 2026-11-30, ask-8789813421: "EITHER KEEP THE RENDER OR REMOVE THE SPACE IT AND
+  // ITS ICONS WOULDVE TAKEN UP").
+  if (
+    failed &&
+    promptOnly &&
+    !stoppedWord &&
+    !showsCard &&
+    !waiting &&
+    !footerRetry &&
+    !retryModels &&
+    !row.githubConnect
+  )
+    return null;
   // A failure reads as the turn's answer does: its own block above the footer row, never squeezed
   // into it (Codex, Claude desktop). The row is one quiet line under the answer's left edge; it
   // shows on hover or keyboard focus, and always for a failed turn (VirtualTranscript marks the
