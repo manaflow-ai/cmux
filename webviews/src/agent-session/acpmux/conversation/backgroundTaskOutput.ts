@@ -8,6 +8,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { visibleInterval } from "../../../ui/pageClock";
 import { stripAnsi } from "./toolOutputModel";
+import { useKept } from "../session-info/keptValue";
 
 /// How much of the end of a task's output an opened note reads.
 export const BACKGROUND_TAIL_BYTES = 16 * 1024;
@@ -213,7 +214,9 @@ export function useBackgroundTaskOutput(toolCallId: string, wanted: boolean): Ba
   // tasks finished", a note opening in two stages).
   const unsettled = Boolean(key) && output !== undefined && (output.unread === true || output.running === true);
   const retries = useRef({ key: "", count: 0 });
-  if (retries.current.key !== key) retries.current = { key, count: 0 };
+  // Started over for a new read, through useKept (keptValue.ts): a ref read during render keeps this
+  // hook out of the React Compiler.
+  useKept(retries, (last) => (last.key !== key ? { key, count: 0 } : last));
   useEffect(() => {
     if (!wanted) return;
     if (missing) {
