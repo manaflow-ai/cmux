@@ -57,8 +57,6 @@ fn entry(
 pub use state::*;
 #[cfg(test)]
 mod bounds_tests;
-#[cfg(test)]
-mod test_alloc;
 mod collapse;
 pub mod dialog;
 pub mod editor;
@@ -72,6 +70,8 @@ mod paste_link;
 mod picker;
 mod picks_hold;
 pub mod render;
+#[cfg(test)]
+mod test_alloc;
 pub use menu::{Menu, MenuAction};
 #[cfg(all(test, unix))]
 mod answering_tests;
