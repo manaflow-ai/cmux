@@ -280,7 +280,7 @@
       "needs_review": 416
     },
     "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Refusals.xcstrings": {
-      "needs_review": 1409
+      "needs_review": 1674
     },
     "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings": {
       "identical": 16,
@@ -393,7 +393,7 @@
     },
     "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/Resources/Localizable.xcstrings": {
       "identical": 11,
-      "needs_review": 248
+      "needs_review": 320
     },
     "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/Localizable.xcstrings": {
       "identical": 160,
