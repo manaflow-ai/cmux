@@ -40,13 +40,9 @@ use cmux_json::JsonSet as _;
 /// Longest model id or effort a pick saves (the pane's own limits).
 const MAX_VALUE: usize = 256;
 
-/// The option ids that carry thinking effort (`model_options::resolve_config_id`).
-const EFFORT_IDS: [&str; 5] =
-    ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level"];
-
 /// Whether `id` (a harness's own option id) carries thinking effort.
 pub(super) fn is_effort_id(id: &str) -> bool {
-    EFFORT_IDS.contains(&id)
+    super::model_options::EFFORT_OPTION_IDS.contains(&id)
 }
 
 /// The effort a `session/set_config_option` sets, if it sets one: an effort
@@ -65,6 +61,16 @@ pub(super) fn model_applied(session: &Session, model: &str) {
     let mut applied = session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     applied.model = Some(model.to_owned());
     applied.effort = None;
+}
+
+/// An attaching new chat already has an authoritative start effort. Keep that answer in
+/// its first listed/attached summary until any options arrive, including an empty list.
+/// No config read on the render path; the create resolved the value before publishing it.
+pub(super) fn pending_effort(session: &Session, meta: &SessionMeta) -> Option<String> {
+    if meta.turn_count != 0 || meta.config_options.is_some() {
+        return None;
+    }
+    session.pending_start_effort.get().cloned()
 }
 
 /// Env keys that choose a harness's main model (not a background or
@@ -467,13 +473,17 @@ impl Hub {
         // New Tab's own start model (Leo 2026-11-27: "it should purely just be new tab"): the one
         // above without the saved default a pick in a chat rewrites (`note_pick`), so a chat's pick
         // never becomes New Tab's model. Settings rows and the profile still decide it. Sent only
-        // when it differs; the page then asks for it by name.
+        // when it differs in model or source: the saved pick naming the catalog's own model is still
+        // no Settings choice, so New Tab's page may start on the chat the person is on instead
+        // (webviews selectedChatPick.ts). The page then asks for it by name.
         if pinned.is_none() && saved.model.is_some() {
             let own = crate::config::SessionDefaults { model: None, effort: None, ..saved.clone() };
             let (new_tab, _, _) = self.start_defaults(agent, profile, &own, None);
             let shown = v.get("model").and_then(Value::as_str);
+            let shown_source = v.get("modelSource").and_then(Value::as_str);
             match new_tab {
-                Some(m) if shown == Some(m.value.as_str()) => {}
+                Some(m)
+                    if shown == Some(m.value.as_str()) && shown_source == Some(m.source.as_str()) => {}
                 Some(m) => {
                     v.set("newTab", json!({"model": m.value, "modelSource": m.source.as_str()}));
                 }
@@ -511,4 +521,47 @@ pub(super) fn offers(reported: &[String], curated: &[String], model: &str) -> bo
         return true;
     }
     reported.iter().any(|r| names(r, model))
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod pending_effort_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pending_effort_summary_carries_only_the_owning_sessions_start_value() {
+        let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "pending-effort", "name": "pending-effort",
+            "harness": "claude", "cwd": "/tmp", "status": crate::store::SessionStatus::Idle,
+            "createdAt": 1, "updatedAt": 1
+        }))
+        .unwrap();
+        let session = hub.make_session(meta);
+        // A restored session has no new-start promise, even when it has never had a turn.
+        assert!(hub.session_summary(&session).get("pendingEffort").is_none());
+        session.pending_start_effort.set("high".into()).unwrap();
+        assert_eq!(hub.session_summary(&session)["pendingEffort"], "high");
+        assert_eq!(hub.session_detail(&session)["pendingEffort"], "high");
+        // A remote-origin session carries its own answer; no viewer's cache participates.
+        session.meta.lock().unwrap().remote_origin = true;
+        assert_eq!(hub.session_summary(&session)["pendingEffort"], "high");
+        // Any reported options end the promise, even when no effort option is offered.
+        session.meta.lock().unwrap().config_options = Some(json!([]).into());
+        assert!(hub.session_summary(&session).get("pendingEffort").is_none());
+        session.meta.lock().unwrap().config_options = Some(
+            json!([{
+                "id": "effort", "currentValue": "low", "options": [{"value": "low"}]
+            }])
+            .into(),
+        );
+        let settled = hub.session_summary(&session);
+        assert!(settled.get("pendingEffort").is_none());
+        assert_eq!(settled["effort"], "low");
+        // A later restart with options temporarily absent cannot revive a first-start label.
+        let mut meta = session.meta.lock().unwrap();
+        meta.config_options = None;
+        meta.turn_count = 1;
+        drop(meta);
+        assert!(hub.session_summary(&session).get("pendingEffort").is_none());
+    }
 }

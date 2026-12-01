@@ -165,6 +165,14 @@ path = "tests/test_cmux_next_fast_gates.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_fast_tier_seed_coalesce.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_fast_tier_seed_prune_deadline.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_fast_tier_seed_reserved.py"
 lane = "linux-guard"
 
@@ -173,7 +181,7 @@ path = "tests/test_cmux_next_fast_tier_seed_retry_window.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_next_fast_tier_seed_coalesce.py"
+path = "tests/test_cmux_next_fixture_daemon_capabilities.py"
 lane = "linux-guard"
 
 [[test]]
@@ -558,6 +566,10 @@ path = "tests/test_cmux_tui_republish_same_commit.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_select_targets.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_stranded_owner_sweep.py"
 lane = "linux-guard"
 
@@ -591,7 +603,15 @@ path = "tests/test_cmux_tui_tree_request_pr.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_tree_request_rechecks_after_wait.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_tree_request_rerun.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_tree_request_same_key_neighbour.py"
 lane = "linux-guard"
 
 [[test]]
@@ -600,16 +620,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_tree_takeover.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_vmd_autocloud_template.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_vmd_host_artifacts.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_vmd_patch_reboot.py"
 lane = "linux-guard"

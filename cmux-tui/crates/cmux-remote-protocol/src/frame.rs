@@ -182,15 +182,32 @@ impl FrameFlags {
     /// Daemon response to a liveness probe on the control lane, stream zero.
     pub const HEARTBEAT_RESPONSE: Self = Self(1 << 8);
 
-    const KNOWN: u16 = Self::RELIABLE.0
-        | Self::OPEN.0
-        | Self::FIN.0
-        | Self::RESET.0
-        | Self::ACK_ONLY.0
-        | Self::REPLAY.0
-        | Self::SESSION_CLOSE.0
-        | Self::HEARTBEAT_REQUEST.0
-        | Self::HEARTBEAT_RESPONSE.0;
+    /// Every flag the decoder accepts, with its stable name for wire diagnostics.
+    pub const NAMED: &'static [(&'static str, Self)] = &[
+        ("reliable", Self::RELIABLE),
+        ("open", Self::OPEN),
+        ("fin", Self::FIN),
+        ("reset", Self::RESET),
+        ("ack-only", Self::ACK_ONLY),
+        ("replay", Self::REPLAY),
+        ("session-close", Self::SESSION_CLOSE),
+        ("heartbeat-request", Self::HEARTBEAT_REQUEST),
+        ("heartbeat-response", Self::HEARTBEAT_RESPONSE),
+    ];
+
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "const fn loop: i < NAMED.len() bounds the index, and iterators are not const"
+    )]
+    const KNOWN: u16 = {
+        let mut mask = 0;
+        let mut i = 0;
+        while i < Self::NAMED.len() {
+            mask |= Self::NAMED[i].1.0;
+            i += 1;
+        }
+        mask
+    };
 
     pub const fn empty() -> Self {
         Self(0)
@@ -229,7 +246,17 @@ pub struct WireFrame {
 }
 
 impl WireFrame {
+    /// Encodes at this build's newest version. A link that negotiated a version (hq RFD 0224)
+    /// encodes with [`WireFrame::encode_at`] instead.
     pub fn encode(&self) -> Result<Vec<u8>, FrameDecodeError> {
+        self.encode_at(REMOTE_PROTOCOL_VERSION)
+    }
+
+    /// Encodes at `version`, the one the link negotiated; any version this build speaks.
+    pub fn encode_at(&self, version: u8) -> Result<Vec<u8>, FrameDecodeError> {
+        if !crate::ProtocolRange::ours().contains(version) {
+            return Err(FrameDecodeError::UnsupportedVersion(version));
+        }
         if self.payload.len() > MAX_FRAME_PAYLOAD {
             return Err(FrameDecodeError::PayloadTooLarge(self.payload.len()));
         }
@@ -241,7 +268,7 @@ impl WireFrame {
 
         let mut encoded = Vec::with_capacity(HEADER_BYTES + self.payload.len());
         encoded.extend_from_slice(&MAGIC);
-        encoded.push(REMOTE_PROTOCOL_VERSION);
+        encoded.push(version);
         encoded.push(self.lane as u8);
         encoded.extend_from_slice(&self.flags.bits().to_be_bytes());
         encoded.extend_from_slice(&self.session.0);

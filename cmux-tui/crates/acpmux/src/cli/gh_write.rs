@@ -11,7 +11,7 @@
 //!
 //! Public text (`github_write_leaks.rs`): the call carries this shell's agent session ids
 //! ([`SESSION_VARS`]) and the private words listed one per line in the file
-//! `ACPMUX_GH_WRITE_LEAK_WORDS` names (a fleet's machine names); a title or body naming one, or a
+//! `ACPMUX_GH_WRITE_LEAK_WORDS` names (say, the caller's own machine names); a title or body naming one, or a
 //! readable agent link, is refused unless `--private` says the repo is private.
 
 use crate::cli::output::print_json;
@@ -103,12 +103,12 @@ pub async fn run(args: GhWriteArgs, json_out: bool) -> Result<()> {
     }
     let _ = std::io::stdout().flush();
     if code != 0 {
-        std::process::exit(i32::try_from(code).unwrap_or(1).clamp(1, 255));
+        crate::cli::errors::exit_code(i32::try_from(code).unwrap_or(1));
     }
     Ok(())
 }
 
 async fn client_request(params: Value) -> Result<Value> {
     let client = connect(true).await?;
-    Ok(client.request(method::MUX_GITHUB_WRITE, params).await?)
+    client.request(method::MUX_GITHUB_WRITE, params).await
 }

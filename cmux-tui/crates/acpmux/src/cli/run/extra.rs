@@ -1,6 +1,7 @@
 //! Owns the remaining daemon, session maintenance, peer, and output commands.
 
 use super::*;
+use crate::placement::reach;
 use anyhow::Context;
 
 fn peer_add_params(name: &str, url: &str, token: Option<&str>) -> Value {
@@ -1654,26 +1655,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::Host(PeerCmd::Cells) => super::ls::cells(json_out).await,
         // Writes one file in acpmux's home; no daemon (`placement/reach.rs`).
         Command::Host(PeerCmd::Unreachable { name, why, clear }) => {
-            use crate::placement::reach::{COOLDOWN_MS, Failures};
-            let line = Failures::update(&crate::config::home(), |failures| {
-                if clear {
-                    if failures.clear(&name) {
-                        format!("{name}: failure forgotten; machine pick weighs it again")
-                    } else {
-                        format!("{name}: no failure recorded")
-                    }
-                } else {
-                    let why = why.as_deref().unwrap_or("a transfer failed");
-                    failures.record(&name, why, crate::store::now_ms());
-                    format!("{name}: machine pick passes it over for {} min", COOLDOWN_MS / 60_000)
-                }
-            })?;
-            if json_out {
-                print_json(&json!({"name": name, "unreachable": !clear, "message": line}));
-            } else {
-                println!("{line}");
-            }
-            Ok(())
+            super::machine_unreachable::run(name, why, clear, json_out)
         }
         // Pure: judges the readings on stdin, no daemon (`cli/host_budget.rs`).
         Command::Host(PeerCmd::Verdict) => crate::cli::host_budget::verdict_stdin(),
@@ -1683,6 +1665,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             print_json(&client.request("_acpmux/host_notice", json!({"text": text})).await?);
             Ok(())
         }
+        Command::Host(pc @ PeerCmd::Drain { .. }) => super::host_drain::run(pc, json_out).await,
         // A file of this person's: no daemon needed.
         Command::Host(PeerCmd::Hold { name, reason, until, release }) => {
             crate::cli::hosts::hold(name, reason, until, release, json_out)
@@ -1779,7 +1762,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     }
                     reply
                 }
-                PeerCmd::Ls => client.request("_acpmux/peers", json!({})).await?,
+                PeerCmd::Ls => reach::marked_now(client.request("_acpmux/peers", json!({})).await?),
                 PeerCmd::Status { name } => {
                     let v = client.request("_acpmux/peer_status", json!({"name": name})).await?;
                     if json_out {
@@ -1800,9 +1783,13 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     }
                     return Ok(());
                 }
-                PeerCmd::Place { build } => {
+                PeerCmd::Place { build, skip } => {
                     let work = if build { "build" } else { "agent" };
-                    let v = client.request("_acpmux/place", json!({"work": work})).await?;
+                    let mut params = json!({"work": work});
+                    if !skip.is_empty() {
+                        params["skip"] = json!(skip);
+                    }
+                    let v = client.request("_acpmux/place", params).await?;
                     if json_out {
                         print_json(&v);
                     } else {
@@ -1829,6 +1816,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     return Ok(());
                 }
                 PeerCmd::Load { .. }
+                | PeerCmd::Drain { .. }
                 | PeerCmd::Cells
                 | PeerCmd::Unreachable { .. }
                 | PeerCmd::DiskWalk
@@ -2006,6 +1994,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         .map(|c| format!("  (not the canonical endpoint {c})"))
                         .unwrap_or_default(),
                 );
+                reach::passed_over_line(&p).inspect(|l| println!("{l}"));
             }
             Ok(())
         }
@@ -2027,7 +2016,7 @@ use text::{
     config_text_without_tokens, place_session, print_lifecycle_report, print_start_modes, web_line,
 };
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "extra_tests.rs"]
 mod tests;
 

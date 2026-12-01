@@ -108,15 +108,19 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// and returns what awaits their answers, so they come in about one round trip instead of one
     /// each (one at a time, the chat page's setup took about 50 ms). Other calls sent in the same
     /// turn go after them. Awaiting it throws the first failed call's error, as one at a time did.
+    /// A load may start before the answers come (`PageWebView.attachChromium` does): the calls were
+    /// sent first, in the page's order, and a failed one still fails the setup.
     public func startSetUp(documentScripts: [String]) throws -> @MainActor () async throws -> Void {
         guard let page else { throw PageError.unavailable("the Chromium page is gone") }
         // Sent in order now (the page keeps its call order), not raced as child tasks.
         let answers = Self.setupCalls(handlers: fireAndForget, documentScripts: documentScripts).map { call in
             page.startDevTools(call.0, params: call.1)
         }
+        // On from the send, not the answer: the page keeps its DevTools call order, so a load
+        // started after this turn finds the domain on (the first document's commit turns it off).
+        runtimeEnabled = true
         return {
             for answer in answers { _ = try await answer() }
-            self.runtimeEnabled = true
         }
     }
 
@@ -356,7 +360,7 @@ public final class ChromiumPageHostBridge: PageHostBridge {
 
     private func answer(_ message: ChromiumPageHostWire.Message, context: Int) async {
         guard let page else { return }
-        guard let sender = await sender(of: context) else {
+        guard let sender = await sender(of: context, keepsAsking: fireAndForget.contains(message.name)) else {
             // Answered as if from a subframe, the main frame's message was refused as untrusted and a
             // fire-and-forget one (input readiness) was lost without a word, so typing stayed held for
             // good. Dropped here instead; the page re-sends its readiness, and a call settles with null.
@@ -434,6 +438,29 @@ public final class ChromiumPageHostBridge: PageHostBridge {
 
     /// How many times the sender check is tried before its message is dropped.
     nonisolated static let senderTries = 3
+
+    /// The sender of a message the page sends once and never again (its first-paint report
+    /// `cmuxPagePainted`, its input readiness): asked again for ``fireAndForgetRounds`` more rounds, spaced by
+    /// ``fireAndForgetBackoff`` (each round follows a failed check), before the message is dropped. Dropped after one round,
+    /// the first-paint report was gone for good, the pane's document counted as never drawn, and the
+    /// loading state's give-up kept the cover over a live new chat for minutes (a page busy right
+    /// after its load: 192 s, 444 s, 2026-11-29). A call has its own retry (the page asks again).
+    func sender(of context: Int, keepsAsking: Bool) async -> ChromiumPageHostWire.Sender? {
+        if let sender = await sender(of: context) { return sender }
+        guard keepsAsking else { return nil }
+        var backoff = fireAndForgetBackoff
+        for _ in 0..<fireAndForgetRounds {
+            do { try await backoff.wait(owner: "page-host.sender-check") } catch { return nil }
+            guard page != nil else { return nil }
+            if let sender = await sender(of: context) { return sender }
+        }
+        return nil
+    }
+
+    /// How many further rounds a fire-and-forget message's sender check gets (tests set 0 or shorten the spacing).
+    var fireAndForgetRounds = 3
+    /// The spacing of those rounds: about 250 ms, 1 s, then 4 s, jittered, so pages that failed together never re-ask together.
+    var fireAndForgetBackoff = Backoff(initial: .milliseconds(250), maximum: .seconds(4), multiplier: 4)
 
     private func noteReached() {
         guard !reachedHost else { return }

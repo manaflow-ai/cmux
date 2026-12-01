@@ -84,21 +84,20 @@ export interface WorkerBindings {
   readonly HANDS_MAC_OWNERS?: string
   /** Base URL of the published acpmux files the hand installer downloads (default https://files.cmux.com/cmux-tui). */
   readonly HAND_RELEASE_BASE?: string
-  /** Secret: the hands-only Freestyle key (hand-sandbox.ts is its only reader). Never logged. */
+  /**
+   * Hand sandbox provider settings (hand-providers.ts): secrets and vars the platform's adapters read, sent with
+   * each provider call (machine-providers.ts). Keys are never logged.
+   */
   readonly HAND_FREESTYLE_API_KEY?: string
-  /** Secret: the hands-only E2B key (providers/e2b/hand.ts is its only reader). Set: Chief can make E2B hand sandboxes. Never logged. */
+  /** HAND_FREESTYLE_API_KEY's neutral name (the platform catalog's aliases). */
+  readonly HAND_VM_API_KEY?: string
   readonly HAND_E2B_API_KEY?: string
-  /** The E2B template hand sandboxes start from (default `base`). */
   readonly HAND_E2B_TEMPLATE?: string
-  /** E2B's API base (default https://api.e2b.dev) and sandbox domain (default e2b.app); a test or a self-hosted E2B sets them. */
   readonly HAND_E2B_API_URL?: string
   readonly HAND_E2B_DOMAIN?: string
-  /** Secret: the hands-only Daytona key (providers/daytona/hand.ts is its only reader). Set: Chief can make Daytona hand sandboxes. Never logged. */
   readonly HAND_DAYTONA_API_KEY?: string
-  /** The Daytona snapshot hand sandboxes start from (unset: Daytona's default) and its target region. */
   readonly HAND_DAYTONA_SNAPSHOT?: string
   readonly HAND_DAYTONA_TARGET?: string
-  /** Daytona's API base (default https://app.daytona.io/api). */
   readonly HAND_DAYTONA_API_URL?: string
   /** The mac-hand classifier's model (hand-classify.ts; default claude-haiku-5-5, else the route's model). */
   readonly HAND_CLASSIFIER_MODEL?: string
@@ -130,6 +129,8 @@ export interface WorkerBindings {
    * Until then production refuses every provider call with team_vm.plan_gate_missing (PRODUCTION_PLAN_GATE_LANDED).
    */
   readonly FREESTYLE_API_KEY?: string
+  /** FREESTYLE_API_KEY's neutral name (the platform catalog's aliases). */
+  readonly TEAM_VM_API_KEY?: string
   readonly FREESTYLE_API_URL?: string
   /** Var: the snapshot team VMs boot from (lane 1's image with the team role). */
   readonly TEAM_VM_SNAPSHOT?: string
@@ -430,8 +431,12 @@ export interface WorkerBindings {
   readonly CHIEF_CC_OWNERS?: string
   /** Secret: the Freestyle key of the account that holds CHIEF_CC_SNAPSHOT (no other code reads it). */
   readonly CHIEF_CC_FREESTYLE_API_KEY?: string
+  /** CHIEF_CC_FREESTYLE_API_KEY's neutral name (vm.ts ccKey: read first). */
+  readonly CHIEF_CC_VM_API_KEY?: string
   /** Test only: the Freestyle API base for the Claude Code route. */
   readonly CHIEF_CC_FREESTYLE_API_URL?: string
+  /** CHIEF_CC_FREESTYLE_API_URL's neutral name (vm.ts ccApiUrl: read first). */
+  readonly CHIEF_CC_VM_API_URL?: string
   /** Secret: {"client_id","client_secret"} of the Tailscale OAuth client that mints one-use tag:agent-cloud keys (scope auth_keys). */
   readonly CHIEF_CC_TS_OAUTH?: string
   /** The tag of each turn machine's tailnet node (default tag:agent-cloud); the OAuth client above must own it. Production: tag:lawrence-chief. */

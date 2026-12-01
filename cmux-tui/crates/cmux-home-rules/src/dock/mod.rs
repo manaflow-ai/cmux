@@ -12,6 +12,7 @@ pub mod direct_messages;
 pub mod home_dock;
 pub mod launch_cache;
 pub mod pins;
+pub mod teleport_chip;
 pub mod tree;
 
 use crate::ops::{self, OpError};
@@ -59,6 +60,7 @@ pub const OPS: &[&str] = &[
     "move_plan",
     "move_rollback",
     "move_target_home",
+    "teleport_chip",
     "chief_dm_key",
     "chief_dm_request",
     "chief_dm_records",
@@ -126,22 +128,6 @@ struct PageTabReply<'a> {
     #[serde(rename = "screenResourceID")]
     screen_resource_id: Option<&'a String>,
     docked: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ChiefOpenReq {
-    chief: String,
-    #[serde(default)]
-    workspaces: Vec<Workspace>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct KeyStepReq {
-    #[serde(default)]
-    state: chief_tab_key::KeyState,
-    event: chief_tab_key::KeyEvent,
 }
 
 #[derive(Deserialize)]
@@ -446,11 +432,11 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             ops::reply(&home_dock::opens_link(req.scheme.as_deref()))
         }
         "chief_tab_open" => {
-            let req: ChiefOpenReq = ops::parse(request)?;
+            let req: chief_tab_key::OpenRequest = ops::parse(request)?;
             ops::reply(&chief_tab_key::is_open(&req.chief, &req.workspaces))
         }
         "chief_tab_key_step" => {
-            let req: KeyStepReq = ops::parse(request)?;
+            let req: chief_tab_key::StepRequest = ops::parse(request)?;
             ops::reply(&chief_tab_key::step(req.state, req.event))
         }
         "chief_action_plan" => {
@@ -555,6 +541,10 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "move_target_home" => {
             let req: TargetHomeReq = ops::parse(request)?;
             ops::reply(&chief_move::target_home(&req.home, &req.user_home))
+        }
+        "teleport_chip" => {
+            let req: teleport_chip::ChipInputs = ops::parse(request)?;
+            ops::reply(&teleport_chip::chip(&req))
         }
         "chief_dm_key" => {
             let req: DmKeyReq = ops::parse(request)?;

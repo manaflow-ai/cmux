@@ -209,7 +209,9 @@ def span(f, a, b):
     return (f[b] - f[a]) / 1000 if f.get(a) is not None and f.get(b) is not None else None
 after_input = [f for f in frames if f.get("input_us") is not None]
 # Where input-to-capture goes, for the first frame after each injected input: render (the input until
-# the vsync the window server composited the change for: ScreenCaptureKit's display time), sck
+# the frame reached the ScreenCaptureKit capture callback: app, window server and ScreenCaptureKit; it
+# used to end at the display time, the vsync the frame goes out on, which the callback usually
+# precedes, so Capture read negative; cmuxterm-hq docs/design/screen-share-under-100ms.md), sck
 # (signed: the frame reaching the capture callback after that vsync; negative when it arrives before
 # the vsync, which is usual), to_arrived (the input until the callback: app, window server and
 # ScreenCaptureKit together), pickup (the session loop seeing its damage), gate (the frame gate
@@ -217,7 +219,7 @@ after_input = [f for f in frames if f.get("input_us") is not None]
 # encode starts), each as p50/p95 ms on the host's own clock.
 signed_parts = {"sck_ms"}
 parts = {name: pct((span(f, a, b) for f in after_input), name in signed_parts) for name, a, b in (
-    ("render_ms", "input_us", "shown_us"), ("sck_ms", "shown_us", "arrived_us"),
+    ("render_ms", "input_us", "arrived_us"), ("sck_ms", "shown_us", "arrived_us"),
     ("to_arrived_ms", "input_us", "arrived_us"),
     ("pickup_ms", "arrived_us", "damage_us"), ("gate_ms", "damage_us", "release_us"),
     ("arrived_to_release_ms", "arrived_us", "release_us"),
