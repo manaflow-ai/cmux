@@ -184,6 +184,30 @@
       "swift": "HomeRules.ArchiveSyncReply",
       "access": "internal"
     },
+    "cloud::edit_echo::Hold": {
+      "swift": "HomeRules.EchoHold",
+      "access": "internal"
+    },
+    "cloud::edit_echo::Holds": {
+      "swift": "HomeRules.EchoHolds",
+      "access": "internal"
+    },
+    "cloud::edit_echo::Event": {
+      "swift": "HomeRules.EchoEvent",
+      "access": "internal"
+    },
+    "cloud::edit_echo::Effect": {
+      "swift": "HomeRules.EchoEffect",
+      "access": "internal"
+    },
+    "cloud::edit_echo::StepRequest": {
+      "swift": "HomeRules.EchoStepRequest",
+      "access": "internal"
+    },
+    "cloud::edit_echo::StepReply": {
+      "swift": "HomeRules.EchoStepReply",
+      "access": "internal"
+    },
     "cloud::home_ops::ArchivePlanRequest": {
       "swift": "HomeRules.ArchivePlanRequest",
       "access": "internal",
