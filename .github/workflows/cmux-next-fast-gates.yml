@@ -673,6 +673,16 @@ jobs:
             /agent-chat/public/app.css
             /backend/bun.lock
             /backend/apps/api/
+            # The verify-local and static capabilities gates (#70786) run these files, or the checks they select read
+            # them; without them every CmuxNext Swift pull request went red on FileNotFoundError while BASE (no Swift
+            # change, so neither check selected) stayed green: cmux#71052, run 46610782492. The detector is
+            # tests/test_fast_gates_sparse_covers_check_inputs.py (verify-local inputs, gate scripts).
+            /cmux.xcworkspace/contents.xcworkspacedata
+            /tests/test_cmux_next_static_capability_runtime_only.py
+            /tests/test_normalize_pbxproj.py
+            /tests/test_ci_pbxproj_test_wiring.sh
+            /agent-chat/adapters/claude-environment-policy.generated.ts
+            /backend/db/migrations/
             *.xcstrings
 
       - name: "Pool mirror: checkout"
