@@ -20,11 +20,17 @@ export function useStatusClock(nextChange: (now: number) => number | undefined):
     if (due === undefined) return;
     // The page's deadline clock asks for the next deadline on subscribing and again after each
     // wake: this subscription has one, and the render that wake causes subscribes the next.
-    let asked = 0;
-    return subscribePageDeadline(
-      () => setNow(Date.now() - offset),
-      () => (asked++ === 0 ? due + offset : Number.POSITIVE_INFINITY),
-    );
+    return subscribePageDeadline(() => setNow(Date.now() - offset), onceDeadline(due + offset));
   }, [due, offset]);
   return now;
+}
+
+/// `deadline` the first time it is asked, then none (a plain function: the hook stays compiled).
+function onceDeadline(deadline: number): () => number {
+  let asked = false;
+  return () => {
+    if (asked) return Number.POSITIVE_INFINITY;
+    asked = true;
+    return deadline;
+  };
 }
