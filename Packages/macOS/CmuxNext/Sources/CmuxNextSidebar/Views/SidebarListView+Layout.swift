@@ -106,7 +106,7 @@ extension SidebarListViewComponents {
         drawnTints = SidebarGroup.drawnTints(ordered, palette: sections.groupPalette, gradient: sections.groupGradient,
                                              wallpaper: DesignSettings.shared.groupWallpaperTint?.bands ?? [])
     }
-    func options(includeGap: Bool) -> SidebarLayoutOptions {
+    func options(includeGap: Bool, measuresBlocks: Bool = true) -> SidebarLayoutOptions {
         var o = model.listOptions()
         o.showsSoleMachineHeader = true
         o.pullRequests = SidebarSessionTree.shared.pullRequests
@@ -133,7 +133,7 @@ extension SidebarListViewComponents {
             o.gap = DropPosition(section: section, group: group, index: index)
             o.gapHeight = metrics.rowHeight
         }
-        o.blockHeights = blockHeights(includeGap: includeGap)
+        if measuresBlocks { o.blockHeights = blockHeights(includeGap: includeGap) }
         o.collapsedDocSections = Set(model.collapsedLayoutSections.map(\.rawValue))
         // A drag's start moves no row: a section the drag empties keeps a drop zone in the dragged rows' place, and an
         // empty one opens its zone only as the drag reaches it (`SidebarEmptyZones`).
