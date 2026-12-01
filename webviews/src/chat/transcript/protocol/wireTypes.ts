@@ -1,5 +1,5 @@
 // The acpmux wire shapes the chat UI still reads, frozen from the last acpmux protocol codegen
-// (cmux-tui/crates/acpmux/spec/acpmux-protocol.json, webviews/scripts/acpmux-protocol-codegen.ts, both removed).
+// (cmux-tui/crates/acpmux/spec/acpmux-protocol.json through the removed webviews/scripts/acpmux-protocol-codegen.ts).
 // TODO(engine): replace with the cmux engine's own contracts when the chat UI reads the engine (lane E).
 
 export type AllowanceExpiry = "session_stop_or_daemon_restart";
