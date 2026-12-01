@@ -1021,7 +1021,7 @@ extension TerminalSurfaceView {
             let sink = ProbeSnapshotSink()
             let ok = withExtendedLifetime(sink) {
                 ghostty_surface_encode_snapshot(ref.surface, { userdata, bytes, length in
-                    guard let userdata, let bytes else { return }
+                    guard let userdata else { return }
                     Unmanaged<ProbeSnapshotSink>.fromOpaque(userdata).takeUnretainedValue().data.append(bytes, count: length)
                 }, Unmanaged.passUnretained(sink).toOpaque(), GHOSTTY_SURFACE_SNAPSHOT_READY)
             }
