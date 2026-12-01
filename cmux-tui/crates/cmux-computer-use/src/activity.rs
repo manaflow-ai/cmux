@@ -261,6 +261,18 @@ impl ActivityReporter {
         self.send(line);
     }
 
+    /// Ends every tracked session (e.g. `revoke_sessions` / Stop Computer Use),
+    /// emitting an `ended: true` line for each.
+    pub fn clear(&self) {
+        let ended: Vec<String> = {
+            let mut state = self.state();
+            state.sessions.drain().map(|(session, _)| session).collect()
+        };
+        for session in ended {
+            (self.emit)(&json!({"type": "activity", "session": session, "ended": true}));
+        }
+    }
+
     /// The window `session` worked in last and its app's process (Show Window).
     pub fn window_of(&self, session: &str) -> Option<(String, Option<u32>)> {
         let state = self.state();
