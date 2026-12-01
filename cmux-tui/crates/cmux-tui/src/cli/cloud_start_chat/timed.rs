@@ -152,14 +152,6 @@ impl Runner for Timed<'_> {
         self.marks.mark(name, now);
     }
 
-    fn link_split(&mut self, machine: &str) -> Option<crate::carrier::link_split::Split> {
-        self.inner.link_split(machine)
-    }
-
-    fn wall_ms(&mut self) -> Option<u64> {
-        self.inner.wall_ms()
-    }
-
     fn pause(&mut self, duration: Duration) {
         self.inner.pause(duration);
     }

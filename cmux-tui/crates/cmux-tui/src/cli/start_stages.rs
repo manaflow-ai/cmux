@@ -31,7 +31,10 @@ pub(super) const FLAG: &str = "--timings";
 
 /// Every mark, in the order a start reaches them, and what it means.
 pub(super) const MARKS: &[(&str, &str)] = &[
-    ("created", "the create answered: the machine's record exists, which is not yet a machine that runs"),
+    (
+        "created",
+        "the create answered: the machine's record exists, which is not yet a machine that runs",
+    ),
     ("running", "the provider reports the machine running"),
     ("daemon_up", "the machine's daemon registered: the dial's hold on it ended"),
     ("connect", "linked to the machine: the dial's handshake and mux stream done"),

@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "message.nextVersion" : {
-      "comment" : "Agent pane: arrow under an edited prompt that shows its next version (cx-ncc.61)",
+    "hybrid.gate.signed-out" : {
+      "comment" : "Agent pane, Session Info: the one-line note under the machine row when no cmux account is signed in; AutoCloud, Cloud and the AutoCloud share slider are off until one is",
       "extractionState" : "manual",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Next version"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "الإصدار التالي"
+            "value" : "سجّل الدخول لاستخدام AutoCloud وCloud."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sljedeća verzija"
+            "value" : "Prijavite se da koristite AutoCloud i Cloud."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Næste version"
+            "value" : "Log ind for at bruge AutoCloud og Cloud."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Nächste Version"
+            "value" : "Melde dich an, um AutoCloud und Cloud zu nutzen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to use AutoCloud and Cloud."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Versión siguiente"
+            "value" : "Inicia sesión para usar AutoCloud y Cloud."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Version suivante"
+            "value" : "Connectez-vous pour utiliser AutoCloud et Cloud."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Versione successiva"
+            "value" : "Accedi per usare AutoCloud e Cloud."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "次のバージョン"
+            "value" : "AutoCloud と Cloud を使うにはサインインしてください。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "កំណែបន្ទាប់"
+            "value" : "ចូលគណនីដើម្បីប្រើ AutoCloud និង Cloud។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "다음 버전"
+            "value" : "AutoCloud와 Cloud를 사용하려면 로그인하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Neste versjon"
+            "value" : "Logg på for å bruke AutoCloud og Cloud."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Następna wersja"
+            "value" : "Zaloguj się, aby korzystać z AutoCloud i Cloud."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Próxima versão"
+            "value" : "Entre para usar AutoCloud e Cloud."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Следующая версия"
+            "value" : "Войдите, чтобы использовать AutoCloud и Cloud."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "เวอร์ชันถัดไป"
+            "value" : "ลงชื่อเข้าใช้เพื่อใช้ AutoCloud และ Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sonraki sürüm"
+            "value" : "AutoCloud ve Cloud'u kullanmak için oturum açın."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Наступна версія"
+            "value" : "Увійдіть, щоб користуватися AutoCloud і Cloud."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Phiên bản tiếp theo"
+            "value" : "Đăng nhập để dùng AutoCloud và Cloud."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "下一个版本"
+            "value" : "登录后即可使用 AutoCloud 和 Cloud。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "下一個版本"
+            "value" : "登入後即可使用 AutoCloud 與 Cloud。"
           }
         }
       }

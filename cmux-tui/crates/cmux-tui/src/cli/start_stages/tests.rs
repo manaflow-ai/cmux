@@ -56,8 +56,7 @@ fn first_text_is_the_turns_first_output_past_the_send() {
         {"step": "cloud start-session", "at": 2_000, "ms": 6_000, "code": 0},
     ]});
     let answer = json!({"turn_ms": {"first_output": 1_500, "end": 4_000}});
-    let stages =
-        chat(&trace, &taken, &answer, None).finish(began + Duration::from_millis(14_000));
+    let stages = chat(&trace, &taken, &answer, None).finish(began + Duration::from_millis(14_000));
     // A start with no parts is ready when it answered; the given-up start before it is not read.
     assert_eq!(
         stages,
@@ -86,8 +85,8 @@ fn a_wait_for_the_machines_daemon_ends_at_its_own_mark_not_in_the_links_time() {
     assert_eq!(with["daemon_up"], 107_915);
     assert_eq!(with["connect"], 108_400);
     // With no dial record (an older log, another route) the marks are as before: no `daemon_up`.
-    let without =
-        chat(&trace, &Marks::new(began), &json!({}), None).finish(began + Duration::from_millis(140_000));
+    let without = chat(&trace, &Marks::new(began), &json!({}), None)
+        .finish(began + Duration::from_millis(140_000));
     assert_eq!(without.get("daemon_up"), None);
     assert_eq!(without["connect"], 108_400);
     // A split longer than the step (another start's dials read in) never puts the mark before the step began.
