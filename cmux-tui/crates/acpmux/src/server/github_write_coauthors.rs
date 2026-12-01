@@ -467,6 +467,6 @@ pub(super) async fn rewrite(call: &mut Call) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "github_write_coauthors_tests.rs"]
 mod tests;
