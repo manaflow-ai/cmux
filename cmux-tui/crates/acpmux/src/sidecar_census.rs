@@ -1051,8 +1051,8 @@ pub(crate) fn unknowns<'a>(
     // Each child's identity is read once, however many passes look at it.
     let mut identities: std::collections::HashMap<u32, Option<Identity>> =
         std::collections::HashMap::new();
-    // A native wrapper whose agent does not carry its args unchanged (`relays_for` fails: `sr2
-    // claude2 -p ...` runs `claude` with args of its own): the wrapper's only child, the agent it
+    // A native wrapper whose agent does not carry its args unchanged (`relays_for` fails: a
+    // wrapper whose `claude2 -p ...` runs `claude` with args of its own): the wrapper's only child, the agent it
     // names by its executable, whose own children are all the harness's servers, is the
     // harness. One wrapper level: what runs under that agent is judged as the harness's children.
     if let Some(w) = &wrapped
