@@ -421,3 +421,39 @@ fn remove_all_keeps_generations_counting() {
     assert!(second > first);
     assert!(ledger.refused(vec![edit_row("a", None)], first).is_empty());
 }
+
+/// Tap 1 (to g1) refused, tap 2 (to g2) accepted, tap 3 (to g3) refused: the last refusal goes
+/// back to g2, the group the Mac took. A move between three distinct groups is the only case
+/// where the earlier yes's group differs from every other value the ledger holds, so without
+/// `answered` recording an earlier tap's yes (`e.mac = holds.then(..)`) this goes back to g1's
+/// "before" row instead (review L5 of #66704).
+#[test]
+fn a_refusal_after_an_earlier_yes_goes_back_to_that_yes_across_three_groups() {
+    let ledger = GroupEditLedger::new();
+    let g = |id: &str| Some(named(id, id, None, false, 0));
+    let t1 = ledger.begin(ids(&["a"]), g("g1"), true);
+    let t2 = ledger.begin(ids(&["a"]), g("g2"), true);
+    let t3 = ledger.begin(ids(&["a"]), g("g3"), true);
+    assert!(ledger.refused(vec![edit_row("a", g("g0"))], t1).is_empty());
+    ledger.answered(ids(&["a"]), t2, 2.0);
+    assert_eq!(ledger.refused(vec![edit_row("a", g("g2"))], t3), [edit_row("a", g("g2"))]);
+    assert!(ledger.is_empty());
+}
+
+/// Three quick folder taps, all refused: the folder ends as the Mac has it (open), as before the
+/// first tap. An odd count is what tells a ledger that keeps the first refusal's "before" from one
+/// that lets each later refusal overwrite it (`if e.mac.is_none()`): the eight-tap case is even,
+/// so both end open there (review L5 of #66704).
+#[test]
+fn three_quick_taps_all_refused_go_back_to_the_macs_group() {
+    let ledger = GroupEditLedger::new();
+    let open = named("grp", "G", None, false, 0);
+    let closed = PhoneWorkspaceGroup { is_collapsed: true, ..open.clone() };
+    let t1 = ledger.begin(ids(&["a"]), Some(closed.clone()), true);
+    let t2 = ledger.begin(ids(&["a"]), Some(open.clone()), true);
+    let t3 = ledger.begin(ids(&["a"]), Some(closed.clone()), true);
+    assert!(ledger.refused(vec![edit_row("a", Some(open.clone()))], t1).is_empty());
+    assert!(ledger.refused(vec![edit_row("a", Some(closed.clone()))], t2).is_empty());
+    assert_eq!(ledger.refused(vec![edit_row("a", Some(open.clone()))], t3), [edit_row("a", Some(open))]);
+    assert!(ledger.is_empty());
+}
