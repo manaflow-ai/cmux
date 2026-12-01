@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The driver half of scripts/measure/meet-browser.sh: what a video-call page needs, per browser.
 
-    meet-browser.py --side SIDE_SH --name NAME --work DIR --out DIR --dmg URL --version V [--call S] [--only a,b]
+    meet-browser.py --side SIDE_SH --name NAME --work DIR --out DIR --dmg URL --version V [--call S] [--only a,b] [--record]
 
 Runs (each a fresh page on a local test page served here; 127.0.0.1 is a secure context):
   cmux-chromium       the side copy of the NIGHTLY, a Chromium tab, launched with no extra arguments
@@ -26,11 +26,14 @@ import http.server
 import json
 import os
 import re
+import shutil
+import signal
 import socket
 import socketserver
 import subprocess
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -46,6 +49,8 @@ PAGE = r"""<!doctype html><html><head><meta charset=utf-8><title>meet-measure</t
 <button id=b-pip onclick="__m.start('pip')">pip</button>
 <button id=b-gdm onclick="__m.start('gdm')">gdm</button>
 <button id=b-notif onclick="__m.start('notif')">notif</button>
+<button id=b-show onclick="__m.start('show')">join call (camera, mic, screen share)</button>
+<div id=tiles style="display:flex;gap:8px;flex-wrap:wrap"></div>
 <video id=v muted playsinline width=320></video>
 <script>
 const R = {}; const LABEL = new URLSearchParams(location.search).get('run') || 'x';
@@ -68,11 +73,19 @@ function media(key, call) {
 }
 const pipVideo = document.getElementById('v');
 try { pipVideo.srcObject = canvasStream(640, 360, 30); pipVideo.play().catch(() => {}); } catch (e) {}
+// The WebGL renderer string says whether the page has a hardware GPU (Apple M…) or a software
+// fallback (SwiftShader), the first thing to rule out when one browser's renderer burns more CPU.
+function glRenderer() {
+  try { const g = document.createElement('canvas').getContext('webgl');
+    const x = g && g.getExtension('WEBGL_debug_renderer_info');
+    return g ? (x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER)) : 'no webgl'; }
+  catch (e) { return 'error ' + e.name; }
+}
 const steps = {
   info() { put('info', {ua: navigator.userAgent, secure: isSecureContext, mediaDevices: !!navigator.mediaDevices,
     gdm: !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia), pipEnabled: !!document.pictureInPictureEnabled,
     pipFn: typeof pipVideo.requestPictureInPicture, notification: 'Notification' in window ? Notification.permission : 'absent',
-    rtc: typeof RTCPeerConnection}); },
+    rtc: typeof RTCPeerConnection, gl: glRenderer()}); },
   gum() { if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return put('gum', {ok: false, state: 'absent'});
     media('gum', () => navigator.mediaDevices.getUserMedia({video: true, audio: true})); },
   devices() { if (!navigator.mediaDevices) return put('devices', {ok: false});
@@ -93,33 +106,143 @@ const steps = {
       e => put('pip', {ok: false, state: 'rejected', error: e.name, message: String(e.message).slice(0, 200), enabled: document.pictureInPictureEnabled})); },
   gdm() { if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return put('gdm', {ok: false, state: 'absent'});
     media('gdm', () => navigator.mediaDevices.getDisplayMedia({video: true})); },
+  // record=1: a call the recording can show, after the measured steps (it changes no number). One click gives
+  // the user gesture getDisplayMedia needs; camera and mic go through a loopback peer connection to a remote tile.
+  async show() {
+    put('show', {state: 'starting'});
+    const tiles = document.getElementById('tiles');
+    const tile = (name, stream) => { const box = document.createElement('figure'); box.style.margin = '0';
+      const v = document.createElement('video'); v.muted = v.autoplay = v.playsInline = true; v.width = 480; v.srcObject = stream;
+      const cap = document.createElement('figcaption'); cap.textContent = name; box.append(v, cap); tiles.append(box); v.play().catch(() => {}); return cap; };
+    const [screen, cam] = await Promise.all([navigator.mediaDevices.getDisplayMedia({video: true}),
+      navigator.mediaDevices.getUserMedia({video: true, audio: true})]);
+    tile('camera (local)', cam); tile('screen share', screen);
+    const sender = new RTCPeerConnection(), receiver = new RTCPeerConnection();
+    sender.onicecandidate = e => e.candidate && receiver.addIceCandidate(e.candidate);
+    receiver.onicecandidate = e => e.candidate && sender.addIceCandidate(e.candidate);
+    const remote = new MediaStream(); receiver.ontrack = e => remote.addTrack(e.track);
+    cam.getTracks().concat(screen.getVideoTracks()).forEach(track => sender.addTrack(track, cam));
+    await sender.setLocalDescription(await sender.createOffer()); await receiver.setRemoteDescription(sender.localDescription);
+    await receiver.setLocalDescription(await receiver.createAnswer()); await sender.setRemoteDescription(receiver.localDescription);
+    const remoteCap = tile('remote (camera over WebRTC)', remote);
+    const level = document.createElement('meter'); level.max = 1; level.style.width = '480px'; tiles.append(level);
+    const ac = new AudioContext(), an = ac.createAnalyser(); ac.createMediaStreamSource(cam).connect(an);
+    const buf = new Float32Array(an.fftSize);
+    R.showIv = setInterval(() => { an.getFloatTimeDomainData(buf); level.value = Math.min(1, Math.sqrt(buf.reduce((p, q) => p + q * q, 0) / buf.length) * 8);
+      remoteCap.textContent = 'remote (camera over WebRTC) ' + receiver.connectionState; }, 100);
+    // The page's own recording of the call (no Screen Recording grant needed): the three tiles, the mic level and
+    // the call state drawn on a canvas, with the mic, through MediaRecorder; POSTed to /v/ at showStop.
+    const vids = [...tiles.querySelectorAll('video')], names = ['camera (local)', 'screen share', 'remote (camera over WebRTC)'];
+    const cv = document.createElement('canvas'); cv.width = 1280; cv.height = 720; const g = cv.getContext('2d');
+    R.drawIv = setInterval(() => { g.fillStyle = '#202124'; g.fillRect(0, 0, 1280, 720); g.font = '22px sans-serif';
+      vids.forEach((v, i) => { const x = (i % 2) * 640 + 10, y = Math.floor(i / 2) * 360 + 10;
+        try { g.drawImage(v, x, y, 620, 310); } catch (e) {} g.fillStyle = '#e8eaed'; g.fillText(names[i], x, y + 336); });
+      g.fillStyle = '#e8eaed'; g.fillText('cmux in-app browser, loopback call: ' + receiver.connectionState, 650, 420);
+      g.fillText('mic level', 650, 470); g.fillStyle = '#34a853'; g.fillRect(760, 452, 480 * level.value, 24);
+      g.fillStyle = '#e8eaed'; g.fillText(new Date().toISOString().slice(11, 23), 650, 530); }, 33);
+    R.pageChunks = []; R.pageRec = null;
+    try { const mime = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+      R.pageRec = new MediaRecorder(new MediaStream(cv.captureStream(30).getVideoTracks().concat(cam.getAudioTracks())),
+        {mimeType: mime, videoBitsPerSecond: 2500000});
+      R.pageRec.ondataavailable = e => e.data.size && R.pageChunks.push(e.data); R.pageRec.start(1000);
+      put('pagerec', {state: 'running', mime: R.pageRec.mimeType});
+    } catch (e) { put('pagerec', {ok: false, state: 'threw', error: e.name, message: String(e.message).slice(0, 200)}); }
+    R.showStop = async () => { clearInterval(R.showIv);
+      if (R.pageRec && R.pageRec.state !== 'inactive') {
+        await new Promise(res => { R.pageRec.onstop = res; R.pageRec.stop(); });
+        const blob = new Blob(R.pageChunks, {type: R.pageRec.mimeType});
+        const r = await fetch('/v/' + LABEL, {method: 'POST', body: blob});
+        put('pagerec', {ok: r.ok, state: 'done', mime: R.pageRec.mimeType, bytes: blob.size});
+      }
+      clearInterval(R.drawIv); sender.close(); receiver.close(); ac.close();
+      cam.getTracks().concat(screen.getTracks()).forEach(track => track.stop()); };
+    put('show', {state: 'running', tracks: cam.getTracks().concat(screen.getTracks()).map(x => x.kind + ':' + x.label)});
+  },
+  async showStop() { if (R.showStop) await R.showStop(); put('show', {state: 'done'}); },
   async loop(secs) {
     put('loop', {state: 'starting'});
-    const s = canvasStream(1280, 720, 30), a = new RTCPeerConnection(), b = new RTCPeerConnection();
-    a.onicecandidate = e => e.candidate && b.addIceCandidate(e.candidate);
-    b.onicecandidate = e => e.candidate && a.addIceCandidate(e.candidate);
-    s.getTracks().forEach(tr => a.addTrack(tr, s));
-    let got = false;
-    b.ontrack = e => { got = true; const v = document.createElement('video'); v.muted = true; v.autoplay = true; v.width = 320; v.srcObject = e.streams[0]; document.body.appendChild(v); };
-    const o = await a.createOffer(); await a.setLocalDescription(o); await b.setRemoteDescription(o);
-    const an = await b.createAnswer(); await b.setLocalDescription(an); await a.setRemoteDescription(an);
-    const samples = []; const t0 = t(); R.loop = {state: 'running'};
-    const iv = setInterval(async () => {
-      const sa = await a.getStats(), sb = await b.getStats(); const x = {s: Math.round((t() - t0) / 1000)};
-      sb.forEach(r => { if (r.type === 'inbound-rtp' && r.kind === 'video') { x.fps = r.framesPerSecond ?? null; x.w = r.frameWidth; x.h = r.frameHeight; x.decoder = r.decoderImplementation; x.dropped = r.framesDropped; } });
-      sa.forEach(r => { if (r.type === 'candidate-pair' && r.nominated && r.currentRoundTripTime != null) x.rtt = r.currentRoundTripTime;
-        if (r.type === 'outbound-rtp' && r.kind === 'video') { x.encFps = r.framesPerSecond ?? null; x.limit = r.qualityLimitationReason; x.encoder = r.encoderImplementation; x.ew = r.frameWidth; } });
-      samples.push(x);
-      if (t() - t0 >= secs * 1000) {
-        clearInterval(iv); a.close(); b.close(); s.getTracks().forEach(z => z.stop());
-        const late = samples.filter(z => z.s >= 5), med = k => { const v = late.map(z => z[k]).filter(z => typeof z === 'number').sort((p, q) => p - q); return v.length ? v[Math.floor(v.length / 2)] : null; };
-        const last = samples[samples.length - 1] || {};
-        const fps = med('fps');
-        put('loop', {ok: got && fps !== null && fps >= 20, state: 'done', secs, gotTrack: got, fpsMedian: fps, encFpsMedian: med('encFps'),
-          rttMsMedian: med('rtt') === null ? null : Math.round(med('rtt') * 10000) / 10, size: last.w + 'x' + last.h, sentWidth: last.ew,
-          limit: last.limit, encoder: last.encoder, decoder: last.decoder, dropped: last.dropped, samples});
+    const stream = canvasStream(1280, 720, 30);
+    const sender = new RTCPeerConnection(), receiver = new RTCPeerConnection();
+    const video = document.createElement('video');
+    video.muted = video.autoplay = video.playsInline = true;
+    video.width = 320;
+    document.body.appendChild(video);
+    receiver.ontrack = event => { video.srcObject = event.streams[0]; };
+
+    // Exchange complete local descriptions so neither peer receives ICE before its remote SDP.
+    async function negotiate(from, to, description) {
+      await from.setLocalDescription(description);
+      if (from.iceGatheringState !== 'complete') {
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, 8000);
+          from.onicegatheringstatechange = () => {
+            if (from.iceGatheringState === 'complete') { clearTimeout(timer); resolve(); }
+          };
+        });
       }
-    }, 1000);
+      from.onicegatheringstatechange = null;
+      if (!from.localDescription.sdp.includes('a=candidate:'))
+        throw Error('No local ICE candidates for ' + description.type);
+      await to.setRemoteDescription(from.localDescription);
+    }
+
+    const previous = new Map();
+    function fps(report, counter) {
+      if (!report) return null;
+      const prior = previous.get(report.id);
+      previous.set(report.id, report);
+      if (Number.isFinite(report.framesPerSecond)) return report.framesPerSecond;
+      if (!prior || report.timestamp <= prior.timestamp ||
+          !Number.isFinite(report[counter]) || !Number.isFinite(prior[counter])) return null;
+      return (report[counter] - prior[counter]) * 1000 / (report.timestamp - prior.timestamp);
+    }
+    const isVideo = r => (r.kind || r.mediaType) === 'video';
+    const samples = [];
+    try {
+      sender.addTrack(stream.getVideoTracks()[0], stream);
+      await negotiate(sender, receiver, await sender.createOffer());
+      await negotiate(receiver, sender, await receiver.createAnswer());
+      const t0 = t();
+      put('loop', {state: 'running'});
+      do {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        const [sent, received] = await Promise.all([sender.getStats(), receiver.getStats()]);
+        const sendStats = Array.from(sent.values());
+        const outbound = sendStats.find(r => r.type === 'outbound-rtp' && isVideo(r));
+        const inbound = Array.from(received.values()).find(r => r.type === 'inbound-rtp' && isVideo(r));
+        const remote = sent.get(outbound?.remoteId) ||
+          sendStats.find(r => r.type === 'remote-inbound-rtp' && outbound && r.localId === outbound.id);
+        const transport = sent.get(outbound?.transportId);
+        const pair = sent.get(transport?.selectedCandidatePairId) ||
+          sendStats.find(r => r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded');
+        const rtcpRtt = remote?.roundTripTimeMeasurements === 0 ? null : remote?.roundTripTime;
+        samples.push({s: (t() - t0) / 1000, fps: fps(inbound, 'framesDecoded'), encFps: fps(outbound, 'framesEncoded'),
+          rtcpRtt, iceRtt: pair?.currentRoundTripTime,
+          w: inbound?.frameWidth || video.videoWidth, h: inbound?.frameHeight || video.videoHeight,
+          ew: outbound?.frameWidth, limit: outbound?.qualityLimitationReason, encoder: outbound?.encoderImplementation,
+          codec: sent.get(outbound?.codecId)?.mimeType,
+          decoder: inbound?.decoderImplementation, dropped: inbound?.framesDropped, ice: sender.iceConnectionState});
+      } while (t() - t0 < secs * 1000);
+
+      const late = samples.filter(x => x.s >= Math.min(5, secs));
+      function median(key) {
+        const values = late.map(x => x[key]).filter(Number.isFinite).sort((a, b) => a - b);
+        return values.length ? values[Math.floor(values.length / 2)] : null;
+      }
+      const last = samples[samples.length - 1], decoded = median('fps');
+      const rtcpRtt = median('rtcpRtt'), rtt = rtcpRtt ?? median('iceRtt');
+      put('loop', {ok: decoded !== null && decoded >= 20 && rtt !== null, state: 'done', secs,
+        source: 'canvas', gotTrack: !!video.srcObject, ice: last.ice, fpsMedian: decoded, encFpsMedian: median('encFps'),
+        rttSource: rtcpRtt !== null ? 'RTCP' : rtt !== null ? 'ICE' : null,
+        rttMsMedian: rtt === null ? null : Math.round(rtt * 10000) / 10,
+        size: last.w && last.h ? last.w + 'x' + last.h : null, sentWidth: last.ew,
+        limit: last.limit, codec: last.codec, encoder: last.encoder, decoder: last.decoder, dropped: last.dropped, samples});
+    } finally {
+      sender.close(); receiver.close();
+      stream.getTracks().forEach(track => track.stop());
+      video.srcObject = null;
+      video.remove();
+    }
   },
   hiddenStart() { const log = []; let last = t(); R.hiddenLog = log;
     R.hiddenIv = setInterval(() => { const n = t(); log.push([n - last, document.visibilityState]); last = n; }, 100); put('hidden', {state: 'running'}); },
@@ -157,7 +280,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         parts = self.path.split("/")
         data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        if len(parts) == 4 and parts[1] == "r":
+        if len(parts) == 3 and parts[1] == "v" and re.fullmatch(r"[\w-]+", parts[2]):
+            # The page's own recording (record=1): kept beside the screen recording, or in its place.
+            (Path(OPTS.out) / f"meet-call-page-{parts[2]}.webm").write_bytes(data)
+        elif len(parts) == 4 and parts[1] == "r":
             try:
                 RESULTS.setdefault(parts[2], {})[parts[3]] = json.loads(data)
             except ValueError:
@@ -234,7 +360,7 @@ def select(rows, roots: set[int], path: str | None, extra: re.Pattern | None):
 def cpu_window(seconds: float, roots: set[int], path: str | None, extra: re.Pattern | None = None) -> dict:
     """CPU % of the browser's processes over `seconds` (cumulative CPU time from ps; 100 = one core)."""
     before = processes()
-    time.sleep(seconds)
+    time.sleep(seconds)  # sleep-ok: the CPU measurement window
     after = processes()
     keep = select(after, roots, path, extra)
     per = []
@@ -296,7 +422,18 @@ class Cmux:
                 break
             time.sleep(0.5)
         self.log(f"control socket {self.sock} pid {self.pid}")
-        time.sleep(5)  # the first window and its restore settle
+        # The first window and its restore are done once the snapshot's topology reads the same twice.
+        if self.sock:
+            deadline, last = time.monotonic() + 30, None
+            while time.monotonic() < deadline:
+                snap = self.rpc("snapshot.get", timeout=10)
+                current = json.dumps((snap or {}).get("topology", snap) if isinstance(snap, dict) else snap, sort_keys=True)
+                if current == last and not (isinstance(snap, dict) and snap.get("error")):
+                    break
+                last = current
+                time.sleep(0.5)
+            else:
+                self.log("snapshot still changing 30 s after launch")
         return self.sock is not None
 
     def stop(self):
@@ -313,7 +450,15 @@ class Cmux:
         return self.rpc("action.run", params, timeout=90)
 
     def open(self, engine: str, url: str, near: str | None = None):
-        reply = self.action("openBrowser." + engine, target=f"tab:{near}" if near else None, url=url)
+        # Right after launch the window's first pane can still be a stand-in whose handle the daemon
+        # does not know yet; on a loaded Mac the open then fails with "unknown pane" (run 7, NIGHTLY
+        # 4620776893401). Retry that one error until the daemon has the pane, up to 60 s.
+        give_up = time.monotonic() + 60
+        while True:
+            reply = self.action("openBrowser." + engine, target=f"tab:{near}" if near else None, url=url)
+            if "unknown pane" not in json.dumps(reply.get("error") or "") or time.monotonic() > give_up:
+                break
+            time.sleep(1)
         tabs = [c for c in (reply.get("created") or []) if str(c).startswith("tab_")]
         if not tabs:
             self.log(f"open {engine}: {json.dumps(reply)[:400]}")
@@ -414,25 +559,58 @@ class Chrome:
         self.log = log
         self.dir = work / f"chrome-{label}"
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.port = free_port()
-        argv = [binary, f"--user-data-dir={self.dir}", f"--remote-debugging-port={self.port}", "--no-first-run",
-                "--no-default-browser-check", "--disable-search-engine-choice-screen", "--use-mock-keychain", "--window-size=1280,900", *flags, url]
-        self.flags = flags
-        self.proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=open(self.dir / "stderr.log", "w"))
+        self.binary = binary
         self.ws = None
+        self.pid = None
         self.next_id = 0
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline and not self.ws:
-            try:
-                targets = json.load(urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/list", timeout=3))
-                page = next(t for t in targets if t.get("type") == "page" and "/t" in t.get("url", ""))
-                self.target = page["id"]
-                self.ws = WebSocket(page["webSocketDebuggerUrl"])
-            except Exception:  # Chrome is still starting
-                time.sleep(0.5)
-        if not self.ws:
-            raise RuntimeError("Chrome gave no DevTools page in 60 s")
-        self.call("Runtime.enable")
+        self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.stderr = Path(OPTS.out) / (label + "-startup.log")
+        bundle = Path(binary).parents[2]
+        # Launch through the GUI session, just like cmux. Chrome publishes its own port in this profile.
+        argv = ["open", "-n", "-W", "--stderr", str(self.stderr), "-a", str(bundle), "--args",
+                f"--user-data-dir={self.dir}", "--remote-debugging-port=0", "--no-first-run",
+                "--no-default-browser-check", "--disable-search-engine-choice-screen", "--use-mock-keychain",
+                "--window-size=1280,900", *flags, "about:blank"]
+        with self.stderr.open("w") as errors:
+            self.launcher = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=errors)
+        try:
+            deadline = time.monotonic() + 60
+            while True:
+                if self.launcher.poll() is not None:
+                    raise RuntimeError(f"Chrome launch exited {self.launcher.returncode}")
+                try:
+                    self.port = int((self.dir / "DevToolsActivePort").read_text().splitlines()[0])
+                    break
+                except (FileNotFoundError, IndexError, ValueError) as error:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("Chrome did not publish DevToolsActivePort in 60 s") from error
+                    time.sleep(0.2)
+            # A fresh profile may show a startup tab. Create our own and navigate it explicitly.
+            new_page = urllib.request.Request(f"http://127.0.0.1:{self.port}/json/new?about:blank", method="PUT")
+            with self.http.open(new_page, timeout=5) as response:
+                page = json.load(response)
+            self.target = page["id"]
+            self.ws = WebSocket(page["webSocketDebuggerUrl"])
+            self.call("Runtime.enable")
+            nav = self.call("Page.navigate", {"url": url})
+            if nav.get("error") or nav.get("errorText"):
+                raise RuntimeError(f"Chrome navigation failed: {nav}")
+            info = self.browser_call("SystemInfo.getProcessInfo")
+            self.pid = next((p["id"] for p in info.get("processInfo", []) if p["type"] == "browser"), None)
+            self.pid = self.pid or self.profile_pid()
+            if not self.pid:
+                raise RuntimeError("Chrome browser PID unavailable for CPU sampling")
+        except Exception as error:
+            self.quit()
+            tail = self.stderr.read_text(errors="replace")[-600:].strip()
+            raise RuntimeError(f"{error}; {self.stderr.name}: {tail}") from error
+
+    def profile_pid(self):
+        for pid, (_, _, command) in processes().items():
+            if (command.startswith(self.binary + " ") and " --type=" not in command
+                    and f" --user-data-dir={self.dir} " in command + " "):
+                return pid
+        return None
 
     def call(self, method, params=None, timeout=60):
         self.next_id += 1
@@ -445,14 +623,16 @@ class Chrome:
                 return reply.get("result") if "result" in reply else {"error": reply.get("error")}
 
     def browser_call(self, method, params=None):
-        info = json.load(urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/version", timeout=5))
+        with self.http.open(f"http://127.0.0.1:{self.port}/json/version", timeout=5) as response:
+            info = json.load(response)
         ws = WebSocket(info["webSocketDebuggerUrl"])
-        ws.send(json.dumps({"id": 1, "method": method, "params": params or {}}))
-        while True:
-            reply = json.loads(ws.recv())
-            if reply.get("id") == 1:
-                ws.conn.close()
-                return reply.get("result") or {"error": reply.get("error")}
+        with ws.conn:
+            ws.conn.settimeout(5)
+            ws.send(json.dumps({"id": 1, "method": method, "params": params or {}}))
+            while True:
+                reply = json.loads(ws.recv())
+                if reply.get("id") == 1:
+                    return reply.get("result", {"error": reply.get("error")})
 
     def js(self, script, gesture=False):
         reply = self.call("Runtime.evaluate", {"expression": script, "returnByValue": True, "userGesture": gesture})
@@ -469,26 +649,35 @@ class Chrome:
 
     def version(self):
         try:
-            return json.load(urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/version", timeout=5)).get("Browser")
+            return json.load(self.http.open(f"http://127.0.0.1:{self.port}/json/version", timeout=5)).get("Browser")
         except Exception:
             return None
 
     def quit(self):
-        try:
-            self.browser_call("Browser.close")
-            self.proc.wait(timeout=20)
-        except Exception:
-            self.proc.terminate()
+        if self.ws:
+            self.ws.conn.close()
+        if hasattr(self, "port"):
             try:
-                self.proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-
-
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+                self.browser_call("Browser.close")
+            except (OSError, ValueError):
+                pass
+        pid = self.profile_pid()
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        try:
+            self.launcher.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pid = self.profile_pid()
+            if pid:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            self.launcher.terminate()
+            self.launcher.wait(timeout=5)
 
 
 def find_chrome(work: Path, log):
@@ -546,7 +735,9 @@ class Driver:
         secs = OPTS.call
         idle = self.cpu(10)
         self.js(f"__m.start('loop', {secs})")
-        time.sleep(3)
+        started = wait_result(self.run, "loop", 15, done=lambda v: v.get("state") in ("running", "done", "threw"))
+        if started.get("state") not in ("running", "done", "threw"):
+            self.log(f"  {self.run} loop: call not running 15 s after start")
         busy = self.cpu(max(10, secs - 6))
         value = wait_result(self.run, "loop", secs + 20)
         value = {k: v for k, v in value.items() if k != "samples"} | {"samples": value.get("samples", [])[-5:]}
@@ -556,16 +747,100 @@ class Driver:
 
     def hidden(self):
         self.js("__m.start('hiddenStart')")
-        time.sleep(3)
+        # A visible baseline: 20 visible timer ticks (100 ms each) logged before the tab is covered.
+        self.wait_ticks("visible", 20, 15)
         hidden_how = self.hide()
-        time.sleep(20)
+        time.sleep(20)  # sleep-ok: the hidden window, the timer's throttling over 20 s covered is what is measured
         self.show()
-        time.sleep(2)
+        # Uncovered: wait until the page logs visible ticks again (10 of them, after the hidden ones).
+        self.wait_ticks("visible", 10, 15, after="hidden")
         self.js("__m.start('hiddenStop')")
         value = wait_result(self.run, "hidden", 10)
         value["how"] = hidden_how
         self.log(f"  {self.run} hidden: {json.dumps(value)[:300]}")
         return value
+
+    def wait_ticks(self, state, count, seconds, after=None):
+        """Wait until the page's hidden-test log has `count` ticks in `state` (after the last `after` tick)."""
+        expr = (f"(() => {{ const l = __m.R.hiddenLog || []; let i = {json.dumps(after)} ? "
+                f"l.map(z => z[1]).lastIndexOf({json.dumps(after)}) : -1; "
+                f"return l.slice(i + 1).filter(z => z[1] === {json.dumps(state)}).length; }})()")
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                if int(self.js(expr) or 0) >= count:
+                    return True
+            except (TypeError, ValueError):
+                pass
+            time.sleep(0.1)
+        self.log(f"  {self.run} hidden: fewer than {count} {state} ticks in {seconds} s")
+        return False
+
+    def record(self, seconds: int) -> dict:
+        """record=1: film the page joining a call (camera, mic, screen share, a remote tile), then the signed-out Meet
+        page, after every measured step. Two recordings: the fleet screen recorder (CuaDriver, OUT/meet-call.mov|mp4)
+        when it holds its grants, and always the page's own MediaRecorder of the call (OUT/meet-call-page.webm, plus
+        .mp4 when ffmpeg is here), which needs no Screen Recording grant. Each one's failure reason is in the result."""
+        folder = Path(OPTS.work) / "rec"
+        logf = Path(OPTS.out) / "rec.log"
+        out: dict = {}
+        with open(logf, "w") as sink:
+            rec = subprocess.Popen(["python3", str(ROOT / "scripts/measure/launch_reveal_record.py"), "record",
+                                    str(folder), str(seconds + 60)], stdout=sink, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and rec.poll() is None and "READY" not in logf.read_text():
+            time.sleep(0.2)
+        if "READY" not in logf.read_text():
+            rec.kill()
+            rec = None
+            out["screenError"] = "screen recorder did not start: " + logf.read_text()[-300:]
+            self.log(f"  {self.run} record: {out['screenError']} (the page's own recording still runs)")
+        self.navigate(f"{BASE}/t?run={self.run}-show")
+        time.sleep(2)
+        self.click("b-show")
+        shown = wait_result(f"{self.run}-show", "show", 20, done=lambda v: v.get("state") != "starting")
+        self.log(f"  {self.run} record show: {json.dumps(shown)[:300]}")
+        out["show"] = shown
+        time.sleep(max(10, seconds - 15))  # sleep-ok: the call on screen is what is recorded
+        self.js("__m.start('showStop')")
+        page = wait_result(f"{self.run}-show", "pagerec", 60, done=lambda v: v.get("state") not in ("running",))
+        out["page"] = page
+        webm = Path(OPTS.out) / f"meet-call-page-{self.run}-show.webm"
+        if webm.is_file() and webm.stat().st_size > 0:
+            target = Path(OPTS.out) / "meet-call-page.webm"
+            webm.rename(target)
+            out["pageVideo"] = target.name
+            ffmpeg = shutil.which("ffmpeg") or next((p for p in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")
+                                                     if os.path.isfile(p)), None)
+            if ffmpeg:
+                conv = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", str(target), "-c:v", "libx264",
+                                       "-pix_fmt", "yuv420p", "-c:a", "aac", str(target.with_suffix(".mp4"))],
+                                      capture_output=True, text=True, timeout=300)
+                if conv.returncode == 0:
+                    out["pageVideo"] = target.with_suffix(".mp4").name
+                else:
+                    out["pageConvertError"] = conv.stderr[-300:]
+        else:
+            out["pageError"] = "the page posted no recording: " + json.dumps(page)[:300]
+        self.navigate(MEET)
+        time.sleep(15)  # sleep-ok: the signed-out Meet page on screen
+        if rec:
+            rec.send_signal(signal.SIGTERM)
+            try:
+                rec.wait(60)
+            except subprocess.TimeoutExpired:
+                rec.kill()
+            text = logf.read_text()
+            video = next((line[6:].strip() for line in text.splitlines() if line.startswith("VIDEO ")), "")
+            if video and os.path.isfile(video):
+                target = Path(OPTS.out) / ("meet-call" + (Path(video).suffix or ".mp4"))
+                subprocess.run(["cp", video, str(target)], check=False)
+                out["video"] = target.name
+            else:
+                out["screenError"] = "no screen video: " + text[-300:]
+        out["ok"] = bool(shown.get("state") == "running" and (out.get("video") or out.get("pageVideo")))
+        self.log(f"  {self.run} record: {json.dumps(out)[:400]}")
+        return out
 
     def meet(self):
         out = {}
@@ -578,10 +853,13 @@ class Driver:
                     seen = json.loads(self.js(NAV_JS) or "null")
                 except ValueError:
                     seen = None
-                if seen and (seen.get("load") or 0) > 0 and "google" in (seen.get("url") or ""):
+                if seen and (seen.get("load") or 0) > 0 and urllib.parse.urlsplit(seen.get("url") or "").hostname in (
+                        "meet.google.com", "workspace.google.com", "accounts.google.com") and not nav:
                     break
                 time.sleep(0.25)
-            ok = bool(seen and (seen.get("load") or 0) > 0)
+            else:
+                seen = None
+            ok = bool(seen)
             out[phase] = {"ok": ok, "loadMs": seen.get("load") if seen else None, "dclMs": seen.get("dcl") if seen else None,
                           "ttfbMs": seen.get("ttfb") if seen else None, "url": seen.get("url") if seen else None,
                           "wallS": round(time.monotonic() - started, 2), "nav": nav}
@@ -592,11 +870,33 @@ class Driver:
         return out
 
 
+def open_failure_evidence(cmux: Cmux, run: str, log) -> None:
+    """What the app held when its first browser open failed (run 7: "new-frontend-browser-tab failed: unknown
+    pane", a pane id the daemon did not know): the app's snapshot, which names the panes and the focused one, and
+    the app's own log for the last 3 minutes, both in report.tgz as open-failure-RUN-*."""
+    base = Path(OPTS.out) / f"open-failure-{run}"
+    try:
+        base.with_name(base.name + "-snapshot.json").write_text(json.dumps(cmux.rpc("snapshot.get", timeout=10), indent=1))
+    except (OSError, TypeError, ValueError) as error:
+        log(f"open failure snapshot: {error}")
+    if not cmux.pid:
+        return
+    try:
+        shown = subprocess.run(["log", "show", "--last", "3m", "--style", "compact", "--info", "--debug",
+                                "--predicate", f"processID == {cmux.pid}"], capture_output=True, text=True, timeout=120)
+        base.with_name(base.name + "-app.log").write_text(shown.stdout[-4_000_000:] + shown.stderr[-2000:])
+        hits = [line for line in shown.stdout.splitlines() if re.search(r"pane|new-frontend|daemon|reconnect", line, re.I)]
+        log(f"open failure: {len(hits)} pane/daemon log lines; last: " + " | ".join(hits[-5:])[:1500])
+    except (OSError, subprocess.SubprocessError) as error:
+        log(f"open failure log show: {error}")
+
+
 def run_cmux(cmux: Cmux, run: str, engine: str, full: bool, meet: bool, log) -> dict:
     out: dict = {"browser": f"cmux {engine}"}
     tab = cmux.open(engine, f"{BASE}/t?run={run}")
     if not tab:
         out["error"] = "tab was not created"
+        open_failure_evidence(cmux, run, log)
         return out
     out["tab"] = tab
     wait_result(run, "info", 30, done=lambda v: True)
@@ -622,6 +922,8 @@ def run_cmux(cmux: Cmux, run: str, engine: str, full: bool, meet: bool, log) -> 
     driver.media(out, full)
     if meet:
         out["meet"] = driver.meet()
+    if OPTS.record and run == "cmux-chromium-fake":
+        out["record"] = driver.record(OPTS.call)
     for t in covers + [tab]:
         cmux.close(t)
     return out
@@ -655,7 +957,7 @@ def run_chrome(binary: str, label: str, run: str, flags: list[str], full: bool, 
         return (reply or {}).get("errorText") or (reply or {}).get("error")
 
     driver = Driver(run, chrome.js, chrome.click, hide, show, navigate,
-                    lambda secs: cpu_window(secs, {chrome.proc.pid}, None), log)
+                    lambda secs: cpu_window(secs, {chrome.pid}, None), log)
     try:
         driver.media(out, full)
         if meet:
@@ -677,6 +979,11 @@ def cell_media(v):
     if state == "rejected" or state == "threw":
         return f"fail {v.get('error')}"
     return f"fail {state}"
+
+
+def top_pct(cpu: dict) -> float | None:
+    top = cpu.get("top") or []
+    return top[0]["pct"] if top else None
 
 
 def cell(run: dict, key: str) -> str:
@@ -701,8 +1008,13 @@ def cell(run: dict, key: str) -> str:
     if key == "loop":
         if not v:
             return "not run"
-        return (f"{'pass' if v.get('ok') else 'fail'} {v.get('fpsMedian')} fps, rtt {v.get('rttMsMedian')} ms, "
-                f"{v.get('size')}, CPU {v['cpuCall']['pct']}% (idle {v['cpuIdle']['pct']}%)")
+        if v.get("fpsMedian") is None or v.get("rttMsMedian") is None:
+            return f"fail: {v.get('message') or v.get('ice') or v.get('state')} (no complete FPS/RTT sample)"
+        return (f"{'pass' if v.get('ok') else 'fail'} {v.get('fpsMedian'):.1f} fps, rtt {v.get('rttMsMedian')} ms ({v.get('rttSource')}), "
+                f"{v.get('size')}, {v.get('codec') or 'codec ?'}, CPU {v['cpuCall']['pct']}% (idle {v['cpuIdle']['pct']}%, "
+                f"busiest process {top_pct(v['cpuCall'])}%)")
+    if key == "gl":
+        return str((run.get("info") or {}).get("gl") or "not run")
     if key == "hidden":
         if not v:
             return "not run"
@@ -713,14 +1025,17 @@ def cell(run: dict, key: str) -> str:
         m = (run.get("meet") or {}).get(key.split("_")[1])
         if not m:
             return "not run"
-        return f"{'pass' if m['ok'] else 'fail'} {m.get('loadMs')} ms"
+        if not m["ok"]:
+            return "fail: no completed navigation"
+        landed = urllib.parse.urlsplit(m["url"])
+        return f"{m['loadMs']} ms ({landed.hostname}{landed.path})"
     return "?"
 
 
 ROWS = [("getUserMedia (camera+mic)", "gum"), ("getDisplayMedia", "gdm"), ("Picture-in-Picture", "pip"),
-        ("Notification.requestPermission", "notif"), ("loopback call 720p", "loop"),
-        ("hidden-tab 100 ms timer", "hidden"), ("meet.google.com load, cold", "meet_cold"),
-        ("meet.google.com load, warm", "meet_warm")]
+        ("Notification.requestPermission", "notif"), ("loopback call 720p", "loop"), ("WebGL renderer", "gl"),
+        ("hidden-tab 100 ms timer", "hidden"), ("Signed-out Meet navigation, cold", "meet_cold"),
+        ("Signed-out Meet navigation, warm", "meet_warm")]
 
 
 def table(runs: dict, header: str) -> str:
@@ -743,8 +1058,10 @@ def main():
     parser = argparse.ArgumentParser()
     for flag in ("--side", "--name", "--work", "--out", "--dmg", "--version"):
         parser.add_argument(flag, required=True)
+    parser.add_argument("--build-job", default="")
     parser.add_argument("--call", type=int, default=60)
     parser.add_argument("--only", default="")
+    parser.add_argument("--record", action="store_true")
     OPTS = parser.parse_args()
     out_dir, work = Path(OPTS.out), Path(OPTS.work)
     only = set(filter(None, OPTS.only.split(",")))
@@ -770,9 +1087,9 @@ def main():
                     runs[n] = {"browser": "cmux", "error": "the side copy gave no control socket"}
         cmux.stop()
     if want("cmux-chromium-fake"):
-        if cmux.launch(FAKE):
-            runs["cmux-chromium-fake"] = run_cmux(cmux, "cmux-chromium-fake", "chromium", False, False, log) | {
-                "flags": FAKE + ["(as app arguments)"]}
+        if cmux.launch(["--cmux-measure-fake-media"]):
+            runs["cmux-chromium-fake"] = run_cmux(cmux, "cmux-chromium-fake", "chromium", True, True, log) | {
+                "flags": ["--cmux-measure-fake-media (requests CEF fake device and UI)"]}
         else:
             runs["cmux-chromium-fake"] = {"browser": "cmux chromium", "error": "the side copy gave no control socket"}
         cmux.stop()
@@ -786,18 +1103,28 @@ def main():
             if want("chrome-fake"):
                 runs["chrome-fake"] = run_chrome(binary, label, "chrome-fake", FAKE, True, True, work, log)
             if want("chrome-plain"):
-                runs["chrome-plain"] = run_chrome(binary, label, "chrome-plain", FAKE[:1], False, False, work, log)
+                runs["chrome-plain"] = run_chrome(binary, label, "chrome-plain", FAKE[:1], True, True, work, log)
 
     host = subprocess.run(["hostname", "-s"], capture_output=True, text=True).stdout.strip()
     macos = subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip()
-    header = (f"Meet-in-browser measurement: cmux NEXT NIGHTLY {OPTS.version} on {host} (macOS {macos}), "
+    source = f"build {OPTS.build_job}" if OPTS.build_job else "NIGHTLY"
+    header = (f"Meet-in-browser measurement: cmux NEXT {source} {OPTS.version} (macOS {macos}), "
               f"local test page on 127.0.0.1, loopback call {OPTS.call} s. CPU is the browser's processes from ps "
               "(100% = one core; cmux: every process of the copy, WebKit adds the system WebContent/GPU/Networking).")
-    report = {"host": host, "macos": macos, "dmg": OPTS.dmg, "version": OPTS.version, "call": OPTS.call, "runs": runs}
+    report = {"host": host, "macos": macos, "dmg": OPTS.dmg or None, "buildJob": OPTS.build_job or None, "version": OPTS.version, "call": OPTS.call, "runs": runs}
     (out_dir / "results.json").write_text(json.dumps(report, indent=2))
     (out_dir / "table.md").write_text(table(runs, header))
     print("MEET_BROWSER " + json.dumps(report)[:20000], flush=True)
-    return 0 if runs and not any(r.get("error") for r in runs.values()) else 1
+    # Permission denials are results. A comparison needs measured frames and RTT on both sides.
+    chrome = [r for name, r in runs.items() if name.startswith("chrome-")]
+    cmux_rows = [r for name, r in runs.items() if name.startswith("cmux-")]
+
+    def measured(run):
+        loop = run.get("loop") or {}
+        return (loop.get("fpsMedian") or 0) > 0 and loop.get("rttMsMedian") is not None
+
+    complete = all(map(measured, chrome)) and (not cmux_rows or any(map(measured, cmux_rows)))
+    return 0 if runs and complete and not any(r.get("error") for r in runs.values()) else 1
 
 
 OPTS = None

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { applySwitch, HarnessSwitch, type SwitchPort } from "./harnessSwitch";
 import type { AcpmuxSnapshot } from "./model";
+import { inlineToken, type ComposerAttachment } from "./attachments";
+import { pastedTextAttachment } from "./pastedText";
 
 const trustRefusal = Object.assign(new Error("trust.pending"), {
   reason: "trust.pending",
@@ -399,4 +401,49 @@ test("a mode picked on a harness comes back when the pane switches away and back
   expect(await back).toBeDefined();
   expect(shown?.harness).toBe("codex");
   expect(calls).toEqual(["mode agent-full-access"]);
+});
+
+/// A 1x1 PNG, as a pasted screenshot's chip carries it.
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+test("a held first prompt draws its pastes and images from the Enter, as its sent row does (#66280)", () => {
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.connect(startingPort());
+  void harnessSwitch.switchTo("claude", "/work");
+  // A huge paste kept as its chip in the strip, the words typed after it (New Tab, then Return).
+  const view = "<chat>\n" + "0+128|user: tests 1+1, 2+2, hi\n".repeat(800) + "</chat>";
+  const strip = pastedTextAttachment(view);
+  // A second paste placed in the words, and a screenshot.
+  const placed: ComposerAttachment = { ...pastedTextAttachment("second paste ".repeat(2_000)), inline: true };
+  const image: ComposerAttachment = {
+    id: "shot",
+    kind: "image",
+    name: "Screenshot.png",
+    mimeType: "image/png",
+    size: 68,
+    data: PNG,
+  };
+  void harnessSwitch.send("please fix this", [strip])?.catch(() => undefined);
+  void harnessSwitch.send(`look at ${inlineToken(placed.id)} and this`, [placed, image])?.catch(() => undefined);
+  const raw = {
+    type: "snapshot",
+    protocolVersion: 1,
+    rows: [],
+    sessions: [],
+    connection: "connected",
+    origin: "local",
+    isWorking: false,
+    queue: [],
+    catalog: [{ id: "claude", name: "Claude Code", models: [] }],
+    canLoadOlder: false,
+  } as unknown as AcpmuxSnapshot;
+  const [first, second] = applySwitch(raw, harnessSwitch.view()).rows.filter((row) => row.queued !== undefined);
+  // The words, then the paste as the echo joins them, the paste's range marked: never the words alone.
+  expect(first!.text).toBe(`please fix this\n${view}`);
+  expect(first!.pasted).toEqual([{ start: "please fix this\n".length, end: first!.text!.length }]);
+  expect(first!.retryAttachments).toEqual([strip]);
+  // A placed paste keeps its place in the words, and the screenshot draws from its own bytes.
+  expect(second!.text).toContain("second paste");
+  expect(second!.inlineParts?.map((part) => part.kind)).toEqual(["text", "pasted", "text", "image"]);
+  expect(second!.images).toMatchObject([{ id: "shot", mimeType: "image/png", src: `data:image/png;base64,${PNG}` }]);
 });

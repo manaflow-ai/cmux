@@ -9,8 +9,8 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "feed")
 /// trial, sign-ins and consent cards, which live in the Mac app's Feed, never in acpmux or the
 /// daemon's ledger. The Mac's host serves the open set on the `needs-you` service
 /// (cmux-mobile-host `needs_you.rs`: `{"items":[...]}` now and on every change) and pushes each
-/// request once; here each open request is a pinned Needs you row (`needsInput`) that opens its
-/// link, and a request the Mac no longer lists leaves the Feed.
+/// request once; here each open request is a Needs you row (`needsInput`) at its place in time
+/// that opens its link, and a request the Mac no longer lists leaves the Feed.
 ///
 /// The channel lives as long as the Mac's link; a host without the service (an older Mac)
 /// refuses it and nothing more is asked on that link.
@@ -61,13 +61,16 @@ public final class MacNeedsYouFeed {
 
     func apply(_ requests: [Request], macID: String) {
         var next: Set<String> = []
-        for request in requests {
-            let item = Self.item(request, macID: macID)
-            next.insert(item.id)
-            store.upsert(item, atTop: true)
+        // The Mac's whole set is one Feed change, not one per request.
+        store.batch {
+            for request in requests {
+                let item = Self.item(request, macID: macID)
+                next.insert(item.id)
+                store.upsert(item, atTop: true)
+            }
+            // Answered, cancelled or expired on the Mac: it leaves the Feed (and its push, NeedsYouNotices).
+            for id in shown.subtracting(next) where store.item(id: id) != nil { store.remove(id) }
         }
-        // Answered, cancelled or expired on the Mac: it leaves the Feed (and its push, NeedsYouNotices).
-        for id in shown.subtracting(next) where store.item(id: id) != nil { store.remove(id) }
         shown = next
         store.macRequestsRead.insert(macID)
     }
@@ -104,7 +107,7 @@ public final class MacNeedsYouFeed {
         return out
     }
 
-    /// The Feed row of `request`: a pinned ask that opens its link (the PR), with what it is about.
+    /// The Feed row of `request`: an ask that opens its link (the PR), with what it is about.
     static func item(_ request: Request, macID: String) -> FeedItem {
         // The texts are the poster's (a PR title anyone may write): shown as text, never as markdown.
         var markdown = "**\(escaped(request.title))**"
