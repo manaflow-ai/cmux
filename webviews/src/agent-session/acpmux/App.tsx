@@ -253,7 +253,7 @@ import { droppedPaths } from "./composer/intakeFiles";
 import { pushedDropPaths, uploadDropped } from "./composer/dropPush";
 import { useToolCards } from "./toolCards/toolCardStore";
 import {
-  COMPUTER_USE_PREVIEW_RESERVE,
+  useComputerUsePreviewReserve,
   useComputerUsePreview,
   computerUsePreviewDocked,
   useComputerUsePreviewControls,
@@ -7814,7 +7814,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // While the chat shows, the page keeps its drawn copy for the next launch (chatSnapshot/live.ts),
   // written when it goes quiet and on hide. Only the shared page host keeps copies
   // (`chat.snapshot.put`); the legacy WebKit host lacks the op and would count each write as a touch.
-  const snapshotSession = showsWhatItIs && newTab === undefined && hostError === undefined ? shownSessionId : undefined;
+  // Not while it shows a subagent or background tasks: the copy is the chat's, keyed by its session,
+  // and the chat's next page would draw the subagent's view.
+  const snapshotSession =
+    showsWhatItIs &&
+    newTab === undefined &&
+    hostError === undefined &&
+    shownSubagentId === undefined &&
+    !ownBackgroundPane
+      ? shownSessionId
+      : undefined;
   useEffect(() => {
     if (!snapshotSession || !pageHostClient()) return;
     return watchChatSnapshot(snapshotSession, (params) => {
@@ -10281,7 +10290,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // terms: Session Info's push pins the column. The transcript keeps it only in a wide enough chat.
   const chatMinimapOn = useChatMinimap();
   const chatMinimapBeside = chatMinimapOn && !quick && !inspectorOpen && !(sessionInfo.shown && sessionInfoPushes);
-  const columnEndReserve = previewBeside ? COMPUTER_USE_PREVIEW_RESERVE : 0;
+  const previewReserve = useComputerUsePreviewReserve();
+  const columnEndReserve = previewBeside ? previewReserve : 0;
   // What the chat waits on the person for: the running turn's line says it, never "Thinking".
   const waiting = chatWaitsOn({
     trust: trustAsk.ask,
@@ -10520,7 +10530,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   loading={transcriptLoading(
                                                                     snapshot,
                                                                     transcriptRows.length,
-                                                                    Boolean(childRows),
+                                                                    childRows
+                                                                      ? {
+                                                                          reading:
+                                                                            !workflowTranscript.rows && ownLoading,
+                                                                        }
+                                                                      : undefined,
                                                                   )}
                                                                   afterLatest={
                                                                     childRows || snapshot.canLoadNewer

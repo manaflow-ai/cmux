@@ -369,7 +369,7 @@ impl Hub {
         self.session_log(session).await;
         self.wait_adopted(session).await;
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
-            return Err(super::super::queue::closing_error());
+            return Err(super::super::queue::closed_error(session));
         }
         if session.moving().is_some() {
             return Err(super::super::queue::moving_error(session));
