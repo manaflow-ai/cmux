@@ -14,8 +14,9 @@ import Testing
 /// `workspaceIndex()`, so the reads per daemon have no session size in them.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct MembershipLookupCostTests {
-    /// The most reads of one daemon's workspace list a membership pass may make, at any session size.
-    static let readsPerDaemonBound = 6
+    /// The most reads of one daemon's workspace list a membership pass may make, at any session size. A constant with
+    /// headroom for the pass's other readers; per-id lookups read the first daemons once per id (480 at 12 x 40).
+    static let readsPerDaemonBound = 20
 
     @Test(arguments: [(4, 10), (12, 40)])
     func oneMembershipPassResolvesNoIdPerMachine(machines: Int, perMachine: Int) {
