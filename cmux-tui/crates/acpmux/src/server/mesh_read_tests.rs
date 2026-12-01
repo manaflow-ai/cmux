@@ -2270,9 +2270,8 @@ async fn last_and_info_stay_two_asks_with_fifty_thousand_records() {
 
 /// A wait on a chat only the hub reaches is held on the far machine and answers once the chat
 /// matches, not from the hub's listed row. Before this the hub carried no `_acpmux/wait`, so a
-/// caller polled `last`/`info` (about a second a hub read): the offload probe's first reply
-/// after a move read 3.1 s against 0.4 s back home (cmuxterm-hq#44744). Leo: "offloading
-/// anything instantly to our cloud and back". The far side holds one slice at most
+/// caller polled `last`/`info`, a hub round trip each. Leo: "offloading anything instantly to
+/// our cloud and back". The far side holds one slice at most
 /// (`hub_wait::SLICE`), and an `afterSeq` keyed by the caller's name for the chat is the chat's.
 #[tokio::test]
 async fn a_wait_on_a_chat_only_the_hub_reaches_is_held_there_in_bounded_slices() {

@@ -1,10 +1,8 @@
 //! A wait (`_acpmux/wait`) on a chat only the mesh hub reaches, carried as reads.
 //!
 //! Before this the hub carried no wait, so a caller waiting for a far turn asked `last` or
-//! `info` again and again: each hub read costs about a second (a send, the receiver's lease and
-//! the receipt's long-poll), and the polls between them added their sleeps. The offload probe's
-//! first reply after a move read 3.1 s against 0.4 s for the same turn read back home
-//! (cmuxterm-hq#44744). Leo: "offloading anything instantly to our cloud and back".
+//! `info` again and again, each a full hub round trip, with sleeps between. Leo: "offloading
+//! anything instantly to our cloud and back".
 //!
 //! Now a wait goes across like any read and the far daemon holds it until the chat matches, so
 //! the answer comes back one hub round trip after the turn ends. A read holds a relay slot and
