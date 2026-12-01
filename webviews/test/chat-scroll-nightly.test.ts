@@ -25,7 +25,8 @@
 //   added, removed or re-rendered, its box holds and its opacity stays 1.
 //
 // The page is the pane's dev entry talking to a stand-in acpmux (support/papercutChat.ts). WebKit is
-// the engine the app draws the pane in; Chromium runs too. Run it yourself, never as a CI gate:
+// the engine the app draws the pane in; Chromium runs too. Run it yourself; it is not a CI gate (written under
+// the 2026-10-23 no-new-CI rule, since lifted):
 // CMUX_BROWSER_TESTS=1 bun test test/chat-scroll-nightly.test.ts (or `cmux-ci test -- ...` off host).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
@@ -211,7 +212,7 @@ await requireBrowserLane("chat-scroll-nightly.test.ts", async () => {
             // A live row's entrance (the running turn's rows, after its prompt, arriving as the reply
             // streams) is not scroll-up loading: reported apart, not held here. Any other row on
             // screen playing an entrance is.
-            const LIVE = new Set(["cv-enter", "cv-enter-fade", "cv-message-enter"]);
+            const LIVE = new Set(["cv-enter", "cv-enter-fade", "cv-fresh-ink", "cv-message-enter"]);
             const liveRow = rowSeq(id) > runningPrompt;
             // A row's hover controls (a prompt's actions, a turn's time and actions) fade with the
             // pointer, which rests over the chat as the rows pass under it: reported apart (`hover`),

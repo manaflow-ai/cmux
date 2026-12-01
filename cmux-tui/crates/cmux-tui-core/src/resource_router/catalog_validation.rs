@@ -5,7 +5,8 @@ use super::*;
 pub(super) fn operation_catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        serde_json::from_str(CATALOG_JSON).expect("the checked-in resource operation catalog")
+        serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2)
+            .expect("the checked-in resource operation catalog")
     })
 }
 
@@ -26,9 +27,14 @@ pub(super) fn operation_descriptor(
     Ok((operation_name, descriptor))
 }
 
+/// Checks `params` against the operation's catalog entry and drops every parameter the
+/// catalog does not declare, so no handler (and no idempotency fingerprint) ever sees it. A
+/// newer client may send a field this daemon does not know yet: the request still runs. Only an operation whose catalog params say
+/// `"unknown_params": "refuse"` refuses one (where an ignored field would silently change
+/// what the request does, such as a guard on a destructive close).
 pub(super) fn validate_catalog_params(
     operation: ResourceOperation,
-    params: &Value,
+    params: &mut Value,
 ) -> Result<(ResourceSelectors, Map<String, Value>), ResourceError> {
     let (operation_name, descriptor) = operation_descriptor(operation)?;
     let params_descriptor = descriptor["params"].as_object().ok_or_else(|| {
@@ -38,7 +44,6 @@ pub(super) fn validate_catalog_params(
             json!({}),
         )
     })?;
-    let input = params.as_object().expect("request envelope validates params");
     let selector_descriptors = params_descriptor["selectors"]
         .as_object()
         .ok_or_else(|| malformed_catalog(&operation_name, "selectors"))?;
@@ -46,22 +51,28 @@ pub(super) fn validate_catalog_params(
         .as_object()
         .ok_or_else(|| malformed_catalog(&operation_name, "fields"))?;
 
-    let allowed = selector_descriptors
-        .keys()
-        .chain(field_descriptors.keys())
-        .map(String::as_str)
-        .collect::<HashSet<_>>();
+    let input = params.as_object_mut().expect("request envelope validates params");
     if params_descriptor["extra"] == Value::Bool(false) {
-        let mut unknown =
-            input.keys().filter(|key| !allowed.contains(key.as_str())).cloned().collect::<Vec<_>>();
-        unknown.sort();
-        if !unknown.is_empty() {
-            return Err(validation_error(
-                "request contains unknown parameters",
-                json!({"operation":operation_name,"parameters":unknown}),
-            ));
+        let declared = |key: &str| {
+            selector_descriptors.contains_key(key) || field_descriptors.contains_key(key)
+        };
+        if input.keys().any(|key| !declared(key)) {
+            let mut unknown =
+                input.keys().filter(|key| !declared(key)).cloned().collect::<Vec<_>>();
+            unknown.sort();
+            if params_descriptor.get("unknown_params").and_then(Value::as_str) == Some("refuse") {
+                return Err(validation_error(
+                    "request contains unknown parameters",
+                    json!({"operation":operation_name,"parameters":unknown}),
+                ));
+            }
+            for key in &unknown {
+                input.remove(key);
+                note_ignored_param(&operation_name, key);
+            }
         }
     }
+    let input = &*input;
 
     let mut selector_values = Map::new();
     for (name, requiredness) in selector_descriptors {
@@ -122,6 +133,18 @@ pub(super) fn validate_catalog_params(
         )
     })?;
     Ok((selectors, fields))
+}
+
+/// Logs an ignored parameter once per (operation, name) per process: its name only, never
+/// its value (a value may be a secret).
+fn note_ignored_param(operation: &str, key: &str) {
+    static SEEN: OnceLock<std::sync::Mutex<HashSet<(String, String)>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let mut seen = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Bounded: a client that sends a new name on every request stops being logged.
+    if seen.len() < 1024 && seen.insert((operation.to_owned(), key.to_owned())) {
+        eprintln!("cmux-tui: {operation}: ignored unknown parameter {key:?} (a newer client?)");
+    }
 }
 
 pub(super) fn contract_failure(
@@ -203,11 +226,174 @@ pub(crate) fn validate_operation_outcome(
     outcome: Result<Value, ResourceError>,
 ) -> Result<Value, ResourceError> {
     match outcome {
-        Ok(result) => {
-            validate_operation_result(operation, &result)?;
-            Ok(result)
-        }
+        Ok(result) => match validate_operation_result(operation, &result) {
+            Ok(()) => Ok(result),
+            Err(violation) => degrade_result(operation, result).ok_or(violation),
+        },
         Err(error) => Err(validate_operation_error(operation, error)),
+    }
+}
+
+/// A result that failed its catalog check only because it carries fields the catalog does not
+/// list (a reducer ahead of its catalog, as `host_group` was in cmux#66145, where 279 of 279
+/// `sidebar.get` calls on Leo's NIGHTLY failed): the same result with those fields removed, when
+/// that passes. Each removed field is logged once per process by its place in the schema, never
+/// its value. A result that still fails (a wrong type, a missing required field) stays refused.
+///
+/// Runs only after a failed check, so a result that passes pays nothing for it.
+fn degrade_result(operation: ResourceOperation, mut result: Value) -> Option<Value> {
+    let (operation_name, descriptor) = operation_descriptor(operation).ok()?;
+    let mut place = format!("{operation_name}.result");
+    let mut dropped = Vec::new();
+    prune_unknown_fields(
+        &mut result,
+        &descriptor["result"],
+        &HashMap::new(),
+        &mut place,
+        &mut dropped,
+    );
+    if dropped.is_empty() || validate_operation_result(operation, &result).is_err() {
+        return None;
+    }
+    for place in dropped {
+        note_dropped_result_field(&place);
+    }
+    Some(result)
+}
+
+/// Removes, at every level of `value`, the fields its catalog type (`extra: false`) does not
+/// list, and records each by its schema place (`sidebar.get.result.sections[].host_group`).
+/// A union keeps the one variant that the pruned value then matches; with none or several, it
+/// is left as it is (and the check after refuses it).
+fn prune_unknown_fields(
+    value: &mut Value,
+    descriptor: &Value,
+    parameters: &HashMap<String, Value>,
+    place: &mut String,
+    dropped: &mut Vec<String>,
+) {
+    let catalog = operation_catalog();
+    match descriptor["kind"].as_str() {
+        Some("object") => {
+            let (Some(object), Some(fields)) =
+                (value.as_object_mut(), descriptor["fields"].as_object())
+            else {
+                return;
+            };
+            if descriptor["extra"] == Value::Bool(false) {
+                let mut unknown = object
+                    .keys()
+                    .filter(|name| !fields.contains_key(*name))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                unknown.sort();
+                for name in unknown {
+                    object.remove(&name);
+                    dropped.push(format!("{place}.{name}"));
+                }
+            }
+            for (name, field) in fields {
+                if let Some(inner) = object.get_mut(name) {
+                    let length = place.len();
+                    place.push('.');
+                    place.push_str(name);
+                    prune_unknown_fields(inner, &field["type"], parameters, place, dropped);
+                    place.truncate(length);
+                }
+            }
+        }
+        Some("array") => {
+            if let Some(items) = value.as_array_mut() {
+                let length = place.len();
+                place.push_str("[]");
+                for item in items {
+                    prune_unknown_fields(item, &descriptor["items"], parameters, place, dropped);
+                }
+                place.truncate(length);
+            }
+        }
+        Some("map") => {
+            if let Some(values) = value.as_object_mut() {
+                let length = place.len();
+                place.push_str("{}");
+                for item in values.values_mut() {
+                    prune_unknown_fields(item, &descriptor["values"], parameters, place, dropped);
+                }
+                place.truncate(length);
+            }
+        }
+        Some("nullable") if !value.is_null() => {
+            prune_unknown_fields(value, &descriptor["value"], parameters, place, dropped);
+        }
+        Some("ref") => {
+            if let Some(target) =
+                descriptor["name"].as_str().and_then(|name| catalog["types"].get(name))
+            {
+                prune_unknown_fields(value, target, parameters, place, dropped);
+            }
+        }
+        Some("apply") => {
+            let Some(generic) =
+                descriptor["name"].as_str().and_then(|name| catalog["generics"].get(name))
+            else {
+                return;
+            };
+            let (Some(names), Some(arguments)) =
+                (generic["parameters"].as_array(), descriptor["arguments"].as_array())
+            else {
+                return;
+            };
+            let mut bindings = parameters.clone();
+            for (name, argument) in names.iter().zip(arguments) {
+                if let Some(name) = name.as_str() {
+                    bindings.insert(name.to_string(), argument.clone());
+                }
+            }
+            prune_unknown_fields(value, &generic["body"], &bindings, place, dropped);
+        }
+        Some("parameter") => {
+            if let Some(target) = descriptor["name"].as_str().and_then(|name| parameters.get(name))
+            {
+                let target = target.clone();
+                prune_unknown_fields(value, &target, parameters, place, dropped);
+            }
+        }
+        Some("union") => {
+            let Some(variants) = descriptor["variants"].as_array() else { return };
+            let trial = ValuePath::root("").quiet();
+            let mut fits = variants.iter().filter_map(|variant| {
+                let mut candidate = value.clone();
+                let mut candidate_dropped = Vec::new();
+                prune_unknown_fields(
+                    &mut candidate,
+                    variant,
+                    parameters,
+                    place,
+                    &mut candidate_dropped,
+                );
+                check_value(&candidate, variant, trial, parameters)
+                    .is_ok()
+                    .then_some((candidate, candidate_dropped))
+            });
+            if let (Some((candidate, candidate_dropped)), None) = (fits.next(), fits.next()) {
+                *value = candidate;
+                dropped.extend(candidate_dropped);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Logs a result field the daemon removed because its catalog does not list it, once per schema
+/// place per process (bounded like `note_ignored_param`).
+fn note_dropped_result_field(place: &str) {
+    static SEEN: OnceLock<std::sync::Mutex<HashSet<String>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let mut seen = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if seen.len() < 1024 && seen.insert(place.to_owned()) {
+        eprintln!(
+            "cmux-tui: dropped result field {place:?}: the embedded catalog does not list it (catalog behind the reducer?)"
+        );
     }
 }
 
