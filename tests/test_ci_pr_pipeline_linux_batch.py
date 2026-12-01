@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -38,6 +39,23 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         for w, g in zip(want, got):
             if w.get("uses", "").startswith("actions/checkout"):
                 w["with"] = {"ref": "${{ inputs.sha || '' }}", **w["with"]}
+            if w.get("id") == "run":
+                # The router's nightly gate (pr-pipeline's inputs.only, a step list) is the pull request's alone: the
+                # batch's inputs.only names a job (a bisect probe's `linux`), so it runs every step instead.
+                w["env"].pop("ROUTER_ONLY", None)
+                # The pull request runs the pr tier (#55022); the batch, at the merged tip, the full tier.
+                w["env"]["TIER"] = "full"
+                w["run"] = re.sub(r"# The router's nightly gate.*?\nfi\n", "", w["run"], flags=re.S)
+                # A batch leg's own bound: its alone budget and a margin, not the job's ceiling.
+                w["timeout-minutes"] = 140
+                # The batch alone budgets its alone steps (from the step's start) and rotates who goes first.
+                w["env"]["CI_ALONE_BUDGET_MINUTES"] = "${{ vars.CI_PR_PIPELINE_LINUX_BATCH_ALONE_MINUTES || '120' }}"
+                w["env"]["CI_ALONE_TURN"] = "${{ github.run_number }}"
+                w["run"] = ('[ "${CI_ALONE_BUDGET_MINUTES:-0}" -gt 0 ] && export CI_ALONE_DEADLINE=$(( $(date +%s)'
+                            ' + CI_ALONE_BUDGET_MINUTES * 60 ))\n') + w["run"]
+            if w.get("name") == "Upload the fixit-compile patch":
+                # Six legs upload under six names (an artifact name is one per run).
+                w["with"]["name"] = "fixit-compile-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}"
             self.assertEqual(w, g, w.get("name"))
 
     def test_the_batch_runs_every_step_and_the_pull_request_its_scope(self) -> None:
@@ -48,8 +66,60 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", scope)
         self.assertIn("vars.CI_PR_PIPELINE_LINUX_PR_SCOPE", scope)
         self.assertTrue(scope.endswith("|| '0' }}"), scope)
-        self.assertEqual(job_of(BATCH)["timeout-minutes"], job_of(PIPELINE)["timeout-minutes"])
+        # Each leg is bounded by its run step (140 min) and setup, not pr-pipeline's 2880-minute ceiling.
+        run_step = next(s for s in job_of(BATCH)["steps"] if s.get("id") == "run")
+        self.assertLessEqual(run_step["timeout-minutes"] + 20, job_of(BATCH)["timeout-minutes"])
+        self.assertLessEqual(job_of(BATCH)["timeout-minutes"], 180)
         self.assertEqual(job_of(BATCH)["permissions"], job_of(PIPELINE)["permissions"])
+
+    def test_the_batch_is_six_legs_a_probe_runs_one_of(self) -> None:
+        job = job_of(BATCH)
+        self.assertEqual(job["env"]["CI_RUN_SHARD"], "${{ matrix.shard }}")
+        self.assertIn("startsWith(inputs.only, 'linux-')", job["if"])
+        legs = job["strategy"]["matrix"]["shard"]
+        for n in range(1, 7):
+            self.assertIn(f"inputs.only == 'linux-{n}' && '[\"{n}/6\"]'", legs)
+        self.assertIn('\'["1/6","2/6","3/6","4/6","5/6","6/6"]\')', legs)
+        suite = json.loads(MANIFEST.read_text())["suites"]["pr-pipeline-linux"]
+        self.assertIn("linux", suite["leg_probes"])
+
+    def test_shards_split_the_job_whole_and_disjoint(self) -> None:
+        t = ci_steps.load()
+        names = {n for n, s in t.steps.items() if s.job == "linux"}
+        owner = ci_steps.shard_of(t, "linux", 6)
+        self.assertEqual(set(owner), names)
+        self.assertEqual(set(owner.values()), set(range(1, 7)))
+        for alone in (True, False):
+            load = [sum(t.steps[n].timeout for n, i in owner.items() if i == k and t.steps[n].alone == alone
+                        and not t.steps[n].remote) for k in range(1, 7)]
+            # Longest first onto the lightest: no shard carries more than the lightest plus the longest step.
+            longest = max(t.steps[n].timeout for n in names if t.steps[n].alone == alone and not t.steps[n].remote)
+            self.assertLessEqual(max(load) - min(load), longest)
+
+    def test_a_shard_runs_only_its_steps(self) -> None:
+        t = table({"a": {"timeout": 900}, "b": {"timeout": 600}, "c": {"timeout": 300}, "d": {"alone": True}})
+        owner = ci_steps.shard_of(t, "linux", 2)
+        self.assertEqual(owner, {"a": 1, "b": 2, "c": 2, "d": 1})
+        self.assertEqual(ci_steps.parse_shard(""), None)
+        self.assertEqual(ci_steps.parse_shard("1/1"), None)
+        self.assertEqual(ci_steps.parse_shard("2/6"), (2, 6))
+        for bad in ("0/6", "7/6", "x", "2-6"):
+            with self.assertRaises(ValueError):
+                ci_steps.parse_shard(bad)
+        import io
+        out = io.StringIO()
+        ci_steps.run_job(t, "linux", None, out=out, shard=(2, 2), only=["zz"])
+        self.assertIn("Shard 2/2: 2 routed step(s)", out.getvalue())
+
+    def test_a_legs_shard_does_not_reach_its_steps(self) -> None:
+        # Batch 46332777249: a step's own test of `ci/run` read the leg's CI_RUN_SHARD and split its fixture job.
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"CI_RUN_SHARD": "1/6"}), \
+                mock.patch.object(ci_steps, "run_job", return_value=0) as run:
+            ci_steps.main(["run", "--job", "linux", "--only", "zz"])
+            self.assertNotIn("CI_RUN_SHARD", os.environ)
+        self.assertEqual(run.call_args.kwargs["shard"], (1, 6))
 
     def test_the_post_merge_batch_calls_it(self) -> None:
         suite = json.loads(MANIFEST.read_text())["suites"]["pr-pipeline-linux"]

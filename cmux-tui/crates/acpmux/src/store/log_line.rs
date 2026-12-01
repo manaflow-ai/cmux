@@ -91,6 +91,32 @@ pub(super) fn parse_record(line: &[u8]) -> serde_json::Result<EventRecord> {
     serde_json::from_slice(line)
 }
 
+/// Whether `line` reads as a record, as [`parse_record`] reads it, without building it: a copy's
+/// scan (`store/kind_index.rs` `scan_segment`) checks every line of every segment it copies, and
+/// each check built the line's whole `msg` tree only to drop it. At 1 GB of chat that was 3.3 GB
+/// of transient blocks per scan (dhat, `chat_size_sweep`), churn glibc kept as free heap it could
+/// not trim: 42-59 MB of it against 6-21 MB at 1 MB, peakRss 1.21x (`ACPMUX_CHAT_SIZE_MALLOC=1`).
+/// The same fields, the same types: `msg` is any JSON value either way, skipped here.
+pub(super) fn record_reads(line: &[u8]) -> serde_json::Result<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    #[allow(dead_code)]
+    struct Shape<'a> {
+        seq: u64,
+        at: u64,
+        #[serde(borrow)]
+        dir: std::borrow::Cow<'a, str>,
+        #[serde(borrow)]
+        kind: std::borrow::Cow<'a, str>,
+        msg: serde::de::IgnoredAny,
+        #[serde(default)]
+        host_seq: Option<u64>,
+    }
+    #[cfg(test)]
+    PARSED_LINES.with(|n| n.set(n.get() + 1));
+    serde_json::from_slice::<Shape<'_>>(line).map(|_| ())
+}
+
 /// The seq of a segment's first readable record.
 /// The `kind` of one serialized record, read without parsing it: records are written
 /// `{"seq":..,"at":..,"dir":"..","kind":"..","msg":..}`, so the first `"kind":"` is the
@@ -147,6 +173,13 @@ fn record_host_seq(line: &[u8]) -> Option<u64> {
     std::str::from_utf8(number).ok()?.parse().ok()
 }
 
+/// The `seq`, `dir` and `kind` of one serialized record, read without parsing it; None for a
+/// line that does not start the daemon's way, which the caller parses. A forward page passes a
+/// line its filter surely skips on these (`Hub::events_page`).
+pub fn line_head(line: &[u8]) -> Option<(u64, &[u8], &[u8])> {
+    Some((record_seq(line)?, record_dir(line)?, record_kind(line)?))
+}
+
 /// The `dir` of one serialized record, read without parsing it, as `record_kind` reads its kind.
 pub(super) fn record_dir(line: &[u8]) -> Option<&[u8]> {
     record_head_field(line, b"\"dir\":\"")
@@ -163,46 +196,69 @@ pub(super) fn offset_of_seq<F: Read + std::io::Seek + ?Sized>(
     before: u64,
 ) -> Result<u64> {
     use std::io::SeekFrom;
+    // The search narrows to a 64 KiB window, but a probe needs only one line's header: it reads
+    // [`HEAD`] bytes first, and the whole window only when no line starts in them (a line over
+    // 8 KiB). Every probe read 64 KiB before: a segment of 8 MiB (every chat past one segment)
+    // took 7 of them where a 1 MB chat's took 4, 190 KiB more per older page whatever the page
+    // held, and a deep scroll at 1 GB cost 1.30-1.34x the 1 MB chat's (goal infinite-chats).
     const PROBE: usize = 64 * 1024;
+    const HEAD: usize = 8 * 1024;
     let len = file.seek(SeekFrom::End(0))?;
     let mut buf = vec![0u8; PROBE];
-    // A segment whose last record is before `before` (every older segment of a page) needs no
-    // search: its end is the offset.
-    if len > PROBE as u64 {
-        file.seek(SeekFrom::Start(len - PROBE as u64))?;
-        file.read_exact(&mut buf)?;
-        let body = buf.strip_suffix(b"\n").unwrap_or(&buf);
-        if let Some(nl) = body.iter().rposition(|&b| b == b'\n')
-            && body.get(nl + 1..).and_then(record_seq).is_some_and(|seq| seq < before)
-        {
-            return Ok(len);
-        }
-    }
-    // The first line starting at or after `pos`: its offset and seq; None past the end, or when
-    // no line starts in the probe (a line over 64 KiB) or its header does not read.
-    let mut line_at = |pos: u64| -> Result<Option<(u64, Option<u64>)>> {
+    // Fills `buf` from `pos` up to `want` bytes (fewer at the end): the bytes read.
+    let fill = |file: &mut F, buf: &mut [u8], pos: u64, want: usize| -> Result<usize> {
         file.seek(SeekFrom::Start(pos))?;
         let mut filled = 0;
-        while let Some(rest) = buf.get_mut(filled..).filter(|rest| !rest.is_empty()) {
+        while let Some(rest) = buf.get_mut(filled..want).filter(|rest| !rest.is_empty()) {
             let n = file.read(rest)?;
             if n == 0 {
                 break;
             }
             filled += n;
         }
-        let data = buf.get(..filled).unwrap_or_default();
-        let start = if pos == 0 {
-            0
-        } else {
-            match data.iter().position(|&b| b == b'\n') {
-                Some(nl) => nl + 1,
-                None => return Ok(None),
+        Ok(filled)
+    };
+    // A segment whose last record is before `before` (every older segment of a page) needs no
+    // search: its end is the offset. Its last line is read from the last `HEAD` bytes, or the last
+    // 64 KiB when it is longer.
+    if len > PROBE as u64 {
+        for want in [HEAD, PROBE] {
+            let from = len - want as u64;
+            let filled = fill(file, &mut buf, from, want)?;
+            let data = buf.get(..filled).unwrap_or_default();
+            let body = data.strip_suffix(b"\n").unwrap_or(data);
+            if let Some(nl) = body.iter().rposition(|&b| b == b'\n') {
+                if body.get(nl + 1..).and_then(record_seq).is_some_and(|seq| seq < before) {
+                    return Ok(len);
+                }
+                break;
             }
-        };
-        if start >= data.len() {
+        }
+    }
+    // The first line starting at or after `pos`: its offset and seq; None past the end, or when
+    // no line starts in the probe (a line over 64 KiB) or its header does not read.
+    let mut line_at = |pos: u64| -> Result<Option<(u64, Option<u64>)>> {
+        let mut found = None;
+        for want in [HEAD, PROBE] {
+            let filled = fill(file, &mut buf, pos, want)?;
+            let data = buf.get(..filled).unwrap_or_default();
+            let start = if pos == 0 {
+                Some(0)
+            } else {
+                data.iter().position(|&b| b == b'\n').map(|nl| nl + 1)
+            };
+            // A line that starts in the head but whose header runs past it reads again whole.
+            let seq = start.and_then(|start| data.get(start..)).and_then(record_seq);
+            found = start.map(|start| (start, seq, data.len()));
+            if seq.is_some() || filled < want {
+                break;
+            }
+        }
+        let Some((start, seq, filled)) = found else { return Ok(None) };
+        if start >= filled {
             return Ok(None);
         }
-        Ok(Some((pos + start as u64, data.get(start..).and_then(record_seq))))
+        Ok(Some((pos + start as u64, seq)))
     };
     let (mut lo, mut hi, mut end) = (0u64, len, len);
     while hi - lo > PROBE as u64 {
@@ -384,3 +440,7 @@ pub(super) fn first_seq(path: &Path) -> Result<Option<u64>> {
         }
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "log_line_tests.rs"]
+mod tests;

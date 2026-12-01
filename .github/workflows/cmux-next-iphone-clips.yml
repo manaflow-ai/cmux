@@ -33,8 +33,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   plan:
@@ -71,8 +71,8 @@ jobs:
           [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && [[ "$BASE" != 0000000000000000000000000000000000000000 ]] \
             || { echo "no previous tip ($BASE); no clips"; exit 0; }
           head_time="$(git show -s --format=%ct "$HEAD")"
-          git fetch --no-tags --quiet --filter=blob:none --shallow-since="@$((head_time - 8 * 86400))" origin "$HEAD"
-          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags --quiet --filter=blob:none --depth=1 origin "$BASE"
+          git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --shallow-since="@$((head_time - 8 * 86400))" origin "$HEAD"
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --depth=1 origin "$BASE"
           python3 scripts/cmux-next/media/whats-new-clips.py plan --app iphone --base "$BASE" --head "$HEAD" \
             --out "$RUNNER_TEMP/clips-plan.json" --tours "$RUNNER_TEMP/clip-tours" | tee /dev/stderr
           echo "plan=$(python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1])), separators=(",", ":")))' "$RUNNER_TEMP/clips-plan.json")" >> "$GITHUB_OUTPUT"
@@ -82,7 +82,7 @@ jobs:
     name: Record on a fleet simulator
     needs: plan
     if: ${{ needs.plan.outputs.count != '' && needs.plan.outputs.count != '0' && vars.CI_EVAL_STEP_GATEWAY != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'glaeda-gateway-xcode-26.6' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
     timeout-minutes: 240
     permissions:
       contents: read
@@ -101,6 +101,7 @@ jobs:
       - name: Record
         id: record
         env:
+          CI_SIM_BENCH_QUEUE_S: ${{ vars.CI_SIM_BENCH_QUEUE_S }}
           CLIPS_PLAN: ${{ needs.plan.outputs.plan }}
           HEAD: ${{ github.sha }}
         # Every failure is handled where it happens: one clip's failed step must not drop the others.
@@ -122,20 +123,37 @@ jobs:
           out="${RUNNER_TEMP:?}/media/whats-new-clips"
           mkdir -p "$out"
           count=0
-          QUEUE_S=3600 RUN_S=3600
+          # A simulator-class wait past 15 min has never paid off (job 140683535687: 71 min, zero clips). Repo variable
+          # CI_SIM_BENCH_QUEUE_S=3600 restores the old hour.
+          QUEUE_S="${CI_SIM_BENCH_QUEUE_S:-900}" RUN_S=3600
+          # A shipped nightly's clips rank above plain agent steps (--priority pr), due when the queue wait ends.
+          # As plain agent steps they lost every turn: 45978228941's two clips sat their whole 3600 s while the
+          # simulator class's p90 queue wait was 393 min (20 agent steps queued, 15 of 17 workers busy), so the
+          # run published nothing and ios-feed-hides-closed-tabs and ios-new-task-cloud-machine shipped bare.
+          rank=()
+          if "$client" run --help 2>/dev/null | grep -q -- '--priority {'; then
+            rank=(--priority pr --deadline "${QUEUE_S}s")
+          fi
+          # --priority pr is only the agent tag rank (-9, one above plain agent steps): 46020149254's three clips
+          # still sat their 3600 s behind 45 queued simulator steps. These steps ship with the nightly, so their
+          # key names it: the controller ranks a nightly's step in the delivery class (-6, nightlyOrPromoteJob),
+          # ahead of every agent and person step.
           printf '%s\n' "$CLIPS_PLAN" > "$RUNNER_TEMP/clips-plan.json"
           record_one() {
-            local id="$1" roles="$2" before="$3" log="$RUNNER_TEMP/iphone-$id.log" rc step
+            local id="$1" roles="$2" before="$3" rc step
+            local log="$RUNNER_TEMP/iphone-$id.log"
             local args=(--arg clips --arg "id=$id" --arg "roles=$roles")
             [ "$before" = - ] || args+=(--arg "base=$before")
             "$client" run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref "$HEAD" \
-              --queue-timeout "$QUEUE_S" --timeout "$RUN_S" \
+              --key "nightly-next-whats-new-clip-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:-1}-$id" \
+              --deadline "${QUEUE_S}s" \
+              --queue-timeout "$QUEUE_S" --timeout "$RUN_S" ${rank[@]+"${rank[@]}"} \
               --artifact artifacts/ios-sim/whats-new-clips.zip "${args[@]}" > "$log" 2>&1
             rc=$?
             echo "$id: cmux-ci run exited $rc" >> "$log"
             # 75: the step never left the queue; it would keep its place and run for nobody, so take it back.
             if [ "$rc" = 75 ]; then
-              step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2)"
+              step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
               [ -z "$step" ] || "$client" cancel --reason "What's New clip $id: not out of the queue in ${QUEUE_S}s" "$step" >> "$log" 2>&1
             fi
           }
@@ -146,10 +164,10 @@ jobs:
             record_one "$id" "$roles" "$before" &
           done < <(python3 scripts/cmux-next/media/whats-new-clips.py iphone-runs --plan "$RUNNER_TEMP/clips-plan.json")
           wait
-          for id in "${ids[@]}"; do
+          for id in ${ids[@]+"${ids[@]}"}; do
             log="$RUNNER_TEMP/iphone-$id.log"
             echo "::group::iPhone clip $id"; cat "$log"; echo "::endgroup::"
-            step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2)"
+            step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
             zip="$RUNNER_TEMP/iphone-$id.zip"
             # A step with one failed role still uploads the other's clip (--failed).
             if [ -z "$step" ] || ! { "$client" artifact "$step" "$zip" || "$client" artifact --failed "$step" "$zip"; }; then
@@ -170,7 +188,7 @@ jobs:
           name: cmux-next-iphone-clips
           path: ${{ runner.temp }}/media/whats-new-clips
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # As cmux-next-media.yml's whats-new-clips job: rendered on Linux, published through the privacy-checked
   # action in the pr-media environment (which admits nightly-next).

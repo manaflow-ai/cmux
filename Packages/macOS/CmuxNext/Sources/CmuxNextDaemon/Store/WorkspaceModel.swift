@@ -124,6 +124,13 @@ public final class WorkspaceModel: Identifiable {
         return !number.isEmpty && number.allSatisfy(\.isASCII) && number.allSatisfy(\.isNumber)
     }
 
+    /// Whether the sidebar row draws an unread mark (cmux-layout-reducer `sidebar_face.rs` `unread`): an unread
+    /// tab, marked unread by hand, or a tab marked unread or asking for the person. The workspace row menu and
+    /// Toggle Unread (Option-Command-U) offer Mark as Read by it, else Mark as Unread (#44931).
+    public var showsUnreadDot: Bool {
+        unreadCount > 0 || markedUnread || screens.contains { $0.panes.contains { $0.tabs.contains { $0.markedUnread || $0.attention != nil } } }
+    }
+
     /// Tabs with an unread marker, counted from the mirrored tabs, which
     /// every tab delta (an acknowledgement included) keeps current. The
     /// daemon rollup arrives only with workspace snapshots, so it goes stale
