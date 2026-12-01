@@ -76,6 +76,12 @@ public final class CloudFrontedChats {
             .sorted { ($0.mac.machine, $0.mac.key) < ($1.mac.machine, $1.mac.key) }
     }
 
+    /// The Cloud tab keys fronted on `machine`, each once: two Mac tabs can front the same Cloud tab (a retried
+    /// start, a stale kept entry), so a per-front list repeats keys and a dictionary built from it would trap.
+    public func cloudTabKeys(onMachine machine: String) -> Set<String> {
+        Set(fronts.values.lazy.filter { $0.machine == machine }.map(\.key))
+    }
+
     /// Claims the one automatic tab-show retry for `machine` (returns true once until ``clearAutoRetry(machine:)``).
     public func claimAutoRetry(machine: String) -> Bool {
         autoRetriedMachines.insert(machine).inserted
