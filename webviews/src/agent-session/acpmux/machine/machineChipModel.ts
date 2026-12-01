@@ -8,6 +8,7 @@
 import type { StringKey } from "../i18n";
 import { MOVE_STEPS, type MoveView, type PlaceState } from "../place/placeModel";
 import { isRawMachineId } from "../machineCardText";
+import { MACHINE_WORD_KEYS } from "../machineStateWords";
 
 /// The chip's state word and dot. `ready` draws no word: the name says it.
 export type MachineChipState =
@@ -105,10 +106,10 @@ export const STATE_WORDS: Readonly<Partial<Record<MachineChipState, StringKey>>>
   restoring: "machineChip.state.restoring",
   partial: "machineChip.state.partial",
   failed: "machineChip.state.failed",
-  paused: "machineChip.state.paused",
+  paused: MACHINE_WORD_KEYS.asleep,
   reconnecting: "machineChip.state.reconnecting",
-  waking: "machineCard.waking",
-  machineFailed: "machineCard.failed",
+  waking: MACHINE_WORD_KEYS.waking,
+  machineFailed: MACHINE_WORD_KEYS.failed,
 };
 
 /// The machine's name as the chip may show it: none for a missing name or a raw id, so the chip says

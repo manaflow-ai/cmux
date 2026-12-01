@@ -57,7 +57,79 @@ pub enum Power {
     Deleting { op: Generation },
 }
 
+/// The one word a person reads for a machine's state, on every surface (the composer's machine
+/// chip, its card, the Cloud page, the iPhone's machine list, the CLI). The chip said "Paused"
+/// where its card said "Asleep" (2026-12-01); a surface now takes its word from here, through
+/// the table, and never picks its own. Awake and Asleep are the words a person says of a
+/// machine; a machine on its way up is Waking whatever step it is at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Word {
+    Awake,
+    Asleep,
+    Waking,
+    Failed,
+    Deleting,
+}
+
+impl Word {
+    pub const ALL: [Self; 5] =
+        [Self::Awake, Self::Asleep, Self::Waking, Self::Failed, Self::Deleting];
+
+    /// The id a surface keys its translation on.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Awake => "awake",
+            Self::Asleep => "asleep",
+            Self::Waking => "waking",
+            Self::Failed => "failed",
+            Self::Deleting => "deleting",
+        }
+    }
+
+    /// The English word; every surface's source string equals it.
+    pub fn english(self) -> &'static str {
+        match self {
+            Self::Awake => "Awake",
+            Self::Asleep => "Asleep",
+            Self::Waking => "Waking",
+            Self::Failed => "Failed",
+            Self::Deleting => "Deleting",
+        }
+    }
+
+    /// The word of a record's status, for a surface that holds only the record. A running
+    /// record reads Awake: only the power state knows whether its daemon has answered
+    /// ([`Power::word`]). An unknown status has no word: nothing is claimed of it.
+    pub fn of_status(status: Status) -> Option<Self> {
+        match status {
+            Status::Provisioning | Status::Starting => Some(Self::Waking),
+            Status::Running => Some(Self::Awake),
+            // On its way down it already takes no work: the person reads where it is going.
+            Status::Pausing | Status::Paused | Status::Stopped => Some(Self::Asleep),
+            Status::Failed => Some(Self::Failed),
+            Status::Deleting | Status::Destroyed => Some(Self::Deleting),
+            Status::Unknown => None,
+        }
+    }
+}
+
 impl Power {
+    /// The word a person reads for this state. A running VM whose daemon has not answered its
+    /// handshake is still Waking: it cannot be attached yet.
+    pub fn word(&self) -> Option<Word> {
+        match self {
+            Power::Provisioning { .. } | Power::Starting { .. } | Power::Running { .. } => {
+                Some(Word::Waking)
+            }
+            Power::Ready { .. } => Some(Word::Awake),
+            Power::Pausing { .. } | Power::Paused { .. } => Some(Word::Asleep),
+            Power::Failed { .. } => Some(Word::Failed),
+            Power::Deleting { .. } | Power::Destroyed => Some(Word::Deleting),
+            Power::Unknown { .. } => None,
+        }
+    }
+
     /// Every state's name, in the table's order.
     pub const KINDS: [&'static str; 10] = [
         "provisioning",
@@ -661,7 +733,18 @@ pub fn table() -> Value {
                 "status": m.power.status().as_str(),
                 "awaits": m.power.awaits().is_some(),
                 "inFlight": m.power.in_flight().is_some(),
+                "word": m.power.word().map(Word::as_str),
             })
+        })
+        .collect();
+    let words: Vec<Value> = Word::ALL
+        .iter()
+        .map(|word| json!({ "id": word.as_str(), "english": word.english() }))
+        .collect();
+    let status_words: serde_json::Map<String, Value> = Status::ALL
+        .iter()
+        .map(|status| {
+            (status.as_str().to_owned(), json!(Word::of_status(*status).map(Word::as_str)))
         })
         .collect();
     json!({
@@ -670,6 +753,8 @@ pub fn table() -> Value {
         "stale": "An answer (succeeded, failed, timed_out, daemon_ready, observed_*) whose generation is not the one the state awaits is refused stale_generation; a state that awaits nothing refuses it not_awaited; destroyed refuses every event. A refusal leaves the machine unchanged.",
         "generations": "Every transition that issues an effect issues it under a new generation (issued + 1), so an old timer or answer can never match.",
         "states": states,
+        "words": words,
+        "statusWords": status_words,
         "events": Event::KINDS,
         "refusals": Refusal::ALL.map(Refusal::as_str),
         "transitions": rows,

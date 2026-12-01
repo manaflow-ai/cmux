@@ -235,7 +235,7 @@ export default componentEntry<StageProps>({
       play: openDevices,
     },
     paused: {
-      note: "Paused while idle: a grey dot and Paused; the card offers Wake machine.",
+      note: "Asleep while idle: a grey dot and Asleep, the card's word; the card offers Wake machine.",
       props: { ...ON_CLOUD, place: { ...CLOUD, status: { ...STATUS, phase: "sleeping" } } },
       play: open,
     },

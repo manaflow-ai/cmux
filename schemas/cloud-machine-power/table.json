@@ -31,63 +31,85 @@
       "awaits": true,
       "inFlight": true,
       "state": "provisioning",
-      "status": "provisioning"
+      "status": "provisioning",
+      "word": "waking"
     },
     {
       "awaits": true,
       "inFlight": false,
       "state": "running",
-      "status": "running"
+      "status": "running",
+      "word": "waking"
     },
     {
       "awaits": false,
       "inFlight": false,
       "state": "ready",
-      "status": "running"
+      "status": "running",
+      "word": "awake"
     },
     {
       "awaits": false,
       "inFlight": false,
       "state": "failed",
-      "status": "failed"
+      "status": "failed",
+      "word": "failed"
     },
     {
       "awaits": false,
       "inFlight": false,
       "state": "paused",
-      "status": "paused"
+      "status": "paused",
+      "word": "asleep"
     },
     {
       "awaits": false,
       "inFlight": false,
       "state": "destroyed",
-      "status": "destroyed"
+      "status": "destroyed",
+      "word": "deleting"
     },
     {
       "awaits": true,
       "inFlight": false,
       "state": "unknown",
-      "status": "unknown"
+      "status": "unknown",
+      "word": null
     },
     {
       "awaits": true,
       "inFlight": true,
       "state": "pausing",
-      "status": "pausing"
+      "status": "pausing",
+      "word": "asleep"
     },
     {
       "awaits": true,
       "inFlight": true,
       "state": "starting",
-      "status": "starting"
+      "status": "starting",
+      "word": "waking"
     },
     {
       "awaits": true,
       "inFlight": true,
       "state": "deleting",
-      "status": "deleting"
+      "status": "deleting",
+      "word": "deleting"
     }
   ],
+  "statusWords": {
+    "deleting": "deleting",
+    "destroyed": "deleting",
+    "failed": "failed",
+    "paused": "asleep",
+    "pausing": "asleep",
+    "provisioning": "waking",
+    "running": "awake",
+    "starting": "waking",
+    "stopped": "asleep",
+    "unknown": null
+  },
   "transitions": [
     {
       "event": "pause",
@@ -828,5 +850,27 @@
       "refusal": "not_awaited"
     }
   ],
-  "version": 1
+  "version": 1,
+  "words": [
+    {
+      "english": "Awake",
+      "id": "awake"
+    },
+    {
+      "english": "Asleep",
+      "id": "asleep"
+    },
+    {
+      "english": "Waking",
+      "id": "waking"
+    },
+    {
+      "english": "Failed",
+      "id": "failed"
+    },
+    {
+      "english": "Deleting",
+      "id": "deleting"
+    }
+  ]
 }
