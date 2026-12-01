@@ -82,6 +82,27 @@ import CmuxMobileLinkFFI
         #expect(loaded.count == 1)
     }
 
+    #if canImport(CmuxMobileLinkFFI)
+    /// Leo, 2026-11-30: "there may well be hundreds of chats. we need to cap a few dozen based off
+    /// recency". A wake's catch-up asks for the shown chat and the most recent others, as many
+    /// with 500 open chats as with 40.
+    @Test func catchUpAsksForAFewDozenChatsHoweverManyAreOpen() async throws {
+        func asked(_ count: Int) -> [String] {
+            let hub = AcpmuxHub()
+            let sources = (0..<count).map { hub.source(sessionID: "s\($0)", summary: Chat.summary) }
+            let shown = AgentChatStore(source: hub.source(sessionID: "s0", summary: Chat.summary))
+            let asked = hub.catchUpChats().map(\.sessionID)
+            withExtendedLifetime((sources, shown)) {}
+            return asked
+        }
+        let limit = Int(surfaceFreshnessBackgroundChatLimit())
+        let forty = asked(40), fiveHundred = asked(500)
+        #expect(forty.count == fiveHundred.count)
+        #expect(fiveHundred.count <= limit + 1)
+        #expect(fiveHundred.count >= limit)
+    }
+    #endif
+
     @Test func newestPageShowsNoHoleAndPagesOlderOnScroll() async throws {
         let hub = AcpmuxHub()
         let source = hub.source(sessionID: "s1", summary: Chat.summary)

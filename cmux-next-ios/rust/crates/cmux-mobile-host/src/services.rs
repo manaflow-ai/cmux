@@ -197,6 +197,9 @@ pub async fn serve_with_upload_timeout(
             crate::machine::serve(&sender, &name, &grants).await
         }
         Some(HostService::NeedsYou) => crate::needs_you::serve(&sender, receiver).await,
+        Some(HostService::SurfaceVersions) => {
+            crate::surface_versions::serve(&config, &peer, &args, &sender, receiver).await
+        }
         Some(HostService::PairRequests) => {
             crate::pair_requests::serve(config.pairing.as_ref(), &peer.device_id, &link, &args, &sender)
                 .await
@@ -338,8 +341,10 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// applied once in each phone's `seq` order (`mailbox.rs`, PROTOCOL.md "Store and forward").
 /// `bundle-v1`: the `bundle` service (attachment `put` and file `get` as sealed
 /// content-defined chunks, `bundle.rs`).
+/// `surface-versions-v1`: the `surface-versions` service (each shown surface's store version,
+/// pushed on change, `surface_versions.rs`).
 /// The names are declared once in `cmux_mobile_link::names`.
-pub const CAPABILITIES: [&str; 16] = [
+pub const CAPABILITIES: [&str; 17] = [
     names::REMOVAL,
     names::FILE_PREVIEW,
     names::LOCALHOST_FORWARD,
@@ -356,6 +361,7 @@ pub const CAPABILITIES: [&str; 16] = [
     names::BUNDLE,
     names::ZSTD_STREAM,
     names::API_DESCRIBE,
+    names::SURFACE_VERSIONS,
 ];
 /// Added to [`CAPABILITIES`] when this Mac can stream browser tabs (`browser`).
 pub const BROWSER_STREAM: &str = names::BROWSER_STREAM;
@@ -3784,7 +3790,8 @@ mod tests {
                 "mailbox-send-v1",
                 "bundle-v1",
                 "zstd-stream-v1",
-                "api-describe-v1"
+                "api-describe-v1",
+                "surface-versions-v1"
             ]
         );
         let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
@@ -3810,6 +3817,7 @@ mod tests {
                 "bundle-v1",
                 "zstd-stream-v1",
                 "api-describe-v1",
+                "surface-versions-v1",
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK
             ]

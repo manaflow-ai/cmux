@@ -47,6 +47,7 @@ mod row_spill;
 mod screen;
 mod share_approval;
 mod simulation;
+mod surface_freshness;
 mod tabs;
 mod task_composer;
 mod terminal_chat;

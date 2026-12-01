@@ -8591,6 +8591,269 @@ public func FfiConverterTypeRowSpillPages_lower(_ value: RowSpillPages) -> UInt6
 
 
 /**
+ * One Mac link's freshness on the phone.
+ */
+public protocol SurfaceFreshnessProtocol: AnyObject, Sendable {
+    
+    /**
+     * A fetch of `key` applied content whose store stands at `epoch`/`seq` (read from that
+     * content: a chat's attach reply `lastSeq`, the list's `listEpoch`/`listSeq`).
+     */
+    func applied(key: String, epoch: String, seq: UInt64, nowMs: UInt64)  -> FreshnessStep?
+    
+    /**
+     * A fetch of `key` failed.
+     */
+    func fetchFailed(key: String) 
+    
+    /**
+     * The link dropped.
+     */
+    func linkDown() 
+    
+    /**
+     * One `surface-versions` message from the Mac: the fetches it asks for, in order.
+     */
+    func macSaid(message: String, nowMs: UInt64)  -> [FreshnessStep]
+    
+    /**
+     * The on-screen surfaces that are behind (a link that came back).
+     */
+    func onScreenBehind(nowMs: UInt64)  -> [FreshnessStep]
+    
+    /**
+     * A saved copy of `key` is on screen, as of `saved_at_ms`.
+     */
+    func restored(key: String, epoch: String, seq: UInt64, savedAtMs: UInt64) 
+    
+    /**
+     * `key` came on screen or left it.
+     */
+    func setOnScreen(key: String, on: Bool, nowMs: UInt64)  -> FreshnessStep?
+    
+    /**
+     * What `key` shows about itself.
+     */
+    func state(key: String, linkUp: Bool)  -> FreshnessState
+    
+}
+/**
+ * One Mac link's freshness on the phone.
+ */
+open class SurfaceFreshness: SurfaceFreshnessProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_surfacefreshness(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_surfacefreshness_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_surfacefreshness(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * A fetch of `key` applied content whose store stands at `epoch`/`seq` (read from that
+     * content: a chat's attach reply `lastSeq`, the list's `listEpoch`/`listSeq`).
+     */
+open func applied(key: String, epoch: String, seq: UInt64, nowMs: UInt64) -> FreshnessStep?  {
+    return try!  FfiConverterOptionTypeFreshnessStep.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_surfacefreshness_applied(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterString.lower(epoch),
+        FfiConverterUInt64.lower(seq),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * A fetch of `key` failed.
+     */
+open func fetchFailed(key: String)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_surfacefreshness_fetch_failed(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),$0
+    )
+}
+}
+    
+    /**
+     * The link dropped.
+     */
+open func linkDown()  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_surfacefreshness_link_down(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+    /**
+     * One `surface-versions` message from the Mac: the fetches it asks for, in order.
+     */
+open func macSaid(message: String, nowMs: UInt64) -> [FreshnessStep]  {
+    return try!  FfiConverterSequenceTypeFreshnessStep.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_surfacefreshness_mac_said(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(message),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * The on-screen surfaces that are behind (a link that came back).
+     */
+open func onScreenBehind(nowMs: UInt64) -> [FreshnessStep]  {
+    return try!  FfiConverterSequenceTypeFreshnessStep.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_surfacefreshness_on_screen_behind(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * A saved copy of `key` is on screen, as of `saved_at_ms`.
+     */
+open func restored(key: String, epoch: String, seq: UInt64, savedAtMs: UInt64)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_surfacefreshness_restored(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterString.lower(epoch),
+        FfiConverterUInt64.lower(seq),
+        FfiConverterUInt64.lower(savedAtMs),$0
+    )
+}
+}
+    
+    /**
+     * `key` came on screen or left it.
+     */
+open func setOnScreen(key: String, on: Bool, nowMs: UInt64) -> FreshnessStep?  {
+    return try!  FfiConverterOptionTypeFreshnessStep.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_surfacefreshness_set_on_screen(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterBool.lower(on),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * What `key` shows about itself.
+     */
+open func state(key: String, linkUp: Bool) -> FreshnessState  {
+    return try!  FfiConverterTypeFreshnessState_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_surfacefreshness_state(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterBool.lower(linkUp),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSurfaceFreshness: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SurfaceFreshness
+
+    public static func lift(_ handle: UInt64) throws -> SurfaceFreshness {
+        return SurfaceFreshness(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SurfaceFreshness) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SurfaceFreshness {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SurfaceFreshness, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSurfaceFreshness_lift(_ handle: UInt64) throws -> SurfaceFreshness {
+    return try FfiConverterTypeSurfaceFreshness.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSurfaceFreshness_lower(_ value: SurfaceFreshness) -> UInt64 {
+    return FfiConverterTypeSurfaceFreshness.lower(value)
+}
+
+
+
+
+
+
+/**
  * The phone's copy of the Mac's tab list for one link. Make one per Mac; it lives across
  * reconnects so a reconnect resumes from its rev instead of reading the manifest again.
  */
@@ -13183,6 +13446,63 @@ public func FfiConverterTypeFollowRect_lift(_ buf: RustBuffer) throws -> FollowR
 #endif
 public func FfiConverterTypeFollowRect_lower(_ value: FollowRect) -> RustBuffer {
     return FfiConverterTypeFollowRect.lower(value)
+}
+
+
+/**
+ * One surface's next step: its wire key (`c:<id>`, `l`, `t:<id>`) and the action.
+ */
+public struct FreshnessStep: Equatable, Hashable {
+    public var key: String
+    public var action: FreshnessAction
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(key: String, action: FreshnessAction) {
+        self.key = key
+        self.action = action
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FreshnessStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFreshnessStep: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FreshnessStep {
+        return
+            try FreshnessStep(
+                key: FfiConverterString.read(from: &buf), 
+                action: FfiConverterTypeFreshnessAction.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FreshnessStep, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.key, into: &buf)
+        FfiConverterTypeFreshnessAction.write(value.action, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFreshnessStep_lift(_ buf: RustBuffer) throws -> FreshnessStep {
+    return try FfiConverterTypeFreshnessStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFreshnessStep_lower(_ value: FreshnessStep) -> RustBuffer {
+    return FfiConverterTypeFreshnessStep.lower(value)
 }
 
 
@@ -20717,6 +21037,178 @@ public func FfiConverterTypeFollowCameraMode_lower(_ value: FollowCameraMode) ->
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * What the phone does for one surface.
+ */
+
+public enum FreshnessAction: Equatable, Hashable {
+    
+    /**
+     * Read the records after `after_seq`.
+     */
+    case fetchAfter(afterSeq: UInt64
+    )
+    /**
+     * Read the surface whole.
+     */
+    case refetch
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FreshnessAction: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFreshnessAction: FfiConverterRustBuffer {
+    typealias SwiftType = FreshnessAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FreshnessAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .fetchAfter(afterSeq: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 2: return .refetch
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FreshnessAction, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .fetchAfter(afterSeq):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt64.write(afterSeq, into: &buf)
+            
+        
+        case .refetch:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFreshnessAction_lift(_ buf: RustBuffer) throws -> FreshnessAction {
+    return try FfiConverterTypeFreshnessAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFreshnessAction_lower(_ value: FreshnessAction) -> RustBuffer {
+    return FfiConverterTypeFreshnessAction.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * What a surface shows about itself.
+ */
+
+public enum FreshnessState: Equatable, Hashable {
+    
+    case live
+    case catchingUp(asOfMs: UInt64?
+    )
+    case saved(asOfMs: UInt64
+    )
+    case unreachable(asOfMs: UInt64?
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FreshnessState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFreshnessState: FfiConverterRustBuffer {
+    typealias SwiftType = FreshnessState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FreshnessState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .live
+        
+        case 2: return .catchingUp(asOfMs: try FfiConverterOptionUInt64.read(from: &buf)
+        )
+        
+        case 3: return .saved(asOfMs: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 4: return .unreachable(asOfMs: try FfiConverterOptionUInt64.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FreshnessState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .live:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .catchingUp(asOfMs):
+            writeInt(&buf, Int32(2))
+            FfiConverterOptionUInt64.write(asOfMs, into: &buf)
+            
+        
+        case let .saved(asOfMs):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt64.write(asOfMs, into: &buf)
+            
+        
+        case let .unreachable(asOfMs):
+            writeInt(&buf, Int32(4))
+            FfiConverterOptionUInt64.write(asOfMs, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFreshnessState_lift(_ buf: RustBuffer) throws -> FreshnessState {
+    return try FfiConverterTypeFreshnessState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFreshnessState_lower(_ value: FreshnessState) -> RustBuffer {
+    return FfiConverterTypeFreshnessState.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * What a refreshed row does with the edit pending on it.
  */
 
@@ -25439,6 +25931,30 @@ fileprivate struct FfiConverterOptionTypeFeedInsertEdit: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeFreshnessStep: FfiConverterRustBuffer {
+    typealias SwiftType = FreshnessStep?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFreshnessStep.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFreshnessStep.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeLastPlaceAnchor: FfiConverterRustBuffer {
     typealias SwiftType = LastPlaceAnchor?
 
@@ -26603,6 +27119,31 @@ fileprivate struct FfiConverterSequenceTypeFeedStackItem: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFeedStackItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFreshnessStep: FfiConverterRustBuffer {
+    typealias SwiftType = [FreshnessStep]
+
+    public static func write(_ value: [FreshnessStep], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFreshnessStep.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FreshnessStep] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FreshnessStep]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFreshnessStep.read(from: &buf))
         }
         return seq
     }
@@ -28746,6 +29287,38 @@ public func shareApprovalSigned(draft: ShareApprovalDraft, signature: String, si
 })
 }
 /**
+ * [`BACKGROUND_CHATS`].
+ */
+public func surfaceFreshnessBackgroundChatLimit() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_surface_freshness_background_chat_limit($0
+    )
+})
+}
+/**
+ * The chats kept fresh off screen: `pinned` first, then the newest of `recent_first`, at most
+ * [`BACKGROUND_CHATS`] of those (Leo: "we need to cap a few dozen based off recency").
+ */
+public func surfaceFreshnessBackgroundChats(recentFirst: [String], pinned: [String]) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_surface_freshness_background_chats(
+        FfiConverterSequenceString.lower(recentFirst),
+        FfiConverterSequenceString.lower(pinned),$0
+    )
+})
+}
+/**
+ * The focus message (and the channel's open args) for `on_screen` keys and `pinned` chat ids.
+ */
+public func surfaceFreshnessFocusMessage(onScreen: [String], pinned: [String]) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_surface_freshness_focus_message(
+        FfiConverterSequenceString.lower(onScreen),
+        FfiConverterSequenceString.lower(pinned),$0
+    )
+})
+}
+/**
  * The MIME type of an attached image from its bytes' signature (the first 12 are enough):
  * PNG, JPEG, GIF or WebP, the formats agents take; `None` for any other.
  */
@@ -29863,6 +30436,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_share_approval_signed() != 12150) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_surface_freshness_background_chat_limit() != 47714) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_surface_freshness_background_chats() != 24386) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_surface_freshness_focus_message() != 1737) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_task_image_mime_type() != 24668) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30652,6 +31234,30 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_rowspillpages_stored_count() != 64160) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_surfacefreshness_applied() != 11036) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_surfacefreshness_fetch_failed() != 28687) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_surfacefreshness_link_down() != 7967) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_surfacefreshness_mac_said() != 52203) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_surfacefreshness_on_screen_behind() != 21646) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_surfacefreshness_restored() != 22931) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_surfacefreshness_set_on_screen() != 43799) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_surfacefreshness_state() != 1858) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_tabsmirror_link_up() != 53128) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30896,6 +31502,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_rowspillpages_new() != 5551) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_surfacefreshness_new() != 9274) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_tabsmirror_new() != 62444) {

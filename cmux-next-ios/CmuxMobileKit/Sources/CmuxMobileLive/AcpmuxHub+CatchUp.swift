@@ -15,9 +15,23 @@ extension AcpmuxHub {
     /// The open chats and the last event each holds, for a `catch-up` request (each once).
     func catchUpChats() -> [(sessionID: String, lastSeq: Int)] {
         var seen = Set<String>()
-        return liveSources.compactMap { source in
+        let open = liveSources.compactMap { source in
             seen.insert(source.sessionID).inserted ? (source.sessionID, source.heldSeq) : nil
         }
+        #if canImport(CmuxMobileLinkFFI)
+        // The chats kept fresh off screen: the shown ones, then the most recently active open
+        // ones, at most a few dozen (Leo: "there may well be hundreds of chats. we need to cap a
+        // few dozen based off recency"; the cap is Rust's `BACKGROUND_CHATS`). Every other chat
+        // keeps its list row and loads when it is opened.
+        let shown = liveSources.filter(\.isShown).map(\.sessionID)
+        let order = Dictionary(chatsByRecency().enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let recent = open.map(\.sessionID).sorted { (order[$0] ?? .max) < (order[$1] ?? .max) }
+        let kept = surfaceFreshnessBackgroundChats(recentFirst: recent, pinned: shown)
+        let held = Dictionary(open.map { ($0.sessionID, $0.lastSeq) }, uniquingKeysWith: { first, _ in first })
+        return kept.compactMap { id in held[id].map { (id, $0) } }
+        #else
+        return open
+        #endif
     }
 
     /// Applies a catch-up reply's chat list and chat pages; returns the chats whose page went in.

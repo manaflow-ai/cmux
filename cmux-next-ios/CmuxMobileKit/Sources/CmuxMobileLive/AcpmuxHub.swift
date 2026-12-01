@@ -125,6 +125,11 @@ public final class AcpmuxHub {
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache?
     /// Watch-level events for the Feed: `(sessionId, notification)`.
     @ObservationIgnored public var onWatchEvent: (@MainActor (AcpmuxHub.WatchEvent) -> Void)?
+    #if canImport(CmuxMobileLinkFFI)
+    /// This link's surface freshness (`SurfaceFreshnessChannel`), while its flag is on and the
+    /// Mac serves `surface-versions`; nil otherwise.
+    @ObservationIgnored var freshness: SurfaceFreshness?
+    #endif
     /// Signs an Allow or an answer with the phone's approval key
     /// (verify/phone-approvals.md); nil while this phone is not paired.
     @ObservationIgnored public var approver: Approver?
@@ -2834,6 +2839,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// The last record applied, for a `catch-up` request (``AcpmuxHub/catchUpChats()``).
     var heldSeq: Int { lastSeq }
 
+    /// A chat view reads this source now (on screen).
+    var isShown: Bool { readers > 0 }
+
     /// Applies a page the `catch-up` link service read for this chat (its `_acpmux/attach`
     /// result, newest screenful first) as an attach applies its reply, through `readRest` and
     /// `caughtUp`: a page that starts past the records held opens the gap that fills behind it
@@ -3079,6 +3087,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         if !stateApplied { applyState(result, page: page) }
         endHistory()
+        // The chat's store as of this reply: its `lastSeq`, or the newest record applied.
+        hub?.chatCaughtUp(sessionID, through: boundary == .max ? lastSeq : max(lastSeq, boundary))
         return true
     }
 
@@ -3415,6 +3425,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         if seq > 0 {
             lastSeq = seq
             keep(record)
+            // A live record: the chat's copy is at least this far on.
+            if attached { hub?.chatCaughtUp(sessionID, through: seq) }
         }
         journal.record(record)
         for event in records.map(record) {

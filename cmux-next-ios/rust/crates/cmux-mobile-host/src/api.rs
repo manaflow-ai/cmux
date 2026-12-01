@@ -86,6 +86,11 @@ pub const LINK_SERVICES: &[LinkService] = &[
     },
     LinkService { name: "machine", capability: None, meaning: "A machine's grants (machine links only)." },
     LinkService {
+        name: "surface-versions",
+        capability: Some(names::SURFACE_VERSIONS),
+        meaning: "Each shown surface's store version, pushed on change and on a heartbeat.",
+    },
+    LinkService {
         name: "needs-you",
         capability: Some(names::NEEDS_YOU),
         meaning: "Chats waiting on the person.",

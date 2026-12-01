@@ -367,6 +367,11 @@ extension LiveCoordinator {
         // The Mac app's own Feed requests, for as long as this link lives (#33818).
         let needsYou = session.needsYou
         Task { await needsYou.read(on: link, macID: macID) }
+        #if canImport(CmuxMobileLinkFFI)
+        // Each shown surface's version from the Mac, so it updates itself (flag, off by default).
+        let hub = session.acpmux
+        Task { await hub.readSurfaceVersions(on: link) }
+        #endif
         // The Mac's theme and wallpaper, for as long as this link lives (ask-87d30da8e5).
         let appearance = self.appearance
         Task { await appearance.read(on: link, macID: macID) }

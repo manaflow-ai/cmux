@@ -87,6 +87,7 @@ host_services! {
     (PhoneFrames, "phone-frames"),
     (Tabs, "tabs"),
     (Lan, "lan"),
+    (SurfaceVersions, "surface-versions"),
 }
 
 /// One capability name and its one-line meaning.
@@ -106,6 +107,7 @@ pub const LOCALHOST_HOSTS: &str = "localhost-hosts-v1";
 pub const CLOUD_DIRECTORY: &str = "cloud-directory-v1";
 pub const CLOUD_ACPMUX: &str = "cloud-acpmux-v1";
 pub const NEEDS_YOU: &str = "needs-you-v1";
+pub const SURFACE_VERSIONS: &str = "surface-versions-v1";
 pub const APPEARANCE: &str = "appearance-v1";
 pub const PAIR_REQUESTS: &str = "pair-requests-v1";
 pub const PHONE_FRAMES: &str = "phone-frames-v1";
@@ -250,6 +252,11 @@ pub const ALL: &[Capability] = &[
         API_DESCRIBE,
         "(2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api).",
         &["service:api"],
+    ),
+    host(
+        SURFACE_VERSIONS,
+        "(2026-11-30) The host serves `surface-versions`: each shown surface's store version, pushed on change.",
+        &["service:surface-versions"],
     ),
     host(
         BROWSER_STREAM,

@@ -365,6 +365,9 @@
         "ty": "string",
         "required": true
       },
+      "/session/ephemeral": {
+        "ty": "boolean"
+      },
       "/session/eventCount": {
         "ty": "uint64",
         "required": true
@@ -24451,6 +24454,12 @@
         "nullable": true
       }
     },
+    "request:link/surface-versions": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:link/tabs": {
       "/*untyped*": {
         "ty": "json",
@@ -24825,6 +24834,9 @@
       "/data/session/enforcement/policy": {
         "ty": "string",
         "required": true
+      },
+      "/data/session/ephemeral": {
+        "ty": "boolean"
       },
       "/data/session/eventCount": {
         "ty": "uint64",
@@ -26523,6 +26535,9 @@
         "ty": "string",
         "required": true
       },
+      "/data/sessions/*/ephemeral": {
+        "ty": "boolean"
+      },
       "/data/sessions/*/eventCount": {
         "ty": "uint64",
         "required": true
@@ -27843,6 +27858,9 @@
       "/data/sessions/*/enforcement/policy": {
         "ty": "string",
         "required": true
+      },
+      "/data/sessions/*/ephemeral": {
+        "ty": "boolean"
       },
       "/data/sessions/*/eventCount": {
         "ty": "uint64",
