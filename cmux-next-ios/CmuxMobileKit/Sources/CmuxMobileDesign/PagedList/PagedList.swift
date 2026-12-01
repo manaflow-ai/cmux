@@ -46,6 +46,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var pinning: PagedListBottomPinning?
     var indicator: ((PagedListNewest) -> AnyView)?
     var animatesNewest = true
+    var readAheadScreens: CGFloat = 2
     var prefetch: (([Item]) -> Void)?
     var cancelPrefetch: (([Item]) -> Void)?
     /// Reads a first page that failed again on its own (``AutoRetry``): a list never asks Try Again
@@ -145,7 +146,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                         loadNewer: loadNewer, retry: retry, row: row, swipeActions: swipeActions, endLabel: endLabel,
                         identifier: identifier, probe: probe, cachesHeights: cachesHeights, refresh: refresh,
                         onReading: onReading, showNewest: showNewest, beyondWindow: beyondWindow, pinning: pinning,
-                        animatesNewest: animatesNewest, prefetch: prefetch, cancelPrefetch: cancelPrefetch)
+                        animatesNewest: animatesNewest, readAheadScreens: readAheadScreens,
+                        prefetch: prefetch, cancelPrefetch: cancelPrefetch)
     }
 
     @ViewBuilder private var plain: some View {
@@ -288,6 +290,13 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
         copy.animatesNewest = animates
         return copy
     }
+
+    /// Screens ahead of the paging edge at which the next page is requested (default 2).
+    public func pagedReadAheadScreens(_ screens: CGFloat) -> Self {
+        var copy = self
+        copy.readAheadScreens = max(0, screens)
+        return copy
+    }
 }
 
 extension PagedList where Empty == EmptyView {
@@ -418,6 +427,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     let beyondWindow: Int
     let pinning: PagedListBottomPinning?
     let animatesNewest: Bool
+    let readAheadScreens: CGFloat
     let prefetch: (([Item]) -> Void)?
     let cancelPrefetch: (([Item]) -> Void)?
 
@@ -447,6 +457,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.cachesHeights = cachesHeights
         controller.pinning = pinning ?? (direction == .up ? .ridesBottomEdge : .keepsRows)
         controller.animatesNewest = animatesNewest
+        controller.readAheadScreens = readAheadScreens
         controller.prefetch = prefetch
         controller.cancelPrefetch = cancelPrefetch
         if controller.newest.beyondWindow != beyondWindow { controller.newest.beyondWindow = beyondWindow }

@@ -288,9 +288,10 @@ private struct CloudMachineChatsScreen: View {
     @State private var starting = false
     @State private var startFailed = false
     @State private var startError = ""
-    /// How many of the machine's chats the list draws, newest first (a page more as the reader nears
-    /// the end, on the shared ``PagedList``). Kept over a reconnect.
-    @State private var shown = CloudChatList.pageSize
+    /// How many of the machine's chats the list draws, newest first (starts with a tight recency
+    /// window for fast first paint, then grows by ``CloudChatList/pageSize`` on scroll, on the
+    /// shared ``PagedList``). Kept over a reconnect.
+    @State private var shown = CloudChatList.firstPageSize
     /// The `shown` the drawn page was read for: below `shown`, a page more is on its way.
     @State private var pageShown = 0
     /// The last list read failed: keep the last page and offer Retry.
@@ -338,7 +339,8 @@ private struct CloudMachineChatsScreen: View {
                     rows: page.rows.map { CloudChatsListItem($0, current: relay?.hub.sessions[$0.id], ready: ready) },
                     hasOlder: page.hasOlder, pageShown: pageShown, shown: shown, failure: moreError)
                 CloudMachineChatsList(state: state, shown: $shown, select: { selectedSession = $0 },
-                                      retry: { moreError = nil; listRetry += 1 }, refresh: { await refreshList() })
+                                      retry: { moreError = nil; listRetry += 1 }, refresh: { await refreshList() },
+                                      readAheadScreens: 0.5)
                     .safeAreaInset(edge: .top, spacing: 0) { notices(listErrorOnTop: !state.readsOlder) }
             } else {
                 // Nothing read yet for this machine: what to say, if anything, and no rows.
@@ -531,10 +533,11 @@ struct CloudMachineChatsList: View {
     /// Pull to refresh (nil: none).
     var refresh: (@MainActor () async -> Void)?
     var probe: PagedListProbe?
+    var readAheadScreens: CGFloat = 2
 
     init(state: CloudChatsListState, shown: Binding<Int>, select: @escaping @MainActor (String) -> Void,
          retry: @escaping @MainActor () -> Void, refresh: (@MainActor () async -> Void)? = nil,
-         probe: PagedListProbe? = nil) {
+         probe: PagedListProbe? = nil, readAheadScreens: CGFloat = 2) {
         rows = state.rows
         edge = state.edge
         hasOlder = state.hasOlder
@@ -544,6 +547,7 @@ struct CloudMachineChatsList: View {
         self.retry = retry
         self.refresh = refresh
         self.probe = probe
+        self.readAheadScreens = readAheadScreens
     }
 
     var body: some View {
@@ -560,6 +564,7 @@ struct CloudMachineChatsList: View {
                                    description: Text("Tap New Chat to start one on this Cloud machine."))
         }
         .pagedIdentifier("cloudChats.list")
+        .pagedReadAheadScreens(readAheadScreens)
         .pagedProbe(probe)
         if let refresh { list.pagedRefresh(refresh) } else { list }
     }

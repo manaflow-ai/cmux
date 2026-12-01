@@ -9,6 +9,8 @@ import Foundation
 /// another chat's agent started); the phone keeps this machine's own chats (no peer's) and
 /// sorts them itself, newest `updatedAt` first (else the last turn's end), ties by id.
 public enum CloudChatList {
+    /// Initial recency window for fast first paint; older chats load by ``pageSize`` on scroll.
+    public static let firstPageSize = 16
     public static let pageSize = 100
 
     /// The first `shown` chats acpmux read, and whether older ones follow.

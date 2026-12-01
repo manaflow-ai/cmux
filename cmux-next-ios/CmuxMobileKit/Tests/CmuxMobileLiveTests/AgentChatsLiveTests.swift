@@ -133,14 +133,16 @@ import Testing
         // No title: the first prompt names it, as acpmux's lists do.
         #expect(page.chats[1].displayTitle == "Why is CI red?")
         let request = try #require(seen.acpmuxCalls.last { $0.0 == "_acpmux/sessions" })
-        #expect((request.1["limit"] as? NSNumber)?.intValue == LiveWorkspaceCreationBackend.chatPageSize)
+        #expect((request.1["limit"] as? NSNumber)?.intValue == LiveWorkspaceCreationBackend.firstChatPageSize)
         // The phone drops a peer's chats itself (`listing`).
         #expect(request.1["localOnly"] == nil)
         // acpmux, not the phone, leaves out side chats and subagent sessions (`topLevelOnly`).
         #expect(request.1["topLevelOnly"] as? Bool == true)
         #expect(request.1["cursor"] == nil)
         _ = try await backend.agentChats(on: "m", cursor: "k1.2")
-        #expect(seen.acpmuxCalls.last { $0.0 == "_acpmux/sessions" }?.1["cursor"] as? String == "k1.2")
+        let olderRequest = try #require(seen.acpmuxCalls.last { $0.0 == "_acpmux/sessions" })
+        #expect(olderRequest.1["cursor"] as? String == "k1.2")
+        #expect((olderRequest.1["limit"] as? NSNumber)?.intValue == LiveWorkspaceCreationBackend.chatPageSize)
     }
 
     @Test func openInTabShowsTheTabThatHasItOrOpensOneInTheActivePane() async throws {

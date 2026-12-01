@@ -14,6 +14,9 @@ import Testing
     }
 
     @Test func asksAcpmuxForTheNewestPage() {
+        let first = CloudChatList.params(shown: CloudChatList.firstPageSize)
+        #expect(first["limit"]?.numberValue == Double(CloudChatList.firstPageSize))
+        #expect(CloudChatList.firstPageSize <= 16)
         let params = CloudChatList.params(shown: CloudChatList.pageSize * 2)
         // The phone drops a peer's chats itself (`newest`).
         #expect(params["localOnly"] == nil)

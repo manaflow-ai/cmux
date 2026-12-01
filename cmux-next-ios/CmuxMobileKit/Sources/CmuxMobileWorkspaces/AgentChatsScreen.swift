@@ -389,6 +389,7 @@ struct AgentChatsList: View {
             }]
         }
         .pagedRefresh { await model.load(pulled: true) }
+        .pagedReadAheadScreens(0.5)
         .pagedIdentifier("agentChats.list")
         // R1/R2: rows kept on this phone, until the Mac's first page lists them.
         .firstContentMark("chats_list", hasContent: !rows.isEmpty, cached: !model.listedByMac)

@@ -14,8 +14,9 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 /// the hub is ready with them, and the rest is read after, page by page, on the same
 /// connection. An older acpmux that ignores `limit` answers whole, with no cursor: as before.
 extension AcpmuxHub {
-    /// Rows of the watch's first page: more than any first screen shows (Feed, chat lists).
-    nonisolated static let firstPageRows = 100
+    /// Rows of the watch's first page: a tight recency window for fast connect and first paint;
+    /// older sessions follow in background pages (`readRest`).
+    nonisolated static let firstPageRows = 16
     /// Rows of each later page.
     nonisolated static let laterPageRows = 500
     /// Tries of one later page before the rest stops (acpmux paces lists: `list.paced`).

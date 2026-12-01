@@ -13,9 +13,9 @@ public final class AgentChatsMemory {
 
     /// Macs remembered: the ones listed most recently stay.
     public let macLimit: Int
-    /// Chats kept on the phone per Mac: the first screen, so the stored copy stays small and
-    /// constant as a Mac's chats grow.
-    public static let storedChatLimit = 60
+    /// Chats kept on the phone per Mac: the recent first screen, so cold-launch decode stays small
+    /// and constant as a Mac's chats grow.
+    public static let storedChatLimit = 16
     private var pages: [String: AgentChatPage] = [:]
     /// Mac ids, least recently kept first.
     private var order: [String] = []

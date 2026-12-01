@@ -12,8 +12,8 @@ import Foundation
 enum ListFirstWindow {
     /// The daemon's capability (cmux-tui `LIST_WORKSPACES_PAGE_CAPABILITY`).
     nonisolated static let capability = "list-workspaces-page-v1"
-    /// The workspaces the first window asks for: more than a phone screen shows.
-    nonisolated static let limit = 40
+    /// The workspaces the first window asks for: a tight recency/top window for fast first paint.
+    nonisolated static let limit = 16
     nonisolated static let defaultsKey = "cmux.mobile.listFirstWindowMacs"
 
     /// Whether the Mac `macID` advertised the window at its last `identify`.

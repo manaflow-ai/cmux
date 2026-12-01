@@ -17,8 +17,12 @@ import Foundation
 ///   `cd '<folder>' && clear` typed into it (`changeDirectoryLine`, which refuses a folder
 ///   that could edit the shell line), as Duplicate Workspace and Open Folder do.
 extension LiveWorkspaceCreationBackend: AgentChatsBackend {
-    /// The page size of the Chats list.
-    nonisolated static let chatPageSize = 100
+    /// First page of the Chats list: a small recency window for fast first paint; older pages load
+    /// in larger chunks as the reader scrolls (Leo: "why not just have recency for
+    /// workspaces/chats? like no more than a dozen or so, but regardless, load fast").
+    nonisolated static let firstChatPageSize = 16
+    /// Older pages read after the first page.
+    nonisolated static let chatPageSize = 50
 
     public func canListAgentChats(on macID: String) -> Bool {
         canManage(on: macID) && acpmux?.isReady == true
@@ -34,7 +38,8 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         }
         // acpmux drops side chats and sessions another chat's agent started (`topLevelOnly`)
         // before it pages; `listing` drops a peer's chats.
-        var params: [String: JSONValue] = ["topLevelOnly": .bool(true), "limit": .number(Double(Self.chatPageSize))]
+        let limit = cursor == nil ? Self.firstChatPageSize : Self.chatPageSize
+        var params: [String: JSONValue] = ["topLevelOnly": .bool(true), "limit": .number(Double(limit))]
         if let cursor { params["cursor"] = .string(cursor) }
         let reply: JSONValue
         do {
