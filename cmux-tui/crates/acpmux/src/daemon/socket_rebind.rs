@@ -58,7 +58,7 @@ pub(super) async fn serve(
     v2: Option<Arc<acpmux_core::life::V2>>,
 ) -> anyhow::Result<()> {
     let mut serving =
-        Serving(tokio::spawn(crate::server::serve_unix_with_v2(hub.clone(), listener, v2.clone())));
+        Serving(crate::control_plane::spawn_serving(hub.clone(), listener, v2.clone()));
     loop {
         tokio::select! {
             served = &mut serving.0 => return served?,
@@ -66,7 +66,7 @@ pub(super) async fn serve(
                 Some(listener) => {
                     serving.0.abort();
                     let _ = (&mut serving.0).await;
-                    serving = Serving(tokio::spawn(crate::server::serve_unix_with_v2(hub.clone(), listener, v2.clone())));
+                    serving = Serving(crate::control_plane::spawn_serving(hub.clone(), listener, v2.clone()));
                 }
                 None => return (&mut serving.0).await?,
             },

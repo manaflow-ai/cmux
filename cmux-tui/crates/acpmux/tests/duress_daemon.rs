@@ -834,6 +834,10 @@ impl Daemon {
             ));
             cmd.env(acpmux::heap_profile::OUT_ENV, file);
         }
+        // The socket's control plane on or off (`control_plane.rs`): one build's before and after.
+        if let Some(v) = std::env::var_os("ACPMUX_CONTROL_PLANE") {
+            cmd.env("ACPMUX_CONTROL_PLANE", v);
+        }
         cmd.args(["daemon", "run", "--log", "info,acpmux::hub::desktop_bridge=debug"])
             .env("ACPMUX_HOME", home)
             .env("ACPMUX_SOCKET", &socket)
