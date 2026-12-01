@@ -147,6 +147,18 @@ const drawnRail = (host: HTMLElement) => {
   };
 };
 
+/// The rail as a person sees it once a chat opens: its ticks drawn (railFrame) and its list placed.
+/// The list is placed in the frame after a commit (#50774, ThreadMinimap.tsx `place`), at its end
+/// with the chat's. Read before that frame, the rail showed its top (listTop 0) and the first
+/// token's act ran the frame, so the tokens seemed to move it to its end (listTop 2520).
+const placed = async () => {
+  await railFrame();
+  await act(async () => {
+    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+  });
+  await railFrame();
+};
+
 test("30 tokens into the last reply of a 300-prompt chat render the rail no more than what it draws changes", async () => {
   const host = document.createElement("div");
   document.body.append(host);
@@ -170,7 +182,7 @@ test("30 tokens into the last reply of a 300-prompt chat render the rail no more
   let mounted = root;
   try {
     await act(async () => root.render(view(rowsFor(reply), "minimap-token-renders")));
-    await railFrame();
+    await placed();
     expect(host.querySelectorAll("[data-tick]").length).toBeGreaterThan(0);
     const before = drawnRail(host);
     renders = 0;
@@ -190,7 +202,7 @@ test("30 tokens into the last reply of a 300-prompt chat render the rail no more
     mounted = createRoot(host);
     const fresh = mounted;
     await act(async () => fresh.render(view(rowsFor(reply), "minimap-token-renders")));
-    await railFrame();
+    await placed();
     expect(drawnRail(host)).toEqual(after);
   } finally {
     await act(async () => mounted.unmount());
