@@ -554,6 +554,72 @@ class FieldOverrideTests(unittest.TestCase):
             with self.subTest(label), self.assertRaises(BindingError):
                 rendered(mutation_document(), mutation_bindings(**fields))
 
+    def test_clamp_clamps_in_the_init_against_a_named_constant(self) -> None:
+        clamp = {"minimum": 1, "maximum": 500, "constant": "maxLimit"}
+        source = self.source(title={"update": True}, index={"type": "Int", "clamp": clamp})
+        self.assertIn("    public static let maxLimit = 500\n", source)
+        # A plain var: only the init clamps, so a value assigned later is sent as assigned.
+        self.assertIn("    public var index: Int\n", source)
+        self.assertIn("        self.index = min(max(index, 1), Self.maxLimit)\n", source)
+        self.assertIn("try container.encode(index, forKey: .index)", source)
+
+    def test_clamp_keeps_a_nil_optional_nil_and_types_a_non_int_constant(self) -> None:
+        clamp = {"minimum": 0, "maximum": 200, "constant": "maxIndex"}
+        source = self.source(title={"update": True}, index={"type": "UInt32", "optional": True, "clamp": clamp})
+        self.assertIn("    public static let maxIndex: UInt32 = 200\n", source)
+        self.assertIn("        self.index = index.map { min(max($0, 0), Self.maxIndex) }\n", source)
+        self.assertIn("try container.encode(index, forKey: .index)", source)
+
+    def test_clamp_without_a_constant_uses_the_literal_maximum_and_adds_no_property(self) -> None:
+        source = self.source(title={"update": True}, index={"type": "Int", "clamp": {"minimum": 1, "maximum": 500}})
+        self.assertNotIn("static let max", source)
+        self.assertIn("    public var index: Int\n", source)
+        self.assertIn("        self.index = min(max(index, 1), 500)\n", source)
+        optional = self.source(
+            title={"update": True}, index={"type": "UInt32", "optional": True, "clamp": {"minimum": 0, "maximum": 200}}
+        )
+        self.assertIn("        self.index = index.map { min(max($0, 0), 200) }\n", optional)
+
+    def test_two_unnamed_clamps_are_allowed(self) -> None:
+        document = mutation_document()
+        fields = document["commands"]["rename-pane"]["request"]["fields"]
+        fields["count"] = _field({"kind": "scalar", "name": "uint64"})
+        clamp = {"minimum": 1, "maximum": 5}
+        source = rendered(document, mutation_bindings(
+            title={"update": True}, index={"type": "Int", "clamp": clamp}, count={"type": "Int", "clamp": clamp}
+        ))
+        joined = "".join(source.values())
+        self.assertIn("self.index = min(max(index, 1), 5)", joined)
+        self.assertIn("self.count = min(max(count, 1), 5)", joined)
+
+    def test_a_bad_clamp_is_refused(self) -> None:
+        good = {"minimum": 1, "maximum": 5, "constant": "maxLimit"}
+        cases = {
+            "minimum above maximum": {"index": {"type": "Int", "clamp": {**good, "minimum": 9}}},
+            "a non-integer bound": {"index": {"type": "Int", "clamp": {**good, "maximum": 5.5}}},
+            "a boolean bound": {"index": {"type": "Int", "clamp": {**good, "minimum": True}}},
+            "a constant that is not a name": {"index": {"type": "Int", "clamp": {**good, "constant": "max-limit"}}},
+            "a constant that is not a string": {"index": {"type": "Int", "clamp": {**good, "constant": 5}}},
+            "no maximum": {"index": {"type": "Int", "clamp": {"minimum": 1}}},
+            "an unknown key": {"index": {"type": "Int", "clamp": {**good, "step": 1}}},
+            "a non-integer field": {"index": {"type": "Double", "clamp": good}},
+            "an update field": {"title": {"update": True, "type": "Int", "clamp": good}},
+        }
+        for label, fields in cases.items():
+            with self.subTest(label), self.assertRaises(BindingError):
+                rendered(mutation_document(), mutation_bindings(**fields))
+
+    def test_two_clamps_naming_one_constant_are_refused(self) -> None:
+        document = mutation_document()
+        fields = document["commands"]["rename-pane"]["request"]["fields"]
+        fields["count"] = _field({"kind": "scalar", "name": "uint64"})
+        clamp = {"minimum": 1, "maximum": 5, "constant": "maxLimit"}
+        bindings = mutation_bindings(
+            title={"update": True}, index={"type": "Int", "clamp": clamp}, count={"type": "Int", "clamp": clamp}
+        )
+        with self.assertRaises(BindingError):
+            rendered(document, bindings)
+
     def test_mutation_without_the_identity_fields_is_refused(self) -> None:
         bindings = layout_bindings()
         bindings["families"]["Layout"]["requests"]["swap-pane"]["mutation"] = True
@@ -611,6 +677,23 @@ class WorkspaceRefTests(unittest.TestCase):
             self.source(fields={"key": {"type": "String"}})
         with self.assertRaisesRegex(BindingError, "workspace_ref is true or false"):
             self.source(workspace_ref="yes")
+
+    def test_workspace_ref_cannot_share_a_property_or_wire_with_generic_flatten(self) -> None:
+        for name, wires, message in (
+            ("workspace", ["title"], "already named workspace"),
+            ("other", ["key"], "overlap another flattened value"),
+        ):
+            bindings = mutation_bindings()
+            bindings["flatten"] = {"Other": {"wire": wires, "encode": "try {value}.encode(to: encoder)"}}
+            request = bindings["families"]["Layout"]["requests"]["rename-pane"]
+            request.update(workspace_ref=True, flatten={name: {"type": "Other"}})
+            with self.subTest(name), self.assertRaisesRegex(BindingError, message):
+                rendered(workspace_ref_document(), bindings)
+
+    def test_workspace_ref_cannot_hide_an_omitted_wire(self) -> None:
+        for wire in ("workspace", "key"):
+            with self.subTest(wire), self.assertRaisesRegex(BindingError, "cannot remove a field written by workspace_ref"):
+                self.source(omit=[wire])
 
 
 def read_bindings(objects: dict[str, Any]) -> dict[str, Any]:
@@ -795,6 +878,13 @@ class ReadTypeBindingErrorTests(unittest.TestCase):
         with self.assertRaises(BindingError) as raised:
             rendered(bindings=bindings or read_bindings(objects))
         self.assertIn(message, str(raised.exception))
+
+    def test_a_read_type_refuses_clamp(self) -> None:
+        bindings = read_bindings({"ZoomResult": {"result": "zoom-pane", "fields": {
+            "zoomed": {"clamp": {"minimum": 0, "maximum": 1, "constant": "maxZoomed"}},
+        }}})
+        with self.assertRaises(BindingError):
+            rendered(bindings=bindings)
 
     def test_read_options_refuse_what_has_no_swift_shape(self) -> None:
         self.assert_refused("when needs an optional field", {"ZoomState": {
@@ -1191,6 +1281,15 @@ class SdkGeneratorHookTests(unittest.TestCase):
 
 
 class RepositoryBindingsTests(unittest.TestCase):
+    def test_a_repeated_key_is_refused_not_dropped(self) -> None:
+        """Two `enums` in one family kept only the second, and ColumnSide stopped generating (#63368)."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bindings.json"
+            path.write_text('{"families": {"Creation": {"enums": {"ColumnSide": {}}, "enums": {"ColumnDockEdge": {}}}}}',
+                            encoding="utf-8")
+            with self.assertRaisesRegex(BindingError, "repeats the key"):
+                generate.load_bindings(path)
+
     def test_the_repository_bindings_render_against_the_repository_schema(self) -> None:
         bindings = generate.load_bindings(generate.DEFAULT_BINDINGS)
         self.assertTrue(generate.sources_root(REPO, bindings).is_dir())
@@ -1215,6 +1314,73 @@ class RepositoryBindingsTests(unittest.TestCase):
                          repo_root=REPO),
             [],
         )
+
+def one_of_document() -> dict[str, Any]:
+    """Two commands that name a pane by exactly one of `pane` or `pane_key`."""
+    document = layout_document()
+    for name, extra in (("pin-pane", {"pinned": _field({"kind": "scalar", "name": "boolean"})}), ("peek-pane", {})):
+        document["commands"][name] = {
+            "authority": "control", "since": 9, "capability": None, "stream": None, "constraints": [],
+            "request": {
+                "kind": "object", "additional_properties": False,
+                "constraints": ["Exactly one of pane or pane_key is present."],
+                "fields": {
+                    "pane": _field(ID, required=False, nullable=True),
+                    "pane_key": _field({"kind": "scalar", "name": "string"}, required=False, nullable=True),
+                    **extra,
+                },
+            },
+            "result": {"kind": "ref", "name": "EmptyResult"},
+        }
+    return document
+
+
+def one_of_bindings(**peek: Any) -> dict[str, Any]:
+    bindings = layout_bindings()
+    cases = {"pane": {}, "pane_key": {"case": "key", "type": "PaneKey"}}
+    bindings["families"]["Layout"]["requests"]["pin-pane"] = {
+        "name": "PinPaneRequest", "order": ["target", "pinned"], "one_of": {"cases": cases},
+        "initializer": {"labels": {"target": "_"}},
+    }
+    bindings["families"]["Layout"]["requests"]["peek-pane"] = {
+        "name": "PeekPaneRequest", "one_of": {"same_as": "pin-pane", "cases": copy.deepcopy(cases)}, **peek,
+    }
+    return bindings
+
+
+class OneOfTests(unittest.TestCase):
+    """`one_of`: the schema's exactly-one-of optional fields become one required enum, sent as the field it names."""
+
+    def test_the_enum_is_one_required_parameter_encoded_by_a_switch(self) -> None:
+        source = rendered(one_of_document(), one_of_bindings())["Layout/PinPaneRequest.generated.swift"]
+        self.assertIn("public enum Target: Sendable, Hashable {\n        case pane(PaneID)\n        case key(PaneKey)\n    }", source)
+        self.assertIn("public init(_ target: Target, pinned: Bool) {", source)
+        self.assertIn('case paneKey = "pane_key"', source)
+        self.assertIn("case .key(let value): try container.encode(value, forKey: .paneKey)", source)
+        self.assertNotIn("public var pane:", source)
+
+    def test_same_as_reuses_the_other_requests_enum(self) -> None:
+        source = rendered(one_of_document(), one_of_bindings())["Layout/PeekPaneRequest.generated.swift"]
+        self.assertIn("public typealias Target = PinPaneRequest.Target", source)
+        self.assertNotIn("public enum Target", source)
+        bindings = one_of_bindings()
+        bindings["families"]["Layout"]["requests"]["peek-pane"]["one_of"]["cases"]["pane_key"]["type"] = "String"
+        with self.assertRaisesRegex(BindingError, "cases differ"):
+            rendered(one_of_document(), bindings)
+
+    def test_one_of_is_refused_where_the_schema_does_not_say_exactly_one(self) -> None:
+        document = one_of_document()
+        document["commands"]["pin-pane"]["request"]["constraints"] = []
+        with self.assertRaisesRegex(BindingError, "does not say"):
+            rendered(document, one_of_bindings())
+        required = one_of_document()
+        required["commands"]["pin-pane"]["request"]["fields"]["pane"] = _field(ID)
+        with self.assertRaisesRegex(BindingError, "requires it"):
+            rendered(required, one_of_bindings())
+        bindings = one_of_bindings(fields={"pane": {"type": "PaneID"}})
+        with self.assertRaisesRegex(BindingError, "one_of owns this field"):
+            rendered(one_of_document(), bindings)
+
 
 if __name__ == "__main__":
     unittest.main()

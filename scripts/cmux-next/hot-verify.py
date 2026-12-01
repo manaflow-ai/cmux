@@ -4,7 +4,7 @@
     hot-verify.py plan --source dir:PATH|pr:N|sha:SHA [--repo CMUX_CLONE] [--app APP | --base COMMIT] [--json]
     hot-verify.py look --source dir:PATH|pr:N|sha:SHA --app APP --out DIR [--repo CMUX_CLONE] [--side NAME]
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
-                       [--head-app APP]
+                       [--head-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
@@ -112,6 +112,8 @@ from xml.etree import ElementTree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from state_wait import StateWaitTimeout, wait_stable, wait_until  # noqa: E402
+import look_page_log  # noqa: E402
+import control_settings  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
 NO_APP = "/nonexistent/hot-verify-no-app"
@@ -258,6 +260,16 @@ def git(repo: Path, *args: str, check: bool = True, env: dict | None = None, tim
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+PUBLIC_URL = os.environ.get("CMUX_MEASURE_FETCH_URL") or "https://github.com/manaflow-ai/cmux.git"
+
+
+def upstream(repo: Path) -> str:
+    """The remote a fetch of the upstream repository goes to: origin, else the public repository. A fleet step's
+    source is a shallow clone of a bundle with no origin, so `git fetch origin` there dies ("'origin' does not
+    appear to be a git repository", step 1ffb1b8f, 2026-11-29); measure/fetch-commit.sh falls back the same way."""
+    return "origin" if git(repo, "remote", "get-url", "origin", check=False) else PUBLIC_URL
+
+
 def has_commit(repo: Path, sha: str) -> bool:
     return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True,
                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}).returncode == 0
@@ -294,30 +306,175 @@ def base_tip(repo: Path) -> str:
     ref = f"refs/remotes/origin/{BASE_BRANCH}"
     tip = git(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
     if not SHA.fullmatch(tip):
-        git(repo, "fetch", "-q", "--no-tags", "origin", f"+refs/heads/{BASE_BRANCH}:{ref}")
+        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:{ref}")
         tip = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
     return tip
 
 
+def index_stamp(index: Path, head: str) -> str:
+    """What the kept copy of INDEX was made from: the real index's identity and HEAD. Any change (a commit, a
+    checkout, a stage, git rewriting its stat data) gives a new stamp, and the copy is made again."""
+    if not index.is_file():
+        return f"none {head}"
+    st = index.stat()
+    return f"{st.st_ino} {st.st_size} {st.st_mtime_ns} {head}"
+
+
+@contextlib.contextmanager
+def kept_index(index: Path, head: str):
+    """A copy of INDEX to snapshot through, kept between runs (cache_dir()/index/<path hash>/index) while the real
+    index and HEAD stay as they were, so it carries what the last snapshot learned: the files' refreshed stat data
+    (nothing unchanged is hashed again), git's untracked cache, and a whole cache-tree (write-tree reuses every
+    unchanged tree). A throwaway copy lost all three: `cmux app try` of an unchanged tree spent its plan phase
+    re-hashing and rebuilding every tree (team-dev-build-swap's 18:50Z 2026-11-28 row: plan 4.0 s of a 7.6 s swap
+    past its 5 s bound). Yields (path, fresh). A held lock (another snapshot of this checkout) falls back to a
+    throwaway copy, as does CMUX_HOT_VERIFY_KEEP_INDEX=0 (the before arm of scripts/measure/app-try-plan.sh)."""
+    slot = cache_dir() / "index" / hashlib.sha256(str(index).encode()).hexdigest()[:16]
+    lock = None
+    if os.environ.get("CMUX_HOT_VERIFY_KEEP_INDEX", "1") != "0":
+        try:
+            slot.mkdir(parents=True, exist_ok=True)
+            lock = open(slot / "lock", "w")
+        except OSError:
+            lock = None
+    if lock is not None:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()
+            lock = None
+    if lock is None:
+        with tempfile.TemporaryDirectory(prefix="hot-verify-index-") as scratch:
+            yield Path(scratch) / "index", True
+        return
+    try:
+        copy, stamp_file = slot / "index", slot / "stamp"
+        stamp = index_stamp(index, head)
+        try:
+            kept = copy.is_file() and stamp_file.read_text() == stamp
+        except OSError:
+            kept = False
+        if not kept:
+            copy.unlink(missing_ok=True)
+            stamp_file.unlink(missing_ok=True)
+        try:
+            yield copy, not kept
+        except BaseException:
+            copy.unlink(missing_ok=True)
+            stamp_file.unlink(missing_ok=True)
+            raise
+        # The real index may have moved while this ran: its stamp now names a copy made from an older one.
+        if index_stamp(index, head) == stamp:
+            stamp_file.write_text(stamp)
+        else:
+            copy.unlink(missing_ok=True)
+            stamp_file.unlink(missing_ok=True)
+    finally:
+        lock.close()
+
+
+def drop_ignored_additions(top: Path, copy: Path, added: Path) -> None:
+    """Takes out of the kept COPY each path an earlier snapshot added beyond HEAD (ADDED, NUL-separated) that TOP's
+    ignore rules now ignore and the real index does not track: `add -A` never removes a tracked path for being
+    ignored, so a fresh copy would lack it and the kept one would not. Only those paths are checked, not the
+    tree (`ls-files -ci` over the whole index took 48 s on a lane VM's checkout)."""
+    try:
+        paths = [p for p in added.read_text().split("\0") if p]
+    except OSError:
+        paths = []
+    if not paths:
+        return
+    done = subprocess.run(["git", "-C", str(top), "check-ignore", "--no-index", "-z", "--stdin"],
+                          input="\0".join(paths) + "\0", capture_output=True, text=True, errors="replace")
+    ignored = [p for p in done.stdout.split("\0") if p]
+    if not ignored:
+        return
+    tracked = subprocess.run(["git", "--literal-pathspecs", "-C", str(top), "ls-files", "-z", "--", *ignored],
+                             capture_output=True, text=True, errors="replace").stdout.split("\0")
+    gone = [p for p in ignored if p not in tracked]
+    if gone:
+        git(top, "--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--", *gone,
+            env={"GIT_INDEX_FILE": str(copy)})
+
+
+def add_changed(top: Path, env: dict) -> None:
+    """`git add -A` into the index ENV names, through the paths `git status` finds changed. A bare `add -A` walks
+    the whole working tree for untracked files every time: git's untracked cache serves only status's directory
+    walk, never add's, so the kept index's cache went unread (team-dev-build-swap's 01:20Z 2026-11-29 row: a
+    repeat try's plan 2.6 s of a 5.5 s swap; on a lane VM's 79k-file checkout add's walk visited 82,908 paths in
+    11 s where status's, through the cache, visited 6,381 directories and opened none in 1.0 s). Status writes the
+    cache into the kept copy; `add -A -- PATHS` stages the same changes, its walk only under those paths, and
+    nothing changed skips it. CMUX_HOT_VERIFY_STATUS_ADD=0 is the bare `add -A` (the before arm of
+    scripts/measure/app-try-plan.py)."""
+    if os.environ.get("CMUX_HOT_VERIFY_STATUS_ADD", "1") == "0":
+        git(top, "-c", "core.untrackedCache=true", "add", "-A", env=env)
+        return
+    def run(*args: str, stdin: str | None = None) -> str:
+        done = subprocess.run(["git", "--literal-pathspecs", "-C", str(top), "-c", "core.untrackedCache=true", *args],
+                              input=stdin, capture_output=True, text=True, errors="replace", timeout=GIT_SECONDS,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **env})
+        if done.returncode != 0:
+            raise Usage(f"git {' '.join(args[:2])}: {why_failed(done.stderr, 300)}")
+        return done.stdout  # not stripped: the first status entry may start with a space
+
+    out = run("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--ignore-submodules=none")
+    # Each entry is "XY PATH" (--no-renames: never a second path); an untracked directory is one "DIR/" entry. Y is
+    # the working tree against the index: a blank Y is already staged in the copy (an earlier run's add), and a
+    # staged deletion named again would match nothing and fail the add.
+    paths = [entry[3:] for entry in out.split("\0") if len(entry) > 3 and entry[1] != " "]
+    if paths:
+        run("add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin="\0".join(paths) + "\0")
+
+
+def lean() -> bool:
+    """Whether plan spawns only the git it needs (cmux#66409's follow-up: a repeat `app try` of an unchanged tree at
+    the app's commit ran 17 git processes in its plan, 11 of them repeats or answers known already, at 0.1-0.3 s a
+    spawn on a loaded lane VM). CMUX_HOT_VERIFY_LEAN_PLAN=0 is the one-call-per-question plan (the before arm)."""
+    return os.environ.get("CMUX_HOT_VERIFY_LEAN_PLAN", "1") != "0"
+
+
 def snapshot(top: Path) -> str:
     """A commit of TOP's working tree (tracked changes and new files, not ignored ones) on its HEAD, through a
-    copy of its index, so a sparse checkout's absent files stay as they are. Nothing in TOP changes."""
-    head = git(top, "rev-parse", "HEAD")
-    index = Path(git(top, "rev-parse", "--path-format=absolute", "--git-path", "index"))
-    with tempfile.TemporaryDirectory(prefix="hot-verify-index-") as scratch:
-        copy = Path(scratch) / "index"
-        if index.is_file():
-            shutil.copyfile(index, copy)
+    copy of its index (kept_index), so a sparse checkout's absent files stay as they are. Nothing in TOP changes."""
+    return snapshot_on_head(top)[0]
+
+
+def snapshot_on_head(top: Path) -> tuple[str, str]:
+    """snapshot's commit and TOP's HEAD, which it read (resolve_source asks whether the two differ)."""
+    if lean():
+        # One rev-parse for the three: it prints each answer on its own line, in the order asked.
+        head, head_tree, index = git(top, "rev-parse", "HEAD", "HEAD^{tree}", "--path-format=absolute",
+                                     "--git-path", "index").splitlines()
+        index = Path(index)
+    else:
+        head = git(top, "rev-parse", "HEAD")
+        index = Path(git(top, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+        head_tree = git(top, "rev-parse", "HEAD^{tree}")
+    with kept_index(index, head) as (copy, fresh):
         env = {"GIT_INDEX_FILE": str(copy)}
-        if not index.is_file():
-            git(top, "read-tree", "HEAD", env=env)
-        git(top, "add", "-A", env=env)
+        added = copy.with_name("added")
+        if fresh:
+            added.unlink(missing_ok=True)
+            if index.is_file():
+                shutil.copyfile(index, copy)
+            else:
+                git(top, "read-tree", "HEAD", env=env)
+        else:
+            drop_ignored_additions(top, copy, added)
+        # `add -A` on a kept copy brings it to the working tree as on a fresh one: the copy differs from the real
+        # index only by earlier `add -A`s of this same HEAD and index. Those cover every path but one case, a file
+        # an earlier run added that a .gitignore now ignores, which drop_ignored_additions took out.
+        add_changed(top, env)
         tree = git(top, "write-tree", env=env)
-    if tree == git(top, "rev-parse", "HEAD^{tree}"):
-        return head
+        new = git(top, "diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", head_tree, tree,
+                  check=False) if tree != head_tree else ""
+        if not fresh or new:
+            added.write_text(new)
+    if tree == head_tree:
+        return head, head
     who = {"GIT_AUTHOR_NAME": "hot-verify", "GIT_AUTHOR_EMAIL": "hot-verify@localhost",
            "GIT_COMMITTER_NAME": "hot-verify", "GIT_COMMITTER_EMAIL": "hot-verify@localhost"}
-    return git(top, "commit-tree", tree, "-p", head, "-m", "hot-verify: the working tree", env=who)
+    return git(top, "commit-tree", tree, "-p", head, "-m", "hot-verify: the working tree", env=who), head
 
 
 def same_store(a: Path, b: Path) -> bool:
@@ -333,7 +490,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not value.isdigit() or int(value) <= 0:
             raise Usage(f"--source pr:N takes a pull request number, not {value!r}")
         ref = f"refs/hot-verify/pr-{int(value)}"
-        git(repo, "fetch", "-q", "--no-tags", "origin", f"+refs/pull/{int(value)}/head:{ref}")
+        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/pull/{int(value)}/head:{ref}")
         return {"kind": "pr", "pr": int(value), "head": git(repo, "rev-parse", f"{ref}^{{commit}}"),
                 "marker_source": "pr", "tree": None, "notes": notes}
     if kind == "sha":
@@ -342,15 +499,16 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not has_commit(repo, value):
             if not SHA.fullmatch(value):
                 raise Usage(f"{value} is not in {repo}: give the full 40-hex commit so it can be fetched")
-            git(repo, "fetch", "-q", "--no-tags", "origin", value)
+            git(repo, "fetch", "-q", "--no-tags", upstream(repo), value)
         return {"kind": "sha", "head": git(repo, "rev-parse", f"{value}^{{commit}}"), "marker_source": "pr",
                 "tree": None, "notes": notes}
     if kind == "dir":
         top = Path(git(Path(value or "."), "rev-parse", "--show-toplevel"))
-        head = snapshot(top)
-        if head != git(top, "rev-parse", "HEAD"):
+        head, top_head = snapshot_on_head(top)
+        if head != (top_head if lean() else git(top, "rev-parse", "HEAD")):
             notes.append(f"the working tree has changes: looked at as commit {head[:12]} on HEAD")
-        if not same_store(top, repo):
+        # The checkout planned is the clone itself (`app try dir:.`): one store, without asking git twice.
+        if not (lean() and top.resolve() == repo.resolve()) and not same_store(top, repo):
             ref = "refs/hot-verify/worktree"
             git(top, "update-ref", ref, head)
             git(repo, "fetch", "-q", "--no-tags", str(top), f"+{ref}:{ref}")
@@ -477,6 +635,17 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
             # head..head was empty and every landed PR planned as "nothing in the app changes" (cmux#44971's
             # Rust, 2026-11-17). Its change is its own first-parent diff.
             base = parent
+    if head == base and lean():
+        # The head is the app's own commit (a repeat `app try` of a clean checkout at the nightly's commit, as
+        # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
+        # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
+        out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
+               "layers": [], "needs_build": False, "build": {},
+               "notes": src["notes"] + ["the app already contains SHA"]}
+        if src.get("pr"):
+            out["pr"] = src["pr"]
+        out["fleet_app"] = can_build_swift_app(out)
+        return out
     fork = git(repo, "merge-base", base, head, check=False)
     if not SHA.fullmatch(fork):
         raise Usage(f"{head[:12]} shares no history with {base[:12]}")
@@ -508,6 +677,18 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     if behind:
         out["notes"].append(f"the app's commit {base[:12]} is {lag} commits behind the change's fork {fork[:12]} "
                             "on feat-cmux-next: those commits are not the change, and a look does not show them")
+    elif fork not in (base, head):
+        # An app newer than the change's fork (a nightly cut after the PR branched, cmux#64758): the look puts the
+        # change's whole web bundle, built at its head, over the app, so web commits merged between the fork and
+        # the app are not in the look, and the app's native side may expect web it no longer gets. The notes were
+        # empty here, and a blank New Tab on such a look read as the change's own regression.
+        # A head the app already contains (fork == head) is not this: hot-apply notes that, and nothing is looked at.
+        ahead = git(repo, "rev-list", "--count", f"{fork}..{base}", check=False) or "?"
+        web_ahead = git(repo, "rev-list", "--count", f"{fork}..{base}", "--", "webviews", check=False) or "?"
+        out["notes"].append(f"the app's commit {base[:12]} is {ahead} commits ahead of the change's fork "
+                            f"{fork[:12]} ({web_ahead} of them in webviews/): a look shows the "
+                            "change's own web bundle over the app, without the web merged after the fork, so a "
+                            "difference there may be that gap and not the change")
     left = dict(planned.get("left") or {})
     web = left.pop(LEFT_WEB, [])
     # The web checks' router decides the web layer too: a change it routes the webview suite on (land-judge's
@@ -746,6 +927,18 @@ class Side:
     def dir(self) -> Path:
         return self.app().parent
 
+    def running_pid(self) -> int | None:
+        """The copy's pid while the process side-instance.sh launch recorded still runs from the copy (its
+        `running`: the pid file, then that pid's executable under the copy); else None."""
+        try:
+            app = self.app()
+            pid = int((app.parent / "pid").read_text().strip())
+        except (OSError, ValueError, LookError):
+            return None
+        done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
+        exe = done.stdout.strip()
+        return pid if exe.startswith(f"{app}/Contents/MacOS/") else None
+
     def env(self) -> dict:
         """The copy's web overlay environment (side-instance.sh env)."""
         found = {}
@@ -766,20 +959,23 @@ class Side:
         data = {**self.state(), **fields}
         (self.dir() / STATE_FILE).write_text(json.dumps(data, indent=2) + "\n")
 
-    def stop(self) -> list[str]:
+    def stop(self, keep_dev_server_of: Path | None = None) -> list[str]:
         """Stops the copy and what the look started for it (its dev server, the head's checkout, the recorder);
-        the errors, if any."""
+        the errors, if any. KEEP_DEV_SERVER_OF (a run reusing its copy for the same checkout): the dev server a
+        last run started for that checkout and that still answers stays up, so the next apply points the copy at
+        it again instead of starting a cold one (apply_web)."""
         errors = []
         if not self.exists():
             return errors
         state = self.state()
+        keep_server = kept_dev_server(state, keep_dev_server_of) is not None
         # A dev server still starting behind a run (start_dev_server_behind) would point the copy at it after the
         # `server off` below: its starting script, in its own process group, goes first.
         starter = state.get("dev_server_starter_pid")
-        if isinstance(starter, int) and starting_dev_server(starter):
+        if isinstance(starter, int) and starting_dev_server(starter) and not keep_server:
             with contextlib.suppress(OSError):
                 os.killpg(starter, 15)
-        if state.get("dev_server"):
+        if state.get("dev_server") and not keep_server:
             with contextlib.suppress(LookError, OSError, subprocess.SubprocessError):
                 env = {**os.environ, **self.env()}
                 subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env=env, capture_output=True,
@@ -794,13 +990,41 @@ class Side:
             self.run("stop", timeout=120)
         except (LookError, subprocess.SubprocessError) as error:
             errors.append(str(error))
+        if not errors and state.get("capture_kit"):
+            try:
+                finish_kit_home(self, state["capture_kit"])
+                self.remember(capture_kit=None)
+            except (RuntimeError, OSError, ValueError, ImportError) as error:
+                errors.append(f"capture home cleanup: {error}")
         tree, repo = state.get("worktree"), state.get("repo")
         if tree and repo:
             git(Path(repo), "worktree", "remove", "--force", tree, check=False)
         with contextlib.suppress(LookError):
-            self.remember(dev_server=False, dev_server_starter_pid=None, recorder_pid=None, recorder_name=None,
-                          worktree=None)
+            self.remember(recorder_pid=None, recorder_name=None, worktree=None,
+                          **({} if keep_server else {"dev_server": False, "dev_server_starter_pid": None,
+                                                     "dev_server_tree": None, "dev_server_port": None}))
         return errors
+
+
+def dev_server_answers(port: int) -> bool:
+    """Whether a webviews dev server answers the agent pane on 127.0.0.1:PORT."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/agent-pane/index.html", timeout=2) as answer:  # user-agent: a local dev server, never a CDN host
+            return answer.status == 200
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def kept_dev_server(state: dict, tree: Path | None) -> int | None:
+    """The port of the dev server a last run started for checkout TREE (side state `dev_server_tree`, `dev_server_port`)
+    when it still answers, else None. It serves the checkout's files as they are, so a repeat try of the same
+    checkout, edited or not, needs no new server (goal team-dev-build-is-swap, probe run 46229652160: the first
+    run after a Nightly update has no published bundles for its head, its web went in by a dev server, and the
+    repeat try started that server again: apply 9.3 s of 19.3 s)."""
+    port = state.get("dev_server_port")
+    if tree is None or not isinstance(port, int) or state.get("dev_server_tree") != str(tree):
+        return None
+    return port if dev_server_answers(port) else None
 
 
 def starting_dev_server(pid: int) -> bool:
@@ -878,6 +1102,10 @@ def launch_seconds(env=None) -> float:
 
 LAUNCH_LOG_LINES = 80
 LAUNCH_LINE_CHARS = 240
+# The line of a copy's own output that says why it ended: a Swift trap, an assertion, dyld, an uncaught
+# exception or a signal.
+CRASH_LINE = re.compile(r"Fatal error:|Assertion failed|Precondition failed|dyld(?:\[\d+\])?:|Terminating app due to|"
+                        r"uncaught exception|EXC_[A-Z_]+|SIG(?:ABRT|SEGV|BUS|ILL|TRAP|KILL)\b")
 
 
 def error_chars(error: object) -> int:
@@ -908,14 +1136,21 @@ def launch_failure(pid: int, logs: list[str], most: int = LAUNCH_LOG_LINES) -> s
     except OSError:
         alive = True
     said = [f"app launch: running {alive}"]
+    crash = None
     for path in logs:
         try:
             lines = Path(path).read_text(errors="replace").splitlines()
         except OSError:
             continue
         lines = [line[:LAUNCH_LINE_CHARS] for line in lines if line.strip()][-most:]
+        crash = next((line for line in reversed(lines) if CRASH_LINE.search(line)), crash)
         if lines:
             said.append(f"{Path(path).name} (last {len(lines)} lines):\n" + redact_log("\n".join(lines)))
+    if crash:
+        # First, so the console line and the proof record's note (both cut near 500 characters) keep the why:
+        # cmux#64397's look said only "running False" and the head of a 2 KB ignored-env line, while its
+        # stderr ended "HostedChiefRules.swift:15: Fatal error: ... unknownOp".
+        said.insert(1, "crash: " + redact_log(crash.strip()))
     if len(said) == 1:
         said.append("no output from the copy")
     return "\n".join(said)
@@ -1293,6 +1528,8 @@ def load_steps(path: str | None, kit) -> list:
     data = json.loads(Path(path).read_text())
     if kit is not None:
         return kit.validate(data)
+    if isinstance(data, dict) and data.get("fakeHarness"):
+        raise Usage("fakeHarness needs the capture kit (--kit)")
     steps = data.get("steps") if isinstance(data, dict) else None
     if not isinstance(steps, list) or not 0 < len(steps) <= MAX_STEPS:
         raise Usage(f"--state {path}: a steps file is {{\"steps\": [...]}} with 1 to {MAX_STEPS} steps")
@@ -1397,7 +1634,8 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
     return results
 
 
-def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path) -> list[dict]:
+def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
+                  env: dict | None = None, prepared=None) -> list[dict]:
     """STEPS through the kit's runner (nightly_steps.Steps: pointer, keyboard, chat and recording steps too);
     its shots/ become steps/."""
 
@@ -1409,7 +1647,8 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path) -
             return None if process_runs_any(self.pid) else 0
 
     runner = kit.Steps(steps, out, "/nonexistent/ocr", str(Path(kit.__file__).with_name("private-terms.json")))
-    runner(Process(pid), sock, dict(os.environ), app, out, {"rendered_at": 0})
+    runner.prepared = prepared
+    runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
     results = json.loads((out / kit.RESULT).read_text()).get("steps") or []
     shots = out / "shots"
     if shots.is_dir():
@@ -1421,6 +1660,74 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path) -
         if str(entry.get("shot", "")).startswith("shots/"):
             entry["shot"] = "steps/" + entry["shot"][len("shots/"):]
     return results
+
+
+def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str):
+    """Use the capture kit's preflight inside this copy, never the worker account's home.
+
+    Launch Services does not inherit the caller's HOME. Return the exact environment to give both `open --env`
+    and Steps, so harness profiles, folder trust and the composer socket name all refer to the same app.
+    """
+    data = json.loads(Path(state).read_text()) if state else {}
+    root = side.dir() / "capture"
+    home = root / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    kit_path = Path(kit.__file__).parent
+    files = root / "kit"
+    files.mkdir(exist_ok=True)
+    fake = kit._load("hot_verify_fake_harness", kit_path / "fake_harness.py")
+    spec = fake.normalize(data.get("fakeHarness"))
+    if spec is not None:
+        # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
+        # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
+        (files / "fake_harness.json").write_text(json.dumps(spec))
+        (files / "fake_agent.py").write_text(git(repo, "show", f"{head}:{fake.AGENT_PATH}") + "\n")
+        folder = fake.AGENT_PATH.rsplit("/", 1)[0]
+        for name in fake.SIBLINGS:
+            if git(repo, "cat-file", "-t", f"{head}:{folder}/{name}", check=False) == "blob":
+                (files / name).write_text(git(repo, "show", f"{head}:{folder}/{name}") + "\n")
+    env = {**os.environ, **side.env(), "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
+    # An inherited daemon/socket/config must never point this isolated copy at the caller's session.
+    for key in ("ACPMUX_HOME", "ACPMUX_SOCKET", "XDG_CONFIG_HOME"):
+        env.pop(key, None)
+    prepared = kit.prepare_home(env, "", root, account_home=str(home), kit=kit_path,
+                                engine=engine, fake_dir=files)
+    try:
+        if spec is not None and not isinstance(prepared.notes.get("fake_harness"), dict):
+            raise LookError(f"fakeHarness: {prepared.notes.get('fake_harness', 'preparation failed')}")
+        # Keep the side copy's config path: web-overlay and the app must continue to edit/read one file.
+        config = side.env()["CMUX_NEXT_CONFIG_FILE"]
+        shutil.copyfile(env["CMUX_NEXT_CONFIG_FILE"], config)
+        env["CMUX_NEXT_CONFIG_FILE"] = config
+        env["ACPMUX_HOME"] = kit.acpmux_home(env, side.app())[0]
+        env["ACPMUX_SOCKET"] = kit.acpmux_socket(env, side.app())
+        env["XDG_CONFIG_HOME"] = str(home / ".config")
+    except BaseException:
+        prepared.finish()
+        raise
+    return env, prepared
+
+
+def kit_launch_args(env: dict) -> list[str]:
+    """Only the isolated runtime's explicit settings cross Launch Services, never arbitrary worker variables."""
+    return [part for key in ("HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME",
+                              "ACPMUX_SOCKET", "XDG_CONFIG_HOME") for part in ("--env", f"{key}={env[key]}")]
+
+
+def finish_kit_home(side: Side, kit_path: str) -> None:
+    """A watched copy can outlive this process; stop/remake restores its isolated keychain before removing it."""
+    root = side.dir() / "capture"
+    if not (root / "keychain/state.json").exists():
+        return
+    kit = load_kit(kit_path)
+    prepared = kit.Prepared()
+    prepared.home = str(root / "home")
+    prepared.keychain = kit.rig_keychain(Path(kit_path), "", root)
+    if prepared.keychain is None:
+        raise LookError("the capture kit cannot restore its keychain; keep the copy and restore its kit")
+    prepared.finish()
+    if not prepared.notes.get("keychain_restored"):
+        raise LookError("the capture keychain was not restored; keep the copy and retry stop")
 
 
 def process_runs_any(pid: int) -> bool:
@@ -1542,12 +1849,40 @@ def widen_sparse(tree: Path) -> None:
         git(tree, "sparse-checkout", "add", *missing)
 
 
-def tree_web_key(tree: Path) -> str | None:
-    """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
-    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
-    script = tree / "scripts/cmux-next/web-bundle-key.py"
-    if not script.is_file():
+def clean_tree_identity(tree: Path) -> str | None:
+    """A name for what TREE's web source key reads when TREE is a git checkout with no edit and no untracked file:
+    its HEAD, its sparse patterns (a file outside them is not on disk, so not hashed) and the toolchain the key
+    names. Two trees with one identity have one key. None when anything is edited or git cannot say."""
+    if not (tree / ".git").exists():
         return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+        dirty = git(tree, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=all")
+    except (Usage, OSError, subprocess.SubprocessError):
+        return None
+    if not SHA.fullmatch(head) or dirty:
+        return None
+    sparse = git(tree, "sparse-checkout", "list", check=False) if git(
+        tree, "config", "--bool", "core.sparseCheckout", check=False) == "true" else ""
+    named = "\0".join([head, sparse, os.environ.get("CMUX_WEB_BUN_VERSION", ""),
+                       os.environ.get("CMUX_WEB_NODE_VERSION", "")])
+    return hashlib.sha256(named.encode()).hexdigest()
+
+
+def tree_source_key(tree: Path, script: Path) -> str | None:
+    """TREE's web source key, kept by clean_tree_identity: web-bundle-key.py reads every webviews file to find
+    its inputs and hashes them all (about 7-9 s on a loaded fleet Mac, 26 s warm on a lane VM's disk), and a
+    repeat `cmux app try dir:` of an unchanged checkout paid that again in its plan and again in its apply
+    (team-dev-build-swap 2026-11-28 22:01Z: retry plan 7.3 s, apply 9.1 s against a 5 s budget)."""
+    identity = clean_tree_identity(tree)
+    kept = cache_dir() / "web-tree-keys" / identity if identity else None
+    if kept is not None:
+        try:
+            value = kept.read_text().strip()
+            if re.fullmatch(r"[0-9a-f]{64}", value):
+                return value
+        except OSError:
+            pass
     try:
         done = subprocess.run([sys.executable, str(script), str(tree), "--source"], capture_output=True, text=True,
                               timeout=120)
@@ -1556,6 +1891,27 @@ def tree_web_key(tree: Path) -> str | None:
         return None
     key = (done.stdout or "").strip()
     if done.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", key):
+        return None
+    if kept is not None:
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=kept.parent, prefix=".key.")
+            with os.fdopen(fd, "w") as out:
+                out.write(key + "\n")
+            os.replace(tmp, kept)
+        except OSError as error:
+            log(f"web source key of {tree} not kept: {error}")
+    return key
+
+
+def tree_web_key(tree: Path) -> str | None:
+    """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
+    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
+    script = tree / "scripts/cmux-next/web-bundle-key.py"
+    if not script.is_file():
+        return None
+    key = tree_source_key(tree, script)
+    if key is None:
         return None
     return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
@@ -1603,8 +1959,23 @@ def squash_landed(repo: Path, pr: object) -> bool:
     return listed.returncode == 0 and any(line.rstrip().endswith(f"(#{pr})") for line in listed.stdout.splitlines())
 
 
+def kept_web(tree_dir: Path, planned: dict, kept: dict | None) -> tuple[str | None, dict | None]:
+    """The head's tree id, and KEPT (the reused copy's last web apply, side state `web_applied`) when it put in
+    published bundles of this same tree: the copy already serves them, so a repeat try of an unchanged checkout
+    neither hashes the tree for its key again nor copies the bundles in again (goal team-dev-build-is-swap:
+    probe run 46182881121's repeat try read apply 9.1 s of its 19.3 s, for the bundles phase A put in)."""
+    try:
+        tree = git(tree_dir, "rev-parse", f"{planned['head']}^{{tree}}", check=False).strip() or None
+    except (LookError, OSError, subprocess.SubprocessError):
+        tree = None
+    if tree and isinstance(kept, dict) and kept.get("how") == "published bundles" and kept.get("tree") == tree \
+            and isinstance(kept.get("key"), str):
+        return tree, kept
+    return tree, None
+
+
 def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
-              settle: bool = True) -> dict:
+              settle: bool = True, page_log: look_page_log.Sink | None = None, kept: dict | None = None) -> dict:
     """The head's web into the copy: published bundles as its overlay, else a dev server of the head. web-overlay.sh
     server returns once the server answers the agent pane. A look (SETTLE, whose after shot follows) then waits for
     the copy's window to repaint (Repaint, in look); a run takes no shot, so it waits for nothing more (cmux app
@@ -1614,17 +1985,39 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
     # A run (no settle) of a checkout whose web, as it is on disk, CI already published (a pushed branch, an
     # unedited clone) takes those bundles: no cold dev server stands between the command and a live copy. Its
     # dev server still starts, behind them. A look of a checkout keeps its dev server first, as before.
+    # KEPT (a run's reused copy only): the copy's overlay already holds this tree's bundles, so only the dev server
+    # behind them starts again (Side.stop turned the last one off, which left the overlay in place).
+    tree, same = (None, None) if settle or src_tree is None else kept_web(src_tree, planned, kept)
+    if same is not None:
+        applied = {"how": "published bundles", "key": same["key"], "reused": "the copy holds this tree's bundles"}
+        applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
+        return applied
     if src_tree is None:
         key = published_web_key(repo, planned)
     else:
         key = None if settle else tree_web_key(src_tree)
+    if not settle and src_tree is not None:
+        side.remember(web_applied=None)  # until this apply finishes, the copy holds no known tree's bundles
     if key:
         bundles = fetch_bundles(key)
+        if page_log is not None:
+            # PAGE_LOG (a look's): its sink is the copy's server before the bundles go in, and the bundles carry its
+            # probe, so the first load of the head's pane already reports (look_page_log.py).
+            page_log.start()
+            served = subprocess.run([str(HERE / "web-overlay.sh"), "server", page_log.url], env=env,
+                                    capture_output=True, text=True, timeout=60)
+            if served.returncode != 0:
+                raise LookError(f"web-overlay.sh server {page_log.url}: {why_exited(served)}")
+            bundles = look_page_log.stage(bundles, scratch / "page-log-bundles")
         done = subprocess.run([str(HERE / "web-overlay.sh"), "install", str(bundles), "--commit", head], env=env,
                               capture_output=True, text=True, timeout=300)
         if done.returncode != 0:
             raise LookError(f"web-overlay.sh install: {why_exited(done)}")
         applied = {"how": "published bundles", "key": key}
+        if page_log is not None:
+            applied["page_log"] = page_log.url
+        if not settle and src_tree is not None and tree:
+            side.remember(web_applied={"how": "published bundles", "key": key, "tree": tree})
         if src_tree is not None:
             applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
         return applied
@@ -1644,13 +2037,20 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
         tree = web_checkout(repo, head, scratch)
         side.remember(worktree=str(tree), repo=str(repo))
-    port = free_port()
+    # A run's reused copy: the dev server the last run started for this checkout is still up (Side.stop kept it),
+    # so web-overlay.sh finds it already running and only points the copy at it again.
+    port = None if settle or src_tree is None else kept_dev_server(side.state(), tree)
+    reused = port is not None
+    if port is None:
+        port = free_port()
     side.remember(dev_server=True)
     done = subprocess.run([str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree), "--port",
                            str(port)], env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
         raise LookError(f"web-overlay.sh server --local: {why_exited(done)}")
-    return {"how": "dev server", "port": port}
+    if not settle and src_tree is not None:
+        side.remember(dev_server_tree=str(tree), dev_server_port=port)
+    return {"how": "dev server", "port": port, **({"reused": "the last run's dev server of this checkout"} if reused else {})}
 
 
 def apply_ffi_baseline(rules: Path, planned: dict, side: Side) -> dict:
@@ -1685,6 +2085,57 @@ def cargo_note(key: str | None, src_tree: Path) -> str:
             f"({'warm' if warm else 'cold: no cmux-tui/target/release yet'}). Instead of waiting: commit and push, "
             "and CI publishes the tree's daemon for the next run to take; or build the app with it on the fleet, "
             "`cmux-ci build cmux --ref SHA`")
+
+
+# What ghostty-vt-sys's build script prints when no Zig of the pinned series is on this Mac (build_support.rs
+# pin_unmet_message), and the bound on installing one. The team-dev-build-swap probe's 2026-11-29 01:37Z row died
+# on it: the head's cmux-tui tree was not published yet, app try built it here, and the probe Mac had no Zig 0.17.
+ZIG_PIN_UNMET = ("no zig of that series was found", "Install it with `ZIG_FORCE_LOCAL_INSTALL=1")
+ZIG_PROVISION_S = 900
+
+
+def zig_pin_unmet(stderr: str) -> bool:
+    return any(marker in (stderr or "") for marker in ZIG_PIN_UNMET)
+
+
+def provision_zig(src_tree: Path, run=None) -> float:
+    """The tree's pinned Zig installed under ~/.local/zig-ci, the command ghostty-vt-sys's error names (build.rs
+    looks there itself, so the retried build finds it with no env). Kept between runs: a second call answers
+    "already installed". Returns the seconds it took; raises LookError when it fails or passes its bound."""
+    run = run or subprocess.run
+    script = src_tree / "scripts/install-zig-ci.sh"
+    if not script.is_file():
+        raise LookError(f"no Zig of the pinned series on this Mac, and {script} is missing to install one")
+    env = {key: value for key, value in os.environ.items() if key not in ("GITHUB_ENV", "GITHUB_PATH")}
+    env.update(ZIG_FORCE_LOCAL_INSTALL="1", ZIG_INSTALL_ROOT=str(Path.home() / ".local/zig-ci"),
+               GHOSTTY_ZIG_SOURCE="ghostty-next")
+    log("no Zig of the pinned series here: installing it under ~/.local/zig-ci (scripts/install-zig-ci.sh), once")
+    started = time.monotonic()
+    try:
+        done = run(["bash", str(script)], cwd=str(src_tree), env=env, capture_output=True, text=True,
+                   timeout=ZIG_PROVISION_S)
+    except subprocess.TimeoutExpired:
+        raise LookError(f"installing the pinned Zig ran past {ZIG_PROVISION_S} s (scripts/install-zig-ci.sh)")
+    if done.returncode != 0:
+        raise LookError(f"scripts/install-zig-ci.sh exited {done.returncode}: "
+                        f"{why_failed(done.stderr or done.stdout, 300)}")
+    return round(time.monotonic() - started, 3)
+
+
+def cargo_build_daemon(src_tree: Path, run=None) -> tuple[Path, float | None]:
+    """cmux-tui built here with cargo. A build that stops for want of the pinned Zig installs it (provision_zig) and
+    builds once more, so a person's first rust app try on a fresh Mac does not end at "install Zig". Returns the
+    binary and the seconds the Zig install took (None when none was needed)."""
+    run = run or subprocess.run
+    argv = ["cargo", "build", "--release", "-p", "cmux-tui", "--bin", "cmux-tui"]
+    done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+    zig_s = None
+    if done.returncode != 0 and zig_pin_unmet(done.stderr):
+        zig_s = provision_zig(src_tree, run=run)
+        done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+    if done.returncode != 0:
+        raise LookError(f"cargo build cmux-tui: {why_failed(done.stderr, 300)}")
+    return src_tree / "cmux-tui/target/release/cmux-tui", zig_s
 
 
 # The copy's acpmux daemons take the change too. bin/acpmux is the same file as bin/cmux, but a running daemon keeps
@@ -1724,6 +2175,7 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
     if planned.get("ffi_baseline"):
         argv.append("--ffi-in")  # apply_ffi_baseline put the release in before the copy opened
     binary = None
+    zig_s = None
     if head_binary is not None:
         # Hot-verify of a lane head (2026-11-23): CI publishes no cmux-tui tree for lane/** heads, so every rust
         # look of one failed on hot-apply's fetch (8 of 63 looks done in a day). The worker builds the head's
@@ -1734,11 +2186,7 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
         published = hot().published(planned["tree_key"]) if planned.get("tree_key") else False
         if not published:
             log(cargo_note(planned.get("tree_key"), src_tree))
-            done = subprocess.run(["cargo", "build", "--release", "-p", "cmux-tui", "--bin", "cmux-tui"],
-                                  cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
-            if done.returncode != 0:
-                raise LookError(f"cargo build cmux-tui: {why_failed(done.stderr, 300)}")
-            binary = src_tree / "cmux-tui/target/release/cmux-tui"
+            binary, zig_s = cargo_build_daemon(src_tree)
     elif (src_tree is not None and not shutil.which("cargo") and planned.get("tree_key")
           and not hot().published(planned["tree_key"])):
         # No cargo here and nothing published for the tree: hot-apply would only say its fetch failed.
@@ -1749,7 +2197,10 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
         argv += ["--binary", str(binary)]
     how = ("given binary built from the head" if binary is not None and binary == head_binary
            else "local cargo build" if binary is not None else "published tree build")
-    return run_hot_apply_rust(argv, side, how)
+    applied = run_hot_apply_rust(argv, side, how)
+    if zig_s is not None:
+        applied["phases"] = {**(applied.get("phases") or {}), "zig_provision": zig_s}
+    return applied
 
 
 def run_hot_apply_rust(argv: list[str], side: Side, how: str) -> dict:
@@ -1776,9 +2227,11 @@ def set_theme(sock: str, mode: str) -> None:
     """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
     theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
     rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
-    answer = rpc(sock, "settings.set", {"path": "appearance.theme", "value": THEMES[mode]}, timeout=30)
+    # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
+    answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
+                                           "appearance.theme", THEMES[mode])
     if "error" in answer:
-        raise LookError(f"settings.set appearance.theme: {answer['error']}")
+        raise LookError(control_settings.failure("settings.set appearance.theme", answer))
 
 
 def png_pixels(path: Path) -> str:
@@ -1873,9 +2326,11 @@ def command_look(args) -> int:
         if planned["needs_build"] and not built:
             receipt["errors"].append("the change needs a build: " + "; ".join(planned["build"]))
             return finish(out, receipt, phases, began, EXIT_NEEDS_BUILD)
-        if not planned["layers"] and not built:
+        if not planned["layers"] and not built and not getattr(args, "readback", False):
             receipt["plan"]["notes"].append("nothing in the app changes: nothing to look at")
             return finish(out, receipt, phases, began, EXIT_LOOKED)
+        if getattr(args, "readback", False) and (planned["layers"] or built):
+            raise Usage("--readback looks at --app as it ships: give the app's own commit as the source")
         unsupported = [layer for layer in planned["layers"] if layer not in ("web", "rust")]
         if unsupported:
             raise LookError(f"this engine applies no {', '.join(unsupported)} layer yet")
@@ -1936,6 +2391,10 @@ def command_look_recorded(args) -> int:
 def finish(out: Path, receipt: dict, phases, began: float, code: int) -> int:
     receipt["phases"] = {**phases.rounded(), "total": round(time.monotonic() - began, 3)}
     write_receipt(out, receipt)
+    # Why it failed, in the log too: a fleet step keeps no receipt.json when it fails (no artifact), so a look that
+    # printed only its phases said nothing of the error it held (cmux#64610's look, 2026-11-29: "0 screens").
+    for error in receipt.get("errors") or []:
+        log(f"look error: {str(error)[:600]}")
     log("look " + ", ".join(f"{k} {v:.1f}" for k, v in receipt["phases"].items()) + f" (exit {code})")
     return code
 
@@ -1969,19 +2428,34 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     src_tree = resolve_tree(planned, args.source)
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     video = None
+    prepared = None
+    step_env = None
+    page_log = None
 
     def copy_of(app: Path):
         """A fresh side copy of APP, launched: its pid, control socket and repaint watch."""
+        nonlocal prepared, step_env
         if side.exists():
-            side.stop()
+            errors = side.stop()
+            if errors:
+                raise LookError("; ".join(errors))
+        if prepared is not None:
+            prepared.finish()
+            prepared = None
+        if side.exists():
             side.run("remove", timeout=300)
         side.run(*side_make_args(app), timeout=600)
+        if kit is not None:
+            step_env, prepared = prepare_kit_home(kit, args.state, repo, planned["head"], side, engine)
+            side.remember(capture_kit=str(Path(kit.__file__).parent))
+            receipt["preparation"] = prepared.notes
         set_browser_engine(Path(side.env()["CMUX_NEXT_CONFIG_FILE"]), engine)
         if planned.get("ffi_baseline"):
             receipt["ffi_baseline"] = apply_ffi_baseline(rules, planned, side)
         # The kit's Recorder records the main display (Video), so a kit look shows the copy there; else the copy
         # is parked on a display no person looks at (side-instance.sh launch, "parked") and shot by its window.
-        launched = side.run("launch", *(["--shown"] if kit is not None else []), timeout=launch_seconds())
+        launch_args = ["--shown", *kit_launch_args(step_env)] if kit is not None else []
+        launched = side.run("launch", *launch_args, timeout=launch_seconds())
         found = re.search(r"pid (\d+)", launched)
         if not found:
             raise LookError(f"side-instance.sh launch said no pid: {launched[-200:]}")
@@ -2044,7 +2518,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                                else None)
                 applied["rust"] = apply_rust(rules, planned, src_tree, side, scratch, given, head_binary)
             if (built_app is None or swapped) and "web" in planned["layers"]:
-                applied["web"] = apply_web(rules, planned, src_tree, side, scratch)
+                if not getattr(args, "no_page_log", False):
+                    config = Path(side.env()["CMUX_NEXT_CONFIG_FILE"])
+                    page_log = look_page_log.Sink(out, config.parent / "web-dev.json")
+                applied["web"] = apply_web(rules, planned, src_tree, side, scratch, page_log=page_log)
                 # The copy's pages reload on the new overlay: wait for the window to change from the before shot
                 # and settle (a change the main window does not show waits out the bound).
                 dev = applied["web"].get("how") == "dev server"
@@ -2067,7 +2544,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # video ends here, with the change in and the after shots, and the clips show the steps.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):
-            receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out) if kit is not None
+            receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
+                                              env=step_env, prepared=prepared) if kit is not None
                                 else run_steps(steps, pid, sock, side.app(), out, shoot))
         if video is not None:
             video = stop_video(video, receipt, side, phases)
@@ -2076,9 +2554,24 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     finally:
         if video is not None and video.running:
             video.abandon()
+        if page_log is not None and page_log.server is not None:
+            # Before the copy stops: each shot takes the DOM snapshot that was live when it was written.
+            try:
+                receipt["page_log"] = page_log.attach(out)
+            except OSError as error:
+                receipt["errors"].append(f"page log: {error}")
+            page_log.stop()
+            if args.watch:
+                # The copy keeps running with no sink: web-dev.json names no server again, so its pages load the
+                # overlay with the app's own start check, as a look without a page log leaves them.
+                with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
+                    subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env={**os.environ, **side.env()},
+                                   capture_output=True, text=True, timeout=60)
         if not args.watch:
             with phases("stop"):
                 receipt["errors"] += side.stop()
+            if prepared is not None:
+                prepared.finish()
             shutil.rmtree(scratch, ignore_errors=True)
         else:
             log(f"watching: {side.name} keeps running; hot-verify.py stop --side {side.name} ends it")
@@ -2096,7 +2589,7 @@ def resolve_tree(planned: dict, source: str) -> Path | None:
 def command_stop(args) -> int:
     side = Side(args.side)
     errors = side.stop()
-    if getattr(args, "remove", False) and side.exists():
+    if not errors and getattr(args, "remove", False) and side.exists():
         try:
             side.run("remove", timeout=300)
         except (LookError, subprocess.SubprocessError) as error:
@@ -2185,7 +2678,7 @@ def golden_candidates(repo: Path, anchor: str, installed: str | None, notes: lis
     if any(not has_commit(repo, build["commit"]) for build in found):
         # A build of a commit this clone has not fetched yet: feat-cmux-next once, then whatever is still missing
         # is not a candidate.
-        git(repo, "fetch", "-q", "--no-tags", "origin", f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}",
+        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}",
             check=False)
     ranked, seen = [], {installed} if installed else set()
     for build in found:
@@ -2678,7 +3171,15 @@ def command_run(args) -> int:
             if side.exists():
                 remake = "an app was built" if built_app is not None else \
                     reusable_copy(side.state(), the_app, label, layers)
-                side.stop()
+                # A reused copy that still runs and takes only web: no stop and no relaunch. The overlay install
+                # below rewrites web-dev.json, which the running copy watches and reloads every page on
+                # (web-overlay.sh), so its session, windows and daemon stay up. A stop and warm relaunch cost a
+                # re-try 2.2 s of side phase and 3.5 s more before the copy answered signed in (goal
+                # team-dev-build-is-swap, row 2026-11-30T18:12Z: 7120 ms against its 5000 ms bound).
+                if remake is None and layers == ["web"] and side.running_pid() is not None:
+                    result["copy_kept_running"] = True
+                else:
+                    side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True
@@ -2711,7 +3212,9 @@ def command_run(args) -> int:
                 if built_app is None and "rust" in planned["layers"]:
                     result["applied"]["rust"] = apply_rust(rules, planned, src_tree, side, scratch)
                 if built_app is None and "web" in planned["layers"]:
-                    result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False)
+                    kept = side.state().get("web_applied") if result.get("copy_reused") else None
+                    result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
+                                                         kept=kept)
             result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
@@ -2773,6 +3276,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--kit")
     p.add_argument("--state")
     p.add_argument("--no-video", action="store_true")
+    p.add_argument("--no-page-log", action="store_true",
+                   help="no page/ (the agent pane's console and a DOM snapshot with each shot) for published web")
     p.add_argument("--rust-binary", help="the cmux-tui built from the plan's daemon_from (the change applied onto "
                    "the app's commit), when no CI build of it is published")
     p.add_argument("--rust-binary-head", help="the cmux-tui built from the head itself, for a plan with no "
@@ -2785,6 +3290,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo-slug", default="manaflow-ai/cmux", help="the GitHub repository --record posts on")
     p.add_argument("--no-post", action="store_true",
                    help="with --record: write proof-record.md and post nothing (a fleet step: its caller posts it)")
+    p.add_argument("--readback", action="store_true",
+                   help="no change goes in: shoot --app as it ships and run --state's steps on it (scripts/measure/"
+                   "nightly-look.sh: a merged change read back in the NIGHTLY that carries it)")
     p.add_argument("--head-app", help="the head's Swift swapped into a copy of --app (scripts/measure/"
                    "ui-proof-look.sh): the look's after copy for a plan whose build only a swap needs, instead of "
                    "a fleet app build")

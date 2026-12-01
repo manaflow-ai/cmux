@@ -36,7 +36,15 @@ Wire rules (the same JSON the hand-written types sent):
   `workspace: WorkspaceRef` the caller must give, encoded flat as the one of the two it names
   (`WorkspaceRefFields`); `"workspace"` in `order` places it, else it comes after the fields, before
   `mutation`;
+- `one_of` ({name?, enum?, same_as?, doc?, cases}) folds the optional fields of a request the schema
+  constrains with "Exactly one of A or B is present." into one required Swift enum (`Target` by default,
+  nested in the request) with a case per field (`cases` maps each wire name to its {case?, type?}), encoded
+  as the one field the case names. `same_as: COMMAND` reuses that request's enum (a typealias) after
+  checking its cases are the same; `"order"` places the property by its `name`;
 - `float32` is `Double` in the app: the app keeps its precision and the daemon narrows it.
+- a request field's `clamp` ({minimum, maximum, constant?}) clamps an integer in the init only, against a
+  `public static let` constant of the maximum when `constant` names one, else the literal maximum; the
+  property stays a plain `var`, so a value assigned after init is sent as assigned. A nil Optional stays nil.
 
 Read types (a family's `objects`): result and snapshot structs the app decodes, from a schema object
 (`type`) or a command's result (`result`). A `type` may also be an untagged union whose variants are all
@@ -103,11 +111,15 @@ _TOP_KEYS = frozenset({"$comment", "sources_root", "ids", "types", "flatten", "f
 _FAMILY_KEYS = frozenset({"$comment", "enums", "requests", "objects"})
 _ENUM_KEYS = frozenset({"doc"})
 _REQUEST_KEYS = frozenset({
-    "allow_unadvertised_capability", "initializer", "extra", "workspace_ref",
+    "allow_unadvertised_capability", "initializer", "extra", "workspace_ref", "one_of",
     "name", "doc", "order", "fields", "response", "response_order", "response_fields", "protocol", "mutation", "flatten", "omit",
 })
 _INIT_KEYS = frozenset({"post_init", "explicit", "labels"})
 _FIELD_KEYS = frozenset({"name", "type", "doc", "default", "optional", "encode", "encode_when", "update", "with"})
+# A request field may also clamp its value in the init (`clamp`): see _clamp.
+_REQUEST_FIELD_KEYS = _FIELD_KEYS | {"clamp"}
+_CLAMP_KEYS = frozenset({"minimum", "maximum", "constant"})
+_INTEGERS = frozenset({"Int", "Int32", "Int64", "UInt16", "UInt32", "UInt64"})
 _ENCODE_MODES = {"always": True, "if_present": False}
 WHEN_TRUE = "when_true"
 IF_TRUE = "if_true"
@@ -117,6 +129,9 @@ DECIMAL = "decimal"
 _DECIMAL_FORMAT = {"format": "decimal uint64"}
 MUTATION = "mutation"
 _MUTATION_WIRE = ("origin", "mutation_id", "expected_generation", "expected_revision")
+ONE_OF = "one_of"
+_ONE_OF_KEYS = frozenset({"name", "enum", "same_as", "doc", "cases"})
+_ONE_OF_CASE_KEYS = frozenset({"case", "type"})
 WORKSPACE_REF = "workspace"
 _WORKSPACE_REF_WIRE = ("workspace", "key")
 # A read type's field may also take a Swift default (a lenient read: a missing key decodes as it) or be made
@@ -246,6 +261,8 @@ class _Field:
     when: str | None = None
     # A wire key read first (`prefer`), this field's own key the fallback: a newer daemon's spelling.
     prefer: str | None = None
+    # Clamped in the init only (`clamp`): (minimum, maximum, the static constant naming the maximum or None).
+    clamp: tuple[int, int, str | None] | None = None
     # The whole read as a Swift expression (`decode`), for a wire shape the schema states only in a constraint.
     decode: str | None = None
     # An optional boolean encoded only when true (the daemon default is false): `encode: when_true`, or
@@ -262,6 +279,8 @@ class _Field:
     condition: str | None = None
     # A flattened value encoded into the request object.
     flat: str | None = None
+    # A one-of target (`one_of`): (Swift case, wire name, Swift payload type) per case, encoded by a switch.
+    one_of: list[tuple[str, str, str]] | None = None
 
     @property
     def custom_read(self) -> bool:
@@ -283,7 +302,23 @@ class _Field:
 
     @property
     def keyed(self) -> bool:
-        return self.on_wire and not self.mutation and self.flat is None
+        return self.on_wire and not self.mutation and self.flat is None and self.one_of is None
+
+    def one_of_lines(self) -> list[str]:
+        out = [f"        switch {self.name} {{"]
+        out += [f"        case .{case}(let value): try container.encode(value, forKey: .{_bare(swift_name(wire))})"
+                for case, wire, _ in self.one_of or ()]
+        out.append("        }")
+        return out
+
+    def init_line(self) -> str:
+        if self.clamp is None:
+            return f"        self.{self.name} = {self.name}"
+        minimum, maximum, constant = self.clamp
+        bound = maximum if constant is None else f"Self.{constant}"
+        if self.optional:
+            return f"        self.{self.name} = {self.name}.map {{ min(max($0, {minimum}), {bound}) }}"
+        return f"        self.{self.name} = min(max({self.name}, {minimum}), {bound})"
 
     def encode_line(self) -> str:
         if self.mutation:
@@ -307,6 +342,28 @@ class _Field:
 
     def coding_key(self) -> str:
         return f"case {self.name}" + ("" if _bare(self.name) == self.wire else f" = {json.dumps(self.wire)}")
+
+
+def _clamp(where: str, spec: Any, swift_type: str, update: bool) -> tuple[int, int, str | None] | None:
+    """A request field's `clamp`: the init stores min(max(value, minimum), Self.constant), the constant a
+    `public static let` of the maximum; without `constant` the init uses the literal maximum and the type
+    gains no static property (what a request with a literal bound and no public constant had). Only the init clamps: the property stays a plain `var`, so a value
+    assigned after init is sent as assigned (what the hand-written requests did)."""
+    if spec is None:
+        return None
+    spec = _check_keys(f"{where}.clamp", spec, _CLAMP_KEYS)
+    minimum, maximum, constant = spec.get("minimum"), spec.get("maximum"), spec.get("constant")
+    if not all(isinstance(value, int) and not isinstance(value, bool) for value in (minimum, maximum)):
+        raise BindingError(f"{where}.clamp: minimum and maximum are integers")
+    if minimum > maximum:
+        raise BindingError(f"{where}.clamp: minimum is above maximum")
+    if constant is not None and (
+        not isinstance(constant, str) or not _IDENTIFIER.fullmatch(constant) or constant in _KEYWORDS
+    ):
+        raise BindingError(f"{where}.clamp: constant is the Swift name of the maximum, like maxLimit")
+    if update or swift_type not in _INTEGERS:
+        raise BindingError(f"{where}.clamp: only an integer field (not an update) is clamped")
+    return minimum, maximum, constant
 
 
 class _Renderer:
@@ -429,7 +486,7 @@ class _Renderer:
         for wire in [*order, *rest]:
             spec = schema_fields[wire]
             override = _check_keys(
-                f"{where}.{wire}", overrides.get(wire, {}), _READ_FIELD_KEYS if read else _FIELD_KEYS
+                f"{where}.{wire}", overrides.get(wire, {}), _READ_FIELD_KEYS if read else _REQUEST_FIELD_KEYS
             )
             encode_when = override.get("encode_when")
             swift_type = override.get("type") or self.swift_type(
@@ -556,6 +613,7 @@ class _Renderer:
                 update=update,
                 when_true=when_true, true_value=true_value, decimal_uint64=decimal_uint64,
                 encode_when=encode_when if not read else None,
+                clamp=None if read else _clamp(f"{where}.{wire}", override.get("clamp"), swift_type, update),
                 if_true=if_true,
                 decimal=decimal,
             ))
@@ -649,6 +707,8 @@ class _Renderer:
         if (not isinstance(post_init, list) or not all(isinstance(n, str) and n in optional for n in post_init)
                 or len(set(post_init)) != len(post_init)):
             raise BindingError(f"{command}.initializer.post_init must list distinct optional properties")
+        if any(item.clamp is not None and _bare(item.name) in post_init for item in fields):
+            raise BindingError(f"{command}.initializer.post_init: a clamped field is clamped by the init, so it stays a parameter")
         parameters = [item for item in fields if _bare(item.name) not in post_init]
         names = {_bare(item.name) for item in parameters}
         explicit = init.get("explicit", [])
@@ -664,7 +724,7 @@ class _Renderer:
         args = [item.parameter(explicit=_bare(item.name) in explicit, label=labels.get(_bare(item.name)))
                 for item in parameters]
         out = ["", f"    public init({', '.join(args)}) {{"]
-        out += [f"        self.{item.name} = {item.name}" for item in parameters]
+        out += [item.init_line() for item in parameters]
         out.append("    }")
         return out
 
@@ -730,6 +790,16 @@ class _Renderer:
                 wire=WORKSPACE_REF, name=WORKSPACE_REF, swift_type="WorkspaceRef", optional=False, always_encoded=True,
                 doc=[], flat="try WorkspaceRefFields(ref: {value}).encode(to: encoder)",
             )
+        one_of_enum: list[str] = []
+        if ONE_OF in binding:
+            target = self.one_of(command, binding, schema_fields, omitted | claimed_flatten_wires)
+            if target.name in flatten or target.name in synthetic or target.name == MUTATION:
+                raise BindingError(f"{command}.one_of: another synthesized property is named {target.name}")
+            wires = [wire for _, wire, _ in target.one_of or ()]
+            claimed_flatten_wires.update(wires)
+            schema_fields = {wire: spec for wire, spec in schema_fields.items() if wire not in wires}
+            synthetic[_bare(target.name)] = target
+            one_of_enum = self.one_of_enum(command, binding[ONE_OF], target)
         for name, spec in flatten.items():
             if not _IDENTIFIER.fullmatch(name) or name == MUTATION:
                 raise BindingError(f"{command}.flatten: {name!r} is not a Swift property name")
@@ -780,6 +850,10 @@ class _Renderer:
         fields += rest + [item for name, item in synthetic.items() if name not in order and not item.mutation]
         fields += [item for name, item in synthetic.items() if name not in order and item.mutation]
         keyed = [item for item in fields if item.keyed]
+        chosen = [item for item in fields if item.one_of is not None]
+        one_of_keys = [swift_name(wire) for item in chosen for _, wire, _ in item.one_of or ()]
+        if set(map(_bare, one_of_keys)) & {_bare(item.name) for item in keyed}:
+            raise BindingError(f"{command}.one_of: a case's coding key is also a field's")
         response = self.response_binding(command, schema["result"], binding)
 
         name = binding["name"]
@@ -794,6 +868,14 @@ class _Renderer:
                 raise BindingError(f"{command}: allow_unadvertised_capability must name the command's schema capability")
         elif capability:
             out.append(f"    public static let requiredCapability: String? = {json.dumps(capability)}")
+        constants = [item for item in fields if item.clamp is not None and item.clamp[2] is not None]
+        if len({item.clamp[2] for item in constants}) != len(constants):
+            raise BindingError(f"{command}: two clamped fields name the same constant")
+        for item in constants:
+            typed = "" if item.swift_type == "Int" else f": {item.swift_type}"
+            out.append(f"    public static let {item.clamp[2]}{typed} = {item.clamp[1]}")
+        if one_of_enum:
+            out += ["", *one_of_enum]
         for enum in nested:
             out += ["", *enum.lines("    ")]
         if fields:
@@ -802,14 +884,18 @@ class _Renderer:
             out += _doc(item.doc, "    ")
             out.append(f"    public var {item.name}: {item.declared_type}")
         out += self.request_initializer(command, fields, binding.get("initializer", {}))
-        if keyed:
+        if keyed or chosen:
             out += ["", "    enum CodingKeys: String, CodingKey {"]
+            out += [f"        case {key}" + ("" if _bare(key) == wire else f" = {json.dumps(wire)}")
+                    for item in chosen for _, wire, _ in item.one_of or () for key in [swift_name(wire)]]
             out += [f"        {item.coding_key()}" for item in keyed]
             out.append("    }")
         if fields:
             out += ["", "    public func encode(to encoder: any Encoder) throws {"]
-            if keyed:
+            if keyed or chosen:
                 out.append("        var container = encoder.container(keyedBy: CodingKeys.self)")
+            for item in chosen:
+                out += item.one_of_lines()
             flat = [item for item in fields if item.flat is not None]
             out += [item.encode_line() for item in [*keyed, *flat, *(item for item in fields if item.mutation)]]
             out.append("    }")
@@ -817,6 +903,74 @@ class _Renderer:
             out += ["", *self.response(command, schema["result"], binding)]
         out.append("}")
         return out
+
+    def one_of(self, command: str, binding: Mapping[str, Any], schema_fields: Mapping[str, Any],
+               taken: set[str]) -> _Field:
+        """`one_of`: the request's exactly-one-of optional fields as one required enum property."""
+        where = f"{command}.{ONE_OF}"
+        spec = _check_keys(where, binding[ONE_OF], _ONE_OF_KEYS)
+        name = spec.get("name", "target")
+        enum = spec.get("enum", "Target")
+        for label, value in (("name", name), ("enum", enum)):
+            if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value) or value in _KEYWORDS:
+                raise BindingError(f"{where}.{label} is a plain Swift identifier")
+        cases_spec = spec.get("cases")
+        if not isinstance(cases_spec, Mapping) or len(cases_spec) < 2:
+            raise BindingError(f"{where}.cases maps two or more of the request's wire fields to their cases")
+        request = self.ir.command(command)["request"]
+        wires = list(cases_spec)
+        sentence = f"Exactly one of {', '.join(wires[:-1])} or {wires[-1]} is present."
+        if sentence not in request.get("constraints", ()):
+            raise BindingError(f"{where}: the schema's request does not say {sentence!r}")
+        overrides = binding.get("fields", {})
+        cases: list[tuple[str, str, str]] = []
+        for wire, case_spec in cases_spec.items():
+            case_spec = _check_keys(f"{where}.cases.{wire}", case_spec, _ONE_OF_CASE_KEYS)
+            field_spec = schema_fields.get(wire)
+            if field_spec is None or wire in taken:
+                raise BindingError(f"{where}.cases.{wire}: not a field of the request left to bind")
+            if field_spec["presence"] == "required":
+                raise BindingError(f"{where}.cases.{wire}: the schema requires it, so it is not one of several")
+            if wire in overrides:
+                raise BindingError(f"{where}.cases.{wire}: one_of owns this field; do not also bind it in fields")
+            case = case_spec.get("case", _bare(swift_name(wire)))
+            if not isinstance(case, str) or not _IDENTIFIER.fullmatch(case) or case in _KEYWORDS:
+                raise BindingError(f"{where}.cases.{wire}.case is a plain Swift identifier")
+            swift = case_spec.get("type") or self.swift_type(
+                field_spec["type"], where=f"{where}.cases.{wire}", wire=wire, nested=[]
+            )
+            if not isinstance(swift, str) or not swift:
+                raise BindingError(f"{where}.cases.{wire}.type is a Swift type name")
+            cases.append((case, wire, swift))
+        if len({case for case, _, _ in cases}) != len(cases):
+            raise BindingError(f"{where}: two wire fields become the same case")
+        doc = list(spec.get("doc") or [])
+        doc.append("Sent as exactly one of " + " or ".join(f"`{wire}`" for wire in wires) + ".")
+        return _Field(wire=name, name=name, swift_type=enum, optional=False, always_encoded=True, doc=doc,
+                      one_of=cases)
+
+    def one_of_enum(self, command: str, spec: Mapping[str, Any], target: _Field) -> list[str]:
+        """The one-of enum's declaration, or a typealias to the same enum of another generated request."""
+        other = spec.get("same_as")
+        if other is None:
+            out = [f"    public enum {target.swift_type}: Sendable, Hashable {{"]
+            out += [f"        case {case}({swift})" for case, _, swift in target.one_of or ()]
+            return [*out, "    }"]
+        for family in self.families.values():
+            binding = family.get("requests", {}).get(other) if isinstance(family, Mapping) else None
+            if binding is None:
+                continue
+            if ONE_OF not in binding or "same_as" in binding[ONE_OF]:
+                raise BindingError(f"{command}.one_of.same_as: {other} declares no one_of enum of its own")
+            try:
+                schema_fields = self.ir.command(other)["request"]["fields"]
+            except KeyError:
+                break
+            theirs = self.one_of(other, binding, schema_fields, set())
+            if [(c, t) for c, _, t in theirs.one_of or ()] != [(c, t) for c, _, t in target.one_of or ()]:
+                raise BindingError(f"{command}.one_of.same_as: {other}'s cases differ (case and payload type)")
+            return [f"    public typealias {target.swift_type} = {binding['name']}.{theirs.swift_type}"]
+        raise BindingError(f"{command}.one_of.same_as names {other!r}, which no family generates")
 
     def response_binding(self, command: str, result: Mapping[str, Any], binding: Mapping[str, Any]) -> str:
         if "response" in binding:

@@ -369,6 +369,9 @@ pub struct State {
 }
 
 /// The run's next step: one exec to run (its answer goes to [`advance`]), or its answer.
+// One Step is made per exec and handed straight back, so the larger Done variant costs nothing
+// worth a Box (which would also change the wire-facing constructors).
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "step", rename_all = "camelCase")]
 pub enum Step {
@@ -379,7 +382,7 @@ pub enum Step {
         state: State,
     },
     Done {
-        answer: Answer,
+        answer: Box<Answer>,
     },
 }
 
@@ -414,7 +417,9 @@ pub fn advance(mut state: State, ran: Option<&ExecRun>) -> Step {
         state.started = true;
         if let Some(started) = ran {
             if started.last_line() == "NOROOT" {
-                return Step::Done { answer: started.legacy_update_answer(&state.commit) };
+                return Step::Done {
+                    answer: Box::new(started.legacy_update_answer(&state.commit)),
+                };
             }
             if started.last_line() != "started" && started.exit_code != 124 {
                 state.refused = Some(started.failure_detail());
@@ -424,7 +429,7 @@ pub fn advance(mut state: State, ran: Option<&ExecRun>) -> Step {
     } else if let Some(waited) = ran {
         let reply = waited.legacy_update_answer(&state.commit);
         if reply.error_code.as_deref() != Some("machine_update_unresolved") {
-            return Step::Done { answer: reply };
+            return Step::Done { answer: Box::new(reply) };
         }
     }
     if state.left > 0 {
@@ -436,14 +441,14 @@ pub fn advance(mut state: State, ran: Option<&ExecRun>) -> Step {
         };
     }
     if let Some(detail) = state.refused {
-        return Step::Done { answer: Answer::failed("machine_update_failed", detail) };
+        return Step::Done { answer: Box::new(Answer::failed("machine_update_failed", detail)) };
     }
     let minutes = u64::from(state.waits) * state.wait_seconds / 60;
     Step::Done {
-        answer: Answer::failed(
+        answer: Box::new(Answer::failed(
             "machine_update_unresolved",
             format!("the machine's update did not end within {minutes} minutes"),
-        ),
+        )),
     }
 }
 

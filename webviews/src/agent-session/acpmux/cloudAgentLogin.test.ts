@@ -61,11 +61,13 @@ test("a Codex chat on another machine gets the card too", () => {
   expect(cloudAgentLogin(options({ elsewhere: true }, "codex").login)?.agent).toBe("codex");
 });
 
-test("an Antigravity chat on Cloud signs in with Gemini's key, the key Cloud's Gemini gateway serves it with", () => {
-  expect(harnessLoginAgent("antigravity")).toBe("gemini");
+test("an Antigravity chat on Cloud signs in directly as antigravity (Google OAuth or Gemini API key)", () => {
+  expect(harnessLoginAgent("antigravity")).toBe("antigravity");
   expect(harnessLoginAgent("gemini")).toBe("gemini");
   expect(harnessLoginAgent("pi")).toBeUndefined();
-  expect(cloudAgentLogin(options({ machineID: "vm-1", elsewhere: true }, "antigravity").login)?.agent).toBe("gemini");
+  expect(cloudAgentLogin(options({ machineID: "vm-1", elsewhere: true }, "antigravity").login)?.agent).toBe(
+    "antigravity",
+  );
 });
 
 test("a Cloud chat keeps its card", () => {

@@ -109,6 +109,21 @@ try:
         rpc("action.run", {"action": "newWindow", "origin": "script"})
     wait(lambda: (rpc("debug.focus") or {}).get("windows"), 60)
     time.sleep(2)
+    # A scratch HOME is a first run: "Make cmux Yours" opens as its own window over the main one, and the CG window
+    # list put it first, so 7b32f9af (2026-11-28) walked the onboarding window's coordinates and every step
+    # read pointer_inside=False in both arms. Close it, and find the main window by its number below.
+    rpc("debug.onboarding", {"action": "close"})
+
+    def shown_windows():
+        listing = rpc("debug.window_list") or {}
+        return [w for w in listing.get("windows") or [] if w.get("visible", True)]
+
+    wait(lambda: all(w.get("kind") == "main" for w in shown_windows()), 10)
+    shown = shown_windows()
+    print(f"TRH-WINDOWS {o.arm} " + " ".join(f"{w.get('id')}:{w.get('kind')}" for w in shown), flush=True)
+    main = next((w for w in shown if w.get("kind") == "main"), None)
+    if main is None:
+        raise SystemExit(f"TRH-FAIL {o.arm} no main window in debug.window_list")
     # The open band's place: with the sidebar shown it is fully present, where the hover opens it over a hidden one.
     controls, _ = chrome()
     if controls.get("sidebar_hidden"):
@@ -116,27 +131,18 @@ try:
         wait(lambda: not chrome()[0].get("sidebar_hidden") and chrome()[0].get("band_presence", 0) >= 1, 10)
     controls, _ = chrome()
     bx, by, bw, bh = controls["band_frame"]
-    rpc("action.run", {"action": "toggleSidebar", "origin": "script"})
-    if not wait(lambda: chrome()[0].get("sidebar_hidden") and chrome()[0].get("band_presence", 1) == 0, 10):
-        raise SystemExit("titlebar-hover-reveal: the sidebar did not hide")
-    height = FRAME[3]
-    row_y = height - (by + bh / 2)  # window-local, from the top
-    print(f"TRH-BAND {o.arm} open_band_frame={[bx, by, bw, bh]} row_y={row_y}", flush=True)
-    toggle, back, forward = bx + bw / 6, bx + bw / 2, bx + bw * 5 / 6
-    content_y = 320
-    path = [("content", 560, content_y), ("lights_gap", bx - 4, row_y), ("toggle", toggle, row_y),
-            ("back", back, row_y), ("forward", forward, row_y), ("tab_mid", FRAME[2] / 2, row_y),
-            ("tab_right", FRAME[2] - 40, row_y), ("content_below", FRAME[2] - 40, content_y),
-            ("below_back", back, content_y), ("back_from_below", back, row_y), ("toggle_again", toggle, row_y)]
-
-    windows = probe("windows", app.pid).splitlines()
-    import re
-    nums = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", windows[0])] if windows else []
-    wx, wy = (nums[1], nums[2]) if len(nums) >= 3 else (FRAME[0], FRAME[1])
-
-    def screen(x, y):
-        return wx + x, wy + y
-
+    # The main window where it really is (the test frame is a request: a fleet Mac put a 1100x760 ask at 410,93, 1100x720).
+    # The probe lists window number, top-left x, y, width, height; debug.window_list's id is that number.
+    wx = wy = ww = wh = None
+    for line in probe("windows", app.pid).splitlines():
+        fields = line.split()
+        if len(fields) >= 5 and fields[0].isdigit() and int(fields[0]) == int(main.get("id") or -1):
+            wx, wy, ww, wh = (float(v) for v in fields[1:5])
+    if wx is None:
+        raise SystemExit(f"TRH-FAIL {o.arm} main window {main.get('id')} is not in the on-screen window list")
+    # Park the cursor in the content before hiding: the walk ends on the toggle, so the next arm's window opens under
+    # a cursor already in the band, and the sticky reveal (#60461) rightly keeps the band open over the hidden sidebar
+    # (step 3162aad4, 2026-11-29: base passed every stop, head failed here with "the sidebar did not hide").
     # One `cua-driver mcp` session moves the cursor and records (the `cua-driver call` CLI looks for its daemon under
     # the step's HOME and finds none: tab_switch_capture.driver_env).
     try:
@@ -157,11 +163,49 @@ try:
         session.tool("move_cursor", {"scope": "desktop", "delivery_mode": "foreground",
                                      "x": round(tx * scale), "y": round(ty * scale)})
 
+    # Posted moves do not move the real cursor on every fleet Mac (step 94b07382, cmux9s, 2026-11-30: base read
+    # "posted move: cursor at (10.0, 10.0)", and head's park left the cursor on the toggle at window (105, 21)),
+    # so the park falls back to the CuaDriver warp plus the debug hover, as the walk below does.
+    park = (wx + ww / 2, wy + min(320, wh / 2))
+    probe("move", *park)
+    time.sleep(0.3)
+    if not landed(park)[0] and session is not None:
+        try:
+            cua_move(*park)
+        except Exception as error:  # noqa: BLE001 - the hide check below names where the cursor is
+            print(f"TRH-CUA {o.arm} park move_cursor failed ({error})", flush=True)
+        rpc("debug.mouse", {"action": "hover", "x": ww / 2, "y": min(320, wh / 2)})
+        time.sleep(0.3)
+    rpc("action.run", {"action": "toggleSidebar", "origin": "script"})
+    if not wait(lambda: chrome()[0].get("sidebar_hidden") and chrome()[0].get("band_presence", 1) == 0, 10):
+        c = chrome()[0]
+        raise SystemExit(f"titlebar-hover-reveal: the sidebar did not hide (sidebar_hidden={c.get('sidebar_hidden')} "
+                         f"band_presence={c.get('band_presence')} cursor={where()})")
+    row_y = wh - (by + bh / 2)  # window-local, from the top
+    print(f"TRH-BAND {o.arm} open_band_frame={[bx, by, bw, bh]} row_y={row_y} window={[wx, wy, ww, wh]}", flush=True)
+    toggle, back, forward = bx + bw / 6, bx + bw / 2, bx + bw * 5 / 6
+    content_x, content_y = ww / 2, min(320, wh / 2)
+    path = [("content", content_x, content_y), ("lights_gap", bx - 4, row_y), ("toggle", toggle, row_y),
+            ("back", back, row_y), ("forward", forward, row_y), ("tab_mid", ww / 2, row_y),
+            ("tab_right", ww - 40, row_y), ("content_below", ww - 40, content_y),
+            ("below_back", back, content_y), ("back_from_below", back, row_y), ("toggle_again", toggle, row_y)]
+
+    def screen(x, y):
+        return wx + x, wy + y
+
     # Real moves when posting works: the cursor arrives where the event put it. Else the CuaDriver warp, read back.
-    start = screen(560, content_y)
-    probe("move", *start)
+    # Test posting with a point away from where the cursor sits: the park above already put it on `start`, so a posted
+    # move to `start` "landed" without moving anything, the walk took real-events mode, and every later posted path
+    # left the cursor parked (step 93b89aef, 2026-11-30: head missed 10 of 11 stops at (960, 412)).
+    start = screen(content_x, content_y)
+    trial = screen(content_x - 80, content_y + 40)
+    probe("move", *trial)
     time.sleep(0.2)
-    real, at = landed(start)
+    real, at = landed(trial)
+    if real:
+        probe("move", *start)
+        time.sleep(0.2)
+        real, at = landed(start)
     warped = False
     why = f"posted move: cursor at {at}"
     if not real and session is not None:
@@ -189,7 +233,7 @@ try:
             if not real:
                 raise SystemExit(f"TRH-FAIL {o.arm} the CuaDriver session closed ({error})")
     time.sleep(0.5)
-    last = (560, content_y)
+    last = (content_x, content_y)
     rows = []
     misses = []
     for name, x, y in path:
@@ -222,6 +266,10 @@ try:
             print(f"TRH-VIDEO {o.arm} none ({error})", flush=True)
     if misses:
         raise SystemExit(f"TRH-FAIL {o.arm} the cursor missed {len(misses)} stop(s): {' '.join(misses)}")
+    # Every build reveals with the pointer on the toggle (the old one and the new one alike): a walk where it never did
+    # was not over the title bar, so it proves nothing (7b32f9af read flat in both arms and still exited 0).
+    if not any(r["pointer_inside"] for r in rows if r["step"] in ("toggle", "toggle_again")):
+        raise SystemExit(f"TRH-FAIL {o.arm} pointer_inside never went true on the toggle: the walk missed the title bar")
 finally:
     if session is not None:
         session.close()

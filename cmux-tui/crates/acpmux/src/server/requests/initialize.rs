@@ -74,6 +74,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_INFO,
     method::MUX_KEEP,
     method::MUX_KILL,
+    method::MUX_LAST_REPLIES,
     method::MUX_LIFECYCLE,
     method::MUX_MACHINE_INFO,
     method::MUX_MAIL_ACK,
@@ -200,6 +201,7 @@ const FEATURES: &[&str] = &[
     "promptAccepted",
     "promptWithdraw",
     "queueEdit",
+    crate::cli::last_reply::REPLY_SLOT_FEATURE,
     "sessionTransfer",
     "steerInterrupt",
     "surfaces",
@@ -420,6 +422,9 @@ pub(in crate::server) fn note_initialize(conn: &Conn, params: &Value) {
         if link && let Some(bytes) = peer_send_window() {
             conn.out.set_window(bytes);
         }
+        if link && let Some(machine) = crate::caller_stats::peer_machine(params) {
+            let _ = conn.peer_machine.set(machine);
+        }
     }
     // Only over a link that read this machine's peer token over ssh, never a paired device's
     // (`hub/github_owner.rs`). It counts from its `_acpmux/watch`, once the Mac's side of the
@@ -433,6 +438,9 @@ pub(in crate::server) fn note_initialize(conn: &Conn, params: &Value) {
     conn.peer_row_batches.store(batches == Some(true), Ordering::SeqCst);
     // The features it reads (`client_features.rs`); none listed: a client from before the list.
     conn.client_features.note(params);
+    // The revision its events and replies are written at (`abi_compat.rs`): its own, when older.
+    let down = crate::abi_compat::target(crate::abi_hello::read(params).abi);
+    conn.abi_down.store(down.unwrap_or(0), Ordering::SeqCst);
     // Opt-in too (`chunk_deltas.rs`): a client that does not ask hears every chunk's whole event.
     // A peer's link reads text masked (`peer_text.rs`), so it is never sent the compact form.
     let deltas = params.pointer("/_meta/acpmux/chunkDeltas").and_then(Value::as_bool);
