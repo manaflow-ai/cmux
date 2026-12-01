@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 public import Foundation
+internal import CmuxNextHomeModel
 
 /// The idempotency key of one chief tab creation (`origin` + `mutation_id`
 /// of `new-conversation-tab`). A retry after a lost reply reuses the key, so

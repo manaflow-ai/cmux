@@ -249,9 +249,45 @@
           "type": "HomeRules.ChiefTabKeyEvent"
         }
       }
+    },
+    "dock::tree::Workspace": {
+      "swift": "DockWorkspace",
+      "access": "internal"
+    },
+    "dock::tree::Screen": {
+      "swift": "DockWorkspace.DockScreen",
+      "access": "internal",
+      "fields": {
+        "resource_id": {
+          "swift": "resourceID"
+        }
+      }
+    },
+    "dock::tree::Column": {
+      "swift": "DockWorkspace.DockColumn",
+      "access": "internal",
+      "fields": {
+        "pane_ids": {
+          "swift": "paneIDs"
+        }
+      }
+    },
+    "dock::tree::Dock": {
+      "swift": "DockWorkspace.DockEnd",
+      "access": "internal"
+    },
+    "dock::tree::Pane": {
+      "swift": "DockWorkspace.DockPane",
+      "access": "internal",
+      "fields": {
+        "resource_id": {
+          "swift": "resourceID"
+        }
+      }
+    },
+    "dock::tree::Tab": {
+      "swift": "DockWorkspace.DockTab",
+      "access": "internal"
     }
-  },
-  "names": {
-    "Workspace": "DockWorkspace"
   }
 }
