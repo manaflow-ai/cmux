@@ -79,7 +79,7 @@ headers_in=("$crates/cmux-rd-ffi/include/cmux_rd_ffi.h:CCmuxRdFFI"
 # Also available on Linux so the header/export contract needs no macOS build.
 list_exports() {
   for entry in "${headers_in[@]}"; do
-    grep -oE '\b(cmux_|acpmux_client_|acpmux_page_driver_)[a-z0-9_]+\(' "${entry%%:*}" | tr -d '(' | sort -u | sed 's/^/_/'
+    grep -oE '\b(cmux_)[a-z0-9_]+\(' "${entry%%:*}" | tr -d '(' | sort -u | sed 's/^/_/'
   done | sort -u
 }
 if [[ "${1:-}" == --list-exports ]]; then
