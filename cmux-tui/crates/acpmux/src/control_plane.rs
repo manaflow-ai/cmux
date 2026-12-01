@@ -56,8 +56,7 @@ pub fn mark_daemon_process() {
 
 /// Whether the daemon splits its socket off (`ACPMUX_CONTROL_PLANE`, default on).
 pub fn enabled() -> bool {
-    DAEMON_PROCESS.load(Ordering::Relaxed)
-        && env_allows(std::env::var(ENV).ok().as_deref())
+    DAEMON_PROCESS.load(Ordering::Relaxed) && env_allows(std::env::var(ENV).ok().as_deref())
 }
 
 /// `ACPMUX_CONTROL_PLANE`'s value allows the plane: unset or anything but an off word.
