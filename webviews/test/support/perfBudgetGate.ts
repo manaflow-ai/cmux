@@ -90,6 +90,8 @@ function gateScript(): Promise<string> {
     const built = await Bun.build({
       entrypoints: [path.join(import.meta.dir, "perfBudgetGate.entry.ts")],
       target: "browser",
+      // addInitScript runs it as a classic script: iife keeps its names off window (browser-bundle-format-lint).
+      format: "iife",
     });
     if (!built.success) throw new Error(`perfBudgetGate: the page script did not build\n${built.logs.join("\n")}`);
     return `${await built.outputs[0]!.text()}\n//# sourceURL=cmux-perfBudgets-gate.js\n`;
