@@ -376,7 +376,13 @@ export function mergeQueue(
       // field is absent. Preserve that parsed agent message; only an explicit null says that the
       // prompt is the person's own. Without this, a queued agent_message was rendered as a plain
       // user prompt until it left the queue, so its received card (and reply actions) disappeared.
-      const message = listed === null ? (listedProvenance ? listedMessage : undefined) : (kept ?? listedMessage);
+      const readMessage = listed === null ? (listedProvenance ? listedMessage : undefined) : (kept ?? listedMessage);
+      // acpmux's own prompt (a surge digest, a resume) is read from its provenance as a "from acpmux"
+      // message; it is a system row (`system`, below), not an agent's message card.
+      const message =
+        readMessage === listedMessage && !edited?.has(id) && systemKindOf({ _meta: { provenance: listedProvenance } })
+          ? undefined
+          : readMessage;
       // acpmux's inbox notice: the threads acpmux lists (`inboxNotice`, its provenance), else those its
       // `queued` record named while the text is the same. An edit makes it the person's (hub/queue.rs
       // drops the provenance), so it keeps none. A notice whose record the pane never read (a chat
