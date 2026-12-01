@@ -133,6 +133,20 @@ async function open() {
   await settle();
 }
 
+/// Moves the pointer onto `element` and waits out the tooltip's open delay on the real clock.
+async function hover(element: HTMLElement) {
+  const view = dom!.window;
+  await act(async () => {
+    for (const type of ["pointerover", "pointerenter", "pointermove"])
+      element.dispatchEvent(new view.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    for (const type of ["mouseover", "mouseenter", "mousemove"])
+      element.dispatchEvent(new view.MouseEvent(type, { bubbles: true }));
+    const deadline = Date.now() + 5000;
+    while (!document.querySelector('[role="tooltip"]') && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 const CSS = readFileSync(new URL("./machineChip.css", import.meta.url), "utf8");
 /// The declarations of the first rule whose selector list names `selector` alone.
 function rule(selector: string): string {
@@ -154,7 +168,10 @@ test("a failed move's reason is one cut line with the whole reason on hover, and
   await open();
   const line = document.querySelector<HTMLElement>(".acpmux-machine-menu-failed")!;
   expect(line.textContent).toBe(`Last attempt failed: ${LONG_REASON}`);
-  expect(line.getAttribute("title")).toBe(`Last attempt failed: ${LONG_REASON}`);
+  // The whole reason on hover: the kit's tooltip (no native title), opened by the pointer.
+  expect(line.hasAttribute("title")).toBe(false);
+  await hover(line);
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`Last attempt failed: ${LONG_REASON}`);
   // One line: the stylesheet cuts it with an ellipsis instead of wrapping the menu taller.
   const css = rule(".acpmux-machine-menu-failed");
   expect(css).toContain("white-space: nowrap");

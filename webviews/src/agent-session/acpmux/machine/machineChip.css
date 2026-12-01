@@ -10,6 +10,13 @@
   display: inline-flex;
   max-width: 33%;
 }
+.acpmux-machine-chip,
+.acpmux-machine-menu-head {
+  /* The state dot's size, as the machine card's (machineCard.css), and how far it hangs off the icon. */
+  --acpmux-machine-chip-dot: 6px;
+  --acpmux-machine-chip-dot-out-x: -2px;
+  --acpmux-machine-chip-dot-out-y: -1px;
+}
 .acpmux-machine-chip {
   display: inline-flex;
   align-items: center;
@@ -39,8 +46,8 @@
 }
 .acpmux-machine-chip-icon > .acpmux-machine-chip-dot {
   position: absolute;
-  right: -2px;
-  bottom: -1px;
+  inset-inline-end: var(--acpmux-machine-chip-dot-out-x);
+  bottom: var(--acpmux-machine-chip-dot-out-y);
   box-shadow: 0 0 0 1.5px var(--agent-bg, transparent);
 }
 .acpmux-machine-chip-name {
@@ -56,13 +63,13 @@
 }
 .acpmux-machine-chip-state::before {
   content: "·";
-  margin-right: var(--ds-space-1);
+  margin-inline-end: var(--ds-space-1);
 }
 .acpmux-machine-chip-dot {
   display: inline-block;
   flex: none;
-  width: 6px;
-  height: 6px;
+  width: var(--acpmux-machine-chip-dot);
+  height: var(--acpmux-machine-chip-dot);
   border-radius: 50%;
   background: var(--agent-muted);
 }
@@ -71,13 +78,13 @@
 }
 .acpmux-machine-chip-dot[data-dot="busy"] {
   background: var(--agent-warning, currentColor);
-  animation: acpmux-machine-chip-pulse 1.4s ease-in-out infinite;
+  animation: acpmux-machine-chip-pulse calc(var(--cmux-motion-large) * 6) var(--cmux-ease-out) infinite alternate;
 }
 .acpmux-machine-chip-dot[data-dot="error"] {
   background: var(--agent-danger, currentColor);
 }
 @keyframes acpmux-machine-chip-pulse {
-  50% {
+  to {
     opacity: 0.35;
   }
 }

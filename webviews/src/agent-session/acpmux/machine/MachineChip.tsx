@@ -17,6 +17,7 @@
 // chat (Leo, 2026-12-01: "this is not an experiment. dont do off by default").
 import { memo, useMemo } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
+import { Tooltip } from "../../../ui/Tooltip";
 import { ChevronIcon } from "../ComposerPickers";
 import { EnvironmentIcon } from "../EnvironmentPicker";
 import type { OffloadKind, OffloadReasons } from "../environments";
@@ -183,9 +184,12 @@ export function MachineChipView({
         )}
         {stopped && (
           <>
-            <p className="acpmux-machine-menu-failed" title={failedLine}>
-              {failedLine}
-            </p>
+            {/* One line, cut with an ellipsis (machineChip.css); the whole reason is its tooltip and, for
+                VoiceOver, its text. Shown only while the tab's last move is the failed one, so the next
+                move that goes through clears it. */}
+            <Tooltip label={failedLine} side="top">
+              <p className="acpmux-machine-menu-failed">{failedLine}</p>
+            </Tooltip>
             {move.canRetry && (
               <MenuItem data-value="machine-retry-move" onSelect={actions.retry}>
                 {t("place.move.retry")}
@@ -200,7 +204,7 @@ export function MachineChipView({
 
 /// The calls the chip's rows make, bound to the chat. The moves are the composer's own (`onOffload`,
 /// `onMoveTo`); a refused Cancel or Retry says its plain error in `say`.
-export function machineChipActions(
+function machineChipActions(
   session: string,
   move: (kind: OffloadKind) => void,
   moveTo: (id: string) => void,
