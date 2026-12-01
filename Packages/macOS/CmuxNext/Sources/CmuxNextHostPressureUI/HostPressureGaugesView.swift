@@ -4,7 +4,7 @@ public import CmuxNextHostPressure
 public import CmuxNextHostPressureTunables
 
 /// The host's pressure gauges (RFD 0182 B10), one component for every pressure the verdict carries:
-/// CPU, memory, and tokens, cache and Mac slots where acpmux has a reading. Rust computes each gauge
+/// CPU, memory, and tokens, cache and Mac slots where the host has a reading. Rust computes each gauge
 /// (cmux-host-budget `gauges.rs`: percent, level and its numbers); this only draws them, in one of
 /// three design versions (`hostPressure.gauges`, off by default).
 public final class HostPressureGaugesView: NSStackView {
