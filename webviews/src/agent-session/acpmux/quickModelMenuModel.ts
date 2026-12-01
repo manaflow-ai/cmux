@@ -328,11 +328,8 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   // catalog models are still listed), a working Antigravity route takes precedence unless the
   // current chat is already running on Gemini CLI.
   const hasWorkingAntigravity =
-    tab.key === GEMINI_TAB &&
-    tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
-  const preferredRoutes = hasWorkingAntigravity
-    ? tab.routes.filter((route) => route.id !== "gemini")
-    : tab.routes;
+    tab.key === GEMINI_TAB && tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
+  const preferredRoutes = hasWorkingAntigravity ? tab.routes.filter((route) => route.id !== "gemini") : tab.routes;
   // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
   // Claude Code route the person ran before, not the tab's first), while that route still lists models.
   const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
@@ -350,7 +347,8 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
 
 /// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled,
 /// unavailable, and signed-out sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity
-/// is available in the same tab.
+/// is available in the same tab. A named launch entry whose probe failed stays: it keeps its
+/// one-click launch (review of #27692), only its stale rows are hidden.
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
   const hasWorkingAntigravity =
@@ -363,7 +361,7 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
       route.id !== ownerId &&
       !route.notInstalled &&
       !route.setUp &&
-      !route.unavailable &&
+      (!route.unavailable || route.launch) &&
       !route.logIn &&
       !(hasWorkingAntigravity && route.id === "gemini"),
   );

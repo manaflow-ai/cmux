@@ -130,15 +130,19 @@ await requireBrowserLane("composer-inline-caret-height.browser.test.ts", async (
               await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
                 timeout: 90_000,
               });
-              const proof = await page.locator(".acpmux-md").getAttribute("data-image-height-proof");
+              // The stage measures the first editor (ctx.find); a New Tab stage also draws the chat's
+              // own "Prompt" editor behind it, so read the one the stage proved.
+              const editor = page.locator(".acpmux-md").first();
+              const proof = await editor.getAttribute("data-image-height-proof");
               if (!proof)
                 throw new Error(
                   `${variant}: ${JSON.stringify(await page.evaluate(() => window.cmuxGalleryPlayReport))}`,
                 );
-              if (scene !== "empty") expect(await page.locator(".acpmux-md").textContent()).toContain("Compare");
+              if (scene !== "empty") expect(await editor.textContent()).toContain("Compare");
               report.push(`${engine} ${look} ${surface} ${scene}: ${proof}`);
               const before = await page
                 .locator(".acpmux-composer-box, .nt-composer")
+                .first()
                 .evaluate((box) => box.getBoundingClientRect().height);
               if (process.env.CMUX_HOVER_CAPTURE_DIR)
                 await page.screenshot({
@@ -147,7 +151,7 @@ await requireBrowserLane("composer-inline-caret-height.browser.test.ts", async (
                     `compact-${engine}-${look}-${surface}-${scene}.png`,
                   ),
                 });
-              await page.locator(".acpmux-md").focus();
+              await editor.focus();
               for (let line = 0; line < 3; line++) {
                 await page.keyboard.press("Shift+Enter");
                 await page.keyboard.type("Another line");
