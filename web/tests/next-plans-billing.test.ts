@@ -53,7 +53,7 @@ describe("cmux NEXT subscription plans", () => {
       priceUsdPerMonth: 20,
       includedMachineMinutes: 90_000,
       includedUsageUsd: 154.5,
-      maxRunningMachines: 16,
+      maxRunningMachines: 8,
       maxKeptMachines: 32,
       maxSnapshots: 32,
       largestMachine: { vcpus: 4, memoryGib: 16 },
