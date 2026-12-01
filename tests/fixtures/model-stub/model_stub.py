@@ -37,7 +37,10 @@ Text and commands are templates: {{nonce}} is --nonce, {{result.N}} is the text 
 result (from 0, trimmed), and {{result.N~REGEX}} is the first group of REGEX (case-insensitive, dot matches
 newline) in that text, or "" when it does not match (a REGEX cannot end in "}"). {{prompt}} and {{prompt~REGEX}}
 are the same for the text of the conversation's last user message (not its tool results), so a test can ask for an
-exact reply ("Reply with exactly PONG-7") and get it back: {{prompt~exactly (PONG-\\S+)}}. In a tool step's input every
+exact reply ("Reply with exactly PONG-7") and get it back: {{prompt~exactly (PONG-\\S+)}}. {{context}} and
+{{context~REGEX}} read the whole request's instructions: its system prompt and every user message's text, in order
+(Claude Code carries a user CLAUDE.md in one of those), so a stub turn can answer from what the agent was told
+without a real model. In a tool step's input every
 string is filled in on its own. Without --script the stub replies "Stub reply {{nonce}}.". A request that offers no
 tools (Claude Code's title and topic side requests) always gets a short text reply and is logged with "side": true,
 so it never takes a script step.
@@ -74,21 +77,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 # Bump on any change a script or a test could notice (wire shapes, template grammar, log fields).
-STUB_VERSION = 6  # 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults; 6: a tool step's "name_match"
+STUB_VERSION = 7  # 7: {{context}} templates; 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults; 6: a tool step's "name_match"
 
 DEFAULT_SCRIPT: dict[str, Any] = {"version": 1, "steps": [{"text": "Stub reply {{nonce}}."}]}
 # Codex's exec_command result starts with a header (Chunk ID, Wall time, exit code, token count) before "Output:";
 # {{result.N}} is the command's own output, as it is for Claude Code's Bash.
 _CODEX_EXEC_HEADER = re.compile(r"\A(?:(?:Chunk ID|Wall time|Process exited|Process running|Original token count)[^\n]*\n)+Output:\n")
-_TEMPLATE = re.compile(r"\{\{\s*(nonce|(?:prompt|result\.(\d+))(?:~(.*?))?)\s*\}\}", re.S)
+_TEMPLATE = re.compile(r"\{\{\s*(nonce|(?:prompt|context|result\.(\d+))(?:~(.*?))?)\s*\}\}", re.S)
 
 
 class Results(list):
     """A conversation's tool result texts, in order, with the text of its last user message as .prompt."""
 
-    def __init__(self, items: list[str] = (), prompt: str = "", prompts: list[tuple[str, int]] | None = None) -> None:
+    def __init__(self, items: list[str] = (), prompt: str = "", prompts: list[tuple[str, int]] | None = None, context: str = "") -> None:
         super().__init__(items)
         self.prompt = prompt
+        # The request's system prompt and every user message's text, in order: what {{context}} reads.
+        self.context = context
         # Every user message's text, in order, with how many tool results came before it.
         self.prompts = prompts if prompts is not None else []
 
@@ -180,7 +185,9 @@ def render(template: str, nonce: str, results: list[str]) -> str:
     def sub(m: re.Match[str]) -> str:
         if m.group(1) == "nonce":
             return nonce
-        if m.group(2) is None:
+        if m.group(1).startswith("context"):
+            text = getattr(results, "context", "").strip()
+        elif m.group(2) is None:
             text = getattr(results, "prompt", "").strip()
         else:
             n = int(m.group(2))
@@ -217,6 +224,9 @@ def _text_of(content: Any) -> str:
 
 def anthropic_results(body: dict[str, Any]) -> Results:
     out, prompt, prompts = [], "", []
+    system = body.get("system")
+    context = [system if isinstance(system, str) else "\n".join(
+        c.get("text", "") for c in system or [] if isinstance(c, dict) and c.get("type") == "text")]
     for m in body.get("messages") or []:
         if not isinstance(m, dict):
             continue
@@ -229,16 +239,18 @@ def anthropic_results(body: dict[str, Any]) -> Results:
             if text.strip():
                 prompt = text
                 prompts.append((text, len(out)))
-    return Results(out, prompt, prompts)
+                context.append(text)
+    return Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()))
 
 
 def openai_results(body: dict[str, Any]) -> Results:
     items = body.get("input")
+    instructions = body.get("instructions") if isinstance(body.get("instructions"), str) else ""
     if isinstance(items, str):
-        return Results([], items)
+        return Results([], items, None, "\n".join(c for c in (instructions, items) if c.strip()))
     if not isinstance(items, list):
-        return Results()
-    out, prompt, prompts = [], "", []
+        return Results([], "", None, instructions)
+    out, prompt, prompts, context = [], "", [], [instructions]
     for it in items:
         if isinstance(it, dict) and it.get("role") == "user":
             content = it.get("content")
@@ -247,6 +259,7 @@ def openai_results(body: dict[str, Any]) -> Results:
             if text.strip():
                 prompt = text
                 prompts.append((text, len(out)))
+                context.append(text)
         if isinstance(it, dict) and it.get("type") in ("function_call_output", "local_shell_call_output", "custom_tool_call_output"):
             raw = it.get("output")
             # Codex sends some outputs as a JSON string {"output": "...", "metadata": {...}}.
@@ -259,7 +272,7 @@ def openai_results(body: dict[str, Any]) -> Results:
                 if isinstance(parsed, dict) and isinstance(parsed.get("output"), str):
                     raw = parsed["output"]
             out.append(_CODEX_EXEC_HEADER.sub("", _text_of(raw), count=1))
-    return Results(out, prompt, prompts)
+    return Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()))
 
 
 def tool_names(body: dict[str, Any]) -> list[str]:
@@ -346,7 +359,7 @@ class Stub:
         if best is not None:
             _, turn, text, before = best
             steps = self.script["turns"][turn]["steps"]
-            results = Results(list(results[before:]), text, [])
+            results = Results(list(results[before:]), text, [], results.context)
         i = min(len(results), len(steps) - 1)
         return i, steps[i], results, turn
 
