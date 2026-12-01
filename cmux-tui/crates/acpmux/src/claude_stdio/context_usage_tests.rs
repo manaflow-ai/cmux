@@ -129,7 +129,7 @@ fn context_breakdown_preserves_every_reported_row_and_inventory_total() {
         "cwd":"/repo","status":"idle","createdAt":0,"updatedAt":0
     }))
     .unwrap();
-    meta.context_breakdown = Some(reported);
+    meta.context_breakdown = Some(reported.into());
     let inventory = crate::context_inventory::inventory(&meta, &crate::config::Config::default());
     assert_eq!(inventory.parts.len(), ROWS * 4);
     assert_eq!(inventory.total_tokens, 12345, "detail rows overlap category rows");
