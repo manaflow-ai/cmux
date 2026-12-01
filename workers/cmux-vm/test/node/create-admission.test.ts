@@ -308,6 +308,29 @@ describe("background creates (spares) behind people's creates", () => {
     expect(create).toMatchObject({ admitted: true });
   });
 
+  it("RFD 0250 (cmux-platform#2855): under a full queue of creates, an interactive start takes the reserved slot at once", async () => {
+    const lane: CreateAdmissionSettings = { ...SETTINGS, startSlots: 1 };
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, lane);
+    const queued: Array<CreateAdmission | null> = [];
+    for (let n = 0; n < 10; n++) {
+      queued.push(null);
+      void queue.admit(`create_${n}`, lane).then((answer) => { queued[n] = answer; });
+    }
+    await settle();
+    expect(queued.some((answer) => answer?.admitted === true)).toBe(false);
+    expect(await queue.admit("person_start", lane, false, undefined, true)).toMatchObject({ admitted: true, waitedMs: 0 });
+    // The start's slot is its own: no queued create (waiting or refused by the queue's bound) got a create slot.
+    await settle();
+    expect(queued.some((answer) => answer?.admitted === true)).toBe(false);
+    await queue.release("person_start");
+    await settle();
+    expect(queued.some((answer) => answer?.admitted === true)).toBe(false);
+    await queue.release("a");
+    await settle();
+    expect(queued.filter((answer) => answer?.admitted === true)).toHaveLength(1);
+  });
+
   it("parses PROVIDER_START_SLOTS: unset, 0 or a typo is off", () => {
     expect(parseCreateAdmission(undefined, undefined)?.startSlots).toBeUndefined();
     expect(parseCreateAdmission(undefined, undefined, "0")?.startSlots).toBeUndefined();
