@@ -177,6 +177,28 @@ export function verbNotOnImage(verb: string, out: string, outcomes: readonly str
   return usage.test(out) || /unknown (command|subcommand)|unrecognized subcommand|unknown or incomplete machine action/i.test(out);
 }
 
+/**
+ * A journey-only exec that came back with nothing (no stdout, a non-zero exit) is asked once more, and what it said
+ * on stderr goes with the answer. With --cmux every exec is `cmux machine access exec`, whose own failure (a dial or
+ * relay hiccup) exits non-zero with its words on stderr only: production runs 46585654187 ("break glass: keep warm
+ * ... outcomes none: ", 774 ms) and 46535934598 ("GitHub on the machine (stub) ... exit 1 ", 1289 ms) failed on
+ * such an empty answer while the same steps passed on the runs before and after, and the step said nothing of why.
+ * A guest command that ran prints something (each of these programs does), so an empty failure is the exec's.
+ */
+export async function execNonEmpty(exec: Exec, command: string, timeoutMs?: number, pause: (ms: number) => Promise<unknown> = sleep): Promise<ExecResult & { retried?: string }> {
+  const first = await exec(command, timeoutMs);
+  if (first.stdout.trim() || first.code === 0) return first;
+  await pause(2_000);
+  const again = await exec(command, timeoutMs);
+  return { ...again, retried: `first try exit ${first.code}, nothing on stdout${first.stderr.trim() ? `: ${first.stderr.trim().slice(-200)}` : ""}` };
+}
+
+/** What a journey-only step's failure says of an exec answer: stdout, else the exit and stderr, and a retry's cause. */
+export function execAnswerDetail(r: ExecResult & { retried?: string }, max = 400): string {
+  const said = r.stdout.trim() || `exit ${r.code}, nothing on stdout${r.stderr.trim() ? `; stderr: ${r.stderr.trim().slice(-200)}` : ""}`;
+  return `${said.slice(0, max)}${r.retried ? ` (asked twice; ${r.retried})` : ""}`;
+}
+
 /** Null when the size cloud.machine.get recorded is CHAT_START_SIZE on every axis; else what it read. */
 export function defaultSizeProblem(size: { cpu?: unknown; memory_mb?: unknown; disk_mb?: unknown } | null | undefined): string | null {
   const read = `${size?.cpu ?? "?"}/${size?.memory_mb ?? "?"}/${size?.disk_mb ?? "?"}`;
@@ -4077,14 +4099,18 @@ async function cleanupWakeMode(file: string, backend: Backend, email: string | u
  * by exact name, never another run's), each logged first. For a workflow's always() step: the run's own cleanup is
  * the first line, this the second when the run was cut off.
  */
-async function cleanupTagMode(tag: string, backend: Backend, email: string | undefined, password: string | undefined, team: string | undefined, kept = false): Promise<number> {
+async function cleanupTagMode(tag: string, backend: Backend, email: string | undefined, password: string | undefined, team: string | undefined, kept = false, signIn = "password"): Promise<number> {
   if (!/^jr-[0-9a-z]{1,16}$/.test(tag)) throw new Error(`--cleanup-tag ${JSON.stringify(tag.slice(0, 40))}: not a journey tag (jr-<base36>)`);
-  if (!email || !password) throw new Error("no agent test account: set CMUX_DOGFOOD_STACK_EMAIL and CMUX_DOGFOOD_STACK_PASSWORD, or --credentials FILE");
-  const secrets = [password];
-  const s = await passwordSignIn(STACK[backend.stack], email, password);
-  secrets.push(s.access, s.refresh);
+  const secrets: string[] = password ? [password] : [];
   const api = new Api(backend.api, team);
-  api.bearer = s.access;
+  // --sign-in oidc: the production journey's job signs in with its OIDC token and holds no password.
+  if (signIn === "oidc") api.bearer = (await oidcSignIn(backend.api, process.env, secrets)).token;
+  else {
+    if (!email || !password) throw new Error("no agent test account: set CMUX_DOGFOOD_STACK_EMAIL and CMUX_DOGFOOD_STACK_PASSWORD, or --credentials FILE");
+    const s = await passwordSignIn(STACK[backend.stack], email, password);
+    secrets.push(s.access, s.refresh);
+    api.bearer = s.access;
+  }
   const rows = await listAllMachines((params) => api.read("cloud.machine.list", params));
   const mine = ownNamedMachines(rows, tag, { kept });
   let failed = 0;
@@ -5735,7 +5761,66 @@ export function ownNamedMachines(rows: any[], tag: string, opts: { kept?: boolea
   const names = new Set(([false, true, "day"] as JourneyLength[]).flatMap((long) => [autoMachineName(tag, long), `${autoMachineName(tag, long)} gateway`, `${autoMachineName(tag, long)} cold`]));
   if (opts.kept) names.add(`cloud journey ${tag}`).add(`cloud journey ${tag} gateway`);
   const exclude = new Set([...(opts.exclude ?? [])].filter((id): id is string => typeof id === "string" && id !== ""));
-  return rows.filter((r) => names.has(r?.name) && r.status !== "deleted" && r.status !== "deleting" && !exclude.has(String(r.id ?? r.machine_id ?? "")));
+  // A CI run's names also carry its run (journeyRunSuffix): the same names with ` gh<run>-<attempt>` after the length.
+  const own = (name: unknown) => typeof name === "string" && (names.has(name) || names.has(name.replace(RUN_SUFFIX_IN_NAME, "")));
+  return rows.filter((r) => own(r?.name) && r.status !== "deleted" && r.status !== "deleting" && !exclude.has(String(r.id ?? r.machine_id ?? "")));
+}
+
+/**
+ * The GitHub run a CI journey's machines name (` gh<run id>-<attempt>`, after the length, before ` gateway`/` cold`),
+ * or "" outside Actions. The production journey team (20 machines, paused ones counted) sat full at 20 of 20 on
+ * 2026-11-30 while its time-based sweep (SHORT_JOURNEY_MS) still waited on each leftover, and 3 of a day's 33 red
+ * runs failed on it: a machine named by its run is a leftover as soon as that run has finished
+ * (finishedRunMachines), whatever its age, and the workflow's always() step deletes a run's own by tag.
+ */
+export function journeyRunSuffix(env: Record<string, string | undefined> = process.env): string {
+  const run = env.GITHUB_RUN_ID ?? "";
+  const attempt = env.GITHUB_RUN_ATTEMPT || "1";
+  return env.GITHUB_ACTIONS === "true" && /^\d{1,20}$/.test(run) && /^\d{1,4}$/.test(attempt) ? ` gh${run}-${attempt}` : "";
+}
+const RUN_SUFFIX_IN_NAME = / gh\d{1,20}-\d{1,4}(?= |$)/;
+const RUN_NAMED = /^cloud journey auto jr-[0-9a-z]+(?: long| day)? gh(\d{1,20})-(\d{1,4})(?: \S.*)?$/;
+
+/**
+ * The machines on ROWS whose name says a finished GitHub run made them: an earlier attempt of this run, or another
+ * run `runDone` reads as completed. A run it cannot read (null) and one still going keep theirs; deleted and deleting
+ * rows are left out. Only names a deleting journey run gives (RUN_NAMED) are ever picked.
+ */
+export async function finishedRunMachines(rows: any[], self: { run: string; attempt: number } | null, runDone: (run: string) => Promise<boolean | null>): Promise<StaleMachine[]> {
+  const verdicts = new Map<string, Promise<boolean | null>>();
+  const out: StaleMachine[] = [];
+  for (const r of rows) {
+    if (!r || r.status === "deleted" || r.status === "deleting") continue;
+    const m = RUN_NAMED.exec(typeof r.name === "string" ? r.name : "");
+    if (!m) continue;
+    const [run, attempt] = [m[1], Number(m[2])];
+    let done: boolean | null;
+    if (self && run === self.run) done = attempt < self.attempt;
+    else {
+      if (!verdicts.has(run)) verdicts.set(run, runDone(run).catch(() => null));
+      done = await verdicts.get(run)!;
+    }
+    if (done !== true) continue;
+    const id = String(r.id ?? r.machine_id ?? "");
+    if (id) out.push({ id, name: r.name, status: String(r.status ?? "?"), created: typeof r.created_at === "number" ? new Date(r.created_at).toISOString() : "?" });
+  }
+  return out;
+}
+
+/** Whether a GitHub Actions run of this repository has finished (GET /repos/R/actions/runs/ID), or null unread. */
+export async function githubRunDone(run: string, env: Record<string, string | undefined> = process.env, fetchFn: typeof fetch = fetch): Promise<boolean | null> {
+  const token = env.GH_TOKEN || env.GITHUB_TOKEN;
+  const repo = env.GITHUB_REPOSITORY;
+  if (!token || !repo || !/^\d{1,20}$/.test(run)) return null;
+  const r = await fetchFn(`${env.GITHUB_API_URL || "https://api.github.com"}/repos/${repo}/actions/runs/${run}`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  // 404 is unread, not finished: another repository's journey (cmux-platform's journey-live runs this script) names
+  // its own runs, which this repository does not have.
+  if (!r.ok) return null;
+  const body = (await r.json()) as { status?: unknown };
+  return body.status === "completed" ? true : typeof body.status === "string" ? false : null;
 }
 /**
  * How old a short run's own machine (`cloud journey auto jr-<tag>`, no ` long`) is when the sweep takes it, in any state
@@ -6438,29 +6523,13 @@ export async function freshAccountSignUp(stackName: StackName, identity = freshA
  * 56 to 70 min after its sign-in); the resume matrix signs in again past this age, before a sample starts. */
 export const RESIGN_AFTER_MS = 30 * 60_000;
 
-/**
- * How long a sign-in Stack answered 429 waits before the next attempt (`attempt` counts from 1): its Retry-After when it
- * sends seconds, else 2 s, 4 s, 8 s, ..., at most 30 s. The agent test account is signed in by many CI jobs at once, and
- * the Forum two-owner run's cleanup got four 429s in a row (job 142442882203, 2026-12-01), so its machines leaked.
- */
-export function signInRetryDelayMs(attempt: number, retryAfter: string | null | undefined): number {
-  const seconds = Number(retryAfter);
-  if (retryAfter && Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds, 30) * 1000;
-  return Math.min(2 ** attempt, 30) * 1000;
-}
-
-/** The Stack password sign-in the journey uses: the agent test account's access token. A 429 waits and asks again. */
-export async function passwordSignIn(stack: (typeof STACK)[StackName], email: string, password: string, attempts = 5): Promise<{ access: string; refresh: string }> {
-  let r: Answer;
-  for (let attempt = 1; ; attempt++) {
-    r = await http("POST", `${STACK_API}/api/v1/auth/password/sign-in`, { email, password }, {
-      "x-stack-access-type": "client",
-      "x-stack-project-id": stack.project,
-      ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
-    });
-    if (r.status !== 429 || attempt >= attempts) break;
-    await new Promise((resolve) => setTimeout(resolve, signInRetryDelayMs(attempt, r.headers?.get("retry-after"))));
-  }
+/** The Stack password sign-in the journey uses: the agent test account's access token. */
+export async function passwordSignIn(stack: (typeof STACK)[StackName], email: string, password: string): Promise<{ access: string; refresh: string }> {
+  const r = await http("POST", `${STACK_API}/api/v1/auth/password/sign-in`, { email, password }, {
+    "x-stack-access-type": "client",
+    "x-stack-project-id": stack.project,
+    ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
+  });
   if (r.status !== 200 || typeof r.body.access_token !== "string") {
     const code = String(r.body.code ?? "");
     // A pair from another Stack project (the repository's dev pair against prod) fails this way (cmux#35703).
@@ -6788,7 +6857,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const cleanupWakeRecord = argValue("--cleanup-wake-record", argv);
   if (cleanupWakeRecord !== undefined) return cleanupWakeMode(cleanupWakeRecord, backend, email, password, team);
   const cleanupTag = argValue("--cleanup-tag", argv);
-  if (cleanupTag !== undefined) return cleanupTagMode(cleanupTag, backend, email, password, team, argv.includes("--kept"));
+  if (cleanupTag !== undefined) return cleanupTagMode(cleanupTag, backend, email, password, team, argv.includes("--kept"), signIn);
   const agent = argValue("--agent", argv) ?? "claude";
   const prompt = argValue("--prompt", argv) ?? "Reply with one short sentence that names the planet you are on.";
   const chatBudget = Number(argValue("--chat-timeout", argv) ?? 300) * 1000;
@@ -6944,7 +7013,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // the sweep existed, and the sweep never matches it, so a kept machine is never deleted.
   // A pause past LONG_PAUSE_MAX_S (the 24 h cell) is a day run: its machine and install outlive LONG_JOURNEY_MS's sweep.
   const runLength = journeyLength(resumePauses, wakeEchoN);
-  const machineName = keep ? `cloud journey ${tag}` : autoMachineName(tag, runLength);
+  const machineName = keep ? `cloud journey ${tag}` : `${autoMachineName(tag, runLength)}${journeyRunSuffix()}`;
   // A CI run's own machines carry a ttl, so the platform deletes one this run leaves behind (journeyMachineTtl).
   const machineTtl = journeyMachineTtl(runLength);
   const J = new Journey(backend, outDir, { tag, team: team ?? "(personal)", agent, exec: cmux ? `cmux CLI ${cmux}` : "client session", model: modelStub ? (stubReplay ? `stub (on the machine), replaying ${stubReplay.ttft_ms} ms to first token` : "stub (on the machine)") : "real" }, preclaim);
@@ -7433,6 +7502,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const rows = await listAllMachines((params) => api.read("cloud.machine.list", params), 20, { partial: true });
         sweptRows = rows;
         const stale = staleJourneyMachines(rows, Date.now());
+        // And every machine a finished CI run named (journeyRunSuffix), whatever its age: the team never waits a
+        // SHORT_JOURNEY_MS bound out at its cap. An unread run keeps its machines; the time rule above still applies.
+        const suffix = /^ gh(\d+)-(\d+)$/.exec(journeyRunSuffix());
+        const self = suffix ? { run: suffix[1], attempt: Number(suffix[2]) } : null;
+        const finished = await finishedRunMachines(rows, self, (run) => githubRunDone(run)).catch(() => [] as StaleMachine[]);
+        for (const m of finished) if (!stale.some((s) => s.id === m.id)) stale.push(m);
         const failed: string[] = [];
         for (const m of stale) {
           // Each row is logged before its delete, so a wrong pick can be traced to the machine it took.
@@ -8167,7 +8242,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // ask says gpu is not offered (never a silent refusal). An image whose cmux has no `machine request` skips.
       const askAt = Date.now();
       try {
-        const r = await exec(
+        const r = await execNonEmpty(
+          exec,
           // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH ("cmux: command not found", run 46290987152).
           `${GUEST}"$c" machine request --vcpu 1 --for "cloud journey" --json 2>&1; echo; "$c" machine request --vcpu 1 --kind gpu --for "cloud journey" --json 2>&1`,
         );
@@ -8178,7 +8254,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         else if (outcomes[0] === "fits" && outcomes[1] === "unavailable")
           J.record({ step: MACHINE_REQUEST_STEP, status: "pass", ms: Date.now() - askAt, detail: `fits, gpu unavailable` });
         else
-          J.record({ step: MACHINE_REQUEST_STEP, status: "fail", ms: Date.now() - askAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${out.slice(0, 400)}` });
+          J.record({ step: MACHINE_REQUEST_STEP, status: "fail", ms: Date.now() - askAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${execAnswerDetail(r)}` });
       } catch (e) {
         J.record({ step: MACHINE_REQUEST_STEP, status: "skip", ms: Date.now() - askAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
       }
@@ -8189,7 +8265,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // An image whose cmux has no `machine keep-warm` skips.
       const warmAt = Date.now();
       try {
-        const r = await exec(
+        const r = await execNonEmpty(
+          exec,
           // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH (run 46290987152).
           `${GUEST}"$c" machine keep-warm --hours 1 --for "cloud journey" --json 2>&1; echo; "$c" machine keep-warm --hours 0 --for "cloud journey" --json 2>&1`,
         );
@@ -8200,7 +8277,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         else if (outcomes[0] === "kept" && outcomes[1] === "ended")
           J.record({ step: KEEP_WARM_STEP, status: "pass", ms: Date.now() - warmAt, detail: `kept 1 h, then ended: ${out.replace(/\s+/g, " ").slice(0, 300)}` });
         else
-          J.record({ step: KEEP_WARM_STEP, status: "fail", ms: Date.now() - warmAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${out.slice(0, 400)}` });
+          J.record({ step: KEEP_WARM_STEP, status: "fail", ms: Date.now() - warmAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${execAnswerDetail(r)}` });
       } catch (e) {
         J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
       }
@@ -8247,8 +8324,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           J.skip("GitHub on the machine (stub)", has ? "this image's acpmux has no github-mcp yet (it predates the change)" : `fs/write: HTTP ${wrote.status}`);
         } else {
           await J.step("GitHub on the machine (stub)", async () => {
-            const r = await exec(`${GUEST}sh ${shq(file)} --stub 2>&1`, 180_000);
-            if (r.code !== 0) throw new Error(`exit ${r.code} ${r.stdout.slice(-400)}`);
+            const r = await execNonEmpty(exec, `${GUEST}sh ${shq(file)} --stub 2>&1`, 180_000);
+            if (r.code !== 0) throw new Error(`exit ${r.code} ${execAnswerDetail({ ...r, stdout: r.stdout.slice(-400) })}`);
             return { value: null, detail: e2eLines(r.stdout) };
             // Its FAIL stays on the record, as the live cell's does, but no longer ends the machine's later steps
             // (connect, the carrier dial, the cmux-autocloud chat).
