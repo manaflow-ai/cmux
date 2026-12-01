@@ -122,20 +122,21 @@ fn processes_give_cpu_over_the_window_and_share_a_page_process() {
 }
 
 #[test]
-fn related_processes_report_wakeups_and_disk_writes_per_second() {
-    // The perf helper on Leo's laptop (2026-11-30): the app at 190% CPU, acpmux at 150%, fseventsd at 105%.
-    // Each is a row, with its wakeups (timers, polling, watchers) and disk writes (store writes, logs) per second.
+fn child_processes_report_wakeups_and_disk_writes_per_second() {
+    // The perf helper on Leo's laptop (2026-11-30): the app at 190% CPU and acpmux at 150%. Each process under
+    // the app or a daemon is a row, with its wakeups (timers, polling, watchers) and disk writes (store writes,
+    // logs) per second.
     let mut measured = Measured {
         wall_ns: 2_000_000_000,
-        handover: Ok(json!({"app_pid": 1, "daemon_pids": []})),
-        related: vec![(7, "child"), (8, "related"), (9, "related")],
+        handover: Ok(json!({"app_pid": 1, "daemon_pids": [2]})),
+        related: vec![(7, "child"), (8, "child")],
         ..Measured::default()
     };
     for (pid, name, cpu1, wake1, disk1) in [
         (1, "cmux NEXT", 3_800_000_000, 20_000, 4_000_000),
-        (7, "cmux-tui", 0, 0, 0),
-        (8, "acpmux", 3_000_000_000, 9_000, 2_000_000),
-        (9, "fseventsd", 2_100_000_000, 4_000, 0),
+        (2, "acpmux", 3_000_000_000, 9_000, 2_000_000),
+        (7, "cmux-tui-host", 100_000_000, 400, 0),
+        (8, "claude", 0, 0, 0),
     ] {
         measured.names.insert(pid, name.into());
         let at = |cpu_ns, wakeups, disk| Sample {
@@ -150,17 +151,17 @@ fn related_processes_report_wakeups_and_disk_writes_per_second() {
     let report = processes(&measured);
     let rows = report["rows"].as_array().unwrap();
     let names: Vec<&str> = rows.iter().map(|row| row["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["cmux NEXT", "acpmux", "fseventsd", "cmux-tui"]);
+    assert_eq!(names, ["cmux NEXT", "acpmux", "cmux-tui-host", "claude"]);
     assert_eq!(rows[0]["cpu_pct"], 190.0);
     assert_eq!(rows[0]["wakeups_per_s"], 10_000.0);
     assert_eq!(rows[0]["disk_write_bytes_per_s"], 2_000_000.0);
-    assert_eq!(rows[1]["role"], "related");
+    assert_eq!(rows[1]["role"], "daemon");
     assert_eq!(rows[1]["cpu_pct"], 150.0);
-    assert_eq!(rows[2]["cpu_pct"], 105.0);
-    assert_eq!(rows[3]["role"], "child");
+    assert_eq!(rows[2]["role"], "child");
+    assert_eq!(rows[2]["wakeups_per_s"], 200.0);
     let text = human(&json!({"processes": report}));
     assert!(
-        text.contains("wakeups/s") && text.contains("written/s") && text.contains("fseventsd"),
+        text.contains("wakeups/s") && text.contains("written/s") && text.contains("cmux-tui-host"),
         "{text}"
     );
 }
