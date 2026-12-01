@@ -62,6 +62,10 @@ const TEAM_CAP = /\bteam\.cap_reached\b|team reached its (?:spending|monthly usa
 /// The chat's own API-key account has no credit: Anthropic's "credit balance is too low", OpenAI's `insufficient_quota` and `billing_hard_limit_reached`, a gateway's "insufficient credits". Waiting does not help, and OpenAI sends a 429, so this goes before the rate check (saysRateLimited).
 const NO_CREDIT =
   /credit balance (?:is )?too low|billing[ _-]hard[ _-]limit|exceeded your current quota|\binsufficient credits?\b|insufficient balance|no resource package|\b1113\b|payment required/i;
+/// An agent that does not offer the model it was asked for: Antigravity's `agy acp` answers
+/// `session/set_model` with "Unknown model ID: gemini-4-neon" when its sign-in lacks the model, and
+/// acpmux fails the chat's start with it (cmux#68789). Its card read "Antigravity couldn't start."
+const UNKNOWN_MODEL = /\bunknown model(?: id)?\b|\bunrecognized[_ ]model\b/i;
 const MODEL_ACCESS =
   /(?:no|does not have|do not have) access to (?:the )?model|model.*does not exist or you do not have access/i;
 /// `insufficient_quota` alone is weaker: the router types its own rate limits with it (429 `free.rate`, "wait a moment", backend inference/free.ts; a team's `inference.daily_limit`). It counts only with no router code or rate words beside it.
@@ -291,7 +295,8 @@ export function failureKind(message: string | undefined, route?: FailureRoute, c
   // Before capacity: the gateway's own deadline is a 503 `overloaded_error`, not a model refusal.
   if (GATEWAY_STALLED.test(message)) return "gateway-stalled";
   // Capacity and network first: their messages often mention auth or keys in passing.
-  if (/model[_ ]not[_ ]found/i.test(message) || MODEL_ACCESS.test(message)) return "model-not-found";
+  if (/model[_ ]not[_ ]found/i.test(message) || MODEL_ACCESS.test(message) || UNKNOWN_MODEL.test(message))
+    return "model-not-found";
   if (saysRateLimited(message)) return "rate-limited";
   // Connection words count only outside addresses: a URL's path or query (`…/oauth/token`,
   // `?error=ETIMEDOUT`) names what was asked.

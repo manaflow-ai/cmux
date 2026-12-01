@@ -16,7 +16,8 @@ The fresh home gets a clone of GEN_SESSIONS (the generated sessions folder, APFS
 the chat opens as a tab, and a prompt starts a reply that streams RATE chunks a second while it is measured:
 - QUIET_S seconds streaming with no keys, then KEYS 'm' + Delete pairs GAP_MS apart (composer-key-latency.swift,
   watching only the composer strip at the window's bottom, so the streaming transcript is not taken for the glyph);
-- over the whole window: the app's main-thread stalls (`debug.hangs`, each past the watchdog's 50 ms) as busy %, the
+- over the whole window: the main thread's CPU share and its stalls past the watchdog's 50 ms (`app.hangs`, every build;
+  `debug.hangs` where an older build lacks it), the
   page's long frames (diagnostics/agent-page-flicker.ndjson `long-frame`) per minute, the app's and the daemon's CPU
   and RSS once a second (ps), and each Chromium renderer helper's CPU (`--type=renderer` under the copy's bundle).
 Prints BEACHBALL <label> <metric> <value> lines and writes OUT/<label>.json.
@@ -127,6 +128,16 @@ def prepare(env: dict) -> None:
     say(f"BEACHBALL-LOG staging took {time.monotonic() - started:.1f} s")
 
 
+def read_hangs(socket_path: str, method: str | None = None) -> tuple:
+    """The watchdog's stall counters and newest records: `app.hangs` (every build), else a DEV build's `debug.hangs`."""
+    for name in ([method] if method else ["app.hangs", "debug.hangs"]):
+        reply = rpc(socket_path, name, {"limit": 4096}, timeout=60)
+        if isinstance(reply, dict) and "error" not in reply:
+            return reply, name
+        say(f"BEACHBALL-LOG {name}: {json.dumps(reply)[:200]}")
+    return {}, method or "none"
+
+
 def daemon_pids(app: str) -> list:
     """The acpmux daemon(s) this app copy started: their command line names the copy's own bundle."""
     rows = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines()
@@ -134,7 +145,7 @@ def daemon_pids(app: str) -> list:
     pids = []
     for row in rows:
         pid, _, command = row.strip().partition(" ")
-        if "acpmux" in command and " daemon" in command and (bundle in command or app in command):
+        if "acpmux" in command and " daemon" in command and (bundle in command or str(app) in command):
             pids.append(int(pid))
     return pids
 
@@ -284,8 +295,8 @@ def journey(process, socket_path, env, app, run_out, report):
                 timeout=60)
         result["typed_into"] = "small" if small_tab else "long"
     time.sleep(15)  # bench: the reply starts streaming and the opened chat settles before the window
-    cleared = rpc(socket_path, "debug.hangs", {"clear": True}, timeout=30)
-    say(f"BEACHBALL-LOG hangs cleared: {json.dumps(cleared)[:200]}")
+    hangs_before, hangs_method = read_hangs(socket_path)
+    say(f"BEACHBALL-LOG hangs before ({hangs_method}): {json.dumps({k: v for k, v in hangs_before.items() if k != 'records'})[:300]}")
     window_start = time.time()
     sampler = Sampler(process.pid, app)
     sampler.start()
@@ -303,15 +314,29 @@ def journey(process, socket_path, env, app, run_out, report):
     window_s = time.time() - window_start
     metric("window_s", round(window_s, 1))
 
-    hangs = rpc(socket_path, "debug.hangs", {"limit": 4096}, timeout=60) or {}
-    records = hangs.get("records") or []
+    hangs, _ = read_hangs(socket_path, hangs_method)
+    result["hangs_method"] = hangs_method
     result["hangs_keys"] = sorted(k for k in hangs if k != "records")
-    for key in ("busy_count", "count", "total"):
-        if key in hangs:
-            metric(f"hangs_{key}", hangs[key])
-    stall_ms = sum(float(r.get("duration_ms") or 0) for r in records)
-    metric("main_stalls", len(records))
-    metric("main_busy_pct", round(100 * stall_ms / 1000 / window_s, 1))
+    seen = max([int(r.get("sequence") or -1) for r in hangs_before.get("records") or []] or [-1])
+    records = [r for r in hangs.get("records") or [] if int(r.get("sequence") or 0) > seen]
+    def delta(key):
+        a, b = hangs_before.get(key), hangs.get(key)
+        return (float(b) - float(a)) if isinstance(a, (int, float)) and isinstance(b, (int, float)) else None
+    stall_count = delta("count")
+    stall_ms = delta("total_ms")
+    if stall_count is None:
+        stall_count, stall_ms = len(records), sum(float(r.get("duration_ms") or 0) for r in records)
+    metric("main_stalls", int(stall_count))
+    metric("main_stalls_per_min", round(stall_count * 60 / window_s, 1))
+    for key in ("over_100ms", "over_250ms"):
+        if delta(key) is not None:
+            metric(f"main_stalls_{key}", int(delta(key)))
+    metric("main_stall_pct", round(100 * (stall_ms or 0) / 1000 / window_s, 1))
+    cpu_ms, wall_ms = delta("main_thread_cpu_ms"), delta("since_start_ms")
+    if cpu_ms is not None and wall_ms:
+        metric("main_busy_pct", round(100 * cpu_ms / wall_ms, 1))  # the main thread's CPU over the window's wall time
+    else:
+        metric("main_busy_pct", round(100 * (stall_ms or 0) / 1000 / window_s, 1))
     metric("main_stall_max_ms", round(max([float(r.get("duration_ms") or 0) for r in records] or [0])))
     result["top_stalls"] = sorted(({"ms": round(float(r.get("duration_ms") or 0)), "task": r.get("task_owner"),
                                     "kind": r.get("kind"), "frames": [str(f)[:120] for f in (r.get("frames") or [])[:8]]}
