@@ -2121,17 +2121,29 @@ function ComposerFrame({
   }, [sessionId, t, setAttachError]);
   // A draft that comes back with places whose chips the composer does not hold (a reconnect, a
   // relaunch, a Not sent prompt put back) gets them from the host's kept copy, drawn as chips.
-  useEffect(() => {
-    if (!keptAttachments || !sessionId) return;
-    const timer = setTimeout(() => {
+  // Text lives outside React state (promptRef), so the settle restarts on its text signal as well
+  // as on a chip or chat change.
+  const settleLost = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    settleLost.current = () => {
       const lost = lostPlaces().filter((id) => !triedLost.current.has(id));
       if (!lost.length) return;
       for (const id of lost) triedLost.current.add(id);
       void recoverLost(lost);
-    }, LOST_PLACES_SETTLE_MS);
-    return () => clearTimeout(timer);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- reads the field and the chips as they are when it settles.
-  }, [text, attachments, sessionId, keptAttachments, t, setAttachError]);
+    };
+  });
+  useEffect(() => {
+    if (!keptAttachments || !sessionId) return;
+    let timer = setTimeout(() => settleLost.current(), LOST_PLACES_SETTLE_MS);
+    const stop = promptRef.current.subscribeText(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => settleLost.current(), LOST_PLACES_SETTLE_MS);
+    });
+    return () => {
+      stop();
+      clearTimeout(timer);
+    };
+  }, [attachments, sessionId, keptAttachments]);
   // The waiting send goes once every place it holds is a chip the composer drew.
   useEffect(() => {
     const again = queuedSend.current;
