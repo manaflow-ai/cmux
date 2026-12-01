@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The two-half screen-share-vs-pair.sh run (peer-token=) as one command, from a lane VM or any host with cmux-ci.
 #
-#   scripts/measure/screen-share-vs-pair-launch.sh HOST_MAC VIEWER_MAC [--ref SHA] [--viewer-ip IP] [--host-label L] [--queue-anyway] [RUN_ARG...]
-#   (--host-label bench for a bench-only worker such as the dedicated bench mini; repeatable)
+#   scripts/measure/screen-share-vs-pair-launch.sh HOST_MAC VIEWER_MAC [--ref SHA] [--viewer-ip IP] [--host-label L] [--viewer-label L] [--queue-anyway] [RUN_ARG...]
+#   (--host-label bench for a bench-only worker such as the dedicated bench mini; repeatable;
+#   --viewer-label does the same for the viewer half, e.g. a Mac whose runner serves only a label such as nightly)
 #   e.g. scripts/measure/screen-share-vs-pair-launch.sh cmux19 cmux23 host=nightly inputs=key,click,scroll samples=30 trials=2
 #
 # By hand the pair is three cmux-ci runs: a mode=probe step on the viewer to learn its LAN address (the host half
@@ -21,14 +22,18 @@
 set -uo pipefail
 [[ $# -ge 2 ]] || { sed -n '3,4p' "$0" >&2; exit 2; }
 host_mac=$1 viewer_mac=$2; shift 2
-[[ "$host_mac" =~ ^[A-Za-z0-9.-]+$ && "$viewer_mac" =~ ^[A-Za-z0-9.-]+$ && "$host_mac" != "$viewer_mac" ]] \
+# The same name check as screen-share-vs-pair.sh partner=, so a name either half would refuse fails here in seconds,
+# not after hours in the queue.
+name_re='^[A-Za-z0-9][A-Za-z0-9.-]*$'
+[[ "$host_mac" =~ $name_re && "$viewer_mac" =~ $name_re && "$host_mac" != "$viewer_mac" ]] \
   || { echo "HOST_MAC and VIEWER_MAC are two different fleet Mac names" >&2; exit 2; }
-ref="" viewer_ip="" run_args=() host_labels=() queue_anyway=
+ref="" viewer_ip="" run_args=() host_labels=() viewer_labels=() queue_anyway=
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ref) ref=${2:-}; shift 2 ;;
     --viewer-ip) viewer_ip=${2:-}; shift 2 ;;
     --host-label) host_labels+=(--label "${2:-}"); shift 2 ;;
+    --viewer-label) viewer_labels+=(--label "${2:-}"); shift 2 ;;
     --queue-anyway) queue_anyway=1; shift ;;
     mode=*|partner=*|partner-ip=*|peer-token=*|role=*) echo "$1 is set by this launcher" >&2; exit 2 ;;
     *=*) run_args+=("--arg=$1"); shift ;;
@@ -112,7 +117,7 @@ trap 'exit 143' TERM INT  # an outer timeout's TERM still runs the EXIT trap; ea
 if [[ -z "$viewer_ip" ]]; then
   echo "launch: probing $viewer_mac for its LAN address" >&2
   # partner= is the host: the probe's ssh leg fails (fleet Macs hold no keys for each other); only its self line counts.
-  cmux-ci run "${common[@]}" --target-worker "$viewer_mac" --pin-strict --timeout 900 \
+  cmux-ci run "${common[@]}" ${viewer_labels[@]+"${viewer_labels[@]}"} --target-worker "$viewer_mac" --pin-strict --timeout 900 \
     --arg=mode=probe "--arg=partner=$host_mac" >"$out/probe.log" 2>&1 &
   wait $!
   viewer_ip=$(grep -oE "SSVP self [^ ]+ ip=[0-9.]+" "$out/probe.log" | head -1 | sed 's/.*ip=//')
@@ -121,7 +126,7 @@ fi
   || { echo "launch: no LAN address for $viewer_mac (see $out/probe.log)" >&2; tail -20 "$out/probe.log" >&2; exit 4; }
 echo "launch: pair $key: host $host_mac -> viewer $viewer_mac $viewer_ip at $ref" >&2
 
-cmux-ci run "${common[@]}" --pair "$key" --target-worker "$viewer_mac" --pin-strict --timeout 7200 \
+cmux-ci run "${common[@]}" ${viewer_labels[@]+"${viewer_labels[@]}"} --pair "$key" --target-worker "$viewer_mac" --pin-strict --timeout 7200 \
   --arg=role=viewer "--arg=peer-token=$token" --artifact artifacts/screen-share-vs-pair/report.tgz \
   >"$out/viewer.log" 2>&1 &
 viewer_pid=$!

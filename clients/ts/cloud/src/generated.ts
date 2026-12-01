@@ -95,6 +95,11 @@ export type AvatarRef = {
   readonly bytes: number
 }
 
+export type BoardMember = {
+  readonly user: UserId
+  readonly name?: string
+}
+
 export type Body = {
   readonly type: "agent_prompt"
   readonly instructions: string
@@ -573,6 +578,22 @@ export type CloudUsageCurrent = {
     readonly last4?: string | null
   }
   readonly stripe_mode: "test" | "live"
+  readonly plan?: CloudUsagePlan | null
+}
+
+export type CloudUsagePlan = {
+  readonly plan_id: string
+  readonly kind: "monthly" | "pass"
+  readonly included_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly released_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly next_release_at: number | null
+  readonly used_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly remaining_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly percent: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_usd: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_vcpu_hour_usd: number | "Infinity" | "-Infinity" | "NaN"
+  readonly ends_at: number | null
 }
 
 export type CloudVmNetwork = {
@@ -1772,6 +1793,17 @@ export type TeamPolicyVersion = {
   readonly rollback_of: number | null
 }
 
+export type TeamProviderKeyProvider = "e2b" | "daytona" | "freestyle"
+
+export type TeamProviderKeyState = {
+  readonly provider: TeamProviderKeyProvider
+  readonly set: boolean
+  readonly generation: number
+  readonly updated_at: number | null
+  readonly updated_by: UserId | null
+  readonly hint: string | null
+}
+
 export type TeamRole = "owner" | "admin" | "member" | "billing" | "guest"
 
 export type TeamVmAccountUser = {
@@ -2358,6 +2390,17 @@ export interface CloudOps {
       readonly machine: CloudMachine
     }
   }
+  /** The team board in one read: `machines`, `usage` and `audit` are exactly what GET /v1/machines, GET /v1/machines/usage (the last 30 days) and GET /v1/machines/audit (the newest 50 rows) answer the caller (TeamMachine[], MachineUsage, MachineAuditRow[]); `members` is the first 200 of the team's members by user id with their display names (team.members.list), or null when the caller may not read them; `self` is the caller's user id. The same access as those reads: a member of the team, or its billing role. */
+  readonly "cloud.machine.board": {
+    readonly params: Readonly<Record<string, never>>
+    readonly result: {
+      readonly machines: ReadonlyArray<unknown>
+      readonly usage: unknown
+      readonly audit: ReadonlyArray<unknown>
+      readonly members: ReadonlyArray<BoardMember> | null
+      readonly self: UserId
+    }
+  }
   /** How `cmux link` reaches a machine (contract 1.7). Give exactly one of machine and host. Peer data comes in every bound state; a paused machine is state paused, not an error. cloud.machine.not_bound while it provisions. A read never mints a credential: the dial token comes from cloud.machine.link_token. vm_kind is the caller's kind on this machine (owner for its creator on any team, never an agent token; every other member is team). */
   readonly "cloud.machine.connect_info": {
     readonly params: {
@@ -2619,6 +2662,22 @@ export interface CloudOps {
     }
     readonly result: {
       readonly delivered: boolean
+    }
+  }
+  /** Keep this machine awake for N hours (at most 24): no idle or backstop pause until then, billed at its size while it runs; 0 hours ends it. A person's pause still pauses it. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine). */
+  readonly "cloud.vm.machine.keep_warm": {
+    readonly params: {
+      readonly machine: MachineId
+      readonly hours: number | "Infinity" | "-Infinity" | "NaN"
+      readonly for: string
+    }
+    readonly result: {
+      readonly outcome: "kept" | "ended" | "refused"
+      readonly message: string
+      readonly machine: string
+      readonly until?: number
+      readonly usd_per_hour?: number | "Infinity" | "-Infinity" | "NaN"
+      readonly code?: string
     }
   }
   /** Ask for more capacity for the work this machine runs: grows it live within the creator's plan, or says what it takes (over the plan, a kind not offered); past one machine, makes a fan-out of K machines and answers its handle (each machine's id). Never waits for a machine to be ready. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine). */
@@ -4705,6 +4764,47 @@ export interface CloudOps {
     }
     readonly result: TeamPolicy
   }
+  /** Remove the team's own sandbox provider key (owners and admins). New sandboxes go back to the deployment's key. */
+  readonly "team.provider_key.remove": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+    }
+    readonly result: {
+      readonly provider: TeamProviderKeyProvider
+      readonly removed: boolean
+    }
+  }
+  /** Add or replace the team's own sandbox provider key (owners and admins, in a person's session). The team's sandboxes on that provider run on this key instead of the deployment's. The key is never returned. */
+  readonly "team.provider_key.set": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+      readonly secret: string
+    }
+    readonly result: TeamProviderKeyState
+  }
+  /** Whether the team has its own key for each sandbox provider (members). Never returns a key. */
+  readonly "team.provider_key.status": {
+    readonly params: {
+      readonly team?: TeamId
+    }
+    readonly result: {
+      readonly team: TeamId
+      readonly can_manage: boolean
+      readonly providers: ReadonlyArray<TeamProviderKeyState>
+    }
+  }
+  /** Check the team's stored key with one read-only call to the provider (owners and admins). Says whether the provider accepted it, never the key. */
+  readonly "team.provider_key.test": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+    }
+    readonly result: {
+      readonly provider: TeamProviderKeyProvider
+      readonly ok: boolean
+      readonly status: number | null
+      readonly message: string
+    }
+  }
   /** Set the title, status (open or resolved) or owner of the thread of a top-level message; any participant, a chief too. An empty title or owner clears it; the owner is a current participant. A new reply reopens a resolved thread. */
   readonly "thread.update": {
     readonly params: {
@@ -4878,6 +4978,7 @@ export const cloudOpMeta = {
   "cloud.environment.list": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.environment.set": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
   "cloud.machine.archive_delete": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "destructive" },
+  "cloud.machine.board": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.machine.connect_info": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.machine.create": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
   "cloud.machine.delete": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "destructive" },
@@ -4905,6 +5006,7 @@ export const cloudOpMeta = {
   "cloud.usage.current": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.vm.attention.emit": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.vm.event.emit": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.vm.machine.keep_warm": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.vm.machine.request": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.vm.network_policy": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.vm.receiver.lifecycle": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
@@ -5078,6 +5180,10 @@ export const cloudOpMeta = {
   "team.policy.history": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
   "team.policy.rollback": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
   "team.policy.update": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.provider_key.remove": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team.provider_key.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.provider_key.status": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.provider_key.test": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "send-external" },
   "thread.update": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
   "title.set": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
   "tunnel.attach": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },

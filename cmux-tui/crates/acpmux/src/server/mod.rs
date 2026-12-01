@@ -105,17 +105,19 @@ mod felt;
 mod fill;
 mod fix_from_link;
 mod follow;
+mod fork_merge;
 mod fork_through;
 mod forum;
 mod github_lane;
 mod github_prs;
 mod github_write;
+mod github_write_leaks;
+mod github_write_pr_target;
 mod goal;
 mod harness_admin;
 mod harness_enable;
 mod held_rows;
 mod history;
-pub(crate) mod host_notice;
 pub(crate) mod host_power;
 mod http_refusal;
 mod in_flight;
@@ -166,6 +168,7 @@ pub mod mesh_relay;
 pub(super) mod mesh_send;
 #[cfg(test)]
 mod message_notice_tests;
+pub(crate) mod methods;
 #[cfg(test)]
 #[path = "mirror_relay_tests.rs"]
 mod mirror_relay_tests;
@@ -181,6 +184,8 @@ mod outbound;
 #[cfg(test)]
 mod outbound_queue_tests;
 pub(crate) mod outbox;
+/// A delivery the hub does not list, handed to the send relay that does (`outbox_broker.rs`).
+mod outbox_broker;
 mod pairing;
 mod parked_waits;
 mod paused_files;
@@ -220,6 +225,7 @@ mod requests;
 mod review_queue;
 mod routes;
 mod run_elsewhere;
+pub(crate) mod script_fanout;
 mod secrets;
 mod send_check;
 mod send_hop;
@@ -288,7 +294,6 @@ mod chunk_fanout_bench;
 pub mod upload_frames;
 mod vault;
 mod view;
-mod vm_host;
 pub(crate) mod wait;
 #[cfg(test)]
 #[cfg(unix)]

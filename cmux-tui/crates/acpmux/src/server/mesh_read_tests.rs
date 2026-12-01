@@ -640,7 +640,7 @@ async fn history_reads_through_the_hub_and_other_session_reads_never_answer_no_s
     assert_eq!(found["hits"][0]["snippet"], "turn on b");
     assert_eq!(found["peer"], "machine-b");
 
-    for m in [method::MUX_QUEUE_TEXT, method::MUX_ATTACHMENT, method::MUX_WAIT] {
+    for m in [method::MUX_QUEUE_TEXT, method::MUX_ATTACHMENT] {
         let refused = call_error(&a, m, json!({"sessionId": "machine-b/own-e2e"})).await;
         assert_eq!(
             refused.pointer("/data/reason"),
@@ -974,7 +974,7 @@ async fn call_error(hub: &Arc<Hub>, m: &str, params: Value) -> Value {
 /// The daemon's own hub identity, which no web connection may use: every call is counted and
 /// refused.
 #[derive(Default)]
-struct DaemonIdentity {
+pub(super) struct DaemonIdentity {
     calls: std::sync::atomic::AtomicUsize,
 }
 
@@ -1020,17 +1020,17 @@ impl MeshHub for DaemonIdentity {
 
 /// One request the fake HTTP hub saw: its request line, its bearer and its JSON body.
 #[derive(Debug, Clone)]
-struct Seen {
+pub(super) struct Seen {
     line: String,
     bearer: String,
     body: Value,
 }
 
-type Respond = Box<dyn Fn(usize, &Seen) -> (u16, Value) + Send + Sync>;
+pub(super) type Respond = Box<dyn Fn(usize, &Seen) -> (u16, Value) + Send + Sync>;
 
 /// The mesh hub over HTTP on a loopback port: it records every request and answers each with
 /// `respond(index, request)`. Its URL goes in the daemon's `meshRelay`.
-async fn http_hub(respond: Respond) -> (String, Arc<Mutex<Vec<Seen>>>) {
+pub(super) async fn http_hub(respond: Respond) -> (String, Arc<Mutex<Vec<Seen>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -1103,7 +1103,7 @@ async fn http_hub(respond: Respond) -> (String, Arc<Mutex<Vec<Seen>>>) {
 /// The hub's answer to a mesh message, as cmux-platform gives it: a send (a read's `control` or
 /// a prompt) is queued; the read's answer comes on the sender's wait for its receipt
 /// (`GET /v1/mesh/messages/:id?waitSeconds=N`), with `info` as its result.
-fn mesh_answer(seen: &Seen, info: &Value) -> (u16, Value) {
+pub(super) fn mesh_answer(seen: &Seen, info: &Value) -> (u16, Value) {
     if let Some(rest) = seen.line.strip_prefix("GET /v1/mesh/messages/") {
         let id = rest.split(['?', ' ']).next().unwrap_or_default();
         let result = info.to_string();
@@ -1116,12 +1116,12 @@ fn mesh_answer(seen: &Seen, info: &Value) -> (u16, Value) {
     (200, json!({"messageId": id, "state": "queued", "createdAt": 1}))
 }
 
-const LISTED: &str = "019a5d1e-8f00-7000-8000-0000000000b1";
-const DEVICE: &str = "cmm_web_device_credential_for_tests";
+pub(super) const LISTED: &str = "019a5d1e-8f00-7000-8000-0000000000b1";
+pub(super) const DEVICE: &str = "cmm_web_device_credential_for_tests";
 
 /// Daemon A, on the hub at `url`, its own identity `own`, and machine-b's chat `LISTED` in the
 /// address book its own heartbeat read.
-fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
+pub(super) fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", FAKE]}},
         "defaultHarness": "fake",
@@ -1150,14 +1150,14 @@ fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
 
 /// One connection to a daemon, as a browser on its web listener holds it (`Origin::Web`, the
 /// listener token proven at the upgrade), or as `origin` says.
-struct Client {
+pub(super) struct Client {
     tx: mpsc::Sender<String>,
-    rx: mpsc::Receiver<String>,
+    pub(super) rx: mpsc::Receiver<String>,
     next: u64,
 }
 
 impl Client {
-    fn connect(hub: &Arc<Hub>, origin: Origin) -> Self {
+    pub(super) fn connect(hub: &Arc<Hub>, origin: Origin) -> Self {
         let (tx, in_rx) = mpsc::channel(16);
         let (out_tx, rx) = mpsc::channel(4096);
         tokio::spawn(crate::server::serve_connection_with(hub.clone(), in_rx, out_tx, origin));
@@ -1165,7 +1165,7 @@ impl Client {
     }
 
     /// The reply's result, or its error object.
-    async fn request(&mut self, m: &str, params: Value) -> Result<Value, Value> {
+    pub(super) async fn request(&mut self, m: &str, params: Value) -> Result<Value, Value> {
         let id = self.next;
         self.next += 1;
         self.tx.send(crate::rpc::Message::request(id, m, params).to_line()).await.unwrap();
@@ -1184,7 +1184,7 @@ impl Client {
         }
     }
 
-    async fn read(&mut self) -> Result<Value, Value> {
+    pub(super) async fn read(&mut self) -> Result<Value, Value> {
         self.request(method::MUX_INFO, json!({"sessionId": format!("machine-b/{LISTED}")})).await
     }
 
@@ -2266,4 +2266,75 @@ async fn last_and_info_stay_two_asks_with_fifty_thousand_records() {
     let asks = hub.asks.load(std::sync::atomic::Ordering::SeqCst);
     eprintln!("last/info duress: 50000 transcript records, 400 KB detail, {asks} hub asks");
     assert_eq!(asks, 2);
+}
+
+/// A wait on a chat only the hub reaches is held on the far machine and answers once the chat
+/// matches, not from the hub's listed row. Before this the hub carried no `_acpmux/wait`, so a
+/// caller polled `last`/`info`, a hub round trip each. Leo: "offloading anything instantly to
+/// our cloud and back". The far side holds one slice at most
+/// (`hub_wait::SLICE`), and an `afterSeq` keyed by the caller's name for the chat is the chat's.
+#[tokio::test]
+async fn a_wait_on_a_chat_only_the_hub_reaches_is_held_there_in_bounded_slices() {
+    let b = machine_b();
+    let meta = json!({"acpmux": {"harness": "fake", "name": "own-e2e"}});
+    let made = call(
+        &b,
+        "session/new",
+        json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": meta}),
+    )
+    .await;
+    let session = made["sessionId"].as_str().unwrap().to_owned();
+    let dir = tempfile::tempdir().unwrap();
+    let a = machine_b();
+    let mesh: Arc<dyn MeshHub> = Arc::new(Loopback::new(&b, dir.path(), "person-1"));
+    let _ = a.mesh.set(mesh);
+    let key = "machine-b/own-e2e";
+
+    // Idle: ready at once, read there (the far chat's own row and id).
+    let ready = call(&a, method::MUX_WAIT, json!({"sessions": [key], "until": ["ready"]})).await;
+    assert_eq!(ready["timedOut"], json!(false), "{ready}");
+    assert_eq!(ready["resolved"][0]["sessionId"].as_str(), Some(session.as_str()), "{ready}");
+    assert_eq!((ready["peer"].as_str(), ready["via"].as_str()), (Some("machine-b"), Some("hub")));
+    let seq = ready["resolved"][0]["stateSeq"].as_u64().expect("the row carries its stateSeq");
+
+    // Past that seq nothing changes: the wait holds to the caller's timeout and says so.
+    let started = std::time::Instant::now();
+    let held = call(
+        &a,
+        method::MUX_WAIT,
+        json!({"sessions": [key], "until": ["ready"], "afterSeq": {key: seq}, "timeoutMs": 300}),
+    )
+    .await;
+    assert_eq!(held["timedOut"], json!(true), "{held}");
+    assert!(started.elapsed() >= Duration::from_millis(300), "{:?}", started.elapsed());
+
+    // A turn there ends it: the wait answers with the turn ended, well before its timeout.
+    let waiting = {
+        let a = a.clone();
+        tokio::spawn(async move {
+            let started = std::time::Instant::now();
+            let params = json!({
+                "sessions": [key], "until": ["ready"], "afterSeq": {key: seq}, "timeoutMs": 15000
+            });
+            (call(&a, method::MUX_WAIT, params).await, started.elapsed())
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    call(
+        &b,
+        method::SESSION_PROMPT,
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": "turn on b"}]}),
+    )
+    .await;
+    let (ended, took) = waiting.await.unwrap();
+    assert_eq!(ended["timedOut"], json!(false), "{ended}");
+    assert!(ended["resolved"][0]["stateSeq"].as_u64() > Some(seq), "{ended}");
+    assert!(took < Duration::from_secs(10), "{took:?}");
+
+    // The far side never holds a slice past its bound, whatever the asker named.
+    let mut params = json!({"timeoutMs": 3_600_000, "afterSeq": {"anything": 4}});
+    hub_wait::receive(&mut params, &session);
+    assert_eq!(params["timeoutMs"], json!(hub_wait::SLICE.as_millis()));
+    assert_eq!(params["sessions"], json!([session]));
+    assert_eq!(params["afterSeq"], json!({session.as_str(): 4}));
 }

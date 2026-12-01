@@ -54,44 +54,54 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         center.host = self
     }
 
-    /// The overlay places a toast 24 pt above the anchor's bottom, centered.
-    static let overlayLift: CGFloat = 24
+    /// The toast's fixed numbers, from cmux-design-core (`toast.metrics`).
+    private nonisolated struct Metrics: Decodable, Sendable {
+        let overlayLift: CGFloat
+        let stackGap: CGFloat
+    }
+
+    private static let metrics = DesignCore.value("toast.metrics", as: Metrics.self, else: Metrics(overlayLift: 24, stackGap: 8))
+
+    /// The overlay places a toast this far (24 pt) above the anchor's bottom, centered.
+    static var overlayLift: CGFloat { metrics.overlayLift }
 
     /// The gap between two stacked toasts.
-    static let stackGap: CGFloat = 8
+    static var stackGap: CGFloat { metrics.stackGap }
 
-    // MARK: Layout math
+    // MARK: Layout math (cmux-design-core `toast.anchor`, `toast.anchors`)
+
+    private nonisolated struct AnchorRequest: Encodable {
+        let height: CGFloat
+        let bounds: WireRect
+        let floor: CGFloat?
+        let below: [CGFloat]
+    }
+
+    private nonisolated struct AnchorsRequest: Encodable {
+        let sizes: [WireSize]
+        let placements: [CmuxToastPlacement]
+        let bounds: WireRect
+        let floors: [CGFloat]
+    }
 
     /// The anchor (window coordinates) of a toast of `height` whose lower neighbors are `below`
     /// tall: the overlay rests it ``overlayLift`` above the anchor's bottom, so its bottom edge is
     /// at `floor` or higher (clear of the views toasts avoid; nil: the content's bottom), never
     /// under the lift above the content's bottom, and above the toasts below it, a gap apart.
     static func anchor(height: CGFloat, in bounds: NSRect, floor: CGFloat? = nil, below: [CGFloat] = []) -> NSRect {
-        let base = max(bounds.minY, (floor ?? bounds.minY) - overlayLift)
-        let lift = below.reduce(0) { $0 + $1 + stackGap }
-        return NSRect(x: bounds.minX, y: base + lift, width: bounds.width, height: height)
+        let request = AnchorRequest(height: height, bounds: WireRect(bounds), floor: floor, below: below)
+        return DesignCore.value("toast.anchor", request, as: WireRect.self, else: WireRect(bounds)).rect
     }
 
     /// The anchors of a stack of toasts of `sizes`, oldest first, in `bounds`: the newest (last)
-    /// rests lowest and each older one above it. `floor` gives the lowest bottom edge a toast of
-    /// a width may take.
+    /// rests lowest and each older one above it; a bottom-trailing toast's anchor is its own width,
+    /// inset from the trailing edge. `floor` gives the lowest bottom edge a toast of a width may take.
     static func anchors(sizes: [NSSize], placements: [CmuxToastPlacement] = [], in bounds: NSRect,
                         floor: (CGFloat) -> CGFloat) -> [NSRect] {
-        sizes.indices.map { index in
-            let anchor = anchor(height: sizes[index].height, in: bounds, floor: floor(sizes[index].width),
-                                below: sizes[(index + 1)...].map(\.height))
-            let placement = index < placements.count ? placements[index] : .bottomCenter
-            return placement == .bottomTrailing ? trailing(anchor, width: sizes[index].width, in: bounds) : anchor
-        }
-    }
-
-    /// How far a bottom-trailing toast rests from the window's trailing edge.
-    static let trailingInset: CGFloat = 16
-
-    /// `anchor` moved to the trailing edge: the overlay centers a toast in its anchor, so the anchor is
-    /// the toast's own width, ``trailingInset`` from the edge.
-    static func trailing(_ anchor: NSRect, width: CGFloat, in bounds: NSRect) -> NSRect {
-        NSRect(x: max(bounds.minX, bounds.maxX - trailingInset - width), y: anchor.minY, width: width, height: anchor.height)
+        let request = AnchorsRequest(sizes: sizes.map(WireSize.init), placements: placements, bounds: WireRect(bounds),
+                                     floors: sizes.map { floor($0.width) })
+        let fallback = sizes.map { _ in WireRect(bounds) }
+        return DesignCore.value("toast.anchors", request, as: [WireRect].self, else: fallback).map(\.rect)
     }
 
     private func anchors(of stack: Stack, in window: NSWindow) -> [NSRect] {
