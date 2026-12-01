@@ -50,7 +50,20 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import cmux_next_route as route_mod  # noqa: E402
 
 CMUX_CI = "~/.local/bin/cmux-ci"  # unquoted in the step line, so bash expands ~
-XCODE_APP = "/Applications/Xcode_26.6.app"
+
+
+def _pinned_xcode_app(pins: Path = ROOT / "scripts" / "ci" / "xcode-pins.txt") -> str:
+    """The Xcode the newest macOS row of scripts/ci/xcode-pins.txt names (27.2 fleet-wide since 2026-11-27), as an app
+    path. A literal version here once held every gate step on workers that no longer carry it."""
+    rows = []
+    for line in pins.read_text().splitlines() if pins.is_file() else []:
+        parts = line.split("#", 1)[0].split()
+        if len(parts) == 2 and parts[0].isdigit():
+            rows.append((int(parts[0]), parts[1]))
+    return f"/Applications/Xcode_{max(rows)[1]}.app" if rows else "/Applications/Xcode_27.2.app"
+
+
+XCODE_APP = _pinned_xcode_app()
 CMUXNEXT_DIR = "Packages/macOS/CmuxNext"
 RUST_WORKSPACE_FILES = ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml")
 # The cmux-ci controller's ci-step limits (hq build-fleet/cmd/controller/ci_step.go): at most
