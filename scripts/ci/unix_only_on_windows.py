@@ -107,7 +107,7 @@ STRIP_RE = re.compile(
     re.S,
 )
 CFG_ATTR_RE = re.compile(r"#\s*(!)?\s*\[\s*cfg\s*\(")
-TOKEN_RE = re.compile(r"\bwhere\b|->|=>|==|!=|<=|>=|<<|>>|[{}()\[\];,<>=]")
+TOKEN_RE = re.compile(r"::\s*<|\bwhere\b|->|=>|==|!=|<=|>=|<<|>>|[{}()\[\];,<>=]")
 NEXT_RE = re.compile(r"\s*(else\b|as\b|if\b|=>|\.|\?|[-+*/%&|^<>=!]|\S)")
 MAIN_RE = re.compile(r"\bfn\s+main\s*\(")
 NO_MAIN_RE = re.compile(r"#!\[\s*(?:no_main|cfg_attr\s*\((.*?),\s*no_main\s*\))\s*\]", re.S)
@@ -207,8 +207,18 @@ def item_end(code: str, start: int) -> int:
     angle = 0
     track_angle = True
     where = False  # in a `where` clause, whose commas list bounds, not items
+    # A turbofish's `<..>` (`collect::<Result<Vec<_>, _>>()`) is generics wherever it sits,
+    # even past an `=` where a bare `<` is a comparison: its commas do not end the statement.
+    turbo = 0
     for m in TOKEN_RE.finditer(code, start):
         t = m.group()
+        if t.startswith("::"):
+            turbo += 1
+            continue
+        if turbo and t in ("<", "<<", ">", ">>"):
+            turbo += {"<": 1, "<<": 2, ">": -1, ">>": -2}[t]
+            turbo = max(turbo, 0)
+            continue
         if t == "where":
             where = level == 0 or where
             continue
@@ -237,7 +247,7 @@ def item_end(code: str, start: int) -> int:
         if t == ";":
             return m.end()
         if t == ",":
-            if angle <= 0 and not where:
+            if angle <= 0 and not where and not turbo:
                 return m.end()
             continue
         if not track_angle:
