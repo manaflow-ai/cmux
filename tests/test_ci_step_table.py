@@ -396,6 +396,12 @@ class NightlyGateTest(unittest.TestCase):
         cls.callees = pr_router.load_manifest()
         cls.affected = ("cheap", head_tier.LAND_AFFECTED_REASON + ": the full tier runs once an hour")
 
+    def setUp(self) -> None:
+        # These tests pin the nightly and land_gate steps; the pr-tier gate (CI_LAND_PR_STEPS) has its own tests.
+        patcher = mock.patch.dict(os.environ, {"CI_LAND_PR_STEPS": "0"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def landing(self, files, decided=None):
         event = {"action": "synchronize", "pull_request": {
             "draft": False, "labels": [{"name": "ready-to-land"}],
@@ -460,7 +466,7 @@ class NightlyGateTest(unittest.TestCase):
             tier = "push"
             run = "true"
             [step.advisory]
-            job = "linux"
+            job = "advisory"
             inputs = ["skills/**"]
             blocks = false
             class = "idle"
@@ -469,10 +475,6 @@ class NightlyGateTest(unittest.TestCase):
             job = "linux"
             inputs = ["skills/**"]
             alone = true
-            run = "true"
-            [step.mac]
-            job = "mac"
-            inputs = ["skills/**"]
             run = "true"
             [step.other]
             job = "linux"
@@ -486,6 +488,7 @@ class NightlyGateTest(unittest.TestCase):
         ''')
         paths = ["skills/cmux-browser/SKILL.md"]
         self.assertEqual(ci_steps.land_pr_steps(t, paths, ["linux"]), ["contracts"])
+        self.assertEqual(ci_steps.land_pr_steps(t, paths, ["advisory"]), [], "a step that does not block stays off")
         self.assertEqual(ci_steps.land_pr_steps(t, ["docs/x.md"], ["linux"]), [])
         self.assertIn("everything", ci_steps.land_pr_steps(t, None, ["linux"]), "an unknown diff routes every step")
 
@@ -622,10 +625,12 @@ class NightlyGateTest(unittest.TestCase):
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
         # The iPhone link's key-to-echo budget (ios-link-echo-budget, #68345) is land_gate and reads the cmux-tui crates.
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "ios-link-echo-budget", "phone-speed-icount"])
+                                "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
         self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
-        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
+        # The notices script is a shell guard's read (shell-guards-reading-changes, #70777).
+        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices",
+                                                     "shell-guards-reading-changes"]))
 
     def test_a_webviews_only_landing_head_runs_the_webviews_checks(self) -> None:
         # cmux#57668's files (2026-11-28 00:10Z): a webviews-only landing head on the affected tier. Before, it routed
@@ -734,8 +739,9 @@ class NightlyGateTest(unittest.TestCase):
                                 ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
+                            # A shell guard reads Cargo.lock (shell-guards-reading-changes, #70777, land_gate).
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
-                                                    "phone-speed-icount"]
+                                                    "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -2813,7 +2819,12 @@ class MacJobTest(unittest.TestCase):
                          "cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}")
 
     def test_each_step_asks_the_router_first(self) -> None:
-        steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        mac = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        # A step only its own files route (every input named, no `**`: lifecycle-accounts-walk) holds a Mac only
+        # when that step itself changes, so it needs no router ask; any wider mac step must ask first.
+        own = [s for s in mac if s.inputs and all(ci_steps.named_input(g) for g in s.inputs)]
+        self.assertIn("lifecycle-accounts-walk", [s.name for s in own])
+        steps = [s for s in mac if s not in own]
         self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:

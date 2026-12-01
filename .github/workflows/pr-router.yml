@@ -153,6 +153,7 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
+            ci/shell-guard-reads.txt
             .github/workflows/
             .gitmodules
             scripts/ci/github_refusal.py
@@ -858,6 +859,7 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
+            ci/shell-guard-reads.txt
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
