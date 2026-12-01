@@ -71,10 +71,7 @@ use crate::panic_free::JsonFields;
 
 #[path = "agent_session_start_auto.rs"]
 mod auto_mode;
-use auto_mode::{
-    begin_cloud_default_mode, cloud_default_mode, named_auto_mode, settle_cloud_default_mode,
-    without_named_mode,
-};
+use auto_mode::{begin_cloud_default_mode, cloud_default_mode, settle_cloud_default_mode};
 
 #[path = "agent_session_prewarm.rs"]
 mod prewarm;
@@ -1429,17 +1426,6 @@ fn start_and_bind(
     if params.claude_team_route {
         meta.insert("claudeTeamRoute", json!(true));
     }
-    // A chat the start would move to Claude Code's Auto right after it started
-    // ([`cloud_default_mode`]) starts in it: acpmux grants a plain Claude start that names Auto under a
-    // full-access start level (`start_gate.rs` `names_start_level`, `plain_own_start_is`), so the
-    // settle sends no `session/set_mode`. That call waited out its whole 5 s on a new machine
-    // (`settle 5001 ms`, cmux#66059), before the chat was bound. A session that still reports another
-    // mode gets the move as before.
-    let named_auto = owner_cloud && !phone && picked.is_none();
-    if let Some(mode) = cloud_default_mode(picked, permission_mode, &family).filter(|_| named_auto)
-    {
-        meta.insert("mode", json!(mode));
-    }
     // A chat the person starts on a Cloud machine (the app, `cmux cloud start-chat`, the phone)
     // runs at the gateways' interactive class: this daemon's unix socket proves no person to
     // acpmux, so without the tag the chat was a script's, ran `background`, and the gateway
@@ -1460,15 +1446,8 @@ fn start_and_bind(
     timings.checks = Some(ms_since(checks));
     let spawn = Instant::now();
     timings.at("session_new");
-    let created = match create_session(socket, link, new.clone(), until) {
-        // The Auto this start named (above) is a default, never a reason to refuse the chat: an acpmux
-        // that does not grant it answers the start again with no mode, which then moves as before.
-        Err(LinkError::Rpc(..)) if named_auto_mode(&new) && Instant::now() < until => {
-            create_session(socket, link, without_named_mode(new), until)
-        }
-        sent => sent,
-    }
-    .map_err(|error| StartRefused::of_session_new(error).naming(params.harness.as_deref()));
+    let created = create_session(socket, link, new, until)
+        .map_err(|error| StartRefused::of_session_new(error).naming(params.harness.as_deref()));
     timings.session_new = Some(ms_since(spawn));
     let created = created?;
     timings.session_new_warm = session_new_warm(&created);
@@ -1499,7 +1478,8 @@ fn start_and_bind(
         // the bind, so the chat's first prompt runs in Auto. A session whose own family differs
         // gets the move its family takes, after the read, as before.
         let before = cloud_default_mode(picked, permission_mode, &family);
-        // Started in it already (named at `session/new` above): nothing to move.
+        // Started in it already (a warm Claude spawns in Auto, acpmux `claude_stdio::OWN_MODE`): nothing to
+        // move, so the settle waits on no `session/set_mode` Claude would answer only once booted (cmux#66059).
         let current = created.pointer("/modes/currentModeId").and_then(Value::as_str);
         let before = before.filter(|mode| current != Some(*mode));
         let early = before.and_then(|mode| begin_cloud_default_mode(link, &session, mode));

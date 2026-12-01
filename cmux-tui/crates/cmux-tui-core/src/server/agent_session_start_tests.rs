@@ -22,19 +22,6 @@ fn an_owner_cloud_start_takes_the_persons_permission_mode() {
     assert_eq!(parsed("bypassPermissions").ok(), Some(false));
 }
 
-/// cmux#66059: a start that names Auto at `session/new` sends no `session/set_mode` (its 5 s wait was the
-/// whole `settle` of a new machine's start); one acpmux refuses is sent again with no mode.
-#[test]
-fn a_named_auto_start_is_sent_again_without_its_mode() {
-    let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {"mode": "auto", "harness": "claude"}}});
-    assert!(named_auto_mode(&new));
-    let plain = without_named_mode(new);
-    assert!(!named_auto_mode(&plain));
-    assert_eq!(plain.pointer("/_meta/acpmux/harness"), Some(&json!("claude")));
-    assert_eq!(plain.pointer("/_meta/acpmux/mode"), None);
-    assert!(!named_auto_mode(&json!({"_meta": {"acpmux": {"mode": "bypassPermissions"}}})));
-}
-
 /// Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness". A Claude
 /// chat on the caller's own Cloud VM with no pick, under the person's full-access level, moves to
 /// Claude Code's Auto once it started (it keeps Bypass permissions where Claude Code refuses Auto).
