@@ -304,6 +304,14 @@ jobs:
             exit 1
           fi
 
+      # An owned Mac keeps its workspace, and an earlier job on it left Go's module cache read-only in
+      # .build/go-path: the checkout's clean then fails on it ("EACCES: permission denied, unlink
+      # .build/go-path/pkg/mod/golang.org/toolchain@.../CONTRIBUTING.md", run 46357175759). Same fix as
+      # reload-build.yml and nightly.yml.
+      - name: Make a kept Go module cache removable
+        shell: bash
+        run: chmod -R u+w .build/go-path 2>/dev/null || true
+
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
