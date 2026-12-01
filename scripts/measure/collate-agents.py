@@ -9,9 +9,9 @@ search over the whole checkout (`find TREE -type f -name ...`, and `rg` when it 
 history scan (`git log --all --oneline -- PATH`). The rounds start together, as polling agents do.
 
 Three passes, same load: "before" with nothing on PATH (each agent runs its own); "after" with
-`acpmux collate install`'s shims first on PATH and ACPMUX_COLLATE=1 (the default 30 s window);
-"after_ttl0", the same with the window at 0 (in-flight sharing only). The remote moves before every
-round, so the 30 s pass ends behind it by design; the 0 s pass must end on its newest commit.
+`acpmux collate install`'s shims first on PATH and ACPMUX_COLLATE=1 (the default: in-flight only);
+"after_ttl30", the same with a 30 s window. The remote moves before every round, so the 30 s pass
+ends behind it by design; the default pass (in-flight only) must end on its newest commit.
 
 Fetches and lists that reached the remote are counted by the remote itself (its `uploadpack` is a
 counting wrapper), not by acpmux's ledger; scans executed are counted by a wrapper around the real
@@ -233,10 +233,10 @@ def main():
             "host": os.uname().nodename,
             "cores": os.cpu_count(),
             "before": run_pass("before", root, a.acpmux, a.agents, a.rounds, a.tree, False),
-            # The default: in-flight sharing plus a 30 s window, so a fetch can be up to 30 s old.
+            # The default: in-flight sharing only; every caller sees a fetch that began after it asked.
             "after": run_pass("after", root, a.acpmux, a.agents, a.rounds, a.tree, True),
-            # In-flight sharing only: every caller sees a fetch that began after it asked.
-            "after_ttl0": run_pass("after_ttl0", root, a.acpmux, a.agents, a.rounds, a.tree, True, 0),
+            # A 30 s window on top: fewer reads, answers up to 30 s old.
+            "after_ttl30": run_pass("after_ttl30", root, a.acpmux, a.agents, a.rounds, a.tree, True, 30),
         }
     finally:
         if os.environ.get("COLLATE_BENCH_KEEP"):
@@ -250,10 +250,10 @@ def main():
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "collate-agents.json"), "w") as f:
             f.write(text)
-    # The bench moves the remote before every round, faster than the 30 s window, so the default
-    # pass ends stale by design (its lag is the window); in-flight sharing alone must not.
-    ok = (res["after_ttl0"]["stale_worktrees"] == 0
-          and all(res[p]["error_count"] == 0 for p in ("before", "after", "after_ttl0")))
+    # The bench moves the remote before every round, faster than a 30 s window, so that pass ends
+    # behind by design (its lag is the window); the default, in-flight sharing alone, must not.
+    ok = (res["after"]["stale_worktrees"] == 0
+          and all(res[p]["error_count"] == 0 for p in ("before", "after", "after_ttl30")))
     sys.exit(0 if ok else 1)
 
 
