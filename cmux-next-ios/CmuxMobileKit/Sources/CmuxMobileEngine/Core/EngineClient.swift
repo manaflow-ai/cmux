@@ -654,8 +654,13 @@ public actor EngineClient {
         listeners.forEach { $0.finish(throwing: error) }
     }
 
+    /// The server lists sessions only on the access stream, which opens with a snapshot.
     public func clientSessions() async throws -> [AuthClientSession] {
-        try await api.clientSessions(for: environment)
+        let events = await rpc.subscribe("subscribeAuthAccess", reconnect: false, as: AuthAccessStreamEvent.self)
+        for try await event in events where event.type == "snapshot" {
+            return event.payload?.clientSessions ?? []
+        }
+        throw RPCError.disconnected
     }
 
     public func authSession() async throws -> AuthSessionState {
@@ -1021,8 +1026,12 @@ public actor EngineClient {
 
     // MARK: Scheduled tasks
 
+    /// The server has no list request; its subscription opens with the full list.
     public func listScheduledTasks() async throws -> ScheduledTaskListResult {
-        try await rpc.request("scheduledTasks.list", as: ScheduledTaskListResult.self)
+        for try await result in await scheduledTaskUpdates() {
+            return result
+        }
+        throw RPCError.disconnected
     }
 
     public func scheduledTaskUpdates() async -> AsyncThrowingStream<ScheduledTaskListResult, Error> {
@@ -1704,13 +1713,6 @@ public actor EngineClient {
         )
     }
 
-    public func terminalEvents() async -> AsyncThrowingStream<TerminalEvent, Error> {
-        await rpc.subscribe(
-            RPCMethod.subscribeTerminalEvents.rawValue,
-            as: TerminalEvent.self
-        )
-    }
-
     public func terminalMetadataEvents() async
         -> AsyncThrowingStream<TerminalMetadataEvent, Error>
     {
@@ -2369,7 +2371,6 @@ public enum RPCMethod: String, Sendable {
     case terminalResize = "terminal.resize"
     case terminalClear = "terminal.clear"
     case terminalClose = "terminal.close"
-    case subscribeTerminalEvents
     case subscribeTerminalMetadata
 }
 

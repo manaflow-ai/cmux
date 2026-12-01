@@ -933,6 +933,7 @@ public struct OrchestrationV2TurnItem: OrchestrationV2Record, Identifiable {
         "command_execution", "file_search", "web_search", "checkpoint", "run_interrupt_request",
         "run_interrupt_result", "system_notice", "error", "compaction", "handoff", "fork",
         "thread_created", "subagent", "dynamic_tool", "notification",
+        "link_request", "handoff_request", "feedback_request",
     ]
 
     public var isActive: Bool { ["pending", "running", "waiting"].contains(status) }
@@ -1024,8 +1025,37 @@ public struct OrchestrationV2TurnItem: OrchestrationV2Record, Identifiable {
         case "notification":
             let _: JSONValue = try required("source")
             content = try .notification(summary: required("summary"), detail: optional("detail"), outcome: required("outcome"))
+        // The phone shows these agent requests; the answer controls are on the Mac.
+        case "link_request":
+            let status: String = try required("linkStatus")
+            let target = try optional("label", String.self) ?? optional("url", String.self) ?? "another computer"
+            let linked = try optional("linkedLabel", String.self) ?? target
+            let failure = try optional("failure", String.self) ?? "unknown error"
+            content = .systemNotice(message: Self.requestNotice(status: status,
+                pending: "The agent asks to link \(target). Answer on your Mac.",
+                done: ["linked": "Linked \(linked).",
+                       "declined": "Link to \(target) declined.", "cancelled": "Link request cancelled.",
+                       "failed": "Link to \(target) failed: \(failure)."]))
+        case "handoff_request":
+            let status: String = try required("handoffStatus")
+            let target = try optional("label", String.self) ?? "another computer"
+            let accepted = try optional("acceptedLabel", String.self) ?? target
+            content = .systemNotice(message: Self.requestNotice(status: status,
+                pending: "The agent asks to move this thread to \(target). Answer on your Mac.",
+                done: ["accepted": "Thread moved to \(accepted).",
+                       "declined": "Move to \(target) declined.", "cancelled": "Move request cancelled."]))
+        case "feedback_request":
+            let status: String = try required("feedbackStatus")
+            content = .systemNotice(message: Self.requestNotice(status: status,
+                pending: "The agent prepared a feedback report. Review it on your Mac.",
+                done: ["sent": "Feedback report sent.", "declined": "Feedback report declined.",
+                       "cancelled": "Feedback report cancelled."]))
         default: throw OrchestrationV2StateError.invalidPayload("turn item type: \(type)")
         }
+    }
+
+    private static func requestNotice(status: String, pending: String, done: [String: String]) -> String {
+        status == "pending" ? pending : done[status] ?? pending
     }
 }
 

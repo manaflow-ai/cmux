@@ -1962,6 +1962,7 @@ private extension PullRequestMergeMethod {
         case .merge: "Create merge commit"
         case .squash: "Squash and merge"
         case .rebase: "Rebase and merge"
+        case .fastForward: "Fast-forward"
         }
     }
 }

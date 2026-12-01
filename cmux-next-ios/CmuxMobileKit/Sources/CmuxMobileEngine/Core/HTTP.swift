@@ -334,17 +334,6 @@ public actor EnvironmentAPI {
         )
     }
 
-    public func clientSessions(for environment: Environment) async throws
-        -> [AuthClientSession]
-    {
-        try await authorized(
-            environment: environment,
-            path: "/api/auth/clients",
-            method: "GET",
-            as: [AuthClientSession].self
-        )
-    }
-
     public func revokeClientSession(
         id: String,
         environment: Environment
@@ -707,6 +696,24 @@ public struct AuthClientSession: Codable, Identifiable, Equatable, Sendable {
     public let connected: Bool
     public let current: Bool
     public var permissions: [String]? = nil
+}
+
+/// One `subscribeAuthAccess` event. Only the snapshot is read; other events carry other payloads.
+public struct AuthAccessStreamEvent: Decodable, Sendable {
+    public struct Snapshot: Decodable, Sendable {
+        public let clientSessions: [AuthClientSession]
+    }
+
+    public let type: String
+    public let payload: Snapshot?
+
+    private enum CodingKeys: String, CodingKey { case type, payload }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decode(String.self, forKey: .type)
+        payload = type == "snapshot" ? try container.decode(Snapshot.self, forKey: .payload) : nil
+    }
 }
 
 public struct AuthClientSessionRevokeResult: Codable, Equatable, Sendable {

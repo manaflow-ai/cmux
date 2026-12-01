@@ -56,6 +56,8 @@ public enum PullRequestMergeMethod: String, Codable, CaseIterable, Sendable {
     case merge
     case squash
     case rebase
+    /// Refuses unless the head already contains the base.
+    case fastForward = "fast-forward"
 }
 
 public enum PullRequestUpdateMethod: String, Codable, CaseIterable, Sendable {
@@ -203,7 +205,8 @@ public struct PullRequestCapabilities: Codable, Equatable, Sendable {
     public let diff: Bool
     public let comment: Bool
     public let actions: [PullRequestAction]
-    public let mergeMethods: [PullRequestMergeMethod]
+    /// Unknown methods from a newer server are dropped instead of failing the whole detail.
+    @LossyPullRequestMergeMethods public var mergeMethods: [PullRequestMergeMethod]
     public let updateMethods: [PullRequestUpdateMethod]?
     public let search: Bool
     public let reactions: Bool?
@@ -227,6 +230,32 @@ public struct PullRequestMergeCapabilities: Codable, Equatable, Sendable {
     public let merge: Bool
     public let squash: Bool
     public let rebase: Bool
+    /// Absent on servers that predate it, which means not allowed.
+    public var fastForward: Bool? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case merge, squash, rebase
+        case fastForward = "fast-forward"
+    }
+}
+
+@propertyWrapper
+public struct LossyPullRequestMergeMethods: Codable, Equatable, Sendable {
+    public var wrappedValue: [PullRequestMergeMethod]
+
+    public init(wrappedValue: [PullRequestMergeMethod]) {
+        self.wrappedValue = wrappedValue
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode([String].self)
+        wrappedValue = raw.compactMap(PullRequestMergeMethod.init(rawValue:))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
 }
 
 public struct PullRequestListFilters: Codable, Equatable, Sendable {
@@ -442,6 +471,7 @@ public struct PullRequestDetail: Codable, Equatable, Sendable {
             case .merge: mergeCapabilities.merge
             case .squash: mergeCapabilities.squash
             case .rebase: mergeCapabilities.rebase
+            case .fastForward: mergeCapabilities.fastForward == true
             }
         }
     }

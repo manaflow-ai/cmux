@@ -7,7 +7,7 @@ extension NativeFeatureClient: FeatureScheduledTaskManaging {
         do {
             return try await client.listScheduledTasks().tasks
         } catch {
-            if FeatureScheduledTaskError.isUnsupportedRPC(error, method: "scheduledTasks.list") {
+            if FeatureScheduledTaskError.isUnsupportedRPC(error, method: "scheduledTasks.subscribe") {
                 throw FeatureScheduledTaskError.unsupported
             }
             throw error
@@ -25,14 +25,8 @@ extension NativeFeatureClient: FeatureScheduledTaskManaging {
                             try Task.checkCancellation()
                             continuation.yield(.init(tasks: result.tasks, receivesLiveUpdates: true))
                         }
-                    } catch {
-                        guard FeatureScheduledTaskError.isUnsupportedRPC(error, method: "scheduledTasks.subscribe") else {
-                            throw error
-                        }
-                        // Hosts with only the list endpoint still support management and manual refresh.
-                        let tasks = try await self.listScheduledTasks(environmentID: environmentID)
-                        try Task.checkCancellation()
-                        continuation.yield(.init(tasks: tasks, receivesLiveUpdates: false))
+                    } catch where FeatureScheduledTaskError.isUnsupportedRPC(error, method: "scheduledTasks.subscribe") {
+                        throw FeatureScheduledTaskError.unsupported
                     }
                     continuation.finish()
                 } catch {
