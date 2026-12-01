@@ -154,6 +154,9 @@ fn add_listed(
             None => Ok(()),
         };
     };
+    if items.is_empty() && !dir.is_empty() {
+        set.empty_dirs.push(dir.to_owned());
+    }
     for item in items {
         match item {
             Item::File(relative, file, bytes) => set.add(relative, file, bytes)?,

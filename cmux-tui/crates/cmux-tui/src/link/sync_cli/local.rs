@@ -99,6 +99,9 @@ pub(super) struct LocalSet {
     /// What a first pass ([`first_pass`]) left on this Mac, for the note on the machine
     /// ([`super::left_note`]); none for a copy sent whole.
     pub left: Option<super::left_note::LeftOnMac>,
+    /// Folders with nothing in them (no file lists them): a projection carries them as folders
+    /// ([`empty::note`] for a git folder; the walk of a plain one names them as it goes).
+    pub empty_dirs: Vec<String>,
 }
 
 impl LocalSet {
@@ -111,6 +114,7 @@ impl LocalSet {
             git: false,
             cap: None,
             left: None,
+            empty_dirs: Vec::new(),
         }
     }
 
@@ -268,6 +272,8 @@ pub(super) fn listed(
     Ok((set, stopped))
 }
 
+#[path = "local_empty.rs"]
+pub(super) mod empty;
 #[path = "local_projection.rs"]
 mod projection;
 pub(super) use projection::listed_projection;
@@ -358,6 +364,12 @@ fn add_worktree(
     // Each file is counted as git lists it: past the copy's limit the listing stops there.
     let mut skipped = 0;
     working_files_at(folder, pathspec, &mut skipped, &mut |path, untracked| {
+        // Git names an untracked repository inside this one (a nested clone, a linked worktree)
+        // as its folder and lists nothing in it: it stays here, said by name.
+        if untracked && path.ends_with('/') {
+            set.skips.note(&path, Why::RepositoryInside);
+            return Ok(());
+        }
         if untracked
             && rules == Rules::Copy
             && let Some(heavy) = heavy_folder(folder, &path)

@@ -100,6 +100,8 @@ pub(crate) fn names_to_ask(args: &SyncArgs, recorded: &[String]) -> Vec<String> 
 pub(crate) struct Chat {
     pub trees: Vec<TreeStatus>,
     pub unknown: Vec<Value>,
+    /// What each of its projections left on this Mac ([`super::project_left`]), by projection.
+    pub left_behind: Vec<Value>,
 }
 
 /// A projection's answer: its tree, or why it has none.
@@ -133,7 +135,8 @@ pub(crate) fn chats_json(chats: &BTreeMap<String, Chat>) -> Value {
             } else {
                 serde_json::to_value(SyncStatus::of(found.trees.clone())).unwrap_or(Value::Null)
             };
-            json!({"chat": chat, "status": status, "unknown": found.unknown})
+            json!({"chat": chat, "status": status, "unknown": found.unknown,
+                   "left_behind": found.left_behind})
         })
         .collect();
     json!({"ok": true, "schema": SCHEMA, "chats": chats})
@@ -189,6 +192,10 @@ pub(crate) fn chat_line(chat: &str, found: &Chat) -> String {
     if !found.unknown.is_empty() {
         line.push_str(&format!("  ({} folder(s) unknown)", found.unknown.len()));
     }
+    let left = super::project_left::total(&found.left_behind);
+    if left > 0 {
+        line.push_str(&format!("  {left} left on this Mac (--json names them)"));
+    }
     line
 }
 
@@ -213,6 +220,10 @@ fn ask_all(
         let line = json!({"cmd": cmux_tui_core::projection::SYNC_STATUS, "name": name});
         let answer = dial_answer_within(socket, &line, wait)?;
         let chat = chats.entry(chat_of(name).to_owned()).or_default();
+        let left = super::project_left::kept(name);
+        if !left.is_null() {
+            chat.left_behind.push(json!({"name": name, "left": left}));
+        }
         match tree_of(name, answer) {
             Ok(trees) => chat.trees.extend(trees),
             Err(unknown) => chat.unknown.push(unknown),

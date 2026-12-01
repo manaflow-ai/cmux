@@ -16,7 +16,7 @@
 //!   name, 40 folders deep, symlinks (to a file, to a folder, dangling, absolute), modes (0755,
 //!   0600), an empty file and an empty folder. `shape_differs` lists what did not arrive as it
 //!   was (names Linux cannot hold and links out of the folder stay on the Mac, by the copy's
-//!   rules).
+//!   rules), and `left_behind` what the projection says it left: every such path, by name.
 //! - `case_pairs`: names that differ only by case. No Mac folder holds them unless its volume is
 //!   case-sensitive; the projection refuses the folder and the move copies it, saying why.
 //! - `nested`: a repository holding a nested repository, a linked worktree and an LFS pointer;
@@ -25,13 +25,19 @@
 //! - `git_half`: `git status`, `git log`, `git diff` and a whole-tree `grep` on the machine
 //!   right after the move, while most of the tree is not there yet.
 //! - `writers`: both sides write while the folder syncs; then Bring Back.
-//! - `asleep` (not in the default list: it fails today): this Mac's folder server is stopped
-//!   (SIGSTOP) for `MOVE_DURESS_ASLEEP_S` (30) mid-sync, the link still open: a sleeping Mac, not
-//!   a cut link. Measured: a read hung 83 s, and the sync never went on after the wake.
+//! - `asleep`: this Mac's folder server is stopped (SIGSTOP) for `MOVE_DURESS_ASLEEP_S` (30)
+//!   mid-sync, the link still open: a sleeping Mac, not a cut link. A read fails as "Host is
+//!   down" within 15 s (it hung 83 s) while the status says the Mac is away, and the sync goes
+//!   on after the wake.
 //! - `skew`: modification times at the epoch and in 2100, and a file this Mac rewrote keeping
-//!   its size and time while the machine edited it too. Bring Back takes the machine's and keeps
-//!   no copy of this Mac's (`same_size_same_time_mac_edit_kept: false`); `MOVE_DURESS_STRICT=1`
-//!   fails on it.
+//!   its size and time while the machine edited it too: Bring Back keeps this Mac's bytes and
+//!   puts the machine's beside them (it took the machine's and kept no copy:
+//!   `same_size_same_time_mac_edit_kept` was false). A file this Mac only touched (same bytes,
+//!   its change time moved) still takes the machine's edit, with no conflict.
+//! - `back_cost`: what that second look costs. `MOVE_DURESS_BACK_FILES` (20000) files, the
+//!   machine edits `MOVE_DURESS_BACK_EDITS` (200) of them, this Mac touches half of those and
+//!   rewrites one keeping its size and time. The row has Bring Back's `timings` and `rechecked`
+//!   (`ms`, `files`, `bytes`): the same at 82,003 and 1,000,000 files.
 //! - `round_trips`: `MOVE_DURESS_TRIPS` (5) moves there and back; then no mount, server or file
 //!   descriptor may be left.
 //! - `many_chats`: `MOVE_DURESS_CHATS` (4) moves of one folder to one machine at once.
@@ -269,11 +275,20 @@ fn names() {
     let by_rule = |path: &str| {
         path.contains(['\n', '\t']) || path == "links/dangling" || path == "links/absolute"
     };
-    // A folder with nothing in it is not listed, so the machine has none: a finding, strict fails.
+    // A folder with nothing in it is carried as a folder (it was in no listing, so the machine
+    // had none).
     let empty_folders: Vec<_> = missing.iter().filter(|entry| entry.1 == "dir").collect();
-    let strict = std::env::var_os("MOVE_DURESS_STRICT").is_some();
-    let unexplained: Vec<_> =
-        missing.iter().filter(|entry| !by_rule(&entry.0) && (strict || entry.1 != "dir")).collect();
+    let unexplained: Vec<_> = missing.iter().filter(|entry| !by_rule(&entry.0)).collect();
+    // What stays on the Mac is said by name, once the whole folder is listed.
+    let synced_first = world.synced(&name, wait());
+    let left_behind = world.left_behind(&name);
+    let unsaid: Vec<_> = missing
+        .iter()
+        .filter(|entry| by_rule(&entry.0))
+        .filter(|entry| !left_behind.iter().any(|(path, _)| *path == entry.0))
+        .collect();
+    let unsaid_text = format!("{unsaid:?}");
+    let unsaid_count = unsaid.len();
     let private_mode = std::fs::metadata(world.remote.join("modes/private.txt"))
         .map_or(0, |meta| meta.permissions().mode() & 0o777);
     finish_but(
@@ -283,7 +298,8 @@ fn names() {
         usable_ms,
         json!({
             "entries": here.len(), "shape_differs": differs, "unexplained": unexplained,
-            "empty_folders_left_on_mac": empty_folders,
+            "empty_folders_left_on_mac": empty_folders, "synced_first": synced_first,
+            "left_behind": left_behind, "left_behind_unsaid": unsaid_count,
             "mode_0600_on_machine": format!("{private_mode:o}"),
         }),
         &["names/new\nline.txt", "names/tab\there.txt"],
@@ -292,6 +308,7 @@ fn names() {
         unexplained.is_empty() && extra.is_empty(),
         "names: the tree's shape changed: {differs}"
     );
+    assert_eq!(unsaid_count, 0, "names: left on the Mac and not said: {unsaid_text}");
 }
 
 fn case_pairs() {
@@ -360,6 +377,11 @@ fn nested() {
     let (_, _, side_git) = git_at(&world.remote.join("worktrees/side"), &["status", "--porcelain"]);
     let pointer = std::fs::read(world.remote.join("art/big.psd")).ok()
         == std::fs::read(world.local.join("art/big.psd")).ok();
+    let left_behind = world.left_behind(&name);
+    let said = |folder: &str| {
+        left_behind.iter().any(|(path, kind)| path == folder && kind == "repository")
+    };
+    let (inner_said, side_said) = (said("vendor/inner/"), said("worktrees/side/"));
     finish_but(
         "nested",
         &world,
@@ -373,8 +395,13 @@ fn nested() {
             "nested_repo_files": inner_there, "nested_repo_git": inner_git,
             "nested_repo_log": inner_log.trim(),
             "worktree_files": side_there, "worktree_git": side_git, "lfs_pointer_same": pointer,
+            "left_behind": left_behind,
         }),
         &["vendor/inner/", "worktrees/side/"],
+    );
+    assert!(
+        inner_said && side_said,
+        "nested: a repository left on the Mac is not said (nested {inner_said}, worktree {side_said})"
     );
     assert!(status_ok && log_ok, "nested: git does not work on the machine: {vm_status}");
 }
@@ -576,7 +603,7 @@ fn asleep() {
             "sees_asleep": sees_asleep, "synced_after_wake_ms": synced.map(|_| woke.elapsed().as_millis()),
         }),
     );
-    assert!(read_ms < 90_000, "asleep: a read hung {read_ms} ms on a sleeping Mac");
+    assert!(read_ms < 15_000, "asleep: a read hung {read_ms} ms on a sleeping Mac");
 }
 
 fn set_mtime(path: &Path, when: &str) {
@@ -590,6 +617,8 @@ fn skew() {
         write(&at.join("skew/epoch.txt"), b"modified in 1970\n");
         write(&at.join("skew/future.txt"), b"modified in 2100\n");
         write(&at.join("skew/same-size.txt"), b"version A, 21 bytes.\n");
+        write(&at.join("skew/touched.txt"), b"opened on this Mac, never edited\n");
+        set_mtime(&at.join("skew/touched.txt"), "2026-01-02 00:00:00");
         set_mtime(&at.join("skew/epoch.txt"), "1970-01-02 00:00:00");
         set_mtime(&at.join("skew/future.txt"), "2100-01-01 00:00:00");
         set_mtime(&at.join("skew/same-size.txt"), "2026-01-01 00:00:00");
@@ -607,6 +636,11 @@ fn skew() {
     write(&world.local.join("skew/same-size.txt"), b"version B, 21 bytes.\n");
     set_mtime(&world.local.join("skew/same-size.txt"), "2026-01-01 00:00:00");
     write(&world.remote.join("skew/same-size.txt"), b"the machine's edit of it\n");
+    // A file this Mac only touched (the same bytes written again, its time put back: what a
+    // `chmod` or an attribute Finder writes does to its change time) still takes the machine's.
+    write(&world.local.join("skew/touched.txt"), b"opened on this Mac, never edited\n");
+    set_mtime(&world.local.join("skew/touched.txt"), "2026-01-02 00:00:00");
+    write(&world.remote.join("skew/touched.txt"), b"the machine edited the touched file\n");
     write(&world.remote.join("skew/epoch.txt"), b"the machine rewrote the 1970 file\n");
     let back = world.bring_back();
     let read = |file: &str| {
@@ -620,23 +654,93 @@ fn skew() {
     let mut kept = beside.clone();
     kept.push(read("same-size.txt"));
     let mac_edit_kept = kept.iter().any(|text| text == "version B, 21 bytes.\n");
+    let touched_took = read("touched.txt") == "the machine edited the touched file\n";
     let machine_edit_kept = kept.iter().any(|text| text == "the machine's edit of it\n");
     row(json!({
         "scenario": "skew", "usable_ms": usable_ms, "synced_ms": synced,
         "mtimes_kept_on_machine": times_kept, "back_ok": back["ok"], "back_error": back["error"],
         "epoch_file_brought_back": read("epoch.txt") == "the machine rewrote the 1970 file\n",
         "same_size_same_time_mac_edit_kept": mac_edit_kept, "machine_edit_kept": machine_edit_kept,
-        "conflict_copies": beside.len(), "footprint": footprint(&world),
+        "mac_file_still_this_macs": read("same-size.txt") == "version B, 21 bytes.\n",
+        "touched_file_took_the_machines": touched_took,
+        "conflict_copies": beside.len(), "conflicts": back["conflicts"],
+        "rechecked": back["rechecked"], "footprint": footprint(&world),
     }));
     assert!(times_kept, "skew: the machine shows other modification times");
     assert_eq!(back["ok"], true, "skew: bring back: {back}");
     assert!(machine_edit_kept, "skew: the machine's edit did not come back");
-    if std::env::var_os("MOVE_DURESS_STRICT").is_some() {
-        assert!(
-            mac_edit_kept,
-            "skew: this Mac's edit (same size, same time) was overwritten with no conflict copy"
-        );
+    assert!(
+        mac_edit_kept && read("same-size.txt") == "version B, 21 bytes.\n",
+        "skew: this Mac's edit (same size, same time) was overwritten with no conflict copy"
+    );
+    assert_eq!(beside.len(), 1, "skew: one conflict copy, of the machine's edit: {back}");
+    assert!(touched_took, "skew: a file this Mac only touched did not take the machine's edit");
+}
+
+/// Writes `bytes` to `path` and puts its modification time back: an edit that keeps its time.
+fn rewrite_keeping_time(path: &Path, bytes: &[u8]) {
+    let modified = std::fs::metadata(path).unwrap().modified().unwrap();
+    write(path, bytes);
+    std::fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(modified).unwrap();
+}
+
+fn back_cost() {
+    let count = env_u64("MOVE_DURESS_BACK_FILES", 20_000);
+    let edits = env_u64("MOVE_DURESS_BACK_EDITS", 200).clamp(2, count);
+    let bytes_of = |index: u64| noise(index + 1, 64 + (index * 37 % 200) as usize);
+    let path_of = |index: u64| format!("pkg/p{:05}/m{index:07}.js", index / 100);
+    let mut world = World::new(|at| {
+        for index in 0..count {
+            write(&at.join(path_of(index)), &bytes_of(index));
+        }
+        extras(at);
+    });
+    let (name, usable_ms) = moved(&mut world);
+    // The machine holds every file's bytes: what its edits start from.
+    let synced = world.synced(&name, wait());
+    let step = (count / edits).max(1);
+    let edited: Vec<u64> = (0..edits).map(|edit| edit * step).collect();
+    for index in &edited {
+        let mut bytes = bytes_of(*index);
+        bytes.extend_from_slice(b"\n// edited on the machine\n");
+        write(&world.remote.join(path_of(*index)), &bytes);
     }
+    // This Mac touches every second edited file (the same bytes, the same time), and rewrites
+    // the first keeping its size and time.
+    let mut touched = 0u64;
+    for index in edited.iter().skip(1).step_by(2) {
+        rewrite_keeping_time(&world.local.join(path_of(*index)), &bytes_of(*index));
+        touched += 1;
+    }
+    let mut mine = bytes_of(0);
+    mine.reverse();
+    rewrite_keeping_time(&world.local.join(path_of(0)), &mine);
+    let pulled = Instant::now();
+    let back = world.bring_back();
+    let back_ms = pulled.elapsed().as_millis();
+    let conflicts = back["conflicts"].as_array().cloned().unwrap_or_default();
+    let mine_kept = std::fs::read(world.local.join(path_of(0))).ok().as_deref() == Some(&mine[..]);
+    let came = edited
+        .iter()
+        .skip(1)
+        .filter(|index| {
+            std::fs::read(world.local.join(path_of(**index)))
+                .is_ok_and(|bytes| bytes.ends_with(b"// edited on the machine\n"))
+        })
+        .count() as u64;
+    row(json!({
+        "scenario": "back_cost", "files": count, "machine_edits": edits, "mac_touched": touched,
+        "usable_ms": usable_ms, "synced_ms": synced, "back_ms": back_ms, "back_ok": back["ok"],
+        "timings": back["timings"], "rechecked": back["rechecked"], "written": back["written"],
+        "conflicts": conflicts.len(), "mac_edit_kept": mine_kept, "machine_edits_back": came,
+        "footprint": footprint(&world),
+    }));
+    assert_eq!(back["ok"], true, "back_cost: bring back: {back}");
+    assert!(mine_kept, "back_cost: this Mac's edit (same size, same time) was overwritten");
+    assert_eq!(conflicts.len(), 1, "back_cost: one conflict, this Mac's edit: {conflicts:?}");
+    assert_eq!(came, edits - 1, "back_cost: a machine edit did not come back");
+    assert_eq!(back["rechecked"]["files"], touched + 1, "back_cost: {}", back["rechecked"]);
+    assert_eq!(back["rechecked"]["changed_here"], 1, "back_cost: {}", back["rechecked"]);
 }
 
 fn round_trips() {
@@ -818,7 +922,8 @@ fn follow() {
 
 fn scenarios() {
     let chosen = std::env::var("MOVE_DURESS").unwrap_or_else(|_| {
-        "tiny,huge,names,case_pairs,nested,git_half,writers,skew,round_trips,many_chats,follow"
+        "tiny,huge,names,case_pairs,nested,git_half,writers,asleep,skew,back_cost,round_trips,\
+         many_chats,follow"
             .into()
     });
     // `MOVE_DURESS_KEEP_GOING=1` runs every scenario and fails at the end: the whole table.
@@ -835,6 +940,7 @@ fn scenarios() {
             "writers" => writers,
             "asleep" => asleep,
             "skew" => skew,
+            "back_cost" => back_cost,
             "round_trips" => round_trips,
             "many_chats" => many_chats,
             "follow" => follow,

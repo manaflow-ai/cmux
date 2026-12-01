@@ -542,6 +542,27 @@ impl World {
         answer.pointer("/chats/0/status/full").cloned().unwrap_or(Value::Null)
     }
 
+    /// The paths projection `name` left on this Mac, as `sync-status --json` names them, with
+    /// each one's kind (`chats[].left_behind[].left.files`).
+    pub(crate) fn left_behind(&self, name: &str) -> Vec<(String, String)> {
+        let output = self
+            .cli()
+            .args(["link", "project", "sync-status", "--json", "--name", name, "--socket"])
+            .arg(&self.inside)
+            .output()
+            .unwrap();
+        let answer = last_json(&String::from_utf8_lossy(&output.stdout));
+        answer
+            .pointer("/chats/0/left_behind/0/left/files")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|file| {
+                Some((file["path"].as_str()?.to_owned(), file["kind"].as_str()?.to_owned()))
+            })
+            .collect()
+    }
+
     /// Waits until the whole folder is held on the machine: milliseconds since the ask, or none
     /// when `within` passed first.
     pub(crate) fn synced(&self, name: &str, within: Duration) -> Option<u64> {

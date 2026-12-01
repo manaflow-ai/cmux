@@ -53,6 +53,11 @@ pub(super) enum Why {
     /// A linked worktree's `.git` file inside a folder copied outside git: it names a folder of
     /// this Mac.
     NestedRepository,
+    /// A repository inside this one (a nested clone or a linked worktree's folder): git lists it
+    /// as one folder and none of its files.
+    RepositoryInside,
+    /// A name that differs only by case from one the listing already holds at the same place.
+    CaseTwin,
 }
 
 impl Why {
@@ -69,11 +74,11 @@ impl Why {
             | Self::SymlinkUnsupported
             | Self::SymlinkTaken => "symlink",
             Self::Special => "special",
-            Self::NameTooLong | Self::NameControl | Self::NameNotUtf8 => "name",
+            Self::NameTooLong | Self::NameControl | Self::NameNotUtf8 | Self::CaseTwin => "name",
             Self::Heavy => "heavy",
             Self::Ignored => "ignored",
             Self::Reserved | Self::ConflictMerge => "reserved",
-            Self::NestedRepository => "repository",
+            Self::NestedRepository | Self::RepositoryInside => "repository",
         }
     }
 
@@ -100,6 +105,10 @@ impl Why {
             Self::ConflictMerge => "a sync conflict's merge, kept on this Mac",
             Self::NestedRepository => {
                 "a linked worktree's .git file (it names a folder on this Mac)"
+            }
+            Self::RepositoryInside => "a repository inside this one (it stays on this Mac)",
+            Self::CaseTwin => {
+                "a name that differs only by case from another here (the machine holds that one)"
             }
         }
     }
