@@ -89,6 +89,26 @@ PAID_CAPABLE_POOL_DEFAULTS = {
     "MACOS_RUNNER_26_LARGE": "fromJSON(vars.RUNNER_POOLS).macos_26_large",
 }
 
+# Free fallbacks a settled move added after the table above, each with the change that made it. Every one is
+# free capacity: an owned or Blacksmith pool, or a GitHub-hosted image (free for a public repository).
+SETTLED_FREE_FALLBACKS = {
+    # #67486 moved the macOS 15 readers of compile admission and the remote daemon tests to the macOS 26 pool.
+    "MACOS_RUNNER_15": ("fromJSON(vars.RUNNER_POOLS).macos_26",),
+    # #68244 retired the Blacksmith literals; #69303 gave the root and fresh-host jobs the hosted one-job image
+    # (`ephemeral-required`). The Swift package tests need a macOS 15 image (SDK 15 Ghostty helper).
+    "MACOS_RUNNER_DUAL_XCODE": ("macos-15",),
+}
+
+# #70115 (docs/ci/cmux-next-workflow-notes.md#note-350): with vars.CI_BLACKSMITH_MACOS not `on`, a Blacksmith
+# macOS read gives way to the owned side lane, written `(vars.CI_BLACKSMITH_MACOS != 'on' && <side lane> ||
+# <read>)`. Unset, the side lane wins; `on`, the read does. Both are free, so the read is the fallback judged.
+OFF_SWITCH_WRAP = re.compile(
+    r"\(vars\.CI_BLACKSMITH_MACOS != 'on' && "
+    r"(?:\(vars\.CI_SIDE_LANE_LABELS != '' && fromJSON\(vars\.CI_SIDE_LANE_LABELS\) \|\| vars\.CI_SIDE_LANE_RUNNER\)"
+    r"|vars\.CI_SIDE_LANE_RUNNER) \|\| "
+    r"(fromJSON\(vars\.RUNNER_POOLS\)\.[A-Za-z0-9_]+)\)"
+)
+
 # The gate as it must appear immediately before the read. The lookbehind keeps
 # `inputs.CI_PAID_MACOS_OVERFLOW == '1' && ` from passing for the repository's
 # own flag.
@@ -414,6 +434,7 @@ def check_paid_overflow_gate(path: Path, errors: list[str]) -> None:
             continue
         # The fallback a run that is not a fork's takes: each fork-wrapped pool read is its read.
         line = unwrap_fork_pool_reads(line)
+        line = OFF_SWITCH_WRAP.sub(r"\1", line)
         for name, free_label in PAID_CAPABLE_RUNNER_VARS.items():
             for read in re.finditer(rf"vars\.{name}\b", line):
                 if not PAID_OVERFLOW_GATE_PREFIX.search(line[: read.start()]):
@@ -431,10 +452,11 @@ def check_paid_overflow_gate(path: Path, errors: list[str]) -> None:
                                     line[read.end():])
                 expected_pool = PAID_CAPABLE_POOL_DEFAULTS[name]
                 actual = (fallback.group(1) or fallback.group(2)) if fallback else "nothing"
-                if fallback is None or actual not in (free_label, expected_pool):
+                accepted = (free_label, expected_pool, *SETTLED_FREE_FALLBACKS.get(name, ()))
+                if fallback is None or actual not in accepted:
                     errors.append(
                         f"{path.name}:{number}: gated vars.{name} falls back to "
-                        f"{actual!r}, but its free steady state is {free_label!r} or {expected_pool}"
+                        f"{actual!r}, but its free steady state is one of {', '.join(accepted)}"
                     )
 
 
@@ -456,6 +478,17 @@ def self_test_gate_matcher(errors: list[str]) -> None:
          f"runs-on: ${{{{ vars.{PAID_OVERFLOW_GATE} == '1' && vars.MACOS_RUNNER_15"
          f" || '{free}' }}}}",
          0, "a gated runs-on"),
+        ("other.yml",
+         f"runs-on: ${{{{ vars.{PAID_OVERFLOW_GATE} == '1' && vars.MACOS_RUNNER_15 || "
+         "(vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) }}",
+         0, "a gated runs-on whose pool fallback is behind the Blacksmith off switch"),
+        ("other.yml",
+         f"runs-on: ${{{{ vars.{PAID_OVERFLOW_GATE} == '1' && vars.MACOS_RUNNER_15 || "
+         "(vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26_LARGE) }}",
+         2, "an off-switch wrap whose read is another paid-capable variable, ungated"),
+        ("other.yml",
+         f"runs-on: ${{{{ vars.{PAID_OVERFLOW_GATE} == '1' && vars.MACOS_RUNNER_15 || 'macos-15' }}}}",
+         1, "a hosted fallback no settled move gave this variable"),
         ("other.yml",
          "    env:\n      SOME_OTHER_KEY: |\n        A=${{ vars.MACOS_RUNNER_15 }}",
          1, "an ungated read under a non-exempt env key"),
