@@ -2971,8 +2971,6 @@ export type SettingsStreams = {
   "cmux.page.command": { command: "find" | "focusSearch" | "back" | "forward" | "reset" };
 };
 
-export type SettingsStreamName = keyof SettingsStreams;
-
 /**
  * Page client (react-pages.md 1.1, `webviews/src/pages/shared/pageClient.ts`): a call rejects
  * with `code`, `message` and optional `details` (the protocol's ProtocolError). Any object of
