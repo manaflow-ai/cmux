@@ -133,9 +133,7 @@ function McpGroupRow({ items, disclosureKey }: { items: readonly AcpmuxActivity[
         ref={fold.headerRef}
         onClick={fold.toggle}
       >
-        <span className="cv-tool__icon">
-          {computerUse ? <ComputerUseToolIcon /> : <ToolGroup size={16} />}
-        </span>
+        <span className="cv-tool__icon">{computerUse ? <ComputerUseToolIcon /> : <ToolGroup size={16} />}</span>
         <span className="cv-tool__text" data-find-skip>
           <ToolLabel text={label} />
           {failures > 0 && <span className="cv-tool__failed"> {t("tools.failedCount", { n: failures })}</span>}
