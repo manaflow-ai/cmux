@@ -157,6 +157,8 @@ struct Upgrade<R> {
     reader: tokio::io::Chain<std::io::Cursor<Vec<u8>>, R>,
     id: Value,
     surfaces: Vec<String>,
+    /// The v2 protocol both sides speak, which the reply names.
+    protocol: u16,
 }
 
 impl<R: AsyncRead + Unpin> Upgrade<R> {
@@ -172,7 +174,7 @@ impl<R: AsyncRead + Unpin> Upgrade<R> {
         let reply = Message::ok(
             self.id,
             json!({
-                "protocol": 2, "abi": crate::protocol::ABI, "surfaces": self.surfaces, "upgrade": true,
+                "protocol": self.protocol, "abi": crate::protocol::ABI, "surfaces": self.surfaces, "upgrade": true,
             }),
         );
         writer.write_all(reply.to_line().as_bytes()).await?;
@@ -202,15 +204,26 @@ impl<R: AsyncRead + Unpin> Upgrade<R> {
     }
 }
 
-fn v2_upgrade(line: &str, v2: &acpmux_core::life::V2) -> Option<(Value, Vec<String>)> {
+/// The v2 protocol an upgrade's params and this build share: the newest in both ranges. A client
+/// from before ranges sent only `protocol`; one a release ahead also sends `minProtocol`.
+fn upgrade_protocol(params: &Value) -> Option<u16> {
+    let wide = |key: &str| params.get(key).and_then(Value::as_u64);
+    let max = u16::try_from(wide("protocol")?).ok()?;
+    let min = match wide("minProtocol") {
+        Some(min) => Some(u16::try_from(min).ok()?),
+        None => None,
+    };
+    acpmux_client::wire::negotiate_protocol(min, max)
+}
+
+fn v2_upgrade(line: &str, v2: &acpmux_core::life::V2) -> Option<(Value, Vec<String>, u16)> {
     let Message::Request { id, method, params: Some(params) } = Message::parse(line).ok()? else {
         return None;
     };
-    if method != crate::rpc::method::MUX_V2
-        || params.get("protocol").and_then(Value::as_u64) != Some(2)
-    {
+    if method != crate::rpc::method::MUX_V2 {
         return None;
     }
+    let protocol = upgrade_protocol(&params)?;
     let requested = params
         .get("surfaces")?
         .as_array()?
@@ -225,7 +238,7 @@ fn v2_upgrade(line: &str, v2: &acpmux_core::life::V2) -> Option<(Value, Vec<Stri
         .filter(|surface| requested.contains(surface) && v2.allows_surfaces(&[*surface]))
         .map(str::to_owned)
         .collect();
-    (!granted.is_empty()).then_some((id, granted))
+    (!granted.is_empty()).then_some((id, granted, protocol))
 }
 
 /// Hands each line `rd` reads to `in_tx`, holding at most `limits.line` bytes of one (and the
@@ -323,12 +336,14 @@ async fn read_lines_movable<R: AsyncRead + Unpin>(
         // Only the first request of a fresh local socket can upgrade. Trigger
         // admission is itself a v1 request, so an admitted trigger cannot reach
         // this branch; later upgrades use the normal v1 method-not-found path.
-        if is_first && let Some((id, surfaces)) = v2.and_then(|v2| v2_upgrade(&line, v2)) {
+        if is_first && let Some((id, surfaces, protocol)) = v2.and_then(|v2| v2_upgrade(&line, v2))
+        {
             let parts = lines.into_parts();
             return Some(Taken::V2(Upgrade {
                 reader: std::io::Cursor::new(parts.read_buf.to_vec()).chain(parts.io),
                 id,
                 surfaces,
+                protocol,
             }));
         }
         // A pipe is asked for on the first line too, and only there: the reply is its last line.

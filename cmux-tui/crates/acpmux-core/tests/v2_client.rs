@@ -545,7 +545,7 @@ fn randomized_mirror_runs_against_hub_with_cut_frames() {
         let mut client = Client::<Summary>::connected_v2();
         let hello = Frame::json(
             FrameKind::Hello,
-            &wire::HelloReply { daemon_id: "d".into(), limits: wire::Limits::default() },
+            &wire::HelloReply::new("d".into(), wire::Limits::default()),
         )
         .unwrap()
         .encode();
