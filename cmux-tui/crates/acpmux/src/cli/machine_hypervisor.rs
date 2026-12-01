@@ -8,7 +8,7 @@ use crate::cli::output::print_json;
 use crate::hypervisor::HypervisorDriver;
 use crate::hypervisor::hub::{HubSource, JoinedHub};
 use crate::hypervisor::libvirt::{LibvirtConfig, LibvirtDriver, ProcessRunner};
-use crate::hypervisor::pods::PodsDriver;
+use crate::hypervisor::pods::{PodsConfig, PodsDriver};
 use crate::hypervisor::serve::{HostAgent, action_line};
 use crate::hypervisor::source::{Command, CommandSource, SpoolSource};
 use anyhow::{Context, Result};
@@ -47,16 +47,12 @@ fn driver(opts: &HypervisorOpts, config: LibvirtConfig) -> Box<dyn HypervisorDri
         HypervisorDriverKind::Libvirt => Box::new(LibvirtDriver::new(config, ProcessRunner)),
         HypervisorDriverKind::Pods => {
             let dir = opts.pods_dir.clone().unwrap_or_else(|| state_dir(opts).join("pods"));
-            let mut pods = cmux_pool_pod::slots::PodSlots::new(
-                cmux_pool_pod::slots::ProcessRunner,
-                dir.to_string_lossy(),
-            );
-            if let Some(init) = &opts.pod_init {
-                pods = pods.with_init(init, opts.pod_init_args.clone(), Vec::new());
-            }
-            Box::new(PodsDriver::new(
-                pods.with_pass_env(opts.pod_env.clone()).with_binds(opts.pod_bind.clone()),
-            ))
+            Box::new(PodsDriver::new(PodsConfig {
+                dir: dir.to_string_lossy().into_owned(),
+                init: opts.pod_init.clone().map(|init| (init, opts.pod_init_args.clone())),
+                pass_env: opts.pod_env.clone(),
+                binds: opts.pod_bind.clone(),
+            }))
         }
     }
 }
