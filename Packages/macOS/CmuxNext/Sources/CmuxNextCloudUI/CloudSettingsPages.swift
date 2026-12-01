@@ -4,7 +4,8 @@ public import CmuxNextSettings
 public import Foundation
 
 /// JSON payload for `cmux.settings.cloud.plan.get` (Settings > Cloud > Default Machine Size).
-public enum CloudSettingsPlanPage {
+public struct CloudSettingsPlanPage {
+    public init() {}
     public nonisolated static func json(_ limits: CloudMachineLimits?) -> JSONValue {
         guard let limits else { return .object(["plan_id": .null]) }
         let maxCpu = limits.vcpusByMemoryMb.values.max()
